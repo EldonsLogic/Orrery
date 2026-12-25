@@ -18,9 +18,10 @@ from runtime.schedule import (MAX_SCHEDULES_PER_OWNER, Principal, ReadRefused, S
                               gateway_agent_id)
 
 from .definition import load_definition
-from .desk import CALL_TIMEOUT_S, CUSTOMER, LIST, Bounded, Desk, NoModel, PilotKillSource
+from .desk import CALL_TIMEOUT_S, CUSTOMER, INVOICE, LIST, Bounded, Desk, NoModel, PilotKillSource
 from .messages import explain
-from .reminders import pick
+from .reminders import clean_name, pick
+from .turns import Turns
 
 log = logging.getLogger("pilot")
 KIND = "receivables_reminder.draft"     # what it drafts: a text for a person, no call of any tool
@@ -37,24 +38,27 @@ class PilotHost:
     """Ports, each a trusted store or service of the platform: `is_practice(tenant)`, only `True` is a made-up company;
     `roles_of(tenant, user)`; `tool_defs(tenant)`; `service_of(tenant)`, its `ToolCallService`; `grants.current(tenant,
     agent)`, the grant record or None; `flags.get(level, key)`; `usage`, a `UsageStore`; `inbox`, a `DraftInbox`;
-    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's."""
+    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's. The four that the scheduler asks about one
+    company get a time limit here: no answer counts as a no, for that company only."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
                  time_zone_of, clock, emit, market_for, person_class, notifier=None, call_timeout_s=CALL_TIMEOUT_S):
         self.definition = load_definition()
-        self._enabled, self._is_practice, self._roles_of = enabled, is_practice, roles_of
-        self._inbox, self._clock, self._emit = inbox, clock, emit
         self._ask = Bounded(call_timeout_s)
+        self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
+        self._roles_of, self._inbox, self._clock, self._emit = self._ask.lookup(roles_of), inbox, clock, emit
         self._desk = Desk(SimpleNamespace(
             defn=self.definition, is_practice=is_practice, tool_defs=tool_defs, service_of=service_of, grants=grants,
             flags=flags, usage=usage, time_zone_of=time_zone_of, last_drafted=inbox.last_drafted,
             now=lambda: datetime.fromtimestamp(clock(), timezone.utc)), self._ask)
         self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants))
         self._scheduler = Scheduler(
-            tool_defs, roles_of, NoModel, clock, emit, market_for=market_for, person_class=person_class,
+            self._ask.lookup(tool_defs), self._roles_of, NoModel, clock, emit,
+            market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
             notifier=notifier, tool_port=self._open, own_drafts=frozenset({KIND}))
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
+        self._turns: dict = {}                # agent id -> what it remembers from run to run
         self._runs: dict = {}                 # schedule id -> its last runs
         self._trouble: str | None = None      # why the last tick could not start at all
         self._lock = threading.Lock()
@@ -64,7 +68,7 @@ class PilotHost:
         if self._enabled is not True:
             raise HostRefused("off")
         try:
-            made_up = self._ask.call(who.tenant_id, self._is_practice, who.tenant_id)
+            made_up = self._is_practice(who.tenant_id)
         except Exception:
             raise HostRefused("platform_unavailable") from None
         if made_up is not True:
@@ -90,7 +94,7 @@ class PilotHost:
                 "trouble": self._trouble and explain(self._trouble, "", locale)}
 
     def drafts(self, who: Principal, schedule_id: str) -> list:
-        """Their drafts, when they still have the role; each says whether the agent has been stopped since."""
+        """Their drafts, when they still have the role; each says whether the agent is stopped right now."""
         sch = self._scheduler.get(who, schedule_id)
         try:
             roles = tuple(self._roles_of(sch.tenant_id, sch.owner_id))
@@ -105,7 +109,11 @@ class PilotHost:
     def _tell(run: dict, locale: str) -> str:
         if run["outcome"] != "completed":
             return explain(run["code"], run["detail"], locale)
-        parts = ["done" if run["drafts"] else "done_none", *(k for k in ("capped", "left_out") if run[k])]
+        if run["drafts"]:
+            parts = ["done", *(["more"] if run["more"] else [])]
+        else:
+            parts = ["no_room" if run["no_room"] else "done_part" if run["more"] else "done_none"]
+        parts += ["left_out"] if run["left_out"] else []
         return " ".join(explain(k, "", locale, **{k: run[k] for k in ("drafts", "left_out")}) for k in parts)
 
     # -- for the platform's clock -----------------------------------------------------------------------------------
@@ -122,70 +130,96 @@ class PilotHost:
 
     def _open(self, principal: dict):
         session = self._desk.open(principal)
+        session.turns = self._turns.setdefault(principal["agent_id"], Turns())
         self._sessions[principal["run_id"]] = session
         return session
 
     def _work(self, ctx) -> None:
-        """The agent: the oldest unpaid invoices, the names of their customers, the fixed text. It reads for as many
-        drafts as its share allows: one call for the list, then a call and a row for each customer."""
+        """The agent: reads on in the list of unpaid invoices, then writes for those whose turn it is, with the fixed
+        text. An invoice met in an earlier run is read again first; each new customer is one more read. A record that
+        cannot be read is passed over; when that leaves nothing to write, the run is told as a failure."""
         s, rules = self._sessions[ctx.run_id], self.definition["rules"]
-        most = min(s.room["drafts"], s.room["tool_calls"] - 1, s.room["rows_read"] // 2)
+        rows, most = s.left("rows_read"), min(s.left("drafts"), s.left("tool_calls") - 1, s.left("rows_read") // 2)
         if most < 1:
-            s.capped = True
+            s.no_room = True
             return
-        until = s.local_date - timedelta(days=rules["min_days_overdue"])
-        page = ctx.read(LIST, {"filter": [{"field": "due_date", "op": "lte", "value": until.isoformat()},
-                                          {"field": "outstanding_amount", "op": "gt", "value": "0"}],
-                               "order_by": {"field": "due_date", "direction": "asc"},
-                               "limit": s.room["rows_read"] - most})
-        due, s.skipped = pick(page["rows"], rules, s.local_date, s.last_drafted)
-        s.capped = page["more"] or len(due) > most
-        names, customers = [], {}
-        for _, invoice, customer, *_ in due[:most]:
-            try:
-                if customer not in customers:
-                    customers[customer] = ctx.read(CUSTOMER, {"id": customer})
-            except ReadRefused as exc:
-                if exc.code != "not_found":
-                    raise
-                customers[customer] = {}
-            if customers[customer].get("customer_name"):
-                names.append(invoice)
-            else:                                                 # the person may not see the customer or the name
-                s.skipped.append((invoice, "customer_unseen"))
-        for draft in s.build([r for r in page["rows"] if r.get("id") in names], customers):
+        page = ctx.read(LIST, s.turns.query(s.local_date - timedelta(days=rules["min_days_overdue"]))
+                        | {"limit": max(rows - 2 * most, rows // 2)})
+        due, s.skipped = pick(page["rows"], rules, s.local_date, {})
+        s.turns.page(due, page["more"])
+        fresh = {r["id"]: r for r in page["rows"] if r.get("id") in [invoice for _, invoice, *_ in due]}
+        order, chosen, customers = s.turns.order(s.local_date, s.last_drafted, rules["cooldown_days"]), [], {}
+        unread: list = []
+        s.more = not s.turns.whole
+        for invoice in order:
+            row = fresh.get(invoice)
+            reads = 2 if row is None else int(row["customer"] not in customers)
+            if len(chosen) == s.left("drafts") or min(s.left("tool_calls"), s.left("rows_read")) < reads:
+                s.more = True
+                break
+            row = row or self._read(ctx, INVOICE, invoice, unread)
+            if not pick([row], rules, s.local_date, {})[0]:       # paid, changed or gone since it was read
+                s.turns.forget(invoice)
+                continue
+            if row["customer"] not in customers:
+                customers[row["customer"]] = self._read(ctx, CUSTOMER, row["customer"], unread)
+            if clean_name(customers[row["customer"]].get("customer_name"))[0]:
+                chosen.append(row)
+            else:                                                 # a customer or a name the person may not see, or none
+                s.turns.tried(invoice, s.local_date)
+                s.skipped.append((invoice, "customer_unnamed"))
+        if unread and not chosen:
+            raise unread[-1]
+        for draft in s.build(chosen, customers):
             ctx.draft(KIND, draft)
+
+    @staticmethod
+    def _read(ctx, tool: str, record_id: str, unread: list) -> dict:
+        """One record, or an empty one when the engine does not give it: it is gone, or closed to this person. Any other
+        refusal, as of a lost right, ends the run."""
+        try:
+            return ctx.read(tool, {"id": record_id})
+        except ReadRefused as exc:
+            if exc.code != "engine_error":
+                raise
+            unread.append(exc)
+            return {}
 
     def _hand_over(self, rec) -> dict:
         session, sent = self._sessions.pop(rec.run_id, None), 0
         outcome, code, detail = rec.outcome, rec.code, rec.detail
         if rec.outcome == "completed" and (rec.drafts or session.written):
-            code = self._put(rec, session)
-            outcome, sent = ("failed", 0) if isinstance(code, str) else ("completed", code)
-            code = code if isinstance(code, str) else ""
+            sent, code, detail = self._put(rec, session)
+            outcome = "failed" if code else "completed"
         run = {"run_id": rec.run_id, "at": self._clock(), "outcome": outcome, "code": code, "detail": detail,
-               "drafts": sent, "capped": bool(session and session.capped),
-               "left_out": sum(why in ("malformed", "customer_unseen") for _, why in session.skipped) if session else 0}
+               "drafts": sent, "more": bool(session and session.more), "no_room": bool(session and session.no_room),
+               "left_out": sum(why in ("malformed", "customer_unnamed") for _, why in session.skipped) if session else 0}
         with self._lock:
             self._runs.setdefault(rec.schedule_id, deque(maxlen=RUNS_KEPT)).append(run)
         return run
 
-    def _put(self, rec, session):
-        """How many drafts are new in the inbox, or the reason why none went in."""
-        if [d["args"] for d in rec.drafts] != session.written:
-            code = "draft_not_from_run"
-        else:
-            try:
-                return self._inbox.put(session.tenant, session.owner, rec.schedule_id, rec.run_id, session.written,
-                                       session.local_date, self.definition["rules"]["cooldown_days"])
-            except Exception as exc:
-                log.error("run %s: the inbox took no drafts: %s", rec.run_id, type(exc).__name__)
-                code = "inbox_unavailable"
+    def _put(self, rec, session) -> tuple:
+        """(how many drafts are new in the inbox, or 0; why none went in; its detail). Runs of other companies may have
+        gone in between, so the person's rights are asked once more first."""
+        detail = ""
+        try:
+            if [d["args"] for d in rec.drafts] != session.written:
+                raise HostRefused("draft_not_from_run")
+            session.still_allowed()
+            return self._inbox.put(session.tenant, session.owner, rec.schedule_id, rec.run_id, session.written,
+                                   session.local_date, self.definition["rules"]["cooldown_days"]), "", ""
+        except HostRefused as exc:
+            code = exc.code
+        except ReadRefused as exc:
+            code, detail = "port_refused", exc.code
+        except Exception as exc:
+            log.error("run %s: its drafts were not kept: %s", rec.run_id, type(exc).__name__)
+            code = "platform_unavailable"
         try:
             self._emit({"type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
                         "data": {"run_id": rec.run_id, "owner_id": session.owner, "on_behalf_of": session.owner,
-                                 "code": code, "withheld": len(rec.drafts)},
+                                 "code": code, "detail": detail, "withheld": len(rec.drafts)},
                         "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
-        return code
+        return 0, code, detail

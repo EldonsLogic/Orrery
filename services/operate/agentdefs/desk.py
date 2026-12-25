@@ -5,12 +5,14 @@ and this person, does `check_run` let it start, and does the usage store give it
 read is one call of the Tool API as the person the agent works for, marked as an agent's and tainted, so their rights
 are looked up on every call. The desk counts the calls and the rows itself, also those of a run that ends badly, and
 sets the row limit of a list, so nothing is fetched above the cap. Answers go through the field filter of that person's
-role, and only the few fields a reminder needs are handed on.
+role, and only the few fields a reminder needs are handed on. Right before the drafts are kept, one more read with every
+tool the run used asks whether the person still has that right; those calls are set aside from the start.
 Whatever lies outside (stores, Tool API) is asked in a thread of its own with a time limit, a few at a time for one
-company, so one that hangs uses up its own share and holds up nobody else."""
+company, so one that hangs uses up its own share. A call past its time no longer takes the place of others."""
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from datetime import timezone
 from types import SimpleNamespace
@@ -26,11 +28,14 @@ from .definition import AgentRefused, _need, check_run, grant_expiry
 from .reminders import build_drafts
 from .usage import SHARES
 
-CALL_TIMEOUT_S = 10.0
-CALLS_PER_COMPANY = 3           # calls of one company that may be under way at once, answered or not
-LIST, CUSTOMER = "sales_invoice.list", "customer.get"
+log = logging.getLogger("pilot")
+CALL_TIMEOUT_S, LOOKUP_TIMEOUT_S = 10.0, 2.0    # a Tool API call; a look into a store of the platform
+CALLS_PER_COMPANY = 3           # calls of one company that have not come back, in time or late
+CALLS_IN_TIME, CALLS_LATE = 60, 300             # of all companies together; late ones are only waiting to end
+LIST, INVOICE, CUSTOMER = "sales_invoice.list", "sales_invoice.get", "customer.get"
+CHECKS = 3                      # calls and rows kept back for the last look at the rights, one for each tool
 _INVOICE = ("id", "customer", "due_date", "outstanding_amount", "state")
-HANDED_ON = {LIST: _INVOICE, "sales_invoice.get": _INVOICE, CUSTOMER: ("id", "customer_name")}
+HANDED_ON = {LIST: _INVOICE, INVOICE: _INVOICE, CUSTOMER: ("id", "customer_name")}
 
 
 def grant_agent_id(gateway_id: str) -> str:
@@ -39,17 +44,28 @@ def grant_agent_id(gateway_id: str) -> str:
 
 
 class Bounded:
-    """Asks something outside and waits for it no longer than `timeout_s`."""
+    """Asks something outside and waits for it no longer than `timeout_s`. A thread cannot be ended from here, so a call
+    that is late is counted apart: it keeps a place of its company until it ends, and no place of the others."""
 
     def __init__(self, timeout_s: float = CALL_TIMEOUT_S):
         self._timeout, self._out, self._lock = timeout_s, {}, threading.Lock()
+        self._in_time = self._late = 0
 
-    def call(self, tenant_id: str, ask, *args):
+    def lookup(self, port):
+        """`port(tenant, ...)` with the shorter limit of a store. No answer raises, which its caller takes for a no."""
+        return lambda tenant_id, *args: self.call(tenant_id, port, tenant_id, *args,
+                                                  timeout_s=min(self._timeout, LOOKUP_TIMEOUT_S))
+
+    def call(self, tenant_id: str, ask, *args, timeout_s: float | None = None):
         with self._lock:
             if self._out.get(tenant_id, 0) >= CALLS_PER_COMPANY:
                 raise TimeoutError("earlier calls of this company have not come back")
+            if self._in_time >= CALLS_IN_TIME or self._late >= CALLS_LATE:
+                log.error("no place for a call: %d in time, %d late, of all companies", self._in_time, self._late)
+                raise TimeoutError("too many calls of all companies together")
             self._out[tenant_id] = self._out.get(tenant_id, 0) + 1
-        said, back = [], threading.Event()
+            self._in_time += 1
+        said, back, late = [], threading.Event(), []
 
         def work():
             try:
@@ -57,14 +73,17 @@ class Bounded:
             except BaseException as exc:                          # goes to the thread that waits, never this one
                 said.append((False, exc))
             finally:
-                self._came_back(tenant_id)
-                back.set()
+                self._came_back(tenant_id, back, late)
         try:
             threading.Thread(target=work, name="pilot-call", daemon=True).start()
         except BaseException:                                     # no thread: the call never went out
-            self._came_back(tenant_id)
+            self._came_back(tenant_id, back, late)
             raise
-        if not back.wait(self._timeout):
+        if not back.wait(self._timeout if timeout_s is None else timeout_s):
+            with self._lock:
+                if not back.is_set():
+                    late.append(True)
+                    self._in_time, self._late = self._in_time - 1, self._late + 1
             raise TimeoutError("no answer in time")
         good, answer = said[0]
         if good:
@@ -73,8 +92,10 @@ class Bounded:
             raise answer
         raise RuntimeError("the call was cut off") from answer    # a stop signal in there is not one for the program
 
-    def _came_back(self, tenant_id: str) -> None:
+    def _came_back(self, tenant_id: str, back: threading.Event, late: list) -> None:
         with self._lock:
+            back.set()
+            self._in_time, self._late = self._in_time - (not late), self._late - bool(late)
             self._out[tenant_id] -= 1
             if not self._out[tenant_id]:
                 del self._out[tenant_id]
@@ -118,10 +139,16 @@ class Session:
                  before: dict, room: dict):
         self._ports, self._ask, self._grant, self._tools = ports, ask, grant, tools
         self.tenant, self.owner, self.run_id = (principal[k] for k in ("tenant_id", "on_behalf_of", "run_id"))
-        self._roles, self.local_date, self._before, self.room = tuple(principal["role_ids"]), today, before, room
+        self._roles, self.local_date, self._before = tuple(principal["role_ids"]), today, before
+        self.room = room | {k: max(0, room[k] - CHECKS) for k in ("tool_calls", "rows_read")}
         self.used, self._lock = dict.fromkeys(SHARES, 0), threading.Lock()
+        self._again: dict = {}                                    # tool -> its last good read, for the look at the end
         self.last_drafted = last_drafted
-        self.written, self.skipped, self.capped = [], [], False
+        self.written, self.skipped, self.more, self.no_room = [], [], False, False
+
+    def left(self, what: str) -> int:
+        with self._lock:
+            return self.room[what] - self.used[what]
 
     def read(self, tool: str, args) -> dict:
         if tool not in self._grant["tools"]:
@@ -134,13 +161,23 @@ class Session:
         if tool != LIST:
             if not isinstance(got, dict) or got.get("id") != args.get("id"):
                 raise ReadRefused("bad_answer")
+            self._again[tool] = args
             return self._hand_on(tool, got)
         sent, kept = (r.get("rows") if isinstance(r, dict) else None for r in (answer["result"], got))
-        if not isinstance(sent, list) or not isinstance(kept, list) or len(sent) > rows:
+        more = got.get("next_cursor") if isinstance(got, dict) else None
+        if not isinstance(sent, list) or not isinstance(kept, list) or len(sent) > rows or more == "":
             raise ReadRefused("bad_answer")
         with self._lock:
             self.used["rows_read"] -= rows - len(sent)
-        return {"rows": [self._hand_on(tool, r) for r in kept], "more": got.get("next_cursor") is not None}
+        self._again[tool] = {k: v for k, v in args.items() if k != "cursor"} | {"limit": 1}
+        return {"rows": [self._hand_on(tool, r) for r in kept], "more": more}
+
+    def still_allowed(self) -> None:
+        """Right before the drafts are kept: one more read with each tool they came from. Its answer is not used."""
+        for tool, args in self._again.items():
+            answer = self._ask.call(self.tenant, self._call, tool, args)
+            if answer.get("status") != "ok":
+                raise ReadRefused(answer["error"]["code"])
 
     def _take(self, tool: str, args) -> tuple:
         """Counts the call and its rows before it goes out. A list may bring as many rows as the run has left."""
@@ -175,8 +212,11 @@ class Session:
         if run.stopped is not None:                               # what it had written by then is thrown away
             raise AgentRefused(run.stopped)
         self.skipped += run.skipped
-        self.capped = self.capped or run.capped
         self.written = json.loads(json.dumps(run.drafts))
+        if self.written:
+            with self._lock:                                      # the reads of `still_allowed`, after the run is settled
+                for k in ("tool_calls", "rows_read"):
+                    self.used[k] += len(self._again)
         return self.written
 
     def _build(self, rows, customers):

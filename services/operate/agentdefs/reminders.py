@@ -77,6 +77,17 @@ def _safe_name(row) -> str:
     return sanitise_text(str(row.get("id", "")), 64)[0] if isinstance(row, dict) else ""
 
 
+def clean_name(raw) -> tuple:
+    """(the customer's name as it may stand in a letter, its flags). One line, single spaces, at most 80 characters; empty
+    when nothing is left that a person could read as a name."""
+    raw = raw if isinstance(raw, str) else ""
+    name, flags = sanitise_text(raw, len(raw))                    # shortened here, once it is one line
+    name = " ".join(name.split())
+    if len(name) > 80:
+        name, flags = name[:79].rstrip() + "…", tuple(sorted({*flags, "truncated"}))
+    return (name if any(c.isalnum() for c in name) else ""), flags
+
+
 def pick(rows, rules: dict, today: date, last_reminded: dict, customers=None) -> tuple:
     """(what is due for a reminder, oldest first; what is not, each with its reason)."""
     picked, skipped = [], []
@@ -132,7 +143,10 @@ def build_drafts(defn: dict, grant: dict, invoices, customers: dict, *, tool_def
             break
         c = customers[cust]
         locale = "en" if str(c.get("language", "")).startswith("en") else "ar"
-        cname, flags = sanitise_text(str(c.get("customer_name", "")), 80)
+        cname, flags = clean_name(c.get("customer_name"))
+        if not cname:                                             # a letter needs somebody to write to
+            skipped.append((name, "customer_unnamed"))
+            continue
         text = cat[locale][_KEY].format(customer=_iso(cname), invoice=_iso(name), amount=_iso(f"{amount:.2f}"),
                                         currency=_iso(cur), due_date=_iso(due.isoformat()), days=_iso(str(days)))
         drafts.append({"state": "draft", "requires_approval": True, "tenant_id": grant["tenant_id"],

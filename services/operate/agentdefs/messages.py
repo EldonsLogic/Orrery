@@ -9,7 +9,6 @@ from pathlib import Path
 _FILE = Path(__file__).resolve().parent / "i18n" / "pilot.json"
 _BY_TEXT = {
     "stopped": "kill_switch_engaged killed",
-    "switch_unreadable": "unreachable",
     "no_permission": "grant_not_active grant_expired grant_version_stale grant_keys grant_definition "
                      "grant_version grant_tenant grant_owner grant_agent "
                      "grant_tool_outside_definition grant_tool_not_r0_read "
@@ -20,8 +19,9 @@ _BY_TEXT = {
     "limit_run": "run_cap_reached run_cap_exceeded",
     "still_running": "overlap run_claimed",
     "our_side": "platform_unavailable port_refused clock_fault clock_untrusted audit_unavailable roles_unavailable "
-                "tenant_budget_missing tenant_mismatch usage_unreadable usage_unrecordable bad_answer inbox_unavailable",
-    "agent_failed": "run_failed tool_not_allowed draft_only draft_not_from_run no_model invalid_arguments",
+                "tenant_budget_missing tenant_mismatch usage_unreadable usage_unrecordable bad_answer "
+                "draft_not_from_run",
+    "agent_failed": "run_failed tool_not_allowed draft_only no_model invalid_arguments",
     "too_long": "run_timeout",
     "changed": "schedule_changed",
     "not_practice": "not_practice_company",
@@ -37,7 +37,8 @@ _BY_TEXT = {
     "data_class": "data_class_missing data_class_above_owner",
     "spent": "budget_exhausted",
 }
-RESULTS = ("done", "done_none", "capped", "left_out")
+RESULTS = ("done", "done_none", "done_part", "no_room", "more", "left_out")
+UNREAD = {"kill_switch_engaged": "switch_unreadable", "grant_not_active": "permission_unclear"}
 WHY = {code: text for text, codes in _BY_TEXT.items() for code in codes.split()}
 
 
@@ -48,6 +49,8 @@ def _texts() -> dict:
 
 def explain(code: str, detail: str, locale: str, **values) -> str:
     texts = _texts()["ar" if locale == "ar" else "en"]
-    if code == "port_refused" or (code, detail) == ("kill_switch_engaged", "unreachable"):
+    if detail == "unreachable" and code in UNREAD:
+        return texts[UNREAD[code]]
+    if code == "port_refused":
         code = detail if detail in WHY else "port_refused"
     return texts[code if code in RESULTS else WHY.get(code, "our_side")].format(**values)

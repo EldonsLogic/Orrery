@@ -43,12 +43,19 @@ class Engine:
         if self.before:
             self.before(tenant_id, tool["name"], args)
         invoices, customers = self.books[tenant_id]
-        if tool["name"] == "sales_invoice.list":
-            due, owed = (f["value"] for f in args["filter"])
-            hit = [r for r in invoices if r["due_date"] <= due and float(r["outstanding_amount"]["value"]) > float(owed)]
-            hit.sort(key=lambda r: r["due_date"])
-            return {"rows": hit[:args["limit"]], "next_cursor": "c2" if len(hit) > args["limit"] else None}
-        return next(c for c in customers if c["id"] == args["id"])
+        if tool["name"] == "sales_invoice.list":                           # its place in the list is a plain count
+            hit = sorted((r for r in invoices if all(self.fits(r, f) for f in args["filter"])),
+                         key=lambda r: (r["due_date"], r["id"]))
+            start = int(args.get("cursor", "at0")[2:])
+            end = start + args["limit"]
+            return {"rows": hit[start:end], "next_cursor": f"at{end}" if end < len(hit) else None}
+        return next(r for r in (invoices if tool["name"] == "sales_invoice.get" else customers) if r["id"] == args["id"])
+
+    @staticmethod
+    def fits(row, f):
+        if f["field"] == "outstanding_amount":
+            return f["op"] == "gt" and float(row[f["field"]]["value"]) > float(f["value"])
+        return {"lte": row[f["field"]] <= f["value"], "gte": row[f["field"]] >= f["value"]}[f["op"]]
 
 
 class Rights:
@@ -89,7 +96,7 @@ class World:
         self.roles = {(A, "u_owner"): ("accountant",), (B, "u_beta"): ("accountant",)}
         self.practice, self.zones = {A: True, B: True}, {A: "Asia/Qatar", B: "Asia/Riyadh"}
         self.inbox, self.usage = DraftInbox(), UsageStore(str(tmp_path / "usage.db"))
-        self.dedup = str(tmp_path / "dedup.db")
+        self.dedup, self._service = str(tmp_path / "dedup.db"), None
         self.ports = dict(
             enabled=True, is_practice=self.practice.get, roles_of=lambda t, u: self.roles[(t, u)],
             tool_defs=lambda t: TOOLS, service_of=self.service, grants=self.grants, flags=self.flags, usage=self.usage,
@@ -101,8 +108,10 @@ class World:
         return PilotHost(**self.ports | ports)
 
     def service(self, tenant):
-        return ToolCallService(TOOLS, store=DedupStore(self.dedup), engine=self.engine, authorizer=self.rights,
-                               audit=self.audit, clock=lambda: self.t)
+        if self._service is None:
+            self._service = ToolCallService(TOOLS, store=DedupStore(self.dedup), engine=self.engine,
+                                            authorizer=self.rights, audit=self.audit, clock=lambda: self.t)
+        return self._service
 
     def allow(self, sch, **changes):
         """What a person with that right will do through the approval flow (OPR-007): permission for this one agent."""

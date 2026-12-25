@@ -6,7 +6,6 @@ import re
 import socket
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -216,7 +215,8 @@ def test_a_full_disk_sends_one_message_and_its_address_stands_in_no_command(serv
 
 
 def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
-    now = (datetime.now(timezone.utc) - timedelta(hours=9)).strftime("%Y-%m")  # Google's month begins at midnight Pacific time, 7:00 or 8:00 UTC
+    now = "2027-01"
+    server.program("date", f'[ "$TZ $*" = "UTC+9 +%Y-%m" ] && echo {now} || echo another')  # Google's month begins at midnight Pacific time, 7:00 or 8:00 UTC
     state, closed = server.root / "lib/sent", server.root / "lib/closed"
     watched(server)
 

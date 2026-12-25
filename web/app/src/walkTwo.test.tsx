@@ -27,7 +27,10 @@ import { CampaignList } from './components/marketing/MarketingViews';
 import { AskPanel } from './components/practice/AskPanel';
 import { sendQuestion } from './components/practice/AskPort';
 import askFixture from './components/practice/Ask.fixture.json';
+import { WaitingCall } from './components/practice/WaitingCall';
+import { DayText, MoneyText } from './components/records/Cells';
 import { RecordForm } from './components/records/RecordForm';
+import { dayText } from './reports/format';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), notFound: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -266,5 +269,31 @@ describe('the second reading by the partner side', () => {
       expect(error[code]).not.toBe(error.generic);
     }
     expect(error.plan_not_ready).toMatch(l === 'en' ? /^Nothing was approved/ : /^لم يُعتمد شيء/);
+  });
+});
+
+describe('W14: where the currency stands', () => {
+  const sales = { amount: '9604.68', currency: 'AED' };
+  it('before the figure in English, after it in Arabic, in the line about sales that wait', () => {
+    expect(html(<WaitingCall count={2} sales={sales} />).textContent).toContain('AED 9,604.68');
+    expect(html(<WaitingCall count={2} sales={sales} />, 'ar').textContent).toContain('9,604.68 AED');
+  });
+  it.each(BOTH)('one group from left to right in a record, so an Arabic reader meets the figure first (%s)', (l) => {
+    const money = html(<MoneyText money={{ value: '1150.00', currency: 'SAR' }} />, l).firstElementChild!;
+    expect(money.getAttribute('dir')).toBe('ltr');
+    expect(money.textContent).toBe('SAR 1,150.00');
+  });
+});
+
+describe('W15: a day in the records', () => {
+  it.each(BOTH)('reads as on the other pages, on a record and in a cell (%s)', (l) => {
+    const record = html(<RecordForm data={records} entityId="sales_order" caller={{ roleIds: ['accountant'] }} recordId="SO-00001" />, l);
+    expect(html(<DayText value="2026-10-06" />, l).querySelector('time[datetime="2026-10-06"]')!.textContent).toBe(dayText('2026-10-06', l));
+    expect([...record.querySelectorAll('time')].map((x) => x.textContent)).toContain(dayText('2026-03-01', l));
+  });
+  it.each(['2026-02-30', '2026-13-01', '2026-10-06T09:02:00Z', 'soon', ''])('that is not a plain day stays as it is stored: %s', (value) => {
+    const cell = html(<DayText value={value} />);
+    expect(cell.textContent).toBe(value);
+    expect(cell.querySelector('time')).toBeNull();
   });
 });

@@ -12,7 +12,7 @@ import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
 import { submitAction, type Save, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
-import { CellView, MoneyText } from './Cells';
+import { CellView, DayText, MoneyText } from './Cells';
 import { LangText } from '../../ui/LangText';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
@@ -189,7 +189,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
     if (f.control === 'boolean') return v === 'true' ? t('yes') : t('no');
     if (f.suffix) return <MoneyText money={{ value: v, currency: f.suffix }} />;
     if (f.control === 'numeric') return <bdi dir="ltr" className={styles.num}>{def?.type === 'phone' ? v : groupDigits(v)}</bdi>;
-    if (f.control === 'date') return <bdi dir="ltr" className={styles.num}>{v}</bdi>;
+    if (f.control === 'date') return <span className={styles.num}><DayText value={v} /></span>;
     return <bdi>{v}</bdi>;
   };
 

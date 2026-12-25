@@ -282,6 +282,7 @@ describe('bring your files', () => {
     await mount(<FileCheck />, locale);
     expect([...host.querySelectorAll('thead th')].map((th) => th.textContent)).toContain(header);
     expect(host.querySelector('tbody')!.textContent).toContain('1448-04-28');
+    expect([...host.querySelectorAll('tbody bdi')].map((x) => x.textContent)).toContain('SAR 150.00');
   });
 });
 

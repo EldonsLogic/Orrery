@@ -40,6 +40,14 @@ describe('list model', () => {
     expect(f.total).toBe(3); // unknown column ignored
     expect(JSON.stringify(f.rows)).not.toContain('50000.00');
   });
+  it('finds a day by the words the page shows and by its stored form', () => {
+    const found = (locale: string, search: string) => buildListModel(D, 'sales_order', owner, locale, { ...defaultQuery, search })!.total;
+    const all = found('en', '2026-03-01');
+    expect(all).toBeGreaterThan(0);
+    expect(found('en', 'march 1, 2026')).toBe(all);
+    expect(found('ar', '1 مارس 2026')).toBe(all);
+    expect(found('en', 'april 1, 2026')).toBe(0);
+  });
   it('searches, filters, sorts and paginates', () => {
     expect(buildListModel(D, 'customer', owner, 'en', { ...defaultQuery, search: 'demo' })!.rows.map((r) => r.id)).toEqual(['CUST-003']);
     const draft = buildListModel(D, 'sales_order', owner, 'en', { ...defaultQuery, filters: { state: 'draft' } })!;

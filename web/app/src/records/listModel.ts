@@ -3,6 +3,7 @@ import { hiddenFields, toolFor, usable } from './access';
 import { buildActions, type ActionModel } from './actions';
 import { recordHref } from './href';
 import { pick } from './labels';
+import { dayText, isDay } from '../reports/format';
 import type { Caller, EntityDef, FieldDef, Money, RecordRow, RecordsData, StateDef, ToolDef, WorkflowDef } from './types';
 
 export type ListQuery = {
@@ -141,7 +142,9 @@ export function buildListModel(data: RecordsData, entityId: string, caller: Call
       if (String(rec[col] ?? '') !== val) return false;
     }
     if (!needle) return true;
-    return row.id.toLowerCase().includes(needle) || row.cells.some((c) => c.text.toLowerCase().includes(needle));
+    // A day is found by its stored form and by the words the page shows for it.
+    const said = (c: Cell) => (c.kind === 'date' && isDay(c.text) ? `${c.text} ${dayText(c.text, locale)}` : c.text);
+    return row.id.toLowerCase().includes(needle) || row.cells.some((c) => said(c).toLowerCase().includes(needle));
   });
   const sortCol = columns.find((c) => c.id === query.sort?.field && c.sortable);
   if (sortCol && query.sort) {

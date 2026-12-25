@@ -119,7 +119,7 @@ describe('the three pages of the practice company', () => {
     expect(tile.textContent).toContain(messages.en.practiceHome.entered);
     const call = host.querySelector('section[aria-labelledby="waiting-call"]')!;
     expect(call.textContent).toContain(`${data.waiting} items wait for your decision`);
-    expect(call.textContent).toContain('9,604.68 AED of sales, before VAT, is not counted yet.');
+    expect(call.textContent).toContain('AED 9,604.68 of sales, before VAT, is not counted yet.');
     expect(call.querySelector('a[href^="/approvals"]')!.textContent).toBe('Approve what is waiting');
     expect(call.compareDocumentPosition(tile)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(out).not.toContain('NaN');

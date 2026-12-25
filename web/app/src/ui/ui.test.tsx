@@ -141,6 +141,12 @@ describe('Table', () => {
     expect(hidden).toContain('<caption');
     expect(hidden).toContain('Cap');
   });
+  it('lets a screen take the phone floor off the first column: the rule weighs no more than one class', () => {
+    const css = readFileSync(join(__dirname, 'Table.module.css'), 'utf8');
+    const phone = css.split('@media screen and (width < 37.5rem) {')[1]!.split('\n}')[0]!;
+    // `.fit :is(th, td)` (one class and an element) has to beat this; `:where()` adds no weight.
+    expect(phone).toMatch(/^\s*\.wrapText:where\(:first-child\) \{\s*min-inline-size:/);
+  });
 });
 
 describe('layout helpers', () => {

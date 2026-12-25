@@ -1,4 +1,4 @@
-"""Helpers for the document template routes (WEB-009). Made-up companies and numbers only."""
+"""Helpers for the document template routes and the print gate (WEB-009). Made-up companies and numbers only."""
 import json
 import sys
 from datetime import datetime, timezone
@@ -15,7 +15,7 @@ from doctemplates import Dependencies, TemplateStore, default_limiter, handle_re
 from readroutes import SecurityCounter, Session, SlotPool  # noqa: E402
 
 HOST, OTHER_HOST = "acme.example.test", "globex.example.test"
-PATH = "/v1/settings/document-templates"
+PATH, CHECK = "/v1/settings/document-templates", "/v1/documents/print-check"
 SESSIONS = {
     "tok-owner": Session("t_acme", "u_owner", frozenset({"owner"}), "s1"),
     "tok-admin": Session("t_acme", "u_admin", frozenset({"office_admin"}), "s2"),
@@ -32,17 +32,27 @@ BLUEPRINT = {
 HEADER = {"showLogo": True, "logoPosition": "end", "showAddress": True, "accentOnDocuments": True}
 LOGO = {"assetId": "logo-acme-0001", "mediaType": "image/png", "bytes": 20_480, "sha256": "a" * 64, "widthPx": 640,
         "heightPx": 320, "sanitised": True}
+PACK = {"countryCode": "SA", "tax": {"vatNumberPattern": "^3[0-9]{13}3$"}}
+
+
+def invoice(number="399999628999993", kind="standard", country="SA", **more):
+    """An invoice in the shape the renderers read (only what the gate looks at, and the words it must not look at)."""
+    return {"invoice_id": "INV-1", "invoice_type": kind, "seller": {"name": "Acme", "address": {"country_code": country}},
+            "buyer": {"name": "VAT number الرقم الضريبي 399999628999993", "vat_number": number}, **more}
 
 
 @pytest.fixture
 def deps(tmp_path):
     def make(**over):
+        invoices = {"INV-1": invoice(), "INV-2": invoice(number=None)}
         kw = dict(
             enabled=True, verifier=type("V", (), {"verify": staticmethod(lambda t: SESSIONS[t])})(),
             resolve_tenant={HOST: "t_acme", OTHER_HOST: "t_globex"}.get, blueprint=lambda tenant: BLUEPRINT,
             store=TemplateStore(tmp_path / "templates.db"), limiter=default_limiter(clock=lambda: 1000.0),
             counter=SecurityCounter(clock=lambda: 1000.0), slots=SlotPool(per_tenant=4, process=16),
             assets=lambda tenant, asset: LOGO if (tenant, asset) == ("t_acme", LOGO["assetId"]) else None,
+            invoices=lambda session, i: invoices.get(i) if session.tenant_id == "t_acme" else None,
+            packs={"SA": PACK}.__getitem__,
             now=lambda: datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc), time_limit_s=2.0)
         kw.update(over)
         return Dependencies(**kw)

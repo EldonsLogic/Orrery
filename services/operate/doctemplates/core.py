@@ -22,13 +22,16 @@ from readroutes.core import Session, _verify
 from readroutes.wire import SAFE_INT, Response, answer, refuse
 from runtime.ratelimit import RateLimited, RateLimiter, RateRule
 
+from . import print_gate
 from .settings import DEFAULTS, SettingsRefused, check_header, check_logo, from_blueprint
 from .store import Saved, StoreUnavailable, VersionConflict, digest
 
 log = logging.getLogger("doctemplates")
 SETTINGS_PATH = "/v1/settings/document-templates"
-ROUTES = {("GET", SETTINGS_PATH): "read", ("POST", SETTINGS_PATH): "save"}
+CHECK_PATH = "/v1/documents/print-check"
+ROUTES = {("GET", SETTINGS_PATH): "read", ("POST", SETTINGS_PATH): "save", ("POST", CHECK_PATH): "check"}
 MAX_BODY_BYTES = 4096
+MAX_INVOICE_ID = 140
 MAX_RETRY_AFTER_S = 300
 # Proposed: 60 reads and checks and 10 saves per person and minute; 600 calls and 60 saves per company.
 RULES = (RateRule("template_call", "tenant", 60, 600), RateRule("template_read", "user", 60, 60),
@@ -51,6 +54,8 @@ class Dependencies:
     counter: Any  # readroutes SecurityCounter
     slots: Any  # readroutes SlotPool
     assets: Any = None  # (tenant id, asset id) -> asset record or None; without it no own logo can be chosen (SEC-006)
+    invoices: Any = None  # (session, invoice id) -> the invoice as that person may read it, in the renderers' shape
+    packs: Any = None  # country code -> country pack
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     time_limit_s: float = 5.0
     origin_scheme: str = "https"
@@ -110,7 +115,7 @@ def _handle(deps, name: str, path: str, query: str, h: dict, host: str, body: by
     if name == "read":
         return answer(200, _read(deps, session))
     data = _body(h, body)
-    return answer(200, _save(deps, session, data))
+    return answer(200, _save(deps, session, data) if name == "save" else _check(deps, session, data))
 
 
 def _body(h: dict, raw: bytes) -> dict:
@@ -210,6 +215,25 @@ def _save(deps, session: Session, data: dict) -> dict:
         log.exception("document templates: the settings cannot be saved")
         raise _Refusal(503, "DTP-006") from None
     return _wire(saved.version, saved.settings, True)
+
+
+# ---- the check before printing --------------------------------------------------------------------------------------
+
+def _check(deps, session: Session, data: dict) -> dict:
+    invoice_id = data.get("invoiceId")
+    if set(data) != {"invoiceId"} or not isinstance(invoice_id, str) or not 0 < len(invoice_id) <= MAX_INVOICE_ID \
+            or invoice_id != invoice_id.strip() or not invoice_id.isprintable():
+        raise _Refusal(400, "bad_request")
+    if deps.invoices is None or deps.packs is None:
+        raise _Refusal(503, "DTP-006")
+
+    def work():
+        invoice = deps.invoices(session, invoice_id)
+        return None if invoice is None else print_gate.verdict(invoice, deps.packs)
+    code = _ask(deps, session.tenant_id, work)
+    if code is None:  # missing and not allowed answer alike
+        raise _Refusal(403, "DTP-007")
+    return {"invoiceId": invoice_id, "allowed": code in print_gate.PRINTABLE, "code": code}
 
 
 # ---- audit ----------------------------------------------------------------------------------------------------------

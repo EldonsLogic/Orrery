@@ -184,6 +184,7 @@ tbody tr:has(.emptyCell):hover {
   block-size: var(--space-3);
   margin-block-start: calc(var(--space-3) / -2);
   margin-inline: auto;
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text);
 }

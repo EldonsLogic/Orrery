@@ -151,7 +151,11 @@ describe('Table.module.css on a phone', () => {
     expect(css).toMatch(/\.after \{[^}]*inset-inline-end: var\(--table-bar-inline, 0px\);/);
   });
   it('draws the arrow as a mark, not as a button', () => {
-    expect(css.match(/\.chip \{[^}]*\}/)![0]).not.toMatch(/border|cursor/);
+    // Rounded, so that no hard corner stands over the frame; no outline and no pointer.
+    const chip = css.match(/\.chip \{[^}]*\}/)![0];
+    const round = 'border-radius: var(--radius-md);';
+    expect(chip).toContain(round);
+    expect(chip.replace(round, '')).not.toMatch(/border|cursor/);
   });
   it('prints without signs and draws no shadow', () => {
     expect(css).toMatch(/@media print\s*\{\s*\.more\s*\{\s*display: none/);

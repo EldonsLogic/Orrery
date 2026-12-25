@@ -296,7 +296,9 @@ describe('payroll i18n, tokens and names', () => {
     expect([...a.keys()].sort()).toEqual([...e.keys()].sort());
     for (const [k, v] of a) {
       if (k !== 'payslip.languages.en') expect(v).toMatch(/[؀-ۿ]/);
-      expect(v.match(/\{\w+\}/g)?.sort()).toEqual(e.get(k)!.match(/\{\w+\}/g)?.sort());
+      // By name: a plural message repeats a placeholder once per form, and Arabic has more forms than English.
+      const names = (s: string) => [...new Set(s.match(/\{\w+\}/g))].sort();
+      expect(names(v), k).toEqual(names(e.get(k)!));
     }
   });
   it('takes every font weight from a token', () => {

@@ -183,7 +183,8 @@ describe('the practice company', () => {
     expect(rows[0]!.textContent).toContain('6,444.28');
     expect(rows[0]!.textContent).toContain(m.month.notYet);
     expect(rows[4]!.textContent).toContain('0.00');
-    expect(host.textContent).toContain(fixture.notices.company[locale]);
+    // the company sentence is said above the page by GroupNotice, so the page does not say it again
+    expect(host.textContent).not.toContain(fixture.notices.company[locale]);
     expect(await axeClean()).toEqual([]);
   });
   it('lists the orders the approval rules stopped first, with who approves in order', async () => {

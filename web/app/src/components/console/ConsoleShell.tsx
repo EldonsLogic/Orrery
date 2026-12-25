@@ -20,6 +20,31 @@ export const isCurrentConsolePath = (href: string, pathname: string): boolean =>
   return h === '/console' ? p === h : p === h || p.startsWith(`${h}/`);
 };
 
+/** The strip that marks the staff realm. */
+function Realm() {
+  const t = useTranslations('console.realm');
+  return (
+    <div className={styles.realm}>
+      <Icon name="lock" />
+      <strong className={styles.realmLabel}>{t('label')}</strong>
+      <span className={styles.realmNote}>{t('note')}</span>
+    </div>
+  );
+}
+
+/** A console page inside another frame, which has the navigation and the main landmark (the online judge demo, WEB-062). */
+export function StaffFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className={styles.inside} data-realm="staff">
+      <Realm />
+      <div className={styles.main}>
+        <GrantBanner />
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Staff back office frame (WEB-029 design): a solid staff-realm strip on every page, denied or not, so a team member never
  * mistakes it for a tenant view; one main landmark, role-filtered navigation, the grant banner. A denied session sees the
@@ -31,18 +56,10 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const { locale, setLocale } = useSettings();
   const pathname = usePathname() ?? '';
 
-  const realm = (
-    <div className={styles.realm}>
-      <Icon name="lock" />
-      <strong className={styles.realmLabel}>{t('realm.label')}</strong>
-      <span className={styles.realmNote}>{t('realm.note')}</span>
-    </div>
-  );
-
   if (session.status !== 'ready') {
     return (
       <div className={styles.root} data-realm="staff">
-        {realm}
+        <Realm />
         <main id="main" tabIndex={-1} className={styles.main}>
           <Alert tone="danger" title={t('denied.title')}>
             <p>{t(`denied.reason.${session.reason}`)}</p>
@@ -62,7 +79,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={styles.root} data-realm="staff">
-      {realm}
+      <Realm />
       <header className={styles.topBar}>
         <span className={styles.brand}>
           <Mark size={20} />

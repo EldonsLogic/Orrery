@@ -642,7 +642,27 @@
   },
   "shell": {
     "group": {
-      "welcome": "Welcome back"
+      "heading": {
+        "plan": "Your plan",
+        "practice": "Your practice company",
+        "more": "More of the product",
+        "team": "What our own team uses"
+      },
+      "notice": {
+        "practice": "Sample records for your plan. No real system has been built.",
+        "more": "Sample company, not your plan. Nothing here is saved or sent.",
+        "team": "What our own team would use. Sample customers. Nothing here is saved or sent.",
+        "short": {
+          "practice": "Your practice company",
+          "more": "Sample company, not your plan.",
+          "team": "What our own team would use. Sample customers."
+        }
+      },
+      "onboarding": "Getting started",
+      "console": "Staff console",
+      "welcome": "Welcome back",
+      "email": "Email builder",
+      "below": "More pages below"
     },
     "skip": "Skip to main content",
     "nav": {
@@ -668,7 +688,8 @@
       "departments": "Departments",
       "reports": "Reports",
       "inbox": "Inbox",
-      "approval": "Owner approval"
+      "approval": "Owner approval",
+      "approvals": "Approvals"
     },
     "workspace": {
       "label": "Workspace",
@@ -1708,7 +1729,8 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured to trust an approval",
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
-      }
+      },
+      "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision."
     },
     "realm": {
       "label": "Staff realm",
@@ -2079,6 +2101,10 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "reports": "Reports",
+      "departments": "Departments",
+      "branding": "Branding",
+      "documents": "Document templates",
       "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
@@ -2092,7 +2118,8 @@
       "login": "Sign in",
       "reset-password": "Reset password",
       "projects": "Projects",
-      "inbox": "Inbox"
+      "inbox": "Inbox",
+      "approval": "Owner approval"
     }
   },
   "notCovered": {
@@ -3216,6 +3243,7 @@
     }
   },
   "practice": {
+    "nav": "Build and test month",
     "title": "Your practice company",
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",

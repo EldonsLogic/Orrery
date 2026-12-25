@@ -31,13 +31,14 @@ import answers from './practiceParts.fixture.json';
 type Answer = (typeof answers)['after'];
 // The answers differ in which names they carry; the pages read each as one shape.
 const data = answers as unknown as Record<keyof typeof answers, Answer>;
-const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], samples: [] as string[] }));
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[], samples: [] as string[] }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
   const mine = /^\/(home|reports|departments)\//;
   return {
     ...real,
     demoPageOf: (path: string) =>
+      pages.missing.includes(path) ? undefined :
       pages.samples.includes(path) ? { path, group: 'more', ready: true } :
       mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
   };
@@ -98,6 +99,7 @@ const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], [
 beforeEach(() => {
   pages.group = 'practice';
   pages.extra = [];
+  pages.missing = [];
   pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
@@ -207,10 +209,12 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
+    pages.missing = ['/notifications/'];
     await mount(<HomeView />, locale);
     expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
     expect(links()).not.toContain('/notifications/');
-    pages.extra = ['/notifications/', '/ask/'];
+    pages.missing = [];
+    pages.extra = ['/ask/'];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);

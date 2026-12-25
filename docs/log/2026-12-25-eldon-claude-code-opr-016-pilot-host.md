@@ -23,6 +23,7 @@ The reminder agent of ADR-0130 now runs: a host takes it through the scheduler o
 - OPR-016: tests first (host, usage store, texts, scheduler), then the code. Results and the guards taken out one by one are in the PR.
 - OPR-016, first security review (different model): 1 High, 2 Medium, 4 Low, all closed in one push. Every unpaid invoice gets its turn (new `turns.py`, a test with 400 invoices over 28 days); the four lookups of the scheduler have a time limit; a total of outside calls next to the share per company (new `test_pilot_calls.py`); names on one line, an invoice without a readable name is left out and counted; the rights are asked once more before the drafts are kept; texts corrected in both languages.
 - OPR-016, re-check: 1 Medium (a stop during the last look at the rights still left the drafts), closed: the switch, the grant and the schedule are looked at before each of those reads and after the last, the owner's stop in one step with the put; a withheld run counts no draft.
+- OPR-016, third check: passed. One sentence of ADR-0130 item 8 corrected: a draft that slips in during the last look is marked as stopped after a flag or a revoke that still holds, and carries no mark after a newer version of the grant.
 
 ## Decisions
 - [ADR-0130](../decisions/ADR-0130-first-pilot-agent-draft-only-receivables-reminder.md) items 7 to 10 and [ADR-0064](../decisions/ADR-0064-scheduled-agent-authority-and-budgets.md) item 12. Both ADRs stay Proposed; the status text of ADR-0130 is unchanged.

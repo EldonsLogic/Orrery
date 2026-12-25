@@ -25,7 +25,7 @@ RUN = rf"(?:(?<!\d)\d{{1,3}}(?:{_GROUP})+(?:[.,]+\d+)*|(?!(?<!\d)\d{{1,3}}{_GROU
 # "0551234567" is a phone number or a code.
 _CLEAR = re.compile(r"(?![1-9]\d{0,2}\.\d{3}$|0\d{3})(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?")
 MAX_DIGITS = 15  # a float keeps this many as typed; a longer number would be rounded
-PERCENT_AFTER = re.compile(r"\s*(?:[%\u066a]|per ?cent|pct\b|(?:ب|في ?)ال(?:مي[هة]|م[اي]?ئ[هة]))")
+PERCENT_AFTER = re.compile(r"\s*(?:[%\u066a]|per ?cent|pct\b|(?:ب|في|ف) ?ال(?:مي[هة]|م[اي]?ئ[هة]))")
 
 
 def number_copy(text: str) -> str:
@@ -127,7 +127,7 @@ def _tokens(copy: str) -> list:
         if word not in _KINDS and word[0] in "ابل":
             for front in ("ال", "لل", "ب", "ل"):
                 rest = word[len(front):]
-                percent = front == "ال" and _KINDS.get(rest) == ("hundreds", 100) and re.search(r"(?:^|\s)(?:في|ف)\s+$", copy[max(0, a - 6):a])
+                percent = front == "ال" and _KINDS.get(rest) == ("hundreds", 100) and re.search(r"(?:^|\s)(?:في|ف|ب)\s+$", copy[max(0, a - 6):a])
                 if word.startswith(front) and rest in _KINDS and _KINDS[rest][0] not in ("and", "to", "before") and rest not in _NO_PREFIX and not percent:
                     if front in ("ل", "لل"):
                         add("to", 0, a, a + 1, "ل")

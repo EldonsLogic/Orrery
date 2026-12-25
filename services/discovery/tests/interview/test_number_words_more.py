@@ -75,7 +75,7 @@ def test_a_typed_answer_with_one_number_in_digits_is_still_the_answer():
     for q in (LIMIT, CATALOG.get("q_po_threshold")):
         assert parse_deterministic(q, "Any order above 75,000 needs my approval, I'm the owner.") == {q.id: 75000}
         assert parse_deterministic(q, "in one run above 50,000") == {q.id: 50000}
-    assert parse_deterministic(PERCENT, "خصم 10 ب المية") == {PERCENT.id: 10}
+    assert parse_deterministic(PERCENT, "خصم 10 ب المية") == {PERCENT.id: 10} and not stated(LIMIT, "خصم 10 ب المية")
     assert parse_deterministic(BRANCHES, "50k a month from 3 branches") == {"branches": 3}  # only a limit is an amount
 
 

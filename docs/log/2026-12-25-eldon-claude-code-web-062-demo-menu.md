@@ -32,3 +32,9 @@ Unknown.
 
 ## Next step
 WEB-062: the session and the bar, stacked on this branch; then the words of the pages.
+
+## After the first review (claude-sonnet-5-6)
+- The pages of the demo are named in the tab only in a build of the demo; in every other build their addresses are not found and keep the product's name.
+- "No real system has been built." stands in the line above every page of the practice company, also in the short one, once (ADR-0141 item 7). The notifications page leaves the sentence to that line.
+- The sentence about a test email is whole when the person has no name to show.
+- The pull request is Tier 3: in a build of the demo it puts a fixed owner where the product's session stands. Such a build goes online only together with #1067.

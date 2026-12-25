@@ -144,7 +144,8 @@ def test_a_notifier_without_notify_is_refused():
 def test_notice_carries_ids_and_codes_only():
     n = notice_for("t_acme", "sch_1", "u_1", "budget_exhausted", 2, 1000)
     assert set(json.loads(json.dumps(n.as_dict()))) == {"notice_id", "tenant_id", "schedule_id", "owner_id", "reason",
-                                                         "version", "at", "agent_role", "drafts", "message_key"}
+                                                         "version", "at", "agent_role", "drafts", "owner_told",
+                                                         "message_key"}
     assert n.notice_id == "sch_1_v2_suspended" and set(PAUSES) == {"owner_permission_lost", "budget_exhausted",
                                                                "repeated_failures"}
     with pytest.raises(ValueError):

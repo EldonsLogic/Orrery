@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
 from . import authority as A
-from .admin_notice import AgentNotice, notice_for
+from .admin_notice import AgentNotice, NoTenantAdmins, notice_for
 from .allowlist import resolve_allowlist
 from .kill_switch import RunGate
 from .model_call_fake import DATA_CLASSES, REF_TRUST, ModelCallRefused, content_hash
@@ -930,9 +930,11 @@ class Scheduler:
             if attempts == 0 or wait > _notice_wait(attempts - 1):
                 log.error("notice %s not delivered (attempt %d, next in %d s): %s", notice_id, attempts + 1, wait,
                           type(exc).__name__)
-            if wait >= NOTICE_MAX_BACKOFF_S and not alerted and self._alert("notice_stuck", tenant_id, fields[2]):
+            told = isinstance(exc, NoTenantAdmins) and exc.owner_told
+            rang = wait >= NOTICE_MAX_BACKOFF_S and not alerted and self._alert("notice_stuck", tenant_id, fields[2])
+            if told or rang:
                 with self._tx() as db:
-                    db.set_alerted(tenant_id, notice_id)
+                    db.mark_notice(tenant_id, notice_id, told, rang)
             return
         with self._tx() as db:
             db.drop_notice(tenant_id, notice_id, fields[4])

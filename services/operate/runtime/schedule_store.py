@@ -97,13 +97,15 @@ MIGRATIONS = (                                                    # forward only
     ("ALTER TABLE notice ADD COLUMN drafts INTEGER NOT NULL DEFAULT 0",
      # 1 once the platform was alerted that it cannot be delivered
      "ALTER TABLE notice ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0",
+     # 1 when it is a pause that only the admins are still to be told of
+     "ALTER TABLE notice ADD COLUMN owner_told INTEGER NOT NULL DEFAULT 0",
      # when the owner was last told of each way a run can end: {reason: time}
      "ALTER TABLE schedule ADD COLUMN told TEXT NOT NULL DEFAULT '{}'"),
     # its last runs in a row that ended with their process
     ("ALTER TABLE schedule ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",),
 )
 _NOTICE = ("n.notice_id, n.tenant_id, n.schedule_id, n.owner_id, n.reason, n.version, n.at, s.agent_role, n.drafts, "
-           "n.attempts, n.alerted FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
+           "n.owner_told, n.attempts, n.alerted FROM notice n JOIN schedule s ON s.tenant_id=n.tenant_id AND s.id=n.schedule_id")
 
 
 class ScheduleStore:
@@ -317,7 +319,7 @@ class Tx:
                         attempts, alerted))
 
     def notices(self, tenant_id: str) -> list:
-        return [r[:-2] for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
+        return [(*r[:-3], r[-3] == 1) for r in self.c.execute(f"SELECT {_NOTICE} WHERE n.tenant_id=? ORDER BY n.rowid", (tenant_id,))]
 
     def take_notice(self, tenant_id: str, notice_id: str, now: float, wait) -> tuple | None:
         """Its fields, the attempts before this one and whether the platform was alerted, for the one worker that sends it
@@ -326,13 +328,14 @@ class Tx:
                              (tenant_id, notice_id, now)).fetchone()
         if row is None:
             return None
-        *fields, attempts, alerted = row
+        *fields, owner_told, attempts, alerted = row
         self.c.execute("UPDATE notice SET attempts=attempts+1, due=? WHERE tenant_id=? AND notice_id=?",
                        (now + wait(_whole(attempts)), tenant_id, notice_id))
-        return fields, attempts, alerted == 1
+        return (*fields, owner_told == 1), attempts, alerted == 1
 
-    def set_alerted(self, tenant_id: str, notice_id: str) -> None:
-        self.c.execute("UPDATE notice SET alerted=1 WHERE tenant_id=? AND notice_id=?", (tenant_id, notice_id))
+    def mark_notice(self, tenant_id: str, notice_id: str, owner_told: bool, alerted: bool) -> None:
+        self.c.execute("UPDATE notice SET owner_told=MAX(owner_told, ?), alerted=MAX(alerted, ?) WHERE tenant_id=? "
+                       "AND notice_id=?", (owner_told, alerted, tenant_id, notice_id))
 
     def drop_notice(self, tenant_id: str, notice_id: str, reason: str) -> None:
         """Only while it still says `reason`: another worker may have put the true end of the run there meanwhile."""

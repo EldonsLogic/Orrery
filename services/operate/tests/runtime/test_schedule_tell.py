@@ -6,7 +6,7 @@ import logging
 import pytest
 
 from runtime import schedule as S
-from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, NoTenantAdmins, notice_for
+from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, notice_for
 from runtime.kill_switch import Grant
 from runtime.schedule import Principal, ReadRefused
 from runtime.schedule_store import ScheduleStore
@@ -311,10 +311,38 @@ def test_an_unknown_answer_is_not_nobody(roles, admins):
     assert sent == []
 
 
-def test_a_company_without_an_admin_keeps_the_notice():
-    n = AppNotifier(lambda t: (), lambda t, u: ("sales",), [].append)
-    with pytest.raises(NoTenantAdmins):
-        n.notify(notice_for("t_acme", "sch_1", "u_1", "budget_exhausted", 1, 0))
+def test_in_a_company_without_an_admin_the_owner_is_told_of_the_pause_once_and_the_admins_when_there_is_one():
+    w = World()
+    sch = w.s.create(OWNER, **ROOM)
+    w.admins["t_acme"], w.roles["u_1"] = (), ("viewer",)
+    quarters(w, quiet, 0, 3)
+    assert w.told == [("paused_permission", ["u_1"])] and w.alerts == [("notice_stuck", "t_acme", sch.id)]
+    assert [n.owner_told for n in w.s.pending_notices("t_acme")] == [True], "kept for the admins"
+    w.admins["t_acme"] = ("u_new", "u_1")
+    quarters(w, quiet, 3, 5)
+    assert w.told[1:] == [("paused_permission", ["u_new"])] and w.s.pending_notices("t_acme") == ()
+
+
+def test_an_owner_who_left_a_company_without_an_admin_is_not_told_of_the_pause():
+    w = World()
+    w.s.create(OWNER, **ROOM)
+    w.admins["t_acme"], w.roles["u_1"] = (), ()
+    w.tick(quiet, 1000)
+    assert w.told == [] and len(w.s.pending_notices("t_acme")) == 1
+
+
+def test_a_pause_that_the_owner_could_not_be_told_of_is_told_later():
+    w = World()
+    w.s.create(OWNER, **ROOM)
+    w.admins["t_acme"], w.roles["u_1"] = (), ("viewer",)
+    w.down.add("agent.notice_sent")
+    w.tick(quiet, 1000)
+    w.down.clear()
+    w.tick(quiet, 1000 + HOUR)
+    assert w.told == [("paused_permission", ["u_1"])]
+
+
+def test_the_notifier_needs_all_three_ports():
     for missing in range(3):
         with pytest.raises(TypeError):
             AppNotifier(*[None if i == missing else (lambda *a: ()) for i in range(3)])
@@ -326,7 +354,7 @@ def test_a_notice_holds_ids_and_codes_and_never_an_amount_or_a_text():
     assert AgentNotice(**ok).message_key == "notifications.agents.run_drafts"
     for bad in (dict(reason="free text"), dict(drafts=0), dict(drafts=True), dict(reason="run_done"),
                 dict(notice_id="sch_1_v2_suspended"), dict(notice_id="srun_sch_2_v2_7_end"),
-                dict(notice_id="srun_sch_1_v2_7_end\n"), dict(agent_role=None)):
+                dict(notice_id="srun_sch_1_v2_7_end\n"), dict(agent_role=None), dict(owner_told=1)):
         with pytest.raises(ValueError):
             AgentNotice(**ok | bad)
     assert not RUN_ENDS & set(PAUSES)

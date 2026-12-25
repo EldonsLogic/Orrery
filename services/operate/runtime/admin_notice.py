@@ -25,7 +25,11 @@ MAX_RECIPIENTS = 100
 
 
 class NoTenantAdmins(Exception):
-    """The tenant has no admin on record: the notice cannot be delivered and stays pending."""
+    """The tenant has no admin on record: the notice stays pending for one. `owner_told`: the owner has it already."""
+
+    def __init__(self, owner_told: bool = False):
+        super().__init__()
+        self.owner_told = owner_told
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,7 @@ class AgentNotice:
     at: float | None
     agent_role: str = ""                                          # the owner needs it to see a run
     drafts: int = 0
+    owner_told: bool = False                                      # of a pause: only the admins are still to be told
 
     def __post_init__(self):
         if self.reason not in PAUSES and self.reason not in RUN_ENDS:
@@ -46,7 +51,7 @@ class AgentNotice:
         if not (all(isinstance(v, str) and v for v in (self.tenant_id, self.schedule_id, self.owner_id))
                 and type(self.version) is int and isinstance(self.agent_role, str)
                 and (self.at is None or (type(self.at) in (int, float) and math.isfinite(self.at)))
-                and type(self.drafts) is int and (self.drafts > 0) == (self.reason == "run_drafts")
+                and type(self.owner_told) is bool and type(self.drafts) is int and (self.drafts > 0) == (self.reason == "run_drafts")
                 and self._names_itself()):
             raise ValueError("malformed notice")
 
@@ -88,17 +93,23 @@ class AppNotifier:
         self._admins_of, self._roles_of, self._emit = admins_of, roles_of, emit
 
     def notify(self, notice: AgentNotice) -> None:
-        roles = _ids(self._roles_of(notice.tenant_id, notice.owner_id))
+        """In a company without an admin the owner is told of a pause, once, and the notice waits for an admin."""
+        roles, admins = _ids(self._roles_of(notice.tenant_id, notice.owner_id)), None
         if notice.reason in PAUSES:
             admins = _ids(self._admins_of(notice.tenant_id))
-            if not admins:
-                raise NoTenantAdmins(notice.tenant_id)
-            people = [notice.owner_id, *admins] if roles else list(admins)
+            people = [a for a in admins if not (notice.owner_told and a == notice.owner_id)]
+            if roles and not notice.owner_told:
+                people.insert(0, notice.owner_id)
         else:
             people = [notice.owner_id] if notice.agent_role in roles else []
-        if not people:
+        if people:
+            self._tell(notice, people)
+        elif admins != ():
             log.info("notice %s: nobody may see it any more", notice.notice_id)
-            return
+        if admins == ():
+            raise NoTenantAdmins(owner_told=bool(people))
+
+    def _tell(self, notice: AgentNotice, people: list) -> None:
         self._emit({"type": "agent.notice_sent", "tenant_id": notice.tenant_id, "subject": notice.schedule_id, "data": {
             "notice_id": notice.notice_id, "schedule_id": notice.schedule_id, "owner_id": notice.owner_id,
             "kind": notice.kind, "drafts": notice.drafts, "at": notice.at,
@@ -131,7 +142,7 @@ class FakeAdminNotifier:
             return
         admins = self._admins.get(notice.tenant_id, ())
         if not admins:
-            raise NoTenantAdmins(notice.tenant_id)
+            raise NoTenantAdmins
         self.sent.append(notice)
         for user in admins:
             self.inbox.setdefault(user, []).append(notice)

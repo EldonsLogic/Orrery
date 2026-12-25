@@ -174,3 +174,9 @@ WEB-062: security review and line-by-line review of the new addresses, then the 
 - The container file fetches no build program of its own. A passcode that is easy to guess stops the start.
 - A call the provider refused before it read it costs our limits nothing, and a founder is told; every other failure keeps its worst case charged.
 - Checks: the five test files of the service were red before (55 tests) and pass now.
+
+## 2026-12-25, judges in one room who send at the same moment
+- A chat message that finds the money of its address or of the day set aside for others waits up to 20 seconds, first come, first served: at most eight of one address, ten in all. No amount changed. Ten at once are all read by the scripted AI; before, six were.
+- Money that is spent is no reason to wait: the interview goes on at once, one question at a time. What a stopped service had set aside counts as spent.
+- A judge who closes the page, presses stop or signs out leaves the line; the space is made again from what was stored before the message.
+- Each rule of the review and of the line was broken once in a copy of the repo, and a named test went red for each. The share by who opened the space and a passcode with few different characters had no test of their own before and have one now.

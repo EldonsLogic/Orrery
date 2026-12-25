@@ -149,6 +149,8 @@ def test_one_address_shares_its_money_and_its_new_spaces():
     for _ in range(2):
         with pytest.raises(SpendRefused, match="source"):
             s.hold(b, 60, HOME)
+        with pytest.raises(SpendRefused, match="source"):
+            s.hold(b, 60, "on the way")  # nor does another network: the spaces were opened at home
         s.close_space(a)  # leaving gives nothing back
     s.hold(other, 60, "the digest of the office")
     with pytest.raises(SourceLimitReached):
@@ -185,6 +187,37 @@ def test_without_the_address_of_the_request_no_money_is_held(address):
     with pytest.raises(SpendRefused):
         s.hold(s.open_space("a")[0], 1, address)
     assert s.spent() == 0
+
+
+def test_a_refusal_says_whether_the_money_is_spent_or_only_set_aside_for_running_calls():
+    s = Store(":memory:", Limits(source_micro_usd=100))
+    a, b = s.open_space("home")[0], s.open_space("home")[0]
+    running = s.hold(a, 60, HOME)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 60, HOME)
+    assert (said.value.limit, said.value.soon) == ("source", True)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 101, HOME)  # more than the whole share
+    assert not said.value.soon
+    s.settle(running, 60)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 60, HOME)
+    assert (said.value.limit, said.value.soon) == ("source", False)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(b, 1, HOME, turn=False)  # there is money, and somebody waits for it
+    assert (said.value.limit, said.value.soon) == ("", True) and s.spent() == 60
+
+
+def test_what_a_stopped_service_had_set_aside_is_spent_and_nobody_waits_for_it(tmp_path):
+    lim = Limits(source_micro_usd=100)
+    s = Store(tmp_path / "x.sqlite", lim)
+    sid = s.open_space("home")[0]
+    s.hold(sid, 60, HOME)
+    s._db.close()
+    s = Store(tmp_path / "x.sqlite", lim)
+    with pytest.raises(SpendRefused) as said:
+        s.hold(sid, 60, HOME)
+    assert not said.value.soon and s.spent() == 60
 
 
 def test_the_digest_of_the_address_beside_a_cost_is_gone_the_next_day_and_the_cost_stays():

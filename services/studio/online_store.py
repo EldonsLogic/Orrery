@@ -31,11 +31,12 @@ class SourceLimitReached(LimitReached):
 
 class SpendRefused(Exception):
     """This AI call is not sent: it could pass a spending limit, or the ledger cannot tell. `limit` is the name of that limit,
-    "store" after a database error, or "" for an unknown space or a wrong amount."""
+    "store" after a database error, or "" for an unknown space or a wrong amount. `soon`: the money is only set aside for calls
+    that are running now, so it may be free again in a moment."""
 
-    def __init__(self, limit: str = ""):
+    def __init__(self, limit: str = "", soon: bool = False):
         super().__init__(limit)
-        self.limit = limit
+        self.limit, self.soon = limit, soon
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class Store:
                                     ("spend", "source", "TEXT NOT NULL DEFAULT ''")):
             if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:  # a disk of an earlier version
                 self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        self._db.execute("UPDATE spend SET settled = 1 WHERE settled = 0")  # calls of an earlier run: nobody settles them now, so they stay charged
 
     def _hash(self, token: str) -> str:
         return hashlib.sha256(f"{self.gate}.{token}".encode("utf-8")).hexdigest()
@@ -209,10 +211,11 @@ class Store:
         with self._lock:
             return self._db.execute(sql + (" WHERE space = ?" if sid else ""), (sid,) if sid else args).fetchone()[0]
 
-    def hold(self, sid: str, worst: int, source: str) -> int:
+    def hold(self, sid: str, worst: int, source: str, turn: bool = True) -> int:
         """Charges the most one call can cost before it is sent, so calls at the same time, or a crash, cannot pass a
         limit. `settle` corrects it afterwards; a hold that is never settled stays charged. `source` is the digest for today of
         the address that asks: its share is counted by who spends today and also by who opened the space, whichever is more.
+        Without `turn` somebody else waits for the same money, so nothing is charged and the refusal says whether to wait.
         SpendRefused means no call, also for a space without a row, a missing address, a full disk and any other database
         error; so does whatever else is raised here."""
         if type(worst) is not int or worst <= 0 or type(source) is not str or not source:
@@ -222,22 +225,27 @@ class Store:
             with self._lock:
                 if self._db.execute("SELECT 1 FROM spaces WHERE id = ? AND closed = 0", (sid,)).fetchone() is None:
                     raise SpendRefused()
-                opened = self._db.execute(
-                    "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE space IN (SELECT id FROM spaces WHERE source = "
-                    "(SELECT source FROM spaces WHERE id = ?))", (sid,)).fetchone()[0]
-                space, here, day, total = self._db.execute(
-                    "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
-                    "COALESCE(SUM(CASE WHEN day = ? AND source = ? THEN micro_usd END), 0), "
-                    "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend",
-                    (sid, today, source, today)).fetchone()
-                lim = self.limits
-                for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
-                                         ("source", max(opened, here), lim.source_micro_usd), ("space", space, lim.space_micro_usd)):
-                    if used + worst > most:
-                        raise SpendRefused(name)
+                passed = self._passed(sid, worst, source, today, False)
+                if passed or not turn:
+                    raise SpendRefused(passed, soon=not self._passed(sid, worst, source, today, True))
                 return self._db.execute("INSERT INTO spend (space, day, micro_usd, source) VALUES (?, ?, ?, ?)", (sid, today, worst, source)).lastrowid
         except sqlite3.Error as exc:
             raise SpendRefused("store") from exc
+
+    def _passed(self, sid: str, worst: int, source: str, today: int, spent: bool) -> str:
+        """The limit that `worst` more would pass, or "". `spent`: without what is set aside for the calls that are running."""
+        opened = self._db.execute(
+            "SELECT COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ? AND space IN (SELECT id FROM spaces WHERE source = "
+            "(SELECT source FROM spaces WHERE id = ?))", (spent, sid)).fetchone()[0]
+        space, here, day, total = self._db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN space = ? THEN micro_usd END), 0), "
+            "COALESCE(SUM(CASE WHEN day = ? AND source = ? THEN micro_usd END), 0), "
+            "COALESCE(SUM(CASE WHEN day = ? THEN micro_usd END), 0), COALESCE(SUM(micro_usd), 0) FROM spend WHERE settled >= ?",
+            (sid, today, source, today, spent)).fetchone()
+        lim = self.limits
+        return next((name for name, used, most in (("total", total, lim.total_micro_usd), ("day", day, lim.day_micro_usd),
+                                                   ("source", max(opened, here), lim.source_micro_usd), ("space", space, lim.space_micro_usd))
+                     if used + worst > most), "")
 
     # ----- alerts ------------------------------------------------------------------------------------------------
     def claim_alert(self, kind: str, tries: int) -> bool:

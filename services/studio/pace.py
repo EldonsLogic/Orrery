@@ -13,6 +13,8 @@ import time
 from collections import Counter, OrderedDict
 from contextlib import contextmanager
 
+from .online_store import SpendRefused
+
 SPACE_RATE, SPACE_AT_ONCE = (60, 2.0), 3  # (requests at one moment, then this many a second); requests being answered
 ADDRESS_RATE, ADDRESS_AT_ONCE = (300, 10.0), 6  # more than the four practice companies that may be made or wait, so a room can still read
 ALL_AT_ONCE = 12  # of the 48 threads (Dockerfile), counting those that wait
@@ -21,11 +23,62 @@ ARRIVING = 16  # request bodies of one address on their way at one moment: a slo
 WAITING, PATIENCE = 4, 2.0  # requests of one address that may wait for one of its places, and for how many seconds
 # Questions and lists of reminders: (at one moment, then this many a second). 19 judges at one address asked 153 times in a minute.
 WORK_SPACE, WORK_ADDRESS = (20, 0.2), (200, 3.0)
+# Chat messages that may wait until money set aside for others is free again (`Line`): of one address, of all, and for how many seconds. An
+# address has money for six at once, so even two of them together, with everybody who waits, leave places of MESSAGES_AT_ONCE free.
+LINE_ADDRESS, LINE_ALL, LINE_SECONDS, LOOK_SECONDS = 8, 10, 20.0, 0.5
 KNOWN = 10_000  # visitors remembered; the longest silent one is forgotten first
 
 
 class Busy(Exception):
     """Nothing was done for this request; it can be sent again."""
+
+
+class Gone(BaseException):
+    """The visitor left while their message waited. No part between here and the request may answer in its place, so it is no `Exception`."""
+
+
+class _Waiting:
+    def __init__(self, address: str):
+        self.address, self.limit, self.waits = address, "", False
+
+
+class Line:
+    """First come, first served, for the AI money of an address and of the day. The worst case is set aside while a message is read, so for some
+    seconds there may be none left for the next judge in the same room."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._moved, self._line = clock, threading.Condition(), []
+
+    def moved(self) -> None:
+        """Money came back."""
+        with self._moved:
+            self._moved.notify_all()
+
+    def hold(self, address: str, attempt, gone=None):
+        """What `attempt(turn)` returns once it is this message's turn and there is money, or its `SpendRefused`: at once when the money is
+        spent, when too many wait or without `gone`, and after LINE_SECONDS. `gone()` tells that the visitor left."""
+        me = _Waiting(address)
+        with self._moved:
+            until = self._clock() + LINE_SECONDS
+            self._line.append(me)
+            try:
+                while True:
+                    before = self._line[:self._line.index(me)]
+                    try:
+                        return attempt(not any(w.address == address or w.limit in ("day", "total") for w in before))
+                    except SpendRefused as exc:
+                        others = [w for w in before if w.waits]
+                        full = len(others) >= LINE_ALL or sum(w.address == address for w in others) >= LINE_ADDRESS
+                        left = until - self._clock()
+                        if not exc.soon or gone is None or left <= 0 or (full and not me.waits):
+                            raise
+                        me.limit, me.waits = exc.limit, True
+                    if gone():
+                        raise Gone()
+                    self._moved.wait(min(left, LOOK_SECONDS))
+            finally:
+                self._line.remove(me)
+                self._moved.notify_all()
 
 
 class Pace:

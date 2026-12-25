@@ -19,6 +19,7 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -40,7 +41,7 @@ from .demo_phone import TestPhone
 from .notify import Notifier, webhook
 from .digests import content_digest, deciding, worked_out_anew
 from .online_answers import ASK_BYTES, Answers, Refused, accountant_rows, tool_rows
-from .pace import Busy, Pace
+from .pace import Busy, Gone, Line, Pace
 from .online_store import DAY, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 from .review import PLANNED_DIGEST
 from .server import ENGINE_NAME, StudioConfigError
@@ -102,13 +103,30 @@ _request = threading.local()
 
 
 @contextmanager
-def _asked_from(address: str):
-    """Around one request, in its thread: `ledger` charges what the AI costs to this address."""
-    _request.address = address
+def _asked_from(address: str, gone):
+    """Around one request, in its thread: `ledger` charges what the AI costs to this address. A chat message has `gone`, which tells
+    that its visitor left: it may wait for money that is set aside for others at the moment."""
+    _request.address, _request.gone = address, gone
     try:
         yield
     finally:
-        _request.address = ""
+        _request.address, _request.gone = "", None
+
+
+def _left(env):
+    """Tells whether the visitor closed the page or pressed stop: their end of the connection is closed."""
+    conn = env.get("gunicorn.socket")
+
+    def left() -> bool:
+        if conn is None:
+            return False
+        try:
+            ready = select.poll()
+            ready.register(conn, select.POLLIN)
+            return bool(ready.poll(0)) and not conn.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+    return left
 
 
 def _guessable(passcode: str) -> bool:
@@ -119,23 +137,27 @@ def _guessable(passcode: str) -> bool:
             or any(steps[i] in (-1, 0, 1) and len(set(steps[i:i + 4])) == 1 for i in range(len(steps) - 3)))
 
 
-def ledger(store: Store, sid: str, send, notify):
+def ledger(store: Store, sid: str, send, notify, line: Line):
     """The provider transport behind the stored spending limits: the worst case is charged before the call. It is given back
     only for a refusal that surely cost nothing (`demo_ai.transport`). A founder hears of every refusal, and not of an outage."""
     def call(route, request, ctx):
         size = len(json.dumps(request.payload, ensure_ascii=False).encode("utf-8")) + FRAMING  # a token is a byte or more
         worst = compute_call_cost(RATE, input_tokens=size, output_tokens=request.max_output_tokens).cost_micro_usd
         try:
-            hold = store.hold(sid, worst, getattr(_request, "address", ""))
+            address = getattr(_request, "address", "")
+            hold = line.hold(address, partial(store.hold, sid, worst, address), getattr(_request, "gone", None))
         except SpendRefused as exc:
-            log("ai_limit", space=sid[:8], limit=exc.limit)
-            if exc.limit != "space":  # one judge's own share is no news
+            log("ai_limit", space=sid[:8], limit=exc.limit, soon=exc.soon)
+            if exc.limit not in ("space", "") and not exc.soon:  # one judge's own share is no news, nor is a crowd
                 notify.limit(exc.limit)
             raise ProviderNotReached("spending limit") from None
+        cost = worst  # what a failure costs, unless the provider surely read nothing
         try:
             r = send(route, request, ctx)
+            cost = compute_call_cost(RATE, input_tokens=r.input_tokens, output_tokens=r.output_tokens, cached_tokens=r.cached_tokens).cost_micro_usd
+            return r
         except ProviderNotReached as exc:
-            store.settle(hold, 0)
+            cost = 0
             log("ai_not_reached", space=sid[:8], why=str(exc))  # one of the few words of demo_ai.transport
             notify.limit("provider_busy" if str(exc) == "rate limited" else "provider")
             raise
@@ -145,9 +167,9 @@ def ledger(store: Store, sid: str, send, notify):
             log("ai_failed", space=sid[:8], type=type(exc).__name__)
             notify.limit("provider")
             raise
-        store.settle(hold, compute_call_cost(RATE, input_tokens=r.input_tokens, output_tokens=r.output_tokens,
-                                             cached_tokens=r.cached_tokens).cost_micro_usd)
-        return r  # any other failure leaves the worst case charged
+        finally:
+            store.settle(hold, cost)
+            line.moved()
     return call
 
 
@@ -207,15 +229,15 @@ class Space(DiscoveryRuntime):
 
     labels = WORDS
 
-    def __init__(self, store: Store, sid: str, send, keyed, notify):
+    def __init__(self, store: Store, sid: str, send, keyed, notify, line: Line):
         self.sid, self.store, self.tenant, self._keyed = sid, store, f"tnt_demo_{sid}", keyed
         self.principal = Principal(tenant_id=self.tenant, subject=SUBJECT, role_ids=(OWNER,))
         self._plan = None  # (the answers, the plan they make as text, what is left for a person), see `_build`
         self._lacks = (None, "")  # (those answers, what that plan does not cover as text), see `_not_covered`
         lock = _Answers()
-        ai = SpaceAI(ledger(store, sid, lock.during(send), notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
+        ai = SpaceAI(lock.during(ledger(store, sid, send, notify, line)), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000) if send else _NoAI()
         # For a typed question to the practice company. It reads none of the answers, so it doesn't keep their lock.
-        self.choose = SpaceAI(ledger(store, sid, send, notify), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000).choose if send else None
+        self.choose = SpaceAI(ledger(store, sid, send, notify, line), self.tenant, SUBJECT, store.limits.space_micro_usd / 1_000_000).choose if send else None
         super().__init__(TestPhone(self.tenant, SUBJECT), ai)
         self._lock = lock
         self.busy = threading.Lock()  # one message, decision or restart at a time
@@ -504,13 +526,13 @@ class Space(DiscoveryRuntime):
 
 class Spaces:
     def __init__(self, store: Store, send, keyed, notify):
-        self.store, self._send, self._keyed, self._notify = store, send, keyed, notify
+        self.store, self._send, self._keyed, self._notify, self._line = store, send, keyed, notify, Line()
         self._open: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, sid: str) -> Space:
         with self._lock:
-            space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed, self._notify)
+            space = self._open.pop(sid, None) or Space(self.store, sid, self._send, self._keyed, self._notify, self._line)
             self._open[sid] = space
             for old in list(self._open)[:-MAX_RUNTIMES]:
                 x = self._open[old]
@@ -681,9 +703,14 @@ class App(Answers):
         if path in WAIT_FOR_AI:  # its place is rare, so it is taken when the whole message is here
             env["wsgi.input"] = BytesIO(self._body(env, WAIT_FOR_AI[path]))
         try:
-            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI), _asked_from(self._today(self._source(env))):
+            with self.pace.one(sid, self._source(env), long=path in WAIT_FOR_AI), \
+                    _asked_from(self._today(self._source(env)), _left(env) if path == "/v1/agent/stream" else None):
                 said = route(env)
         except Busy:
+            raise Refused(429, "busy", 2) from None
+        except Gone:  # nobody reads this answer; the space is made again from what was stored before the message
+            log("left_while_waiting", space=sid[:8])
+            self.spaces.drop(sid)
             raise Refused(429, "busy", 2) from None
         if self._sid(env) != sid:  # signed out while this was worked out: nobody gets the answer
             raise Refused(401, "signed_out")

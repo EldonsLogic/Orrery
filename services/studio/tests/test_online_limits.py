@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
 import sys
 import threading
 import time
@@ -295,7 +296,7 @@ def test_a_secret_that_is_easy_to_guess_or_the_passcode_itself_stops_the_host(st
 
 
 @pytest.mark.parametrize("passcode", ["seshnademo2026seshna", "abcdefghabcdefghabcd", "k7Rq-9876543210-mXw2Lp", "aabbccddaabbccddeeff", "xq7ZmPsesamexq7ZmPsesame",
-                                      "k7Rqmmmmmm2vXw9LpTz4hB"])
+                                      "k7Rqmmmmmm2vXw9LpTz4hB", "2914729417927141294712"[:20] + "49"])
 def test_a_passcode_with_little_variety_stops_the_host(static, passcode):
     """L5: a piece that comes twice, a run such as abcde or 54321, or few different characters."""
     assert len(passcode) >= online.MIN_PASSCODE
@@ -510,6 +511,221 @@ def test_a_message_and_a_question_are_charged_to_the_address_they_came_from_toda
     digest = lambda ip: app._keyed("source", str(app.store._now() // 86_400), ip)  # noqa: E731
     assert len(rows) >= 2 and set(rows[:-1]) == {digest("203.0.113.9")} and rows[-1] == digest("203.0.113.77")
     assert "203.0.113" not in json.dumps(app.store._db.execute("SELECT * FROM spend").fetchall())
+
+
+# ------------------------------------------------------------------ a room full of judges sends at one moment
+class Room:
+    """A provider that takes a moment for each message and remembers the most money that was set aside at once."""
+    def __init__(self, seconds=1.5):
+        self.ai, self.seconds, self.app, self.most, self.inside, self.waited = Provider(), seconds, None, 0, 0, 0
+        self._lock = threading.Lock()
+
+    def __call__(self, *request):
+        with self._lock:
+            self.inside += 1
+            self.most = max(self.most, self.app.store.spent())
+        time.sleep(self.seconds)
+        self.waited = max(self.waited, sum(w.waits for w in self.app.spaces._line._line))
+        return self.ai(*request)
+
+
+def together(judges, text=STORY):
+    said = [None] * len(judges)
+
+    def go(i):
+        said[i] = judges[i].send(text)
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(len(judges))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    return said
+
+
+def one_by_one(r) -> bool:
+    return "one question at a time" in "".join(json.loads(x[6:]).get("delta", "") for x in r.raw.decode().splitlines() if x.startswith("data: "))
+
+
+def test_ten_judges_behind_one_address_who_send_at_the_same_moment_are_all_read(make):
+    room = Room()
+    app = room.app = make(room)
+    said = together([Browser(app).sign_in() for _ in range(10)])
+    assert [r.status for r in said] == [200] * 10 and not any(map(one_by_one, said)) and room.inside == 10
+    assert room.waited == 4  # six at once, and nobody else was turned away
+    assert room.most <= app.store.limits.source_micro_usd  # the share of the address holds at every moment
+    assert not app.pace._inside and not app.spaces._line._line
+
+
+def test_who_waits_is_bounded_and_the_rest_hear_at_once(make, monkeypatch):
+    monkeypatch.setattr(pace, "LINE_ADDRESS", 2)
+    room = Room()
+    app = room.app = make(room)
+    said = together([Browser(app).sign_in() for _ in range(10)])
+    assert room.inside == 8 and sum(map(one_by_one, said)) == 2
+
+
+def test_an_address_that_used_up_its_share_hears_so_at_once_and_a_founder_too(make, monkeypatch):
+    ai, heard = Provider(), []
+    app = make(ai)
+    monkeypatch.setattr(app.notify, "limit", heard.append)
+    a, b = Browser(app).sign_in(), Browser(app).sign_in()
+    here = app._today(app._source({"REMOTE_ADDR": "203.0.113.9"}))
+    for cost in (240_000, 240_000, 240_000, 200_000):  # on spaces of earlier days
+        app.store.settle(app.store.hold(app.store.open_space("before")[0], cost, here), cost)
+    app.store.hold(app.store.space_of(a.cookie.split("=")[1]), 10_000, here)  # and something is running
+    began = time.monotonic()
+    assert one_by_one(b.send(STORY)) and time.monotonic() - began < 5 and not ai.calls and heard == ["source"]
+
+
+def test_after_the_longest_wait_the_interview_goes_on_one_question_at_a_time(make, monkeypatch):
+    monkeypatch.setattr(pace, "LINE_SECONDS", 0.6)
+    ai, heard = Provider(), []
+    app = make(ai)
+    monkeypatch.setattr(app.notify, "limit", heard.append)
+    b = Browser(app).sign_in()
+    for _ in range(4):
+        app.store.hold(app.store.open_space("before")[0], 240_000, app._today("203.0.113.9"))
+    assert one_by_one(b.send(STORY)) and not ai.calls and heard == []  # a crowd is no used-up share
+
+
+def test_a_judge_who_leaves_while_waiting_gives_the_place_free_and_can_send_again(make):
+    ai = Provider()
+    app = make(ai)
+    b = Browser(app).sign_in()
+    holds = [app.store.hold(app.store.open_space("before")[0], 240_000, app._today("203.0.113.9")) for _ in range(4)]
+    before = app.store.spent()
+    ours, theirs = socket.socketpair()
+    said = []
+    t = threading.Thread(target=lambda: said.append(b.send(STORY, **{"gunicorn.socket": ours})))
+    t.start()
+    until = time.monotonic() + 10
+    while not any(w.waits for w in app.spaces._line._line) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert app.spaces._line._line and app.pace._inside
+    theirs.close()
+    t.join(5)
+    assert not t.is_alive() and said[0].status == 429 and not app.pace._inside and not app.spaces._line._line
+    assert not ai.calls and app.store.spent() == before
+    assert app.store.space_of(b.cookie.split("=")[1]) not in app.spaces._open  # made again from what was stored before the message
+    for h in holds:
+        app.store.settle(h, 0)
+    assert "Al Noor" in b.say(STORY) and len(ai.calls) == 1  # as if the first one had never been sent
+    ours.close()
+
+
+def test_a_judge_who_waits_can_still_sign_out(make):
+    app = make(Provider())
+    b = Browser(app).sign_in()
+    for _ in range(4):
+        app.store.hold(app.store.open_space("before")[0], 240_000, app._today("203.0.113.9"))
+    said = []
+    t = threading.Thread(target=lambda: said.append(b.send(STORY)))
+    t.start()
+    until = time.monotonic() + 10
+    while not any(w.waits for w in app.spaces._line._line) and time.monotonic() < until:
+        time.sleep(0.02)
+    began = time.monotonic()
+    assert b.call("POST", "/v1/demo/sign-out", {}).status == 200 and time.monotonic() - began < 2
+    t.join(5)
+    assert not t.is_alive() and said[0].status == 401
+
+
+class Money:
+    """`attempt` for the line: `free` calls may go, the others are told to wait."""
+    def __init__(self, limit="source"):
+        self.free, self.limit, self.went = 0, limit, []
+
+    def __call__(self, name, turn):
+        if not turn or not self.free:
+            raise online.SpendRefused(self.limit if turn else "", soon=True)
+        self.free -= 1
+        self.went.append(name)
+        return name
+
+
+def stand(line, money, name, address):
+    t = threading.Thread(target=lambda: line.hold(address, lambda turn: money(name, turn), lambda: False), daemon=True)
+    n = len(line._line)
+    t.start()
+    until = time.monotonic() + 5
+    while (len(line._line) == n or not line._line[-1].waits) and time.monotonic() < until:
+        time.sleep(0.005)
+    return t
+
+
+def test_first_come_first_served_and_nobody_new_goes_ahead():
+    line, money = pace.Line(), Money()
+    waiting = [stand(line, money, n, "home") for n in ("first", "second", "third")]
+    with line._moved:  # money comes back, and at this moment somebody new asks who will not wait
+        money.free = 1
+        with pytest.raises(online.SpendRefused):
+            line.hold("home", lambda turn: money("new", turn))
+        money.free = 1
+    for n in range(1, 4):
+        line.moved()
+        waiting[n - 1].join(5)
+        assert money.went == ["first", "second", "third"][:n]
+        money.free = 1
+
+
+@pytest.mark.parametrize("limit,passes", [("source", True), ("day", False), ("total", False)])
+def test_a_crowd_at_one_address_holds_another_address_up_only_for_the_money_of_all(limit, passes):
+    line, money = pace.Line(), Money(limit)
+    waiting = stand(line, money, "home", "home")
+    with line._moved:
+        money.free = 1
+        if passes:
+            assert line.hold("office", lambda turn: money("office", turn)) == "office"
+            money.free = 1
+        else:
+            with pytest.raises(online.SpendRefused):
+                line.hold("office", lambda turn: money("office", turn))
+    waiting.join(5)
+    assert money.went[-1] == "home"
+
+
+def test_the_line_is_bounded_for_one_address_and_for_all_of_them(monkeypatch):
+    monkeypatch.setattr(pace, "LINE_ADDRESS", 2)
+    monkeypatch.setattr(pace, "LINE_ALL", 3)
+    line, money = pace.Line(), Money()
+    waiting = [stand(line, money, n, "home") for n in (1, 2)]
+    for address, wait in (("home", False), ("office", True), ("shop", False)):
+        if wait:
+            waiting.append(stand(line, money, address, address))
+            continue
+        began = time.monotonic()
+        with pytest.raises(online.SpendRefused):
+            line.hold(address, lambda turn: money(address, turn), lambda: False)
+        assert time.monotonic() - began < 0.4
+    money.free = 3
+    line.moved()
+    for t in waiting:
+        t.join(5)
+    assert not line._line
+
+
+def test_even_two_addresses_with_all_who_wait_leave_places_for_the_others():
+    six = Limits().source_micro_usd // 156_000
+    assert six == 6 and 2 * six + pace.LINE_ALL < pace.MESSAGES_AT_ONCE and pace.LINE_ADDRESS < pace.LINE_ALL
+    assert pace.MESSAGES_AT_ONCE + pace.ALL_AT_ONCE < 48
+
+
+def test_a_question_does_not_wait_and_does_not_go_ahead_of_a_message(make):
+    ai = Provider()
+    app = make(ai)
+    b = Browser(app).sign_in()
+    b.to_plan()
+    assert b.approve().status == 200
+    calls = len(ai.calls)
+    line, money = app.spaces._line, Money()
+    waiting = stand(line, money, "message", app._today("203.0.113.9"))
+    began = time.monotonic()
+    r = b.call("POST", "/v1/demo/ask", {"text": "zorp glim fandango", "lang": "en"})
+    assert r.status == 200 and len(ai.calls) == calls and time.monotonic() - began < 10
+    money.free = 1
+    line.moved()
+    waiting.join(5)
+    assert money.went == ["message"]
 
 
 # ------------------------------------------------------------------ slow bodies

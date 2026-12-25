@@ -126,7 +126,7 @@ chmod 644 /etc/docker/registry/config.yml; systemctl restart docker-registry
 docker build -q -f "$REPO/services/studio/Dockerfile" -t localhost:5000/demo/judges:try "$REPO" > "$WORK/build" 2>&1 || { tail -60 "$WORK/build"; die "the image does not build"; }
 for _ in 1 2 3 4 5; do docker push -q localhost:5000/demo/judges:try > "$WORK/push" 2>&1 && break; sleep 2; done
 IMAGE=$(docker image inspect -f '{{index .RepoDigests 0}}' localhost:5000/demo/judges:try) || { cat "$WORK/push"; die "the image has no fingerprint"; }
-echo "$IMAGE"; docker version -f 'Docker {{.Server.Version}}'; echo "/var/lib/containerd has the rights $(stat -c %a /var/lib/containerd) before our setup"
+echo "$IMAGE"; docker version -f 'Docker {{.Server.Version}}'; dpkg-query -W -f '${Package} ${Version}\n' containerd
 
 say "What stands outside the server"
 openssl rand -hex 16 | tr -d '\n' > "$WORK/secrets/DEMO_PASSCODE"
@@ -224,6 +224,14 @@ from_address() { ip -n visitors route replace 203.0.113.0/24 dev eth0 src "$1"; 
 other_network() { from_address 203.0.113.8; visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network; local said=$?; from_address 203.0.113.7; return $said; }
 proof "  a second network is counted by itself (check_proxy.py --other-network)" other_network
 proof "  this test can fail: from the first network the same line says so" refused visitor python3 "$REPO/services/studio/check_proxy.py" "https://$TRY_HOST" --other-network
+passes_on() {  # the front door as it must not be: it hands on the address that a visitor wrote
+  cp /etc/nginx/nginx.conf "$WORK/nginx.conf"
+  sed -i 's/X-Forwarded-For $remote_addr/X-Forwarded-For $http_x_forwarded_for/' /etc/nginx/nginx.conf; ! cmp -s /etc/nginx/nginx.conf "$WORK/nginx.conf" && nginx -t -q && systemctl reload nginx; sleep 2
+  visitor env PYTHONPATH="$REPO/services/studio" python3 -c 'import sys, check_proxy as c; print(c.invented(c.Site(sys.argv[1]), "X-Forwarded-For") or "changes nothing")' "https://$TRY_HOST" | tee "$WORK/passes-on"
+  cp "$WORK/nginx.conf" /etc/nginx/nginx.conf; systemctl reload nginx; sleep 2
+  grep -q "a visitor can invent an address" "$WORK/passes-on"
+}
+proof "  this test can fail: a front door that hands on what a visitor wrote is found out" passes_on
 proof "names, https, size, an invented address, the share of one address (check_front.py)" visitor python3 "$HERE/check_front.py" "https://$TRY_HOST"
 ulimit -n 20000
 proof "a crowd (try_parts.py)" visitor python3 "$HERE/try_parts.py" crowd
@@ -300,7 +308,6 @@ commands() {
 proof "no secret and no word of a judge in any command line that ran" commands
 where_secrets_lie() {
   local shown=0 s place; local -A lying=()
-  chmod "$1" /var/lib/containerd
   docker inspect demo > "$WORK/inspect"
   for s in DEMO_PASSCODE DEMO_SECRET DEMO_ALERT_URL; do grep -qF -f "$WORK/secrets/$s" "$WORK/inspect" && shown=$((shown + 1)); done
   echo "docker inspect shows the administrator $shown of the 3 secrets this container was given"
@@ -314,9 +321,10 @@ where_secrets_lie() {
   done | sort | tee "$WORK/places"
   [ -s "$WORK/places" ] && ! grep -qv '^root, ' "$WORK/places"
 }
-proof "where the secrets lie on the server: nobody but the administrator can read them there" where_secrets_lie 700
-proof "  this test can fail: with Docker's folder open, others can" refused where_secrets_lie 755
-chmod 700 /var/lib/containerd
+proof "where the secrets lie on the server: nobody but the administrator can read them there" where_secrets_lie
+closed=$(stat -c %a /var/lib/containerd); chmod 755 /var/lib/containerd
+proof "  this test can fail: with the folder of Docker's own copy open, others can" refused where_secrets_lie
+chmod "$closed" /var/lib/containerd
 others() { ! runuser -u nobody -- cat /run/demo/env && ! runuser -u nobody -- docker inspect demo; }
 proof "  another user gets neither the settings nor Docker's answer" others
 finish

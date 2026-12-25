@@ -217,6 +217,22 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(bubble).toContain(t.withdrawn);
     expect(bubble).toContain(t.flag.opt_out_keyword);
   });
+  it('shows a kind of message it does not know as unsupported, never as an internal code', () => {
+    // A button reply is in the contract (0.2.0) and not in the fixture; `render` throws on a text key that is missing.
+    const reply = { kind: 'inbound_message', messageId: 'm', conversationId: 'c', providerSentAt: '2026-01-01T09:00:00Z', content: { type: 'button_reply', text: 'Yes', payload: 'yes', flags: [] } } as unknown as Message;
+    expect(render(locale, <Preview message={reply} />)).toBe(t.unsupported);
+    const bubble = render(locale, <Bubble message={reply} name="Sample Buyer" />);
+    expect(bubble).toContain(t.unsupported);
+    expect(bubble).not.toContain('button_reply');
+  });
+  it('never shows the hash the platform keeps of a message (MT-T71)', () => {
+    for (const e of [igWithdrawn, igInbound]) {
+      const message = e as unknown as Message;
+      const out = render(locale, <><Preview message={message} /><Bubble message={message} name="Sample Buyer" /></>);
+      expect(e.content.contentHash).toMatch(/[0-9a-f]{64}/);
+      expect(out).not.toMatch(/[0-9a-f]{64}/);
+    }
+  });
   it('names a contact it cannot resolve in words, never by internal id', () => {
     const out = render(locale, <ConversationList allowed rows={[{ ...conversations[0]!, contactRef: 'ct_9999' }]} />);
     expect(out).toContain(t.unknownContact);
@@ -247,6 +263,10 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
       expect(ig(iso)).toContain(t.reply.instagramNoWindow);
       expect(ig(iso)).not.toContain(instagramUntil);
     }
+    // Neither hint names a template; the hint of the other channels shows that the pattern finds the word.
+    const template = /template|قالب/i;
+    expect(t.reply.noWindow).toMatch(template);
+    for (const hint of [t.reply.instagramWindow, t.reply.instagramNoWindow]) expect(hint).not.toMatch(template);
     // A closed thread gets the same hint while its window may still be ahead, so the hint says nothing about time.
     expect(t.reply.instagramNoWindow).not.toMatch(/time|over|until|مهلة|انتهت|حتى/i);
     for (const iso of ['2026-01-01T12:10:00Z', '2026-03-01T00:00:00Z']) {

@@ -62,10 +62,13 @@ function Blocked({ message, list }: { message: 'denied' | 'notFound'; list?: boo
   );
 }
 
+/** The text key for a message without words to show. A kind the screen does not know reads as unsupported. */
+const standIn = (type: string) => (type === 'withdrawn' ? 'withdrawn' : 'unsupported');
+
 /** One line for the list: the customer's or our words, or what stands in for them. */
 export function Preview({ message }: { message: Message }) {
   const { t } = useText();
-  if (message.kind === 'inbound_message') return message.content.type === 'text' ? <bdi>{message.content.text}</bdi> : <>{t(message.content.type)}</>;
+  if (message.kind === 'inbound_message') return message.content.type === 'text' ? <bdi>{message.content.text}</bdi> : <>{t(standIn(message.content.type))}</>;
   return message.text ? <bdi>{message.text}</bdi> : <>{t('templateSent')}</>;
 }
 
@@ -138,7 +141,7 @@ export function Bubble({ message, name }: { message: Message; name: string }) {
         message.content.type === 'text' ? (
           <p className={own.text} dir="auto">{message.content.text}</p>
         ) : (
-          <p className={styles.muted}>{t(message.content.type)}</p>
+          <p className={styles.muted}>{t(standIn(message.content.type))}</p>
         )
       ) : message.text ? (
         <p className={own.text} dir="auto">{message.text}</p>

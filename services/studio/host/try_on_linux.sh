@@ -527,7 +527,7 @@ flood() {
 forged_addresses() { flood; page_for 24 && echo "a new visitor is served; on the list: $(listed used), forged: $(listed '198\.1[89]\.')" && [ "$(listed '198\.1[89]\.')" = 0 ] && [ "$(listed '203\.0\.113\.24 ')" = 1 ]; }
 proof "70,000 connection requests from forged addresses: a new visitor is served and gets a share" forged_addresses
 as_it_was() {  # the two rules of the first version
-  local said=0 total=(INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset)
+  local said=0 total=(INPUT -p tcp --syn -m multiport --dports "80,443" -m connlimit --connlimit-above 4000 --connlimit-mask 0 -j REJECT --reject-with tcp-reset)
   nft delete table inet demo; sed 's/ct status assured //' /usr/local/sbin/demo-firewall | sh -s to-visitors; iptables -I "${total[@]}"
   flood; page_for 25 && said=1; iptables -D "${total[@]}"
   page_for 25 || said=1; echo "without the total they are served; on the list: $(listed used), the new visitor: $(listed '203\.0\.113\.25 ')"; [ "$(listed '203\.0\.113\.25 ')" = 0 ] || said=1

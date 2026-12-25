@@ -61,6 +61,28 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 - Ten judges at once on an Intel Xeon 6975P-C, 4 cores, not the host: worst first look 15.2 seconds without and 16.1 with the speed limit, worst approval of the plan 5.7 and 5.5.
 - **From the partner's side, as the coordinator passed it on:** five points to see before the demo goes online. C11 of the runbook has one line with a check for each.
 
+## Ten judges at once, with #1093 (run 51809959676, AMD EPYC 7763)
+- The failed load runs above had no #1093, the change that makes ten judges at once possible. With its head 0692f7f51 merged into the try branch only, ten judges ran twelve times through the front door, its limits and its firewall. All ten came to the end each time.
+- 4 cores for the server and the judges together: worst first look 13.2, 15.0 and 15.1 seconds from one address, 13.9, 14.3 and 14.0 from ten; worst approval of the plan 4.4, 4.2 and 4.2, then 5.0, 5.6 and 5.3.
+- One core for the whole server, the judges on the three others: first look 11.8, 10.7 and 10.3 from one address, 12.5, 13.8 and 12.9 from ten; approval 3.6, 3.5 and 4.0, then 4.5, 4.2 and 4.2. The container held 226 MB at most.
+- Without #1093 on the same processor (run 51806186598): 31.2 and 31.5 seconds, 13.8 and 14.0, nobody at the end.
+- Two more jobs of that run landed on an Intel Xeon 6973P-C and a 6975P-C and ended at once; they do not count.
+- `t2d-standard-1` has a core of the same generation and clock. It looks fast enough, with little room; C4 on the real server decides.
+
+## The second review (at f697c7b7a: PASS, five Low) and what came of it
+- **Forged addresses.** Only a finished connection puts an address onto the list of shares (`ct status assured`), and the total of 4,000 connections in the kernel is gone, because forged requests would have filled it. nginx bounds the total now: one worker with 8,000 places, for visitors and the service together. When they run out it ends the silent ones. What is left, somebody who forges a judge's own address, stands in part D of the runbook.
+- **The line that shuts an address out** asks for the address, so that it stays out of the list of past commands.
+- **`install.sh`** starts the front door also when its settings are the right ones already and it lies still.
+- **`demo-watch`** asks the service first, so a message that cannot be sent no longer keeps old words.
+- **"Stop now"** goes without a question for a password, names the box **Authorize**, and C7 lets everybody who may need it send it once.
+
+## The partner's side read the Google commands (#1087, eight points)
+- Part E could have deleted in another project. `end.sh` deletes now: it stops without a project's name or in a project without the demo's helper, shows what is there, wants the project's ID typed, and names the project in every call. Tried against stand-ins for Google's answers; it has not run at Google.
+- Taken as proposed: the harmless first ssh after B4, two more services in B2, the upgrade before the faster machine, the right two times in C9, the roles that can sign in to the server. Compute Editor holds that right too.
+- Read differently: an owner of the project can make a budget for this one project (Google's page on budgets, read 2026-12-25). Both ways stand in P3.
+- Open: whether the account has an organisation (P4). The partner's side tells us.
+- 16 lines were broken on a copy. One change went unnoticed, the check for an empty project name; its test is there now and finds it.
+
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.
 

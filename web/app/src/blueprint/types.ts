@@ -97,7 +97,7 @@ export type PendingGroup = { cls: 'cosmetic' | 'process' | 'access' | 'money'; c
 
 export type Section =
   | { id: 'profile'; badges: Badges; facts: ReadonlyArray<{ label: Msg; value: Msg | string; ltr?: boolean }> }
-  | { id: 'places'; badges: Badges; locations: ReadonlyArray<{ id: string; label: string; kind: Msg; city?: string }>; departments: ReadonlyArray<{ id: string; label: Msg }> }
+  | { id: 'places'; badges: Badges; locations: ReadonlyArray<{ id: string; label: string; kind: Msg; city?: string }>; departments: ReadonlyArray<{ id: string; label: string }> }
   | { id: 'roles'; badges: Badges; roles: ReadonlyArray<RoleRow> }
   | { id: 'flows'; badges: Badges; flows: ReadonlyArray<FlowModel> }
   | { id: 'items'; badges: Badges; entities: ReadonlyArray<{ id: string; label: string; fields: ReadonlyArray<{ id: string; label: string; type: Msg; required: boolean }> }> }

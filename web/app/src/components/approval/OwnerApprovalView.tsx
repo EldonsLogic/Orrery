@@ -130,7 +130,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   }, [status, view.state.value]);
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
-  const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
+  const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={status.message?.[locale === 'ar' ? 'ar' : 'en'] ?? (t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic'))}>
+    {status.question ? <p><Link href="/chat/" className={styles.jump}>{t('live.toChat')}</Link></p> : null}
+  </Alert> : null;
   // The form opens under the choice, on a phone mostly out of sight: it comes in from its top, also when the page opens on
   // a choice. The focus goes to the first thing to do in it only when the owner chose.
   const formBox = useRef<HTMLDivElement>(null);
@@ -338,7 +340,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
   const gapRow = ([g, ...same]: GapLine) => {
     const short = gapWords('gap.short', g.ref);
-    const sentence = g.status === 'uncovered' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
+    const sentence = g.status !== 'partial' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
     return <>{sentence ?? inWords(gapKind(g), g.ref)}{same.length > 0 ? <span className={styles.muted}> {t('gap.both')}</span> : null}</>;
   };
   const gapCounts = (s: GapsSection) => {

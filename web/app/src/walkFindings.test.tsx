@@ -31,6 +31,7 @@ import { GrantsScreen } from './components/console/GrantsScreen';
 import { RequestDetail } from './components/factory/RequestDetail';
 import { PlanOrigins } from './components/origins/PlanOrigins';
 import { PracticeStates } from './components/practice/PracticeStates';
+import { NextSteps } from './demo/NextSteps';
 import { BuildSection } from './components/practice/BuildSection';
 import { ImportWizard } from './components/records/ImportWizard';
 import { Providers } from './components/Providers';
@@ -280,5 +281,35 @@ describe('F22: a request refused as busy', () => {
     const out = html(<PracticeStates answer={{ kind: 'refused', again: true, message: { en: 'Wait.', ar: 'انتظر.' } }} retry={() => undefined} />, l).textContent!;
     expect(out).toContain(messages[l].practice.busy);
     expect(out).not.toContain(messages[l].practice.error.title);
+  });
+  it.each(['en', 'ar'] as const)('does not say "busy" twice over the sentence of the service, in %s', (l) => {
+    expect(messages[l].practice.busy).not.toMatch(/busy|مشغول|مزدحم/);
+  });
+});
+
+describe('F1: a company with no VAT number at hand', () => {
+  it.each(['en', 'ar'] as const)('has a button that says so, in %s', async (l) => {
+    const sent: string[] = [];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<NextIntlClientProvider locale={l} messages={messages[l]}><NextSteps steps={['no_number', 'usual']} onSend={(t) => sent.push(t)} /></NextIntlClientProvider>));
+    const button = host.querySelectorAll('button')[0]!;
+    const words = l === 'en' ? "I don't have it at hand" : 'ليس معي الآن';
+    expect(button.textContent).toBe(words);
+    await act(async () => button.click());
+    expect(sent).toEqual([words]);
+    act(() => root.unmount());
+    host.remove();
+  });
+});
+
+describe('F8: departments', () => {
+  it.each(['en', 'ar'] as const)('counts the ones the plan holds, not the functions of the roles, in %s', (l) => {
+    const plan: Blueprint = { ...fixtureBlueprint, locations: [...fixtureBlueprint.locations.filter((x) => x.kind !== 'department'), { id: 'dept_finance', kind: 'department', labels: { en: 'Finance department', ar: 'الإدارة المالية' } }] };
+    const places = buildBlueprintView(plan, { roleIds: ['owner'] }, l).sections.find((s) => s.id === 'places');
+    if (places?.id !== 'places') throw new Error('places');
+    expect(places.departments).toEqual([{ id: 'dept_finance', label: l === 'en' ? 'Finance department' : 'الإدارة المالية' }]);
+    expect(places.locations.map((x) => x.id)).not.toContain('dept_finance');
   });
 });

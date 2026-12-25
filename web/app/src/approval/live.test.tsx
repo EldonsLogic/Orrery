@@ -483,3 +483,54 @@ describe('approval page in live mode', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe('a decision the service answers with its own words (F1)', () => {
+  const said = { en: 'Nothing was approved. Your plan is missing an answer.', ar: 'لم يُعتمد شيء. تنقص خطتك إجابة.' };
+  const notReady = { code: 'plan_not_ready', question: 'q_vat_number', message: said };
+
+  it.each(['plan_not_ready', 'no_effect'])('keeps the code and the words of %s', async (code) => {
+    vi.stubGlobal('fetch', answer({ error: { ...notReady, code } }, 409));
+    expect(await livePort(live, () => '123456').decide(req)).toEqual({ ok: false, code, message: said, question: 'q_vat_number' });
+  });
+
+  it('takes no words that are not in both languages', async () => {
+    vi.stubGlobal('fetch', answer({ error: { code: 'no_effect', message: { en: 'only one' } } }, 409));
+    expect(await livePort(live, () => '123456').decide(req)).toEqual({ ok: false, code: 'no_effect' });
+  });
+
+  it.each(['en', 'ar'] as const)('shows them, with a way to the chat (%s)', async (locale) => {
+    const m = messages[locale].ownerApproval;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision')
+      ? new Response(JSON.stringify({ error: notReady }), { status: 409 })
+      : new Response(JSON.stringify({ status: 'review', view: fixtureReview })))));
+    await mount(locale);
+    const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+    await press(m.decision.approve);
+    for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+    const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(m.ui.submit.replace('{decision}', m.decision.approve));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    const refused = host!.querySelector('#oa-refused')!;
+    expect(refused.textContent).toContain(said[locale]);
+    expect(refused.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+    expect(refused.querySelector('a')!.textContent).toBe(m.live.toChat);
+  });
+
+  it.each(['en', 'ar'] as const)('says of an answer with no words that nothing was approved (%s)', (locale) => {
+    expect(messages[locale].ownerApproval.error['OA-015']).toBe(locale === 'en'
+      ? 'Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.'
+      : 'لم يُنفَّذ قرارك، ولم يُعتمد شيء. افتح الخطة من جديد لترى وضعها الآن.');
+  });
+
+  it.each(['en', 'ar'] as const)('says an unchecked part in its own sentence, as an uncovered one (%s)', async (locale) => {
+    const items = [{ kindKey: 'oa.gap.kind.compliance', status: 'not_analysed', statusKey: 'oa.gap.status.not_analysed', ref: 'vat.sa' }];
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, items } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    expect(text).toContain(messages[locale].ownerApproval.gap.item.vat.sa);
+  });
+});

@@ -105,14 +105,16 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 </ul>
               </Card>
             ) : null}
-            <Card as="article" className={styles.card} aria-label={t('places.departments')}>
-              <h3 className={styles.cardTitle}>{t('places.departments')}</h3>
-              <ul role="list" className={styles.rows}>
-                {s.departments.map((d) => (
-                  <li key={d.id}>{tm(d.label)}</li>
-                ))}
-              </ul>
-            </Card>
+            {s.departments.length > 0 ? (
+              <Card as="article" className={styles.card} aria-label={t('places.departments')}>
+                <h3 className={styles.cardTitle}>{t('places.departments')}</h3>
+                <ul role="list" className={styles.rows}>
+                  {s.departments.map((d) => (
+                    <li key={d.id}>{d.label}</li>
+                  ))}
+                </ul>
+              </Card>
+            ) : null}
           </div>
         );
       case 'roles':

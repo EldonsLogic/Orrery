@@ -2394,7 +2394,7 @@
     "error": {
       "OA-013": "The plan is on hold.",
       "OA-014": "Please confirm that you read all three parts.",
-      "OA-015": "We saved your decision but the next step did not complete.",
+      "OA-015": "Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.",
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
@@ -3375,7 +3375,9 @@
         "plan": "Read your plan",
         "approval": "Go to your decision",
         "try": "Try your plan",
-        "practice": "See your practice company"
+        "practice": "See your practice company",
+        "no_number": "I don't have it at hand",
+        "noNumberReply": "I don't have it at hand"
       }
     },
     "phone": {
@@ -3481,7 +3483,7 @@
       "orderToo": "Its order waits too: {item}.",
       "invoiceToo": "Its invoice waits too: {item}."
     },
-    "busy": "The demo is busy at this moment"
+    "busy": "Try again in a moment"
   },
   "practiceHome": {
     "line": "This is your practice company. Every figure here is made up.",

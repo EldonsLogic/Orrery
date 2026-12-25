@@ -23,6 +23,9 @@ The page findings of the judge walk of the online demo (F2, F4 to F7, F10 to F17
 ## Seen in the browser
 The built pages served by the demo service at `f06837a57` with its stand-in AI: 320, 375 and 1280 px, English and Arabic, light and dark. Two causes showed only there: the table header painted over the file row's reason card, and a payment card named no side when its first link was empty. Both fixed with a check seen red. The import's last step was not opened.
 
+## The pages for the service half (#1091)
+The approval shows the service's words for `plan_not_ready` and `no_effect`, with a link to the chat; OA-015 says nothing was approved; an unchecked part has its own sentence; the chat has the `no_number` button; departments are the ones the plan holds; the busy heading no longer repeats the service's sentence. The page says nothing about working week, hours or financial year where the plan has none. This needs #1091.
+
 ## Tokens or cost
 Unknown.
 

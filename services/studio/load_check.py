@@ -36,6 +36,7 @@ PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0
 # A page asks a busy service again after these waits, or later when the answer says so (Retry-After), as web/app/src/demo/patient.ts does; then the
 # judge reads "busy", and the run fails.
 GAPS = (2, 3, 5, 8, 12)
+MAKING = 180.0  # seconds: how long a page asks again while the answer says that this judge's own company is being made
 
 
 class Stopped(Exception):
@@ -75,12 +76,18 @@ class Judge:
     def ask(self, step: str, method: str, path: str, body=None, good=PAGE) -> bytes:
         """One step as the page does it: a page that is only read asks a busy service again. What a judge pressed is pressed again after the same
         waits, which the page leaves to the judge. Kept: how long the judge waited in all."""
-        self.at, start, tries = step, time.monotonic(), 0
+        self.at, start, tries, busy = step, time.monotonic(), 0, 0
         while True:
             status, raw = self._once(method, path, body)
-            if status != 429 or b'"busy"' not in raw or tries == len(self.gaps):
+            if status != 429 or b'"busy"' not in raw:
                 break
-            time.sleep(max(self.gaps[tries], self.later))
+            if json.loads(raw)["error"].get("making") and time.monotonic() - start < MAKING:
+                gap = 1
+            elif busy == len(self.gaps):
+                break
+            else:
+                gap, busy = self.gaps[busy], busy + 1
+            time.sleep(max(gap, self.later))
             tries += 1
         self.seen.append((step, status, tries, time.monotonic() - start, good))
         if status != 200:

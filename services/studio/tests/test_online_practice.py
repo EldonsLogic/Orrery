@@ -492,7 +492,8 @@ def test_the_first_visit_waits_for_the_company_that_is_on_its_way(jobs, monkeypa
     assert slow.inside.acquire(timeout=10)
     threads, got = ask_together([b])
     until(lambda: b.app._making._here == {sid(b)})
-    assert refused(b.call("GET", RECORDS), 429, "busy")  # one request of a judge waits, the page's others ask again
+    said = b.call("GET", RECORDS)
+    assert said.json["error"]["making"] is True and refused(said, 429, "busy")  # one request of a judge waits, the page's others ask again
     slow.go.set()
     all_done([*making, *threads])
     assert got[0].status == 200 and slow.most == 1 and not slow.inside.acquire(blocking=False)  # made once
@@ -504,6 +505,8 @@ def test_who_is_far_back_hears_when_to_ask_again_and_keeps_the_place(make, monke
     app._later = put_off.append
     judges = [approved(app, ip=f"203.0.113.{i + 1}") for i in range(5)]
     app._making._takes = 4.0
+    assert online.LATER <= online.SOON  # so whoever asks again is back before the company is there, and waits for it
+    monkeypatch.setattr(online, "LATER", 15)
     slow = Slow(monkeypatch)
     making = []
     for n, job in enumerate(put_off, 1):  # in the order of the approvals
@@ -544,8 +547,16 @@ def test_companies_made_ahead_do_not_wait_for_approvals_without_end(jobs, built,
     monkeypatch.setattr(online_practice, "YIELDS", 0.3)
     with b.app._approvals.mine():
         making = start(ahead)
+        until(lambda: built)  # ten seconds at most
         all_done(making)
         assert len(built) == 1
+
+
+def test_a_visit_that_came_before_the_company_was_stored_makes_no_second_one(jobs, built, monkeypatch):
+    b, ahead = jobs
+    ahead()
+    monkeypatch.setattr(b.app, "_kept", lambda space: None)  # it looked, and found nothing yet
+    assert b.call("GET", PATH).status == 200 and len(built) == 1
 
 
 def test_a_company_that_could_not_be_made_ahead_is_made_by_the_visit_that_waited(jobs, monkeypatch, capfd):

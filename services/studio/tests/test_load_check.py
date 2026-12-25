@@ -216,6 +216,26 @@ def test_a_page_is_asked_for_again_when_the_service_says_and_never_earlier(monke
     assert waits == [9, 3]
 
 
+def test_a_company_on_its_way_is_asked_for_until_it_is_there_but_not_without_end(monkeypatch):
+    judge, now, waits = load_check.Judge("http://127.0.0.1:1", "p", [], gaps=(2, 3)), [0.0], []
+    monkeypatch.setattr(load_check.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(load_check.time, "sleep", lambda s: (waits.append(s), now.__setitem__(0, now[0] + s)))
+    answers = [b'{"error": {"code": "busy", "making": true}}'] * 9 + [b"{}"]
+
+    def once(*a):
+        judge.later = 12
+        raw = answers.pop(0)
+        return (200 if raw == b"{}" else 429), raw
+    monkeypatch.setattr(judge, "_once", once)
+    judge.ask("company, first look", "GET", "/v1/demo/practice")
+    assert waits == [12] * 9  # more often than a busy service is asked
+    waits.clear()
+    answers += [b'{"error": {"code": "busy", "making": true}}'] * 99
+    with pytest.raises(load_check.Stopped, match="429"):
+        judge.ask("company, first look", "GET", "/v1/demo/practice")
+    assert load_check.MAKING <= sum(waits) <= load_check.MAKING + 3 * 12
+
+
 def test_the_judges_can_come_from_one_room_or_from_many_and_only_on_this_machine(demo, monkeypatch):
     start, _ = demo
     url, came = start(the_example), []

@@ -24,9 +24,11 @@ PICK_KEPT = 120  # seconds the AI's pick is remembered; the page sends a questio
 
 
 class Refused(Exception):
-    def __init__(self, status: int, code: str, retry_after: int = 0):
+    """`making`: what was asked for is being made, so the page says that and asks again until it is there."""
+
+    def __init__(self, status: int, code: str, retry_after: int = 0, making: bool = False):
         super().__init__(code)
-        self.status, self.code, self.retry_after = status, code, retry_after
+        self.status, self.code, self.retry_after, self.making = status, code, retry_after, making
 
 
 class Answers:

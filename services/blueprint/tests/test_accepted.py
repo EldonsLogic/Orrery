@@ -127,6 +127,11 @@ def test_the_parts_library_is_read_once_in_one_build_and_a_changed_part_is_refus
         assert said[0] and said[0] == said[1]
 
 
+def test_what_one_schema_accepted_another_one_reads():
+    with remembered():
+        assert accepted.errors("one", {"a": 1}, lambda d: []) == [] and accepted.errors("two", {"a": 1}, lambda d: ["refused"]) == ["refused"]
+
+
 def test_a_part_checked_against_another_schema_is_not_taken_as_accepted(reads, tmp_path):
     other = tmp_path / "other.schema.json"
     other.write_text('{"type": "object", "required": ["never"]}')

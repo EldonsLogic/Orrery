@@ -79,8 +79,8 @@ WAIT_FOR_AI = {"/v1/agent/stream": MAX_BODY_BYTES, "/v1/demo/ask": ASK_BYTES}
 # What each of them is for `Pace.one`, and the approvals, which wait for their turn.
 LONG = {"/v1/agent/stream": "message", "/v1/demo/ask": "question", "/v1/discovery/decision": "approval", "/v1/demo/practice/release": "approval"}
 # A practice company on its way: waited for when it is about this many seconds away, otherwise the page asks again after the time it hears, at
-# most this long. A page gives up a wait of 20 seconds (WAIT_MS in web/app/src/demo/api.ts).
-SOON, LATER = 5.0, 15
+# most LATER: how long it takes is a guess, and it may be there sooner. A page gives up a wait of 20 seconds (WAIT_MS in web/app/src/demo/api.ts).
+SOON, LATER = 5.0, 5
 BODY_SECONDS = 15  # a request body that has not arrived by then is cut off
 SIGN_IN_BYTES, OBJECT_BYTES = 1_000, 16_000  # the JSON bodies; a message may be longer (MAX_BODY_BYTES)
 REGISTRATION = ("q_cr_number", "q_vat_number")
@@ -661,8 +661,8 @@ class App(Answers):
         try:
             status, headers, body = self._route(env)
         except Refused as r:
-            said = ONLINE_LABELS["refused"].get(r.code)  # plain words for the pages that show them
-            status, headers, body = self._json(r.status, {"error": {"code": r.code, **({"message": said} if said else {})}})
+            said = ONLINE_LABELS["refused"].get("making" if r.making else r.code)  # plain words for the pages that show them
+            status, headers, body = self._json(r.status, {"error": {"code": r.code, **({"message": said} if said else {}), **({"making": True} if r.making else {})}})
             if r.retry_after:
                 headers.append(("Retry-After", str(r.retry_after)))
         except Exception as exc:  # fail closed, no detail on the wire
@@ -1003,7 +1003,7 @@ class App(Answers):
             left = self._making.ready(space.sid, 0)
         if left:
             log("practice_not_ready", space=space.sid[:8], seconds=round(left, 1))
-            raise Refused(429, "busy", min(LATER, max(1, round(left))))
+            raise Refused(429, "busy", min(LATER, max(1, round(left))), making=True)
         return space.kept_practice(self._approved_plan(space))
 
     def _ahead(self, space: Space) -> None:

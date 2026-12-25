@@ -16,6 +16,7 @@ from test_apphost_try import finish_with, tried
 LIMIT, DISCOUNT, ORDERS = "q_sales_order_threshold", "q_discount_threshold", "q_po_threshold"
 FORM = {lang: words["number_form"] for lang, words in apphost.LABELS.items()}
 ALONE = {lang: words.get("number_alone", "?") for lang, words in apphost.LABELS.items()}
+LONG = {lang: words.get("number_long", "?").format(digits=15) for lang, words in apphost.LABELS.items()}
 
 
 def started(ai=None):
@@ -162,13 +163,39 @@ def test_a_registration_number_in_a_sentence_gets_no_such_line(talking, ai):
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
-@pytest.mark.parametrize("typed,shown", [("50 000", "50 000"), ("50'000", "50'000"), ("1,000SAR", None), ("-5", None), ("minus 5", None), ("50 thousand", None)])
+@pytest.mark.parametrize("typed,shown", [("50 000", "50 000"), ("50'000", "50'000"), ("1,000SAR", None), ("-5", None), ("minus 5", None), ("50 thousand", None),
+                                         ("5-", None), ("100%", None), ("0551234567", None), ("PO 12345", None)])
 def test_an_amount_that_was_not_read_comes_back_with_how_to_write_it(plain, talking, lang, typed, shown):
     for srv in (plain, talking):  # without the AI, and while it is down
         s = at(srv, LIMIT)
         reply = say(srv, typed, locale=lang)
-        assert (FORM[lang].format(number=shown) if shown else ALONE[lang]) in reply
+        hidden = srv is talking and typed == "0551234567"  # it may be a phone number: the chat says how to write an amount
+        assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["hidden_number"] if hidden else ALONE[lang]) in reply
         assert s.current == LIMIT and LIMIT not in s.answers
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("typed", ["0.99999999999999999", "12345678901234567", "1,000,000,000,000,000.5", "above 9999999999999999", "٠٫٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩٩"])
+def test_a_number_that_is_too_long_to_keep_is_never_rounded_and_the_chat_says_why(plain, talking, ai, lang, typed):
+    for srv in (plain, talking):  # without the AI, and while it is down
+        for qid in (LIMIT, DISCOUNT, ORDERS):
+            s = at(srv, qid)
+            for _ in range(5 if srv is plain else 1):  # as often as it takes: it never falls back to the usual setting
+                reply = say(srv, typed, locale=lang)
+                assert LONG[lang] in reply and ALONE[lang] not in reply and FORM[lang][:20] not in reply
+                assert s.current == qid and qid not in s.answers
+            say(srv, "999,999,999,999.999" if qid != DISCOUNT else "8", locale=lang)
+            assert s.answers[qid]["values"] == {qid: 999999999999.999 if qid != DISCOUNT else 8}
+            if srv is talking:
+                say(srv, "yes", locale=lang)  # to the list that the chat shows
+    at(plain, "q_company_name")
+    assert LONG[lang] not in say(plain, typed, locale=lang)
+    s = at(talking, LIMIT)  # the AI is up, and rounds
+    ai.on(f"{typed} is my limit", [(LIMIT, {LIMIT: 1}, typed)])
+    assert LONG[lang] in say(talking, f"{typed} is my limit", locale=lang) and LIMIT not in s.answers and s.current == LIMIT
+    ai.on("We have 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
+    say(talking, "We have 3 branches", locale=lang)
+    assert s.answers["q_branches"]["status"] == "proposed" and LONG[lang] not in say(talking, typed, locale=lang)  # the chat shows a list, not that question
 
 
 def test_that_line_is_for_a_number_question_and_a_message_with_one_number(plain, talking, ai):
@@ -214,7 +241,7 @@ def test_with_the_ai_too_and_also_as_a_change(talking, ai, quote):
 
 
 UNKNOWN = ["US$ 50,000", "US$50,000", "50,000 PKR", "50,000 pkr", "Rs. 50,000", "Rs 50,000", "50,000 KD", "50,000 (SEK)", "50,000 د.ك", "S$ 50,000",
-           "₹50,000", "50,000 IDR", "50,000 ARS", "about 50,000 in PKR", "50,000 USDT", "Canadian dollars 50,000", "50,000 بالدولار", "50,000 baht"]
+           "₹50,000", "50,000 IDR", "50,000 ARS", "about 50,000 in PKR", "50,000 USDT", "50,000 cad", "CAD 50,000", "Canadian dollars 50,000", "50,000 بالدولار", "50,000 baht"]
 OWN = {"sa": ["SR. 50,000", "S.R. 50,000", "50,000 ريال سعودي", "50,000 ﷼", "50,000 Saudi riyals", "50,000 بالريال", "50,000 SAR/order", "KSA riyals 50,000"],
        "ae": ["50,000 Dhs.", "DH 50,000", "50,000 د.إ.", "50,000 UAE dirhams", "50,000 درهم إماراتي", "50,000 aed"],
        "eg": ["L.E. 50,000", "50,000 L.E.", "E£50,000", "50,000 جنيه مصري", "50,000 ج.م.", "50,000 جنيهًا"],
@@ -253,6 +280,11 @@ def test_an_amount_is_taken_only_when_what_stands_beside_it_is_known(country, ow
     for words in ("50,000 د. ك", "L. L. 50,000", *(["50,000 ر. س"] if own != "SAR" else []), "50,000 دك", "50,000 bucks", "50,000 quid", "50,000 forint", *(["50,000 جم"] if own != "EGP" else [])):
         assert asked(words), words
     assert not currency.another({"quote": "50,000 جم"}, "EGP", 50000) and not currency.another({"quote": "50,000 ر. س"}, "SAR", 50000)
+    for own_code, pair in (("SAR", "ر س"), ("AED", "د إ"), ("AED", "د ا"), ("EGP", "ج م"), ("QAR", "ر ق"), ("KWD", "د ك"), ("BHD", "د ب"), ("OMR", "ر ع"), ("LBP", "ل ل")):
+        for text in (f"50,000 {pair}", f"{pair} 50,000", f"فوق 50,000 {pair} يحتاج موافقتي"):  # with a space and no dots
+            assert asked(text) == (own_code != own), text
+    for text in ("50,000 ق م", "فوق 50,000 ش م م", "50,000 و 100,000", "فوق 50,000 و أ سالم يوافق", "فوق 50,000 م م يوافق", "50,000 أ ب", "فوق 50,000 د سارة توافق"):
+        assert not asked(text), text  # papers, "and", initials and titles
     shared = ("50,000 ﷼", "50,000 بالريال") if own == "QAR" else ()  # a riyal without a country is the company's
     for text in UNKNOWN + [t for c, words in OWN.items() if c != country.lower() for t in words if t not in shared]:
         assert asked(text), text

@@ -224,6 +224,30 @@ describe('Try your plan', () => {
     expect([...host.querySelectorAll('ol li')].map((x) => x.textContent!.replace(/[\u2068\u2069]/g, '').trim())).toEqual([owner[locale]]);
   });
 
+  const alone = { en: 'The amount of the order is not counted', ar: 'لا يُحسب مبلغ الأمر، ' };
+  it.each(['en', 'ar'] as const)('every answer on a discount says that the amount of the order is not counted (%s)', async (locale) => {
+    for (const answer of [discount, { ...discount, amount: '5', steps: [] }, { ...discount, amount: '5', limit: null, steps: [], rules: [] }]) {
+      serve(approvedView, 200, answer);
+      await mount(locale);
+      await choose('discount');
+      expect(plain()).not.toContain(alone[locale]);
+      await ask(answer.amount);
+      expect(host.querySelector('[role="status"]')!.textContent).toContain(alone[locale]);
+      act(() => root?.unmount());
+      host.remove();
+    }
+    for (const answer of [waits, purchase, { ...waits, amount: '10', steps: [] }]) {
+      serve(approvedView, 200, answer);
+      await mount(locale);
+      await choose(answer.kind as TryKind);
+      await ask(answer.amount);
+      expect(plain()).toContain(answer.amount);
+      expect(plain()).not.toContain(alone[locale]);
+      act(() => root?.unmount());
+      host.remove();
+    }
+  });
+
   it.each(['en', 'ar'] as const)('a purchase order shows both steps in order (%s)', async (locale) => {
     const f = serve(approvedView, 200, purchase);
     await mount(locale);
@@ -379,7 +403,8 @@ describe('Try your plan', () => {
       await mount(locale);
       await choose(kind);
       await ask('99');
-      expect(host.querySelector('[role="status"]')!.textContent).toBe(messages[locale].ownerApproval.try.none[kind]);
+      const words = messages[locale].ownerApproval.try;
+      expect(host.querySelector('[role="status"]')!.textContent).toBe(words.none[kind] + (kind === 'discount' ? words.discountOnly : ''));
       act(() => root?.unmount());
       host.remove();
     }

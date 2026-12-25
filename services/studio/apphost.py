@@ -40,7 +40,7 @@ from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
-from interview.extract import asks, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
+from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION, hide_registration  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
@@ -151,7 +151,7 @@ class DiscoveryRuntime:
             for q in self.interviewer.catalog.questions:
                 if q.required:  # nothing can be built without it: it is asked until it is answered
                     session.retries.pop(q.id, None)
-            if unclear_number(ctx.user_text):  # it is never guessed, so its question comes back until it is answered
+            if unclear_number(ctx.user_text) or long_number(ctx.user_text):  # it is never guessed, so its question comes back until it is answered
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
@@ -245,13 +245,16 @@ class DiscoveryRuntime:
         return parts
 
     def _number_form(self, session, asked, text: str, words: dict, by_code: bool) -> list:
-        """How to write a number that was not read: one that can be read in two ways, or (`by_code`) the only one in the answer to
-        a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
+        """How to write a number that was not read: one that is too long to keep, one that can be read in two ways, or (`by_code`) the
+        only one in the answer to a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
         q, copy, unclear = self.interviewer.catalog.get(asked) if asked else None, number_copy(text), unclear_number(text)
-        amount = by_code and q is not None and q.type in ("integer", "number")
+        amount = q is not None and q.type in ("integer", "number")
+        unread = amount and asked == session.current and asked not in session.answers and not asks(text) and not self.lists.open(session)
+        if unread and long_number(text):
+            return [words["number_long"].format(digits=MAX_DIGITS)]
+        amount = amount and by_code
         if not unclear:
-            unread = amount and asked == session.current and asked not in session.answers and len(number_spans(text)) == 1 and not asks(text)
-            return [words["number_alone"]] if unread else []
+            return [words["number_alone"]] if unread and by_code and len(number_spans(text)) == 1 else []
         lists = [[int(n) for n in re.findall(r"\d+", m[0])] for m in _LIST.finditer(copy) if unclear in m[0]]
         code = (asked in REGISTRATION or sum(map(str.isdigit, unclear)) > 9
                 or not amount and unclear not in number_copy(hide_registration(text, asked)))

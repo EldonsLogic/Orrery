@@ -115,3 +115,24 @@ RULES 42 PASS, four low points. This round changes only the word lists of `curre
 
 ### Checks of this round
 - The new sentences fail first; 14 of the new words and rules taken out one at a time: each turns a test red. The 65 tests of the typed numbers pass; the full suites run on GitHub.
+
+## Sixth round, after the partner-side model read (Claude Sonnet 5.5) at 7ed322c8
+RULES 42 PASS, nothing holds the merge. Two medium and six low points, and one low point of our own reader.
+
+- **A long message of numbers is quick again** (`free_text.py`): the places where a quote may not start or end were looked up again for every place of the quote. They are looked up once and searched by halves. 60 quotes in a message of 4,000 characters: 30.85 s of processor time before, 0.48 s now.
+- **No number is rounded** (`extract.py`): one of more than 15 digits is asked again, and the chat says why ("0.99999999999999999" was taken as 1). The product with "thousand" or "million" is exact, and nothing is cut to six places.
+- Try your plan: a purchase order rule on a discount alone is an error, as the docstring says, and never "needs no approval". Every answer on a discount says that the amount of the order is not counted.
+- Currencies: "cad" is on the list, and «ج م», «ر س» and the other currency pairs with a space and no dots are read like the ones with dots. Initials («م م») and papers («ق م») are none.
+- No order limit any more: "5-", "100%", "0551234567", and "PO 12345" without the AI. "PO 50,000", "05" and "5000/-" are still read.
+- The wording "the owner says yes to the figure first" was only true for a figure that the AI points at; corrected in the README and the PR text.
+- [Q-974](../open-questions.md): the planned price stands as an open question for both founders.
+- Left as it is and named in the PR text: the AI may still point at "fifty thousand" inside "one hundred fifty thousand" (the same on `main`); the owner sees the figure and the words beside it before saying yes.
+
+### Checks of this round
+- Tests first: 58 of the 484 Python cases in the three touched test files and 3 web cases fail on 7ed322c8 and pass here.
+- 32 rules taken out one at a time: each turns a test red. One condition added nothing beside the others and is gone; one rule (a date does not stop the answer) had no test that noticed and got one.
+- 30,000 random messages through the code before and after: nothing is read or accepted now that was refused before.
+- 1,228 Python tests pass here (typed numbers, free text, Try your plan and its host) and the 71 web tests of the new page. The full suites and the types run on GitHub. No picture was taken of the one new sentence under a discount answer.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.

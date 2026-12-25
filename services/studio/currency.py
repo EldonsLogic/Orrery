@@ -21,7 +21,7 @@ _NATIONS = {"SAR": "saudi ksa سعودي", "QAR": "qatari قطري", "AED": "emi
 _OTHER = set("""dinar دينار دنانير rupee روبيه lira ليره yuan يوان yen franc فرنك shekel شيكل rupiah baht ringgit peso krona krone rand
     shilling birr naira cedi taka ruble rouble روبل forint فورنت zloty koruna hryvnia tenge manat buck quid دك usdt
     kwd bhd omr jod iqd syp lbp yer ils irr sdg lyd tnd dzd mad djf etb kes ugx tzs ngn ghs zar inr pkr bdt lkr npr afn
-    cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
+    cad cny jpy hkd sgd myr thb php idr vnd krw twd aud nzd chf sek nok dkk isk pln czk huf uah rub kzt azn brl mxn""".split())
 # Short words that are no currency: titles, papers and forms of company, places and airports, units, time, then plain words in capitals.
 _ORDINARY = set("""ceo cfo coo cto cio cmo cso gm agm dgm md vp svp evp avp fm bm bdm pm am hod hr hrm it hq ho mr mrs ms dr vip pa
     vat cr crm trn wht hs po lpo lc pr rfq rfp boq sop kpi nda mou dn grn pos erp sku sms pdf csv tv pc ac cctv cif fob exw eta b2b b2c
@@ -36,6 +36,7 @@ _WORD = re.compile(rf"[^{_BETWEEN};!?؛؟]+")
 _END = re.compile(r"[;!?؛؟]|(?:^|(?<=[^\W\d_]{4}))\.\s")  # a full stop after a short word may be "Rs."
 
 _APART = re.compile(r"(?<![^\W_])([^\W\d_]\.)\s(?=[^\W\d_](?![^\W_]))")  # "ر. س" is "ر.س"
+_NO_DOTS = re.compile(r"(?<![^\W_])(ر(?=\s[سقعي])|د(?=\s[اأإكبعتجلم])|ج(?=\s[مس])|ل(?=\s[لس]))\s(?=\w(?![^\W_]))")  # and so is "ر س"
 
 
 def _forms(word: str) -> set:
@@ -58,7 +59,7 @@ def another(said: dict, own, value) -> bool:
     if not own or not said.get("quote"):
         return False
     before, after = said.get("around") or ("", "")
-    before, quote, after = (_APART.sub(r"\1", x) for x in (before, said["quote"], after))
+    before, quote, after = (_NO_DOTS.sub(r"\1.", _APART.sub(r"\1", x)) for x in (before, said["quote"], after))
     text, first = before + quote + after, len(before)
     ours = {*(_NAMES.get(own, "") + " " + _CODES.get(own, "")).split(), own.lower()}
     names = {*" ".join(_NAMES.values()).split(), *_OTHER}

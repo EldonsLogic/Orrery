@@ -5,26 +5,26 @@ from pu_support import World
 
 def _c1_unknown_c2_moved():
     """c2 is moved and confirmed; c1's forward call is lost before it lands, so c1 is `unknown` with its pin on the
-    earlier version. c1 sorts before c2 by tenant id."""
+    earlier version, and the registry cannot say what became of it. c1 sorts before c2 by tenant id."""
     w = World()
     w.sched.batch = 1
-    w.registry.rows.sort(key=lambda r: r["tenantId"] != "tenant-c2")  # the registry answers c2 first
+    w.registry.rows.sort(key=lambda r: r["tenantId"] != "t_co_c2")  # the registry answers c2 first
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     w.advance(sid)  # batch of one: c2 moves
     real = w.mover.check_upgrade
 
     def lost_before_landing(request_id, **kw):
-        if kw["tenant_id"] == "tenant-c1":
+        if kw["tenant_id"] == "t_co_c1":
             raise TimeoutError("lost before it landed")
         return real(request_id, **kw)
 
     w.mover.check_upgrade = lost_before_landing
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "held" and s["moves"]["tenant-c1"]["status"] == "unknown"
-    assert s["moves"]["tenant-c2"]["status"] == "moved" and s["moves"]["tenant-c2"]["confirmed"] is True
-    assert (w.mover.pins["tenant-c1"], w.mover.pins["tenant-c2"]) == ("0.2.0", "0.3.0")
-    w.mover.check_upgrade = real
+    assert s["state"] == "held" and s["moves"]["t_co_c1"]["status"] == "unknown"
+    assert s["moves"]["t_co_c2"]["status"] == "moved" and s["moves"]["t_co_c2"]["confirmed"] is True
+    assert (w.mover.pins["t_co_c1"], w.mover.pins["t_co_c2"]) == ("0.2.0", "0.3.0")
+    w.mover.check_upgrade, w.mover.cancel_down = real, {"t_co_c1"}
     return w, sid
 
 
@@ -36,45 +36,45 @@ def test_batch_of_one_rolls_back_the_confirmed_tenant_before_holding_on_the_unre
     w, sid = _c1_unknown_c2_moved()
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c2"]["status"] == "rolled_back" and w.mover.pins["tenant-c2"] == "0.2.0"
-    assert s["moves"]["tenant-c1"]["status"] == "unknown" and s["state"] == "rolling_back"  # batch spent on c2
+    assert s["moves"]["t_co_c2"]["status"] == "rolled_back" and w.mover.pins["t_co_c2"] == "0.2.0"
+    assert s["moves"]["t_co_c1"]["status"] == "unknown" and s["state"] == "rolling_back"  # batch spent on c2
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c1"]["status"] == "unknown"  # never ended on a guess
+    assert s["moves"]["t_co_c1"]["status"] == "unknown"  # never ended on a guess
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
-    assert _rolled_back_by_mover(w) == ["tenant-c2"]
+    assert _rolled_back_by_mover(w) == ["t_co_c2"]
     hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"]
-    assert hold and hold[-1]["tenants"] == ["tenant-c1"]
+    assert hold and hold[-1]["tenants"] == ["t_co_c1"]
 
 
 def test_a_held_tenant_does_not_use_the_batch_slot_of_one():
     """Both forward outcomes unconfirmed: c1's pin is not on the target (it holds), c2's is (it landed). c1 sorts
     first, but a hold uses no batch slot, so c2 is still rolled back in the same advance."""
     w, sid = _c1_unknown_c2_moved()
-    w.store.schedules[sid]["moves"]["tenant-c2"]["status"] = "unknown"  # c2's answer was lost after it landed
+    w.store.schedules[sid]["moves"]["t_co_c2"]["status"] = "unknown"  # c2's answer was lost after it landed
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c2"]["status"] == "rolled_back" and w.mover.pins["tenant-c2"] == "0.2.0"
-    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert s["moves"]["t_co_c2"]["status"] == "rolled_back" and w.mover.pins["t_co_c2"] == "0.2.0"
+    assert s["moves"]["t_co_c1"]["status"] == "unknown"
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
-    assert _rolled_back_by_mover(w) == ["tenant-c2"]
+    assert _rolled_back_by_mover(w) == ["t_co_c2"]
 
 
 def test_an_unreadable_pin_does_not_use_the_batch_slot_of_one():
-    """c1's pin read raises (it holds, no slot), c2's pin is on the target (its answer was lost after it landed):
+    """c1's request is cancelled but its pin read raises (it holds, no slot), c2's pin is on the target (its answer was lost after it landed):
     c2 is still rolled back and the schedule holds `rollback_failed` for c1."""
     w, sid = _c1_unknown_c2_moved()
-    w.store.schedules[sid]["moves"]["tenant-c2"]["status"] = "unknown"
+    w.store.schedules[sid]["moves"]["t_co_c2"]["status"] = "unknown"
     real = w.mover.current_version
 
     def unreadable_for_c1(tenant, country):
-        if tenant == "tenant-c1":
+        if tenant == "t_co_c1":
             raise TimeoutError("pin read failed")
         return real(tenant, country)
 
-    w.mover.current_version = unreadable_for_c1
+    w.mover.current_version, w.mover.cancel_down = unreadable_for_c1, set()
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c2"]["status"] == "rolled_back" and w.mover.pins["tenant-c2"] == "0.2.0"
-    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert s["moves"]["t_co_c2"]["status"] == "rolled_back" and w.mover.pins["t_co_c2"] == "0.2.0"
+    assert s["moves"]["t_co_c1"]["status"] == "unknown"
     assert s["state"] == "held" and s["holdReason"] == "rollback_failed"
-    assert _rolled_back_by_mover(w) == ["tenant-c2"]
+    assert _rolled_back_by_mover(w) == ["t_co_c2"]

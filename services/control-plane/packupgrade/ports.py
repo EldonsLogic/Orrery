@@ -83,9 +83,17 @@ class PinMover(Protocol):
                       expected_version: str) -> dict:
         """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). The pin moves only when it is
         still on `expected_version` (the version the scheduler recorded, compare-and-set in the same write). Returns {"status": "moved" |
-        "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
-        the pin did not move; a refusal may carry `code` and `permanent` (the same call can never pass). It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
+        "current", "fromVersion", "pinSeq", "auditId"}, or {"status": "refused", "code", "permanent"}: the pin did not
+        move, and `permanent` says that the same call can never pass. A raise or any other answer means that the
+        outcome is unknown. It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
         the scheduler also holds with `tenant_ahead` before asking."""
+
+    def cancel_upgrade(self, request_id: str, *, tenant_id: str, country: str, target_version: str,
+                       content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict,
+                       expected_version: str) -> dict:
+        """Settle one forward request whose answer was lost: the same id and arguments as its `check_upgrade`.
+        Returns {"status": "landed"} when that request moved the pin, or {"status": "cancelled"} when it did not and
+        from now on never can. A raise or any other answer settles nothing; the call can be repeated."""
 
     def rollback(self, request_id: str, *, tenant_id: str, country: str, to_version: str, expected_version: str,
                  schedule_ref: str, approval: dict, actor: dict) -> dict:
@@ -93,7 +101,7 @@ class PinMover(Protocol):
         `expected_version` (so a newer move is never undone). It refuses a `to_version` that is withdrawn or below
         the floor of the published index, as its own check; the scheduler checks the same before each roll-back
         move and never asks for one that is not allowed. Returns {"status": "moved" | "current", "pinSeq",
-        "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""
+        "auditId"}, "current" when the pin is already on `to_version`; otherwise as `check_upgrade`."""
 
 
 class StoreConflict(Exception):
@@ -156,10 +164,11 @@ class PinStore(Protocol):
 
     def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
                    request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None,
-                   schedule_move: Optional[tuple] = None) -> None:
+                   schedule_move: Optional[tuple] = None, event: Optional[dict] = None) -> None:
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
-        replacing an earlier record of that key) and, for a roll-back, its `approval_use` in one atomic write, only
-        when the row's `rowSeq` still equals `expected_row_seq` and the request id and the approval use are new.
+        replacing an earlier record of that key), the `event` for the company's own event stream (an outbox row) and,
+        for a roll-back, its `approval_use` in one atomic write, only when the row's `rowSeq` still equals
+        `expected_row_seq` and the request id and the approval use are new.
         The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
         store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
         for every signed pin, that the newest index and the floor still allow its version and content (a withdrawal or a
@@ -168,6 +177,11 @@ class PinStore(Protocol):
         for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
         False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
         list."""
+
+    def put_request(self, request_id: str, fingerprint: str, result: dict) -> None:
+        """Store the result of a request that writes no pin (a cancelled one). Raises `StoreConflict` when this id
+        already has a result. It takes the id under the same uniqueness as `commit_pin`, so of a cancel and a late
+        pin write with one id exactly one is ever stored."""
 
     def approval_used(self, approval_use: str) -> bool:
         """True when a committed roll-back stored this `approval_use`."""
@@ -178,8 +192,9 @@ class PinStore(Protocol):
         or the move a tenant stands on again after a roll-back (`pinregistry.pin_origin_key`). Written only by
         `commit_pin`, so nobody who can only write schedules can change it."""
 
-    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
-        """0 for a first row. For a production row a real store (CMP-054) must check in the same transaction that no
+    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict,
+                event: Optional[dict] = None) -> None:
+        """0 for a first row. The `event` for the company's own stream is written with the row or not at all. For a production row a real store (CMP-054) must check in the same transaction that no
         other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
         keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
 

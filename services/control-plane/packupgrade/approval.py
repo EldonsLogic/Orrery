@@ -15,9 +15,11 @@ port error propagates."""
 from __future__ import annotations
 
 import hashlib
+import re
 
 from packpublish.canon import canonical, digest
 
+TENANT_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")  # ADR-0099 section 1.1, always the whole string
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 FOUNDER_ROLLBACK = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")  # the pin contract's `founderRollback`
 # move states a roll-back covers: every tenant whose pin may be on the target because of this schedule
@@ -86,6 +88,25 @@ def forward_refusal(s, approval, *, tenant_id, country, target_version, content_
     if s.get("state") != "scheduled":
         return "schedule_held" if s.get("state") == "held" else "schedule_ended"
     return "window_not_open" if now < window["start"] else "window_ended" if now >= window["end"] else None
+
+
+def mover_id(schedule_ref, tenant_id, attempt, direction) -> str:
+    """The id of the one request the scheduler makes for this company and attempt: `up` moves it, `back` rolls it back."""
+    return "pinmove:" + derive_id(f"{schedule_ref}\n{tenant_id}\n{attempt}", direction)
+
+
+def cancel_refusal(s, approval, *, request_id, schedule_ref, tenant_id, country, target_version, content_digest,
+                   publish_id, expected_version):
+    """None when the stored schedule `s` has recorded exactly this forward request for this company, else a code. It
+    judges nothing again: not the approval, the schedule's state, the cohort or its window. Any of them may have changed
+    since the request, and a roll-back needs its answer then too."""
+    moves = s.get("moves") if isinstance(s, dict) else None
+    m = moves.get(tenant_id) if isinstance(moves, dict) else None
+    same = isinstance(m, dict) and s.get("id") == schedule_ref and approval == accountant_boundary(s) \
+        and request_id == mover_id(schedule_ref, tenant_id, m.get("attempt"), "up") \
+        and (country, target_version, content_digest, publish_id, expected_version) == (
+            s.get("countryCode"), s.get("targetVersion"), s.get("contentDigest"), s.get("publishId"), m.get("fromVersion"))
+    return None if same else "move_not_recorded"
 
 
 def gives_first_version(s, *, tenant_id, country, cohort, now) -> bool:

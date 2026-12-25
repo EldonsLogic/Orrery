@@ -63,7 +63,7 @@ def test_create_refuses_bad_cohorts_and_windows():
 def test_create_takes_no_tenant_list_or_per_tenant_values():
     w = World()
     c = w.cohorts()
-    assert refused(w.create, cohorts=[{**c[0], "tenants": ["tenant-c1"]}, c[1]]) == "PU-002"
+    assert refused(w.create, cohorts=[{**c[0], "tenants": ["t_co_c1"]}, c[1]]) == "PU-002"
     assert refused(w.create, cohorts=[{**c[0], "values": {"tax.rate": "0.2"}}, c[1]]) == "PU-002"
 
 
@@ -98,16 +98,16 @@ def test_canary_then_general_each_in_its_own_window():
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     out = w.advance(sid)
-    assert sorted(out["moved"]) == ["tenant-c1", "tenant-c2"]
-    assert w.mover.pins["tenant-g1"] == "0.2.0"
+    assert sorted(out["moved"]) == ["t_co_c1", "t_co_c2"]
+    assert w.mover.pins["t_co_g1"] == "0.2.0"
     w.at(3.5)
     assert w.advance(sid)["moved"] == []
     w.at(4.5)
-    assert sorted(w.advance(sid)["moved"]) == ["tenant-g1", "tenant-g2"]
+    assert sorted(w.advance(sid)["moved"]) == ["t_co_g1", "t_co_g2"]
     w.at(8.5)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "completed"
-    m = s["moves"]["tenant-g1"]
+    m = s["moves"]["t_co_g1"]
     assert m["status"] == "moved" and m["fromVersion"] == "0.2.0" and m["cohort"] == "general"
     ups = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_move"]
     assert len(ups) == 4 and all(e["scheduleId"] == sid for e in ups)
@@ -119,16 +119,16 @@ def test_cohort_comes_from_the_registry_never_from_the_caller_and_other_markets_
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     w.advance(sid)
-    assert "tenant-ae" not in w.store.schedules[sid]["moves"]
-    assert all(c["tenantId"] != "tenant-ae" for c in w.mover.calls)
+    assert "t_co_ae" not in w.store.schedules[sid]["moves"]
+    assert all(c["tenantId"] != "t_co_ae" for c in w.mover.calls)
     assert all(c["scheduleRef"] == sid for c in w.mover.calls)
 
 
 def test_registry_row_from_another_market_or_cohort_is_refused_and_holds():
     w = World()
     sid = w.create()["schedule"]["id"]
-    w.registry.rows.append({"tenantId": "tenant-x", "countryCode": "SA", "cohort": "canary", "siteClass": "production"})
-    w.registry.lie = {"tenant-x": {"countryCode": "AE"}}
+    w.registry.rows.append({"tenantId": "t_co_x", "countryCode": "SA", "cohort": "canary", "siteClass": "production"})
+    w.registry.lie = {"t_co_x": {"countryCode": "AE"}}
     w.at(1.5)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "registry_mismatch"
@@ -137,18 +137,18 @@ def test_registry_row_from_another_market_or_cohort_is_refused_and_holds():
 def test_a_failed_move_holds_the_schedule_and_stops_further_moves():
     w = World()
     sid = w.create()["schedule"]["id"]
-    w.mover.fail.add("tenant-c1")
+    w.mover.fail.add("t_co_c1")
     w.at(1.5)
     out = w.advance(sid)
     s = out["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "move_failed"
-    assert s["moves"]["tenant-c1"]["status"] == "failed" and "tenant-c2" not in s["moves"]
+    assert s["moves"]["t_co_c1"]["status"] == "failed" and "t_co_c2" not in s["moves"]
     hold = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.hold"]
     assert hold and hold[-1]["actor"]["kind"] == "service" and hold[-1]["reasonCode"] == "move_failed"
     # after a founder release the failed tenant is tried again
     w.mover.fail.clear()
     w.release(sid)
-    assert sorted(w.advance(sid)["moved"]) == ["tenant-c1", "tenant-c2"]
+    assert sorted(w.advance(sid)["moved"]) == ["t_co_c1", "t_co_c2"]
 
 
 def test_mover_error_is_a_failure_not_a_crash():
@@ -166,7 +166,7 @@ def test_window_that_closes_with_tenants_left_holds_instead_of_moving_on():
     out = w.advance(sid)
     assert out["moved"] == [] and out["schedule"]["state"] == "held"
     assert out["schedule"]["holdReason"] == "cohort_incomplete"
-    assert all(c["tenantId"] not in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
+    assert all(c["tenantId"] not in ("t_co_g1", "t_co_g2") for c in w.mover.calls)
 
 
 def test_target_withdrawn_after_scheduling_holds_before_any_move():
@@ -181,11 +181,11 @@ def test_target_withdrawn_after_scheduling_holds_before_any_move():
 
 def test_tenant_already_at_target_is_tracked_as_current():
     w = World()
-    w.mover.pins["tenant-c2"] = "0.3.0"
+    w.mover.pins["t_co_c2"] = "0.3.0"
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c2"]["status"] == "current" and s["state"] == "scheduled"
+    assert s["moves"]["t_co_c2"]["status"] == "current" and s["state"] == "scheduled"
 
 
 def test_batch_limit_bounds_one_advance():
@@ -222,13 +222,13 @@ def test_lost_final_commit_keeps_every_moved_tenant_tracked_and_retry_replays():
     w.store.fail_request_puts = True  # intents land, the final commit of the advance is lost
     assert refused(w.advance, sid) == "PU-031"
     stored = w.store.schedules[sid]["moves"]
-    assert stored["tenant-c1"]["status"] == "moved" and stored["tenant-c2"]["status"] == "moving"
+    assert stored["t_co_c1"]["status"] == "moved" and stored["t_co_c2"]["status"] == "moving"
     first = [c["requestId"] for c in w.mover.calls]
     w.store.fail_request_puts = False
     s = w.advance(sid)["schedule"]
-    # tenant-c2's outcome was lost: the retry uses the same mover request id, so the registry replays it
+    # t_co_c2's outcome was lost: the retry uses the same mover request id, so the registry replays it
     assert w.mover.calls[-1]["requestId"] == first[-1]
-    assert w.mover.moves_applied == 2 and s["moves"]["tenant-c2"]["fromVersion"] == "0.2.0"
+    assert w.mover.moves_applied == 2 and s["moves"]["t_co_c2"]["fromVersion"] == "0.2.0"
 
 
 def test_hold_landing_during_an_advance_stops_the_next_move():
@@ -243,41 +243,42 @@ def test_hold_landing_during_an_advance_stops_the_next_move():
 def test_lost_move_answer_is_unknown_holds_and_is_rolled_back():
     w = World()
     sid = w.create()["schedule"]["id"]
-    w.mover.boom_after.add("tenant-c1")  # the pin moved but the answer was lost
+    w.mover.boom_after.add("t_co_c1")  # the pin moved but the answer was lost
     w.at(1.5)
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "held" and s["moves"]["tenant-c1"]["status"] == "unknown"
-    assert w.mover.pins["tenant-c1"] == "0.3.0"
+    assert s["state"] == "held" and s["moves"]["t_co_c1"]["status"] == "unknown"
+    assert w.mover.pins["t_co_c1"] == "0.3.0"
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
+    assert s["state"] == "rolled_back" and w.mover.pins["t_co_c1"] == "0.2.0"
 
 
 def test_unknown_move_not_seen_on_the_target_holds_instead_of_rolling_back_as_current():
     """Sam #527 fix-check (Medium): the lost forward call may still land, so a pin still on the earlier version is
-    not a fact; the roll-back is not asked (its `current` answer would end the move) and the schedule holds."""
+    not a fact; while the registry cannot settle that call, the roll-back is not asked (its `current` answer would
+    end the move) and the schedule holds."""
     w = World()
     sid = w.create()["schedule"]["id"]
     w.mover.boom = True
     w.at(1.5)
     w.advance(sid)
-    w.mover.boom = False
+    w.mover.boom, w.mover.cancel_down = False, {"t_co_c1"}
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
-    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert s["moves"]["t_co_c1"]["status"] == "unknown"
     assert w.mover.moves_applied == 0 and not [c for c in w.mover.calls if c["op"] == "rollback"]
 
 
 def test_unknown_move_retried_after_release_keeps_the_original_from_version():
     w = World()
     sid = w.create()["schedule"]["id"]
-    w.mover.boom_after.add("tenant-c1")
+    w.mover.boom_after.add("t_co_c1")
     w.at(1.5)
     w.advance(sid)
     w.release(sid)
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c1"]["status"] == "moved" and s["moves"]["tenant-c1"]["fromVersion"] == "0.2.0"
+    assert s["moves"]["t_co_c1"]["status"] == "moved" and s["moves"]["t_co_c1"]["fromVersion"] == "0.2.0"
     assert w.mover.moves_applied == 2
 
 
@@ -337,7 +338,7 @@ def test_an_auto_hold_records_the_actor_of_the_call_that_hit_it():
     """CMP-063: a founder's advance that fails a move holds with the founder as actor, not a service actor."""
     w = World()
     sid = w.create()["schedule"]["id"]
-    w.mover.fail.add("tenant-c1")
+    w.mover.fail.add("t_co_c1")
     w.at(1.5)
     assert w.advance(sid, actor=staff(FDR))["schedule"]["holdReason"] == "move_failed"
     hold = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.hold"]

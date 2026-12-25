@@ -21,6 +21,13 @@ VAT_REPORT = "services/blueprint/library/reports/reports.vat_summary.json"
 OPENING = "apps/engine/change_engine/change_engine/importer/live_store.py"
 REGISTRY = "services/blueprint/registry/registry.py"
 ENGINE = "apps/engine/change_engine/change_engine/adapter/engine.py"
+IMPORTER = "apps/engine/change_engine/change_engine/importer/backend.py"
+STORE = "apps/engine/change_engine/change_engine/adapter/store_api.py"
+LABELS = "apps/engine/change_engine/change_engine/print_formats/document_labels.py"
+MACHINES = [("apps/engine/change_engine/change_engine/adapter/frappe_backend.py", "OFFLINE_SIMULATOR_ENVS"), (LABELS, "REVIEW_EXEMPT_ENVS"),
+            ("apps/engine/change_engine/change_engine/queued_invoice_email.py", "REVIEW_EXEMPT_ENVS"), (STORE, "DEV_ENVIRONMENTS")]
+EXAMPLES = "services/blueprint/fixtures/registry/core.item.json"
+RULE = "docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md"
 FLOW, MAIN_GUARD = ".github/workflows/off-until-checked.yml", ".github/workflows/main-guard.yml"
 EXPERT, ACCOUNTANT = "outside security expert", "qualified accountant"
 
@@ -36,16 +43,24 @@ def commit(root, message="x"):
     return git(root, "rev-parse", "HEAD")
 
 
+def set_status(root, status):
+    lines = (root / RULE).read_text(encoding="utf-8").splitlines()
+    i = next(i for i, ln in enumerate(lines) if ln.startswith("Status: "))
+    lines[i] = f"Status: {status}"
+    (root / RULE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 @pytest.fixture(scope="session")
 def small_copy(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("small") / "copy"
     files = {c.LIST, c.SCRIPT, SELF, c.CI, FLOW, MAIN_GUARD, "scripts/lanes.json", KEYS, OPENING, VAT_REPORT,
-             ".github/workflows/tests.yml", *(path for path, _ in c.LOCKS)}
+             ".github/workflows/tests.yml", IMPORTER, EXAMPLES, RULE, *(path for path, _ in [*c.LOCKS, *MACHINES])}
     files |= {p.relative_to(REPO).as_posix() for n in ("pack.json", "manifest.json")
               for p in (REPO / "components").rglob(n) if "tests" not in p.parts}
     for f in files:
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / f, tmp_path / f)
+    set_status(tmp_path, "Accepted")
     git(tmp_path, "init", "-q", "-b", "main")
     commit(tmp_path)
     return tmp_path
@@ -242,11 +257,89 @@ def test_a_server_set_up_as_a_test_machine(root, path, line):
 
 @pytest.mark.parametrize("path, line", [("infra/compose.yml", "      CHANGE_ENGINE_ENV: production"),
                                         ("infra/README.md", "Set `CHANGE_ENGINE_ENV: test` for tests."),
-                                        ("infra/run.py", 'env = os.environ.get("CHANGE_ENGINE_ENV", "")')])
+                                        ("infra/run.py", 'ok = os.environ.get("CHANGE_ENGINE_ENV", "").strip().lower() in {"dev", "test"}'),
+                                        ("infra/run.py", 'ok = os.getenv("CHANGE_ENGINE_ENV") not in ("test",)'),
+                                        ("infra/run.py", '"""Reads CHANGE_ENGINE_ENV."""')])
 def test_a_server_set_up_as_a_real_one_is_fine(root, path, line):
     (root / "infra").mkdir()
     (root / path).write_text(line + "\n", encoding="utf-8")
     assert problems(root) == []
+
+
+@pytest.mark.parametrize("path, name", MACHINES)
+@pytest.mark.parametrize("more", ['""', '"production"', '"staging"', "None"])
+def test_the_names_of_a_test_machine_do_not_grow(root, path, name, more):
+    text = (root / path).read_text(encoding="utf-8")
+    start = text.index(f"\n{name} = ")
+    (root / path).write_text(text[:start] + text[start:].replace('"dev", ', f'"dev", {more}, ', 1), encoding="utf-8")
+    says(root, path, name, "test machine")
+
+
+@pytest.mark.parametrize("path", [IMPORTER, OPENING])
+@pytest.mark.parametrize("more", ['""', '"production"', "None", "*MORE"])
+def test_the_names_of_a_test_machine_inside_a_question_do_not_grow(root, path, more):
+    edit(root, path, 'os.environ.get("CHANGE_ENGINE_ENV") in {"dev", "test"}',
+         f'os.environ.get("CHANGE_ENGINE_ENV") in {{"dev", "test", {more}}}')
+    says(root, path, "test machine")
+
+
+@pytest.mark.parametrize("line", [
+    'on = os.environ.get("CHANGE_ENGINE_ENV", "test") in {"dev", "test"}', 'on = os.environ.get("CHANGE_ENGINE_ENV", "") in ""',
+    'on = os.environ.get("CHANGE_ENGINE_ENV") != "production"', 'on = (os.environ.get("CHANGE_ENGINE_ENV") or "dev") in {"dev"}',
+    'on = os.environ.get("CHANGE_ENGINE_ENV") != {"dev", "test"}', 'on = os.environ.get("CHANGE_ENGINE_ENV") in NAMES', 'env = os.environ.get("CHANGE_ENGINE_ENV", "")', 'on = "CHANGE_ENGINE_ENV" not in os.environ',
+    'V = "CHANGE_ENGINE_ENV"\nos.environ[V] = "test"', "from .document_labels import ENGINE_ENV_VAR as V", 'ENGINE_ENV_VAR = "KIND"',
+    'env = dict(os.environ, CHANGE_ENGINE_ENV="test")', 'env = f"CHANGE_ENGINE_ENV={kind}"'])
+@pytest.mark.parametrize("path", ["infra/run.py", LABELS, STORE])
+def test_only_the_known_question_about_a_test_machine_is_fine(root, path, line):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    with (root / path).open("a", encoding="utf-8") as f:
+        f.write(f"\n{line}\n")
+    says(root, path, "test machine")
+
+
+@pytest.mark.parametrize("line", ['labels.REVIEW_EXEMPT_ENVS |= {""}', 'REVIEW_EXEMPT_ENVS = ("",)', "store_api.DEV_ENVIRONMENTS.add('')",
+                                  "from .names import OFFLINE_SIMULATOR_ENVS as names"])
+def test_the_names_of_a_test_machine_changed_a_second_time(root, line):
+    (root / "services/other.py").write_text(f"{line}\n", encoding="utf-8")
+    says(root, "services/other.py", "is used for more than a question")
+
+
+def test_every_list_of_test_machine_names_is_locked():
+    assert set(c.TEST_NAMES) == set(MACHINES)
+
+
+@pytest.mark.parametrize("line", [
+    'os.environ[key] = "test"', 'os.environ.update([(key, "test")])', "os.environ.update(values)", "os.environ.update(**values)",
+    'os.environ.update({key: "test"})', 'os.environ.setdefault(key, "test")', 'os.putenv(key, "test")', "os.environ |= values",
+    "os.environ = values", 'from os import environ\nenviron["CHANGE_" + "ENGINE_ENV"] = "test"', "from os import environ as e\ne[key] = 1"])
+def test_a_server_variable_set_under_a_name_that_cannot_be_read(root, line):
+    (root / "services/other.py").write_text(f"import os\n{line}\n", encoding="utf-8")
+    says(root, "services/other.py", "a name that is not written out")
+
+
+@pytest.mark.parametrize("line", ['os.environ["TZ"] = "UTC"', 'os.environ.update({"TZ": "UTC"}, LANG="C")', 'os.environ.setdefault("TZ", "UTC")',
+                                  "x = os.environ.get(key)", 'env = dict(os.environ, TZ="UTC")', "x = os.environ[key]",
+                                  "from os import path\ndef app(environ, start):\n    environ[key] = 1", "values.update(more)", 'os.environ |= {"TZ": "UTC"}'])
+def test_another_server_variable_is_fine(root, line):
+    (root / "services/other.py").write_text(f"import os\n{line}\n", encoding="utf-8")
+    assert problems(root) == []
+
+
+@pytest.mark.parametrize("line", ["from apps.engine.tests.helpers import switch_on", "from .tests import helpers", "from . import tests",
+                                  "import apps.engine.tests.helpers as h"])
+def test_product_code_does_not_load_code_from_a_tests_folder(root, line):
+    (root / "services/other.py").write_text(f"{line}\n", encoding="utf-8")
+    says(root, "services/other.py", "tests folder")
+    (root / "services/other.py").unlink()
+    (root / "services/tests").mkdir()
+    (root / "services/tests/test_x.py").write_text(f"{line}\n", encoding="utf-8")
+    assert problems(root) == []
+
+
+def test_a_server_file_in_a_tests_folder_counts(root):
+    (root / "infra/tests").mkdir(parents=True)
+    (root / "infra/tests/compose.yml").write_text("      CHANGE_ENGINE_ENV: test\n", encoding="utf-8")
+    says(root, "infra/tests/compose.yml", "test machine")
 
 
 @pytest.mark.parametrize("link, target", [
@@ -305,8 +398,32 @@ def test_a_money_component_no_part_names(root):
     says(root, "reports.vat_summary", "no part of the list names it")
 
 
-def test_a_component_away_from_money_may_be_certified(root):
+def test_a_component_away_from_money_waits_for_the_three_parts_without_a_switch(root):
+    """It says itself that it touches no money, so the security expert's three results have to name it."""
     set_json(root, "components/core/trading_ar/manifest.json", "certified", "certification", "level")
+    for part in ("Sign-in", "Separation of customers", "Secrets"):
+        says(root, part, "core.trading_ar@")
+    version = json.loads((root / "components/core/trading_ar/manifest.json").read_text(encoding="utf-8"))["version"]
+    check_all_without_switch(root, Switches=f"`core.trading_ar@{version}`")
+    assert problems(root) == []
+
+
+@pytest.mark.parametrize("path", [EXAMPLES, "services/new/x.json", "components/core/trading_ar/other.json"])
+def test_a_component_marked_for_real_companies_in_another_place(root, path):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(json.dumps({"id": "x.y", "version": "1", "certification": {"level": "certified"}}), encoding="utf-8")
+    says(root, path, "is marked for real companies")
+
+
+@pytest.mark.parametrize("text", ['["certification"]', '{"certification": "ISO 9001"}', '{"certification": {}}', '{"properties": {"certification": {}}}', '{"certification": {"level": "tested"}}'])
+def test_a_file_that_only_names_the_mark_is_fine(root, text):
+    (root / "services/x.json").write_text(text, encoding="utf-8")
+    assert problems(root) == []
+
+
+def test_a_certified_sample_in_a_tests_folder_is_fine(root):
+    (root / "services/tests").mkdir()
+    (root / "services/tests/x.json").write_text('{"certification": {"level": "certified"}}', encoding="utf-8")
     assert problems(root) == []
 
 
@@ -330,6 +447,15 @@ def test_a_lock_that_lets_more_through_fails(root, path, name):
                              text[:start] + text[start:].replace('"production": (', '"production": ("tested", ', 1),
                              encoding="utf-8")
     says(root, path, name, "lets more through")
+
+
+@pytest.mark.parametrize("path", [p for p, name in c.LOCKS if name == "ELIGIBLE_LEVELS"])
+@pytest.mark.parametrize("old, new", [('"production": (', '"pilot": ("draft", "tested"), "production": ('), ('"sandbox": (', '"sandboxes": (')])
+def test_a_lock_names_sandbox_and_production_and_no_third_kind(root, path, old, new):
+    text = (root / path).read_text(encoding="utf-8")
+    start = text.index("ELIGIBLE_LEVELS = ")
+    (root / path).write_text(text[:start] + text[start:].replace(old, new, 1), encoding="utf-8")
+    says(root, path, "ELIGIBLE_LEVELS", "sandbox and production")
 
 
 def test_every_place_that_asks_for_the_certified_mark_is_a_lock():
@@ -491,6 +617,10 @@ def test_a_change_without_a_founders_read_fails(root, path):
     assert "Founder read:" in change(root, path)[0]
 
 
+WORKED_OUT = ["name: ${{ format('pr-log-{0}', 'gate') }}", 'name: "pr-log\\x2dgate"', "name: >-\n      pr-log-\n      gate",
+              "'name' : ${{ 'pr-log' }}-gate", "name:\n      ${{ 'pr-log' }}-gate"]
+
+
 @pytest.mark.parametrize("old, new", [
     ("  pr-log-gate:\n", "  pr-log-gate:\n    continue-on-error: true\n"),
     ("    if: github.event_name == 'pull_request'", "    if: false && github.event_name == 'pull_request'"),
@@ -500,7 +630,8 @@ def test_a_change_without_a_founders_read_fails(root, path):
     ("  pr-log-gate:\n", '  "docs-gate2":\n    x: 1\n  pr-log-gate:\n'),
     ("  docs-gate:\n", "  off-until-checked:\n"),
     ("  docs-gate:\n", "  docs-gate:\n    name: pr-log-gate\n"),
-    ("  secret-scan:\n", "  another-job:\n    name: off-until-checked\n    runs-on: x\n\n  secret-scan:\n")])
+    ("  secret-scan:\n", "  another-job:\n    name: off-until-checked\n    runs-on: x\n\n  secret-scan:\n"),
+    *(("  secret-scan:\n", f"  another-job:\n    {name}\n    runs-on: x\n\n  secret-scan:\n") for name in WORKED_OUT)])
 def test_switching_the_steps_off_needs_a_read(root, old, new):
     base = git(root, "rev-parse", "HEAD")
     edit(root, c.CI, old, new)
@@ -522,6 +653,22 @@ def test_a_look_alike_workflow_needs_a_read(root):
     (root / ".github/workflows/new.yml").write_text("jobs:\n  off-until-checked:\n    steps: []\n", encoding="utf-8")
     commit(root)
     assert "new.yml" in guard(root, base)[0]
+
+
+@pytest.mark.parametrize("name", [*WORKED_OUT, "steps: [{name: \"${{ 'x' }}\"}]"])
+def test_a_workflow_with_a_name_worked_out_while_running_needs_a_read(root, name):
+    base = git(root, "rev-parse", "HEAD")
+    (root / ".github/workflows/new.yml").write_text(f"jobs:\n  x:\n    {name}\n", encoding="utf-8")
+    commit(root)
+    assert "new.yml" in guard(root, base)[0]
+
+
+def test_a_workflow_with_a_plain_name_needs_no_read(root):
+    base = git(root, "rev-parse", "HEAD")
+    (root / ".github/workflows/new.yml").write_text("name: New\njobs:\n  x:\n    name: A plain name\n    steps:\n"
+                                                    "      - name: Run ${{ github.ref }}\n        run: echo\n", encoding="utf-8")
+    commit(root)
+    assert guard(root, base) == []
 
 
 @pytest.mark.parametrize("path", [c.LIST, FLOW, MAIN_GUARD])
@@ -564,6 +711,42 @@ def test_a_change_with_a_founders_read_passes(root, log):
 ])
 def test_a_line_that_is_no_founders_read_fails(root, log):
     assert change(root, c.LIST, log)
+
+
+PARTNER = READ.replace("# Log\n\n", "").replace("eldon (", "partner (")
+
+
+def first_change(root, log, status="Accepted"):
+    """The first pull request: the record is not Accepted on main yet, and the change brings `status`."""
+    set_status(root, "Proposed. Accepted once both founders have said yes")
+    commit(root)
+    base = git(root, "rev-parse", "HEAD")
+    set_status(root, status)
+    change(root, c.LIST, log)
+    return guard(root, base)
+
+
+@pytest.mark.parametrize("log, missing", [(READ, "partner"), (READ.replace("eldon (", "partner ("), "eldon"), (READ + READ, "partner")])
+def test_before_the_record_is_accepted_one_read_is_not_enough(root, log, missing):
+    found = first_change(root, log)
+    assert found and "both founders" in found[0] and f"missing: {missing}" in found[0]
+
+
+def test_both_reads_and_an_accepted_record_start_the_rule(root):
+    assert first_change(root, READ + PARTNER) == []
+
+
+@pytest.mark.parametrize("status", ["Proposed. Accepted once both founders have said yes", "Accepted?", "", "accepted soon"])
+def test_two_reads_do_not_start_a_rule_that_is_not_accepted(root, status):
+    found = first_change(root, READ + PARTNER, status)
+    assert found and RULE in found[0] and "Accepted" in found[0]
+
+
+def test_a_missing_record_counts_as_not_accepted(root):
+    git(root, "rm", "-q", RULE)
+    commit(root)
+    found = change(root, c.LIST, READ + PARTNER)
+    assert found and RULE in found[0]
 
 
 def test_a_later_edit_makes_the_read_old(root):

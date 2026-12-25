@@ -21,9 +21,9 @@ Ship a release of the platform to a tenant environment (staging first, then prod
 - [ ] Phase or gate exit run recorded if this release closes one: `python3 scripts/phase_exit_check.py --phase <name>` and the session log with its `Phase exit:` header (see [../GATES.md](../GATES.md)).
 
 ### Review
-- [ ] Review tier recorded for the PR per [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md). Tier 2 has one review by the other founder or a different model. Tier 3 has human line-by-line review, or, from the merge of ADR-0164, the reviews, the approval and the founders' decision of its points 1 and 3. The parts in [../security/off-until-checked.md](../security/off-until-checked.md) are off, or have their check on record.
+- [ ] Review tier recorded for the PR per [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md). Tier 2 has one review by the other founder or a different model. Tier 3 has human line-by-line review; once ADR-0164 is Accepted and on `main`, it has the two reviews, the approval and the decision of both founders instead (its points 1 and 3). The parts in [../security/off-until-checked.md](../security/off-until-checked.md) are off, or have their check on record.
 - [ ] Security review done for every Tier 3 change and for any change touching auth, tenancy, contracts or compliance (RULES 42, [../../SECURITY.md](../../SECURITY.md)). Rigid-zone code follows [ADR-0031](../decisions/ADR-0031-rigid-zone-code-authorship.md).
-- [ ] Ledger, tax, e-invoice and payroll logic is deterministic code, not AI-written, and was reviewed by a human (AGENTS.md principle 3).
+- [ ] Ledger, tax, e-invoice and payroll logic is deterministic code, not AI-written, and was reviewed by a human (AGENTS.md principle 3); once ADR-0164 is Accepted and on `main`, its points 1 and 3 take the place of that review, and a real customer still waits for the outside check of point 2.
 
 ### Data and schema
 - [ ] Migrations and DDL plan reviewed: run the adapter `plan()` dry run ([../architecture/engine-adapter.md](../architecture/engine-adapter.md)) on a copy of the tenant and attach the list of DDL, schema and data changes and risk flags to the release log.
@@ -91,11 +91,11 @@ Roll back if any of these hold:
 - [ ] Manual steps logged in [exceptions-register.md](exceptions-register.md).
 - [ ] Open questions or risks added to [../open-questions.md](../open-questions.md) or [../risks.md](../risks.md).
 
-## Once: after the merge of ADR-0164
+## Once: when ADR-0164 is Accepted and on `main`
 For the check of [../security/off-until-checked.md](../security/off-until-checked.md). Settings 1 and 2 are the ones in [ADR-0164](../decisions/ADR-0164-risky-changes-off-until-an-outside-check.md), and Eldon makes them, in this order.
 
 ### First checks
-- [ ] The `main-guard` run on the merge commit is green. The founder-read line has to match the merged files.
+- [ ] The `main-guard` run on the merge commit is green. The read lines of both founders have to match the merged files.
 - [ ] Push to one ordinary open PR: its `pr-log-gate` is green. A re-run is not enough, because it uses the old workflow file.
 - [ ] Setting 1, first half: allow `pull_request_target` for `off-until-checked.yml`. Edit the title of one open PR and see `off-until-checked` pass, with no `startup_failure`.
 - [ ] Open a draft PR that changes the list and see `off-until-checked` red. Close it.

@@ -6,15 +6,18 @@ In plain words, this check turns red when:
      "none" for a part, or names other switches or other checkers than this file;
   2. a switch of the list is on, and the list names no complete result for exactly that switch and version from every
      person who must check it;
-  3. any switch is on while a part that has no switch (sign-in, separation of customers, secrets) has no result that
-     names that switch and version;
+  3. any switch is on, or any component is marked for real companies, while a part that has no switch (sign-in,
+     separation of customers, secrets) has no result that names that switch and version;
   4. the list claims a result, and the file is not there or not complete;
   5. a switch cannot be found or read, is a link to somewhere else, is changed in a second place in the code, or the
      lock behind it lets more through than before;
-  6. a file that sets up a server names it a test machine, because the locks do not hold on a test machine;
+  6. a file that sets up a server names it a test machine, or the code counts more servers as test machines than before,
+     because the locks do not hold on a test machine; or product code sets a server variable under a name that is not
+     written out, or loads code from a tests folder, because this check could not see what that does;
   7. the list, this file, its tests, a result or a workflow that runs this check changed, and no session log added by
      the same change has the line  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text <12 characters>)
      The 12 characters stand for the exact text that was read (this check prints them), so a later edit needs a new read.
+     While ADR-0164 is not Accepted on main, one line is not enough: it takes both founders' lines and the Accepted record.
 It reads commits as git data and runs nothing from them. It cannot see a server, a setting changed by hand, code that is
 written to go round a switch, or whether a line is true: the other side's review of the pull request is the control.
 
@@ -37,6 +40,7 @@ LIST = "docs/security/off-until-checked.md"
 SCRIPT = "scripts/check_off_until_checked.py"
 TEST = "scripts/tests/test_check_off_until_checked.py"
 RECORDS = "docs/security"
+RULE = "docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md"
 CI = ".github/workflows/ci.yml"
 FOUNDERS = ("eldon", "partner")
 EXPERT, ACCOUNTANT = "outside security expert", "qualified accountant"
@@ -68,14 +72,18 @@ LOCKS = [(REGISTRY, "ELIGIBLE_LEVELS"),
          ("components/compliance/country_pack/loader.py", "PRODUCTION_STATUSES"),
          (f"{ENGINE}/print_formats/uae_invoice_routing.py", "_PRODUCTION_STATUSES")]
 SECOND_NAME = "_ELIGIBLE_LEVELS"  # the registry class holds the lock under this name too
-HOMES = {name: {p for p, n in [*LOCKS, (OPENING, OPENING_NAME), (REGISTRY, SECOND_NAME)] if n == name}
-         for name in (OPENING_NAME, SECOND_NAME, *(n for _, n in LOCKS))}
 
-# On a machine called dev or test the locks above do not hold.
-TEST_MACHINE = "CHANGE_ENGINE_ENV"
+# On a machine called dev or test the locks above do not hold. So the names that count as one are locked as well.
+TEST_MACHINE, ITS_NAME = "CHANGE_ENGINE_ENV", "ENGINE_ENV_VAR"
 CI_TESTS = ".github/workflows/tests.yml"  # the one place that may say so, once
-_VAR = rf"(?:[\"']{TEST_MACHINE}[\"']|\bENGINE_ENV_VAR\b)"
-SETS_MACHINE = re.compile(rf"{_VAR}\s*(?:\]\s*=(?!=)|:)|(?:setdefault|putenv|setenv)\(\s*{_VAR}|\b{TEST_MACHINE}\s*=")
+STORE = f"{ENGINE}/adapter/store_api.py"  # it has a third name, "development", and asks in a form of its own
+TEST_NAMES = [(f"{ENGINE}/adapter/frappe_backend.py", "OFFLINE_SIMULATOR_ENVS"),
+              (f"{ENGINE}/print_formats/document_labels.py", "REVIEW_EXEMPT_ENVS"),
+              (f"{ENGINE}/queued_invoice_email.py", "REVIEW_EXEMPT_ENVS"),
+              (STORE, "DEV_ENVIRONMENTS")]
+
+_PLACES = [*LOCKS, *TEST_NAMES, (OPENING, OPENING_NAME), (REGISTRY, SECOND_NAME)]
+HOMES = {name: {p for p, n in _PLACES if n == name} for _, name in _PLACES}
 
 RECORD_FILE = re.compile(r"outside-check-[a-z-]+-\d+\.md")
 FIELDS = ("Part", "Checked by", "Role", "Date", "What was checked", "Commit", "Result", "Switches")
@@ -143,10 +151,10 @@ class Tree:
         return data
 
     def naming(self, words):
-        """Files, outside tests, this check and texts, that name one of the words."""
+        """Files that name one of the words, without this check, texts (.md) and Python files in a tests folder."""
         found = git(self.root, "grep", "-l", "-z", "-w", "-E", "|".join(words), self.rev, ok=(0, 1)).split("\0")
         paths = [p for p in (f.split(":", 1)[1] for f in found if f)
-                 if product(p) and p != SCRIPT and not p.endswith(".md")]
+                 if (product(p) or not p.endswith(".py")) and p != SCRIPT and not p.endswith(".md")]
         self.fetch(paths)
         return paths
 
@@ -234,6 +242,77 @@ def second_changes(code, path):
             yield getattr(n, "lineno", 0), name
 
 
+def is_test_machine_question(n, above, path):
+    """True for `os.environ.get("CHANGE_ENGINE_ENV", "").strip().lower() in {"dev", "test"}` or in one of TEST_NAMES."""
+    at = above.get(n)
+    if not (isinstance(at, ast.Call) and ast.unparse(at.func) in ("os.environ.get", "os.getenv") and at.args[:1] == [n]
+            and not at.keywords and [ast.unparse(a) for a in at.args[1:]] in ([], ["''"])):
+        return False
+    up = above.get(at)
+    if path == STORE:
+        return isinstance(up, ast.IfExp) and up.body is at and isinstance(above.get(up), ast.Assign)
+    while isinstance(up, ast.Attribute) and up.attr in ("strip", "lower") and isinstance(above.get(up), ast.Call):
+        at = above[up]
+        up = above.get(at)
+    if not (isinstance(up, ast.Compare) and up.left is at and len(up.ops) == 1 and isinstance(up.ops[0], (ast.In, ast.NotIn))):
+        return False
+    names = up.comparators[0]
+    if isinstance(names, (ast.Name, ast.Attribute)):
+        return getattr(names, "id", getattr(names, "attr", "")) in {name for _, name in TEST_NAMES}
+    return isinstance(names, (ast.Set, ast.Tuple, ast.List)) and all(
+        isinstance(e, ast.Constant) and e.value in ("dev", "test") for e in names.elts)
+
+
+def test_machine_faults(code, path):
+    """Lines that do more with the test machine variable than ask whether this is a test machine, in the known form."""
+    above = {child: n for n in ast.walk(code) for child in ast.iter_child_nodes(n)}
+    for n in ast.walk(code):
+        up = above.get(n)
+        words = [w for _, v in ast.iter_fields(n) for w in (v if isinstance(v, list) else [v]) if isinstance(w, str)]
+        if not any(TEST_MACHINE in w or w == ITS_NAME for w in words):
+            continue
+        its_definition = (isinstance(up, ast.Assign) and isinstance(up.value, ast.Constant) and up.value.value == TEST_MACHINE
+                          and [getattr(t, "id", "") for t in up.targets] == [ITS_NAME])
+        its_import = isinstance(n, ast.alias) and isinstance(up, ast.ImportFrom) and not n.asname
+        if not (its_definition or its_import or isinstance(up, ast.Expr) or is_test_machine_question(n, above, path)):
+            yield getattr(n, "lineno", 0)
+
+
+def unreadable_ways(code):
+    """(line, what) of code that sets a server variable under a name not written out, or loads code from a tests folder."""
+    def written(key):
+        return isinstance(key, ast.Constant)
+
+    def all_written(value):
+        return isinstance(value, ast.Dict) and all(map(written, value.keys))
+
+    bare = {a.asname or a.name for n in ast.walk(code) if isinstance(n, ast.ImportFrom) and n.module == "os"
+            for a in n.names if a.name == "environ"}
+
+    def environ(n):
+        return isinstance(n, ast.Attribute) and n.attr == "environ" or isinstance(n, ast.Name) and n.id in bare
+
+    for n in ast.walk(code):
+        fine = True
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            if any("tests" in m.split(".") for m in [getattr(n, "module", "") or "", *(a.name for a in n.names)]):
+                yield n.lineno, "loads code from a tests folder, which this check does not read"
+        elif isinstance(n, ast.AugAssign) and environ(n.target):
+            fine = all_written(n.value)
+        elif isinstance(n, ast.Assign):
+            fine = not any(environ(t) for t in n.targets)
+        elif isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store) and environ(n.value):
+            fine = written(n.slice)
+        elif isinstance(n, ast.Call):
+            name = getattr(n.func, "attr", getattr(n.func, "id", ""))
+            if name == "putenv" or name in ("setdefault", "__setitem__") and environ(getattr(n.func, "value", None)):
+                fine = bool(n.args) and written(n.args[0])
+            elif name == "update" and environ(getattr(n.func, "value", None)):
+                fine = all(map(all_written, n.args)) and all(k.arg for k in n.keywords)
+        if not fine:
+            yield n.lineno, "sets a server variable under a name that is not written out"
+
+
 def switches_on(tree):
     """({switch name: [what exactly is on]}, [problems]). Anything that is not plainly off is on."""
     on, bad = {}, []
@@ -261,6 +340,18 @@ def switches_on(tree):
     read("pack-signing-key", lambda: [] if tree.load(KEYS).get("keys") == [] else ["pack-signing-key"])
     read("opening-balances", lambda: [] if constant(tree, OPENING, OPENING_NAME) is False else ["opening-balances"])
 
+    for p in tree.naming(["certification"]):  # a component in any other place, such as a folder of examples
+        if not (p.endswith(".json") and product(p)) or p.startswith((LIBRARY, f"{PACKS}/")) or p.startswith("components/") and p.endswith("/manifest.json"):
+            continue
+        try:
+            m = json.loads(tree.text(p))
+        except (ValueError, Unreadable):
+            bad.append(f"{p} names a certification and cannot be read")
+            continue
+        cert = m.get("certification") if isinstance(m, dict) else None
+        if isinstance(cert, dict) and cert.get("level", "draft") not in OFF_LEVELS:
+            bad.append(f"{p}: a component is marked for real companies in a place where no part of the list looks for it")
+
     wanted = {s for _, names in PARTS.values() for s in names if "." in s}
     for p, (mode, _) in sorted(tree.files.items()):
         if not p.startswith(("components/", LIBRARY)):
@@ -280,9 +371,8 @@ def switches_on(tree):
         on.setdefault(name, [])
         if cert.get("level") in OFF_LEVELS:
             continue
-        if name in wanted:
-            on[name].append(f"{name}@{m.get('version')}")
-        elif m.get("kind") == "rigid" or cert.get("touchesLedgerOrTax") is not False:
+        on[name].append(f"{name}@{m.get('version')}")
+        if name not in wanted and (m.get("kind") == "rigid" or cert.get("touchesLedgerOrTax") is not False):
             bad.append(f"{p}: {name} touches money and is marked for real companies, but no part of the list names it")
     bad += [f"switch {s} cannot be read (no component has this id)" for s in sorted(wanted - set(on))]
 
@@ -292,31 +382,47 @@ def switches_on(tree):
         except Unreadable as e:
             bad.append(f"a lock cannot be read ({e})")
             continue
-        levels = value.get("production") if isinstance(value, dict) else value
+        if name == "ELIGIBLE_LEVELS" and (not isinstance(value, dict) or set(value) != {"sandbox", "production"}):
+            bad.append(f"{path}: {name} has to name sandbox and production, and no third kind of site")
+            continue
+        levels = value["production"] if isinstance(value, dict) else value
         if not isinstance(levels, (tuple, list, set)) or not set(levels) <= REAL_LEVELS:
             bad.append(f"{path}: {name} lets more through to real companies than {sorted(REAL_LEVELS)}")
+    for path, name in TEST_NAMES:
+        fine = {"dev", "test"} | ({"development"} if path == STORE else set())
+        try:
+            value = constant(tree, path, name)
+        except Unreadable as e:
+            bad.append(f"a lock cannot be read ({e})")
+            continue
+        if not isinstance(value, (tuple, list, set)) or not set(value) <= fine:
+            bad.append(f"{path}: {name} counts more servers as a test machine than {sorted(fine)}")
     return on, bad
 
 
 def other_ways_on(tree):
-    """Problems from code that changes a switch in a second place, and from files that set up a server as a test machine."""
+    """Problems from code that changes a switch in a second place, from code that this check cannot follow, and from files
+    that set up a server as a test machine."""
     bad = []
-    for p in tree.naming([*HOMES, TEST_MACHINE, "ENGINE_ENV_VAR"]):
+    for p in tree.naming([*HOMES, TEST_MACHINE, ITS_NAME, "environ", "putenv", "tests"]):
         try:
             text = tree.text(p)
-            if p.endswith(".py") and any(name in text for name in HOMES):
-                bad += [f"{p}, line {line}: {name} is used for more than a question about its value"
-                        for line, name in sorted(set(second_changes(parse(tree, p), p)))]
+            if p.endswith(".py"):
+                code = parse(tree, p)
+                if any(name in text for name in HOMES):
+                    bad += [f"{p}, line {line}: {name} is used for more than a question about its value"
+                            for line, name in sorted(set(second_changes(code, p)))]
+                if TEST_MACHINE in text or ITS_NAME in text:
+                    bad += [f"{p}, line {line}: {TEST_MACHINE} is used for more than the known question about it; "
+                            "a server that counts as a test machine has no locks" for line in sorted(set(test_machine_faults(code, p)))]
+                bad += [f"{p}, line {line}: {what}" for line, what in sorted(set(unreadable_ways(code)))]
         except Unreadable as e:
             bad.append(f"a file that names a switch cannot be read ({e})")
             continue
-        lines = text.splitlines()
-        if p.endswith(".py"):
-            hits = [ln for ln in lines if SETS_MACHINE.search(ln)]
-        else:
-            hits = [ln for ln in lines if TEST_MACHINE in ln and not re.search(rf"{TEST_MACHINE}\W+production\W*$", ln)]
-        if len(hits) > (p == CI_TESTS):
-            bad.append(f"{p} sets {TEST_MACHINE}: a server set up as a test machine has no locks")
+        if not p.endswith(".py"):
+            hits = [ln for ln in text.splitlines() if TEST_MACHINE in ln and not re.search(rf"{TEST_MACHINE}\W+production\W*$", ln)]
+            if len(hits) > (p == CI_TESTS):
+                bad.append(f"{p} sets {TEST_MACHINE}: a server set up as a test machine has no locks")
     return bad
 
 
@@ -427,7 +533,9 @@ def problems(tree, history):
 
 # --- a change needs a founder's own read ------------------------------------------------------------------------------
 
-NAMES_THE_CHECK = re.compile(r"off.until.checked|pr-log-gate")
+# A workflow or job that names the check, or has a name that is worked out while running and so could become that name.
+_NAME = r"(?:^[ \t]*|[{,][ \t]*)[\"']?name[\"']?[ \t]*:"
+NAMES_THE_CHECK = re.compile(rf"off.until.checked|pr-log-gate|{_NAME}\s*(?:[>|&*!]|[^\n]*(?:\$\{{\{{|\\))", re.M)
 
 
 def guard_part(text):
@@ -459,24 +567,37 @@ def fingerprint(tree):
     return hashlib.sha256(json.dumps(sorted(guarded(tree).items())).encode("utf-8")).hexdigest()[:12]
 
 
+def accepted(tree):
+    """True when the record of this rule is there and its first Status line says Accepted and nothing else."""
+    text = tree.text(RULE) if RULE in tree.files else ""
+    return re.findall(r"^Status:.*$", text, re.M)[:1] == ["Status: Accepted"]
+
+
 def guard(base, head):
     """Problems with what changed from `base` to `head` (two trees)."""
     before, after = guarded(base), guarded(head)
     changed = sorted(p for p in {*before, *after} if before.get(p) != after.get(p))
     if not changed:
         return []
-    want, old = fingerprint(head), False
+    want, old, have, first = fingerprint(head), False, set(), not accepted(base)
     for path in sorted(p for p in head.files if p.startswith("docs/log/") and p not in base.files):
         text = re.sub(r"```.*?(```|\Z)|~~~.*?(~~~|\Z)|<!--.*?(-->|\Z)", "", head.text(path), flags=re.S)
         for m in filter(None, map(READ_LINE.fullmatch, text.splitlines())):
             mark = re.search(r", text ([0-9a-f]{12})$", m[2])
             if mark and where_and_when(m[2][:mark.start()]):
                 if mark[1] == want:
-                    return []
-                old = True
-    return [f"{', '.join(changed)} changed: a founder has to read {LIST} and the change (ADR-0164 point 6). "
-            + ("A read is on record, but for an earlier text. " if old else "")
-            + f"Only after that read, the session log gets the line:  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text {want})"]
+                    have.add(m[1])
+                old = old or mark[1] != want
+    missing = [f for f in FOUNDERS if f not in have]
+    bad = []
+    if missing if first else not have:
+        bad.append(f"{', '.join(changed)} changed: a founder has to read {LIST} and the change (ADR-0164 point 6). "
+                   + (f"ADR-0164 is not Accepted on main yet, so both founders have to; missing: {', '.join(missing)}. " if first else "")
+                   + ("A read is on record, but for an earlier text. " if old else "")
+                   + f"Only after that read, the session log gets the line:  Founder read: <eldon|partner> (<where>, <YYYY-MM-DD>, text {want})")
+    if first and not accepted(head):
+        bad.append(f"{RULE} does not say 'Status: Accepted': the rule starts when both founders have accepted it and it is on main")
+    return bad
 
 
 def main():

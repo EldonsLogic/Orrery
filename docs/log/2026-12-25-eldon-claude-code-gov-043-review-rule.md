@@ -42,12 +42,18 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 - ADR-0164 gets a third open question for both founders, agreed by the two coordinators on PR #950: may a model line review a round that it only coordinated or advised. Until both have said yes, such a read does not count.
 - `docs/runbooks/release-checklist.md`, the way back: the three Lows of the re-read at a6ab4913. The command that checks the founder-read line after a repair was tried on a copy: it passes with the line and fails without it.
 
+## Seventh round, after the two reads of the partner's side at 02247b07
+Read by Claude Sonnet 5.5 (RULES 42 PASS, two Medium, five Low) and Claude Opus 5.5 (RULES 42 FAIL, three Medium, five Low; an extra read by the author's model line). Brief by Eldon's coordinator, same author model. Script, tests, page and texts change once more; no founder has read the page yet.
+- The check: which servers count as a test machine is locked, in every place that asks. A survey found two places that the reads did not name: a second `REVIEW_EXEMPT_ENVS` in `queued_invoice_email.py` and `DEV_ENVIRONMENTS` in `store_api.py`. Also closed: server variables set under a name that is not written out, code loaded from a `tests` folder, a server file in a `tests` folder, a third kind of site in a lock, a workflow or job name worked out while running, a certified component that says it touches no money, a certified component outside the known folders. New tests first, seen red.
+- The start: the rule starts when ADR-0164 is Accepted and on `main`, in the same words in every place. Until then the check asks for the read of both founders and for the Accepted record.
+- The texts: what an approval and a read line prove; question 1 recommends the founder of the reviewing side; two separate reviewers, neither on the author's model; the way back to the old rule, proposed by the partner's side; the open gaps in one sentence each.
+
 ## Files touched
 - docs/decisions/ADR-0164-risky-changes-off-until-an-outside-check.md, INDEX.md: the record, and pointers at ADR-0031, ADR-0035 and ADR-0102
 - docs/security/off-until-checked.md: the list
 - scripts/check_off_until_checked.py, scripts/tests/test_check_off_until_checked.py: the check and its tests
 - .github/workflows/off-until-checked.yml (new), ci.yml (two last steps of `pr-log-gate`), main-guard.yml (the list, and the founder's read after a merge)
-- AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "from the merge of ADR-0164"
+- AGENTS.md, docs/RULES.md (10, 54), agents/tier3-review-protocol.md, docs/runbooks (release checklist, sub-agent delivery, labels), docs/compliance/market-pack-release-checklist.md: the old rule's wording, each with "once ADR-0164 is Accepted and on `main`"; agents/team-protocol.md section 14
 
 ## Decisions
 - ADR-0164, Proposed. The founders agreed to the rule; the list, the wording and the way the test works are the author's and wait for their read and their yes. Three questions stay open.
@@ -55,10 +61,10 @@ Reviewer: Claude Sonnet 5.6. RULES 42 security review PASS, one Medium, three Lo
 - From the partner's coordinator (PR #981, 2026-12-25 09:58Z), taken in as Eldon's coordinator asked: what counts as the approval; a Blocker or High is fixed in the PR itself; and, as an open question for both founders, a Medium fixed one PR higher.
 
 ## Founders' read of the list
-Open. A founder reads docs/security/off-until-checked.md; only then their line is added here. Until then the last step of `pr-log-gate` is red.
+Open, for both founders. Each reads docs/security/off-until-checked.md; only then their line is added here. Until both lines are here and ADR-0164 is Accepted, the last step of `pr-log-gate` is red.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-GOV-043: re-read of the second round, the founders' read of the page and their yes to the record, the three open questions, the GitHub settings (ADR-0164), the partner's review under the rule that still holds.
+GOV-043: re-read of the seventh round; the read of the page by both founders and their yes to the record; then one push with their own words, "Status: Accepted" and the read lines; the three open questions; the GitHub settings (ADR-0164); the partner's line-by-line read under the rule that still holds.

@@ -77,7 +77,7 @@ clean_logs() {  # the words of file $1 stand in no log, in no file of the front 
   journalctl --no-pager -o export > "$WORK/journal"
   local places=(/var/log /var/lib/nginx /var/lib/logrotate /var/cache/nginx /var/tmp /tmp "$WORK/journal") found
   found=$(grep -rlaF -f "$1" "${places[@]}" 2>/dev/null)
-  [ -z "$found" ] || { echo "found in: $found"; return 1; }
+  [ -z "$found" ] || { echo "found in: $found"; echo "written by: $(journalctl --no-pager -o json | grep -aF -f "$1" | grep -oE '"SYSLOG_IDENTIFIER":"[^"]*"' | sort | uniq -c | tr '\n' ' ')"; return 1; }
   echo "looked through $(wc -l < "$WORK/journal") lines of the journal and $(find "${places[@]}" -type f 2>/dev/null | wc -l) files"
 }
 search_works() {  # the same search does find a word that was put there
@@ -373,7 +373,7 @@ stopped() { ! visitor curl -s -m 5 -o /dev/null "https://$TRY_HOST/healthz" && !
 proof "  the page stops" stopped
 restarted() { systemctl start demo-watch; nft delete table inet demo; systemctl restart demo-firewall nginx; sleep 2; stopped; }
 proof "  a restart keeps it stopped" restarted
-administration() { visitor ssh-keyscan -T 5 203.0.113.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
+administration() { ip netns exec google ssh-keyscan -T 5 198.51.100.1 2>/dev/null | wc -l | grep -v '^0$' && systemctl restart demo && echo "ssh answers, and the demo restarts with its settings from the secret store"; }
 proof "  administration works all the time" administration
 by_hand() { /usr/local/sbin/demo-watch open && wait_up; }
 proof "  demo-watch open: the page loads again" by_hand

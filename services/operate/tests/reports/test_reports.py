@@ -14,7 +14,7 @@ ACCT = Principal(tenant_id=T, user_id="u3", role_ids=frozenset({"accountant"}))
 
 def inv(seq, when, total):
     return {"event_id": f"E{seq}", "type": "document.issued", "tenant_id": T, "sequence": seq,
-            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice",
+            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice", "posting_date": when[:10],
                                           "total": total, "currency": "SAR"}}
 
 

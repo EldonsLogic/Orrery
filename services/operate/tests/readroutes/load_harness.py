@@ -67,7 +67,7 @@ def events_for(tenant: str, n: int) -> list:
         day: date = first + timedelta(days=seq * YEARS_BACK_DAYS // n)
         e = inv(seq, tenant, f"{day.isoformat()}T10:00:00Z")
         if seq % 4 == 0:
-            e["type"], e["data"] = "payment.created", {"currency": "SAR", "amount": "25.00"}
+            e["type"], e["data"] = "payment.created", {"posting_date": day.isoformat(), "currency": "SAR", "amount": "25.00"}
         elif seq % 19 == 0:
             e["data"]["document_type"] = "credit_note"
         out.append(e)

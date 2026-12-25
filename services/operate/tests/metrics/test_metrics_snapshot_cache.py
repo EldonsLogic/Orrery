@@ -10,7 +10,7 @@ OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
 
 def inv(seq, when="2026-11-02T10:00:00Z", total="10.00", tenant=T):
     return {"event_id": f"E{seq}", "type": "document.issued", "tenant_id": tenant, "sequence": seq,
-            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice",
+            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice", "posting_date": when[:10],
                                           "currency": "SAR", "total": total, "tax_total": "0.00"}}
 
 

@@ -13,7 +13,8 @@ ROOT = OPERATE.parents[1]
 T = "t_acme"
 EVENTS = [{"event_id": "E1", "type": "document.issued", "tenant_id": T, "sequence": 1,
            "occurred_at": "2026-11-02T10:00:00Z",
-           "data": {"document_id": "INV-1", "document_type": "invoice", "total": "115.005", "currency": "SAR"}}]
+           "data": {"document_id": "INV-1", "document_type": "invoice", "posting_date": "2026-11-02", "total": "115.005",
+                    "currency": "SAR"}}]
 ARGS = {"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}
 
 

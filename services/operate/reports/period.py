@@ -17,19 +17,20 @@ from .errors import ReportError
 MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 DAY = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])")
 YEARS_BACK = 10  # proposed (ADR-0126 item 14)
-# The rule a figure counts by, in words. The metric layer cuts by the moment an event was recorded (`occurred_at`), at
-# midnight UTC; the limits are shown in company time. Arabic is UNREVIEWED.
+# The rule a figure counts by, in words (ADR-0172): a document counts on its own date, the one the books use. Arabic is
+# UNREVIEWED. No date stands right before a full stop: the chat's privacy mask would take it for a number.
 _COUNTING = {
-    "en": {"month": "The month {period} covers everything recorded from {start} to {end}, company time.",
-           "as_of": "The balance on {as_of} covers everything recorded up to {end}, company time.",
+    "en": {"month": "The month {period} covers every document with a booking date from {start} to {end}, both days included.",
+           "as_of": "The balance on {as_of} covers every document with a booking date up to that day.",
            "open": "This period is not over yet.",
            "branch": "The figures cover the branch {branch} only; an invoice recorded without a branch is not in them.",
-           "rule": "A document counts at the time it was recorded, not by the date written on it."},
-    "ar": {"month": "يشمل الشهر {period} كل ما سُجّل من {start} إلى {end} بتوقيت الشركة.",
-           "as_of": "يشمل الرصيد في {as_of} كل ما سُجّل حتى {end} بتوقيت الشركة.",
+           "rule": "The booking date is the date in the books, not the day of entry, so a figure can still change when a "
+                   "document is entered late."},
+    "ar": {"month": "يشمل الشهر {period} كل مستند تاريخ قيده من {start} إلى {end}، بما فيهما هذان اليومان.",
+           "as_of": "يشمل الرصيد في {as_of} كل مستند تاريخ قيده حتى ذلك اليوم.",
            "open": "هذه الفترة لم تنته بعد.",
            "branch": "تشمل الأرقام فرع {branch} فقط، ولا تدخل فيها أي فاتورة سُجّلت من دون فرع.",
-           "rule": "يُحتسب المستند في وقت تسجيله، لا بالتاريخ المكتوب عليه."},
+           "rule": "تاريخ القيد هو التاريخ في الدفاتر، لا يوم الإدخال، لذلك قد يتغير الرقم إذا أُدخل مستند متأخرًا."},
 }
 
 
@@ -67,12 +68,11 @@ def day_ok(v, today: date) -> bool:
 
 
 def company_day(profile, now: datetime) -> tuple:
-    """(currency, time zone, today there) of a company. Raises on any doubt; nothing is assumed."""
+    """(currency, today) of a company, today in its own time zone. Raises on any doubt; nothing is assumed."""
     currency = profile["currency"]
     if currency not in MINOR_UNITS or now.tzinfo is None:
         raise ValueError("currency or clock")
-    zone = ZoneInfo(profile["timezone"])
-    return currency, zone, now.astimezone(zone).date()
+    return currency, now.astimezone(ZoneInfo(profile["timezone"])).date()
 
 
 def run_params(grains, period, as_of, today: date) -> dict:
@@ -87,22 +87,19 @@ def run_params(grains, period, as_of, today: date) -> dict:
     if not fits or (as_of is not None and not day_ok(as_of, today)):
         raise ReportError("RPT-010")
     if as_of is None:
-        as_of = min(parse_window("month", {"period": period})[1].date() - timedelta(days=1), today).isoformat()
+        as_of = min(parse_window("month", {"period": period})[1] - timedelta(days=1), today).isoformat()
     return {**({"period": period} if by_month else {}), **({"as_of": as_of} if by_day else {})}
 
 
-def counting(params: dict, zone, now: datetime, branch: dict | None = None) -> dict:
+def counting(params: dict, today: date, branch: dict | None = None) -> dict:
     """What the figures of these params cover and by which rule, in words: the same limits the metric layer uses.
     `branch`: the names of the branch they are limited to."""
     parts, still_open = [], False
     for grain, key in (("month", "period"), ("as_of", "as_of")):
         if key in params:
             start, end = parse_window(grain, params)
-            local = {"end": end.astimezone(zone)}
-            if grain == "month":
-                local["start"] = start.astimezone(zone)
-            still_open = still_open or now < end
-            parts.append((grain, {key: params[key], **{k: v.strftime("%Y-%m-%d %H:%M") for k, v in local.items()}}))
+            still_open = still_open or today < end
+            parts.append((grain, {key: params[key], "start": start.isoformat(), "end": (end - timedelta(days=1)).isoformat()}))
     return {lang: " ".join([t[grain].format(**v) for grain, v in parts] + [t["open"]] * still_open + [t["rule"]]
                            + ([t["branch"].format(branch=branch[lang])] if branch else []))
             for lang, t in _COUNTING.items()}

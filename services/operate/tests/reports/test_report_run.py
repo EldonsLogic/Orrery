@@ -58,7 +58,7 @@ def sees(**more):
 
 def doc(seq, at, total="100.00", kind="invoice", **over):
     return {"event_id": f"E{seq}", "type": "document.issued", "tenant_id": T, "sequence": seq, "occurred_at": at,
-            "data": {"document_id": f"D{seq}", "document_type": kind, "total": total, "currency": "SAR"}, **over}
+            "data": {"posting_date": at[:10], "document_id": f"D{seq}", "document_type": kind, "total": total, "currency": "SAR"}, **over}
 
 
 EVENTS = [doc(1, "2026-10-15T10:00:00Z", "40.00"), doc(2, "2026-11-02T10:00:00Z", "115.005"),
@@ -170,34 +170,41 @@ def test_a_clock_without_a_zone_gets_no_figure():
 
 
 # ---- by which rule it counts -----------------------------------------------------------------------------------------
-def test_the_answer_says_what_the_month_covers_in_company_time_and_by_which_rule():
+def test_the_answer_says_which_booking_dates_it_covers_and_by_which_rule():
     note = World().run(period="2026-11")["counting"]
-    for part in ("2026-11-01 03:00", "2026-12-01 03:00", "company time", "recorded", "not by the date written on it"):
+    for part in ("from 2026-11-01 to 2026-11-30", "booking date", "date in the books, not the day of entry", "can still change"):
         assert part in note["en"], part
-    for part in ("2026-11-01 03:00", "2026-12-01 03:00", "بتوقيت الشركة", "وقت تسجيله", "لا بالتاريخ المكتوب عليه"):
+    for part in ("من 2026-11-01 إلى 2026-11-30", "تاريخ قيده", "التاريخ في الدفاتر، لا يوم الإدخال", "قد يتغير الرقم"):
         assert part in note["ar"], part
-    assert "not over yet" not in note["en"]
+    assert "not over yet" not in note["en"] and "UTC" not in note["en"]
 
 
 def test_what_the_note_says_is_what_the_figures_do():
-    """An invoice of 1 December, 01:00 in Riyadh, is counted in November, and the note gives exactly that limit."""
-    edge = [doc(1, "2026-11-30T22:00:00Z"), doc(2, "2026-12-01T00:00:00Z")]  # 01:00 and 03:00 on 1 December in Riyadh
-    w = World(events=edge)
-    assert w.values(period="2026-11") == ["100.00", 1] and w.values(period="2026-12") == ["100.00", 1]
-    assert "2026-12-01 03:00" in w.run(period="2026-11")["counting"]["en"]
+    """Booked on 30 November and entered on 2 December: November. Booked on 1 December, written at 01:30 in Riyadh, which
+    is still November in UTC: December."""
+    late, early = doc(1, "2026-11-30", "30.00"), doc(2, "2026-12-01", "1.00")
+    late["occurred_at"], early["occurred_at"] = "2026-12-02T09:00:00.000Z", "2026-11-30T22:30:00.000Z"
+    w = World(events=[late, early])
+    assert w.values(period="2026-11") == ["30.00", 1] and w.values(period="2026-12") == ["1.00", 1]
+
+
+@pytest.mark.parametrize("zone", ["Asia/Riyadh", "Asia/Dubai", "Africa/Cairo", "Etc/UTC", "America/New_York"])
+def test_a_month_that_is_over_is_the_same_whatever_the_time_zone_says(zone):
+    """A company that changes its time zone keeps its months; Cairo leaves summer time in October 2026."""
+    edge = [doc(1, "2026-10-31", "1.00"), doc(2, "2026-11-01", "2.00"), doc(3, "2026-10-29", "4.00")]
+    w = World(events=edge, zone=zone)
+    assert w.values(period="2026-10") == ["5.00", 2] and w.values(period="2026-11") == ["2.00", 1]
+    assert w.run(period="2026-10")["counting"] == World().run(period="2026-10")["counting"]
 
 
 def test_the_note_of_a_balance_and_of_a_running_month():
     note = World().run("overview", period="2026-12")["counting"]
-    assert "2026-12-26 03:00" in note["en"] and "2027-01-01 03:00" in note["en"]  # the balance and the month
+    assert "balance on 2026-12-25 " in note["en"] and "from 2026-12-01 to 2026-12-31" in note["en"]
     assert "not over yet" in note["en"] and "لم تنته" in note["ar"]
     only = World().run("open_money", as_of="2026-11-10")["counting"]
-    assert "2026-11-11 03:00" in only["en"] and " from " not in only["en"]
-
-
-def test_the_note_follows_summer_time():
-    note = World(zone="Africa/Cairo").run(period="2026-10")["counting"]["en"]  # Cairo leaves summer time in October 2026
-    assert "2026-10-01 03:00" in note and "2026-11-01 02:00" in note
+    assert "balance on 2026-11-10 " in only["en"] and " from " not in only["en"] and "not over yet" not in only["en"]
+    assert "not over yet" in World().run("open_money", as_of="2026-12-25")["counting"]["en"]  # today is still running
+    assert "not over yet" in World(now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc)).run(period="2026-11")["counting"]["en"]
 
 
 # ---- role and scope, at every run --------------------------------------------------------------------------------------
@@ -457,7 +464,7 @@ def test_through_the_chat_every_figure_and_the_rule_reach_the_model_whole():
     assert ends[0]["status"] == "ok"
     seen = json.loads(model.requests[-1].data[-1].text)
     assert seen == w.call({"report_id": "monthly_sales", "period": "2026-11"}).result
-    assert seen["rows"][0]["value"] == "123456789012.34" and "2026-12-01 03:00" in seen["counting"]["ar"]
+    assert seen["rows"][0]["value"] == "123456789012.34" and "2026-11-30" in seen["counting"]["ar"]
     tool = next(t for t in _defs() if t["name"] == "report.run")
     assert filter_result(tool, ("owner",), seen) == seen
 

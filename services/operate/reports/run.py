@@ -59,7 +59,7 @@ class SavedReports:
             builder.grains(p, definition)  # the same checks on what is asked for, before any record is read
         try:
             now = self._now()
-            currency, zone, today = company_day(self._profile(p.tenant_id), now)
+            currency, today = company_day(self._profile(p.tenant_id), now)
         except Exception:
             raise ReportError("RPT-007") from None
         params = run_params(grains, period, as_of, today)
@@ -71,7 +71,7 @@ class SavedReports:
             raise ReportError("RPT-007") from None
         out = builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
         branch = branches(setup)[branch_of(definition)] if "filters" in definition else None
-        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branch)}
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, today, branch)}
 
 
 def _setup(bp: dict, role_ids) -> tuple:

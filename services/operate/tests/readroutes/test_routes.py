@@ -1,4 +1,6 @@
 """OPR-046: report and department read routes (ADR-0126, contracts/report-routes.md). Tests written first."""
+import hashlib
+import hmac
 import json
 import math
 import re
@@ -9,7 +11,7 @@ import pytest
 
 from metrics import MetricService, default_registry
 from metrics.registry import MetricDef, invoice_count
-from rr_support import AR_REPORT, HOST, OTHER_HOST, REPORT, FailingStore, audit_events, call, inv
+from rr_support import AR_REPORT, HOST, OTHER_HOST, REPORT, SECRET, FailingStore, audit_events, call, inv
 
 RUN = "/v1/reports/run"
 
@@ -198,6 +200,13 @@ def test_watermark_is_opaque_stable_and_changes_with_events(make_deps, world):
     other_key = make_deps(watermark_secret=b"z" * 32)
     world.events["t_acme"].pop()
     assert body(call(other_key, "POST", RUN, body=run_body()))["rows"][0]["watermark"] != first
+
+def test_a_watermark_of_the_old_counting_rule_never_matches(make_deps):
+    """ADR-0172: the same events can give another figure now, so a mark from before must not say that nothing changed."""
+    row = body(call(make_deps(), "POST", RUN, body=run_body()))["rows"][0]
+    key = hmac.new(SECRET, b"seshna/report-routes/watermark/v1\x00t_acme", hashlib.sha256).digest()
+    before = hmac.new(key, f"{row['metric_id']}\x002".encode(), hashlib.sha256).digest()  # two events
+    assert row["watermark"] != int.from_bytes(before[:8], "big") & (2 ** 53 - 1)
 
 
 @pytest.mark.parametrize("report_id", ["nope", "receivables"])  # unknown, and real but not visible to the owner

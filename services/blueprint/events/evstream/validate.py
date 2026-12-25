@@ -9,6 +9,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Iterable
 
 from .errors import Issue, clip
@@ -33,6 +34,7 @@ PERSONAL_DENY_KEYS = frozenset({
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _IBAN_RE = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
 _PHONE_RE = re.compile(r"\+?\d[\d\s-]{8,}")
+_BOOKING_DATE = "data.posting_date"  # the one date a financial event may carry (ADR-0172): any other looks like a phone number
 _TENANT_VALUE_RE = re.compile(r"t_[A-Za-z0-9_]{3,62}")  # heuristic: how tenant ids look in the contract
 _TENANT_KEYS = frozenset({"tenantid", "tenantids", "tenant"})
 _PLATFORM = "platform"
@@ -52,6 +54,13 @@ class ValidationResult:
     def as_dict(self) -> dict:
         return {"ok": self.ok, "unknown_type": self.unknown_type,
                 "errors": [i.as_dict() for i in self.errors], "warnings": [i.as_dict() for i in self.warnings]}
+
+
+def _is_day(v: str) -> bool:
+    try:
+        return re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v) is not None and bool(date.fromisoformat(v))
+    except ValueError:
+        return False
 
 
 def _norm_key(k: str) -> str:
@@ -110,6 +119,8 @@ def scan_data(data: dict, tenant_id: str | None, data_class: str | None,
             if minimise:
                 if len(val) > MAX_PERSONAL_STRING:
                     add("EVS-DATA-006", path, f"string longer than {MAX_PERSONAL_STRING} in personal/financial data")
+                elif data_class == "financial" and path == _BOOKING_DATE and _is_day(val):
+                    pass
                 elif _EMAIL_RE.fullmatch(val) or _IBAN_RE.fullmatch(val) or _PHONE_RE.fullmatch(val):
                     add("EVS-DATA-006", path, "email, IBAN or phone number in personal/financial data")
         elif isinstance(val, bool) or val is None or isinstance(val, int):

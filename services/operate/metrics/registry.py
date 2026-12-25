@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable
 
@@ -18,9 +18,6 @@ _AMOUNT = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,6})?$")
 _PERIOD = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _DIM_VALUE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-# `occurred_at` as the event contract writes it (envelope.schema.json): UTC, with or without 1 to 6 decimals of a second
-_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?Z")
-_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -32,7 +29,7 @@ class MetricDef:
     sources: tuple  # event types read
     dimensions: tuple  # declared dimensions: optional equality filters on event data
     roles: frozenset  # any-of roles allowed to read it
-    formula: Callable  # (events, (start, end), currency, filters) -> Decimal | int; end is exclusive
+    formula: Callable  # (events, (first day, day after the last), currency, filters) -> Decimal | int
 
 
 def amount(v) -> Decimal:
@@ -42,50 +39,49 @@ def amount(v) -> Decimal:
 
 
 class EventList(list):
-    """One metric's events. `times` keeps the dates read so far in this request (exact text -> time)."""
+    """One metric's events. `dates` keeps the dates read so far in this request (exact text -> date)."""
 
-    def __init__(self, times: dict):
+    def __init__(self, dates: dict):
         super().__init__()
-        self.times = times
+        self.dates = dates
 
 
-def _read_time(s) -> datetime:
-    # strptime takes one lock for the whole process per call, so threads queue for it: only for unusual forms
-    if type(s) is str and _UTC.fullmatch(s):
-        # `fromisoformat` takes a `Z`, or a fraction that is not 3 or 6 digits long, only from Python 3.11
-        return datetime.fromisoformat(s[:19] + "." + s[20:-1].ljust(6, "0") + "+00:00")
-    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+def _read_day(s) -> date:
+    if type(s) is not str or not _DAY.fullmatch(s):
+        raise ValueError("date")
+    return date.fromisoformat(s)
 
 
-def _when(e, events) -> datetime:
+def _when(e, events) -> date:
+    """The day a document or a payment counts on: its own date, the one the books use (ADR-0172). The moment the event
+    was written plays no part. Without that date nobody can tell the month, so there is no figure (MET-006)."""
     try:
-        s = e["occurred_at"]
+        s = e["data"]["posting_date"]
         if type(s) is not str or not isinstance(events, EventList):
-            return _read_time(s)
-        t = events.times.get(s)
-        if t is None:
-            t = events.times[s] = _read_time(s)
-        return t
+            return _read_day(s)
+        d = events.dates.get(s)
+        if d is None:
+            d = events.dates[s] = _read_day(s)
+        return d
     except (KeyError, TypeError, ValueError):
         raise MetricError("MET-006") from None
 
 
 def parse_window(grain: str, params: dict):
-    """Half-open UTC window (start, end). UTC days; tenant time zones are a follow-up."""
+    """Half-open window of days (start, end), compared with the date of a document. A day has no hour here, so no time
+    zone and no summer time moves a document."""
     try:
         if grain == "month":
             p = params["period"]
             if not isinstance(p, str) or not _PERIOD.fullmatch(p):
                 raise ValueError
             y, m = int(p[:4]), int(p[5:])
-            return (datetime(y, m, 1, tzinfo=timezone.utc),
-                    datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=timezone.utc))
+            return date(y, m, 1), date(y + (m == 12), m % 12 + 1, 1)
         s = params["as_of"]
         if not isinstance(s, str) or not _DAY.fullmatch(s):
             raise ValueError
-        d = date.fromisoformat(s)
-        return _MIN, datetime(d.year, d.month, d.day, tzinfo=timezone.utc) + timedelta(days=1)
-    except (KeyError, ValueError, TypeError):
+        return date.min, date.fromisoformat(s) + timedelta(days=1)
+    except (KeyError, ValueError, TypeError, OverflowError):
         raise MetricError("MET-003") from None
 
 

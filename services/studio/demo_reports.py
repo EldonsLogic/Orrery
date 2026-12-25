@@ -58,13 +58,13 @@ def _events(tenant: str) -> list:
                             ("credit_note", "credit_date", data["credit_notes"])):
         for d in docs:
             rows.append((d[day], "document.issued", {
-                "document_id": d["id"], "document_type": kind, "currency": data["meta"]["currency"],
+                "document_id": d["id"], "document_type": kind, "posting_date": d[day], "currency": data["meta"]["currency"],
                 "total": d["expected"]["total"], "tax_total": d["expected"]["vat_amount"],
                 "customer_id": d["customer"]}))
     for p in data["payments"]:
         if p["payment_type"] == "receive":
             rows.append((p["posting_date"], "payment.created",
-                         {"currency": data["meta"]["currency"], "amount": p["amount"]}))
+                         {"posting_date": p["posting_date"], "currency": data["meta"]["currency"], "amount": p["amount"]}))
     return [{"event_id": f"demo-{n}", "type": kind, "tenant_id": tenant, "sequence": n,
              "occurred_at": f"{day}T00:00:00Z", "data": body} for n, (day, kind, body) in enumerate(sorted(
                  rows, key=lambda r: r[0]), start=1)]

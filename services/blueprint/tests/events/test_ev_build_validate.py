@@ -135,6 +135,20 @@ def test_financial_class_also_minimised():
                                        subject=SUBJ)) == "EVS-DATA-006"
 
 
+def test_the_booking_date_of_a_document_is_the_only_date_in_financial_data():
+    """ADR-0172. The rule for phone numbers also stops dates, and with them a birth date under any key: that stays."""
+    def issued(**data):
+        return build_event(ctx(), "document.issued", {"einvoice_status": "x", **data}, subject=SUBJ)
+    assert issued(posting_date="2026-11-30")["data"]["posting_date"] == "2026-11-30"
+    for bad in ({"born": "1985-03-12"}, {"x": {"posting_date": "2026-11-30"}}, {"x": [{"posting_date": "2026-11-30"}]},
+                {"posting_date": "2026-11-31"}):
+        assert code_of(lambda: issued(**bad)) == "EVS-DATA-006", bad
+    assert code_of(lambda: build_event(ctx(), "auth.signed_in", {"method": "x", "posting_date": "2026-11-30"},
+                                       data_class="personal")) == "EVS-DATA-006"
+    for bad in ("0555555555", "055-555-5555", "2026-11-30 0555", "2026-11-30\n", "+2026-11-30"):
+        assert code_of(lambda: issued(posting_date=bad)).startswith("EVS-DATA-"), bad
+
+
 def test_class_downgrade_warns():
     ev = stamp(make("document.issued"), 1)
     ev["data_class"] = "operational"

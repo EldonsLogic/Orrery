@@ -33,7 +33,7 @@ SESSIONS = {
 
 def inv(seq, tenant="t_acme", when="2026-11-02T10:00:00Z", total="100.00"):
     return {"event_id": f"{tenant}-E{seq}", "type": "document.issued", "tenant_id": tenant, "sequence": seq,
-            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice",
+            "occurred_at": when, "data": {"document_id": f"INV-{seq}", "document_type": "invoice", "posting_date": when[:10],
                                           "currency": "SAR", "total": total, "tax_total": "13.04"}}
 
 

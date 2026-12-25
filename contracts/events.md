@@ -1,10 +1,10 @@
 # Event stream
 
-Version: 0.5.0
+Version: 0.8.0
 Status: draft
 Owner: eldon
 
-Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed.
+Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0. 0.5.0 adds the `data.report_read` audit type (ADR-0126, OPR-046); additive, inside the already reserved `data` domain, so no record type and no existing field changed. 0.8.0 adds the optional `posting_date` on `document.issued` ([ADR-0172](../docs/decisions/ADR-0172-a-figure-counts-by-the-booking-date.md), OPR-008); additive (0.6.0 is PR #1006, 0.7.0 is PR #1090).
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
@@ -56,7 +56,7 @@ Every event is one JSON object:
 Naming `<domain>.<past_tense_verb>`.
 
 ### Record events (engine facts, emitted by the engine adapter)
-`<entity>.created`, `<entity>.updated`, `<entity>.submitted`, `<entity>.cancelled`, `<entity>.transitioned` (data: from, to, transition_id), `<entity>.deleted`, `approval.requested`, `approval.decided` (data: decision, approver, comment), `document.issued` (invoice, with e-invoicing status), `document.rejected_by_authority`.
+`<entity>.created`, `<entity>.updated`, `<entity>.submitted`, `<entity>.cancelled`, `<entity>.transitioned` (data: from, to, transition_id), `<entity>.deleted`, `approval.requested`, `approval.decided` (data: decision, approver, comment), `document.issued` (invoice, with e-invoicing status; optional `posting_date`, the calendar day the books use, on which every figure counts it), `document.rejected_by_authority`.
 
 ### Audit events (security and governance)
 | Type | When |

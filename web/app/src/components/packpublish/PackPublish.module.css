@@ -7,11 +7,11 @@
   max-inline-size: 72rem;
 }
 
-/* The explanation is read once: it sits close under the title and quieter than the drafts. */
+/* The explanation carries the two-person rule: close under the title, in full text colour. */
 .screen > p {
   margin: 0;
   max-inline-size: var(--measure);
-  color: var(--color-text-muted);
+  color: var(--color-text);
 }
 
 .screen h1,
@@ -144,7 +144,7 @@
 }
 
 .note {
-  color: var(--color-text-muted);
+  color: color-mix(in srgb, var(--color-text) 75%, transparent);
   margin: 0;
 }
 
@@ -210,6 +210,21 @@
 /* A value breaks between words, and inside one only when the word alone is wider than its place. */
 .table .code {
   overflow-wrap: break-word;
+}
+
+/* Wide: fixed columns, so a long value wraps in its column and After and Kind stay in view above the sign buttons. */
+@container (width >= 36rem) {
+  .table {
+    table-layout: fixed;
+  }
+
+  .table thead th:first-child {
+    inline-size: 36%;
+  }
+
+  .table thead th:last-child {
+    inline-size: 7.25rem;
+  }
 }
 
 .table thead th {
@@ -336,6 +351,6 @@
 
 .why {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-size: var(--text-small-size);
 }

@@ -82,7 +82,6 @@ _COUNTED = set("branch branches warehouse warehouses store stores shop shops loc
                " فرع فروع فرعا مخزن مخازن مستودع مستودعات محل محلات متجر متاجر يوم ايام يوما شهر اشهر شهور شهرا اسبوع اسابيع سنه سنوات سنين".split())
 _MANY = set("employee employees staff people person persons worker workers customer customers supplier suppliers item items order orders"
             " موظف موظفين موظفا موظفون شخص اشخاص عامل عمال عميل عملاء مورد موردين صنف اصناف طلب طلبات".split())
-_APART = _COUNTED | SIGNERS | {"per"}
 _FOR = re.compile(r"(?:^|\s)(?:for\s|لل)")  # "50,000 for sales plus 20,000 for purchases" are two amounts
 # "ال" and "ب" may be joined to the number ("الخمسين ألف", "بمية ألف"), and so may "ل" ("من خمسين لمية"). These are other words with
 # a prefix: "I am not", "the lady", "a list", "everyone", "Monday".
@@ -236,7 +235,8 @@ class _Reader:
         """`base` hundreds have been read up to token `i`; "and fifty" may follow. In "one hundred and two hundred" it does not."""
         j = self.skip(i, "and")
         more = self._below_100(j, digits=True) if self.kind(j) else None
-        apart = more and (self._listed(more, j > i) or base > 100 and self.percent(more.to - 1) or self.after(more.to - 1) in SIGNERS)  # "five hundred and 15 percent"
+        apart = more and (self._listed(more, j > i) or base > 100 and self.percent(more.to - 1)
+                          or self.kind(j) == "digits" and more.value < 10 and self.after(more.to - 1) in SIGNERS)  # "five hundred and 15 percent"
         if more and not apart and self.kind(more.to) != "hundred" and not (more.to - j == 1 and self.kind(j) == "one" and self.kind(more.to) == "hundreds"):
             return _Part(base + more.value, 0, more.to, digits, True)
         return _Part(Decimal(base), 0, i, digits, True)
@@ -387,7 +387,7 @@ class _Reader:
 
     def _counted(self, last: int) -> bool:
         """The number that ends at token `last` counts something, or is a percent: it changes no amount."""
-        return self.percent(last) or self.after(last) in _APART | _MANY or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
+        return self.percent(last) or self.after(last) in _COUNTED | _MANY | SIGNERS or bool(_OWN_RULE.match(self.copy, self.tokens[last][3]))
 
     def _listed(self, more: _Part, joined: bool) -> bool:
         """`more` numbers the next line of a list: "1. 10K 2. 15%"."""
@@ -426,13 +426,17 @@ class _Reader:
     def _apart(self, more: _Part, joined: bool, comma: bool, value: Optional[Decimal]) -> bool:
         """`more`, a number under a thousand after `value` ("fifty thousand"), is a number of its own: "and ten percent", "and 3 branches"."""
         after = self.after(more.to - 1)
-        if self.percent(more.to - 1) or after in _APART or _OWN_RULE.match(self.copy, self.tokens[more.to - 1][3]) or self._listed(more, joined):
+        if self.percent(more.to - 1) or after in _COUNTED or self._listed(more, joined):
             return True
-        if after in _MANY and None not in (value, more.value) and (value >= 10000 and more.value < 100 or more.digits and (joined or more.value < 10)):
-            return True  # "above fifty thousand and ten employees sign", but "we are two thousand and ten employees"
-        if more.digits:
-            return comma or more.value is None or more.value % 1 != 0
-        return comma and not more.hundreds
+        if more.digits and (comma or more.value is None or more.value % 1 != 0 or joined and after in _MANY):
+            return True
+        # "above fifty thousand and ten employees sign" and "20 thousand 15 per day", but "we are two thousand and ten employees"
+        some = more.value is not None and value is not None and value >= 10000 and more.value < 100
+        few = more.value is not None and more.value < 10 or some and more.digits
+        rule = after in SIGNERS or after == "per" and more.digits or _OWN_RULE.match(self.copy, self.tokens[more.to - 1][3])
+        if few and rule or after in _MANY and (some or few and more.digits):
+            return True
+        return comma and not more.hundreds and not more.digits
 
     def _lone(self, i: int, part: _Part) -> tuple:
         """A number without "thousand" is whole, unless the next one may lend it its own: "50 to 60 thousand", "one fifty thousand"."""

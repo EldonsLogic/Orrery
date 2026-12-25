@@ -136,7 +136,7 @@ def _passed_over(text: str) -> bool:
 
 def _other_amount(text: str, value: float) -> bool:
     """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures"."""
-    return any(not p.typed and (p.value is None or p.value >= 1000) and p.value != value for p in read(text)[1])
+    return any(not p.typed and (p.value is None or p.value >= 100) and p.value != value for p in read(text)[1])
 
 
 def below_zero(text: str) -> set:

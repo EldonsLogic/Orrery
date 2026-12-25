@@ -74,6 +74,16 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
       if (asked) setText((now) => (plainText(now).trim() === asked ? '' : now)); // what was typed meanwhile stays
     } else setShown({ kind: 'refusal', answer });
   };
+  // An answer is written in the language it was asked in. In another one it is asked for again, by its id: no AI reads it a second time.
+  const written = useRef(locale);
+  useEffect(() => {
+    if (written.current === locale) return;
+    written.current = locale;
+    if (shown?.kind !== 'ready') return;
+    const { data, asked } = shown;
+    if (data.kind === 'answer') void ask({ question: data.question, ...(data.about ? { about: data.about.id } : {}) }, asked);
+    else setShown(null);
+  }, [locale]); // only a new language asks again
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const words = plainText(text).trim();
@@ -99,7 +109,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     }
     if (r.kind === 'dailyLimit') return <Alert tone="warning" title={t('dailyLimit')} />;
     return (
-      <Alert tone={r.kind === 'busy' ? 'warning' : 'danger'} title={t(r.kind === 'busy' ? 'busy' : 'error')}>
+      <Alert tone={r.kind === 'busy' ? 'warning' : 'danger'} title={t(r.kind !== 'busy' ? 'error' : r.making ? 'making' : 'busy')}>
         {r.kind === 'busy' ? null : <p>{t('errorText')}</p>}
         <Button variant="secondary" size="sm" className={styles.retry} aria-busy={working || undefined} onClick={() => last.current && void ask(last.current.request, last.current.asked)}>
           {working ? <Spinner decorative /> : null}

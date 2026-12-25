@@ -15,3 +15,6 @@ export function formatDate(locale: Locale, value: Date, numberingSystem: Numberi
     dateStyle: 'long',
   } as Intl.DateTimeFormatOptions).format(value);
 }
+
+/** Between the words of a short list: Arabic has a comma of its own. */
+export const listComma = (locale: string): string => (locale === 'ar' ? '، ' : ', ');

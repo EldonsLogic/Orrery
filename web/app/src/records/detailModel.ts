@@ -31,14 +31,15 @@ function openRecord(data: RecordsData, entityId: string, caller: Caller, recordI
 }
 
 /**
- * The name of a linked record for display, or nothing (the record number is shown instead). Deny by default: the caller must
+ * The name of a linked record for display, or nothing (the record number is shown instead: always for a document, whose first text may
+ * be the number of the other side). Deny by default: the caller must
  * be allowed to open the target and the name field must not be hidden for them on its `get` tool.
  */
 export function linkedName(data: RecordsData, targetId: string, recordId: string, caller: Caller): string | undefined {
   const get = toolFor(data.tools, targetId, 'get');
   if (!usable(get, caller)) return undefined;
   const target = data.entities.find((e) => e.id === targetId);
-  const nameField = target?.fields.find((x) => x.type === 'string' && x.id.endsWith('_name')) ?? target?.fields.find((x) => x.type === 'string');
+  const nameField = target?.fields.find((x) => x.type === 'string' && x.id.endsWith('_name')) ?? (target?.kind === 'document' ? undefined : target?.fields.find((x) => x.type === 'string'));
   if (!nameField || hiddenFields([get], caller).has(nameField.id)) return undefined;
   const name = data.rows[targetId]?.find((r) => r.id === recordId)?.[nameField.id];
   return typeof name === 'string' && name ? name : undefined;

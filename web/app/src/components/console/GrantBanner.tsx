@@ -1,9 +1,10 @@
 'use client';
 
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button } from '../../ui';
 import { buildGrantBanner } from '../../console/banner';
 import { formatClock } from '../../console/grants';
+import { listComma } from '../../lib/format';
 import { useConsole } from './ConsoleProvider';
 import styles from './Console.module.css';
 
@@ -11,6 +12,7 @@ import styles from './Console.module.css';
 export function GrantBanner() {
   const t = useTranslations('console.banner');
   const ts = useTranslations('console.scope');
+  const locale = useLocale();
   const { data, session, now, activeTenantId, leaveTenant } = useConsole();
   if (session.status !== 'ready') return null;
   const b = buildGrantBanner(data.grants, data.tenants, session.staffId, activeTenantId, now);
@@ -18,7 +20,7 @@ export function GrantBanner() {
   return (
     <Alert tone={b.low ? 'danger' : 'warning'} title={t('title', { tenant: b.tenantName })} role="status">
       <p>
-        {t('body')} {t('scope', { scope: b.scope.map((s) => ts(s)).join(', ') })}
+        {t('body')} {t('scope', { scope: b.scope.map((s) => ts(s)).join(listComma(locale)) })}
       </p>
       {/* The live region announces the title and scope once, then only when a threshold is crossed
           (low, critical). The ticking clock is a timer with aria-live off, so it is never announced. */}

@@ -189,7 +189,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
 
   const detail = (d: Detail, key = 'd'): React.ReactNode => (
     <ul className={styles.detail} key={key}>
-      {Object.entries(d).filter(([k, v]) => k !== 'order' && v !== null && !(Array.isArray(v) && v.length === 0)).map(([k, v]) => (
+      {Object.entries(d).filter(([k, v]) => k !== 'order' && v !== null && !(k === 'escalateToRole' && v === d.approverRole) /* nobody else is asked then */ && !(Array.isArray(v) && v.length === 0)).map(([k, v]) => (
         <li key={k}>
           {t.has(`detail.${k}`) ? <span className={styles.muted}>{t(`detail.${k}`)}: </span> : null}
           {detailValue(v, k)}

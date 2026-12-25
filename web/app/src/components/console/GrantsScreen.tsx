@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Checkbox, Select, Table, TextField } from '../../ui';
 import { can } from '../../console/access';
 import {
@@ -17,6 +17,7 @@ import type { PortResult } from '../../console/port';
 import { MAX_REASON_LEN, MAX_SUPPORT_SECONDS } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
 import { usePersonName } from '../../console/names';
+import { listComma } from '../../lib/format';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
 import { cx } from '../../ui/cx';
@@ -30,6 +31,7 @@ export function GrantsScreen() {
   const t = useTranslations('console.grants');
   const tc = useTranslations('console');
   const who = usePersonName();
+  const locale = useLocale();
   const { data, session, now, port } = useConsole();
   const [tenantId, setTenantId] = useState('');
   const [reason, setReason] = useState('');
@@ -60,7 +62,7 @@ export function GrantsScreen() {
   const cols = (kind: 'pending' | 'approved' | 'closed') => [
     { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => <LangText text={tenantName(r.grant.tenantId)} /> },
     { key: 'staff', header: t('col.staff'), render: (r: Row) => <bdi>{who(r.grant.staffId)}</bdi> },
-    { key: 'scope', header: t('col.scope'), render: (r: Row) => r.grant.scope.map((s) => tc(`scope.${s}`)).join(', ') },
+    { key: 'scope', header: t('col.scope'), render: (r: Row) => r.grant.scope.map((s) => tc(`scope.${s}`)).join(listComma(locale)) },
     { key: 'reason', header: t('col.reason'), render: (r: Row) => <LangText text={r.grant.reason} /> },
     kind === 'approved'
       ? { key: 'left', header: t('col.timeLeft'), render: (r: Row) => <bdi dir="ltr" className={styles.countdown}>{formatClock(r.remaining)}</bdi> }

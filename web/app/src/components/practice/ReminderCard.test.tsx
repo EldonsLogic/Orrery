@@ -190,7 +190,7 @@ describe('no draft', () => {
   });
 
   it.each([
-    [409, { error: { code: 'not_approved' } }, 'Approve your plan first.'],
+    [409, { error: { code: 'not_approved' } }, 'Approve your plan first, or finish the open question in the chat.'],
     [409, { error: { code: 'PRACTICE-PLAN', message: { en: 'No currency.', ar: 'لا عملة.' } } }, 'No currency.'],
     [500, {}, 'The reminder drafts did not load'],
   ])('%i %j', async (status, body, words) => {

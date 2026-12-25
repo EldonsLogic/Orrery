@@ -50,7 +50,8 @@ const asMoney = (v: unknown): Money | undefined =>
  * target's `list` and `get` tools (hidden on either means hidden). Fails closed: no name field unless the caller may use
  * the target's `list` tool and that tool, and `get` when it exists, carry `field_access.hidden_by_role` (hiddenFields
  * hides every field otherwise; a role without an entry there has nothing hidden). A hidden field is skipped, so the
- * next permitted string field names the option; with none left the option shows only the record id.
+ * next permitted string field names the option; with none left the option shows only the record id. A document without a name is
+ * always its id: its first text may be the number of the other side.
  */
 export function optionNameField(data: RecordsData, target: EntityDef, caller: Caller): FieldDef | undefined {
   const list = toolFor(data.tools, target.id, 'list');
@@ -58,7 +59,7 @@ export function optionNameField(data: RecordsData, target: EntityDef, caller: Ca
   const tools = [list, toolFor(data.tools, target.id, 'get')].filter((t): t is ToolDef => t !== undefined);
   const hidden = hiddenFields(tools, caller);
   const visible = target.fields.filter((x) => x.type === 'string' && !hidden.has(x.id));
-  return visible.find((x) => x.id.endsWith('_name')) ?? visible[0];
+  return visible.find((x) => x.id.endsWith('_name')) ?? (target.kind === 'document' ? undefined : visible[0]);
 }
 
 /** The label of a linked record: its permitted name field (optionNameField), else its id. */

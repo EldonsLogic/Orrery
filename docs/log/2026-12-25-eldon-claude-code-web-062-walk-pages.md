@@ -59,3 +59,14 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - The review's Low points: the two imports of `onlineWords.test.tsx` stand above the `vitest` line, as in #1068; the list of the salary files says "Previews from approved payroll runs. No file is made yet." in both languages.
 - Checks: `test_sample_parts`, `test_apphost`, `_try`, `_decide`; the web folders `components/approval`, `approval`, `components/shell` and `components/payroll`; types and ESLint. The same tests on a copy with #1069 and #1091 merged in. Nine rules broken once each on that copy, a named test red each time.
 - A browser and a native Arabic reader: not checked.
+
+## The second walk and the fourth review of #1083 (claude-opus-5-6)
+- Review, L1 to L4: a busy answer to a deletion says that this press did nothing; a decision that cannot be confirmed (OA-015, `no_effect`) says so and no longer says "nothing was approved"; `plan_not_ready` and `no_effect` have words on the page when the service sends none; `sample_parts.py` counts only manifests that the registry accepts, and a host without the library fails with a clear error. The mark on a part has a test for lines of another kind with the same id.
+- Ask: while the practice company is being prepared the page says that, not "busy". After a change of language the answer is asked for again by its id; no AI reads the question twice.
+- Audit trail: a granted access stands under the person who approved it (`approvedBy`), and names who got it.
+- A linked document is named by its own number. A rule whose reminder goes to the same person no longer repeats that person. A phone number in a form reads left to right. Lists use the comma of the language.
+- The arrow of a select no longer lies on its text: the built page loaded the shared style of a control after the select's own. The same rule for figures in text fields and in the date field.
+- One sentence for "approve your plan first" on every page of the practice company. "Sales pipeline" in the menu. Salary files, logo and platform controls say what is there.
+- Numbers (own commit): customers, suppliers and items of the trading template no longer start again from 1 each year, so two customers cannot get one number. Documents still do. Three values in `entities-1.json` and a test. The compiler fixture `services/blueprint/fixtures/trading-distribution.blueprint.json`, its snapshot and `contracts/examples/compiled-artifact-v0-4-initial-build.json` still carry the old values; they are not what a customer gets and are left for a change of their own.
+- Checks: 19 rules broken once each, a named test red each time; the new word tests red against the old words (16). Discovery suite 3,008 and the new test of the numbers, seen red against the old template; the studio files that build a plan or a practice company 654; web folders touched; types and lint.
+- A native Arabic reader: not checked.

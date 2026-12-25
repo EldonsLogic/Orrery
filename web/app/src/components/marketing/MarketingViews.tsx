@@ -72,7 +72,7 @@ function Channels({ campaign }: { campaign: Campaign }) {
   const { t } = useText();
   const on = (['messaging', 'email'] as const).filter((c) => campaign[c]);
   if (on.length === 0) return <span className={styles.muted}>{t('campaigns.noChannel')}</span>;
-  return <>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</>;
+  return <span className={styles.marks}>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</span>;
 }
 
 export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readonly Campaign[] }) {

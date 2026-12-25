@@ -159,6 +159,15 @@ describe('owner approval screen: item ids and valid-until', () => {
       expect(rows(plan(['compliance.zatca_sa', 'core.customer', 'core.unheard_of']), l)).toEqual([`${w.invoicing} ${mark}`, `${w.customers} ${mark}`, w.vat, ` ${id} ${mark}`]);
       expect([...host!.querySelectorAll('bdi')].some((b) => b.textContent!.includes(mark))).toBe(false); // it stands outside the name
     });
+    it('marks a part only, not another line of the plan with the same id', () => {
+      const view = plan(['core.customer']);
+      const twin = { ...items[1]!, kind: 'entity', kindKey: 'oa.kind.entity', labels: { en: 'The other line', ar: 'السطر الآخر', cut: false } };
+      const sections = view.sections.map((s) => (s.id === 'summary' ? { ...s, items: [...items, twin] } : s));
+      mount({ ...view, sections } as unknown as ReviewModel, { decide: async () => ({ ok: true }) }, 'en');
+      const lines = [...host!.querySelectorAll('li')].map((li) => li.textContent!);
+      expect(lines).toContain(`${words.en.customers} (sample)`);
+      expect(lines.filter((x) => x.startsWith('The other line')).join()).toMatch(/^The other line(?!.*\(sample\))/);
+    });
     it.each(['en', 'ar'] as const)('marks none where nobody says that a part is a sample, as in the product (%s)', (l) => {
       const w = words[l];
       expect(rows(plan(), l).slice(0, 3)).toEqual([w.invoicing, w.customers, w.vat]);

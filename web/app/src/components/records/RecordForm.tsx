@@ -42,8 +42,9 @@ function Control({ f, value, onChange, t }: { f: FormField; value: string; onCha
   }
   // Numbers, amounts, phones and dates stay left-to-right inside a right-to-left page.
   const ltr = f.control === 'numeric' || f.control === 'date';
+  const phone = f.inputType === 'tel'; // no amount: it stands where the other numbers of the company stand
   return (
-    <TextField {...common} name={f.id} type={f.inputType} numeric={ltr} maxLength={f.maxLength} value={value}
+    <TextField {...common} name={f.id} type={f.inputType} numeric={ltr && !phone} dir={phone ? 'ltr' : undefined} maxLength={f.maxLength} value={value}
       hint={f.suffix} onChange={(e) => onChange(e.target.value)} />
   );
 }

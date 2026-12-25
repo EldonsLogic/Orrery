@@ -120,9 +120,10 @@ describe('team console', () => {
         </NextIntlClientProvider>,
       );
       expect(errors).toEqual([]);
-      for (const label of want[l]) {
+      const given = messages[l].console.audit.actions.granted_to.replace('{name}', messages[l].console.people['staff-fixture-1']); // the cell also says who got it
+      for (const [i, label] of want[l].entries()) {
         expect(out).toMatch(new RegExp(`<option[^>]*>${label.replace(/[()]/g, '\\$&')}</option>`));
-        expect(out).toContain(`>${label}</td>`);
+        expect(out).toContain(`>${codes[i] === 'support.granted' ? given : label}</td>`);
       }
     }
   });

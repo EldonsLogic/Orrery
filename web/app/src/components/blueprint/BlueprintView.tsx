@@ -12,6 +12,7 @@ import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprin
 import { callerOf } from '../../lib/session';
 import { canDecideBlueprint } from '../../blueprint/access';
 import { useSession } from '../shell/SessionProvider';
+import { listComma } from '../../lib/format';
 import { liveServices } from '../../lib/live';
 import { LiveBlueprint } from './LiveBlueprint';
 import { MoneyText } from '../records/Cells';
@@ -106,7 +107,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 <ul role="list" className={styles.rows}>
                   {s.locations.map((l) => (
                     <li key={l.id}>
-                      <span>{l.label}</span> <span className={styles.muted}>{[tm(l.kind), l.city].filter(Boolean).join(', ')}</span>
+                      <span>{l.label}</span> <span className={styles.muted}>{[tm(l.kind), l.city].filter(Boolean).join(listComma(locale))}</span>
                     </li>
                   ))}
                 </ul>

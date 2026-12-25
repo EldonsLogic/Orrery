@@ -107,12 +107,12 @@
     },
     "exports": {
       "title": "Salary files and forms",
-      "subtitle": "Previews from approved payroll runs. No file is made yet.",
+      "subtitle": "Previews from approved payroll runs.",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
       "preview": "Preview, amounts in {currency}",
-      "notConnected": "The file is not made yet.",
+      "notConnected": "This preview shows the figures only. There is no file to download.",
       "fields": {
         "qid": "QID",
         "account": "Bank account",
@@ -127,13 +127,13 @@
       "qatarWps": {
         "title": "Qatar WPS salary file",
         "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
-        "layout": "The file layout is not confirmed yet, and this preview is not the full file. Check with your bank before the first upload.",
+        "layout": "The file layout is not confirmed, and this preview is not the full file. Check with your bank before the first upload.",
         "download": "Download salary file"
       },
       "egyptForms": {
         "title": "Egypt payroll forms",
         "body": "Figures for the social insurance filing and salary tax.",
-        "layout": "The official form layout is still being confirmed. Check these figures with your accountant.",
+        "layout": "The official form layout is not confirmed. Check these figures with your accountant.",
         "insurance": "Social insurance",
         "tax": "Salary tax",
         "downloadInsurance": "Download insurance filing",
@@ -142,13 +142,13 @@
       "saudiMudad": {
         "title": "Saudi Mudad wage file",
         "body": "Wage file for Saudi employers.",
-        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "layout": "The official file layout is not confirmed. This preview shows only each person and their net pay; it is not the file.",
         "download": "Download wage file"
       },
       "uaeWps": {
         "title": "UAE WPS salary file",
         "body": "Salary file for UAE employers.",
-        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "layout": "The official file layout is not confirmed. This preview shows only each person and their net pay; it is not the file.",
         "download": "Download salary file"
       }
     }
@@ -619,7 +619,7 @@
       "waiting": "{count} waiting",
       "loading": "Preparing your practice company…",
       "notApproved": {
-        "text": "Approve your plan first, and your practice company will appear here.",
+        "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
         "link": "Go to approval"
       },
       "refused": {
@@ -682,7 +682,7 @@
       "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
-      "crm": "Sales",
+      "crm": "Sales pipeline",
       "label": "Main navigation",
       "toggle": "Menu",
       "home": "Home",
@@ -778,7 +778,7 @@
     },
     "logo": {
       "label": "Logo",
-      "hint": "PNG or JPEG, up to 2 MB. SVG is not accepted yet. A logo is used only after it passes the security check.",
+      "hint": "PNG or JPEG, up to 2 MB. A logo is used only after it passes the security check.",
       "pending": "{name} was received and is waiting for the security check. It is not shown yet.",
       "errType": "Only PNG or JPEG files are accepted.",
       "errSize": "The file must be larger than 0 and at most 2 MB.",
@@ -1483,6 +1483,7 @@
         "support_request": "Access requested",
         "support_approve": "Approval attempt",
         "support_granted": "Access granted",
+        "granted_to": "Access granted to {name}",
         "support_revoke": "Access revoked",
         "support_access": "Customer access check",
         "unknown": "Other action ({code})"
@@ -2402,7 +2403,7 @@
     "error": {
       "OA-013": "The plan is on hold.",
       "OA-014": "Please confirm that you read all three parts.",
-      "OA-015": "Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.",
+      "OA-015": "We can't confirm your decision. Open the plan again to see where it stands.",
       "OA-016": "Changes were asked for on this version.",
       "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
       "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
@@ -2421,6 +2422,8 @@
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
       "busy": "The demo is busy at this moment. Nothing was recorded. Wait a few seconds, then try again.",
+      "plan_not_ready": "Nothing was approved: your plan is not ready. Open the chat to finish it.",
+      "no_effect": "We can't confirm your decision. Open the plan again to see where it stands.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
       "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
@@ -3370,7 +3373,7 @@
       "yes": "Delete and start again",
       "no": "Keep them",
       "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
-      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again.",
+      "busy": "The demo is busy, so this press did nothing. Wait a few seconds, then try again.",
       "busyAfterLost": "The demo is busy, so this press did nothing. An earlier press got no clear answer, so we cannot tell whether everything was already deleted. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
@@ -3427,7 +3430,7 @@
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
     "notApproved": {
-      "text": "Approve your plan first, and your practice company will appear here.",
+      "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
       "link": "Go to approval"
     },
     "refused": {
@@ -3526,8 +3529,8 @@
       "vat": "Amounts include VAT."
     },
     "loading": "Preparing your practice figures…",
-    "notApproved": "Approve your plan first. Then the figures of your practice company appear here.",
-    "toApproval": "Go to Approval",
+    "notApproved": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
+    "toApproval": "Go to approval",
     "refused": "Your practice figures could not be worked out",
     "back": "Back to Chat",
     "failed": "Your practice figures did not load",
@@ -3781,11 +3784,12 @@
       "inventory": "Inventory",
       "accounting": "Accounting"
     },
-    "notApproved": "Approve your plan first. Then you can ask about your practice company.",
-    "toApproval": "Go to Approval",
+    "notApproved": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
+    "toApproval": "Go to approval",
     "refused": "This question could not be answered",
     "back": "Back to Chat",
     "busy": "The demo is busy. Wait a few seconds, then try again.",
+    "making": "Your practice company is being prepared. Wait a few seconds, then ask again.",
     "dailyLimit": "You have reached today's limit in this demo. Try again tomorrow.",
     "error": "The answer did not arrive",
     "errorText": "We could not get it from the server. Check your connection and try again.",
@@ -3825,8 +3829,8 @@
     "backTo": "Back to {day}",
     "nowAhead": "The list now shows the drafts for {day}.",
     "nowBack": "The list is back to {day}.",
-    "notApproved": "Approve your plan first. Then the reminder drafts appear here.",
-    "toApproval": "Go to Approval",
+    "notApproved": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
+    "toApproval": "Go to approval",
     "refused": "The reminder drafts could not be prepared",
     "back": "Back to Chat",
     "error": "The reminder drafts did not load",
@@ -4085,7 +4089,7 @@
   },
   "demoControls": {
     "title": "Platform controls",
-    "intro": "Choose a control and see what it stopped or found. These examples ran in a test with made-up figures. The lasting audit log, the feature switch and the plan limits are not in use yet.",
+    "intro": "Choose a control and see what it stopped or found. These examples ran in a test with made-up figures. The lasting audit log, the feature switch and the plan limits are not in use.",
     "came": "What came in",
     "did": "What Seshna did",
     "choose": "Control",

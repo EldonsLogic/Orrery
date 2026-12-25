@@ -423,11 +423,61 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "audit_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
         }
       },
       "required": [
         "code"
       ]
+    },
+    "spend_window_reset": {
+      "type": "object",
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "audit_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+        },
+        "window_before_s": {
+          "type": "integer",
+          "minimum": 86400
+        },
+        "window_after_s": {
+          "type": "integer",
+          "minimum": 86400
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "owner_id",
+        "audit_ref",
+        "window_before_s",
+        "window_after_s",
+        "at"
+      ],
+      "additionalProperties": false
     },
     "report_read": {
       "type": "object",

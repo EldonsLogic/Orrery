@@ -12,6 +12,8 @@ from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch
 from runtime.model_call_fake import FakeModelCallPort
 from runtime.schedule import CODES, Principal, ScheduleRefused, Scheduler
+from runtime.schedule_store import ScheduleStore
+from schedule_state import in_flight, ledger, schedules
 
 REQ = json.loads((Path(__file__).resolve().parents[4] / "contracts/examples/model-call-request-agent.json")
                  .read_text(encoding="utf-8"))
@@ -81,7 +83,8 @@ def make(port_kw=None, factory=None, roles=None, emit=None, defs=None, market_fo
     s = Scheduler(tool_defs=lambda t: defs if defs is not None else DEFS,
                   roles_of=roles or (lambda t, u: ("sales",)),
                   port_factory=factory or default_factory, clock=clock, emit=emit or events.append,
-                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch(), **CLASSES)
+                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch(),
+                  store=ScheduleStore.in_memory(), **CLASSES)
     return s, clock, events, ports
 
 
@@ -487,6 +490,22 @@ def test_every_schedule_change_is_logged_and_invalid_specs_refuse():
     assert events[-1]["type"] == "agent.schedule_change_refused"
 
 
+def test_a_schedule_that_was_audited_and_then_not_made_is_named_by_its_refusal():
+    s, _, events, _ = make()
+    tx, calls = s._tx, []
+
+    def busy(write=True):
+        calls.append(write)
+        if calls == [False, True]:
+            raise ScheduleRefused("platform_unavailable")
+        return tx(write)
+    s._tx = busy
+    refused("platform_unavailable", s.create, OWNER, **SPEC)
+    made, gone = events
+    assert (made["type"], gone["type"]) == ("agent.schedule_created", "agent.schedule_change_refused")
+    assert made["subject"] == gone["subject"] and schedules(s) == {}
+
+
 def test_deadline_counts_from_the_claim_not_the_tick():
     s, clock, _, _ = make(roles=lambda t, u: ("sales",))
     a = [s.create(OWNER, **(SPEC | {"period_cap": 50_000})) for _ in range(2)]
@@ -501,7 +520,7 @@ def test_deadline_counts_from_the_claim_not_the_tick():
         recs = {r.schedule_id: r for r in s.tick(agent)}
         assert recs[b.id].outcome == "completed", recs[b.id]
         assert all(recs[x.id].code != "run_timeout" for x in a if x.id in recs)
-    assert s._s[b.id].active
+    assert schedules(s)[b.id].active
 
 
 @pytest.mark.parametrize("port_kw", [{"meter_up": False}, {"kill_switch": True}])
@@ -667,7 +686,7 @@ def test_rebase_keeps_the_cap_and_never_replays_a_slot():
     clock.t = t0 - 2 * DAY + 2.1 * DAY                               # forward again, under the gap rule
     recs += s.tick(digest_agent)
     assert [r.outcome for r in recs if r.outcome == "completed"] == ["completed"]   # the cap still binds
-    refused("budget_exhausted", s.resume, OWNER, next(iter(s._s)))            # the row from before the rebase still counts
+    refused("budget_exhausted", s.resume, OWNER, next(iter(schedules(s))))            # the row from before the rebase still counts
     ids = [r.run_id for r in recs]
     assert len(ids) == len(set(ids)), ids
 
@@ -691,7 +710,8 @@ def test_platform_errors_are_not_counted_as_the_schedules_fault():
             raise OSError("factory down")
         return fake_port(p, b, cls=Flaky)
     s = Scheduler(tool_defs=defs, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=Clock(0),
-                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), **CLASSES)
+                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(),
+                  store=ScheduleStore.in_memory(), **CLASSES)
     clock = s._clock
     sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
     day = 0
@@ -908,16 +928,10 @@ def _all_events():
     return sink
 
 
-def test_producer_records_match_the_event_registry_values():
+def match_the_registry(events):
     import jsonschema
     root = Path(__file__).resolve().parents[4] / "services/blueprint/events/schemas"
     reg = json.loads((root / "types.json").read_text(encoding="utf-8"))["types"]
-    events = _all_events()
-    seen = {e["type"] for e in events}
-    assert {"agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_resumed",
-            "agent.schedule_suspended", "agent.schedule_change_refused", "agent.run_started", "agent.run_failed",
-            "agent.run_refused", "agent.run_completed", "agent.tool_proposed", "agent.budget_exceeded",
-            "agent.scheduler_clock_fault", "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"} <= seen
     for e in events:
         info = reg[e["type"]]                                              # an unregistered type is a KeyError
         file, ref = info["data_schema"].split("#")
@@ -927,6 +941,16 @@ def test_producer_records_match_the_event_registry_values():
         assert (e["tenant_id"] == "platform") == (info["scope"] == "platform"), e["type"]
         if info["requires_trace"]:
             assert e.get("trace"), e["type"]                               # an AI took part: trace is required
+
+
+def test_producer_records_match_the_event_registry_values():
+    events = _all_events()
+    seen = {e["type"] for e in events}
+    assert {"agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_resumed",
+            "agent.schedule_suspended", "agent.schedule_change_refused", "agent.run_started", "agent.run_failed",
+            "agent.run_refused", "agent.run_completed", "agent.tool_proposed", "agent.budget_exceeded",
+            "agent.scheduler_clock_fault", "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"} <= seen
+    match_the_registry(events)
     upd = [e for e in events if e["type"] == "agent.schedule_updated"]
     assert upd[0]["data"]["changed_fields"] == ["cadence_s"] and "changed" not in upd[0]["data"]
     clocks = [e for e in events if e["type"].startswith("agent.scheduler_")]
@@ -1018,7 +1042,7 @@ def test_spend_is_dated_when_it_settles_so_a_charge_after_the_tick_still_binds_t
         digest_agent(ctx)
     clock.t = 1000
     assert s.tick(slow_charge)[0].outcome == "completed"
-    assert s._ledger[("t_acme", "u_1")] == [(1300, 2_000)]         # dated at settlement, not at the tick
+    assert ledger(s, ("t_acme", "u_1")) == [(1300, 2_000)]         # dated at settlement, not at the tick
     clock.t = 1000 + DAY                                           # on time: only DAY - 300 s after the charge
     out = s.tick(digest_agent)
     assert [r.outcome for r in out] == ["refused"] and out[0].code == "budget_exhausted", s.get(OWNER, sch.id)
@@ -1033,7 +1057,7 @@ def test_an_unusable_settlement_reading_dates_spend_at_the_run_deadline():
         clock.t = math.nan
     rec = first_run(s, clock, clock_breaks)
     assert (rec.outcome, rec.code) == ("failed", "clock_fault") and rec.cost > 0
-    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed: the latest it may count
+    assert ledger(s, ("t_acme", "u_1")) == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed: the latest it may count
 
 
 def test_a_far_forward_settlement_reading_is_held_to_the_run_deadline_and_audited():
@@ -1044,7 +1068,7 @@ def test_a_far_forward_settlement_reading_is_held_to_the_run_deadline_and_audite
         digest_agent(ctx)
         clock.t = 1000 + 10 * DAY                                  # a usable but wrong forward reading
     rec = first_run(s, clock, jumps)
-    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # never past the deadline
+    assert ledger(s, ("t_acme", "u_1")) == [(1000 + S.MAX_RUN_S, rec.cost)]   # never past the deadline
     assert "agent.scheduler_clock_fault" in [e["type"] for e in events]
 
 
@@ -1073,8 +1097,8 @@ def test_a_clock_raising_a_base_exception_at_settlement_still_settles_and_frees_
     with pytest.raises(_Stop):
         s.tick(digest_agent)
     key = ("t_acme", "u_1")
-    assert len(s._ledger[key]) == 2 and s._ledger[key][1][0] == 1000 + DAY + S.MAX_RUN_S
-    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    assert len(ledger(s, key)) == 2 and ledger(s, key)[1][0] == 1000 + DAY + S.MAX_RUN_S
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in in_flight(s)
     state.update(armed=False)
     clock.t = 1000 + 2 * DAY
     assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]   # not refused as overlap
@@ -1088,7 +1112,7 @@ def test_a_backward_settlement_reading_is_held_to_the_run_deadline_and_audited()
         digest_agent(ctx)
         clock.t = 400                                              # earlier than the tick: real time is unknown
     rec = first_run(s, clock, steps_back)
-    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed, not at the tick
+    assert ledger(s, ("t_acme", "u_1")) == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed, not at the tick
     assert "agent.scheduler_clock_fault" in [e["type"] for e in events]
 
 
@@ -1109,8 +1133,8 @@ def test_a_base_exception_from_the_settlement_audit_still_settles_and_frees_the_
     clock.t = 1000
     with pytest.raises(_Stop):
         s.tick(clock_breaks)
-    assert s._ledger[("t_acme", "u_1")][0][0] == 1000 + S.MAX_RUN_S
-    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    assert ledger(s, ("t_acme", "u_1"))[0][0] == 1000 + S.MAX_RUN_S
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in in_flight(s)
     state["armed"] = False
     clock.t = 1000 + DAY
     assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]
@@ -1127,7 +1151,7 @@ def test_a_huge_int_settlement_reading_still_settles_and_frees_the_schedule():
     clock.t = 1000
     rec = s.tick(clock_goes_huge)[0]
     assert rec.outcome == "failed"
-    assert s._ledger[("t_acme", "u_1")][0][0] == 1000 + S.MAX_RUN_S    # dated at the deadline
-    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    assert ledger(s, ("t_acme", "u_1"))[0][0] == 1000 + S.MAX_RUN_S    # dated at the deadline
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in in_flight(s)
     clock.t = 1000 + DAY
     assert s.tick(digest_agent)[0].outcome == "completed"

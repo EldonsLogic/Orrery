@@ -4,6 +4,7 @@ import copy
 import json
 import threading
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +12,7 @@ from agentdefs import load_definition
 from agentdefs.host import KIND, HostRefused
 from pilot_world import A, B, BOOKS_B, DAY, NOW, WHO, WHO_B, World, customer, invoice
 from runtime.schedule import Principal, ScheduleRefused
+from runtime.schedule_store import ScheduleStore
 
 WAIT = 10
 DAYS = load_definition()["rules"]["cooldown_days"]
@@ -35,6 +37,14 @@ def said(run):
 
 def items(w, sch, who=WHO):
     return w.host.drafts(who, sch.id)
+
+
+def give(host, *schedules):
+    """The same schedules in the store of another host, as if the two did not share one."""
+    with host._scheduler._store.tx() as db:
+        for sch in schedules:
+            db.put(sch)
+            db.set_window(sch.tenant_id, sch.owner_id, sch.period_s)
 
 
 # -- one run ------------------------------------------------------------------------------------------------------------
@@ -86,8 +96,17 @@ def test_only_an_explicit_true_switches_the_host_on(world, enabled):
 def test_the_host_is_off_unless_it_is_told_otherwise(world):
     ports = {k: v for k, v in world.ports.items() if k != "enabled"}
     with pytest.raises(HostRefused) as e:
-        type(world.host)(**ports).set_up(WHO, "accountant")
+        type(world.host)(**ports, store=ScheduleStore.in_memory()).set_up(WHO, "accountant")
     assert e.value.code == "off"
+
+
+def test_a_host_names_its_store_and_takes_only_the_inbox_that_waits_for_nothing(world):
+    with pytest.raises(TypeError, match="store"):
+        type(world.host)(**world.ports)
+    with pytest.raises(TypeError, match="store"):
+        world.another_host(store=None)
+    with pytest.raises(TypeError, match="inbox"):                     # drafts go in while the schedule store is held
+        world.another_host(inbox=SimpleNamespace(last_drafted=dict, put=len, items=list))
 
 
 @pytest.mark.parametrize("answer", [False, None, 1, "yes"])
@@ -492,8 +511,8 @@ def test_a_stop_during_the_last_look_at_the_rights_leaves_no_draft_and_counts_no
     used = world.usage.today(A, agent, "2026-12-17")
     assert (used["runs"], used["drafts"], used["model_cost_micro_usd"]) == (1, 0, 0) and used["tool_calls"] >= 5
     assert world.inbox.last_drafted(A) == {} and items(world, sch) == []
-    scheduler = world.host._scheduler
-    assert not scheduler._fails.get(sch.id) and sum(cost for _, cost in scheduler._ledger[(A, "u_owner")]) == 0
+    with world.host._scheduler._store.tx(write=False) as db:
+        assert (db.get(A, sch.id).fails, db.spent(A, "u_owner", world.t), db.held(A, "u_owner")) == (0, 0, 0)
     assert world.host.status(WHO, sch.id, "en")["state"] == ("paused" if stop == "owner" else "on")
     # started again, it writes for the same invoices: none counts as reminded
     world.flags.clear()
@@ -632,9 +651,23 @@ def test_who_lost_the_role_or_stopped_the_agent_sees_that_on_older_drafts(world)
 
 
 # -- two runs at once ------------------------------------------------------------------------------------------------------
-def test_two_hosts_that_run_the_same_slot_read_and_draft_once(world):
+def test_two_hosts_on_one_store_run_a_slot_once(world, tmp_path):
+    store = ScheduleStore.create(tmp_path / "schedules.db")
+    world.host, twin = world.another_host(store=store), world.another_host(store=ScheduleStore(tmp_path / "schedules.db"))
+    sch, both = world.pilot(), threading.Barrier(2, timeout=WAIT)
+    threads = [threading.Thread(target=lambda h=h: (both.wait(), h.tick())) for h in (world.host, twin)]
+    [t.start() for t in threads]
+    [t.join(WAIT) for t in threads]
+    runs = [r for h in (world.host, twin) for r in h.status(WHO, sch.id, "en")["runs"]]
+    assert [said(r) for r in runs] == [("completed", "", "", 4)] and len(items(world, sch)) == 4
+    world.host.stop(WHO, sch.id)
+    world.later()
+    assert twin.tick() == [] and twin.status(WHO, sch.id, "en")["state"] == "paused", "a stop holds for both"
+
+
+def test_two_hosts_that_do_not_share_a_store_still_read_and_draft_once(world):
     sch, twin = world.pilot(), world.another_host()
-    twin._scheduler._s.update(world.host._scheduler._s)
+    give(twin, sch)
     both = threading.Barrier(2, timeout=WAIT)
     threads = [threading.Thread(target=lambda h=h: (both.wait(), h.tick())) for h in (world.host, twin)]
     [t.start() for t in threads]
@@ -653,7 +686,8 @@ def test_two_agents_of_one_company_never_draft_one_invoice_twice(world):
     both = threading.Barrier(2, timeout=WAIT)
     world.engine.before = lambda t, tool, a: tool == "sales_invoice.list" and both.wait()
     twin = world.another_host()
-    twin._scheduler._s[second.id] = world.host._scheduler._s.pop(second.id)
+    give(twin, second)
+    world.host.stop(colleague, second.id)
     threads = [threading.Thread(target=h.tick) for h in (world.host, twin)]
     [t.start() for t in threads]
     [t.join(WAIT) for t in threads]
@@ -823,7 +857,7 @@ def test_a_store_that_cannot_be_asked_reads_nothing(world, store):
         world.grants.current = down
     else:
         twin = world.another_host(**ports[store])
-        twin._scheduler._s.update(world.host._scheduler._s)
+        give(twin, sch)
         world.host = twin
     world.host.tick()
     run = last(world, sch)

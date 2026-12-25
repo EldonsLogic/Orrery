@@ -160,12 +160,13 @@ def test_egypt_stop_maps_to_a_plain_message_key():
 def _sched(market_for, factory):
     from runtime.kill_switch import FakeKillSwitch
     from runtime.schedule import Principal, Scheduler
+    from runtime.schedule_store import ScheduleStore
     s = Scheduler(tool_defs=lambda t: [{"name": "sales_order.list", "kind": "read", "risk_class": "R0",
                                         "agent_creatable": True, "requires": {"roles": ["sales"]},
                                         "input_schema": {"type": "object"}}],
                   roles_of=lambda t, u: ("sales",), port_factory=factory, clock=lambda: 1000,
                   emit=lambda e: None, market_for=market_for, kill_switch=FakeKillSwitch(),
-                  agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2")
+                  agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2", store=ScheduleStore.in_memory())
     s.create(Principal("t_eg", "u_1", ("sales",)), agent_role="sales", tools=("sales_order.list",), cadence_s=86400,
              start_at=1000, run_cap=2_000, period_s=7 * 86400, period_cap=2_500)
     return s
@@ -183,9 +184,11 @@ def test_scheduled_run_is_refused_before_a_model_port_exists(market, code):
 def test_scheduler_needs_a_market_resolver():
     from runtime.kill_switch import FakeKillSwitch
     from runtime.schedule import Scheduler
+    from runtime.schedule_store import ScheduleStore
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  kill_switch=FakeKillSwitch(), agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2")
+                  kill_switch=FakeKillSwitch(), agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2",
+                  store=ScheduleStore.in_memory())
 
 
 def test_scheduled_inline_text_is_masked_and_marked_pd():

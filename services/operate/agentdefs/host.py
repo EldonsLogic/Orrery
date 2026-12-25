@@ -19,6 +19,7 @@ from runtime.schedule import (MAX_SCHEDULES_PER_OWNER, Principal, ReadRefused, S
 
 from .definition import load_definition
 from .desk import CALL_TIMEOUT_S, CUSTOMER, INVOICE, LIST, Bounded, Desk, NoModel, PilotKillSource
+from .inbox import DraftInbox
 from .messages import explain
 from .reminders import clean_name, pick
 from .turns import Turns
@@ -38,11 +39,15 @@ class PilotHost:
     """Ports, each a trusted store or service of the platform: `is_practice(tenant)`, only `True` is a made-up company;
     `roles_of(tenant, user)`; `tool_defs(tenant)`; `service_of(tenant)`, its `ToolCallService`; `grants.current(tenant,
     agent)`, the grant record or None; `flags.get(level, key)`; `usage`, a `UsageStore`; `inbox`, a `DraftInbox`;
-    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's. The four that the scheduler asks about one
-    company get a time limit here: no answer counts as a no, for that company only."""
+    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's; `store` is its `ScheduleStore`, required so that
+    a host cannot forget what was spent without saying so. Drafts are put in while that store is held, so no other inbox
+    than the `DraftInbox`, which waits for nothing, is taken (ADR-0167 item 3). The four ports that the
+    scheduler asks about one company get a time limit here: no answer counts as a no, for that company only."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
-                 time_zone_of, clock, emit, market_for, person_class, notifier=None, call_timeout_s=CALL_TIMEOUT_S):
+                 time_zone_of, clock, emit, market_for, person_class, store, notifier=None, call_timeout_s=CALL_TIMEOUT_S):
+        if not isinstance(inbox, DraftInbox):
+            raise TypeError("inbox must be a DraftInbox: one that can wait needs two steps, outside the schedule store")
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
@@ -56,7 +61,7 @@ class PilotHost:
             self._ask.lookup(tool_defs), self._roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
-            notifier=notifier, tool_port=self._open, own_drafts=frozenset({KIND}))
+            notifier=notifier, tool_port=self._open, own_drafts=frozenset({KIND}), store=store)
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
         self._turns: dict = {}                # agent id -> what it remembers from run to run
         self._runs: dict = {}                 # schedule id -> its last runs
@@ -215,7 +220,7 @@ class PilotHost:
         detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version)
 
         def go_on(act=lambda: None):
-            stop = gate.check(self._clock())                      # outside the scheduler's lock: this may take a while
+            stop = gate.check(self._clock())                      # with the scheduler's store free: this may take a while
             if stop is not None:
                 raise ScheduleRefused(*stop)
             return self._scheduler.unless_changed(rec, act)

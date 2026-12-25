@@ -61,6 +61,8 @@ DATA = {
     "agent.schedule_created": {"schedule_id": "sch_1"}, "agent.schedule_updated": {"changed_fields": ["cron"]},
     "agent.schedule_disabled": {"schedule_id": "sch_1"}, "agent.schedule_resumed": {"schedule_id": "sch_1"},
     "agent.schedule_suspended": {"reason": "budget_exhausted"}, "agent.schedule_change_refused": {"code": "E1"},
+    "agent.spend_window_reset": {"owner_id": "u_1", "audit_ref": "aud_1", "window_before_s": 864000,
+                                 "window_after_s": 86400, "at": 1000},
     "chat.turn_completed": {"mode": "ask", "latency_ms": 900, "input_tokens": 10, "output_tokens": 20},
     "memory.written": {"memory_id": "m_1"}, "memory.expired": {"memory_id": "m_1"},
     "eval.regression_detected": {"suite": "s1"},

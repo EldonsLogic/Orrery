@@ -6,6 +6,7 @@ import dataclasses
 import json
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ for _p in (ROOT / "services/blueprint/events", OPERATE.parent, OPERATE / "tests/
 from metrics import MetricService, default_registry  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from change import ChangeRefused, ChangeService  # noqa: E402
-from change.edits import MAX_REPORTS  # noqa: E402
+from change.edits import MAX_REPORTS, name_taken  # noqa: E402
 from change.policy import check_new_report  # noqa: E402
 from chat import ChatService, IntentRouterAdapter, MemoryChatStore  # noqa: E402
 from chat_helpers import Factory, collect, texts  # noqa: E402
@@ -357,6 +358,41 @@ def test_a_name_that_only_looks_different_is_taken(name):
     bp = blueprint()
     bp["reports"].append({**FULL, "id": "other", "labels": {"ar": "آخر", "en": name}})
     refused("change_report_exists", World(bp=bp).propose)
+
+
+HIDDEN = [chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) in ("Cc", "Cf")] + ["\u3164", "\u2800", "\ue000"]
+
+
+def test_no_hidden_character_makes_a_name_new():
+    """Every one the report list drops or shows as nothing (`readroutes.wire.clean_text`), also in a rename."""
+    bp = blueprint()
+    bp["reports"].append({**FULL, "id": "other", "labels": {"ar": "آخر", "en": "Sales report"}})
+    passed = [f"{ord(ch):04X}" for ch in HIDDEN  # a line break or a tab stands for the space
+              if not name_taken({"en": f"Sales{ch}report" if ch.isspace() else f"Sa{ch}les report"}, bp["reports"])]
+    assert passed == [] and len(HIDDEN) > 200
+    for en in ("Sa\u00adles report", "Sales\u061c report", "Sales report\u206a"):
+        refused("change_report_exists", World({**GOOD, "labels": {"ar": "x", "en": en}}, bp=bp).propose)
+        refused("change_report_exists", rename(en, others=[bp["reports"][-1]])[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("held,new", [("مبيعات فرعي", "مبیعات فرعی"), ("شركة", "شرکة"), ("تقرير هدايا", "تقرير ھدايا")])
+def test_a_persian_letter_that_looks_the_same_makes_no_new_name(held, new):
+    bp = blueprint()
+    bp["reports"].append({**FULL, "id": "other", "labels": {"ar": held, "en": "Other"}})
+    refused("change_report_exists", World({**GOOD, "labels": {"ar": new, "en": "Mine"}}, bp=bp).propose)
+    refused("change_report_exists", rename(new, ("labels", "ar"), [bp["reports"][-1]])[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("name", ["S\u0430les", "\u0391ccounts", "\u13daales", "S\u0251les"])  # Cyrillic, Greek, Cherokee, IPA
+def test_a_new_name_is_written_in_latin_or_arabic_letters(name):
+    e = refused("change_report_name", World({**GOOD, "labels": {"ar": "x", "en": name}}).propose)
+    assert "Choose another name" in e.text("en")
+    refused("change_report_name", rename(name)[0].propose, OWNER, SESSION, "x", change_decision())
+
+
+@pytest.mark.parametrize("name", ["Café sales", "Ørsted Straße", "Top 10 – A/B", "پترول گلف", "Sales ٣"])
+def test_a_name_with_an_accent_or_a_gulf_letter_is_fine(name):
+    World({**GOOD, "labels": {"ar": "x", "en": name}}).propose()
 
 
 @pytest.mark.parametrize("kind,en,ar", [("report", "Kind: report", "النوع: تقرير"),

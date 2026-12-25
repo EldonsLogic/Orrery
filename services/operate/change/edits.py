@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -93,14 +94,38 @@ def decode_draft(raw) -> tuple:
     return tuple(out)
 
 
+# What a person cannot see in a name: the categories the report list drops (readroutes/wire.py `clean_text`), and the
+# blanks that count as letters or signs.
+_HIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
+_BLANK = frozenset("\u115f\u1160\u2800")
+# Letters that look like the Arabic ones, and Latin letters without a plain form after `normalise`.
+_ALIKE = str.maketrans({"ی": "ي", "ې": "ي", "ک": "ك", "ہ": "ه", "ە": "ه", "ھ": "ه", "ۀ": "ه", "ے": "ي", "ı": "i", "ø": "o",
+                        "ł": "l", "đ": "d", "ð": "d", "ħ": "h", "þ": "th", "æ": "ae", "œ": "oe"})
+_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyz" + "ءؤئابةتثجحخدذرزسشصضطظعغفقكلمنهوي" + "پچژڤگ")
+
+
+def _key(name: str) -> str:
+    """A name as a person reads it, for comparing two of them."""
+    seen = "".join(" " if ch.isspace() else ch for ch in unicodedata.normalize("NFKC", name)
+                   if ch.isspace() or not (ch in _BLANK or unicodedata.category(ch) in _HIDDEN))
+    return normalise(seen).translate(_ALIKE)
+
+
 def _names(labels) -> set:
-    return {(loc, normalise(v)) for loc, v in (labels or {}).items() if isinstance(v, str)}
+    return {(loc, _key(v)) for loc, v in labels.items() if isinstance(v, str)} if isinstance(labels, dict) else set()
 
 
 def name_taken(labels, reports) -> bool:
-    """Whether one of `reports` has one of these names. Case, spacing, accents and hidden characters do not make two
-    names different: a person could not tell the reports apart."""
+    """Whether one of `reports` has one of these names. Case, spacing, accents, hidden characters and Persian spellings
+    of an Arabic letter do not make two names different: a person could not tell the reports apart."""
     return any(_names(labels) & _names(r.get("labels")) for r in reports if isinstance(r, dict))
+
+
+def check_letters(labels) -> None:
+    """A new name is written in Latin or Arabic letters: a Cyrillic "а" would pass for a Latin one. Asked for a new and
+    a changed name only, so no stored report is hidden by it."""
+    if any(ch.isalpha() and ch not in _LETTERS for _, name in _names(labels) for ch in name):
+        raise ChangeRefused("change_report_name")
 
 
 def new_report(report: dict, blueprint: dict) -> Edit:
@@ -111,6 +136,7 @@ def new_report(report: dict, blueprint: dict) -> Edit:
         raise ChangeRefused("change_needs_review")  # a whole new part of the setup: the compiler has no step for it
     if len(held) >= MAX_REPORTS:
         raise ChangeRefused("change_report_limit")
+    check_letters(report["labels"])
     if name_taken(report["labels"], held):
         raise ChangeRefused("change_report_exists")
     ids, n = {r.get("id") for r in held if isinstance(r, dict)}, 2

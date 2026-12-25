@@ -176,6 +176,10 @@ class RunRecord:
     tainted: bool = True  # every scheduled run is tainted (ALP-019)
 
 
+def _run_id(sch, slot: int) -> str:
+    return f"srun_{sch.id}_v{sch.version}_{slot}"
+
+
 def _owner(sch) -> tuple:
     return (sch.tenant_id, sch.owner_id)
 
@@ -683,6 +687,15 @@ class Scheduler:
         cur = self._s[sch.id]
         return not cur.active or cur.version != sch.version
 
+    def unless_changed(self, rec: RunRecord, act):
+        """`act()` in one step with every stop, pause and edit of the run's schedule: one that came first refuses it, one
+        that comes now waits. For a host that keeps the drafts of a finished run; `act` must not wait for anything."""
+        with self._lock:
+            cur = self._s[rec.schedule_id]
+            if not cur.active or rec.run_id != _run_id(cur, rec.slot):
+                raise ScheduleRefused("schedule_changed")
+            return act()
+
     def _last_look(self, rec: RunRecord, times: _TickTime, sch: Schedule, meter: _Meter, gate: RunGate) -> RunRecord:
         """A finished run's drafts waited while other schedules ran and notices went out: they are withheld when the
         agent was stopped or lost its grant meanwhile, when the time is unknown, or when the owner no longer has the
@@ -911,7 +924,7 @@ class Scheduler:
             sch, slot, why, ceiling = self._claim(sid, now, stop)
             if sch is None:
                 return None
-            run_id = f"srun_{sid}_v{sch.version}_{slot}"
+            run_id = _run_id(sch, slot)
             if why is not None:
                 why, extra = why if isinstance(why, tuple) else (why, {})
                 extra = {"detail": extra} if extra else {}

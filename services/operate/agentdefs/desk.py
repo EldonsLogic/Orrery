@@ -172,9 +172,11 @@ class Session:
         self._again[tool] = {k: v for k, v in args.items() if k != "cursor"} | {"limit": 1}
         return {"rows": [self._hand_on(tool, r) for r in kept], "more": more}
 
-    def still_allowed(self) -> None:
-        """Right before the drafts are kept: one more read with each tool they came from. Its answer is not used."""
+    def still_allowed(self, go_on) -> None:
+        """Right before the drafts are kept: one more read with each tool they came from. Its answer is not used.
+        `go_on` raises when the agent was stopped, so no read goes out after that."""
         for tool, args in self._again.items():
+            go_on()
             answer = self._ask.call(self.tenant, self._call, tool, args)
             if answer.get("status") != "ok":
                 raise ReadRefused(answer["error"]["code"])
@@ -231,6 +233,14 @@ class Session:
 
     def record(self, tenant_id: str, agent_id: str, delta: dict) -> None:
         self.used["drafts"] += delta.get("drafts", 0)             # calls and rows were counted when they went out
+
+    @property
+    def grant_version(self) -> int:
+        return self._grant["version"]
+
+    def none_kept(self) -> None:
+        """No draft of this run is left: the day does not count them. What it read stays counted."""
+        self._ask.call(self.tenant, self._ports.usage.no_drafts, self.tenant, self._grant["agent_id"], self.run_id)
 
     def close(self) -> None:
         self._ports.usage.settle(self.tenant, self._grant["agent_id"], self.run_id, self.used)

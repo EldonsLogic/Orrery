@@ -439,6 +439,82 @@ def test_a_permission_taken_back_mid_run_leaves_no_draft(world):
     assert items(world, sch) == [] and len(world.engine.asked) == 1
 
 
+@pytest.mark.parametrize("stop", ["flag", "owner", "owner, and on again", "revoke", "new permission"])
+@pytest.mark.parametrize("when", ["during its own last look", "during the very last read", "while another company is handed over"])
+def test_a_stop_during_the_last_look_at_the_rights_leaves_no_draft_and_counts_none(world, stop, when):
+    world.pilot(WHO_B)                                                     # handed over first
+    sch, done, reads = world.pilot(), [], []
+    agent, grant = f"ag_{sch.id}", world.grants[(A, f"ag_{sch.id}")]
+
+    def before(tenant, tool, args):
+        reads.append((tenant, tool))
+        now = {"during its own last look": tenant == A and args.get("limit") == 1,
+               "during the very last read": reads.count((A, "customer.get")) == 5,
+               "while another company is handed over": tenant == B and args.get("limit") == 1}[when]
+        if done or not now:
+            return
+        done.append(1)
+        if stop.startswith("owner"):
+            world.host.stop(WHO, sch.id)
+            if "again" in stop:
+                world.host.resume(WHO, sch.id)
+        elif stop == "flag":
+            world.flags[("agent", agent)] = True
+        else:
+            grant.update({"state": "revoked"} if stop == "revoke" else {"version": 2})
+    world.engine.before = before
+    world.host.tick()
+    run = last(world, sch)
+    assert done and said(run) == {
+        "flag": ("failed", "kill_switch_engaged", "engaged", 0), "owner": ("failed", "schedule_changed", "", 0),
+    }.get(stop.split(",")[0], ("failed", "grant_not_active", "revoked", 0))
+    told = [e["data"] for e in world.events if (e["type"], e["tenant_id"]) == ("agent.run_failed", A)]
+    assert [(t["code"], t["withheld"]) for t in told] == [(run["code"], 4)]
+    # no read goes out after the stop, and nothing is counted that does not exist
+    assert world.tools_asked().count("customer.get") == (5 if when == "during the very last read" else 4)
+    assert world.tools_asked().count("sales_invoice.list") == (1 if when.startswith("while") else 2)
+    used = world.usage.today(A, agent, "2026-12-17")
+    assert (used["runs"], used["drafts"], used["model_cost_micro_usd"]) == (1, 0, 0) and used["tool_calls"] >= 5
+    assert world.inbox.last_drafted(A) == {} and items(world, sch) == []
+    scheduler = world.host._scheduler
+    assert not scheduler._fails.get(sch.id) and sum(cost for _, cost in scheduler._ledger[(A, "u_owner")]) == 0
+    assert world.host.status(WHO, sch.id, "en")["state"] == ("paused" if stop == "owner" else "on")
+    # started again, it writes for the same invoices: none counts as reminded
+    world.flags.clear()
+    grant.update(state="active", version=3)
+    if stop == "owner":
+        world.host.resume(WHO, sch.id)
+    world.later()
+    world.host.tick()
+    assert last(world, sch)["drafts"] == 4
+
+
+def test_a_stop_by_the_owner_comes_before_the_drafts_are_kept_or_after_never_between(world):
+    sch, put, seen = world.pilot(), world.inbox.put, []
+
+    def slow(*a):
+        stopping = threading.Thread(target=world.host.stop, args=(WHO, sch.id), daemon=True)
+        stopping.start()
+        stopping.join(0.3)
+        seen.append((stopping, stopping.is_alive()))
+        return put(*a)
+    world.inbox.put = slow
+    world.host.tick()
+    stopping, waited = seen[0]
+    stopping.join(WAIT)
+    assert waited and not stopping.is_alive() and last(world, sch)["drafts"] == 4
+    assert world.host.status(WHO, sch.id, "en")["state"] == "paused"
+
+
+def test_when_the_count_of_the_day_cannot_be_corrected_the_drafts_stay_counted(world):
+    sch = world.pilot()
+    world.usage.no_drafts = lambda *a: (_ for _ in ()).throw(ConnectionError("x"))
+    world.engine.before = lambda t, tool, a: a.get("limit") == 1 and world.flags.update({("platform", "*"): True})
+    world.host.tick()
+    assert said(last(world, sch)) == ("failed", "kill_switch_engaged", "engaged", 0) and items(world, sch) == []
+    assert world.usage.today(A, f"ag_{sch.id}", "2026-12-17")["drafts"] == 4
+
+
 def test_the_owner_stops_it_and_starts_it_again(world):
     sch = world.pilot()
     world.host.stop(WHO, sch.id)

@@ -33,6 +33,19 @@ def test_a_run_holds_its_whole_cap_until_it_is_settled(path):
     assert s.today(*ME) == {"runs": 1, "tool_calls": 5, "rows_read": 9, "drafts": 4, "model_cost_micro_usd": 0}
 
 
+def test_only_a_settled_run_gives_its_drafts_back_and_keeps_what_it_read(path):
+    s = UsageStore(path)
+    s.reserve(*ME, "r1", CAPS)
+    s.no_drafts("t_a", "ag_1", "r1")
+    assert s.today(*ME)["drafts"] == 20, "still running: it keeps its share"
+    s.settle("t_a", "ag_1", "r1", {"tool_calls": 5, "rows_read": 9, "drafts": 4})
+    for other in (("t_b", "ag_1", "r1"), ("t_a", "ag_2", "r1"), ("t_a", "ag_1", "r2")):
+        s.no_drafts(*other)
+    assert s.today(*ME)["drafts"] == 4
+    s.no_drafts("t_a", "ag_1", "r1")
+    assert s.today(*ME) == {"runs": 1, "tool_calls": 5, "rows_read": 9, "drafts": 0, "model_cost_micro_usd": 0}
+
+
 def test_a_run_gets_no_more_than_the_day_has_left(path):
     s = UsageStore(path)
     s.reserve(*ME, "r1", CAPS)

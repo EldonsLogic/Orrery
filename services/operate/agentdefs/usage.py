@@ -69,6 +69,15 @@ class UsageStore:
             raise AgentRefused("usage_unreadable") from None
         return used, room
 
+    def no_drafts(self, tenant_id: str, agent_id: str, run_id: str) -> None:
+        """None of a settled run's drafts was kept. One that still holds its share keeps it."""
+        try:
+            with self._open() as c:
+                c.execute("UPDATE usage SET drafts=0 WHERE tenant=? AND agent=? AND run=? AND settled=1",
+                          (tenant_id, agent_id, run_id))
+        except sqlite3.Error:
+            raise AgentRefused("usage_unrecordable") from None
+
     def settle(self, tenant_id: str, agent_id: str, run_id: str, used: dict) -> None:
         """Once per run, and never for more than it holds."""
         _need(isinstance(used, dict) and set(used) == set(SHARES) and all(_int(v) for v in used.values()),

@@ -191,6 +191,11 @@ class PilotHost:
         if rec.outcome == "completed" and (rec.drafts or session.written):
             sent, code, detail = self._put(rec, session)
             outcome = "failed" if code else "completed"
+        if code and session and session.written:
+            try:
+                session.none_kept()
+            except Exception as exc:                              # they stay counted: fewer drafts today, never more
+                log.error("run %s: the day still counts its drafts: %s", rec.run_id, type(exc).__name__)
         run = {"run_id": rec.run_id, "at": self._clock(), "outcome": outcome, "code": code, "detail": detail,
                "drafts": sent, "more": bool(session and session.more), "no_room": bool(session and session.no_room),
                "left_out": sum(why in ("malformed", "customer_unnamed") for _, why in session.skipped) if session else 0}
@@ -200,16 +205,24 @@ class PilotHost:
 
     def _put(self, rec, session) -> tuple:
         """(how many drafts are new in the inbox, or 0; why none went in; its detail). Runs of other companies may have
-        gone in between, so the person's rights are asked once more first."""
-        detail = ""
+        gone in between, so the person's rights are asked once more first. A stop is looked for before each of those
+        reads and after the last; the owner's own stop cannot fall between that look and the inbox."""
+        detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version)
+
+        def go_on(act=lambda: None):
+            stop = gate.check(self._clock())                      # outside the scheduler's lock: this may take a while
+            if stop is not None:
+                raise ScheduleRefused(*stop)
+            return self._scheduler.unless_changed(rec, act)
         try:
             if [d["args"] for d in rec.drafts] != session.written:
                 raise HostRefused("draft_not_from_run")
-            session.still_allowed()
-            return self._inbox.put(session.tenant, session.owner, rec.schedule_id, rec.run_id, session.written,
-                                   session.local_date, self.definition["rules"]["cooldown_days"]), "", ""
-        except HostRefused as exc:
-            code = exc.code
+            session.still_allowed(go_on)
+            return go_on(lambda: self._inbox.put(
+                session.tenant, session.owner, rec.schedule_id, rec.run_id, session.written, session.local_date,
+                self.definition["rules"]["cooldown_days"])), "", ""
+        except (HostRefused, ScheduleRefused) as exc:
+            code, detail = exc.code, getattr(exc, "detail", "")
         except ReadRefused as exc:
             code, detail = "port_refused", exc.code
         except Exception as exc:

@@ -56,6 +56,11 @@ def version(r, tenant="tenant-c1"):
     return r.store.get_pin(tenant, "SA")["version"]
 
 
+def content(r, digest, tenant="tenant-c1"):
+    """The company's current pin has this content, in the store's history too."""
+    r.store.pins[(tenant, "SA")]["contentDigest"] = r.store.history[(tenant, "SA")][-1]["contentDigest"] = digest
+
+
 def stopped(r, out, code, permanent):
     """Refused before the founder's approval was spent."""
     refused(out, code, permanent)
@@ -154,7 +159,7 @@ def test_only_a_version_that_is_still_allowed(r, change):
 @pytest.mark.parametrize("policy, code", [({"migration": True}, "migration_required"),
                                           ({"low": "0.2.5"}, "outside_compatibility_range")])
 def test_the_version_that_the_company_leaves_must_let_it_go_back(r, policy, code):
-    r.store.pins[("tenant-c1", "SA")]["contentDigest"] = pack("0.3.0", note="other", **policy)
+    content(r, pack("0.3.0", note="other", **policy))
     stopped(r, r.go(), code, True)
 
 
@@ -255,9 +260,8 @@ def new_company(r, version="0.3.0", site="production"):
 
 
 def never_live(had):
-    return {"status": "refused", "code": "version_never_live", "permanent": True, "versionsHad": had,
-            "message": "this company has never had this version with this content; it can go back only to a version it "
-                       "has had"}
+    """The whole answer: a code and the versions, no sentence. The screen has the words, in both languages."""
+    return {"status": "refused", "code": "version_never_live", "permanent": True, "versionsHad": had}
 
 
 def test_a_company_never_goes_back_to_a_version_it_was_never_on(r):
@@ -275,7 +279,7 @@ def test_the_refusal_names_the_versions_it_had_with_their_dates(r):
     r.store.history[("tenant-n", "SA")][1]["changedAt"] = "2030-02-02T00:00:00Z"
     r.store.seed_pin("tenant-n", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
     assert r.go(tenant="tenant-n") == never_live([{"version": "0.1.0", "liveFrom": "2030-01-01T00:00:00Z"}])
-    r.store.pins[("tenant-n", "SA")]["contentDigest"] = pack("0.3.0", note="from 0.1.0")
+    content(r, pack("0.3.0", note="from 0.1.0"), "tenant-n")
     assert r.go(tenant="tenant-n", to="0.1.0")["status"] == "moved"
 
 
@@ -307,6 +311,29 @@ def test_without_a_clear_history_nothing_moves(r, history):
     before = world(r)
     stopped(r, r.go(), "registry_unavailable", False)
     nothing_written(r, before)
+
+
+@pytest.mark.parametrize("at, wrong", [
+    (0, {"tenantId": "tenant-g1"}), (0, {"countryCode": "AE"}), (0, {"packId": "ae"}), (0, {"packId": None}),
+    (0, {"pinSeq": 2}), (-1, {"auditId": "audit:another"}), (-1, {"contentDigest": D2}), (-1, {"version": "0.2.9"})])
+def test_a_history_that_is_not_this_companys_up_to_now_moves_nothing(r, at, wrong):
+    """Second review of #1050: a pin of another company, market or pack in it, a number twice, or an end that is not
+    the current pin."""
+    r.store.history[("tenant-c1", "SA")][at].update(wrong)
+    before = world(r)
+    stopped(r, r.go(), "registry_unavailable", False)
+    nothing_written(r, before)
+
+
+def test_a_draft_of_another_pack_in_the_history_is_no_obstacle(r):
+    """A sandbox company may have tried a draft of another pack before its first signed version."""
+    new_company(r, None, site="sandbox")
+    first = FirstPins(r.reg, repo_packs=FakeRepoPacks({"packId": "sa_trial", "countryCode": "SA", "version": "0.1.0"}))
+    assert first.repo_pin("req:repo-1", tenant_id="tenant-n", country="SA", version="0.1.0", actor=SVC,
+                          approval={"kind": "repo_draft", "ref": "review:pr-0001"})["status"] == "moved"
+    for v in ("0.2.0", "0.3.0"):
+        r.store.seed_pin("tenant-n", "SA", "sa", v, CD[v], PID[v])
+    assert r.go(tenant="tenant-n")["status"] == "moved"
 
 
 @pytest.mark.parametrize("read", ["approval_used", "schedule_move", "pin_history"])

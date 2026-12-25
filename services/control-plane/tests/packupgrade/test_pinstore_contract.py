@@ -84,6 +84,7 @@ def test_the_history_grows_with_the_pin_in_one_write_and_never_shrinks(store):
     store.put_row("tenant-c1", "SA", 2, {"rowSeq": 3})
     commit(2, "req:2")
     assert store.pin_history("tenant-c1", "SA") == [{"pinSeq": 1}, {"pinSeq": 2}]
+    assert store.pin_history("tenant-c1", "SA")[-1] == store.get_pin("tenant-c1", "SA")
     assert store.pin_history("tenant-c2", "SA") == store.pin_history("tenant-c1", "AE") == []
 
 

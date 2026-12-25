@@ -15,8 +15,9 @@ class UpgradeStore(Protocol):
     def stopped_after(self, schedule_id: str) -> bool:
         """True when a person stopped another schedule of the same market and `contentDigest` at or after the creation of
         this one: its roll-back is approved, running or ended, or it is held with `staff`. The time of the stop counts
-        (`stoppedAt`, written by the scheduler with the stop), not when that schedule was created; a stop without a
-        time counts as later. This completed schedule then no longer gives that content to a new company."""
+        (`stoppedAt`, written by the scheduler with the stop; for a roll-back never earlier than the creation of a
+        schedule that had completed by then), not when that schedule was created; a stop without a time counts as
+        later. This completed schedule then no longer gives that content to a new company."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -161,8 +162,8 @@ class PinStore(Protocol):
     def pin_history(self, tenant_id: str, country: str) -> list:
         """Every pin record `commit_pin` has written for the tenant and market, oldest first, the last one too; [] when
         there is none. A record is added in the pin's own write and never changed or removed, also when a draft is taken
-        off. It is the only proof of which versions a company has had, and since when (`changedAt`). Raise when it
-        cannot be read in full."""
+        off, so the last one is what `get_pin` returns. It is the only proof of which versions a company has had, and
+        since when (`changedAt`). Raise when it cannot be read in full."""
 
     def get_floor(self, country: str, key_env: str) -> Optional[dict]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:

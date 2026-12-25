@@ -16,9 +16,6 @@ from .pinregistry import (COUNTRIES, REF_RE, SEMVER_RE, TENANT_RE, _full, _int, 
                           pin_origin_key, schedule_move_key)
 from .scheduler import STEP_UP_SECONDS, _secs
 
-NEVER_LIVE = ("this company has never had this version with this content; "
-              "it can go back only to a version it has had")
-
 
 class EmergencyRollback:
     def __init__(self, registry):
@@ -101,11 +98,15 @@ def _no_forward_schedule(schedules, country, leaves) -> None:
 
 
 def _history(store, pin) -> list:
-    """Every pin the company has had in this market, oldest first, up to `pin`. One that cannot be read, or that has a
-    gap, refuses."""
+    """Every pin the company has had in this market, oldest first, up to `pin`, the current one. One that cannot be
+    read, has a gap, holds a pin of another company, market or pack, or ends elsewhere refuses. A draft may be of
+    another pack: it counts for nothing here."""
     pins = _read(store.pin_history, pin["tenantId"], pin["countryCode"])
     _need(isinstance(pins, list) and all(isinstance(p, dict) for p in pins)
-          and [p.get("pinSeq") for p in pins] == list(range(1, pin["pinSeq"] + 1)), "registry_unavailable")
+          and [(p.get("tenantId"), p.get("countryCode"), p.get("pinSeq")) for p in pins] == [
+              (pin["tenantId"], pin["countryCode"], n) for n in range(1, pin["pinSeq"] + 1)]
+          and all(p.get("packId") == pin["packId"] for p in pins if p.get("source") != "repo")
+          and pins[-1] == pin, "registry_unavailable")
     return pins
 
 
@@ -120,7 +121,7 @@ def _was_live(history, entry) -> None:
     for version, content, at in had:
         if _read(semver, version) < _read(semver, history[-1]["version"]):
             first.setdefault((version, content), {"version": version, "liveFrom": at})
-    raise _Refused("version_never_live", message=NEVER_LIVE, versionsHad=list(first.values()))
+    raise _Refused("version_never_live", versionsHad=list(first.values()))
 
 
 def _stands_on_again(reg, history, pin, to_version):

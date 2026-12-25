@@ -351,7 +351,8 @@ class UpgradeScheduler:
             held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
         audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
                                     **was)
-        s.update(holdReason="staff", heldFrom=held_from, stoppedAt=_stamp(self.clock()), seq=seq + 1)
+        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1,
+                 stoppedAt=max(_stamp(self.clock()), s.get("stoppedAt") or ""))  # never earlier than a stop before it
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     @_closed
@@ -383,12 +384,15 @@ class UpgradeScheduler:
             return fp
         _check(s.get("heldFrom") != "rolling_back", "PU-020")  # a held roll-back is released, not re-approved
         self._no_other_open(s)  # a completed schedule is not reopened over a newer open one
+        # this stop is later than every completed schedule, also when the clock was set back (`stopped_after`)
+        newest = _port("PU-031", lambda: max(["", *(d["createdAt"] for c in COHORTS if (
+            d := self.store.last_completed(s["countryCode"], c)))]))
         statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
                                                                  reasonRef=reason_ref, approvalRef=approval_ref))
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
-        s.update(seq=seq + 1, stoppedAt=_stamp(self.clock()),
+        s.update(seq=seq + 1, stoppedAt=max(_stamp(self.clock()), newest),
                  rollback=self._approval(request_id, actor, step_up, reason_ref, approval_ref, statement))
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 

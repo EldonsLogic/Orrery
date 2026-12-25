@@ -5,8 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from interview.extract import number_copy, number_spans
-from interview.free_text import MULTIPLIERS, number_values
+from interview.number_words import number_copy, read
 from quote.pricebook import MARKET_CURRENCY
 
 # The usual spellings of a currency: names, then codes and signs. A name may belong to two ("riyal").
@@ -86,17 +85,8 @@ def another(said: dict, own, value) -> bool:
 
 
 def _amounts(text: str, value) -> list:
-    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand". The K of "K.S.A." is none."""
-    tokens = sorted([*number_spans(text), *(m.span() for m in re.finditer(r"(?![^\W\d_]\.[^\W\d_])[^\W\d_]+", text))])
-    runs = []
-    for a, b in tokens:
-        if not (number_values(text[a:b]) or _forms(text[a:b]) & MULTIPLIERS.keys()):
-            continue
-        if runs and not text[runs[-1][1]:a].strip(" -"):
-            runs[-1][1] = b
-        else:
-            runs.append([a, b])
-    return [(a, b) for a, b in runs if float(value) in number_values(text[a:b])]
+    """(start, end) of each place where `text` states `value`, in digits or words, with its "thousand"."""
+    return [(p.start, p.end) for p in read(text)[1] if p.value == float(value)]
 
 
 def of_company(answers: dict):

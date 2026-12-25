@@ -136,3 +136,21 @@ RULES 42 PASS, nothing holds the merge. Two medium and six low points, and one l
 
 ### Next step
 Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.
+
+## Seventh round, amounts in words, after the second read by Claude Sonnet 5.6 at 73f76db7
+RULES 42 PASS, two low points. One case that was only named so far can be typed by anyone in the demo, so it is closed here.
+
+- **An amount is one number, in digits, in words or in both** (new `services/discovery/interview/number_words.py`). "One hundred and fifty thousand", "2.5 million", "two and a half million", «مية وخمسين ألف» and «مليون ونصف» are read whole. The AI's value counts only when it is the whole amount: 50,000 out of 150,000 is refused, also when the AI quotes the whole sentence. A wording with two readings ("one million five hundred", "50 to 60 thousand", "a few thousand") has no value, and the question comes back.
+- One reading for every check of a number against the text: the free text, the answer to one question (`grounded()`, which has the same mistake on `main`), the payment terms in days, the staff band and the place of a currency. The word lists of `free_text.py` are gone from there.
+- A product of more than 15 digits ("123456789012345 thousand") is asked again and not rounded.
+- A long run "100 000 000 ..." grew with the square: three turns of 60 facts on 4,000 characters took 27.07 s of processor time before and 0.08 s now.
+- Found on the way: "two and half a million" left "a million" to be read as 1,000,000. It is asked again now.
+
+### Checks of this round
+- Tests first: 115 of the 161 cases of the new test file (without the time tests) fail on 73f76db7, all pass here. 63 amounts in English and Arabic, each with its parts; 800 random amounts written out by a second piece of code, with every part of each as a quote.
+- Old and new code on 184,572 checks of the right value in everyday sentences: 6,971 newly accepted, 1 no longer (the old code found 1,000,000 there by multiplying "ten%، hundred thousand").
+- 48 rules taken out one at a time: each turns a test red. Seven had no test that noticed at first and got one; one condition added nothing and is gone.
+- The full suites run on GitHub.
+
+### Next step
+Eldon's line-by-line review and the partner's own read; another model has not read this round yet. Then, in the next PR: the exact figure as typed money, and the points for the three approval files.

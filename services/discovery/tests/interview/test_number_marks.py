@@ -8,7 +8,8 @@ import pytest
 from interview import Interviewer
 from interview.catalog import load_catalog
 from interview.extract import grounded, numbers, parse_deterministic, unclear_number
-from interview.free_text import day_values, number_values, supported, tell
+from interview.free_text import supported, tell
+from interview.number_words import day_values, number_values
 
 CATALOG = load_catalog()
 LIMIT, PERCENT = CATALOG.get("q_sales_order_threshold"), CATALOG.get("q_discount_threshold")

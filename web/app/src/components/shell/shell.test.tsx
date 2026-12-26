@@ -69,6 +69,17 @@ describe('app shell (Arabic, rtl)', () => {
       expect(render(<HomeView />, as(role))).not.toMatch(/href="\/settings\/users/);
     }
   });
+  it('links everybody signed in to users and roles on the real port, where the server decides (WEB-010)', () => {
+    vi.stubEnv('NEXT_PUBLIC_MEMBERS_LIVE', '1');
+    try {
+      for (const roles of [['it_admin'], ['sales_rep'], []]) {
+        const as: SessionState = fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles } } : fixtureSession;
+        expect(render(<HomeView />, as)).toMatch(/href="\/settings\/users\/?"/);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('links to the owner approval only when the local demo host is set (WEB-062)', () => {
     expect(render(<HomeView />)).not.toMatch(/href="\/approval\/?"/);
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');

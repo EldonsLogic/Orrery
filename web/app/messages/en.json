@@ -3525,7 +3525,7 @@
     "sample": "These are sample people. You can preview a role change, but you cannot save one yet.",
     "noAccess": {
       "title": "You do not have access",
-      "body": "Only an owner or administrator of this workspace can see users and roles. Ask one of them."
+      "body": "Only an owner or an administrator of the whole workspace can see users and roles. Ask one of them."
     },
     "loading": "Loading users and roles…",
     "failed": "Users and roles could not be loaded. Try again.",

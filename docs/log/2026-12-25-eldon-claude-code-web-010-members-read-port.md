@@ -24,6 +24,13 @@ Plan IDs: WEB-010
 - Looked at the real screen in a browser with the contract's example as the server: English and Arabic, light and dark, desktop and phone, and the three refusals. No sideways scrolling, no page error.
 - First review (claude-sonnet-5-6) at `9f7d2ceeb`: security passed, one Medium and five Lows. All closed: long words break inside every text of the company; a hidden sign in an invite address shows as U+FFFD; a text that is cut says so; a try with a password only is logged with its person and company; tests for the empty label, the invite kind and the address limit; one limit of 1000 for the roles of a person and the places of a role in the server, the contract and the browser; the withdrawal of invites stands in the SEC-026 row and the one-or-two-people question is Q-975.
 - Q-41 already says that a sole owner approves no permission change of their own. The two ways out for a company with one owner would change that or ADR-0060 item 6, so ADR-0159 leaves the point open for both founders.
+- The partner's review at `a839c05e` (2026-12-26, security review PASS, one Medium, six Lows), closed by claude-opus-5-6:
+  - Medium: a role that is not for the whole company, or whose scope the role store does not state, no longer opens the list (`RoleInfo.scope_type`, `is_company_owner_or_admin`; ADR-0159 item 2). The sample screen and its menu entry follow the same rule.
+  - Lows 2 to 4: each space in an invite address shows as U+FFFD; a refusal that cannot be logged leaves an error line; our log names the part that could not be read.
+  - Lows 5 and 6: ADR-0159 names the route's own rate limit (a proposal) and what the invite store answers; the contract lists the response header. The two gateway routes are the partner's work and have no plan row there yet.
+  - Low 7: with the real port on, everybody signed in finds the menu entry.
+  - Merged the head of #1095 (d801e05d) in, because both change `docs/decisions/INDEX.md`.
+- Still open: the partner's four answers and Q-975.
 
 ## Decisions
 - [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed), with four answers on Eldon's side (general word); partner pending

@@ -20,9 +20,12 @@
     "MBR-002": 503,
     "MBR-003": 501
   },
+  "responseHeaders": {
+    "Cache-Control": "no-store"
+  },
   "refusalMeaning": {
     "denied": "no live sign-in with a second factor for this company",
-    "MBR-001": "not an owner or admin of this company",
+    "MBR-001": "no owner or admin role for the whole company; also when the role store does not state the scope of the role",
     "MBR-002": "a part could not be read, so nothing is shown; try again",
     "MBR-003": "roles cannot be changed yet"
   },
@@ -41,7 +44,7 @@
     "members[].roleIds": "role ids as the company's role store holds them; one that is missing in roles is shown as unknown",
     "members[].status": "active, suspended, or closed (the person's account is switched off or gone, so they cannot sign in)",
     "invites": "only invites that still let someone in: not used, not ended",
-    "invites[].address": "a hidden sign or an unusual space in it is shown as U+FFFD, because it makes it another address; one that is too long ends in an ellipsis; null when none is stored",
+    "invites[].address": "each hidden sign and each space in it is shown as U+FFFD, because it makes it another address; one that is too long ends in an ellipsis; null when none is stored",
     "invites[].expiresAt": "seconds since 1970, UTC",
     "invites[].invitedBy": "a ref, or null when that person is no longer in the company",
     "roles": "the roles of the applied Blueprint, in its order",

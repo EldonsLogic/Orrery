@@ -1,9 +1,10 @@
 """WEB-010, ADR-0159: who sees the people of a company, and that what they see is true."""
 import dataclasses
 import json
+import logging
 
 import pytest
-from members_support import A, ACCOUNTANT, B, BLUEPRINT, INVITE, OWNER, SALES, T0
+from members_support import A, ACCOUNTANT, ADMIN, B, BLUEPRINT, INVITE, OWNER, SALES, T0
 
 from identity import Channel, Membership, RoleInfo
 from members import MembersError, directory
@@ -34,8 +35,25 @@ def test_any_other_member_is_refused_and_told_nothing(w):
 
 
 def test_an_owner_who_is_no_admin_in_the_plan_still_sees_the_people(w):
-    w.held[(A, "p-owner")] = (RoleInfo("owner", functions=frozenset({"owner"})),)
+    w.held[(A, "p-owner")] = (RoleInfo("owner", functions=frozenset({"owner"}), scope_type="company"),)
     assert len(w.read()["members"]) == 3
+
+
+@pytest.mark.parametrize("role", [ADMIN, OWNER])
+@pytest.mark.parametrize("scope", ["branch", "warehouse", "department", "own_records", "assigned_records", "", "Company", None])
+def test_an_owner_or_admin_role_that_is_not_for_the_whole_company_or_does_not_say_so_is_refused(w, role, scope):
+    w.invite()
+    w.held[(A, "p-admin")] = (dataclasses.replace(role, scope_type=scope),)
+    assert w.routes.list(w.claims("p-admin")) == (403, {"code": "MBR-001"})
+    assert w.routes.change_role(w.claims("p-admin")) == (403, {"code": "MBR-001"})
+    w.held[(A, "p-admin")] += (ACCOUNTANT,)  # a plain role for the whole company does not widen the narrow one
+    assert code(w.read, "p-admin") == "MBR-001"
+    w.held[(A, "p-admin")] += (ADMIN,)
+    assert len(w.read("p-admin")["members"]) == 3
+
+
+def test_a_role_store_that_names_no_scope_opens_the_list_to_nobody():
+    assert RoleInfo("owner", is_admin=True, functions=frozenset({"owner"})).scope_type is None
 
 
 def test_a_role_taken_away_a_suspension_and_an_ended_session_stop_the_next_read(w):
@@ -101,10 +119,11 @@ def test_a_name_cannot_carry_signs_that_reorder_or_hide_text(w):
     assert None in names(w.read())
 
 
-def test_an_invite_address_shows_where_a_hidden_sign_is_and_never_reads_as_another_one(w):
+def test_an_invite_address_shows_where_a_hidden_sign_or_a_space_is_and_never_reads_as_another_one(w):
     for typed, shown in {"bo\u200bss@example.test": "bo\ufffdss@example.test", "bo\u3164ss@example.test": "bo\ufffdss@example.test",
                          "bo\u00a0ss@example.test": "bo\ufffdss@example.test", "bo\nss@example.test": "bo\ufffdss@example.test",
-                         "bo ss@example.test": "bo ss@example.test", "\u202e": "\ufffd"}.items():
+                         "bo ss@example.test": "bo\ufffdss@example.test", "bo  ss@example.test": "bo\ufffd\ufffdss@example.test",
+                         "\u202e": "\ufffd"}.items():
         w.repo._invites.clear()
         w.invite(typed)
         assert [i["address"] for i in w.read()["invites"]] == [shown]
@@ -157,7 +176,7 @@ def with_role(**change):
     return {**BLUEPRINT, "roles": [{**BLUEPRINT["roles"][0], **change}]}
 
 
-def _boom(*_):
+def _boom(*_, **__):
     raise TimeoutError("store is away")
 
 
@@ -167,6 +186,7 @@ def _boom(*_):
     lambda w: w.held.update({(A, "p-sales"): ("sales_rep",)}),
     lambda w: w.held.update({(A, "p-sales"): (RoleInfo("Sales Rep"),)}),
     lambda w: w.held.update({(A, "p-sales"): (SALES,) * (directory.MAX_HELD + 1)}),
+    lambda w: w.held.update({(A, "p-sales"): (dataclasses.replace(SALES, scope_type=1),)}),
     lambda w: setattr(w.repo, "memberships_for_tenant", _boom),
     lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: (Membership("p-owner", A), Membership("p-other", B))),
     lambda w: setattr(w.repo, "memberships_for_tenant", lambda t: tuple(Membership(f"p-{i}", A) for i in range(1001))),
@@ -187,6 +207,23 @@ def test_a_part_that_cannot_be_read_gives_a_plain_refusal_and_no_half_list(w, fa
     c = w.claims("p-owner")
     fault(w)
     assert w.routes.list(c) == (503, {"code": "MBR-002"})
+
+
+@pytest.mark.parametrize("fault, part", [
+    (lambda w: w.held.update({(A, "p-owner"): TimeoutError("Huda")}), "roles of the reader"),
+    (lambda w: setattr(w.repo, "memberships_for_tenant", _boom), "people: TimeoutError"),
+    (lambda w: w.held.update({(A, "p-sales"): (RoleInfo("Sales Rep"),)}), "roles of a person: MembersError"),
+    (lambda w: setattr(w.directory, "invites", _boom), "invites: TimeoutError"),
+    (lambda w: setattr(w.directory, "blueprint", _boom), "roles: TimeoutError"),
+    (lambda w: w.plans.update({A: {**w.plans[A], "locations": []}}), "places: KeyError"),
+])
+def test_our_log_says_which_part_failed_and_holds_no_name(w, fault, part, caplog):
+    w.invite()
+    c = w.claims("p-owner")
+    fault(w)
+    with caplog.at_level(logging.ERROR, "members"):
+        assert w.routes.list(c) == (503, {"code": "MBR-002"})
+    assert [r.getMessage() for r in caplog.records] == [f"members: member.list failed ({part})"]
 
 
 def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
@@ -221,11 +258,13 @@ def test_a_caller_who_was_not_verified_writes_into_no_companys_log(w):
     assert w.logged() == [("member.list", "deny", "denied", None, None)] and w.audit.for_tenant(A) == ()
 
 
-def test_without_the_log_nothing_is_shown(w):
+def test_without_the_log_nothing_is_shown(w, caplog):
     c, weak = w.claims("p-owner"), w.claims("p-sales")
     w.audit.record = _boom
     assert code(w.directory.read, c) == "MBR-002"
+    caplog.clear()
     assert code(w.directory.read, weak) == "MBR-001"  # a refusal stays the refusal it was
+    assert [r.getMessage() for r in caplog.records] == ["members: a refused member.list is not in the audit log (TimeoutError)"]
 
 
 # --- changing a role: not possible yet ---------------------------------------------------------------------------

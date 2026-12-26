@@ -25,6 +25,7 @@ def test_the_example_is_what_the_route_answers(w):
 
 def test_the_codes_and_limits_are_the_ones_of_the_route():
     assert DOC["refusals"] == STATUS
+    assert DOC["responseHeaders"] == {"Cache-Control": "no-store"}  # the gateway sends it; tested there with the routes
     assert DOC["limits"] == {"members": directory.MAX_MEMBERS, "invites": directory.MAX_INVITES, "roles": directory.MAX_ROLES,
                              "name": directory.MAX_NAME, "address": directory.MAX_ADDRESS,
                              "rolesPerMember": directory.MAX_HELD, "placesPerRole": directory.MAX_PLACES}

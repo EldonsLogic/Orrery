@@ -5,10 +5,10 @@ from members import MemberDirectory, MemberRoutes
 
 T0 = 1_900_000_000
 A, B = "t-a", "t-b"
-OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}))
-ADMIN = RoleInfo("it_admin", is_admin=True)
-SALES = RoleInfo("sales_rep", functions=frozenset({"sales"}))
-ACCOUNTANT = RoleInfo("accountant", functions=frozenset({"accounting"}))
+OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}), scope_type="company")
+ADMIN = RoleInfo("it_admin", is_admin=True, scope_type="company")
+SALES = RoleInfo("sales_rep", functions=frozenset({"sales"}), scope_type="branch")
+ACCOUNTANT = RoleInfo("accountant", functions=frozenset({"accounting"}), scope_type="company")
 INVITE = frozenset({"member.invite"})
 
 
@@ -60,7 +60,7 @@ class World:
         return self.may.get((tenant_id, person_id), frozenset())
 
     def invites_of(self, tenant_id):
-        """What the real identity store answers: every invite of that tenant, used and ended ones too."""
+        """Every invite of that tenant, used and ended ones too: more than the port asks for, so the reader's own rule shows."""
         return tuple(i for i in self.repo._invites.values() if i.tenant_id == tenant_id)
 
     def join(self, pid, name, *roles, tenant=A):

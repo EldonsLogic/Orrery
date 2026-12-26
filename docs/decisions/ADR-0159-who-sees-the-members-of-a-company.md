@@ -9,30 +9,34 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
 
 ## Decision
 1. **One reading route.** `GET /v1/members` answers with the people, the open invites and the roles of one company. Shape, refusals, limits and a worked example: [contracts/member-routes.json](../../contracts/member-routes.json), which the Python tests and the web tests both read. The code is `services/control-plane/members/`.
-2. **Who.** An owner or an admin of that company, as identity's `is_owner_or_admin` says from the company's own role store at that moment. This is the same circle that may end a member's access (ADR-0118). It must be a live human sign-in with a second factor. Everybody else gets a refusal (`MBR-001`) and no name, address or count. Staff accounts, services and agents are refused.
+2. **Who.** An owner or an admin, by a role that holds for the whole company, as identity's `is_company_owner_or_admin` says from the company's own role store at that moment.
+   - The store has to state the scope of each role (`RoleInfo.scope_type`, the `scope.type` of the Blueprint). A role for a branch, a warehouse, a department, own records or assigned records does not count, and neither does a role whose scope the store does not state. So an admin of one branch does not read the people and the invite addresses of the others.
+   - One role has to be both. An admin of one branch who also holds a plain role for the whole company is refused.
+   - This circle is narrower than the one that may end a member's access: ADR-0118 names the owner and the admins and says nothing about scope.
+   - It must be a live human sign-in with a second factor. Everybody else gets a refusal (`MBR-001`) and no name, address or count. Staff accounts, services and agents are refused.
 3. **Which company.** The one the verified token names. The route takes no company, role or person from the request.
 4. **What is shown is true, or nothing is shown.**
    - A person is `active`, `suspended`, or `closed` when their account is switched off or gone. Someone who has left has no membership row and is off the list at once.
-   - An invite is shown while it still lets someone in: not used and not ended, by the rule of `InviteService.accept`. That includes invites whose sender has left, and the screen says so. Owners and admins see the whole address, so that they notice an invite sent to a wrong one. A hidden sign or an unusual space in an address makes it another address, so it is shown as � (U+FFFD).
+   - An invite is shown while it still lets someone in: not used and not ended, by the rule of `InviteService.accept`. That includes invites whose sender has left, and the screen says so. Owners and admins see the whole address, so that they notice an invite sent to a wrong one. Each hidden sign and each space in an address makes it another address, so it is shown as � (U+FFFD).
    - The roles come from the Blueprint that is applied now, with department and scope. A role that a person holds and the Blueprint does not have is shown as unknown.
    - If one part cannot be read, or a list is longer than the limit, the answer is `MBR-002`. A list is never cut.
    - Names and labels lose signs that hide or reorder text. A name, label or address over its limit ends in an ellipsis.
 5. **What leaves.** No person id, company id or invite hash. `ref` (`m1`, `m2`) names a person inside one answer only.
-6. **Log.** Each read and each refusal is one entry in identity's audit log (`member.list`), written before the answer. Without the entry there is no answer. A caller whose token is not verified is logged without a person or a company, so nobody writes into another company's log. A verified sign-in without the second factor is refused and logged with both, so the company sees the try. Entries hold no names and no addresses.
+6. **Log.** Each read and each refusal is one entry in identity's audit log (`member.list`), written before the answer. Without the entry there is no answer. A caller whose token is not verified is logged without a person or a company, so nobody writes into another company's log. A verified sign-in without the second factor is refused and logged with both, so the company sees the try. Entries hold no names and no addresses. If the entry of a refusal cannot be written, the refusal stands and our server log gets an error line. When a part cannot be read, our server log says which one (the people, the roles of a person or of the plan, the places, the invites) and no name.
 7. **Changing a role is refused for everybody (`MBR-003`).** `POST /v1/members/role-changes` checks the right, writes the log entry and refuses. What is missing before it can do more:
    - the role store itself, the only place a role may be written (SEC-024; ADR-0087 must be accepted first);
    - the approval by two people (ADR-0060 item 6: an owner asks, a different owner or admin approves, nobody for themselves; Q-975);
    - the step-up, last-owner and log rules (`check_role_grant` and `check_role_removal` of ADR-0118, SEC-026, open in #1002, #1020 and #1046);
    - the sync to the engine user (ERP-008).
-8. **The screen.** The real port is off unless the build sets `NEXT_PUBLIC_MEMBERS_LIVE=1`. With it the screen shows only what the server answered, and the server's refusals. The sample people stay for tests and the demo. The menu entry is shown to a role that is an admin or the owner. It hides, it does not protect.
+8. **The screen.** The real port is off unless the build sets `NEXT_PUBLIC_MEMBERS_LIVE=1`. With it the screen shows only what the server answered, and the server's refusals. The sample people stay for tests and the demo. On the sample people the menu entry is shown by the rule of item 2. With the real port everybody signed in finds it, and the server decides. The entry hides, it does not protect.
 
 ## What the gateway must do (partner's lane)
-Register the two routes of the contract. For each request: match the host to the company, verify the session's token with `IdentityService.verify_customer_token(token, company)`, pass the claims to `MemberRoutes`, and return its status and body unchanged with `Cache-Control: no-store`. Browser header checks and rate limits per person and per company as for the other read routes (ADR-0126 items 4 and 7); one read asks the role store once per member.
+Register the two routes of the contract. For each request: match the host to the company, verify the session's token with `IdentityService.verify_customer_token(token, company)`, pass the claims to `MemberRoutes`, and return its status and body unchanged with the contract's `responseHeaders` (`Cache-Control: no-store`), which a test checks when the routes are registered. Browser header checks as for the other read routes (ADR-0126 item 4). Rate limits by the same limiter (ADR-0126 item 7) and lower, because one read asks the role store once per member. Proposed for each of the two routes: 10 calls per person and 60 per company in a minute. No plan row in the partner's lane carries this work yet.
 
 ## What the stores must do
-- The identity store answers every invite of one company (`invites`). `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
+- The identity store answers the open invites of one company (`invites`): not used, not ended, and at most 1001 of them, so that a list over the limit is refused and an old company's ended invites are not loaded on each read. The directory applies the rule of item 4 again. `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
 - The applied Blueprint of one company (`blueprint`), the same reader the other read routes need (ADR-0126 item 2).
-- A real role store (SEC-024). It should answer the roles of all members in one read.
+- A real role store (SEC-024). It has to state the scope of each role (item 2), or nobody sees the list. It should answer the roles of all members in one read.
 
 ## Founder answers
 On each of these four points: Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Recorded 2026-12-25, when the points came up. Partner: pending.
@@ -40,6 +44,8 @@ On each of these four points: Eldon's side, 2026-12-24, on Eldon's general word 
 2. They see the whole address of an open invite (item 4).
 3. A role change takes two people (ADR-0060 item 6). The details are settled in SEC-024 (Q-975).
 4. Withdrawing an invite is there before any real invite is sent (SEC-026).
+
+The limit to roles for the whole company (item 2) came later, from the partner side's review of 2026-12-26 on PR #1056. No founder has answered on it yet.
 
 ## Open: a company with one owner and no admin
 With two people needed, such a company can change no role at all, not even to name its first admin. Nothing is decided here. Recommended for SEC-024 to weigh, one of these:
@@ -55,6 +61,7 @@ Both would change rules that are settled today: a sole owner never approves thei
 - **Send person ids for a later role change.** The role store has its own references per company (ADR-0060 item 14); a global id would let someone match people across companies.
 
 ## Consequences
+- A company whose owner and admin roles are all limited to a branch or a department has nobody who sees the list. No Blueprint rule asks for one such role for the whole company today.
 - An open invite cannot be withdrawn: identity has no method for it. The screen makes this visible. It needs one in SEC-026 before invites are sent for real.
 - What each role may see and do is not on the real screen yet. It needs the applied Blueprint and its tools in the browser.
 - Two reads a moment apart can differ: the parts are read one after the other, not in one snapshot.

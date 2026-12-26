@@ -12,7 +12,7 @@ from identity import IdentityError
 from identity.audit import ALLOW, DENY
 from identity.invites import CHANNEL_KINDS
 from identity.models import Invite, MembershipStatus, Realm
-from identity.policy import is_owner_or_admin, resolve_roles
+from identity.policy import is_company_owner_or_admin, resolve_roles
 from identity.support import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
 
 log = logging.getLogger("members")
@@ -25,10 +25,10 @@ _HIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})  # control, direction, surro
 
 
 class MembersError(Exception):
-    """`code` is one of the refusals of contracts/member-routes.json; the screen has the words."""
+    """`code` is one of the refusals of contracts/member-routes.json; the screen has the words. `part` is for our log."""
 
-    def __init__(self, code: str):
-        self.code = code
+    def __init__(self, code: str, part: str = ""):
+        self.code, self.part = code, part
         super().__init__(code)
 
 
@@ -37,16 +37,28 @@ def _check(ok, code="MBR-002") -> None:
         raise MembersError(code)
 
 
+@contextmanager
+def _part(name):
+    """Says which part could not be read, for our log only: never a name, an address or the message of the error."""
+    try:
+        yield
+    except Exception as e:
+        inner = e.part if isinstance(e, MembersError) else ""
+        raise MembersError("MBR-002", inner or f"{name}: {type(e).__name__}") from None
+
+
 def _text(value, limit, mark="") -> str | None:
-    """Text a person typed, without signs that hide or reorder it, or with `mark` in the place of each. A longer one
-    ends in an ellipsis. None when nothing is left."""
+    """Text a person typed, without signs that hide or reorder it and with single spaces. With `mark`, each such sign
+    and each space shows as `mark` and nothing is joined. A longer one ends in an ellipsis. None when nothing is left."""
     _check(isinstance(value, str))
 
     def shown(c):
-        if c == " " or not (c.isspace() or c in _INVISIBLE or unicodedata.category(c) in _HIDDEN):
-            return c
-        return mark or (" " if c.isspace() else "")
-    text = " ".join("".join(map(shown, value)).split())
+        if c.isspace():
+            return mark or " "
+        return mark if c in _INVISIBLE or unicodedata.category(c) in _HIDDEN else c
+    text = "".join(map(shown, value))
+    if not mark:
+        text = " ".join(text.split())
     return (text if len(text) <= limit else text[:limit - 1].rstrip() + "…") or None
 
 
@@ -59,16 +71,21 @@ def _labels(labels) -> dict:
 class MemberDirectory:
     def __init__(self, *, identity, invites, blueprint):
         """`identity` is the IdentityService, whose `roles` is the company's role store. `invites(tenant_id)` answers
-        every stored `Invite` of that tenant, `blueprint(tenant_id)` the Blueprint that is applied there now."""
+        the open `Invite`s of that tenant, at most MAX_INVITES + 1 of them, so that a longer list is still refused
+        (ADR-0159, "What the stores must do"); `blueprint(tenant_id)` the Blueprint that is applied there now."""
         self.idn, self.invites, self.blueprint = identity, invites, blueprint
 
     def read(self, claims) -> dict:
-        """The answer of `GET /v1/members`. Only an owner or an admin of the company gets it."""
+        """The answer of `GET /v1/members`. Only an owner or an admin of the whole company gets it."""
         with self._logged("member.list") as who:
             tenant = self._manager(claims, who)
-            members, refs = self._members(tenant, claims.subject)
-            return {"members": members, "invites": self._open_invites(tenant, refs), "roles": self._roles(tenant),
-                    "canChangeRoles": False}
+            with _part("people"):
+                members, refs = self._members(tenant, claims.subject)
+            with _part("invites"):
+                invites = self._open_invites(tenant, refs)
+            with _part("roles"):
+                roles = self._roles(tenant)
+            return {"members": members, "invites": invites, "roles": roles, "canChangeRoles": False}
 
     def change_role(self, claims) -> None:
         """Refuses for everybody. A role is written by one service only, which does not exist (ADR-0060 items 6 and
@@ -81,7 +98,8 @@ class MemberDirectory:
 
     # --- who is asking -------------------------------------------------------------------------------------------
     def _manager(self, claims, who) -> str:
-        """The company of a live human sign-in with a second factor whose holder is an owner or admin there now."""
+        """The company of a live human sign-in with a second factor whose holder is an owner or admin there now, by a role
+        for the whole company: an admin of one branch does not see the people of the others."""
         try:
             self.idn.require_human(claims)
             _check(claims.realm is Realm.CUSTOMER, "denied")
@@ -90,8 +108,8 @@ class MemberDirectory:
             roles = self.idn.caller_roles(claims, claims.tenant)
         except IdentityError as e:
             # IDN-012: the role store did not answer, which signing in again would not cure
-            raise MembersError("MBR-002" if e.code == "IDN-012" else "denied") from None
-        _check(is_owner_or_admin(roles), "MBR-001")
+            raise MembersError("MBR-002" if e.code == "IDN-012" else "denied", "roles of the reader") from None
+        _check(is_company_owner_or_admin(roles), "MBR-001")
         return claims.tenant
 
     @contextmanager
@@ -104,11 +122,13 @@ class MemberDirectory:
         except Exception as e:
             code = e.code if isinstance(e, MembersError) else "MBR-002"
             if code == "MBR-002":
-                log.error("members: %s failed (%s)", action, type(e).__name__)  # the type only: a message can hold a name
+                # the part and the type only: a message can hold a name
+                part = e.part if isinstance(e, MembersError) else ""
+                log.error("members: %s failed (%s)", action, part or type(e).__name__)
             try:
                 self._record(action, DENY, code, who)
-            except Exception:
-                pass  # a refusal stays a refusal
+            except Exception as failed:  # a refusal stays a refusal
+                log.error("members: a refused %s is not in the audit log (%s)", action, type(failed).__name__)
             raise MembersError(code) from None
         try:
             self._record(action, ALLOW, "OK", who)
@@ -128,8 +148,9 @@ class MemberDirectory:
             name = None if person is None else _text(person.display_name, MAX_NAME)
             # the same test as at sign-in: without an active account nobody gets in, whatever the membership says
             status = _STATUS[m.status] if person is not None and person.active is True else "closed"
-            roles = [r.name for r in resolve_roles(self.idn.roles, tenant, m.person_id)]
-            _check(len(roles) <= MAX_HELD and all(isinstance(r, str) and ROLE_ID.fullmatch(r) for r in roles))
+            with _part("roles of a person"):
+                roles = [r.name for r in resolve_roles(self.idn.roles, tenant, m.person_id)]
+                _check(len(roles) <= MAX_HELD and all(isinstance(r, str) and ROLE_ID.fullmatch(r) for r in roles))
             rows.append((name, m.person_id, {"name": name, "roleIds": roles, "status": status, "self": m.person_id == me}))
         rows.sort(key=lambda r: (r[0] is None, (r[0] or "").casefold(), r[1]))
         refs = {pid: f"m{n}" for n, (_, pid, _) in enumerate(rows, 1)}
@@ -141,7 +162,7 @@ class MemberDirectory:
         for i in self._all(self.invites, tenant, None):
             _check(isinstance(i, Invite) and i.channel.kind in CHANNEL_KINDS)
             if i.used_at is None and i.expires_at > now:
-                # a hidden sign makes it another address, so it is shown as U+FFFD and not left out
+                # a hidden sign or a space makes it another address, so it is shown as U+FFFD and not left out
                 out.append({"kind": i.channel.kind, "address": _text(i.channel.address, MAX_ADDRESS, "\ufffd"),
                             "expiresAt": i.expires_at, "invitedBy": refs.get(i.created_by)})
         _check(len(out) <= MAX_INVITES)
@@ -154,9 +175,11 @@ class MemberDirectory:
 
     def _roles(self, tenant) -> list:
         plan = self.blueprint(tenant)
-        places = {p["id"]: _labels(p["labels"]) for p in plan["locations"]}
         _check(0 < len(plan["roles"]) <= MAX_ROLES)
-        _check(all(len(r["scope"].get("values", ())) <= MAX_PLACES for r in plan["roles"]))
+        with _part("places"):
+            places = {p["id"]: _labels(p["labels"]) for p in plan["locations"]}
+            _check(all(len(r["scope"].get("values", ())) <= MAX_PLACES for r in plan["roles"]))
+            at = [[places[v] for v in r["scope"].get("values", ())] for r in plan["roles"]]
         return [{"id": r["id"], "labels": _labels(r["labels"]), "function": r["function"],
-                 "scope": {"type": r["scope"]["type"], "places": [places[v] for v in r["scope"].get("values", ())]},
-                 "isAdmin": r.get("isAdmin") is True} for r in plan["roles"]]
+                 "scope": {"type": r["scope"]["type"], "places": there},
+                 "isAdmin": r.get("isAdmin") is True} for r, there in zip(plan["roles"], at)]

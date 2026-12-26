@@ -19,6 +19,30 @@
   line-height: var(--text-body-line-ar);
 }
 
+/* Zoomed or short screens: the bar scrolls away with the page, so it covers nothing and takes no height (WCAG 1.4.10, 2.4.11). */
+@media (max-height: 30rem) {
+  .root .topBar {
+    position: static;
+  }
+}
+
+/* Focus is never left under the fixed dock or the sticky bar (WCAG 2.4.11): scrolling to it stops short of them. The dock
+   is page padding. The bar is a margin on controls with no specificity, so a component that keeps its own room for the bar
+   replaces it instead of adding to it. */
+:global(html):has(.root) {
+  scroll-padding-block-end: calc(var(--touch-target) + var(--space-4));
+}
+
+:where(.root) :where(a[href], button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin-block-start: calc(var(--touch-target) + var(--space-3));
+}
+
+@media (max-height: 30rem) {
+  :where(.root) :where(a[href], button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-block-start: 0;
+  }
+}
+
 .skip {
   position: absolute;
   inset-inline-start: var(--space-2);
@@ -169,12 +193,25 @@
   font-weight: var(--text-h1-weight);
 }
 
+/* The letter is drawn, not written, so it does not count as part of the button's visible name (WCAG 2.5.3). */
+.orgAvatar::before {
+  content: attr(data-initial);
+}
+
 .switchName {
   /* Never squeezed to nothing: the user must always see which company they are in. */
   min-inline-size: var(--space-6);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* At 320px (400% zoom) the name wraps instead of being cut off (WCAG 1.4.10). */
+@media (max-width: 22rem) {
+  .switchName {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 .chevron {
@@ -395,6 +432,14 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-3) var(--space-2) var(--space-2);
+}
+
+/* The bar has scrolled away: the side navigation takes the whole height. */
+@media (min-width: 48rem) and (max-height: 30rem) {
+  .root .navInner {
+    inset-block-start: 0;
+    block-size: 100dvh;
+  }
 }
 
 .nav {
@@ -792,6 +837,19 @@
   .navWrap[data-rail='expanded'] .railToggle,
   .navWrap:has(.navLink:focus-visible) .railToggle {
     margin-inline: auto 0;
+  }
+}
+
+/* A short rail scrolls, so that no link stays below the screen (WCAG 2.4.7, 2.4.11). The tooltips would be cut by the
+   scroller, so they go; the toggle and keyboard focus still show the labels. */
+@media (min-width: 48rem) and (max-width: 63.9375rem) and (max-height: 60rem) {
+  .root .navInner {
+    overflow-y: auto;
+    scrollbar-width: none; /* the rail is 64px of content: a bar would take it, and a second, level one would follow */
+  }
+
+  .navWrap[data-rail='collapsed']:not(:has(.navLink:focus-visible)) .navLink::after {
+    display: none;
   }
 }
 

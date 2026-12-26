@@ -64,7 +64,7 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
   if (members === 'failed') {
     return (
       <div className={styles.stack}>
-        <Alert tone="danger">{t('failed')}</Alert>
+        <Alert tone="danger"><span hidden data-page-state="error" />{t('failed')}</Alert>
         <div>
           <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
         </div>

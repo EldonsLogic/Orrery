@@ -224,7 +224,7 @@ export function BrandingEditor({ port, initial, workspaceName = '' }: { port: Br
               </div>
             </div>
             {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
-            {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
+            {loaded === 'failed' ? <Alert tone="danger"><span hidden data-page-state="error" />{t('loadFailed')}</Alert> : null}
             <div className={styles.actions}>
               {loaded === 'ready' && !valid ? <span className={styles.note}>{t('fixBeforeSave')}</span> : null}
               <Button onClick={onSave} loading={status === 'saving'} disabled={!valid || !editable}>

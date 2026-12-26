@@ -160,11 +160,12 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
     const again = <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>;
     if (answer.kind === 'refused') {
-      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
+      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><span hidden data-page-state="error" /><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
     }
     if (!plan || !data) {
       return says(t('title'), (
         <Alert tone="danger" title={t('error.title')}>
+          <span hidden data-page-state="error" />
           <p className={styles.body}>{t('error.text')}</p>
           {again}
         </Alert>

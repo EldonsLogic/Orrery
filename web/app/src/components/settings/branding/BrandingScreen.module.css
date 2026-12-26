@@ -242,14 +242,15 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--color-text-muted);
+  /* Mixed here, not --color-text-muted: that was resolved at the page's theme, and this panel shows the other one too. */
+  color: color-mix(in srgb, var(--color-text) 70%, transparent);
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
 }
 
 .panelNote {
-  color: var(--color-text-muted);
+  color: color-mix(in srgb, var(--color-text) 70%, transparent);
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
 }

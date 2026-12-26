@@ -125,6 +125,8 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
       <div className={styles.root}>
         {skip}
         <main id="main" tabIndex={-1} className={styles.stateMain}>
+          {/* What the browser pass (QA-014) reads: this screen never counts as the page it stands in for. */}
+          <span hidden data-page-state={session.status === 'signedOut' ? 'signed-out' : session.status === 'loading' ? 'loading' : 'error'} />
           {session.status === 'loading' ? <LoadingMark label={t('state.loading')} /> : null}
           {session.status === 'signedOut' ? (
             <Alert tone="info" title={t('state.signedOut.title')}>

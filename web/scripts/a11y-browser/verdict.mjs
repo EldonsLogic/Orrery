@@ -1,0 +1,42 @@
+// QA-014: the judgements of the pass that need no browser.
+
+/**
+ * A screen that was not the page asked for, with its real content, must never count as "0 findings": blank, not found,
+ * crashed, loading, did not load, signed out, or somewhere else. `screen` is the state the page marked itself with.
+ */
+export function screenFindings({ main, text, screen, path, thrown }, { expectNotFound = false, expectPath } = {}) {
+  const found = thrown.map((error) => `crashed: ${error}`);
+  if (screen === 'error') found.push('error screen: it crashed or did not load, so the page was not checked');
+  if (screen === 'loading') found.push('loading: it is still loading, so the page was not checked');
+  if (screen === 'signed-out') found.push('signed out: it shows the signed-out screen, so the page was not checked');
+  if (screen === 'not-found' && !expectNotFound) found.push('not found: it shows the "page not found" screen, so the page was not checked');
+  if (expectPath && path && path !== expectPath) found.push(`redirected: asked for ${expectPath}, ended on ${path}`);
+  if (!main) found.push('empty page: there is no main area');
+  else if (!text) found.push('empty page: the main area has no text');
+  return found;
+}
+
+/** A page listed as not checked must still show exactly the error screen it was listed for. */
+export function notCheckedFindings(found) {
+  return found.length === 1 && found[0].startsWith('error screen:')
+    ? []
+    : [`listed as not checked in open.mjs, but it no longer just shows its error screen (${found.join('; ') || 'it shows content'}): remove the entry`];
+}
+
+/** A target that lost its pages must not pass by having nothing to look at. */
+export function missingPages(name, pages, missingRoutes) {
+  if (!pages.length) throw new Error(`${name} has no pages to check: is the build complete?`);
+  if (missingRoutes.length) throw new Error(`${name} has no exported page for ${missingRoutes.join(', ')}.`);
+}
+
+/** A listed finding that no longer happens is removed from the list, or it would hide the next one. */
+export function staleEntries(open, address, found) {
+  return open
+    .filter((o) => o.address.test(address) && !found.some((f) => o.finding.test(f)))
+    .map((o) => `listed in open.mjs but no longer found, remove the entry: ${o.finding}`);
+}
+
+export function languageFindings({ lang, dir }, locale) {
+  const wanted = locale === 'ar' ? 'rtl' : 'ltr';
+  return lang === locale && (dir || 'ltr') === wanted ? [] : [`language: the page is ${lang} ${dir}, asked for ${locale}`];
+}

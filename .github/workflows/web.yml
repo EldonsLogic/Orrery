@@ -54,6 +54,12 @@ jobs:
       - name: Build (both apps, static export)
         working-directory: web
         run: pnpm build
+      - name: Accessibility in a real browser, English and Arabic (QA-014)
+        working-directory: web
+        run: |
+          node public/scripts/copy-tokens.mjs
+          node scripts/a11y-browser/build-demo.mjs
+          node scripts/a11y-browser/run.mjs --jobs 4
       - name: No engine code and no GPL or AGPL licence in shipped bundles (ADR-0074 rule 2, QA-026)
         working-directory: web
         # public and storefront ship from source; copy-tokens adds the files the public host build puts in static/.

@@ -137,3 +137,10 @@
   background: var(--color-primary);
   color: var(--color-background);
 }
+
+/* Seven days must fit 320px (400% zoom) without sideways scrolling; 24px stays the least target (WCAG 1.4.10, 2.5.8). */
+@media (max-width: 23rem) {
+  .day {
+    inline-size: max(24px, calc((100vw - var(--space-unit) * 14) / 7));
+  }
+}

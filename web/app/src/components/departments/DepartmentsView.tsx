@@ -165,11 +165,12 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   const busy = state.kind === 'loading' || !selected || (state.kind === 'error' && wait > 0);
 
   const body = () => {
-    if (state.kind === 'loading') return <p role="status" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
+    if (state.kind === 'loading') return <p role="status" data-page-state="loading" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
     if (state.kind === 'error') {
       const known = t.has(`errors.${state.code}`);
       return (
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
           <RetryButton ns="departments" className={styles.muted} wait={state.retryAfter} onClick={() => setAttempt((n) => n + 1)} />
         </Alert>
@@ -189,6 +190,7 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
       {typeof notice === 'string' ? notice && <Alert tone="info" title={notice} /> : notice}
       {listFailed ? (
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t(listFailed.code === 'rate_limited' || listFailed.code === 'bad_request' ? `errors.${listFailed.code}` : 'listError')}</p>
           <RetryButton ns="departments" className={styles.muted} wait={listFailed.retryAfter} onClick={() => setListAttempt((n) => n + 1)} />
         </Alert>

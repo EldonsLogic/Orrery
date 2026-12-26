@@ -23,6 +23,12 @@
   outline: var(--focus-ring-width) solid var(--color-danger);
 }
 
+/* An invalid box already has an outline; focus must still be told apart (WCAG 2.4.7). */
+.box[aria-invalid='true']:focus-visible {
+  outline-color: var(--color-primary);
+  outline-width: calc(var(--focus-ring-width) * 2);
+}
+
 .box:disabled,
 .box:disabled + .label {
   opacity: 0.5;

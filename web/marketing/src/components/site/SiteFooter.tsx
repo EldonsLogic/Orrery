@@ -39,7 +39,7 @@ export function SiteFooter({ locale }: { locale: Locale }) {
             <img className="s-logo-dark" src="/brand/lockup-dark.svg" alt="" width="843" height="360" />
           </Link>
           <ul className="s-footer-meta">
-            <li><LocaleSwitch locale={locale} label={common('switchTo')} ariaLabel={common('switchLabel')} /></li>
+            <li><LocaleSwitch locale={locale} label={common('switchTo')} /></li>
             <li><a href={`mailto:${CONTACT_EMAIL}`} dir="ltr" aria-label={`${t('contact')}: ${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></li>
             <li><span dir="ltr" aria-label={t('social')}>{SOCIAL_HANDLE}</span></li>
           </ul>

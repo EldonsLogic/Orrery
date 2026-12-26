@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { useSyncExternalStore } from 'react';
 import { Icon, Mark, type IconName } from '../../ui';
 import { buildNav, isCurrent, screenLinks, type NavItem } from '../../lib/navigation';
 import { fixtureHomes } from '../../departments/fixture';
@@ -45,12 +46,21 @@ const ICONS: Readonly<Record<string, IconName>> = {
   payroll: 'receipt',
 };
 
+/** The short rail of Shell.module.css, where the drawn tooltips are off: the links then name themselves on hover. */
+const SHORT_RAIL = '(min-width: 48rem) and (max-width: 63.9375rem) and (max-height: 60rem)';
+const watchShortRail = (changed: () => void) => {
+  const query = window.matchMedia?.(SHORT_RAIL);
+  query?.addEventListener('change', changed);
+  return () => query?.removeEventListener('change', changed);
+};
+
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
   const t = useTranslations('shell.nav');
   const tp = useTranslations('marks.progress');
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
+  const shortRail = useSyncExternalStore(watchShortRail, () => window.matchMedia?.(SHORT_RAIL).matches ?? false, () => false);
   const sections = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [
@@ -88,7 +98,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}
-                  <Link href={i.href} className={styles.navLink} data-label={i.label} aria-current={current ? 'page' : undefined} onClick={onNavigate}>
+                  <Link href={i.href} className={styles.navLink} data-label={i.label} title={shortRail ? i.label : undefined} aria-current={current ? 'page' : undefined} onClick={onNavigate}>
                     <Icon name={ICONS[i.id] ?? 'file'} size="md" className={styles.navIcon} />
                     <span className={styles.navText}>{i.label}</span>
                   </Link>

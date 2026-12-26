@@ -1,11 +1,15 @@
 {
+  "notFound": {
+    "title": "Page not found",
+    "body": "There is no page at this address. The link may be old or mistyped.",
+    "home": "Go to the home page"
+  },
   "common": {
     "skipToContent": "Skip to content",
     "home": "Home",
     "breadcrumb": "Breadcrumb",
     "placeholder": "This page is being written.",
     "switchTo": "العربية",
-    "switchLabel": "Switch language to Arabic",
     "backToTop": "Back to top",
     "themeToLight": "Switch to light theme",
     "themeToDark": "Switch to dark theme"

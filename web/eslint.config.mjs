@@ -10,7 +10,7 @@ const noLiterals = [
 ];
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/.next/**', '**/out/**', 'app/theme/**', '**/next-env.d.ts'] },
+  { ignores: ['**/node_modules/**', '**/.next/**', '**/out/**', '**/out-demo/**', 'app/theme/**', '**/next-env.d.ts'] },
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],
@@ -20,6 +20,11 @@ export default tseslint.config(
   {
     files: ['**/*.mjs'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
+  },
+  {
+    // QA-014 browser pass: Node code, and functions (in-page.mjs) that are injected into the page.
+    files: ['scripts/a11y-browser/*.mjs'],
+    languageOptions: { globals: Object.fromEntries(['Buffer', 'URL', 'Request', 'Response', 'setTimeout', 'clearTimeout', 'window', 'document', 'history', 'location', 'getComputedStyle', 'Node', 'CSS', 'MutationObserver', 'addEventListener', 'innerHeight', 'requestAnimationFrame', 'localStorage', 'DataTransfer', 'File', 'Event'].map((name) => [name, 'readonly'])) },
   },
   {
     // web/public is plain Node ESM on the Web-standard Request/Response (no framework).

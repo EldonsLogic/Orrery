@@ -52,6 +52,7 @@ export function DemoSignIn({ brand }: { brand: ReactNode }) {
           <p className={auth.intro}>{t.rich('help', { mail: (c) => <a href="mailto:hello@seshna.com" dir="ltr">{c}</a> })}</p>
           {error ? (
             <Alert tone="danger" title={t('signIn.errorTitle')}>
+              <span hidden data-page-state="error" />
               {t(`signIn.error.${error}`)}
             </Alert>
           ) : null}

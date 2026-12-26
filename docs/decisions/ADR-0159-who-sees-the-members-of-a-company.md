@@ -39,7 +39,14 @@ Register the two routes of the contract. For each request: match the host to the
 - A real role store (SEC-024). It has to state the scope of each role (item 2), or nobody sees the list. It should answer the roles of all members in one read.
 
 ## Open questions for both founders
-No founder has answered these points; they came up on 2026-12-25. Each has a recommended option. The code follows it until both have answered; no gateway serves the route today.
+These points came up on 2026-12-25. Each has a recommended option. The code follows it until both have answered; no gateway serves the route today.
+
+**Eldon's side: the recommended option on all four, 2026-12-26 at about 23:14Z.** Both answers are "Yes to all 10", each to a table he was shown:
+- "Do these ten points on email and invites stand as recommended?" ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649)). Row 9, for questions 1 and 2: "Only owners and admins see the list of people in their company, including the full address of open invites." with "A manager who runs only one branch doesn't see it." Row 10, for question 4: "An open invite can be withdrawn, and that has to work before we send real invites." with "A wrong invite can be stopped."
+- "Do these ten points stand as recommended?" ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106020849)). Row 10, for question 3: "Changing someone's role takes two people." with "With one owner and no admin, nobody can change roles for now; that case is still open."
+
+**Partner's side:** "yes for all as recommended", 2026-12-26 23:06:56Z ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105856268)), a general answer that does not name these four points; their post on PR #1056 is awaited.
+
 1. **Who reads the list?** Recommended: only owners and admins, by a role that holds for the whole company (item 2; the limit to the whole company came from the partner side's review of 2026-12-26 on PR #1056). Other option: more roles, or admins of one branch too.
 2. **Do they see the whole address of an open invite?** Recommended: yes, so that they notice an invite sent to a wrong one (item 4). Other option: a part of it only.
 3. **Does a role change take one person or two?** Recommended: two, as ADR-0060 item 6 says (Q-975). Other option: one owner or admin with a step-up. Nobody can change a role today (item 7).

@@ -1,6 +1,7 @@
 """PLT-028 slice 1: spool errors and the SQLite version check (section 1)."""
 from __future__ import annotations
 
+import errno
 import sqlite3
 
 from .constants import MIN_SQLITE_VERSION
@@ -33,6 +34,11 @@ class MainFileUnseen(SpoolError):
     """The file at the path cannot be looked at (`stat` fails with anything but "not found"): each write is refused, the
     file still serving (review L3). At start it ends the start without a marker, so the next start tries again
     (Eldon's item 16 of #934)."""
+
+    @classmethod
+    def of(cls, what: str, exc: OSError) -> "MainFileUnseen":
+        """Item 9 of #947: names the errno (EIO, ELOOP, EMFILE), never `str(exc)`, which holds the path."""
+        return cls(f"{what}: {errno.errorcode.get(exc.errno or 0, type(exc).__name__)}")
 
 
 class SpoolFailedClosed(SpoolNotServing):

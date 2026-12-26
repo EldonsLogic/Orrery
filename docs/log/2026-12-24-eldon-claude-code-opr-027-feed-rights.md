@@ -60,6 +60,83 @@ The second part of ADR-0097 item 8, stacked on the branch `opr-027-feed-switch-o
 - The probe of the reviewer on this branch (192 connects, call limit 0.5 s, poll 0.25 s): the other company's open stream is silent for 0.25 s at most, in both cases (6.0 s and 5.4 s before, by the reviewer's count).
 - Load measurement again: all five cells pass, 95 of 100 events within 2.17 to 2.97 s, longest silence 4.1 s. Identity service at 0.7 s and 2 s: 0 and 10 failed streams of ten, the others within 2.39 s. Price of the fix: up to 111 threads in the process when 30 screens open at the same moment, where the reviewer counted 58 to 60 before. Idle threads stay.
 
+## #1003 after its reviews of 2026-12-26 (Claude Opus 5.6, 2026-12-26)
+- Merged the head 5614ab1d of #1003. By hand: `outbox.py` (`entity` goes into the dict of `_shape`), `updates.py` (the import, the thread settings, the state of a stream), ADR-0097 items 2 to 11. One test of this branch and one of #1003 changed with it: the executor takes the company, and the screen map is a function. #1003's other tests came in as they are.
+- 16 shared threads stay, now with a share of 4 for a company. So it takes four companies with slow services at the same moment to hold every thread; with #1003's 8 threads it takes two.
+- The Low of #1003's second read is closed here. A person whose own question always fails, with connections shorter than a round, waited without an end when colleagues were answered in between. Now the tries of each person are counted over the own connections too, and end with the item (`UpdatesConfig._own_tries`, ADR item 4). Red before.
+- Correction: this log and ADR-0097 item 11 said that the question about the audit log is answered from Eldon's side on Eldon's general word. [The log of that day](2026-12-24-eldon-claude-code-answers-on-general-word.md) names neither ADR-0097 nor this question. It is open on both sides; ADR-0097 item 11 and the plan row say so now.
+
+### The open points of #1003, from the partner side's check of 5614ab1d (Claude Sonnet 5.5, 2026-12-26T18:11Z)
+#1003 stays at 5614ab1d; they are closed here.
+- Medium: whether the screen is told when a stream gives an item up is Q-991 now, open on both sides, and stands on the list of ADR-0097 item 8 and on the plan row. Nothing of it is built.
+- N1, `steps.py`: when no thread could be started for a step that the pool had queued already, the place was given back twice, and the step ran later although its caller had been told that it failed. A step is taken once now, by the thread that runs it or by whoever found that none will. Red before.
+- N2, `updates.py`: a first answer about an item ended the count although the question just before the frame found none. The count of the company ends when the item is decided, and so does the person's own. Red before. ADR item 4 says it, and price (a) is worded to be true.
+- N3, `outbox.py`: after a fault or a slow look-up the first backlog can hold fewer items than a healthy one, and what lies further back is neither looked up nor counted. The three texts and ADR item 4 say so now. The code stays: to know how far back a healthy backlog would reach, every event in between would have to be looked up, and that is what failed.
+
+### One rule for places: what the pull request that merges second has to do (#1011 or this one)
+#1011 (at 7fe87ea6) is not on main and nothing of it is imported here. Prepared here: `FeedRights` takes the applied plan (`tenant_id`, `tools`, `locations`) in place of the tools alone, and `Record.places` is a tuple of the plan's location ids, the form `RecordFacts.places` has. Before, a record could name one place of a kind only, so the feed never saw the second warehouse of a transfer. The feed's own rule is one line now: every place of the record is one that the role names itself.
+
+The second one does this, before it merges:
+1. `services/operate/toolapi/authorize.py`: import `SimpleNamespace` from `types` and add at the end
+
+```python
+def reads(plan: AppliedPlan, facts: RecordFacts, scope: dict, user_id: str) -> bool:
+    """Is this record inside this scope of this person? The rule of the tool calls, for the live feed."""
+    asked = SimpleNamespace(tenant_id=plan.tenant_id, user_id=user_id)
+    try:
+        return bool(user_id) and _Check(asked, plan, (), None).holds(facts, facts.entity, facts.id, _scope(scope))
+    except Exception:
+        return False  # a place the plan does not know, as for a call
+```
+
+2. `services/operate/agui/rights.py`: `from toolapi.authorize import AppliedPlan, RecordFacts, reads`, and `_LOCATION_SCOPES` is no longer imported; `class Record(RecordFacts)` with only `title_field`, `title` and `deleted` of its own; in `authorize` keep `plan = self._plan(principal.tenant_id)` and hand it to `_inside`, which becomes
+
+```python
+def _inside(plan: AppliedPlan, scope: Scope, record: Record, person: str) -> bool:
+    """The rule of the tool calls."""
+    facts = RecordFacts(record.tenant_id, record.entity, record.id, owner=record.owner, places=record.places)
+    return reads(plan, facts, {"type": scope.type, **({"values": list(scope.values)} if scope.values else {})}, person)
+```
+
+3. Texts: ADR-0097 item 10 (c) and the docstring of `test_updates_places.py` describe one rule, and point (7) of the plan row OPR-027 goes. No test has to change. `test_updates_places.py` (here) and `test_the_live_feed_has_no_place_rule_of_its_own` (#1011) are red until steps 1 and 2 are done.
+4. When the record reader is built: owner and places come from one reader for both (`RecordReader.facts`); the feed also needs the title and the last owner and places of a deleted record.
+
+Both rules were asked the same 276 questions on a merged tree (six scopes; no place, each of nine places and every pair). The feed shows nothing that a tool call refuses. In these cases the answers differ, and the feed is the stricter one in each:
+- branch scope: a record in a warehouse, shelf or department below the person's branch, alone or together with the branch. The tool call reads it, the feed shows nothing.
+- warehouse or department scope: a record that names the person's own place and the branch above it. The tool call reads it, the feed shows nothing.
+- `assigned_records` (from reading the code, not among the 276): the tool calls look at the assignees; the feed shows nothing until D-3 is decided. That stays so after the change above.
+Tried on a merged tree with #1011 at 7fe87ea6: with steps 1 and 2 the 276 answers are the same, and all tests of `services/operate` pass (5,309 passed, 1 skipped). Without them the four cases with places of `test_updates_places.py` and the one test of #1011 are red, as they should be.
+
+### Load measurement again, with the share of 4
+One run each on the same laptop on the same day: this code against the head before (258d2baa: 16 threads, no share). 30 streams of three companies, 5 ms per outside call. Every cell passes in both.
+
+| Cell | Event to screen, 50 / 95 of 100 | Before | Longest silence | Before | Most stuck calls | Before |
+|---|---|---|---|---|---|---|
+| healthy | 0.55 / 2.30 s | 0.45 / 2.26 s | 2.3 s | 2.2 s | 0 | 0 |
+| services four times slower | 2.20 / 3.23 s | 1.78 / 3.01 s | 2.9 s | 2.7 s | 0 | 0 |
+| one company's record reads hang | 0.55 / 2.29 s | 0.52 / 2.37 s | 3.1 s | 3.2 s | 4 | 10 |
+| one company's identity checks hang | 0.56 / 2.31 s | 0.64 / 2.49 s | 4.1 s | 4.1 s | 4 | 10 |
+| one company's record reads fail for 5 s | 0.55 / 2.30 s | 0.33 / 2.18 s | 2.3 s | 2.2 s | 0 | 0 |
+
+The identity service of one company is slow. The first number is what the other companies get; the silence is that of the slow company's own streams.
+
+| Each answer takes | Others: 95 of 100 | Before | Longest silence | Before | Failed streams of ten | Before |
+|---|---|---|---|---|---|---|
+| 0.1 s | 2.29 s | 2.34 s | 3.2 s | 2.6 s | 0 | 0 |
+| 0.7 s | 2.31 s | 2.33 s | 8.7 s | 4.4 s | 0 | 0 |
+| 1.5 s | 2.29 s | 2.36 s | 15.9 s | 6.8 s | 0 | 0 |
+| 1.9 s | 2.30 s | 2.41 s | 19.5 s | 7.8 s | 0 | 0 |
+| 2 s (the time limit) | 2.30 s | 2.41 s | 8.0 s | 4.1 s | 10 | 10 |
+
+Worse than before, and the price of the share: the streams of a company with a slow service wait for each other, so their longest silence is about twice as long. It stays under the 30 s of the web client in every cell, and would not if several services of one company were close to their limits at the same moment. Half of all events reach the screen up to 0.4 s later. Better: 4 stuck calls and not 10, and at most 86 threads in the process and not 111.
+
+### Checks
+- agui: 520 passed, 2 skipped (one is `test_updates_places.py`, which waits for #1011). `services/operate/tests` complete: 5,115 passed, 2 skipped; its memory tests: 174 passed. Contract tests: 1,362 passed. Identity tests: 731 passed.
+- Red before the change: the reconnecting person (N2 and the Low), the count of the company after an answer that decided nothing, the step whose thread cannot start (N1).
+- 24 guards taken out once each. 22 turned a test red at once. For two no test did (whether a screen the item is not for ends the company's count; a step from the line that a thread took before the pool raised). Both have a test now and are red.
+- Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK. The branch merges cleanly with main at e6cd9d90 and with #1011.
+- The change for one rule is prepared and not made: `rights.py` does not import `toolapi.authorize`, since #1011 is not on main.
+
 ## Tokens or cost
 Unknown.
 

@@ -18,6 +18,18 @@ from test_send_gate import CONFIG, OTHER, T, base, confirm, make_store  # noqa: 
 START = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
 CAPS = ["maxPerSecond", "maxPerDay", "marketingDailyCap", "domainDailyCap", "budget"]
 NEWS, TWO = "news.example.test", "two.example.test"
+REFS = {NEWS: "dom_news", TWO: "dom_two"}
+SHARED = ("maxPerDay", "budget")  # caps of both purposes: part of them is set aside for transactional mail
+
+
+def purpose_of(name):
+    """A purpose that can use the whole of this cap."""
+    return "transactional" if name in SHARED else "marketing"
+
+
+def sender_domain(tenant, name, cap=50, shared=None, state="warming"):
+    return {"tenantId": tenant, "domain": name, "state": "verified", "warmupDomain": shared or name.lower(),
+            "warmup": {"state": state, "marketingDailyCap": cap}}
 
 
 class World:
@@ -35,15 +47,14 @@ class World:
                 main, rateLimit=dict(main["rateLimit"]), warmup=dict(main["warmup"]),
                 apiKeyRef=main["apiKeyRef"].replace("con_main", "con_two"),
                 webhookSecretRef=main["webhookSecretRef"].replace("con_main", "con_two"))
-            s.domains[(t, "dom_two")] = {"tenantId": t, "domain": TWO, "state": "verified"}
-            s.domain_warmups[(t, TWO)] = {"state": "warming", "marketingDailyCap": 50}
+            s.domains[(t, "dom_two")] = sender_domain(t, TWO)
 
     def cap(self, name, value, tenant=T, connection="con_main", domain=NEWS):
         capability = self.store.capabilities[(tenant, connection)]
         if name == "budget":
-            self.store.send_budgets[tenant] = {"maxPerDay": value}
+            self.store.send_budgets[tenant] = {"maxPerDay": value, "transactionalReservePercent": 20}
         elif name == "domainDailyCap":
-            self.store.domain_warmups[(tenant, domain)] = {"state": "warming", "marketingDailyCap": value}
+            self.store.domains[(tenant, REFS[domain])]["warmup"] = {"state": "warming", "marketingDailyCap": value}
         else:
             capability["warmup" if name == "marketingDailyCap" else "rateLimit"][name] = value
 
@@ -84,14 +95,15 @@ def w():
 @pytest.mark.parametrize("name,window", list(zip(CAPS, [timedelta(seconds=1)] + [timedelta(days=1)] * 4)))
 def test_send_over_a_cap_is_refused_before_the_provider_until_the_window_has_passed(w, name, window):
     w.cap(name, 2)
-    assert [w.send(), w.send()] == [None, None]
+    purpose = purpose_of(name)
+    assert [w.send(purpose), w.send(purpose)] == [None, None]
     before = (dict(w.store.send_counts), dict(w.store.recipient_claims), dict(w.store.unsubscribe_tokens))
-    assert w.send() == "EML-007"
+    assert w.send(purpose) == "EML-007"
     w.later(seconds=window.total_seconds(), microseconds=-1)  # a rolling window: a new calendar day alone frees nothing
-    assert w.send() == "EML-007" and len(w.provider.outbox) == 2
+    assert w.send(purpose) == "EML-007" and len(w.provider.outbox) == 2
     assert before == (w.store.send_counts, w.store.recipient_claims, w.store.unsubscribe_tokens)  # nothing spent
     w.later(microseconds=1)
-    assert w.send() is None
+    assert w.send(purpose) is None
 
 
 @pytest.mark.parametrize("state", ["warming", "complete"])
@@ -120,7 +132,7 @@ def test_a_new_domain_on_a_warm_connection_keeps_its_own_cap(w):
 
 def test_a_domain_spelled_in_another_case_shares_its_cap(w):
     w.cap("domainDailyCap", 1)
-    w.store.domains[(T, "dom_caps")] = {"tenantId": T, "domain": "News.Example.TEST", "state": "verified"}
+    w.store.domains[(T, "dom_caps")] = sender_domain(T, "News.Example.TEST")
     assert w.send() is None
     assert w.send(senderDomainRef="dom_caps", fromDomain="News.Example.TEST") == "EML-007"
     assert len(w.provider.outbox) == 1
@@ -129,20 +141,96 @@ def test_a_domain_spelled_in_another_case_shares_its_cap(w):
 @pytest.mark.parametrize("value", ["absent", None, {}, [], {"marketingDailyCap": 5}, {"state": "warming"},
                                    {"state": "paused", "marketingDailyCap": 5},
                                    {"state": "warming", "marketingDailyCap": 0}])
-def test_missing_or_malformed_domain_warm_up_refuses(w, value):
+def test_missing_or_malformed_domain_warm_up_stops_marketing_and_never_invoices(w, value):
     if value == "absent":  # another tenant's record of the same domain does not stand in for it
-        del w.store.domain_warmups[(T, NEWS)]
+        del w.store.domains[(T, "dom_news")]["warmup"]
     else:
-        w.store.domain_warmups[(T, NEWS)] = value
-    assert [w.send(), w.send("transactional")] == ["unavailable"] * 2
-    assert w.provider.outbox == [] and w.store.recipient_claims == {}
-    assert w.send(senderDomainRef="dom_two") is None and w.send("transactional", tenant=OTHER) is None
+        w.store.domains[(T, "dom_news")]["warmup"] = value
+    assert w.send() == "unavailable" and w.provider.outbox == [] and w.store.recipient_claims == {}
+    assert w.send("transactional") is None
+    assert w.send(senderDomainRef="dom_two") is None and w.send(tenant=OTHER) is None
 
 
-def test_the_claim_names_the_sender_domain_so_its_count_can_be_rebuilt(w):
-    w.store.domains[(T, "dom_caps")] = {"tenantId": T, "domain": "News.Example.TEST", "state": "verified"}
-    assert [w.send(), w.send(senderDomainRef="dom_caps", fromDomain="News.Example.TEST")] == [None, None]
-    assert [c["senderDomain"] for c in w.store.recipient_claims.values()] == [NEWS, NEWS]
+@pytest.mark.parametrize("value", ["absent", None, 5, "", "example.org", "ews.example.test", ".example.test", "NEWS.example.test",
+                                   "x.news.example.test"])
+def test_a_domain_without_its_parent_or_with_a_foreign_one_stops_marketing_only(w, value):
+    if value == "absent":
+        del w.store.domains[(T, "dom_news")]["warmupDomain"]
+    else:
+        w.store.domains[(T, "dom_news")]["warmupDomain"] = value
+    assert [w.send(), w.send("transactional")] == ["unavailable", None]
+
+
+def test_subdomains_share_one_warm_up_count_and_the_lowest_number(w):
+    for t in (T, OTHER):
+        for ref, name, cap in (("dom_news", NEWS, 3), ("dom_two", TWO, 9), ("dom_top", "example.test", 9)):
+            w.store.domains[(t, ref)] = sender_domain(t, name, cap, shared="example.test")
+    top = {"senderDomainRef": "dom_top", "fromDomain": "example.test"}
+    assert [w.send(), w.send(senderDomainRef="dom_two"), w.send(**top)] == [None] * 3
+    assert [w.send(), w.send(senderDomainRef="dom_two"), w.send(**top)] == ["EML-007"] * 3
+    assert [w.send(tenant=OTHER), w.send("transactional")] == [None, None]
+
+
+def test_the_number_of_a_domain_does_not_grow_with_a_second_record_of_it(w):
+    w.cap("domainDailyCap", 1)
+    w.store.domains[(T, "dom_again")] = sender_domain(T, NEWS, 5000, state="complete")
+    assert [w.send(senderDomainRef="dom_again"), w.send(senderDomainRef="dom_again")] == [None, "EML-007"]
+
+
+def test_a_domain_without_a_number_does_not_borrow_its_siblings_and_another_tenant_does_not_lower_it(w):
+    w.store.domains[(OTHER, "dom_low")] = sender_domain(OTHER, "low." + NEWS, 1, shared=NEWS)
+    assert [w.send(), w.send()] == [None, None]
+    w.store.domains[(T, "dom_top")] = sender_domain(T, "top." + NEWS, 50, shared=NEWS)
+    del w.store.domains[(T, "dom_news")]["warmup"]
+    assert w.send() == "unavailable" and w.send(senderDomainRef="dom_top", fromDomain="top." + NEWS) is None
+
+
+def test_a_sibling_without_a_number_changes_nothing_and_an_unreadable_one_stops_marketing(w):
+    w.store.domains[(T, "dom_new")] = {"tenantId": T, "domain": "new." + NEWS, "state": "pending", "warmupDomain": NEWS}
+    assert w.send() is None
+    w.store.domains[(T, "dom_new")]["warmup"] = {"state": "warming", "marketingDailyCap": "many"}
+    assert [w.send(), w.send("transactional")] == ["unavailable", None]
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_campaigns_leave_a_part_of_the_shared_caps_to_invoices_and_notices(w, name):
+    w.cap(name, 10)  # 20 percent set aside
+    assert [w.send() for _ in range(9)] == [None] * 8 + ["EML-007"]
+    assert [w.send("transactional") for _ in range(3)] == [None, None, "EML-007"]
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_invoices_may_use_the_whole_cap_and_then_no_campaign_goes(w, name):
+    w.cap(name, 5)
+    assert [w.send("transactional") for _ in range(5)] == [None] * 5
+    assert [w.send(), w.send("transactional")] == ["EML-007", "EML-007"]
+
+
+@pytest.mark.parametrize("percent,campaign", [(1, 9), (20, 8), (25, 7), (99, 0)])  # rounded in favour of invoices
+def test_the_part_set_aside_is_rounded_up(w, percent, campaign):
+    w.store.send_budgets[T] = {"maxPerDay": 10, "transactionalReservePercent": percent}
+    assert [w.send() for _ in range(10)].count(None) == campaign
+
+
+@pytest.mark.parametrize("value", ["absent", None, 0, 100, -1, 20.0, "20", True, [20]])
+def test_no_campaign_goes_until_the_part_for_invoices_is_set(w, value):
+    if value == "absent":
+        del w.store.send_budgets[T]["transactionalReservePercent"]
+    else:
+        w.store.send_budgets[T]["transactionalReservePercent"] = value
+    assert w.send() == "unavailable" and w.store.recipient_claims == {}
+    assert w.send("transactional") is None
+
+
+def test_the_claim_names_every_day_count_it_is_in_so_they_can_be_rebuilt(w):
+    w.store.domains[(T, "dom_news")]["warmupDomain"] = "example.test"
+    assert [w.send(), w.send("transactional")] == [None, None]
+    counts = {scope: 0 for scope in w.store.send_counts if scope[0] != "rate"}
+    for claim in w.store.recipient_claims.values():
+        for scope in claim["countedIn"]:
+            counts[tuple(scope)] += 1
+    assert counts == {s: len(hits) for s, (_, hits) in w.store.send_counts.items() if s[0] != "rate"}
+    assert counts[("warmup_domain", T, "example.test")] == 1 and counts[("budget", T)] == 2
 
 
 def test_warm_up_holds_for_the_connection_and_for_the_domain_over_connections(w):
@@ -156,7 +244,7 @@ def test_warm_up_holds_for_the_connection_and_for_the_domain_over_connections(w)
 
 
 def test_budget_counts_every_connection_domain_and_purpose_of_the_tenant(w):
-    w.cap("budget", 2)
+    w.cap("budget", 2)  # one of the two may be a campaign mail
     assert [w.send(), w.send("transactional", connectionRef="con_two", senderDomainRef="dom_two")] == [None, None]
     assert [w.send("transactional"), w.send(connectionRef="con_two")] == ["EML-007", "EML-007"]
 
@@ -169,7 +257,7 @@ def test_caps_of_one_tenant_or_connection_do_not_touch_another(w, name):
     for tenant, connection, domain in ((T, "con_main", NEWS), (T, "con_two", TWO), (OTHER, "con_main", NEWS)):
         w.cap(name, 1, tenant, connection, domain)
     for fields in [{}] + others:
-        assert [w.send(**fields), w.send(**fields)] == [None, "EML-007"]
+        assert [w.send(purpose_of(name), **fields), w.send(purpose_of(name), **fields)] == [None, "EML-007"]
 
 
 @pytest.mark.parametrize("name", CAPS)
@@ -182,9 +270,9 @@ def test_parallel_sends_cannot_pass_a_cap_together(w, name):
 
     w.store.send_counts = SlowCounts()
     w.cap(name, 5)
-    sends, codes, gate = [w.make() for _ in range(16)], [], threading.Barrier(16)
+    sends, codes, gate = [w.make(purpose_of(name)) for _ in range(16)], [], threading.Barrier(16)
     for n, send in enumerate(sends):  # one confirmation and approval each: confirm() reuses the same ids
-        send.update(confirmationId="cf_p%d" % n, approvalId="apr_p%d" % n)
+        send.update({"confirmationId": "cf_p%d" % n}, **({"approvalId": "apr_p%d" % n} if "approvalId" in send else {}))
         confirm(w.store, send)
 
     def go(send):
@@ -200,14 +288,14 @@ def test_parallel_sends_cannot_pass_a_cap_together(w, name):
 
 
 def test_repeat_of_a_done_send_is_not_counted_again(w):
-    w.cap("maxPerDay", 2)
+    w.cap("maxPerDay", 3)  # two campaign mails: a part is set aside
     send = w.make()
     assert [w.run(send), w.run(send), w.run(send), w.send(), w.send()] == [None, None, None, None, "EML-007"]
 
 
 def test_provider_refusal_gives_the_day_back_and_a_retry_counts_once(w):
     for name in CAPS[1:]:
-        w.cap(name, 2)
+        w.cap(name, 3 if name in SHARED else 2)
     send, w.provider.fail = w.make(), True
     assert [w.run(send) for _ in range(3)] == ["EML-008"] * 3  # certainly not sent: nothing spent
     w.provider.fail = False
@@ -226,7 +314,7 @@ def test_unknown_outcome_stays_counted(w):
             super().send(message)
             raise RuntimeError("timeout after the provider accepted")
 
-    w.cap("budget", 1)
+    w.cap("budget", 2)  # one campaign mail
     w.provider, send = CrashAfterSend(), w.make()
     assert [w.run(send), w.run(send), w.send()] == ["EML-008", "outcome_unknown", "EML-007"]
     assert len(w.provider.outbox) == 1
@@ -238,7 +326,7 @@ def test_store_loss_on_release_keeps_claim_and_count_together(w):
             w.store.fail_tables = {"send_counts"}
             raise ProviderRefused("synthetic refusal")
 
-    w.cap("budget", 1)
+    w.cap("budget", 2)  # one campaign mail
     w.provider, send = RefuseAndLoseStore(), w.make()
     assert w.run(send) == "unavailable"
     w.store.fail_tables = set()
@@ -270,7 +358,7 @@ def test_batch_stops_at_the_cap_and_a_retry_mails_only_the_rest(w):
 def test_cap_lowered_during_a_batch_applies_to_the_next_recipient(w):
     class LowerAfterFirst(SandboxProvider):
         def send(self, message):
-            w.cap("budget", 1)
+            w.cap("budget", 2)  # one campaign mail
             return super().send(message)
 
     w.provider = LowerAfterFirst()
@@ -278,7 +366,7 @@ def test_cap_lowered_during_a_batch_applies_to_the_next_recipient(w):
 
 
 def test_numbers_in_the_request_are_ignored(w):
-    w.cap("maxPerDay", 1)
+    w.cap("maxPerDay", 2)  # one campaign mail
     own = {"rateLimit": {"maxPerSecond": 500, "maxPerDay": 5000}, "budget": {"maxPerDay": 5000},
            "warmup": {"state": "complete", "marketingDailyCap": 5000}}
     assert [w.send(**own), w.send(**own)] == [None, "EML-007"]
@@ -288,9 +376,9 @@ def test_numbers_in_the_request_are_ignored(w):
 @pytest.mark.parametrize("name", CAPS)
 def test_unreadable_limit_refuses(w, name, value):
     w.cap(name, value)
-    for purpose in ("marketing", "transactional"):
-        assert w.send(purpose) == "unavailable"
+    assert w.send() == "unavailable"
     assert w.provider.outbox == [] and w.store.send_counts == {} and w.store.recipient_claims == {}
+    assert w.send("transactional") == (None if name in ("marketingDailyCap", "domainDailyCap") else "unavailable")
 
 
 @pytest.mark.parametrize("name,value", [("maxPerSecond", 0), ("maxPerSecond", 501), ("maxPerDay", 0),
@@ -303,7 +391,7 @@ def test_limit_outside_the_schema_range_refuses(w, name, value):
 
 def test_budget_of_zero_allows_nothing(w):
     w.cap("budget", 0)
-    assert w.send() == "EML-007"
+    assert [w.send(), w.send("transactional")] == ["EML-007"] * 2
 
 
 @pytest.mark.parametrize("field", ["rateLimit", "warmup"])
@@ -314,7 +402,8 @@ def test_missing_or_malformed_limit_group_refuses(w, field, value):
         del capability[field]
     else:
         capability[field] = value
-    assert w.send("transactional") == "unavailable" and w.provider.outbox == []
+    assert w.send() == "unavailable" and w.provider.outbox == []
+    assert w.send("transactional") == (None if field == "warmup" else "unavailable")
 
 
 @pytest.mark.parametrize("value", ["absent", None, {}, []])
@@ -323,10 +412,10 @@ def test_missing_budget_refuses(w, value):
         del w.store.send_budgets[T]
     else:
         w.store.send_budgets[T] = value
-    assert w.send() == "unavailable" and w.provider.outbox == []
+    assert [w.send(), w.send("transactional")] == ["unavailable"] * 2 and w.provider.outbox == []
 
 
-@pytest.mark.parametrize("table", ["send_budgets", "domain_warmups", "send_counts", "recipient_claims"])
+@pytest.mark.parametrize("table", ["send_budgets", "domains", "send_counts", "recipient_claims"])
 def test_store_failure_on_limits_refuses(w, table):
     w.store.fail_tables = {table}
     assert w.send() == "unavailable" and w.provider.outbox == [] and w.store.recipient_claims == {}
@@ -358,7 +447,7 @@ def test_clock_moved_back_during_a_batch_stops_it_and_a_retry_mails_the_rest(w):
 
 @pytest.mark.parametrize("ahead", [{"seconds": 61}, {"days": 2}, {"days": 3650}])
 def test_clock_that_jumps_ahead_frees_no_window_and_locks_nothing(w, ahead):
-    w.cap("budget", 2)
+    w.cap("budget", 3)  # two campaign mails
     assert w.send() is None
     before = (dict(w.store.send_counts), dict(w.store.recipient_claims))
     w.jump(**ahead)

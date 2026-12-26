@@ -123,6 +123,26 @@ def test_a_library_that_covers_the_need_or_cannot_be_read_is_told(tmp_path, monk
     assert [(i["code"], i["way_out"]) for i in items] == [("FDR-020", "operator")]
 
 
+@pytest.mark.parametrize("body", ["{", "[]", "{}", '{"id": 7}', '{"id": "zeta.x", "provides": 5}', '{"id": "zeta.x", "provides": [{}]}',
+                                  '{"id": "zeta.x", "provides": [{"capability": 7, "artifacts": []}]}', "[" * 100_000],
+                         ids=["not-json", "not-an-object", "no-id", "id-not-text", "provides-not-a-list", "no-capability",
+                              "capability-not-text", "too-deep"])
+def test_a_component_manifest_that_cannot_be_read_is_told_and_does_not_change_the_other_ways_out(tmp_path, monkeypatch, body):
+    for folder in ("components", "services/blueprint/library"):
+        (tmp_path / folder / "other").mkdir(parents=True)
+        (tmp_path / folder / "other" / "manifest.json").write_text('{"id": "zeta.other", "provides": []}', encoding="utf-8")
+    monkeypatch.setattr(approval, "REPO", tmp_path)
+    count = {"entity": "visit_checklist", "name": "guest_count", "type": "integer", "required": False}
+    s, rid = in_review(edit=lambda d: d["spec"]["fields"].append(count))
+    before = [(i["part"], i["code"], i["way_out"]) for i in s.warnings(rid)["items"]]
+    assert before == [("tests", "FGN-003", "new_draft")]
+    (tmp_path / "components" / "other" / "manifest.json").write_text(body, encoding="utf-8")
+    assert [(i["part"], i["code"], i["way_out"]) for i in s.warnings(rid)["items"]] == [("component", "FDR-020", "operator"), *before]
+    with pytest.raises(approval.Refused) as e:                                  # the drafter's own check says the same
+        D.check_request(D.request_of(s.get(rid)))
+    assert (e.value.code, e.value.reason) == ("FDR-020", "library_unreadable")
+
+
 def test_the_words_used_to_find_what_no_draft_can_change_are_never_refused_themselves():
     assert foresee._of_request({**T.REQ, **foresee._PLAIN}) == []
 

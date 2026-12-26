@@ -3,7 +3,11 @@
 Shaped as the `platform` part of a release manifest (contracts/model-call.md): the drafter sends only the id and the hash
 of a text, the gateway puts the text itself in front of the model. A changed text needs a new version: add an entry and
 point the constant at it, never edit an entry a release already holds (`tests/factory/test_prompts.py` pins each hash).
-The prompt is a weak control. What a draft may hold is decided in code: `drafting.check_draft` and `codegen/`."""
+The prompt is a weak control. What a draft may hold is decided in code: `drafting.check_draft` and `codegen/`. Of what
+`_LIMITS` says is refused, code recognises the listed words, the engine's name, e-mail addresses, phone numbers, web
+addresses, keys, instruction-like phrases and hidden characters (`vet.py`, the same checks for both parts), and the calls
+the static analysis lists (`analysis/`). It does not recognise the name of a person or a company, or code that reaches the
+same end another way (a path held in a variable): the reviewer at promotion reads every line for those."""
 from __future__ import annotations
 
 import hashlib

@@ -4,27 +4,16 @@ from __future__ import annotations
 
 import copy
 import json
-import unicodedata
 from typing import Any
 
-from component_request.text import injection, personal_data
-
 from ..approval import Refused
-from ..vet import _deny, _no_duplicates, _no_engine, _strings, unverified
+from ..vet import _deny, _no_duplicates, _no_engine, _no_hostile, _strings, unverified
 from . import codes
 from .gate import SAFE_PATH, check_approved
 
 MAX_FILE_CHARS, MAX_REPLY_CHARS = 20_000, 120_000
 TRANSLATIONS = "translations.json"
 OPTIONAL_FILES = ("loader.py", "__init__.py", "tests/__init__.py")
-_BAD = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
-_OK_CTRL = {"\n", "\t"}
-
-
-def _hostile(text: str) -> bool:
-    if any(unicodedata.category(c) in _BAD and c not in _OK_CTRL for c in text):
-        return True
-    return injection(text) or personal_data(text)
 
 
 def _json(text: str, reason: str) -> Any:
@@ -68,8 +57,7 @@ def parse_files(text: str, tests: set, i18n_keys: set) -> dict:
         raise Refused(codes.INCOMPLETE, "file_missing")
     # Translations are scanned as decoded text too: an escape (\\u202e, Arabic as \\u0636...) cannot hide a word or a mark.
     texts = [*out, *out.values(), *_strings(_translations(out[TRANSLATIONS], i18n_keys))]
-    if any(_hostile(t) for t in texts):          # hostile text first; the engine's name and scope second
-        raise Refused(codes.HOSTILE_OUTPUT, "hostile_text")
+    _no_hostile(codes.HOSTILE_OUTPUT, *texts)    # first; the engine's name and scope second
     _no_engine(*texts)
     _deny(codes.FORBIDDEN_OUTPUT, *texts)
     return out

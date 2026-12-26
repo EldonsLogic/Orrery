@@ -21,7 +21,8 @@ def _of_request(req: dict) -> list:
 def warnings(record: dict) -> list[dict]:
     """[{"part", "code", "reason", "hits", "way_out", "labels": {"en", "ar"}}], empty when the factory would draft it."""
     req = request_of(record)
-    stuck = {(p.code, p.reason) for p in request_problems({**req, **_PLAIN})}      # the need itself, whatever the draft says
+    # the need itself, whatever the draft says; a library that cannot be read says nothing about the need
+    stuck = {(p.code, p.reason) for p in request_problems({**req, **_PLAIN}) if p.code != UNREADABLE}
     found = [(COMPONENT, p) for p in _of_request(req)]
     found += [(part, p) for part in (COMPONENT, TESTS) for p in part.problems(record)]
     out: dict[tuple, dict] = {}

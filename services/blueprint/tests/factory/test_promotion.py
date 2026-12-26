@@ -177,12 +177,28 @@ def no_approval(p, audit, review, reason, tmp_path):
 
 
 @pytest.mark.parametrize("key,value", [("version", "9.9.9"), ("draft_digest", "0" * 64), ("approved_by", "founder-z"),
-                                       ("approved_by", None), ("approved_at", T.CR.T2), (None, None)])
+                                       ("approved_by", None), ("approved_at", T.CR.T2), ("decided_by_event", 4), (None, None)])
 def test_promotion_refused_when_the_approval_differs_from_the_record(made, tmp_path, key, value):
     full = json.loads((made[0] / "draft.json").read_text(encoding="utf-8"))["approved_record"]
     approval = dict(full, **{key: value}) if key else {"id": full["id"]}                      # only an id
     p, audit, review = says(made, tmp_path, approved_record=approval)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
+
+
+def test_an_approval_given_after_a_withdrawal_is_another_one_even_when_all_else_is_the_same(made, tmp_path):
+    """The same draft, people and second as the approval that was taken back: only the history tells the two apart."""
+    CR, rid = T.CR, T.CR.RID
+    p, audit = made[2]()
+    s = p.source
+    first = T.A.record_version(s.get(rid))
+    s.withdraw(rid, CR.REVIEWER, CR.T3, "mistake")
+    s.reopen(rid, CR.REVIEWER, CR.T3)
+    s.draft(rid, CR.T3, CR.AGENT)
+    s.submit_for_review(rid, CR.T3, CR.CLERK)
+    CR.approve(s, rid, CR.T3)
+    second = T.A.record_version(s.get(rid))
+    assert {k for k in first if first[k] != second[k]} == {"seal", "decided_by_event"}
+    no_approval(p, audit, made[1], "approval_not_for_this_draft", tmp_path)
 
 
 @pytest.mark.parametrize("rid,reason", [("", "record_id"), ("CR-" + "0" * 16, "record_not_found")])

@@ -53,7 +53,8 @@ def test_the_approved_sealed_record_is_drafted_and_traced(env, tmp_path):
     out = e[0].draft(RID, NOW)
     assert out.status == "drafted", (out.code, out.reason)
     want = {"id": RID, "version": "0.1.0", "draft_digest": before["draft_digest"], "seal": before["seal"],
-            "key_id": before["key_id"], "approved_by": ["reviewer-c", "founder-b"], "approved_at": CR.T3}
+            "key_id": before["key_id"], "approved_by": ["reviewer-c", "founder-b"], "approved_at": CR.T3,
+            "decided_by_event": before["history"][-1]["seq"]}
     on_disk = json.loads((out.draft_dir / "draft.json").read_text(encoding="utf-8"))
     assert out.record["approved_record"] == want == on_disk["approved_record"] and on_disk["record_id"] == RID
     assert all(r["approved_record"] == want for r in e[3])                       # the pending record and the final one
@@ -457,6 +458,29 @@ def test_a_record_that_changes_after_the_last_look_and_before_the_move_takes_the
     out = go(drafter)
     assert (out.status, out.code, out.reason, out.draft_dir) == ("refused", getattr(D, code), reason, None)
     assert placed == [True, True] and T.empty(tmp_path) and [r["outcome"] for r in audit] == ["pending", "refused"]
+    assert "leftover" not in audit[-1]
+
+
+@pytest.mark.parametrize("moves", [True, False], ids=["in-place", "before-the-move"])
+def test_a_draft_taken_back_that_cannot_be_removed_is_named_and_the_last_record_of_its_call_is_refused(
+        env, tmp_path, monkeypatch, moves):
+    kept = []
+
+    def sink(rec):
+        kept.append(rec)
+        if rec["outcome"] == ("drafted" if moves else "pending"):
+            raise OSError("the store kept the record, then failed")
+    monkeypatch.setattr(D.shutil, "rmtree", lambda *a, **k: None)               # nothing is removed
+    drafter, _, sent, _ = env(sink=sink)
+    out = go(drafter)
+    left = [str(p.resolve()) for p in (tmp_path / "sbx").iterdir()]
+    assert (out.status, out.code, out.draft_dir) == ("refused", D.INTERNAL, None)
+    assert [out.record["leftover"]] == left == [kept[-1]["leftover"]]
+    assert [r["outcome"] for r in kept] == (["pending", "drafted", "refused"] if moves else ["pending", "refused"])
+    assert len({r["call_id"] for r in kept}) == 1 and kept[-1]["draft_dir"] is None
+    if moves:                                                                   # a person removes the folder first
+        again = drafter.draft(RID, NOW, attempt=2)
+        assert (again.code, again.reason) == (D.SANDBOX, "draft_exists") and len(sent) == 1
 
 
 def test_library_that_gains_the_component_during_the_model_call_keeps_no_draft(env, tmp_path, monkeypatch):
@@ -599,6 +623,31 @@ def test_two_approvals_are_checked_again_here_even_when_the_seal_is_right(env, t
     CR.forge(s, RID, fn, reseal=True)
     e = env(source=s)
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, reason, tmp_path)
+
+
+def _took_part(r, event, by):
+    first = r["history"][0]
+    r["history"].insert(1, dict(first, event=event, actor=by, **{"from": first["to"], "to": first["to"]}))
+    for i, h in enumerate(r["history"], 1):
+        h["seq"] = i
+
+
+@pytest.mark.parametrize("fn", [
+    lambda r, by: r.update(requested_by=by), lambda r, by: r.update(drafted_by=by), lambda r, by: r.update(submitted_by=by),
+    lambda r, by: r["classification"].update(need_attested_by=by), lambda r, by: r["classification"].update(draft_attested_by=by),
+    lambda r, by: r["generalisation"].update(attested_by=by),
+    lambda r, by: _took_part(r, "requested", by), lambda r, by: _took_part(r, "evidence_added", by),
+    lambda r, by: _took_part(r, "attested", by), lambda r, by: _took_part(r, "attested_plain", by)],
+    ids=["requester", "drafter", "submitter", "need", "draft", "general", "asked", "evidence", "attested", "attested-plain"])
+@pytest.mark.parametrize("by", ["founder-b", "Reviewer-C", " Reviewer\u200b-c"], ids=["first", "second", "second-spelled-otherwise"])
+def test_an_approver_who_took_part_is_refused_here_too_even_when_the_seal_is_right(env, tmp_path, fn, by):
+    s = store()
+    T.approve(s)
+    CR.forge(s, RID, lambda r: fn(r, by), reseal=True)                          # the store itself never writes this
+    e = env(source=s)
+    out = e[0].draft(RID, NOW)
+    refused(e, out, D.NOT_APPROVED, "approver_took_part", tmp_path)
+    assert "asked for it" in out.labels["en"]
 
 
 @pytest.mark.parametrize("founders,reason", [

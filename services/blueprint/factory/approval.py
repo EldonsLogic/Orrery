@@ -27,6 +27,7 @@ READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
                C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
                C.NOT_LATEST: (SEAL_INVALID, "older_copy_put_back"),
                C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
+LIBRARY_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)     # a manifest nobody can read
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
@@ -79,12 +80,15 @@ def check_now(now, not_before: str, code: str) -> None:
 
 
 def existing_names() -> set[str]:
-    """Every component id and capability already in components/ (a manifest that cannot be read fails closed)."""
+    """Every component id and capability already in components/. A manifest that cannot be read is `Refused`, as in
+    `covered_by`: a raw error would leave the approver without any list of warnings (`foresee.py`)."""
     out = set()
-    for p in (REPO / "components").rglob("manifest.json"):
-        m = json.loads(p.read_text(encoding="utf-8"))
-        out.add(m["id"])
-        out.update(x["capability"] for x in m.get("provides", []))
+    try:
+        for p in (REPO / "components").rglob("manifest.json"):
+            m = json.loads(p.read_text(encoding="utf-8"))
+            out.update(n.strip() for n in (m["id"], *(x["capability"] for x in m.get("provides", []))))
+    except LIBRARY_ERRORS:
+        raise Refused(UNREADABLE, "library_unreadable")
     return out
 
 
@@ -109,7 +113,7 @@ def covered_by(need: dict, cid: str) -> list[str]:
                     found.add(m["id"])
                 elif cid in [n.strip().casefold() for n in (m["id"], *(x["capability"] for x in m.get("provides", [])))]:
                     taken.add(m["id"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except LIBRARY_ERRORS:
         raise Refused(UNREADABLE, "library_unreadable")
     if taken and not found:
         raise Refused(RESERVED_ID, "reserved_or_existing_component_id", hits=taken)
@@ -152,6 +156,9 @@ def approved_record(source, record_id) -> dict:
             or (given[-1]["by"], given[-1]["at"]) != (dec["by"], dec["at"]) \
             or not all(("approval_recorded", a["by"], a["at"]) in human for a in given[:-1]):
         raise Refused(NOT_APPROVED, "two_approvers_needed")
+    # the store bars them at each approval; judged again here from the record and its history, by the same rule
+    if {person(a["by"]) for a in given} & {person(x) for x in ComponentRequests._involved(r, approving=True)}:
+        raise Refused(NOT_APPROVED, "approver_took_part")
     try:
         founders = ComponentRequests.founder_ids(source)          # today's list: a founder who left no longer counts
     except RequestError:
@@ -164,6 +171,9 @@ def approved_record(source, record_id) -> dict:
 
 
 def record_version(r: dict) -> dict:
-    """Which record, and which version of it, a draft came from. The seal covers the whole record."""
+    """Which record, and which version of it, a draft came from. The seal covers the whole record. `decided_by_event` is the
+    number of the history event that approved it (`approved_record` checks that it is the last one): an approval given after
+    a withdrawal is another approval, also with the same draft, people and time."""
     return {"id": r["id"], "version": r["draft"]["manifest"]["version"], "draft_digest": r["draft_digest"],
-            "seal": r["seal"], "key_id": r["key_id"], "approved_by": [a["by"] for a in r["approvals"]], "approved_at": r["decision"]["at"]}
+            "seal": r["seal"], "key_id": r["key_id"], "approved_by": [a["by"] for a in r["approvals"]], "approved_at": r["decision"]["at"],
+            "decided_by_event": r["history"][-1]["seq"]}

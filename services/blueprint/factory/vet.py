@@ -9,7 +9,7 @@ import re
 import unicodedata
 
 from component_request import policy
-from component_request.text import ar_forms, fold, scope_hits, stems, tokens
+from component_request.text import ar_forms, fold, injection, personal_data, scope_hits, stems, tokens
 
 from .approval import MALFORMED, OUTSIDE, RIGID, Refused
 
@@ -17,7 +17,8 @@ TEMPLATE_MARKS = ("eval:", "{{", "{%")
 # Common words the shared lists catch but that are not rigid-zone words on their own (L4): "due date", "total",
 # "session". Compounds (overdue, unpaid, session token, total amount) still hit through the other word.
 _COMMON = re.compile(r"(?i)(?<![a-z0-9])(totals?|due|sessions?)(?![a-z0-9])")
-_FORMAT_CHARS = re.compile(r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_BAD = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}      # control, invisible, private and unassigned characters, line separators
+_OK_CTRL = {"\n", "\t"}
 # Secondary deny lists (a hit refuses, a miss proves nothing): auth and tenancy words, plus money words the shared
 # BPL-016 scope list leaves out on purpose (it allows a link to a sales invoice).
 AUTH_TOKENS = {"auth", "authentication", "authorization", "authorisation", "login", "logon", "logout", "signin",
@@ -49,6 +50,15 @@ def _strings(node):
     elif isinstance(node, list):
         for v in node:
             yield from _strings(v)
+
+
+def _no_hostile(code: str, *texts: str) -> None:
+    """No hidden character, no instruction-like phrase, no personal data, web address or key, in any text of a reply. Give
+    it the decoded texts of a JSON file as well as the file: an escape (\\u202e, \\u0040) hides nothing then. Persian
+    written with its zero-width non-joiner is refused too (known over-refusal)."""
+    for t in texts:
+        if any(unicodedata.category(c) in _BAD and c not in _OK_CTRL for c in t) or injection(t) or personal_data(t):
+            raise Refused(code, "hostile_text")
 
 
 def rigid_hits(*texts: str) -> list[str]:

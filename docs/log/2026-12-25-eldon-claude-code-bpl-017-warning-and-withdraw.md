@@ -49,3 +49,12 @@ Tool and model: claude-code / claude-opus-5-6.
 - ADR-0065 and `component_request/README.md` describe one way to store a change. The ADR names the log behind the answer on a missing `origin` and says that no answer of Eldon to it is recorded.
 - Seen, left as it is: the review screens gray out Approve only for the latest requester, drafter, submitter and attester, not for everyone the history names (`web/app/src/factory/model.ts`). The store refuses the others.
 - After the second read of this branch (claude-sonnet-5-6, f08179c0: pass): #1018 taken in again. A withdrawal between the last look and the move now takes the draft or candidate back, for both parts and the promotion, so `factory/README.md` says when a withdrawal stops things. A withdrawal does not free a founder who asked or attested (`component_request/README.md`, "When no founder is left").
+
+## 2026-12-26: the partner's review of a2372ea1 closed, new #1018 taken in
+Tool and model: claude-code / claude-opus-5-6. Review: RULES 42 PASS, five Low, by Claude Sonnet 5.5 for the partner.
+- **L2, which approval it was.** `record_version` carries the number of the history event that decided it (`decided_by_event`), and the promotion compares it. Seen first in a failing test: a request that was withdrawn, opened and approved again by the same people in the same second, with the same draft, let the draft of the earlier approval be promoted.
+- **L5, a manifest that cannot be read.** `existing_names` refuses with `library_unreadable` (`FDR-020`) instead of raising a raw error, so the approver is told, with the way out `operator`, and not `CRQ-028`. It no longer turns the way out of the other reasons into `engineer`.
+- **L1, words.** `component_request/README.md` says that the second approver can see a warning the first never saw, and where the codes of the first are (`detail.warnings` of `approval_recorded`). The screens do not show them yet.
+- **L3, words and a question.** Whether a reviewer may take back their own yes while the request is in review is Q-1003 (c), open for both founders.
+- **L4, words.** Both READMEs say that nothing marks a candidate whose approval was withdrawn, and that this is for the host and PLT-040 (`contracts/events.md` has no event for it).
+- **Corrected record.** The line above and ADR-0065 said that Eldon's side had taken the answer on a new component with no `origin`. It has not: the point came up after the general word of 2026-12-24, so it is open for both founders, now Q-1003 (b). The check stays on the recommended option.

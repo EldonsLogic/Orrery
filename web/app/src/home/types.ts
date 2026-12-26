@@ -1,5 +1,6 @@
 // Owner home view-model (WEB-029). Numbers come from code (the metrics layer later), words from i18n.
 import type { Locale } from '../i18n';
+import type { Cash, Read } from './practiceParts';
 
 export type LocalText = Readonly<Record<Locale, string>>;
 /** `amount` as text is an exact decimal and is shown as given; a number is shown with its currency's decimals. */
@@ -14,7 +15,7 @@ export type Kpi = {
   /** Signed percent against last month; the word (up, down) comes from i18n, never colour alone. */
   change?: number;
   /** Items that need attention, shown with the warning icon and a word. */
-  overdue?: number;
+  overdue?: Read<number>;
   /** Days the oldest item has waited. */
   oldestDays?: number;
   /** Month-end values for the last six months, oldest first; drawn as a sparkline only where a trend earns its place. */
@@ -50,6 +51,8 @@ export type PracticeNote =
 
 export type HomeOverview = {
   practice?: PracticeNote;
+  /** WEB-062: money in the bank and the cash box of the practice company. */
+  cash?: Read<Cash>;
   /** ISO date the figures are for. */
   asOf: string;
   /** BPL-020 build state; 'live' shows today, anything else shows the journey. */

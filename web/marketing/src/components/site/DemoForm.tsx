@@ -13,7 +13,7 @@ export interface DemoFormText {
 const EMPTY: DemoRequest = { name: '', email: '', company: '', size: '', country: '', message: '', language: '' };
 
 /** Complete "Book a demo" form. Submission goes through submitDemoRequest only (see site/demo-request.ts, pre-launch note). */
-export function DemoForm({ text, email, privacyHref, locale }: { text: DemoFormText; email: string; privacyHref: string; locale: 'ar' | 'en' }) {
+export function DemoForm({ text, email, privacyHref, locale }: { text: DemoFormText; email: string; privacyHref?: string; locale: 'ar' | 'en' }) {
   const [values, setValues] = useState<DemoRequest>({ ...EMPTY, language: locale });
   const [errors, setErrors] = useState<DemoErrors>({});
   const [sent, setSent] = useState(false);
@@ -84,7 +84,7 @@ export function DemoForm({ text, email, privacyHref, locale }: { text: DemoFormT
         {(errors.message || (budget.tooLong && !budget.fieldTooLong)) && <p className="s-field-error" id="demo-message-error">{fill(text.errors.tooLong)}</p>}
         {!budget.fieldTooLong && <p className="s-field-count" id="demo-message-count">{fill(text.count)}</p>}
       </div>
-      <p className="s-demo-consent">{text.consent} <a href={privacyHref}>{text.privacy}</a></p>
+      <p className="s-demo-consent">{text.consent}{privacyHref && <> <a href={privacyHref}>{text.privacy}</a></>}</p>
       <button type="submit" className="s-btn s-btn-primary">{text.submit}</button>
     </form>
     </div>

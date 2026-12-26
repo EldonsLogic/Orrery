@@ -71,6 +71,10 @@ review and synthetic runtime evidence before customer use.
 - Auto-correct or merge master names: owner review is required upstream.
 - Separate audit and business transactions: cannot guarantee verbatim rollback.
 
+## Answers after review
+
+2026-12-24, on the two points added to Q-550 (a) above (names compared inside each part; withdraw). Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Eldon's side: yes (general word); partner: pending.
+
 ## Supersedes
 
 None. Adds review-driven constraints to proposed ADR-0045; neither is accepted.

@@ -113,7 +113,7 @@ describe('the order of the approval page', () => {
 });
 
 describe('the whole plan stays on the page', () => {
-  const folds = () => [...host.querySelectorAll<HTMLDetailsElement>('details')];
+  const folds = () => [...host.querySelectorAll<HTMLDetailsElement>('li > details')]; // the items of the plan
   it.each(LOCALES)('names every item and groups them by kind with their count (%s)', (l) => {
     mount(plan, l);
     const groups = [...host.querySelectorAll('section[aria-labelledby="oa-summary"] h3')].map((h) => h.textContent);
@@ -276,6 +276,7 @@ describe('what the owner knows before Send', () => {
     await click(button(m.decision.approve));
     const send = button(m.ui.submit.replace('{decision}', m.decision.approve));
     const above = [...host.querySelectorAll('p')].filter((p) => before(p, send)).map((p) => p.textContent).join(' ');
+    // The whole notice on what the page leaves out is one of them. It may be folded, as long as it opens in place (approvalPhone.test.tsx).
     for (const notice of [m.summary.not_shown_notice, m.summary.not_shown.branding, m.cost.not_binding, m.gaps.blocks_production_short, m.live.examples, m.sim.notice,
       m.notice.not_live, m.notice.not_order, m.step_up_notice, o.approving, o.correct]) expect(above, notice).toContain(notice);
   });

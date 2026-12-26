@@ -77,7 +77,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
       return (
         <BlueprintDocument
           view={buildBlueprintView(state.blueprint, { roleIds: roles }, locale)}
-          origins={<><NotCovered data={state.notCovered} /><PlanOrigins origins={state.origins} /></>}
+          origins={<><NotCovered data={state.notCovered} /><PlanOrigins origins={state.origins} fold /></>}
           locale={locale}
           fromAnswers
           after={online ? <WayOn /> : null}

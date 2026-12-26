@@ -1,14 +1,17 @@
 'use client';
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { demoStoreEnabled } from '../../../records/demoStore';
 import { fakePort } from '../../../reports/fixture';
 import { createDemoReportsPort, createPracticeReportsPort } from '../../../reports/demoPort';
 import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
+import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
+import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
+import { inLocale } from '../../../components/practice/words';
+import practiceStyles from '../../../components/practice/PracticeParts.module.css';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
-import { WaitingCall } from '../../../components/practice/WaitingCall';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
 import { liveServices, onlineDemo, type LiveServices } from '../../../lib/live';
@@ -17,7 +20,7 @@ import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
 import styles from '../../../components/reports/Reports.module.css';
-import type { PeriodOption, ReportResult, ReportsPort } from '../../../reports/types';
+import type { PeriodOption, ReportResult, ReportsPort, ResultRow } from '../../../reports/types';
 import { Alert } from '../../../ui';
 
 // WEB-006: sample data by default. With the demo host's address the figures come from that host; the live flag is for the
@@ -61,12 +64,50 @@ function PracticePage() {
 
 function PracticeReports({ data }: { data: Figures }) {
   const tp = useTranslations('practiceHome');
+  const locale = useLocale() as 'en' | 'ar';
   const [fresh, setFresh] = useState(data);
   const port = useMemo(() => createPracticeReportsPort(data, setFresh), [data]);
   const periods = useMemo(() => [data.period], [data]);
-  const aging = (result: ReportResult) =>
-    result.rows.some((r) => r.metric_id.endsWith('_total')) ? <p className={styles.muted}>{tp('aging')}</p> : null;
-  return <ReportsView port={port} periods={periods} notice={<><WaitingCall count={fresh.waiting} /><p className={styles.muted}>{tp('everyReport')}</p></>} after={aging} />;
+  const { reports, tables, without, waiting } = fresh.reports;
+  const missing = withoutOf(without);
+  // An older answer names no report it leaves out, so it claims nothing about the rest.
+  const which =
+    missing === undefined ? tp('everyReport')
+    : missing === 'broken' ? null
+    : missing.length === 0 ? tp('allReports')
+    : tp('someReports', { shown: reports.length, total: reports.length + missing.length, names: new Intl.ListFormat(locale).format(missing.map((m) => `\u2068${inLocale(m, locale)}\u2069`)) });
+  const broken = (id: string) => waitingOf(waiting, id) === 'broken';
+  const beside = (result: ReportResult, row: ResultRow) => {
+    const found = waitingOf(waiting, result.report_id);
+    return (
+      <>
+        <MadeUp metric={row.metric_id} vat={fresh.vatRegistered} />
+        {found && found !== 'broken' ? <Beside amount={found[row.metric_id]} currency={row.currency} /> : null}
+      </>
+    );
+  };
+  const after = (result: ReportResult) => {
+    const found = tablesOf(tables, result.report_id, fresh.names);
+    const party = result.rows.some((r) => r.metric_id === 'finance.receivables_total') ? 'customers' : result.rows.some((r) => r.metric_id === 'finance.payables_total') ? 'suppliers' : null;
+    return (
+      <>
+        {broken(result.report_id) ? <BrokenPart /> : null}
+        {/* An older answer has no tables at all; a newer one leaves them out of an aging report only when nothing is owed. */}
+        {party && found === undefined ? <p className={styles.muted}>{tables === undefined ? tp('aging') : tp(`nothingOwed.${party}`)}</p> : null}
+        <PracticeTables found={found} currency={fresh.currency} vat={fresh.vatRegistered} asOf={fresh.period.as_of} />
+      </>
+    );
+  };
+  return (
+    <ReportsView
+      port={port}
+      periods={periods}
+      notice={<><PracticeNotice count={fresh.waiting} more={which ?? undefined} />{which === null ? <BrokenPart /> : null}</>}
+      chosen={practiceStyles.chosen}
+      beside={beside}
+      after={after}
+    />
+  );
 }
 
 /** This tab's draft orders for the month of the sales figure on screen (WEB-062). */

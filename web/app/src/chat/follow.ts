@@ -3,3 +3,11 @@
 export const FOLLOW_SLACK_PX = 120;
 export const followsStream = (v: { innerHeight: number; scrollY: number; scrollHeight: number }): boolean =>
   v.innerHeight + v.scrollY >= v.scrollHeight - FOLLOW_SLACK_PX;
+
+/** Where the page goes when the conversation grows: to its end, so the newest turn sits just above the message box, but
+    never past the first line of the reply (`replyTop`, its place on the page), so a long one is read from its start. Null
+    when the reader is further down already: the page only ever moves on. */
+export function landing(v: { innerHeight: number; scrollY: number; scrollHeight: number; replyTop?: number }): number | null {
+  const top = Math.min(Math.max(0, v.scrollHeight - v.innerHeight), v.replyTop ?? Infinity);
+  return top >= v.scrollY ? top : null;
+}

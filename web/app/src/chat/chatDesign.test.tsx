@@ -157,7 +157,7 @@ describe('composer and empty state', () => {
     expect(sheet).toMatch(/@media \(max-height: 30rem\), \(max-width: 47\.9375rem\) and \(max-height: 36rem\) \{\s*\.dock \{\s*position: relative/);
   });
   it('keeps what takes the focus above the message box clear of it, by the height the screen measures (WEB-062)', () => {
-    expect(sheet).toMatch(/\.column :is\(a, button, summary\) \{\s*scroll-margin-block-end: var\(--dock-block, 0rem\);\s*\}/);
+    expect(sheet).toMatch(/\.column :is\(a, button, summary\) \{\s*scroll-margin-block-end: calc\(var\(--dock-block, 0rem\) \+ var\(--hold-block, 0rem\)\);\s*\}/);
   });
   for (const l of ['en', 'ar'] as const) {
     it(`an empty message box follows the page's direction, so its hint starts where the text will (${l})`, () => {

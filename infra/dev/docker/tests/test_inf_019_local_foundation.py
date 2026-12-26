@@ -65,6 +65,9 @@ class OverlayTests(unittest.TestCase):
                 merged = dict(self.services[name])
                 if name == "engine":
                     self.assertIn("/api/method/ping", " ".join(merged.pop("healthcheck")["test"]))
+                if name == "mariadb":  # one packet size for the server, the dump and the load (any row restores)
+                    self.assertEqual(merged["command"], service["command"] + ["--max-allowed-packet=1G"])
+                    merged["command"] = service["command"]
                 self.assertEqual(merged, service)
 
     def test_same_image_build_pins_and_mounts_as_the_engine(self):

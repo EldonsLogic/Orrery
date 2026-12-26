@@ -13,6 +13,7 @@ Supports two explicit modes:
 from __future__ import annotations
 
 import base64
+import contextlib
 from dataclasses import dataclass
 from datetime import time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -1799,8 +1800,8 @@ def _hidden_fieldnames(fields: Any, levels: Any) -> frozenset[str]:
 
 class _ReadableRecord:
     """A record as the user may read it, without changing it: reading a field that the user's
-    field-level rights hide and that holds a value is refused; a child row follows its parent's
-    levels. Fields that are never read never matter."""
+    field-level rights hide and that holds a value is refused (0 and False are values; only None,
+    an empty text or an empty list are blank); a child row follows its parent's levels. Fields that are never read never matter."""
 
     def __init__(self, record: Any, hidden: frozenset[str],
                  tables: Mapping[str, frozenset[str]]) -> None:
@@ -1846,6 +1847,21 @@ def _as_readable(fm: Any, doctype: str, doc: Any, user: str) -> Any:
                            {name: rows for name, rows in hidden_rows.items() if rows})
 
 
+def _transient(fm: Any, exc: BaseException) -> bool:
+    """A lost or busy database or a time limit: raised again so the caller retries, never a final
+    refusal (ERP-025 slice 8b, review M2). Any other engine error stays a refusal."""
+    db = getattr(fm, "db", None)
+    kinds = [getattr(db, "OperationalError", None), getattr(db, "InternalError", None),
+             getattr(fm, "QueryTimeoutError", None), getattr(fm, "QueryDeadlockError", None)]
+    with contextlib.suppress(ImportError):
+        from pymysql.err import InterfaceError
+        kinds.append(InterfaceError)
+    with contextlib.suppress(ImportError):
+        from rq.timeouts import JobTimeoutException
+        kinds.append(JobTimeoutException)
+    return isinstance(exc, tuple(k for k in kinds if isinstance(k, type)))
+
+
 def _messages(fm: Any) -> Any:
     log = getattr(getattr(fm, "local", None), "message_log", None)
     return log if isinstance(log, list) else None
@@ -1858,13 +1874,17 @@ def _readable(fm: Any, user: str, doctype: str, doc: Any) -> Any:
     try:
         try:
             allowed = doc is not None and fm.has_permission(doctype, "read", doc=doc, throw=False)
-        except Exception:  # an engine error is a refusal, never a pass
+        except Exception as exc:  # an engine error is a refusal, never a pass
+            if _transient(fm, exc):
+                raise
             allowed = False
         if not allowed:
             raise InvoiceReadRefused(_NOT_AVAILABLE, "a record of this invoice is not available")
         try:
             return _as_readable(fm, doctype, doc, user)
-        except Exception:
+        except Exception as exc:
+            if _transient(fm, exc):
+                raise
             raise InvoiceReadRefused("invoice_field_not_readable",
                                      "a field of this invoice is hidden from you") from None
     except InvoiceReadRefused:
@@ -1886,7 +1906,9 @@ def _load_doc_safe(fm: Any, user: str, doctype: str, name: Any) -> Any:
     queued = len(log) if log is not None else 0
     try:
         doc = fm.get_doc(doctype, name)
-    except Exception:
+    except Exception as exc:
+        if _transient(fm, exc):
+            raise
         doc = None
         if log is not None:
             del log[queued:]

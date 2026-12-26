@@ -30,11 +30,19 @@ Plan IDs: WEB-062
 ## Tests
 - Written first and red before the change: 2 for the queue (the threads are put in order with events), 9 of the 11 for the note (the other two hold what has to stay), 4 for the kind of business, 3 for the AI connection. Each of 11 rules was broken once and a test went red.
 - Random notes outside the repository: 264,000 all came out as clean text, which `_fold` reads back. In 495,000 with a phone number, an e-mail address, an IBAN or an ID planted, one stayed visible that the chat hides: a point and up to three digits behind a number read as an amount.
-- Passed, all on the final code: `services/studio/tests` (5,110), `services/discovery` (3,223 and 494), `services/blueprint/tests` (4,769), `evals/tests` (620), `contracts/tests` (1,362).
+- Passed at the first commit of this log: `services/studio/tests` (5,110), `services/discovery` (3,223 and 494), `services/blueprint/tests` (4,769), `evals/tests` (620), `contracts/tests` (1,362).
 
 ## Limits that stay
 - Two numbers side by side with only spaces or a line break between them can be taken out as one ("Floor 3", a line break, a phone number). In the chat only spaces do that.
 - An e-mail address that holds an Emirates ID loses the ID only: "sara.…@example.com" stays, as in the chat.
+
+## The review of 2026-12-26 at c2f02538 (three points)
+- F1, a wrong amount: at a question for a number, "12,784, 1990, 1234567, 1" was cut to "12,…", and 12 was stored as the confirmed answer. Seen on both hosts, with and without the AI, with commas, colons, brackets, spaces and dots, in English and Arabic digits. Now nothing in a message that held an Emirates ID is an answer (`apphost.py`, `_turn`). The chat says what it left out, that it did not read the answer, and asks the same question again. A real answer beside an ID has to be sent again on its own; until now it was read. When a list waits for a yes, a yes beside an ID confirms nothing.
+- The other half of the proposal, no ID right after a digit and a thousands sign, is left out: of 60,000 random IDs, the 15,000 behind a number such as "12," would all have stayed readable. As it is, none of the 60,000 does.
+- F2: ADR-0139 and the studio README name both limits. Only a note that the cleaning itself lengthens uses up the one-time code; one that is too long as written is refused before that (tried on the demo host).
+- F3: the open question of ADR-0174 is Q-989.
+- 40 host tests, all red before the change.
+- Passed after this change: `services/studio/tests` (5,148) and `services/discovery` (3,223 and 494).
 
 ## Decisions
 - None new.

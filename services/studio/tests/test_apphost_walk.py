@@ -142,15 +142,36 @@ def test_an_emirates_id_is_no_registration_number_and_is_kept_nowhere(host, plai
         kept_nowhere(srv, ai, reply, caplog)
 
 
-@pytest.mark.parametrize("lang,typed,sent,fact", [
-    ("en", "My ID is 784-1990-1234567-1 and we have 3 branches", "My ID is … and we have 3 branches", ("q_branches", {"branches": 3}, "3 branches")),
-    ("ar", "هويتي 784199012345671 وعندنا 3 فروع", "هويتي … وعندنا 3 فروع", ("q_branches", {"branches": 3}, "3 فروع"))])
-def test_the_rest_of_a_message_with_an_emirates_id_is_read(host, ai, caplog, lang, typed, sent, fact):  # noqa: F811
-    s = at(host, "q_branches")
-    ai.on(sent, [fact])
+# 12,784 with more digits behind it may be amounts, or an ID behind the number 12: "12," is left of both, and it is no answer. Made up.
+CUT = [("en", "12,784 19901234567 1"), ("en", "12,784, 1990, 1234567, 1"), ("en", "12,784: 1990: 1234567: 1"), ("en", "12,784 (1990) 1234567-1"), ("en", "12,784-1990-1234567-1"),
+       ("en", "12 784 1990 1234567 1"), ("en", "12.784 1990 1234567 1"), ("en", "12,784; 20,000; 15,000; 30,000"), ("en", "it is 12,784, 2000, 1500, 3000"),
+       ("ar", "١٢٬٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١"), ("ar", "١٢،٧٨٤، ١٩٩٠، ١٢٣٤٥٦٧، ١"), ("ar", "١٢٬٧٨٤: ١٩٩٠: ١٢٣٤٥٦٧: ١"), ("ar", "١٢٬٧٨٤ (١٩٩٠) ١٢٣٤٥٦٧-١"), ("ar", "١٢ ٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١")]
+BESIDE = [("en", "3 784-1990-1234567-1"), ("en", "My ID is 784-1990-1234567-1 and we have 3 branches"), ("en", "3 branches, my ID is 784199012345671"),
+          ("ar", "هويتي 784199012345671 وعندنا 3 فروع"), ("ar", "٣ فروع ٧٨٤-١٩٩٠-١٢٣٤٥٦٧-١")]
+
+
+@pytest.mark.parametrize("asked,plain,value", [("q_branches", "3", 3), ("q_po_threshold", "12,784", 12784)])
+@pytest.mark.parametrize("lang,typed", CUT + BESIDE)
+def test_what_is_left_beside_an_emirates_id_is_no_answer_and_the_question_comes_again(host, plain_host, ai, caplog, asked, plain, value, lang, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        s = at(srv, asked)
+        before, calls = json.dumps([s.answers, s.current], default=vars), len(ai.calls)
+        reply = say(srv, typed, locale=lang)
+        question = srv.deps.runtime.interviewer.catalog.get(asked).text[lang]
+        assert reply.startswith(W[lang]["number_personal"]) and W[lang]["retry"] in reply and question in reply  # what was left out, and what is asked again
+        assert json.dumps([s.answers, s.current], default=vars) == before and len(ai.calls) == calls
+        kept_nowhere(srv, ai, reply, caplog)
+        say(srv, plain, locale=lang)  # the answer on its own is read, an amount in full
+        assert list(s.answers[asked]["values"].values()) == [value]
+
+
+@pytest.mark.parametrize("lang,typed", [("en", "yes, and 3 branches, my ID is 784-1990-1234567-1"), ("ar", "نعم، وعندنا 3 فروع، هويتي ٧٨٤-١٩٩٠-١٢٣٤٥٦٧-١")])
+def test_a_yes_beside_an_emirates_id_confirms_nothing(host, ai, lang, typed):  # noqa: F811
+    ai.on("We sell food in Dubai", [("q_country", {"country": "ae"}, "in Dubai")])
+    say(host, "We sell food in Dubai", locale=lang)
     reply = say(host, typed, locale=lang)
-    assert reply.startswith(W[lang]["number_personal"]) and W[lang]["check"] in reply and s.answers["q_branches"]["values"] == {"branches": 3}
-    kept_nowhere(host, ai, reply, caplog)
+    assert W[lang]["nothing"] in reply and W[lang]["check"] in reply and session(host).answers["q_country"]["status"] == "proposed"
+    assert say(host, "yes" if lang == "en" else "نعم", locale=lang) and session(host).answers["q_country"]["status"] == "confirmed"
 
 
 @pytest.mark.parametrize("lang,typed", [("en", "784-1990-1234567-1"), ("ar", "٧٨٤١٩٩٠١٢٣٤٥٦٧١")])

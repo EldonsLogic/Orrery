@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from services.studio import apphost, digests
+from services.studio import apphost, digests, decide as decisions, review as read_only
 from services.studio.decide import StepUp
 from services.studio.demo_identity import DemoIdentity, IdentityError
 from test_apphost import ORIGIN, TOKEN, call, finish, review
@@ -193,6 +193,16 @@ def test_the_review_shows_no_emirates_id_or_phone_number_that_the_owner_wrote_in
     assert decide(srv, body_for(view(srv), decision="request_changes", reason="unclear", note="my ID is 784-1990-1234567-1, call 055 123 4567", code=fresh(idn, clock)))[0] == 200
     status, shown = review(srv)
     assert status == 200 and [h["note"] for h in shown["view"]["history"]] == ["my ID is …, call …"] and not re.search("1234567|123 4567", json.dumps(shown))
+
+
+def test_every_approval_flow_of_the_demo_masks_its_notes(world, monkeypatch):
+    srv, idn, clock = world
+    plan, asked = draft_of(srv)["blueprint"], []
+    for host in (decisions, read_only):
+        monkeypatch.setattr(host, "OwnerApproval", lambda real=host.OwnerApproval, **options: asked.append(options.get("mask_notes")) or real(**options))
+    decisions.Approvals(plan, idn, clock)
+    read_only.owner_view(plan, apphost.Principal(tenant_id=apphost.TENANT, subject=apphost.SUBJECT, role_ids=(apphost.OWNER,)))
+    assert asked == [True, True]
 
 
 def test_a_note_naming_the_engine_is_refused_before_anything_is_sealed(world):

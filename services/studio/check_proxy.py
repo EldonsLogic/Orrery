@@ -234,7 +234,7 @@ def check(url: str, ip_header: str, say=print, change=None) -> bool:
                         ("unread replies", f"GET {path} HTTP/1.1\r\n{site.common}\r\n".encode())):
         problem = stays_up(site, first, VISITORS)
         good = good and not problem
-        say(f"{'FAIL' if problem else 'pass'}  {VISITORS} {name} at once: {problem or '/healthz stayed quick'}")
+        say(f"{'FAIL' if problem else 'pass'}  {VISITORS} {name} at once: {problem or '/healthz stayed quick, whether the proxy let them wait or refused some'}")
     if counted and change:  # also after another failure: it may be the proxy's cap on this computer's connections (README)
         problem = two_networks(site, change)
         good = good and not problem

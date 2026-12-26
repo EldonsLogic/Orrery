@@ -97,8 +97,10 @@ Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to
 - (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
   is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
   says so. Nothing else in that message is read as an answer, because an amount can be cut (of "12,784, 1990, 1234567, 1" only "12," is
-  left): the chat asks the same question again. In the note of a decision on the plan the ID, and what the mask of P1 finds in it (phone
-  numbers, e-mail addresses, IBANs, numbers of 8 digits or more), is taken out before the decision is recorded; a note that is longer than
+  left): the chat asks the same question again, and after a first message it says that it did not read the rest. In the note of a decision on
+  the plan the ID is taken out before the decision is recorded. On the demo host this also happens to what the mask of P1 finds in it (phone
+  numbers, e-mail addresses, IBANs, numbers of 8 digits or more, so also an amount without separators): an option of the approval flow that
+  only this host switches on (`mask_notes`, ADR-0124). A note that is longer than
   1,000 characters, as it was written or once it is cleaned and masked, is refused and nothing is recorded. When only the cleaning makes it
   too long (rare combining marks), the one-time code is used up by then, and the owner asks for a new one. A line break of any kind, or an
   invisible character, between the ID and another digit does not hide it. Code finds it in Latin, Arabic,

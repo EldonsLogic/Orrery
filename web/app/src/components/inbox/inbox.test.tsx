@@ -12,7 +12,7 @@ import unsupported from '../../../../../contracts/examples/connector-messaging-i
 import draft from '../../../../../contracts/examples/connector-messaging-send-agent-draft-reply.json';
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
-import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
+import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, sampleFor, threadOf, timeOf, type Message } from './fixture';
 import { ConversationList, Thread, nameMatches } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -83,6 +83,7 @@ describe('inbox filter', () => {
 
 describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).inbox;
+  const { contactNames, conversations } = sampleFor(locale);
   const all = (allowed: boolean) => [
     <ConversationList key="l" allowed={allowed} rows={conversations} />,
     ...conversations.map((c) => <Thread key={c.conversationId} allowed={allowed} id={c.conversationId} />),
@@ -97,7 +98,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     for (const el of all(false)) {
       const out = render(locale, el);
       expect(out).toContain(t.denied);
-      expect(out).not.toContain('Sample Buyer');
+      expect(out).not.toContain(contactNames.ct_0042);
       expect(out).not.toContain('SO-0012');
     }
   });
@@ -152,7 +153,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     const out = render(locale, <ConversationList allowed rows={conversations} />);
     expect(out).toContain(t.filter.search);
     expect(out).toMatch(/<input\b[^>]*type="search"/);
-    const hit = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'shop' }} />);
+    const hit = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: contactNames.ct_0063 }} />);
     expect(hit).toMatch(/href="\/inbox\/conv_0003\/?"/);
     expect(hit).not.toContain('href="/inbox/conv_0001');
     const none = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'zzz' }} />);
@@ -160,7 +161,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(none).not.toContain('href="/inbox/conv_');
   });
   it('searches names only: a word found only in message text finds no thread', () => {
-    for (const query of ['invoice', 'STOP', 'متوفر']) {
+    for (const query of ['invoice', 'STOP', 'الفواتير', 'إيقاف', 'متوفر']) {
       const out = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query }} />);
       expect(out).toContain(t.noMatch);
       expect(out).not.toContain('href="/inbox/conv_');
@@ -186,14 +187,16 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   });
   it('says what may be sent on each thread', () => {
     const allowedUntil = t.reply.window.split('{time}')[0]!;
-    const at = (iso: string) => render(locale, <Thread allowed id="conv_0001" now={Date.parse(iso)} />);
+    const until = Date.parse(conversations[0]!.windowOpenUntil!);
+    const at = (hours: number) => render(locale, <Thread allowed id="conv_0001" now={until + hours * 3_600_000} />);
+    const said = threadOf('conv_0001', sampleFor(locale).messages)[0]!;
     expect(render(locale, <Thread allowed id="conv_0003" />)).toContain(t.reply.blocked);
-    expect(at('2026-01-01T10:00:00Z')).toContain('<time dateTime="2026-01-01T08:59:58Z">');
-    expect(at('2026-01-01T10:00:00Z')).toContain(allowedUntil);
+    expect(at(-23)).toContain(`<time dateTime="${timeOf(said)}">`);
+    expect(at(-23)).toContain(allowedUntil);
     // Once the window time has passed, the thread must not say replies are still allowed.
-    for (const iso of ['2026-01-02T08:59:58Z', '2026-03-01T00:00:00Z']) {
-      expect(at(iso)).toContain(t.reply.noWindow);
-      expect(at(iso)).not.toContain(allowedUntil);
+    for (const hours of [0, 1500]) {
+      expect(at(hours)).toContain(t.reply.noWindow);
+      expect(at(hours)).not.toContain(allowedUntil);
     }
     // Without a `now` from the caller the screen reads the current time.
     expect(render(locale, <Thread allowed id="conv_0001" />)).toContain(t.reply.noWindow);

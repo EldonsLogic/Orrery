@@ -423,7 +423,7 @@
         },
         {
           "id": "q_vat_number",
-          "text": {"ar": "ما الرقم الضريبي (15 رقماً)؟", "en": "What is your VAT registration number (15 digits)?"},
+          "text": {"ar": "ما الرقم الضريبي؟ يمكننا حاليًا حفظ رقم من 15 خانة.", "en": "What is your VAT registration number? For now we can store one with 15 digits."},
           "type": "text",
           "required": false,
           "fillsBy": "instantiate",

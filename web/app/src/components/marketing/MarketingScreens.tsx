@@ -1,11 +1,11 @@
 'use client';
 
 // Host side of the marketing screens: the caller comes from the session claims, as on the record screens.
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { callerOf } from '../../lib/session';
 import { useSession } from '../shell/SessionProvider';
 import { Spinner } from '../../ui';
-import { campaigns, consentRecords, maySee, segmentsFor } from './fixture';
+import { consentRecords, maySee, sampleFor, segmentsFor } from './fixture';
 import { CampaignList, CampaignRecord, Consent, SegmentList } from './MarketingViews';
 
 export type MarketingScreenProps = { view: 'campaigns' | 'segments' | 'consent' } | { view: 'campaign'; id: string };
@@ -13,6 +13,7 @@ export type MarketingScreenProps = { view: 'campaigns' | 'segments' | 'consent' 
 export function MarketingScreen(props: MarketingScreenProps) {
   const { session } = useSession();
   const t = useTranslations('marketing');
+  const { campaigns } = sampleFor(useLocale());
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
   const { roleIds } = callerOf(session.claims);
   const allowed = maySee(roleIds);

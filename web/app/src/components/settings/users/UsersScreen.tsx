@@ -123,7 +123,11 @@ function useWords() {
       guards
         .map((g) => {
           const money = entity(e)?.fields.find((f) => f.id === g.field)?.type === 'money';
-          return t(`guard.${g.op}`, { field: field(e, g.field), value: `${numberText(g.value, locale, bp.company.locale.numberSystem)}${money ? ` ${bp.company.locale.currency}` : ''}` });
+          const { currency, numberSystem } = bp.company.locale;
+          const figure = numberText(g.value, locale, numberSystem);
+          // The currency before the figure in English, after it in Arabic.
+          const value = !money ? figure : locale === 'ar' ? `${figure} ${currency}` : `${currency} ${figure}`;
+          return t(`guard.${g.op}`, { field: field(e, g.field), value });
         })
         .join(' '),
   };

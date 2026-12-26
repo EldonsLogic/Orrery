@@ -44,7 +44,7 @@ describe('team console', () => {
       const out = shell(<TenantList />, c);
       expect(out).toContain(messages.ar.console.denied.title);
       expect(out).not.toContain('<nav');
-      expect(out).not.toContain('Sample Trading Co');
+      for (const l of ['en', 'ar']) expect(out).not.toContain(fixtureData(NOW, l).tenants[0]!.name);
     }
   });
   it('lists tenant metadata in both languages with one main landmark and no inline physical styles', () => {
@@ -104,8 +104,8 @@ describe('team console', () => {
   });
   it('labels every audit action in both languages with no next-intl error, and unknown codes stay readable (WEB-029)', () => {
     const want = {
-      en: ['Access requested', 'Approval attempt', 'Access granted', 'Access revoked', 'Tenant access check', 'Other action (support.new_thing)', 'Other action (constructor)'],
-      ar: ['طلب وصول', 'محاولة اعتماد', 'تم منح الوصول', 'تم إلغاء الوصول', 'فحص الوصول إلى المستأجر', 'إجراء آخر (support.new_thing)', 'إجراء آخر (constructor)'],
+      en: ['Access requested', 'Approval attempt', 'Access granted', 'Access revoked', 'Customer access check', 'Other action (support.new_thing)', 'Other action (constructor)'],
+      ar: ['طلب وصول', 'محاولة اعتماد', 'تم منح الوصول', 'تم إلغاء الوصول', 'فحص الوصول إلى العميل', 'إجراء آخر (support.new_thing)', 'إجراء آخر (constructor)'],
     };
     const codes = ['support.request', 'support.approve', 'support.granted', 'support.revoke', 'support.access', 'support.new_thing', 'constructor'];
     const data = fixtureData(NOW);
@@ -120,9 +120,10 @@ describe('team console', () => {
         </NextIntlClientProvider>,
       );
       expect(errors).toEqual([]);
-      for (const label of want[l]) {
+      const given = messages[l].console.audit.actions.granted_to.replace('{name}', messages[l].console.people['staff-fixture-1']); // the cell also says who got it
+      for (const [i, label] of want[l].entries()) {
         expect(out).toMatch(new RegExp(`<option[^>]*>${label.replace(/[()]/g, '\\$&')}</option>`));
-        expect(out).toContain(`>${label}</td>`);
+        expect(out).toContain(`>${codes[i] === 'support.granted' ? given : label}</td>`);
       }
     }
   });

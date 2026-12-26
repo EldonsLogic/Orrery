@@ -182,7 +182,8 @@ describe('shell chrome (WEB-029)', () => {
   it('keeps the phone dock off content: exact bottom padding, hidden with the keyboard or the inline Ask in view', () => {
     const sheet = read('Shell.module.css');
     expect(sheet).toMatch(/\.dock\[data-hidden='true'\] \{[^}]*visibility: hidden/);
-    expect(sheet).toContain('var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width)');
+    expect(sheet).toContain('padding-block-end: calc(var(--dock-height) + var(--space-3))');
+    expect(readFileSync(join(process.cwd(), 'app/src/styles/foundation.css'), 'utf8')).toContain('--dock-height: calc(var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width));');
     expect(render(<HomeView />)).not.toMatch(/<nav[^>]*dock[^>]*data-hidden/);
   });
   it('gives the phone dock the look of a secondary button, so a page keeps one main button (WEB-062)', () => {

@@ -9,7 +9,7 @@ import { Alert, Badge, Card, Table } from '../../ui';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText } from '../../reports/format';
 import {
-  campaigns, consentState, contactNames, coversMarketing, fieldLabels, marketing,
+  consentState, coversMarketing, fieldLabels, marketing, sampleFor,
   type Campaign, type ConsentRecord, type Segment,
 } from './fixture';
 // The same page, tab and field styles as the CRM screens.
@@ -21,7 +21,10 @@ const sections = [['campaigns', '/marketing/'], ['segments', '/marketing/segment
 
 function useText() {
   const locale = useLocale() as 'ar' | 'en';
-  return { t: useTranslations('marketing'), locale };
+  const t = useTranslations('marketing');
+  /** The name of a template or a value of our sample; anything else reads as it is stored. */
+  const named = (stored: string) => (t.has(`sample.${stored}`) ? t(`sample.${stored}`) : stored);
+  return { t, locale, named };
 }
 
 /** Tenant data is isolated so it never reorders the text around it. */
@@ -69,7 +72,7 @@ function Channels({ campaign }: { campaign: Campaign }) {
   const { t } = useText();
   const on = (['messaging', 'email'] as const).filter((c) => campaign[c]);
   if (on.length === 0) return <span className={styles.muted}>{t('campaigns.noChannel')}</span>;
-  return <>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</>;
+  return <span className={own.marks}>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</span>;
 }
 
 export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readonly Campaign[] }) {
@@ -112,8 +115,8 @@ function Section({ id, title, items }: { id: string; title: string; items: Reado
 }
 
 export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }) {
-  const { t, locale } = useText();
-  const campaign = campaigns.find((c) => c.id === id);
+  const { t, locale, named } = useText();
+  const campaign = sampleFor(locale).campaigns.find((c) => c.id === id);
   if (!allowed || !campaign) return <Blocked title={t('campaigns.record')} message={allowed ? 'notFound' : 'denied'} />;
   const { messaging, email } = campaign;
   const template = marketing.emailTemplates.find((x) => x.id === email?.templateId);
@@ -127,7 +130,7 @@ export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }
           id="marketing-messaging"
           title={t('messaging.title')}
           items={[
-            ['template', <bdi key="t" dir="ltr">{messaging.templateName}</bdi>],
+            ['template', <Data key="t">{named(messaging.templateName)}</Data>],
             ['status', <Badge key="s">{t('draft')}</Badge>],
           ]}
         />
@@ -150,8 +153,8 @@ export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }
 
 /** One whole message per operator, so each language orders its own sentence. */
 function Rule({ segment, filter }: { segment: Segment; filter: Segment['filters'][number] }) {
-  const { t, locale } = useText();
-  const words = (v: string | number | boolean) => (typeof v === 'boolean' ? t(v ? 'yes' : 'no') : String(v));
+  const { t, locale, named } = useText();
+  const words = (v: string | number | boolean) => (typeof v === 'boolean' ? t(v ? 'yes' : 'no') : named(String(v)));
   const values = (Array.isArray(filter.value) ? filter.value : [filter.value ?? '']).map(words);
   // Each value is isolated on its own, so mixed scripts in a list never reorder each other.
   const list = new Intl.ListFormat(locale, { type: 'disjunction' }).formatToParts(values);
@@ -197,6 +200,7 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
   const { t, locale } = useText();
   if (!allowed) return <Blocked title={t('consent.title')} message="denied" />;
   const { current, earlier } = consentState(records);
+  const { contactNames } = sampleFor(locale);
   const countries = new Intl.DisplayNames([locale], { type: 'region' });
   const two = (first: ReactNode, second: string) => (
     <>

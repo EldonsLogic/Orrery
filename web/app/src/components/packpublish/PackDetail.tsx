@@ -7,7 +7,17 @@ import { countClasses, outcomeMessageKey, publishState, runConfirm, slots, stage
 import type { PackPublishPort } from '../../packpublish/port';
 import type { Me, PackDraft } from '../../packpublish/types';
 import { plainText } from '../../factory/text';
+import { onlineDemo } from '../../lib/live';
 import styles from './PackPublish.module.css';
+
+/** Plain words for the made-up fields and files of the sample drafts; a real draft's own identifiers are shown as they are. */
+const SAMPLE_FIELDS: Record<string, string> = {
+  'sampleRates.standard': 'standard', 'sampleRates.reduced': 'reduced', 'sampleThresholds.registration': 'registration', 'sampleReturn.showZeroRows': 'zeroRows',
+  'sampleInvoice.buyerReference': 'buyerReference', 'sampleLabels.reducedRate': 'reducedLabel', 'sampleCalendar.weekendDays': 'weekend',
+};
+const SAMPLE_FILES: Record<string, string> = {
+  'tax/rates.json': 'taxRates', 'reports/return.json': 'return', 'einvoice/fields.json': 'invoiceFields', 'labels.json': 'labels', 'calendar.json': 'calendar',
+};
 
 /** Untrusted text: plain text in a <bdi>, never HTML. Identifiers, paths and values are code-like: left to right. */
 const P = ({ v, max }: { v: unknown; max?: number }) => (
@@ -23,8 +33,10 @@ type Pending = PendingAction;
 export function OutcomeAlert({ outcome }: { outcome: Outcome | null }) {
   const t = useTranslations('console.packs');
   const te = useTranslations('console.packs.errors');
+  const tg = useTranslations('shell.group');
   const errors = useMessages() as { console: { packs: { errors: Record<string, string> } } };
   if (!outcome) return null;
+  if (outcome.kind !== 'error' && onlineDemo()) return <Alert tone="info">{tg('notSaved')}</Alert>; // the online judge demo keeps nothing of it (WEB-062)
   if (outcome.kind === 'signed') return <Alert tone="success">{t('done.signed')}</Alert>;
   if (outcome.kind === 'published') return <Alert tone="success">{t('done.published')}</Alert>;
   return <Alert tone="danger" title={t('refusedTitle')}>{te(outcomeMessageKey(outcome.code, errors.console.packs.errors))}</Alert>;
@@ -146,7 +158,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
             <tbody>
               {draft.changes.map((c) => (
                 <tr key={`${c.path}:${c.field}`}>
-                  <th scope="row"><Code v={c.field} /><br /><span className={styles.note}><Code v={c.path} /></span></th>
+                  <th scope="row">{Object.hasOwn(SAMPLE_FIELDS, c.field) ? t(`sampleFields.${SAMPLE_FIELDS[c.field]}`) : <Code v={c.field} />}<br /><span className={styles.note}>{Object.hasOwn(SAMPLE_FIELDS, c.field) && Object.hasOwn(SAMPLE_FILES, c.path) ? t(`sampleFiles.${SAMPLE_FILES[c.path]}`) : <Code v={c.path} />}</span></th>
                   <td className={styles.before}><Code v={c.before} /></td>
                   <td className={styles.after}><Code v={c.after} /></td>
                   <td><Badge tone={c.class === 'statutory' ? 'warning' : 'neutral'} icon={c.class === 'statutory' ? '§' : '·'}>{t(`diff.classes.${c.class}`)}</Badge></td>

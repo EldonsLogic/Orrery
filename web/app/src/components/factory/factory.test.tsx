@@ -12,8 +12,11 @@ import { fixtureRequests } from '../../factory/fixture';
 import { fixturePort, type FactoryReviewPort } from '../../factory/port';
 import { ConsoleProvider } from '../console/ConsoleProvider';
 import { ConsoleShell } from '../console/ConsoleShell';
+import { Icon } from '../../ui';
+import select from '../../ui/Select.module.css';
 import { Providers } from '../Providers';
 import { RequestDetail } from './RequestDetail';
+import { useRequestName } from './requestName';
 import { ReviewActions } from './ReviewActions';
 import { FactoryScreen } from './FactoryScreen';
 
@@ -46,10 +49,39 @@ describe('component factory screens', () => {
     }
     const ready = detail(rec('CR-0a1b2c3d4e5f6071'));
     expect(ready).toContain('visit_date');
-    expect(ready).toContain('tests/unit/test_log.py');
-    expect(ready).toContain('Tenants with evidence: 3, needed: 2');
+    expect(ready).toContain('tests/unit/test_visit_log.py');
+    expect(ready).toContain('Customers with evidence: 3, needed: 2');
   });
 
+  it('cuts the name in a draft and shows its direction signs as text', () => {
+    const own: FactoryReviewPort = { ...fixturePort, sample: undefined as never }, r = rec('CR-0a1b2c3d4e5f6071');
+    const named = { ...r, draft: { ...r.draft, manifest: { ...r.draft!.manifest, name: { en: `a\u202eb${'c'.repeat(200)}`, ar: 'اسم' } } } } as unknown as ComponentRequestRecord;
+    const Name = () => <i>{useRequestName(own)(named)}</i>;
+    const said = wrap(<Name />).match(/<i>(.*?)<\/i>/)![1]!;
+    expect(said).toMatch(/^a&lt;U\+202E&gt;bc+/);
+    expect(said).not.toContain('c'.repeat(81));
+    expect(wrap(<Name />, 'ar')).toContain('<i>اسم</i>');
+  });
+  it('writes the name in a draft on one line, and takes the need for a name of spaces only', () => {
+    const own: FactoryReviewPort = { ...fixturePort, sample: undefined as never }, r = rec('CR-0a1b2c3d4e5f6071');
+    const called = (name: string) => {
+      const named = { ...r, draft: { ...r.draft, manifest: { ...r.draft!.manifest, name: { en: name, ar: name } } } } as unknown as ComponentRequestRecord;
+      const Name = () => <i>{useRequestName(own)(named)}</i>;
+      return wrap(<Name />).match(/<i>([^]*?)<\/i>/)![1]!;
+    };
+    expect(called('\n Visit\t\tlog\n\nof\u00a0a site ')).toBe('Visit log of a site');
+    expect(called(`${' '.repeat(90)}Visit log`)).toBe('Visit log');
+    for (const blank of ['', '   ', '\n\t', '\u00a0']) expect(called(blank), JSON.stringify(blank)).toBe(r.need!.ref);
+    expect(called('a\u2028b')).toBe('a&lt;U+2028&gt;b'); // a sign that hides something is still shown
+  });
+  it('calls a tenant a customer in the history, in both languages', () => {
+    const r = { ...rec('CR-0a1b2c3d4e5f6071'), history: [{ seq: 1, at: 'x', actor: 'a', actor_kind: 'human', event: 'e', from: null, to: 'x', code: null, detail: { tenant: 'a1f3', tenants: 2, reason: 'r' } }] } as unknown as ComponentRequestRecord;
+    for (const l of ['en', 'ar'] as const) {
+      const lines = [...detail(r, l).matchAll(/class="[^"]*detailLine[^"]*">(.*?)<\/div>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''));
+      const said = messages[l].console.factory.history.detail;
+      expect(lines).toEqual([`${said.tenant}: a1f3`, `${said.tenants}: 2`, 'reason: r']);
+    }
+  });
   it('renders hostile text as plain text: no live markup, no raw bidi controls', () => {
     const out = detail(rec('CR-1b2c3d4e5f607182'));
     expect(out).not.toContain('<script');
@@ -71,7 +103,10 @@ describe('component factory screens', () => {
   it('renders hostile text safely in Arabic and with hostile status, event and id values', () => {
     const hostile = { ...rec('CR-1b2c3d4e5f607182'), id: 'CR-<img onerror=1>', status: '<svg onload=1>' as never, history: [{ seq: 1, at: '2026\u202e', actor: '<b>', actor_kind: '<i>', event: '<u>', from: null, to: 'x', code: '<script>', detail: { '<k>': '\u202e<v>' } }] };
     const out = detail(hostile as ComponentRequestRecord, 'ar');
-    expect(out).not.toMatch(/<(script|img|svg|b|i|u)[ >]/);
+    // Our own arrow on each choice field is the one drawing here. It is taken out by its whole markup, as often as there are fields.
+    const arrow = renderToString(<Icon name="chevronDown" className={select.arrow} />);
+    expect(out.split(arrow)).toHaveLength(out.split('<select').length);
+    expect(out.replaceAll(arrow, '')).not.toMatch(/<(script|img|svg|b|i|u)[ >]/);
     expect(out).not.toMatch(/[\u202a-\u202e]/);
   });
 
@@ -127,6 +162,24 @@ describe('component factory screens', () => {
       expect(out).toContain(`dir="${l === 'ar' ? 'rtl' : 'ltr'}"`);
       for (const m of out.matchAll(/style="([^"]*)"/g)) expect(m[1]).not.toMatch(/(?:^|[;\s-])(?:left|right)\s*:|text-align|float/i);
     }
+  });
+
+  it('calls a request by its name in both languages, with its code small beside it', () => {
+    for (const [l, name] of [['en', 'Complaint log'], ['ar', 'سجل الشكاوى']] as const) {
+      const out = detail(rec('CR-718293041526a7b8'), l);
+      expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).toContain(name);
+      expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).not.toContain('CR-');
+      expect(out).toMatch(/data-code[^>]*>CR-718293041526a7b8</);
+      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} → ${messages[l].console.factory.status.in_review}`);
+    }
+    for (const r of fixtureRequests) for (const l of ['en', 'ar'] as const) expect(Object.keys(messages[l].console.factory.sample)).toContain(r.need.ref);
+  });
+
+  it('calls a real request by the name in its draft, and by what was asked for while it has none', () => {
+    const real = { ...fixturePort, sample: undefined };
+    const heading = (id: string) => detail(rec(id), 'en', reviewer, real).match(/<h2[^>]*>(.*?)<\/h2>/)?.[1];
+    expect(heading('CR-4e5f607182930415')).toContain('Asset register');
+    expect(heading('CR-5f60718293041526')).toContain('training_record');
   });
 
   it('denies a role without the factory view permission and a session that is not staff', () => {

@@ -230,7 +230,7 @@ def test_no_price_lists_with_quotes_is_explained_in_one_sentence_and_the_plan_ca
     questions = {q.id: q.text[locale] for q in host.deps.runtime.interviewer.catalog.questions}
     say(host, "hello", locale=locale)
     say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
-    say(host, "wholesale", locale=locale)
+    say(host, "جملة" if locale == "ar" else "wholesale", locale=locale)
     last = say(host, "Saudi Arabia", locale=locale)
     for _ in range(150):
         if draft(host)[1]["status"] == "draft":
@@ -296,7 +296,11 @@ def test_the_finished_interview_shows_on_the_owner_review_without_decisions(host
     assert [s["id"] for s in view["sections"]] == ["summary", "cost", "gaps", "simulation"]
     assert view["canDecide"] is False and not any(d["allowed"] for d in view["decisions"])
     assert view["blockers"] == [] and view["history"] == []
-    assert view["state"]["value"] == "awaiting" and view["sections"][1]["placeholderPrices"] is True
+    assert view["state"]["value"] == "awaiting"
+    # the price is one planned sentence; no other amount leaves the host
+    assert view["sections"][1] == {"id": "cost", "labelKey": "oa.section.cost", "plannedKey": "oa.cost.planned"}
+    assert "placeholder" not in json.dumps(view) and '"minor"' not in json.dumps(view)
+    assert view["currency"] == {"Saudi Arabia": "SAR", "UAE": "AED", "Egypt": "EGP", "Qatar": "QAR"}[country]
 
 
 @pytest.mark.parametrize("token", [None, "wrong" * 8])
@@ -343,10 +347,10 @@ def test_the_owners_answers_reach_the_draft(host):
     approval = next(a for a in bp["approvals"] if a["id"] == "large_sales_order_approval")
     assert approval["conditions"][0]["value"] == 75000
     assert "sales_quote" not in [e["id"] for e in bp["entities"]]
-    assert "is ready" in last and "not in the draft" not in last
+    assert "is ready" in last and apphost.LABELS["en"]["held"] not in last
 
 
 def test_an_answer_the_draft_cannot_take_yet_is_named_to_the_owner(host):
     last = interview(host, {**BASICS, "issue credit notes": "no"})
-    assert "not in the draft" in last and "Do you issue credit notes" in last
+    assert apphost.LABELS["en"]["held"] in last and "Do you issue credit notes" in last
     assert "credit_note" in [e["id"] for e in draft(host)[1]["blueprint"]["entities"]]

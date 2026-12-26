@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // WEB-062: stock, bank and cash, who owes how long and the rest of Home and Departments of the judge's practice company.
-// The fixtures are real answers of `figures()` of services/studio/practice at commit e4d37d769 (branch
-// web-062-practice-reports), for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only
-// the waiting purchase order PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late`
-// (payment terms of 7 days). The service is a fake. To write the fixture again, from the root of the repo:
+// The fixtures are real answers of `figures()` of services/studio/practice, written with the code of the commit they stand in,
+// for the sample plan of the United Arab Emirates: `before` (nothing approved), `ordered` (only the waiting purchase order
+// PO-0001 approved), `after` (all approved), `novat`, `one` and `fifty` branches, and `late` (payment terms of 7 days). The
+// service is a fake. When an answer changes, write the fixture again, from the root of the repo:
 //   PYTHONPATH=.:services:services/studio/tests:services/discovery:services/discovery/templates \
 //   uv run --no-project --python 3.11 --with-requirements services/blueprint/requirements.txt --with 'pydantic>=2' --with pytest \
 //   python -c "import sys, test_practice_stock as t; sys.stdout.write(t.pages_fixture_text())" > web/app/src/home/practiceParts.fixture.json
@@ -31,13 +31,14 @@ import answers from './practiceParts.fixture.json';
 type Answer = (typeof answers)['after'];
 // The answers differ in which names they carry; the pages read each as one shape.
 const data = answers as unknown as Record<keyof typeof answers, Answer>;
-const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], samples: [] as string[] }));
+const pages = vi.hoisted(() => ({ group: 'practice', extra: [] as string[], missing: [] as string[], samples: [] as string[] }));
 vi.mock('../lib/demoPages', async (original) => {
   const real = await original<typeof import('../lib/demoPages')>();
   const mine = /^\/(home|reports|departments)\//;
   return {
     ...real,
     demoPageOf: (path: string) =>
+      pages.missing.includes(path) ? undefined :
       pages.samples.includes(path) ? { path, group: 'more', ready: true } :
       mine.test(path) || pages.extra.includes(path) ? { path, group: pages.group, ready: true } : real.demoPageOf(path),
   };
@@ -91,13 +92,13 @@ const table = (title: string) => tables().find((t) => t.querySelector('caption')
 const rows = (title: string) => [...table(title).querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
 /** The tables of the new parts: every one but the report's own figures. */
 const mine = () => titles().filter((t) => (Object.values(messages.en.practiceHome.tables) as string[]).concat(Object.values(messages.ar.practiceHome.tables)).includes(t!));
-const links = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'));
+const links = () => [...host.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?(\?.*)?$/, '/$1')); // an address ends its path with a slash; a query stays behind it
 const dept = (d: DepartmentId) => <DepartmentPage dept={d} />;
 const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], ['reports', () => <ReportsPage />], ['inventory', () => dept('inventory')], ['accounting', () => dept('accounting')], ['sales', () => dept('sales')], ['purchasing', () => dept('purchasing')]];
 
 beforeEach(() => {
   pages.group = 'practice';
-  pages.extra = [];
+  pages.missing = [];
   pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
@@ -207,10 +208,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
+    pages.missing = ['/notifications/', '/ask/'];
     await mount(<HomeView />, locale);
-    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
-    expect(links()).not.toContain('/notifications/');
-    pages.extra = ['/notifications/', '/ask/'];
+    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/', '/reminders/']));
+    for (const page of pages.missing) expect(links()).not.toContain(page);
+    pages.missing = [];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);
@@ -236,6 +238,22 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
       expect(text).not.toContain(p.aging);
       expect(await axeClean()).toEqual([]);
     }
+  });
+
+  it('says each state a document can have in its own words, on a department page and in the list of orders', async () => {
+    const all = Object.keys(p.states);
+    expect(all).toContain('part_paid');
+    const from: Loose = structuredClone(data.after);
+    const { sales } = from.departments.homes;
+    sales.recent = all.map((state, n) => ({ ...sales.recent[0], id: `INV-9${n}`, title: `INV-9${n}`, state, state_key: state }));
+    const [orders] = from.reports.tables.my_orders;
+    orders.rows = all.map((state, n) => orders.columns.map((c: { id: string }, at: number) => (c.id === 'state' ? state : c.id === 'document' ? `SO-9${n}` : orders.rows[0][at])));
+    serve(from);
+    await mount(dept('sales'), locale);
+    expect([...host.querySelectorAll('table tbody tr')].map((r) => r.lastElementChild!.textContent)).toEqual(Object.values(p.states));
+    await mount(<ReportsPage />, locale);
+    await report('my_orders', from, locale);
+    expect(rows(p.tables.orders).map((r) => r.at(-1))).toEqual(Object.values(p.states));
   });
 
   it('stock names the branch and the item, its value, and says what is made up', async () => {
@@ -379,14 +397,15 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
+    pages.missing = ['/reminders/'];
     await mount(dept('sales'), locale);
-    expect(links()).toEqual(expect.arrayContaining(['/records/customer/', '/records/sales_invoice/']));
+    expect(links()).toEqual(expect.arrayContaining(['/records/?type=customer', '/records/?type=sales_invoice']));
     expect(links()).not.toContain('/reminders/');
-    pages.extra = ['/reminders/'];
+    pages.missing = [];
     await mount(dept('sales'), locale);
     expect(links()).toContain('/reminders/');
     await mount(dept('purchasing'), locale);
-    expect(links()).toEqual(expect.arrayContaining(['/records/supplier/', '/records/purchase_invoice/']));
+    expect(links()).toEqual(expect.arrayContaining(['/records/?type=supplier', '/records/?type=purchase_invoice']));
   });
 });
 
@@ -541,15 +560,31 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   );
 
   it('the link to the reminders carries the name of that page', async () => {
-    pages.extra = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
+  });
+
+  it('the report of what customers owe leads to the reminders, with its tables and without, and no other report does', async () => {
+    const way = () => [...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'));
+    for (const from of [data.before, data.after, data.late]) {
+      serve(from);
+      await mount(<ReportsPage />, locale);
+      await report('receivables_aging', from, locale);
+      expect(way()!.textContent).toBe(messages[locale].practiceReminders.title);
+      expect(way()!.className).toContain('inlineLink');
+      await report('payables_aging', from, locale);
+      expect(way()).toBeUndefined();
+    }
+    pages.missing = ['/reminders/'];
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect(way()).toBeUndefined();
   });
 
   it('"Go to" leads only to pages of the practice company', async () => {
     pages.samples = ['/reminders/'];
     await mount(dept('sales'), locale);
-    expect(links()).toContain('/records/customer/');
+    expect(links()).toContain('/records/?type=customer');
     expect(links()).not.toContain('/reminders/');
   });
 
@@ -755,6 +790,7 @@ describe.each(['en', 'ar'] as const)('one value that cannot be read breaks its o
     expect(failed()).toBe(1);
     expect(tile.textContent).toContain(p.partFailed);
     expect(tile.textContent).toContain(p.kpis.receivablesVat);
+    expect(tile.textContent).not.toMatch(/NaN|overdue|متأخرة/); // and no number of late invoices is named
     expect(tile.querySelector('bdi')!.textContent).toMatch(/^[\d,]+\.\d\d$/); // the amount itself stays
     expect(await axeClean()).toEqual([]);
     for (const page of [<ReportsPage key="r" />, dept('sales')]) {

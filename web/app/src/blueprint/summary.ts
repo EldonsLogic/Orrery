@@ -3,7 +3,7 @@
 // component turns them into words. Nothing here names the engine, a component or a tool API.
 import { scopeOf } from './access';
 import { layoutFlow } from './flows';
-import { dayName, joinList, languageName, monthDay, numberText, pick, regionName } from './format';
+import { dayName, decimalText, joinList, languageName, monthDay, numberText, pick, regionName } from './format';
 import { summarisePending } from './pending';
 import {
   msg,
@@ -41,9 +41,9 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   const fieldLabel = (entity: string, field: string) => pick(ent(entity)?.fields.find((f) => f.id === field)?.labels, locale, field);
   // An amount is written as on the approval page: the currency first, held left to right in either language.
   const amount = (entity: string, g: BpGuard) => {
-    const number = numberText(g.value, locale, sys);
-    const money = ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency;
-    return money ? `\u2066${money}\u00a0${number}\u2069` : number;
+    const number = g.money ? decimalText(g.money.amount, locale, sys) : numberText(g.value, locale, sys);
+    const money = g.money?.currency ?? (ent(entity)?.fields.find((f) => f.id === g.field)?.type === 'money' && bp.company.locale.currency);
+    return money && number ? `\u2066${money}\u00a0${number}\u2069` : number; // "is filled in" has no amount, so no currency either
   };
   const guardMsg = (entity: string, g: BpGuard): Msg => msg(`guard.${g.op}`, { field: fieldLabel(entity, g.field), value: amount(entity, g) });
 
@@ -67,14 +67,14 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   }
 
   const locations = bp.locations.filter((l) => scope.all || scope.locations.has(l.id));
-  const functions = [...new Set(scope.roles.map((r) => r.function))];
-  const depFns = scope.all ? [...new Set(bp.roles.map((r) => r.function))] : functions;
-  if (locations.length > 0 || depFns.length > 0) {
+  // A department is what the plan holds as one; the work of a role is not a department.
+  const departments = locations.filter((l) => l.kind === 'department');
+  if (locations.length > 0) {
     sections.push({
       id: 'places',
       badges: plain,
-      locations: locations.map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id), kind: msg(`locationKind.${l.kind}`), city: l.city })),
-      departments: depFns.map((f) => ({ id: f, label: msg(`function.${f}`) })),
+      locations: locations.filter((l) => l.kind !== 'department').map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id), kind: msg(`locationKind.${l.kind}`), city: l.city })),
+      departments: departments.map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id) })),
     });
   }
 
@@ -163,7 +163,8 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
           { label: msg('settings.vatFiling'), value: msg(`filing.${v.filingPeriod ?? 'quarterly'}`) },
           { label: msg('settings.vatInclusive'), value: yesNo(v.pricesIncludeVat) },
         ] : []),
-        ...(bp.compliance.eInvoicing ? [{ label: msg('settings.einvoice'), value: msg(`einv.${bp.compliance.eInvoicing.mode}`, { stage: msg(`env.${bp.compliance.eInvoicing.environment ?? 'sandbox'}`) }) }] : []),
+        // Registered and no number yet: e-invoicing is off until the plan has it.
+        ...(bp.compliance.eInvoicing ? [{ label: msg('settings.einvoice'), value: bp.compliance.eInvoicing.mode === 'none' && v?.registered && !bp.company.vatNumber ? msg('einv.waits') : msg(`einv.${bp.compliance.eInvoicing.mode}`, { stage: msg(`env.${bp.compliance.eInvoicing.environment ?? 'sandbox'}`) }) }] : []),
         ...(l.calendar ? [
           { label: msg('settings.calendar'), value: msg(`calendar.${l.calendar.primary}`) },
           { label: msg('settings.calendarSecond'), value: msg(`calendar.${l.calendar.secondaryDisplay ?? 'none'}`) },

@@ -30,11 +30,11 @@ def test_a_line_shows_the_owners_words_and_the_rest_is_assumed(host):  # noqa: F
     got = rows(host)
     for qid, _values, quote in FACTS:
         assert (got[qid]["status"], got[qid]["quote"]) == ("said", quote)
-    assert got["q_sales_order_threshold"]["value"]["en"] == "75,000"
+    assert got["q_sales_order_threshold"]["value"]["en"] == "AED\u00a075,000"
     assert got["q_country"]["value"] == {"en": "United Arab Emirates", "ar": "الإمارات العربية المتحدة"}
-    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "100,000", "ar": "100,000"}}
+    assert got["q_po_threshold"] == {"id": "q_po_threshold", "status": "assumed", "value": {"en": "AED\u00a0100,000", "ar": "AED\u00a0100,000"}}
     assert got["q_cr_number"] == {"id": "q_cr_number", "status": "missing", "value": None}
-    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] is None  # the country decides
+    assert got["q_currency"]["status"] == "assumed" and got["q_currency"]["value"] == {"en": "AED", "ar": "AED"}  # the country decides
     assert "q_vat_filing" not in got  # not registered for VAT: the plan has no such line
 
 
@@ -53,7 +53,7 @@ def test_a_correction_after_the_draft_turns_an_assumed_line_into_the_owners_word
     say(host, words)
     say(host, "yes")
     row = rows(host)["q_po_threshold"]
-    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "20,000", words)
+    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "AED\u00a020,000", words)
 
 
 def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811
@@ -182,9 +182,9 @@ def test_a_word_that_cannot_be_sent_is_left_out_of_the_sentence_and_the_fact_sta
 
 
 def test_a_long_message_without_a_mark_is_shown_whole_and_the_reply_arrives(host, ai):  # noqa: F811
-    """A dictated message has no full stop: each line of the list shows all of it, more than one event of the stream may hold.
+    """A dictated message has no full stop, and it holds a "not": each line of the list shows all of it, more than one event of the stream may hold.
     The owner's "SQL" passes in the later events too."""
-    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days " + "and we sell many kinds of tiles " * 100
+    text = "we are in dubai with 3 branches that teach SQL and customers pay in 45 days not later " + "and we sell many kinds of tiles " * 100
     ids = [q.id for q in CATALOG.questions if q.type == "boolean"][:9]
     ai.on(text, [(q, {CATALOG.get(q).keys[0]: True}, "many kinds of tiles") for q in ids])
     say(host, "hello")
@@ -261,7 +261,7 @@ def test_every_question_is_read_from_the_plan():
     result = plan(ANSWERS)
     got = {r["id"]: r for r in origins(CATALOG, said(ANSWERS), result.blueprint, result.held)}
     assert result.held == () and {q: got[q]["status"] for q in {**ANSWERS, **COMPANY}} == dict.fromkeys({**ANSWERS, **COMPANY}, "said")
-    assert got["q_sales_order_threshold"]["value"]["en"] == "USD 7,000" and got["q_discount_threshold"]["value"]["en"] == "5%"
+    assert got["q_sales_order_threshold"]["value"]["en"] == "USD\u00a07,000" and got["q_discount_threshold"]["value"]["en"] == "5%"
     assert got["q_warehouses"]["status"] == "assumed" and "Branch 3 warehouse" in got["q_warehouses"]["value"]["en"]
     assert {r["status"] for r in got.values()} <= set(STATUSES)
 
@@ -359,3 +359,22 @@ def test_a_vat_answer_of_a_company_not_registered_says_what_it_needs():
         assert lines[qid] == {"id": qid, "status": "held", "value": None, "quote": "my words", "needs": "vat"}
     assert lines["q_vat_registered"]["needs"] == "vat_check"  # nobody answered it: a person checks
     assert not any("needs" in r for q, r in lines.items() if q not in (*said_vat, "q_vat_registered"))
+
+
+@pytest.mark.parametrize("text,first,second,short", [
+    ("Our two shops are in Cairo", "in Cairo", "two shops", True),
+    ("Our two shops are not in Cairo", "in Cairo", "two shops", False),
+    ("Our two shops were only planned in Cairo", "in Cairo", "two shops", False),
+    ("Nobody runs our two shops in Cairo", "in Cairo", "two shops", False),
+    *[(f"We {word} open our two shops in Cairo", "in Cairo", "two shops", False) for word in ("can't", "couldn’t", "wouldn't", "shouldn't", "ain't", "hadn't")],
+    *[(f"محلاتنا في القاهرة {word} نفتح فرعين", "في القاهرة", "فرعين", False) for word in ("ولا", "ولم", "ولن", "فلا", "مش", "مو", "ومش", "وليس", "بلا")]])
+def test_a_sentence_stands_once_in_full_unless_a_word_in_it_turns_the_rest_around(host, ai, text, first, second, short):  # noqa: F811
+    finish(host)
+    ai.on(text, [("q_country", {"country": "eg"}, first), ("q_branches", {"branches": 2}, second)])
+    for q in ("q_country", "q_branches"):
+        session(host).answers.pop(q)
+    reply = say(host, text)
+    assert reply.count(text) == (1 if short else 2) and (f"(you said: “{second}”)" in reply) is short
+    say(host, "yes")
+    row = rows(host)["q_branches"]
+    assert (row["status"], row["around"][0] + row["quote"] + row["around"][1]) == ("said", text)   # the plan keeps the whole sentence

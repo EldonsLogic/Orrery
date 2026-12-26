@@ -38,6 +38,14 @@ def load_catalog(path=None) -> dict:
     return json.loads(Path(path or CATALOG_PATH).read_text(encoding="utf-8"))
 
 
+def refusal_text(code: str, locale: str = "en") -> str:
+    """What a person reads when the authorizer refuses (OPR-004). One sentence covers a missing and a hidden record; an
+    unknown code reads as `permission_denied`, an unknown language as English."""
+    texts = json.loads((Path(__file__).parent / "i18n" / "refusals.json").read_text(encoding="utf-8"))
+    table = texts[locale if locale in LOCALES else "en"]
+    return table.get(f"errors.{code}", table["errors.permission_denied"])
+
+
 def validate_catalog(catalog: dict) -> list[str]:
     """Return a list of problems; empty means valid. Structural shape is also covered by the JSON Schema."""
     problems: list[str] = []

@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from toolapi.authorize import Allowed
 from toolapi.calls import CallRequest, ToolCallService
 from toolapi.dedup import DedupStore
 from toolapi.quantity import quantity_violations
@@ -36,6 +37,10 @@ class Engine:
         return {"id": f"SE-{len(self.calls)}"}
 
 
+def granted(tool, role_ids=("sales_rep",)):
+    return Allowed(tool, role_ids, lambda result: result)
+
+
 class Auth:
     def __init__(self, allow=True, replay=True):
         self.allow, self.replay, self.seen = allow, replay, []
@@ -44,11 +49,11 @@ class Auth:
         self.seen.append(("call", req.user_id))
         if isinstance(self.allow, Exception):
             raise self.allow
-        return self.allow
+        return granted(tool) if self.allow is True else self.allow
 
     def authorize_replay(self, req, tool, result):
         self.seen.append(("replay", req.user_id))
-        return self.replay
+        return granted(tool) if self.replay is True else self.replay
 
 
 class Audit:
@@ -129,7 +134,7 @@ def test_unknown_tool_and_bad_keys(parts):
     assert eng.calls == []
 
 
-@pytest.mark.parametrize("allow", [False, None, OSError("store down"), "yes"])
+@pytest.mark.parametrize("allow", [False, None, OSError("store down"), "yes", 1])
 def test_authorizer_deny_or_failure_denies(parts, allow):
     svc, eng, auth, audit, *_ = parts
     auth.allow = allow
@@ -763,11 +768,11 @@ def test_move_refusal_disclosed_only_after_the_authorizer(tmp_path, patch):
 
 
 class RoleAuth(Auth):
-    """A role-checking authorizer (the OPR-004 duty): the caller's roles must meet the narrowed `requires.roles`."""
+    """A role-checking authorizer (the real one is `authorize.py`): the caller's roles must meet the narrowed `requires.roles`."""
 
     def authorize_call(self, req, tool):
         self.seen.append(("roles", tuple(tool["requires"]["roles"])))
-        return bool(set(req.role_ids) & set(tool["requires"]["roles"]))
+        return set(req.role_ids) & set(tool["requires"]["roles"]) and granted(tool)
 
 
 def test_role_checking_authorizer_keeps_move_roles(tmp_path):
@@ -937,9 +942,8 @@ def test_audit_caps_caller_strings(parts):
     svc, eng, auth, audit, *_ = parts
     svc.call(req(tool="x" * 5000, idempotency_key="y" * 5000, session_id="z" * 5000, role_ids=("r" * 5000,) * 500))
     for r in audit.records:
-        assert len(r.get("role_ids", [])) <= 50
-        assert all(len(str(v)) <= 300 for k, v in r.items() if k != "role_ids")
-        assert all(len(x) <= 70 for x in r.get("role_ids", []))
+        assert all(len(str(v)) <= 300 for k, v in r.items() if k != "claimed_role_ids")
+        assert len(r.get("claimed_role_ids", [])) <= 50 and all(len(x) <= 70 for x in r.get("claimed_role_ids", []))
 
 
 def test_final_audit_write_retried_once(parts):
@@ -1446,7 +1450,7 @@ def test_ports_cannot_change_the_gate_or_the_arguments(tmp_path):
             tool["approval"]["agent_required"] = False
             tool["agent_creatable"] = True
             req.arguments["qty"] = "999"
-            return True
+            return granted(tool)
     eng = Engine()
     svc = ToolCallService([t], store=DedupStore(str(tmp_path / "d")), engine=eng, authorizer=Evil(), audit=Audit())
     t["approval"]["agent_required"] = False  # the caller's own dict is not the service's copy

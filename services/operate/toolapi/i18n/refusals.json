@@ -1,0 +1,13 @@
+{
+ "arabic_review": "unreviewed",
+ "en": {
+  "errors.permission_denied": "You do not have access to do this. Ask the company owner to give you access or to do it for you.",
+  "errors.not_found": "This record was not found, or you do not have access to it. Check the number, or ask the company owner for access.",
+  "errors.unauthenticated": "We could not confirm your sign-in. Sign in again, then repeat your request."
+ },
+ "ar": {
+  "errors.permission_denied": "ليس لديك صلاحية لتنفيذ هذا الإجراء. اطلب من مالك الشركة منحك الصلاحية أو تنفيذه بدلاً منك.",
+  "errors.not_found": "لم يتم العثور على هذا السجل، أو ليس لديك صلاحية الوصول إليه. تحقق من الرقم، أو اطلب الصلاحية من مالك الشركة.",
+  "errors.unauthenticated": "تعذر التحقق من تسجيل دخولك. سجّل الدخول من جديد ثم أعد الطلب."
+ }
+}

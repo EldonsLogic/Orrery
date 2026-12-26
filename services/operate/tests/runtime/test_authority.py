@@ -1,17 +1,24 @@
 """PR #190 review: ADR-0043 at call time (H1), per-transition roles (M1), the propose pre-flight (H3),
 needs-approval outcome (M3), assistant call limit 0 (L1) and audit names (L5)."""
+import copy
+
+import pytest
 from conftest import DEFS, FakeTools, Script, reply, tool
 from runtime import AssistantConfig, Limits, TaintState, ToolResponse, resolve_allowlist
 
+FREE = {"agent_required": False}
 TRANS = tool("sales_order.transition", "R2", entity_class="plain", transitions=[
-    {"id": "deliver", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"]},
-    {"id": "ship", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"]},
+    {"id": "deliver", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"],
+     "approval": FREE},
+    {"id": "ship", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"],
+     "approval": FREE},
     {"id": "close", "kind": "cancel", "risk_class": "R2", "agent_creatable": True, "allowed_roles": ["sales"]},
     {"id": "undo_delivery", "kind": "reversal", "risk_class": "R2", "agent_creatable": True,
      "allowed_roles": ["sales"]},
     {"id": "hold", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"],
      "approval_step": True},
-    {"id": "fast_track", "kind": "approve", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"]},
+    {"id": "fast_track", "kind": "approve", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["sales"],
+     "approval": FREE},
     {"id": "escalate", "kind": "advance", "risk_class": "R1", "agent_creatable": True, "allowed_roles": ["owner"]},
 ])
 TDEFS = [TRANS, tool("sales_order.delete", "R2"), tool("sales_invoice.amend", "R2"),
@@ -109,3 +116,21 @@ def test_r2_cancel_needs_approval_through_port_that_parks(env):
     tools = FakeTools({"purchase_order.cancel": ToolResponse("pending_approval", None, {"id": "ap_1"})})
     r = env.run(Script(reply("", [("purchase_order.cancel", {"id": "PO-1"})])), tools=tools)
     assert r.status == "interrupted" and tools.requests[0].propose
+
+
+@pytest.mark.parametrize("flag", [True, None, "no", 0])
+def test_a_write_that_wants_a_person_is_proposed_not_run(flag):
+    # OPR-004: `approval.agent_required` (Tool API contract 4.1) on the tool or on the chosen move
+    note = tool("note.create", "R1", approval={"agent_required": flag})
+    bare = {k: v for k, v in tool("bare.create", "R1").items() if k != "approval"}
+    read, plain = tool("note.get", approval={"agent_required": flag}), tool("plain.create", "R1")
+    move = copy.deepcopy(TRANS)
+    move["transitions"][0]["approval"] = {"agent_required": flag}
+    held = {**copy.deepcopy(TRANS), "name": "purchase_order.transition", "approval": {"agent_required": flag}}
+    a = resolve_allowlist([note, bare, read, plain, move, held], ("sales",))
+    for d in (_why(a, "note.create"), _why(a, "bare.create"), _why(a, "sales_order.transition", "deliver"),
+              _why(a, "purchase_order.transition", "deliver")):
+        assert (d.kind, d.reason) == ("propose", "agent_required")
+    assert _why(a, "sales_order.transition", "ship").kind == _why(a, "plain.create").kind == "run"
+    assert _why(a, "note.get").kind == ("propose" if flag is True else "run")
+    assert a.menu["note.create"].mode == a.menu["bare.create"].mode == "propose" and a.menu["plain.create"].mode == "run"

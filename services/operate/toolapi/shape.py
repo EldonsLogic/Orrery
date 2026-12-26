@@ -71,6 +71,12 @@ def _id_list(v, allow_empty=True) -> bool:
             and v == sorted(set(v)))
 
 
+def _field_list(v) -> bool:
+    """A sorted list of distinct field ids; `lines.unit_price` is a field of the rows in `lines` (set format 0.3.0)."""
+    return (isinstance(v, list) and bool(v) and all(isinstance(x, str) for x in v) and v == sorted(set(v))
+            and all(len(x.split(".")) <= 2 and all(_ID.match(i) for i in x.split(".")) for x in v))
+
+
 def _keys(obj, want, add, p, what) -> bool:
     if not isinstance(obj, dict):
         add("TAPI-SHAPE-005", p, f"{what} must be an object")
@@ -140,7 +146,7 @@ def _field_access(fa, roles, add, p) -> None:
     for k in sorted(FIELD_ACCESS_KEYS):
         m = fa[k]
         if not (isinstance(m, dict) and set(m) <= set(roles)
-                and all(_id_list(v, allow_empty=False) for v in m.values())):
+                and all(_field_list(v) for v in m.values())):
             add("TAPI-SHAPE-005", f"{p}/{k}", "must map the tool's roles to sorted lists of distinct field ids")
 
 

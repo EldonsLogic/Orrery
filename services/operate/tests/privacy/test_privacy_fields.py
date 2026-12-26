@@ -38,6 +38,16 @@ def test_hidden_by_any_caller_role_is_dropped():
     assert "department" not in out and out["employee_name"] == "Sara"
 
 
+def test_a_hidden_field_of_a_row_is_dropped_from_the_rows_only():
+    row = {"type": "object", "properties": {"note": {"type": "string"}, "city": {"type": "string"}}}
+    schema = {"type": "object", "properties": {**ROW["properties"], "note": {"type": "string"}, "trips": {"type": "array", "items": row}}}
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}}}
+    rows = {**get, "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": schema}}}}
+    record = {"id": "EMP-7", "note": "shown", "trips": [{"note": "CANARY", "city": "Jeddah"}]}
+    want = {"id": "EMP-7", "note": "shown", "trips": [{"city": "Jeddah"}]}
+    assert filter_result(get, ("hr",), record) == want and filter_result(rows, ("hr",), {"rows": [record]}) == {"rows": [want]}
+
+
 def test_list_rows_filtered_and_bad_rows_left_out():
     out = filter_result(EMPLOYEE_LIST, ("hr",), {"rows": [RECORD, "junk", RECORD], "next_cursor": "c2"})
     assert out["next_cursor"] == "c2" and len(out["rows"]) == 2

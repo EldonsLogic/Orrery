@@ -66,7 +66,8 @@ def _hidden(tool_def: dict, role_ids) -> frozenset | None:
     return frozenset(out)
 
 
-def _keep(value, schema, hidden: frozenset, depth: int, entity=None):
+def _keep(value, schema, hidden: frozenset, depth: int, entity=None, inside: str = ""):
+    """`hidden` holds field ids, dropped at any depth, and `lines.unit_price`: a field of the rows directly in `lines`."""
     if depth > MAX_DEPTH or not isinstance(schema, dict):
         return None
     if isinstance(value, dict):
@@ -76,15 +77,15 @@ def _keep(value, schema, hidden: frozenset, depth: int, entity=None):
         out = {}
         for k, v in value.items():
             s = props.get(k)
-            if s is None or k in hidden or field_class(k, s, entity) in P.EXCLUDED_BY_DEFAULT:
+            if s is None or k in hidden or f"{inside}.{k}" in hidden or field_class(k, s, entity) in P.EXCLUDED_BY_DEFAULT:
                 continue
-            kept = _keep(v, s, hidden, depth + 1, entity)
+            kept = _keep(v, s, hidden, depth + 1, entity, k)
             if kept is not None or v is None:
                 out[k] = kept
         return out
     if isinstance(value, list):
         items = schema.get("items")
-        return [x for x in (_keep(v, items, hidden, depth + 1, entity) for v in value) if x is not None]
+        return [x for x in (_keep(v, items, hidden, depth + 1, entity, inside) for v in value) if x is not None]
     if schema.get("type") in ("object", "array") or "properties" in schema or "items" in schema:
         return None  # a scalar where the schema expects a record or a list: wrong shape, left out
     return value if isinstance(value, (str, int, float, bool)) else None

@@ -24,6 +24,10 @@ On the own-account slice on top of #1059 (head fe4963af): merged the card 15 cha
 ## Third commit: country pack versions and times take ASCII digits only
 - `components/compliance/country_pack/loader.py` (`SEMVER_RE`) and `pack.schema.json` (`$defs.semver`, `$defs.timeOfDay`): `\d` becomes `[0-9]`, so a version or a time written with other digit scripts is refused; new `tests/test_ascii_digits.py`. Red without the code change: 5 subtests fail. The country pack folder: 320 OK (CI's `discover` picks the new file up).
 
+## Fourth commit: the words after the advisor's check
+- The Arabic draft sentence now says "if one of these rows is not the VAT" (it read "if none of these rows is"). Both new labels add the way out for an account without a type, in the words of `uae_tax_row_account_type_blank`: set the type in the chart of accounts, or ask whoever keeps it. `uae-tax-invoice.md` names one more honest case: freight or a fee charged as a percentage on an account without a type (the engine's UAE chart has "Shipping & Handling" without one).
+- Old against new, fe4963af against this head: 2688 synthetic invoices (7 row kinds x 6 accounts x amount 0 or not x VAT row at 5, 15, 0 % or none x rate on the row or only on the line x 4 file states), plus one failed read at each position with both files signed. Nothing refused before posts; unsigned identical; 36 newly refused, each with `uae_tax_row_on_other_tax_account`; no failed-read run posts. The same run for #1027 (32 newly refused) and #1049 (32) against their starts: nothing loosened.
+
 ## Decisions
 - None new. ADR-0148 not changed here.
 

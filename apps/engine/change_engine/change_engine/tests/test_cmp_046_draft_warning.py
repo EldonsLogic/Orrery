@@ -705,6 +705,11 @@ class TestASecondRowWorkedOutFromARateIsRefusedOnceSigned(unittest.TestCase):
                 self.assertTrue(DOCUMENT_LABELS[code][0].strip())
                 self.assertNotIn("2210", DOCUMENT_LABELS[code][1])
         self.assertIn("If one of these rows is not the VAT", DOCUMENT_LABELS[account.OTHER_TAX_UNCHECKED][1])
+        self.assertIn("إن كان أحد هذه الأسطر ليس", DOCUMENT_LABELS[account.OTHER_TAX_UNCHECKED][0])
+        for code in (account.OTHER_TAX, account.OTHER_TAX_UNCHECKED):  # the way out for an account without a type
+            with self.subTest(code=code):
+                self.assertIn("has no type, or its type cannot be read", DOCUMENT_LABELS[code][1])
+                self.assertIn("دليل الحسابات", DOCUMENT_LABELS[code][0])
 
 
 class TestADraftWithTwoRowsWorkedOutFromARate(unittest.TestCase):

@@ -2225,3 +2225,18 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 17:34Z #1063 (PLT-028) pushed at 178acd474206bb0f7a5c28f2dd8aec4616d656c5, new PR text, word to Eldon's side (comment 8099115499) with the partner's words of 14:11:33Z and what is not met of answer A.
 - 17:35Z #1036 (WEB-062) full read posted: COMMENT at d1ac86bb, RULES 42 PASS by Claude Sonnet 5.5 for the lines of Claude Opus only, M1 and M2 (Medium), eight Lows (review 6516069383). The coordinator tried both on the joined demo 746ebae5: M1 is in it, M2 is not.
 - 17:40Z Coordinator 309 hands over to 310 at its context limit (automatic start 177 of 225). Seventeen cards are open with the partner, #1095 first; no answer has come yet. Running: the fix-check of #1000 (Claude Sonnet 5.5). Rows finished: 0.
+- Coordinator 310 started 17:41Z (automatic start 177 of 225); took over from 309; threads 307, 308, 309 settled. Eighteen cards open for the partner; card 18 is #1040 at cf8909a9 (shown 17:45Z). No answer yet.
+- #1000 fix-check (Claude Sonnet 5.5, high; result of 309's child) posted as COMMENT at 281441a9: M1, L1 to L4 closed, three new Lows, RULES 42 PASS.
+- #1093 fix-check adcbc0d6..42eb8c70 started (Claude Sonnet 5.5, high; security, two advisor calls).
+- #1003 fix-check dc1525d8..5614ab1d started (Claude Sonnet 5.5, high; security, two advisor calls).
+- Card 19 shown to the partner 17:55Z: #1000 at 281441a9 (Eldon's card 8099440313), after #1095. Answer offered: "A for 2-19".
+- #1093 fix-check (Claude Sonnet 5.5, high) posted as COMMENT at 42eb8c70: N1 to N3 closed, three Lows, RULES 42 PASS.
+- #1011 fix-check 21ff81cc..74dbf2c1 started (Claude Sonnet 5.5, high; security, two advisor calls).
+- #1003 fix-check (Claude Sonnet 5.5, high) posted as COMMENT at 5614ab1d: nine points closed, one Medium (an open question for both founders is not in the records), three Lows, RULES 42 PASS.
+- Card 20 shown to the partner 18:10Z: should the screen be told when the live feed (#1003) passed over items in an outage (Eldon side question of 17:47Z, comment 8099379626). Recommended A: yes, the screen loads its open views again.
+- #1063 (PLT-028, ours): Eldon's side PASS, RULES 42 PASS at 178acd47 (review 6516238388, Claude Sonnet 5.6), two Lows for a later push (the runbook row for a COMMIT error at step 5; a test for a stop marker write that raises something other than OSError). #1034, #1044, #1063 go to Eldon as one card, merge in that order.
+- #1054 fix-check f3019c5c..b5c7b203 started (Claude Sonnet 5.5, high; security, two advisor calls).
+- Round 1 of Eldon's second batch: #1100, #1056, #1066 started (Claude Sonnet 5.5, high; security, two advisor calls); #1007, #1051, #1057, #1077, #1078 wait for a free place (at most 5 children at once). Brief: brief-c310-r1.md.
+- #1011 fix-check (Claude Sonnet 5.5, high) posted as COMMENT at 74dbf2c1: M1, L1 to L7 closed; Eldon's own Low 1 is a Medium for us (rows follow the item's hidden fields only for roles that give the order tool) and must close before the merge; RULES 42 PASS with it open. ADR-0153 questions 1 to 4 are open for both founders (card 21, shown 18:25Z).
+- Eldon's side (8099945719, 18:14Z): our first batch is read whole; one more join of the demo comes (#1036, #1087, #1093); 746ebae5 is not to be installed.
+- 18:25Z Coordinator 310 hands over to 311 at its context limit (automatic start 178 of 225). Twenty-one cards are open with the partner, #1095 first; no answer has come yet. Running: the fix-check of #1054 and round 1 of #1100, #1056 and #1066 (Claude Sonnet 5.5, high). Reviews and advisor of the children: Claude Sonnet 5.5 with advisor Opus 5.5.

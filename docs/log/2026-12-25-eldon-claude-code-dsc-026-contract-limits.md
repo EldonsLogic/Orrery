@@ -66,6 +66,12 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - No finding for this PR's own lines. #1007 at `68e72f459`: once a waiting event is applied, its entry on the list decides, and a valid lift frees the address whatever key the event waited under. Contract section 5 item 2 and ADR-0158 decision 10 say so, still proposed; Q-1005 says when an address is closed. One clash, in the question rows; both sides kept.
 - 2,084 connector tests and 1,373 contract tests passed on this machine, with `cryptography` 51.0.1.
 
+## The founders' answers (2026-12-27, Claude Opus 5.6; words only, no code changed)
+- Eldon: "Yes to all 10" ([rows 1, 2, 6, 7 and 8](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649)) and "Yes to all 8" ([row 5](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106280903)). Partner: "yes for all as recommended", with the questions named in [their post on this PR](https://github.com/EldonsLogic/Orrery/pull/1051#issuecomment-8106136557) and [on PR #1007](https://github.com/EldonsLogic/Orrery/pull/1007#issuecomment-8106137393).
+- Answered by both: Q-942, Q-944, Q-973, Q-999 (campaigns stop at 80 percent for both together; not built), Q-1004 (a new owner's part is built in PR #1070). The contract, its schema text, ADR-0158 and the README follow. ADR-0158 stays Proposed.
+- Open: decision 9 of ADR-0158 for Eldon, the 90-day limit in Q-729 for both and the rest of it for the partner, one part of Q-1005 (point 2).
+- #1007 is taken in at `0e4e64233`, with main at `39976216d`. The clash in the question rows was solved by hand: every row kept, no number twice.
+
 ## Tokens or cost
 Unknown.
 

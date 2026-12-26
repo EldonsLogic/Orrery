@@ -75,7 +75,7 @@
       "sendBack": "Send back",
       "reason": "What needs to change?",
       "required": "(required)",
-      "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
+      "approvedNow": "Approved on this screen. Sample data: nothing was entered or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
     },
@@ -481,7 +481,10 @@
       "event": {
         "created": "{name} created this record",
         "updated": "{name} changed this record",
-        "state": "{name} moved it to"
+        "state": "{name} moved it to",
+        "noApproval": "It needed no approval",
+        "approvedInvoice": "You approved the invoice",
+        "approvedPayment": "You approved the payment"
       },
       "actionsLabel": "Record actions",
       "yes": "Yes",
@@ -658,7 +661,29 @@
   },
   "shell": {
     "group": {
-      "welcome": "Welcome back"
+      "heading": {
+        "plan": "Your plan",
+        "practice": "Your practice company",
+        "more": "More of the product",
+        "team": "What our own team uses"
+      },
+      "notice": {
+        "practice": "Sample records for your plan. No real system has been built.",
+        "more": "Sample company, not your plan. Nothing here is saved or sent.",
+        "team": "What our own team would use. Sample customers. Nothing here is saved or sent.",
+        "short": {
+          "practice": "No real system has been built.",
+          "more": "Sample company, not your plan.",
+          "team": "What our own team would use. Sample customers."
+        }
+      },
+      "onboarding": "Getting started",
+      "console": "Staff console",
+      "welcome": "Welcome back",
+      "email": "Email builder",
+      "below": "More pages below",
+      "notSaved": "This is a sample: nothing was saved.",
+      "notSent": "{name} stays in your browser: nothing was uploaded."
     },
     "skip": "Skip to main content",
     "nav": {
@@ -684,7 +709,8 @@
       "departments": "Departments",
       "reports": "Reports",
       "inbox": "Inbox",
-      "approval": "Owner approval"
+      "approval": "Owner approval",
+      "approvals": "Approvals"
     },
     "workspace": {
       "label": "Workspace",
@@ -917,6 +943,7 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
+      "demoNote": "This card shows the result of the buyer VAT number check for a made-up buyer.",
       "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
       "sample": "Sample buyer",
       "run": "Check buyer VAT number",
@@ -1294,7 +1321,7 @@
     "language": "Language",
     "nav": {
       "label": "Console",
-      "tenants": "Tenants",
+      "tenants": "Customers",
       "grants": "Support access",
       "audit": "Audit trail",
       "components": "Component requests",
@@ -1308,7 +1335,7 @@
     },
     "roles": {
       "support": "Support",
-      "tenant_admin_staff": "Tenant admin staff",
+      "tenant_admin_staff": "Customer admin staff",
       "security": "Security",
       "owner": "Owner"
     },
@@ -1349,23 +1376,23 @@
     },
     "banner": {
       "title": "You are inside {tenant} under a support grant",
-      "body": "Everything you do here is recorded and visible to the tenant.",
+      "body": "Everything you do here is recorded and visible to the customer.",
       "scope": "Scope: {scope}.",
       "timeLeft": "Time left:",
       "low": "Less than ten minutes remain.",
-      "leave": "Leave tenant",
+      "leave": "Leave this customer",
       "critical": "Less than one minute remains."
     },
     "tenants": {
-      "title": "Tenants",
+      "title": "Customers",
       "intro": "Metadata only: plan, status, region and health. Customer data stays hidden unless a support grant is approved.",
       "search": "Search by name or id",
       "status": "Status",
       "region": "Region",
       "health": "Health",
       "any": "Any",
-      "caption": "Tenants",
-      "empty": "No tenants match.",
+      "caption": "Customers",
+      "empty": "No customers match.",
       "col": {
         "name": "Company",
         "plan": "Plan",
@@ -1377,17 +1404,17 @@
       "enter": "Enter under grant",
       "noGrant": "No approved grant",
       "refusedTitle": "Entry refused",
-      "refusedBody": "There is no live approved grant for you in this tenant."
+      "refusedBody": "There is no live approved grant for you with this customer."
     },
     "grants": {
       "title": "Support access",
-      "intro": "Staff reach a tenant only through a grant that the tenant's owner or admin approves, with a time limit. You can request access here and see its state; staff cannot approve or revoke.",
+      "intro": "Staff reach a customer only through a grant that the customer's owner or admin approves, with a time limit. You can request access here and see its state; staff cannot approve or revoke.",
       "notSentTitle": "Not sent",
       "notWired": "This action was not executed: the identity service is not connected yet.",
       "newTitle": "Request access",
       "form": {
-        "tenant": "Tenant",
-        "choose": "Choose a tenant",
+        "tenant": "Customer",
+        "choose": "Choose a customer",
         "reason": "Reason",
         "reasonHint": "Required, up to {max} characters.",
         "scope": "Scope",
@@ -1396,11 +1423,11 @@
         "submit": "Request access"
       },
       "error": {
-        "tenant": "Choose an open tenant (trial or active).",
+        "tenant": "Choose a customer with an open account (trial or active).",
         "reason": "Give a reason within the length limit.",
         "scope": "Choose at least one scope item.",
         "duration": "Enter a whole number of minutes within the limit.",
-        "cap": "Too many pending requests for this tenant.",
+        "cap": "Too many pending requests for this customer.",
         "forbidden": "Your role cannot request access."
       },
       "section": {
@@ -1410,7 +1437,7 @@
       },
       "empty": "Nothing here.",
       "col": {
-        "tenant": "Tenant",
+        "tenant": "Customer",
         "staff": "Staff member",
         "scope": "Scope",
         "reason": "Reason",
@@ -1425,12 +1452,12 @@
         "expired": "Expired",
         "lapsed": "Not approved in time"
       },
-      "awaitingApproval": "Awaiting tenant approval"
+      "awaitingApproval": "Awaiting customer approval"
     },
     "audit": {
       "title": "Audit trail",
-      "intro": "Grant and access events. Read only. The tenant sees the same events.",
-      "tenant": "Tenant",
+      "intro": "Grant and access events. Read only. The customer sees the same events.",
+      "tenant": "Customer",
       "actor": "Actor",
       "action": "Action",
       "any": "Any",
@@ -1441,7 +1468,7 @@
         "action": "Action",
         "decision": "Decision",
         "actor": "Actor",
-        "tenant": "Tenant",
+        "tenant": "Customer",
         "code": "Code"
       },
       "decision": {
@@ -1453,7 +1480,7 @@
         "support_approve": "Approval attempt",
         "support_granted": "Access granted",
         "support_revoke": "Access revoked",
-        "support_access": "Tenant access check",
+        "support_access": "Customer access check",
         "unknown": "Other action ({code})"
       }
     },
@@ -1475,7 +1502,7 @@
       "title": "Component requests",
       "intro": "Drafts of new components that no library component covers. Agents propose, people decide. Nothing here builds anything: an approval only records your decision.",
       "serverNote": "The buttons below only send your decision to the server. The server decides who may act and enforces the reviewer role, separation of duties (the requester, drafter, submitter and anyone who attested may not approve) and MFA step-up. A button that is on can still be refused.",
-      "plainTextNote": "Everything from a model or a tenant is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
+      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
       "none": "None",
       "yes": "Yes",
       "no": "No",
@@ -1500,7 +1527,7 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured.",
         "CRQ-023": "A human may not attest plain for a draft with a money field.",
         "CRQ-024": "A human risk-class attestation is needed first.",
-        "CRQ-020": "Not shown to be general: too few tenants and no human attestation."
+        "CRQ-020": "Not shown to be general: too few customers and no human attestation."
       },
       "filter": {
         "status": "Status",
@@ -1509,7 +1536,7 @@
       "list": {
         "caption": "Component requests",
         "empty": "No component requests match this filter.",
-        "tenants": "Tenants with evidence: {n}"
+        "tenants": "Customers with evidence: {n}"
       },
       "detail": {
         "back": "Back to the list",
@@ -1643,27 +1670,34 @@
         "title": "Generalisation",
         "met": "Shown general",
         "notMet": "Not shown general",
-        "count": "Tenants with evidence: {n}, needed: {min}",
+        "count": "Customers with evidence: {n}, needed: {min}",
         "attested": "A person attested it is general:",
         "notAttested": "No person attested it is general.",
         "rationale": "Model rationale",
         "rationaleNote": "Display text only. It proves nothing.",
-        "tenantSpecific": "Says tenant specific"
+        "tenantSpecific": "Says customer specific"
       },
       "evidence": {
-        "title": "Evidence by tenant",
-        "note": "Tenants are opaque references, never names. Evidence is never merged across tenants.",
-        "none": "No tenant evidence.",
-        "tenant": "Tenant"
+        "title": "Evidence by customer",
+        "note": "Customers are opaque references, never names. Evidence is never merged across customers.",
+        "none": "No customer evidence.",
+        "tenant": "Customer"
       },
       "history": {
-        "title": "History"
+        "title": "History",
+        "detail": {
+          "tenant": "Customer",
+          "tenants": "Customers"
+        }
       },
       "stepUp": {
         "title": "MFA step-up (placeholder)",
         "body": "The server will ask for a fresh MFA check before it records this decision (ADR-0047). Step-up is not wired in this screen yet, so the request goes without it and the server may refuse.",
         "confirm": "Send decision",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "demoTitle": "A fresh check of who decides",
+        "demoBody": "In real use the staff member will have to prove again who they are before the decision counts. That check is not connected to this screen yet. This sample sends nothing.",
+        "demoConfirm": "Continue"
       },
       "actions": {
         "title": "Decisions",
@@ -1696,8 +1730,9 @@
           "separation": "You asked for, drafted, submitted or attested this request, so you may not decide it (separation of duties).",
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
-          "no_generalisation": "Too few tenants with evidence and no person attested it is general."
-        }
+          "no_generalisation": "Too few customers with evidence and no person attested it is general."
+        },
+        "demoNote": "A button is off, with the reason under it, when this person may not act."
       },
       "reason": {
         "CRQ-001": "This request touches the ledger, tax, e-invoicing, payroll maths or audit. Only an engineer builds it, by hand",
@@ -1708,7 +1743,7 @@
         "CRQ-006": "The draft asks for a ledger, tax, stock or permission effect, or an action agents may not own",
         "CRQ-007": "The library already provides this need",
         "CRQ-008": "Duplicate request: the existing request is returned",
-        "CRQ-009": "The draft gives no generalisation rationale or says it is tenant specific",
+        "CRQ-009": "The draft gives no generalisation rationale or says it is customer specific",
         "CRQ-010": "This status change is not allowed",
         "CRQ-011": "Only a verified human reviewer may decide",
         "CRQ-012": "The requester, the person who ran the draft or the submitter may not decide",
@@ -1719,20 +1754,35 @@
         "CRQ-017": "Untrusted text was replaced by a safe id",
         "CRQ-018": "No reviewed class for this need. An engineer classifies or builds it by hand",
         "CRQ-019": "The stored request record is malformed or inconsistent",
-        "CRQ-020": "Not shown to be generalisable: too few distinct tenants and no human attestation",
-        "CRQ-021": "The same session supplied more than one tenant",
+        "CRQ-020": "Not shown to be generalisable: too few distinct customers and no human attestation",
+        "CRQ-021": "The same session supplied more than one customer",
         "CRQ-022": "The record seal is wrong, or no integrity key is configured to trust an approval",
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
+      },
+      "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
+      "sample": {
+        "visit_log": "Visit log",
+        "need_1b2c3d4e": "A text that tries to give orders (test)",
+        "price_list": "Price list",
+        "site_checklist": "Site checklist",
+        "asset_register": "Asset register",
+        "training_record": "Training record",
+        "meeting_notes": "Meeting notes",
+        "complaint_log": "Complaint log",
+        "duplicate_register": "Second asset register",
+        "payroll_runs": "Payroll runs",
+        "safety_incident": "Safety incident"
       }
     },
     "realm": {
       "label": "Staff realm",
-      "note": "Internal tools. Customers never see this area."
+      "note": "Internal tools. Customers never see this area.",
+      "demoNote": "Internal tools. In real use, customers never see this area."
     },
     "packs": {
       "title": "Country pack publishing",
-      "intro": "Turn a law change into a published country pack version. Two different people sign off first: a named market accountant and a founder. Nothing here edits a tenant's values.",
+      "intro": "Turn a law change into a published country pack version. Two different people sign off first: a named market accountant and a founder. Nothing here edits a customer's values.",
       "sampleNote": "Sample data: these drafts are invented and nothing is published to real customers.",
       "loading": "Loading pack drafts",
       "noAccess": {
@@ -1793,7 +1843,7 @@
           "statutory": "Statutory",
           "product_choice": "Product choice"
         },
-        "locked": "Statutory values are locked for every tenant. They change only through a new published version."
+        "locked": "Statutory values are locked for every customer. They change only through a new published version."
       },
       "roles": {
         "market_accountant": "Market accountant",
@@ -1828,7 +1878,7 @@
       },
       "publishConfirm": {
         "title": "Publish this version?",
-        "body": "Version {version} for {country} becomes the published pack. This cannot be undone. Tenant upgrades are scheduled separately.",
+        "body": "Version {version} for {country} becomes the published pack. This cannot be undone. Customer upgrades are scheduled separately.",
         "confirm": "Publish now"
       },
       "cancel": "Cancel",
@@ -2037,7 +2087,7 @@
       },
       "review": {
         "title": "You review before anything changes",
-        "body": "You and your accountant see the draft plan, the money postings and the taxes before it is applied.",
+        "body": "You and your accountant see the draft plan, the accounting entries and the taxes before it is applied.",
         "points": [
           "Every change is listed and can be rolled back.",
           "Money, tax and invoice calculations are done by fixed rules, not by the assistant.",
@@ -2052,6 +2102,11 @@
           "You can return to this guide from the help menu."
         ]
       }
+    },
+    "demo": {
+      "documentsBody": "Lists you already have, such as customers and items, save you typing.",
+      "documentsPoint": "Bring in a list of customers or items on the Records page.",
+      "readyPoint": "You can return to this guide from the menu."
     },
     "eyebrow": "Getting started",
     "reassure": "Nothing goes live without your approval.",
@@ -2095,6 +2150,10 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "reports": "Reports",
+      "departments": "Departments",
+      "branding": "Branding",
+      "documents": "Document templates",
       "payroll": "Payroll",
       "marketing": "Marketing",
       "manufacturing": "Manufacturing",
@@ -2108,7 +2167,8 @@
       "login": "Sign in",
       "reset-password": "Reset password",
       "projects": "Projects",
-      "inbox": "Inbox"
+      "inbox": "Inbox",
+      "approval": "Owner approval"
     }
   },
   "notCovered": {
@@ -2119,6 +2179,7 @@
     "person": "You described your business in your own words: <q>“{words}”</q>. We have no list for it, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
     "personNoWords": "None of our kinds of business is yours, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
     "unknown": "You have not told us what kind of business you run, so we cannot say what is missing. The plan is built for buying, storing and selling goods.",
+    "notPriced": "What is missing has no price: the planned price is for this plan only.",
     "unavailable": "The list of what the plan does not cover could not be loaded. Reload this page before you decide."
   },
   "planOrigins": {
@@ -2183,12 +2244,66 @@
     }
   },
   "ownerApproval": {
+    "try": {
+      "title": "Try your plan",
+      "intro": "See who must approve an order or a discount. The answer comes from the approved plan.",
+      "first": "You can try your plan here once you have approved it.",
+      "example": "This page is only an example: no order is created and nobody is asked.",
+      "kind": {
+        "label": "What to try",
+        "sales_order": "A sales order",
+        "discount": "A discount on a sales order",
+        "purchase_order": "A purchase order"
+      },
+      "field": {
+        "sales_order": "Order amount",
+        "discount": "Discount in percent",
+        "purchase_order": "Purchase order amount"
+      },
+      "hint": {
+        "sales_order": "For example 80,000. The order has no discount.",
+        "discount": "For example 12. The order amount is not counted here.",
+        "purchase_order": "For example 120,000."
+      },
+      "submit": "See who approves",
+      "needed": {
+        "sales_order": "A sales order of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}",
+        "discount": "A discount of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}",
+        "purchase_order": "A purchase order of {amount} {steps, plural, one {waits for approval from:} other {needs these approvals, in this order:}}"
+      },
+      "free": {
+        "sales_order": "A sales order of {amount} needs no approval.",
+        "discount": "A discount of {amount} needs no approval.",
+        "purchase_order": "A purchase order of {amount} needs no approval."
+      },
+      "none": {
+        "sales_order": "Your plan has no approval rule for the amount of a sales order, so nobody has to approve it.",
+        "discount": "Your plan has no approval rule for discounts, so nobody has to approve one.",
+        "purchase_order": "Your plan has no approval rule for purchase orders, so nobody has to approve one."
+      },
+      "discountOnly": "This answer is about the discount only. The amount of the order is not counted, and it may need an approval of its own.",
+      "passes": "If there is no answer in {hours, plural, one {# hour} other {# hours}}, it passes to: {role}.",
+      "limit": "Your plan asks for approval above {limit}.",
+      "rule": "The line of your plan that decides this: <link>{rules}</link>.",
+      "assumed": "{count, plural, one {You did not talk about this in the chat, so the plan uses a usual setting:} other {You did not talk about these in the chat, so the plan uses usual settings:}}",
+      "change": "{count, plural, one {To change it, say so in the chat.} other {To change them, say so in the chat.}} A changed plan needs a new approval.",
+      "held": "You said something different about this, and your plan does not hold it. A person has to add it:",
+      "heldLine": "{line}: you said “{quote}”.",
+      "heldUses": "The plan uses {value}.",
+      "notBuilt": "What you type here is only an example: no order is created and nobody is asked. The answer shows what your approved plan says. No system has been built from it.",
+      "error": {
+        "amount": "Type a number above zero with at most two decimals, for example 80,000 or 80,000.50.",
+        "percent": "Type a percent from 0 to 100 with at most two decimals, for example 12 or 7.5.",
+        "not_approved": "This plan is not approved. Reload the page and approve it first.",
+        "generic": "That did not work. Wait a few seconds, then try again."
+      }
+    },
     "company": {
       "legal_name": "Company name",
       "trade_name": "Trading name"
     },
     "cost": {
-      "planned": "AED 2,000 a month, planned",
+      "planned": "AED 2,000 a month, planned, before VAT. This is not a final offer.",
       "unpriced": "Some items have no price yet. They are not in the total.",
       "incomplete": "This price is not complete.",
       "placeholder": "These prices are examples, not our real prices.",
@@ -2268,6 +2383,7 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one.",
       "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was recorded.",
+      "busy": "The demo is busy at this moment. Nothing was recorded. Wait a few seconds, then try again.",
       "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was recorded.",
       "code_missing": "Type the 6-digit code first. Nothing was sent.",
       "session_expired": "The demo session ended after a long pause. Restart the demo host, add the new account to your authenticator app, then reload this page. Nothing was recorded."
@@ -2521,7 +2637,7 @@
       "toChat": "Open the chat",
       "code": "Code from your authenticator app",
       "codeHint": "Each decision needs a new 6-digit code. Type it, then send your decision.",
-      "examples": "The list of covered items and the prices are examples."
+      "examples": "The list of covered items is an example."
     },
     "module": {
       "compliance": {
@@ -2954,6 +3070,11 @@
       "consent": "Consent",
       "recorded": "Recorded",
       "canReceive": "Marketing consent"
+    },
+    "sample": {
+      "spring_offer_v1": "Spring offer message",
+      "ramadan_greeting_v2": "Ramadan greeting",
+      "internal_test": "Internal test"
     }
   },
   "inbox": {
@@ -2963,6 +3084,7 @@
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
     "instagram": "Instagram messages are not available yet.",
+    "demoChannels": "This inbox is for WhatsApp, Facebook Messenger and SMS.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -3012,6 +3134,9 @@
       "noWindow": "Only an approved template can be sent.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
+    },
+    "sample": {
+      "order_update_v1": "Order update"
     }
   },
   "emailBuilder": {
@@ -3109,6 +3234,7 @@
     "test": {
       "title": "Send yourself a test",
       "about": "A test goes only to your own address, <name></name>. You cannot add other people.",
+      "aboutYou": "A test goes only to your own address. You cannot add other people.",
       "button": "Send me a test",
       "done": "This is sample data, so no email was sent."
     },
@@ -3159,6 +3285,7 @@
     "signIn": {
       "title": "Try Seshna",
       "intro": "You play the owner of a trading company. Describe it, read the plan Seshna drafts, then approve it. It takes about 10 minutes.",
+      "toPasscode": "To the passcode",
       "passcode": "Passcode",
       "passcodeHint": "It came with the link.",
       "agree": "If you open the demo, you agree to this.",
@@ -3171,8 +3298,13 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "busy": "The demo is busy at this moment. Wait a few seconds, then try again.",
         "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
+      },
+      "ended": {
+        "title": "This demo has ended.",
+        "text": "Write to <mail>hello@seshna.com</mail>."
       }
     },
     "notice": {
@@ -3182,24 +3314,26 @@
       },
       "keep": {
         "label": "We keep",
-        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or now with Start again or Sign out. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. Backups are gone after 7 days."
+        "text": "Your words, plan and practice company, in Frankfurt, with the phone numbers and emails we recognise hidden. Deleted 30 days after your last visit, or at once with Start again or Sign out. Backups keep them for 7 more days. To limit use we also keep a scrambled form of your internet address until 30 days after your last visit, even after Start again or Sign out. The company that hosts the demo may log the address itself."
       },
       "ai": {
         "label": "AI copy",
-        "text": "The AI provider may keep a copy of what it receives, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
+        "text": "The AI provider may keep a copy of what it receives, abroad, in the United States, for up to 30 days. Longer in some cases, such as up to 2 years if its safety checks flag it. Start again and Sign out do not delete it."
       },
       "yes": {
         "label": "Your yes"
       }
     },
-    "help": "Something not working? Write to <mail>hello@seshna.com</mail>.",
+    "help": "A question about your data, or something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
-      "ask": "Delete your answers and everything made from them, and start again?",
+      "ask": "Delete your answers and everything made from them, and start again? Some things are deleted later: see “More”.",
       "yes": "Delete and start again",
       "no": "Keep them",
-      "error": "That did not work. Wait a few seconds, then try again."
+      "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
+      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again."
     },
+    "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
     "loading": "Opening the demo",
     "error": "This page could not be loaded. Reload it, or write to hello@seshna.com.",
     "chat": {
@@ -3238,11 +3372,12 @@
     "signOut": {
       "open": "Sign out",
       "why": "On a shared computer, sign out when you finish.",
-      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them in the demo after that. Some things are deleted later: see “More”.",
       "yes": "Delete and sign out"
     }
   },
   "practice": {
+    "nav": "Build and test month",
     "title": "Your practice company",
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
@@ -3521,7 +3656,7 @@
   "settingsUsers": {
     "title": "Users and roles",
     "intro": "Who works in this company, and what each role may see and do. Branches and departments come with the role.",
-    "sample": "These are sample people. You can preview a role change, but you cannot save one yet.",
+    "sample": "These are sample people. You can preview a role change here. Nothing is saved.",
     "noAccess": {
       "title": "You do not have access",
       "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
@@ -3604,7 +3739,10 @@
     "qrNote": "This is the phase 1 QR code of the Saudi e-invoicing rules.",
     "note": "Preview: these examples were made in a test. A native Arabic reader has not checked the wording. This example was not sent to a tax authority.",
     "band": "Example, not a valid tax document",
-    "unreadable": "This example could not be shown."
+    "unreadable": "This example could not be shown.",
+    "fullSize": "Full size",
+    "fit": "Fit the screen",
+    "sideways": "The page is wider than the screen: move it sideways."
   },
   "demoFiles": {
     "title": "Bring your files",

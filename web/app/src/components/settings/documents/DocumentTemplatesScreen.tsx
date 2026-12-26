@@ -5,77 +5,73 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden } from '../../../ui';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
+import { createHttpDocumentTemplatesPort } from '../../../settings/documents/httpPort';
 import {
-  BUYER_SAMPLES,
   FOOTER_LOCALES,
   FOOTER_MAX,
   LOCKED_REGIONS,
   LOGO_PLACEMENTS,
+  SAVE_REFUSALS,
   TEMPLATE_KINDS,
   createLatestBuyerVatCheck,
   footerLocaleOk,
   createFakeDocumentTemplatesPort,
-  type BuyerSample,
+  isPrintable,
   type BuyerVatCode,
   type DocumentTemplatesPort,
-  type DocumentTemplatesSettings,
+  type SavedTemplates,
   type LogoPlacement,
   type TemplateKind,
 } from '../../../settings/documents/port';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
 import { plainText } from '../../../factory/text';
-import { callerOf } from '../../../lib/session';
+import { identityOf, liveDataEnabled } from '../../../lib/liveData';
+import { callerOf, type SessionClaims } from '../../../lib/session';
 import { useSession } from '../../shell/SessionProvider';
 import styles from './DocumentTemplatesScreen.module.css';
 
-/** Settings > Document templates (WEB-009). The session decides who may edit; data comes from a fake port until the gateway exists. */
-export function DocumentTemplatesScreen({ portFor }: { portFor?: (tenantId: string) => DocumentTemplatesPort }) {
+type PortFor = (claims: SessionClaims) => DocumentTemplatesPort;
+/** Made-up settings unless the build turns live data on (contracts/document-templates.md). */
+const defaultPort: PortFor = (claims) =>
+  liveDataEnabled() ? createHttpDocumentTemplatesPort() : createFakeDocumentTemplatesPort(undefined, canEditDocumentTemplates(fixtureBlueprint, callerOf(claims)));
+
+/** Settings > Document templates (WEB-009). Every member of the company sees them; the port says who may change them. */
+export function DocumentTemplatesScreen({ portFor = defaultPort }: { portFor?: PortFor }) {
   const { session } = useSession();
-  const t = useTranslations('documents');
-  const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
-  const allowed = session.status === 'ready' && canEditDocumentTemplates(fixtureBlueprint, callerOf(session.claims));
-  // One port per workspace, and only for an administrator: a denied caller never gets a port to load or save with.
-  const port = useMemo(() => (tenantId === null || !allowed ? null : (portFor ?? (() => createFakeDocumentTemplatesPort()))(tenantId)), [tenantId, allowed, portFor]);
-  if (session.status !== 'ready' || tenantId === null) return null;
-  if (!allowed || !port) {
-    return (
-      <section aria-labelledby="documents-title">
-        <h1 id="documents-title">{t('title')}</h1>
-        <Alert tone="info" title={t('noAccess.title')}>
-          {t('noAccess.body')}
-        </Alert>
-      </section>
-    );
-  }
-  // The key throws the editor's state away on a workspace switch.
-  return <DocumentTemplatesEditor key={tenantId} port={port} initial={null} />;
+  // The key throws the port and the editor's state away when the workspace, the person or the roles change.
+  return session.status === 'ready' ? <Page key={identityOf(session.claims)} claims={session.claims} portFor={portFor} /> : null;
 }
 
-export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invoice' }: { port: DocumentTemplatesPort; initial: DocumentTemplatesSettings | null; initialKind?: TemplateKind }) {
+function Page({ claims, portFor }: { claims: SessionClaims; portFor: PortFor }) {
+  const [port] = useState(() => portFor(claims));
+  return <DocumentTemplatesEditor port={port} initial={null} />;
+}
+
+export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invoice' }: { port: DocumentTemplatesPort; initial: SavedTemplates | null; initialKind?: TemplateKind }) {
   const t = useTranslations('documents');
   const locale = useLocale();
   const [kind, setKind] = useState<TemplateKind>(initialKind);
-  const [sample, setSample] = useState<BuyerSample>('valid');
-  const [verdict, setVerdict] = useState<{ sample: BuyerSample; code: BuyerVatCode } | null>(null);
+  const [invoiceId, setInvoiceId] = useState<string>(port.samples?.[0] ?? '');
+  const [verdict, setVerdict] = useState<{ invoiceId: string; code: BuyerVatCode } | null>(null);
   const [checking, setChecking] = useState(false);
-  // Timeout (TODO for the real adapter): a port call that never settles must end as `unavailable`; this fixture port always settles.
   const latestCheck = useMemo(() => createLatestBuyerVatCheck(port), [port]);
   const runCheck = async () => {
-    const asked = sample;
+    const asked = invoiceId;
     // The old verdict goes as soon as a new check starts; an answer that is not from the latest check is dropped.
     setVerdict(null);
     setChecking(true);
-    const code = await latestCheck(asked);
+    const code = await latestCheck(asked.trim());
     if (code === null) return;
-    setVerdict({ sample: asked, code });
+    setVerdict({ invoiceId: asked, code });
     setChecking(false);
   };
-  // A verdict belongs to the buyer it was run for.
-  const shown = verdict && verdict.sample === sample ? verdict.code : null;
+  // A verdict belongs to the invoice it was run for.
+  const shown = verdict && verdict.invoiceId === invoiceId ? verdict.code : null;
   const ctrl = useMemo(() => createDocumentTemplatesController(port, initial), [port, initial]);
   useEffect(() => ctrl.attach(), [ctrl]);
-  const { settings: cur, status, loaded } = useSyncExternalStore(ctrl.subscribe, ctrl.get, ctrl.get);
-  const editable = loaded === 'ready';
+  const { settings: cur, status, loaded, mayChange } = useSyncExternalStore(ctrl.subscribe, ctrl.get, ctrl.get);
+  const editable = loaded === 'ready' && mayChange;
+  const refusal = SAVE_REFUSALS.find((code) => code === status);
   const filled = FOOTER_LOCALES.filter((l) => cur.footerText[l] !== '').length;
   const footerMixed = filled === 1;
   const regions = LOCKED_REGIONS[kind];
@@ -102,7 +98,16 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
         <div className={styles.controls}>
           <Card as="section" aria-label={t('settings')}>
             <Stack>
-              <Select label={t('logo.label')} value={cur.logoPosition} disabled={!editable} onChange={(e) => ctrl.edit({ logoPosition: e.target.value as LogoPlacement })}>
+              <Checkbox label={t('logo.show')} checked={cur.showLogo} disabled={!editable} onChange={(e) => ctrl.edit({ showLogo: e.target.checked })} />
+              {cur.logoAssetId !== null && editable ? (
+                <div>
+                  <p className={styles.muted}>{t('logo.own')}</p>
+                  <Button variant="secondary" size="sm" onClick={() => ctrl.edit({ logoAssetId: null })}>
+                    {t('logo.useBranding')}
+                  </Button>
+                </div>
+              ) : null}
+              <Select label={t('logo.label')} value={cur.logoPosition} disabled={!editable || !cur.showLogo} onChange={(e) => ctrl.edit({ logoPosition: e.target.value as LogoPlacement })}>
                 {LOGO_PLACEMENTS.map((p) => (
                   <option key={p} value={p}>
                     {t(`logo.${p}`)}
@@ -118,9 +123,8 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
                   value={cur.footerText[l]}
                   dir={l === 'ar' ? 'rtl' : 'ltr'}
                   disabled={!editable}
-                  maxLength={FOOTER_MAX}
                   onChange={(e) => ctrl.edit({ footerText: { ...cur.footerText, [l]: e.target.value } })}
-                  error={footerLocaleOk(cur.footerText[l]) ? (footerMixed && cur.footerText[l] === '' ? t('footer.both') : undefined) : t('footer.invalid')}
+                  error={!editable ? undefined : !footerLocaleOk(cur.footerText[l]) ? t('footer.invalid') : footerMixed && cur.footerText[l] === '' ? t('footer.both') : undefined}
                 />
               ))}
             </Stack>
@@ -143,21 +147,25 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
               <Stack>
                 <h2 id="documents-buyer-vat" className={styles.subTitle}>{t('buyerVat.title')}</h2>
                 <p className={styles.muted}>{t('buyerVat.note')}</p>
-                <Select label={t('buyerVat.sample')} value={sample} onChange={(e) => setSample(e.target.value as BuyerSample)}>
-                  {BUYER_SAMPLES.map((s) => (
-                    <option key={s} value={s}>
-                      {t(`buyerVat.samples.${s}`)}
-                    </option>
-                  ))}
-                </Select>
+                {port.samples ? (
+                  <Select label={t('buyerVat.sample')} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
+                    {port.samples.map((s) => (
+                      <option key={s} value={s}>
+                        {t(`buyerVat.samples.${s}`)}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <TextField label={t('buyerVat.invoice')} hint={t('buyerVat.invoiceHint')} dir="ltr" maxLength={140} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)} />
+                )}
                 <div>
-                  <Button onClick={() => void runCheck()} loading={checking}>
+                  <Button onClick={() => void runCheck()} loading={checking} disabled={invoiceId.trim() === ''}>
                     {t('buyerVat.run')}
                   </Button>
                 </div>
                 {/* One live region: the Alert carries its own role (status when passed, alert when failed). */}
                 {shown ? (
-                  <Alert tone={shown === 'ok' ? 'success' : 'danger'} title={shown === 'ok' ? t('buyerVat.passed') : t('buyerVat.failed')}>
+                  <Alert tone={isPrintable(shown) ? 'success' : 'danger'} title={isPrintable(shown) ? t('buyerVat.passed') : t('buyerVat.failed')}>
                     {t(`buyerVat.result.${shown}`)}
                   </Alert>
                 ) : null}
@@ -167,17 +175,27 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
           {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
           {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
-          <div className={styles.actions}>
-            <Button onClick={() => void ctrl.save()} loading={status === 'saving'} disabled={!editable || !ctrl.valid()}>
-              {status === 'saving' ? t('saving') : t('save')}
-            </Button>
-          </div>
+          {loaded === 'session' ? <Alert tone="danger">{t('errors.session')}</Alert> : null}
+          {loaded === 'ready' && !mayChange ? (
+            <Alert tone="info" title={t('readOnly.title')}>
+              {t('readOnly.body')}
+            </Alert>
+          ) : (
+            <div className={styles.actions}>
+              <Button onClick={() => void ctrl.save()} loading={status === 'saving'} disabled={!editable || !ctrl.valid()}>
+                {status === 'saving' ? t('saving') : t('save')}
+              </Button>
+            </div>
+          )}
           <div aria-live="polite">
             {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
-            {status === 'forbidden' ? <Alert tone="danger">{t('errForbidden')}</Alert> : null}
-            {status === 'invalid' ? <Alert tone="danger">{t('errInvalid')}</Alert> : null}
-            {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}
+            {refusal ? <Alert tone="danger">{t(`errors.${refusal}`)}</Alert> : null}
           </div>
+          {status === 'conflict' ? (
+            <div>
+              <Button variant="secondary" onClick={() => ctrl.reload()}>{t('loadNewest')}</Button>
+            </div>
+          ) : null}
         </div>
         {/* Focusable because it scrolls on short screens (WCAG 2.1.1). */}
         <section aria-labelledby="documents-preview" className={styles.preview} tabIndex={0}>
@@ -186,7 +204,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           <div className={styles.paper} data-accent={cur.accentOnDocuments && kind !== 'tax_invoice' ? 'on' : 'off'} role="group" aria-label={t(`kinds.${kind}`)}>
             {regions.map((r) => (
               <div key={r} data-locked-region={r} className={r === 'header' ? styles.header : r === 'lines' ? styles.lines : styles.region}>
-                {r === 'header' ? (
+                {r === 'header' && cur.showLogo ? (
                   <div className={styles.logoRow} data-placement={cur.logoPosition}>
                     <span className={styles.logo}>{t('preview.logo')}</span>
                   </div>

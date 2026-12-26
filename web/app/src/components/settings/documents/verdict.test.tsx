@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../../../i18n';
-import { createFakeDocumentTemplatesPort, createLatestBuyerVatCheck, type DocumentTemplatesPort } from '../../../settings/documents/port';
+import { DEFAULT_TEMPLATES, LoadRefused, SAVE_REFUSALS, createFakeDocumentTemplatesPort, createLatestBuyerVatCheck, type BuyerVatCode, type DocumentTemplatesPort } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor } from './DocumentTemplatesScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,23 +52,27 @@ const deferred = () => {
 
 describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l) => {
   const t = messages[l].documents.buyerVat;
-  const cases: Array<[string, () => Promise<unknown>, 'ok' | 'missing' | 'invalid' | 'unavailable']> = [
+  const cases: Array<[string, () => Promise<unknown>, BuyerVatCode]> = [
     ['ok', async () => 'ok', 'ok'],
     ['missing', async () => 'missing', 'missing'],
     ['invalid', async () => 'invalid', 'invalid'],
     ['unavailable', async () => 'unavailable', 'unavailable'],
+    ['not_needed', async () => 'not_needed', 'not_needed'],
+    ['type_unknown', async () => 'type_unknown', 'type_unknown'],
+    ['country_closed', async () => 'country_closed', 'country_closed'],
+    ['not_found', async () => 'not_found', 'not_found'],
     ['an unknown code', async () => 'yes', 'unavailable'],
     ['no code', async () => undefined, 'unavailable'],
     ['a thrown error', async () => { throw new Error('down'); }, 'unavailable'],
   ];
-  it.each(cases)('%s: only ok shows a pass, everything else shows a failure in a role=alert', async (_name, fn, shown) => {
+  it.each(cases)('%s: only ok and not_needed show a pass, everything else shows a failure in a role=alert', async (_name, fn, shown) => {
     const v = await mount(l, portWith(fn));
     expect(v.alert()).toBeNull();
     await check(v.button());
     const a = v.alert()!;
     expect(a).not.toBeNull();
     expect(a.textContent).toContain(t.result[shown]);
-    if (shown === 'ok') {
+    if (shown === 'ok' || shown === 'not_needed') {
       expect(a.getAttribute('role')).toBe('status');
       expect(a.textContent).toContain(t.passed);
       expect(a.textContent).not.toContain(t.failed);
@@ -104,6 +108,86 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
     expect(v.alert()).toBeNull();
     await act(async () => d.resolve('invalid'));
     expect(v.alert()?.textContent).toContain(t.result.invalid);
+  });
+});
+
+describe('the real port has no list of samples', () => {
+  it('the person types an invoice number, and that number is asked for', async () => {
+    const asked: string[] = [];
+    const v = await mount('en', { ...portWith(async (id) => (asked.push(id), 'missing')), samples: undefined });
+    expect(v.select).toBeNull();
+    expect(v.button().disabled).toBe(true);
+    const field = v.card.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, ' INV-2026-0014 ');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await check(v.button());
+    expect(asked).toEqual(['INV-2026-0014']);
+    expect(v.alert()?.textContent).toContain(messages.en.documents.buyerVat.result.missing);
+  });
+});
+
+describe('saving on the screen', () => {
+  const saveWith = async (l: 'ar' | 'en', port: DocumentTemplatesPort) => {
+    const v = await mount(l, port);
+    const button = (text: string) => [...host!.querySelectorAll('button')].find((b) => b.textContent === text);
+    await check(button(messages[l].documents.save)!);
+    return { ...v, button };
+  };
+  it.each(SAVE_REFUSALS.flatMap((code) => [['en', code] as const, ['ar', code] as const]))('%s: a refused save (%s) says what happened', async (l, code) => {
+    const v = await saveWith(l, { ...createFakeDocumentTemplatesPort(), save: async () => ({ ok: false, code }) });
+    expect(host!.querySelector('[aria-live="polite"] [role="alert"]')?.textContent).toBe(messages[l].documents.errors[code]);
+    expect(Boolean(v.button(messages[l].documents.loadNewest))).toBe(code === 'conflict');
+  });
+  it('a refused logo of its own can be given up', async () => {
+    const t = messages.en.documents;
+    const port = createFakeDocumentTemplatesPort({ ...DEFAULT_TEMPLATES, logoAssetId: 'logo-sample-0001' });
+    const v = await saveWith('en', port);
+    await check(v.button(t.logo.useBranding)!);
+    expect(v.button(t.logo.useBranding)).toBeUndefined();
+    await check(v.button(t.save)!);
+    expect(port.saved.map((s) => s.logoAssetId)).toEqual(['logo-sample-0001', null]);
+  });
+  describe.each(['en', 'ar'] as const)('a stored footer the page finds wrong (%s)', (l) => {
+    const t = messages[l].documents;
+    const open = async (footerText: { ar: string; en: string }, mayChange = true) => {
+      const port = createFakeDocumentTemplatesPort({ ...DEFAULT_TEMPLATES, footerText }, mayChange);
+      await mount(l, port);
+      const save = () => [...host!.querySelectorAll('button')].find((b) => b.textContent === t.save);
+      return { port, save, field: host!.querySelectorAll<HTMLInputElement>('input[dir]')[1]! };
+    };
+    it('too long: the page opens, names the problem at the field, and the shortened text is saved', async () => {
+      const { port, save, field } = await open({ ar: 'نص', en: 'x'.repeat(201) });
+      expect(host!.textContent).not.toContain(t.loadFailed);
+      expect(field.value).toHaveLength(201);
+      expect(host!.textContent).toContain(t.footer.invalid);
+      expect(save()!.disabled).toBe(true);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'x'.repeat(200));
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      await check(save()!);
+      expect(port.saved[0]!.documentHeader.footerText!.en).toHaveLength(200);
+    });
+    it('200 emoji are 200 characters: nothing is marked, and the field has no other count of its own', async () => {
+      const { save, field } = await open({ ar: '😀'.repeat(200), en: '😀'.repeat(200) });
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      expect(save()!.disabled).toBe(false);
+      expect(field.maxLength).toBe(-1);
+    });
+    it('a person who may not change it sees the settings without a correction they cannot make', async () => {
+      const { save } = await open({ ar: '', en: 'x'.repeat(201) }, false);
+      expect(host!.textContent).toContain(t.readOnly.title);
+      expect(host!.textContent).not.toContain(t.footer.invalid);
+      expect(host!.textContent).not.toContain(t.footer.both);
+      expect(save()).toBeUndefined();
+    });
+  });
+  it('an ended sign-in is named when the settings cannot be read', async () => {
+    await mount('en', { ...createFakeDocumentTemplatesPort(), load: () => Promise.reject(new LoadRefused('session')) });
+    expect(host!.textContent).toContain(messages.en.documents.errors.session);
   });
 });
 

@@ -168,7 +168,9 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     documents('buyer check failed', '#documents-buyer-vat ~ [role="alert"]', undefined,
       inOrder(() => fill('section[aria-labelledby="documents-buyer-vat"] select', 'missing'), nth('section[aria-labelledby="documents-buyer-vat"] button', 0))),
     documents('load failed', alert, { ...createFakeDocumentTemplatesPort(), load: broken }),
-    denied('settings documents', <DocumentTemplatesScreen />),
+    plain('settings documents read only', '#documents-buyer-vat', <DocumentTemplatesScreen />, { session: nobody, says: (l) => messages[l].documents.readOnly.title }),
+    documents('changed by somebody else', '[aria-live="polite"] [role="alert"]', { ...createFakeDocumentTemplatesPort(), save: async () => ({ ok: false, code: 'conflict' }) },
+      nth('section[aria-labelledby="documents-title"] button', 4)), // three templates, the buyer check, save
 
     ...onboardingSteps.map((id, index) => plain(`onboarding ${id}`, `li[data-step="${id}"][aria-current="step"]`, <OnboardingFlow initial={{ ...initialOnboarding, index }} />)),
     // The used button goes away on the last step (Next becomes a link) and on the first (Back).

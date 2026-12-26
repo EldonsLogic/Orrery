@@ -47,9 +47,9 @@ own account is not built yet (ADR-0148).
   hand usually cannot print (review M1 on #1059, confirmed by the partner for VAT typed only as an
   amount, "8 to 10 ok"; beside a rate, line 4 of Eldon's side's read of #1059 at b2122741).
 * Once both files are signed, beside the VAT row only the VAT may carry tax worked out from a rate
-  on an account of type Tax, or on one whose type is blank or cannot be read (``OTHER_TAX``, the
-  third list of ``tax_rows``): the partner's answer to card 15, 2026-12-26, option A. While the rate
-  pin says unsigned, a draft with two such rows is warned (``OTHER_TAX_UNCHECKED``).
+  on an account of type Tax (card 15, option A, 2026-12-26), of a blank type (the partner's "A for all
+  as recommended", 2026-12-26 14:11:33Z) or of a type that cannot be read (fail closed): ``OTHER_TAX``,
+  the third list of ``tax_rows``. Unsigned rate pin: a draft with two such rows is warned (``OTHER_TAX_UNCHECKED``).
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).

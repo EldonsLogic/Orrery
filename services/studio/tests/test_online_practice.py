@@ -667,6 +667,64 @@ def test_the_line_of_companies_made_ahead_tells_the_time_and_forgets():
     assert line._waits == [] and line._work is None and line._here == set() and line.ready("d", 5) == 0
 
 
+class Late(threading.Condition):
+    """Threads that are woken together go on in any order. Here "b" goes on last, not before `go`, and does `then` first."""
+
+    def __init__(self, then):
+        super().__init__()
+        self.go, self.then, self.asleep = threading.Event(), then, {s: threading.Semaphore(0) for s in "bc"}
+
+    def wait(self, timeout=None):
+        me = threading.current_thread().name
+        self.asleep[me].release()  # it still has the lock: who takes the lock next finds this thread asleep
+        woken = super().wait(timeout)
+        if me == "b":
+            self.release()
+            assert self.go.wait(10)
+            self.acquire()
+            self.then()
+        return woken
+
+
+def after_a(then=lambda: None):
+    """(the line, its condition, the companies made, the threads): "b" and "c" waited for "a", which has ended. "c" has looked already, was
+    not the first and sleeps again; "b" has not looked yet."""
+    line, made = online_practice.Ahead(), []
+    line._moved = Late(then)
+
+    def job(sid):
+        threading.current_thread().name = sid
+        try:
+            with line.mine(sid):
+                made.append(sid)
+        except MemoryError:
+            pass
+    with line.mine("a"):
+        others = []
+        for s in "bc":
+            others += start(lambda s=s: job(s))
+            assert line._moved.asleep[s].acquire(timeout=10)
+    assert line._moved.asleep["c"].acquire(timeout=10)
+    return line, line._moved, made, others
+
+
+def test_who_asks_just_after_a_company_was_made_is_woken_to_make_theirs():
+    line, moved, made, others = after_a()
+    assert line.ready("c", 0) > 0  # from now on "c" comes before "b"
+    moved.go.set()
+    all_done(others)
+    assert made == ["c", "b"] and line._waits == [] and line._work is None
+
+
+def test_a_wait_that_fails_leaves_the_line_and_wakes_the_next():
+    def fails():
+        raise MemoryError
+    line, moved, made, others = after_a(fails)
+    moved.go.set()
+    all_done(others)
+    assert made == ["c"] and line._waits == [] and line._work is None
+
+
 def test_the_running_service_puts_the_work_in_a_thread_of_its_own():
     here, seen = threading.get_ident(), []
     done = threading.Event()

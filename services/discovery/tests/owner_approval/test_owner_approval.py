@@ -495,6 +495,31 @@ def test_a_note_that_cleaning_makes_too_long_is_refused_before_anything_is_seale
     assert len(svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"]) == 1000
 
 
+@pytest.mark.parametrize("typed,kept", [
+    ("call me on 055 123 4567 , please", "call me on … , please"), ("اتصل بي ٠٥٥١٢٣٤٥٦٧ شكرا", "اتصل بي … شكرا"), ("+971 50 123 4567", "…"),
+    ("write to sara@example.com , please", "write to … , please"), ("IBAN SA03 8000 0000 6080 1016 7519, ours", "IBAN …, ours"),
+    ("055 123\n4567 is mine", "… is mine"), ("055\ue0001234567 is mine", "… is mine"),  # whole only once the note is cleaned
+    ("sara 784 1990\n1234567 1 or 0551234567", "sara … or …"),
+    ("784\ue0001234.56789012 is mine", "… is mine"),  # the ID goes first: the mask alone would leave its beginning
+    ("Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001", "Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001")])
+def test_a_phone_number_or_an_e_mail_in_a_note_is_neither_sealed_nor_shown(typed, kept):
+    """What the chat hides, and the sign-in notice names, is hidden in a note as well. Amounts, dates and document numbers stay."""
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == kept
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept  # the sealed record reads back
+
+
+def test_hiding_an_address_neither_lengthens_a_note_nor_makes_a_long_one_pass():
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    base = dict(tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert code(svc.decide, Claims(), note="x" * 990 + " 0551234567", **base) == "OA-001" and svc._log._logs == {}  # 1,001 as it was written
+    svc.decide(Claims(), note="x" * 993 + " a@b.co", **base)
+    assert log_of(svc)[0]["body"]["data"]["note"] == "x" * 993 + " …"
+
+
 def test_note_length_is_refused_not_silently_cut_and_types_are_strict():
     svc, w, _ = build()
     sb, sq = seen(svc)

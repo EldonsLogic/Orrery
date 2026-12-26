@@ -316,6 +316,12 @@ def test_own_words_are_kept_without_hidden_signs_addresses_and_codes(plain_host,
     assert f"“{shown}”" in say(plain_host, typed) and session(plain_host).answers["q_sector"]["quote"] == shown
 
 
+@pytest.mark.parametrize("number", ["784 1990\n1234567 1", "784-1990-123\n4567-1", "٧٨٤ ١٩٩٠\n١٢٣٤٥٦٧ ١", "784\u200b1990\n1234567\u200b1"])  # made up
+def test_own_words_are_kept_without_any_part_of_an_emirates_id(number):
+    """The chat takes it out before; whoever else calls this has it taken out here."""
+    assert sector._kept(f"A clinic, my ID is {number}\nin Dubai") == "A clinic, my ID is … in Dubai"
+
+
 @pytest.mark.parametrize("typed", ["we sell to restaurants", "a barber shop", "dental clinic", "Qatar", "do you support restaurants?"])
 def test_words_that_code_cannot_place_are_asked_again_and_never_put_under_a_choice(plain_host, typed):  # noqa: F811
     to_sector(plain_host)

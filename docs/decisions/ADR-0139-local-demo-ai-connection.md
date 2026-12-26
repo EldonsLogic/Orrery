@@ -96,11 +96,16 @@ Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to
   ID, order, invoice, licence). It waits for a yes, as before.
 - (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
   is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
-  says so. In the note of a decision on the plan it is taken out before the decision is recorded; a note that is longer than 1,000
-  characters, as it was written or once it is cleaned and masked, is refused and nothing is recorded. A line break of any kind, or an
+  says so. Nothing else in that message is read as an answer, because an amount can be cut (of "12,784, 1990, 1234567, 1" only "12," is
+  left): the chat asks the same question again. In the note of a decision on the plan the ID, and what the mask of P1 finds in it (phone
+  numbers, e-mail addresses, IBANs, numbers of 8 digits or more), is taken out before the decision is recorded; a note that is longer than
+  1,000 characters, as it was written or once it is cleaned and masked, is refused and nothing is recorded. When only the cleaning makes it
+  too long (rare combining marks), the one-time code is used up by then, and the owner asks for a new one. A line break of any kind, or an
   invisible character, between the ID and another digit does not hide it. Code finds it in Latin, Arabic,
   Persian and full-width digits, in one piece or with any signs or spaces between the digits: any characters that Unicode counts neither
   as letters nor as numbers. A number in front that begins like an ID does not hide the one behind it.
+  Because a rare line break (vertical tab, form feed, U+0085) is now kept as a line break, an instruction to the assistant with one inside a
+  word is not flagged, the same as with an ordinary line break.
   With other signs than spaces, dots, dashes, slashes and underscores, or with more than three of those together, the year in it has to
   begin with 19 or 20, so that most lists of amounts stay; a list that still reads like an ID is taken out too, also when it
   starts inside an amount ("12,784; 20,000; 15,000; 30,000"). Code does not find one in words, with letters or a raised digit between

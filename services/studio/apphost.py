@@ -172,7 +172,6 @@ class DiscoveryRuntime:
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             fresh = self.talk and not session.answers
             parts += [words["number_personal"]] if personal else []
-            personal = personal and not more_than_number(text)  # and the message says nothing else
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
             if opens and (personal or sector.greeting(text) or not (fresh or new)):
@@ -180,8 +179,10 @@ class DiscoveryRuntime:
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
-            elif personal:
+            elif personal:  # what is left answers nothing: "12," is left of "12,784, 1990, ...", which may be an amount
                 self.interviewer.begin_turn(session)
+                if more_than_number(text):
+                    parts.append(words[again(self.interviewer.catalog.get(asked)) if asked and not waiting else "nothing"])
             elif opens and not self.talk:
                 if _short(text):
                     self.lists.by_code(session, text, words)

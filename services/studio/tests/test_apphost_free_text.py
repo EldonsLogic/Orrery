@@ -884,6 +884,16 @@ def test_identifiers_never_leave_this_machine():
     assert not any(x in out for x in ("4567", "a@b.com", "300012345600003")) and "75,000" in out
 
 
+@pytest.mark.parametrize("number", ["784 1990\n1234567 1", "784-1990-123\n4567-1", "٧٨٤ ١٩٩٠\n١٢٣٤٥٦٧ ١"])  # made up
+def test_an_emirates_id_on_two_lines_never_leaves_this_machine(number):
+    """The mask reads one line at a time: on its own it takes out one part and leaves the other."""
+    c, iv = Client({"facts": [], "other_requests": []}), apphost.Interviewer(apphost.load_catalog())
+    text = f"Our manager is {number}\nand we have 3 branches"
+    connect(c).extract(request(text))
+    assert tell(iv, iv.start("s1"), text, connect(c)).hidden
+    assert [json.loads(x["messages"][0]["content"])["message"] for x in c.sent] == ["Our manager is [pd:number]\nand we have 3 branches"] * 2
+
+
 @pytest.mark.parametrize("asked,text", [
     ("q_company_name", "We are Al Noor in Doha, commercial registration 123456, 2 branches"),
     ("q_company_name", "نحن النور في الدوحة، السجل التجاري ١٢٣٤٥٦ وعندنا فرعين"),

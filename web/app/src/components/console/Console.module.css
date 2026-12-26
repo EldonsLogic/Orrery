@@ -200,6 +200,27 @@
   outline: none;
 }
 
+/* Inside the frame of the online judge demo, which has the page's own padding. */
+.inside {
+  max-inline-size: 90rem;
+  margin-inline: auto;
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .inside {
+  line-height: var(--text-small-line-ar);
+}
+
+.inside > .realm {
+  padding: var(--space-0_5) var(--space-1_5);
+  border-radius: var(--radius-sm);
+}
+
+.inside > .main {
+  padding-inline: 0;
+}
+
 /* ---- Page content ---- */
 .section {
   display: flex;

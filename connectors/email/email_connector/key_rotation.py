@@ -9,7 +9,7 @@ has also checked the backups that name it. ``end_wait_without_key`` is a step of
 
 import re
 
-from .gate import address_hash, current_key, held_keys, key_check, single_address, usable_key
+from .gate import address_hash, current_key, held_keys, key_check, settled_waits, single_address, usable_key
 
 HASHED = ("suppressions", "events_waiting_for_key", "recipient_claims", "provider_messages", "unsubscribe_tokens")
 DECISION_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/#?=&-]{2,199}")  # a link or a record's name, never an address
@@ -45,7 +45,8 @@ def rehash_suppressions(store, tenant):
     """Move each chain to the current key, whole or not at all. Returns the rows moved and the rows kept.
 
     A row moves only if the contact's address of today still gives the hash stored in it. An entry without a
-    contact, or whose contact is erased or has another address now, keeps its version and still suppresses.
+    contact, or whose contact is erased or has another address now, keeps its version and still suppresses. A waiting
+    row of such an address goes once the list decides for it (gate.settled_waits), so its version can be retired.
     """
     key_id, key = current_key(store, tenant)
     keys, done = held_keys(store, tenant), {"moved": 0, "kept": 0}
@@ -59,6 +60,15 @@ def rehash_suppressions(store, tenant):
         moved = proved and store.swap_rows("suppressions", chain, [
             dict(r, addressHash=address_hash(key, address), addressHashKeyId=key_id) for r in chain])
         done["moved" if moved else "kept"] += len(chain)
+    waits = {place: row for place, row in store.items("events_waiting_for_key") if place[0] == tenant}
+    listed = [r for r in store.rows("suppressions") if r.get("tenantId") == tenant]
+    for contact_ref in {r.get("contactRef") for r in listed} if waits else ():
+        address = (store.get("contacts", (tenant, contact_ref)) or {}).get("address")
+        hashes = {(k, address_hash(v, address)) for k, v in keys.items()} if single_address(address) else set()
+        settled = settled_waits(store, tenant, list(waits.values()), listed, hashes)
+        for place, row in waits.items():
+            if row in settled and (row["addressHashKeyId"], row["addressHash"]) in hashes:
+                store.release("events_waiting_for_key", place, row)  # not one a delivery has written since
     for version in keys:  # held now: if it is lost later, that is a new alert (gate.suppressed)
         store.release("optout_key_alerts", (tenant, version))
     return done

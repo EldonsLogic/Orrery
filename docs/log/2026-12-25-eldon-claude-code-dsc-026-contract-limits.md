@@ -62,6 +62,10 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - #1007 is taken in at `4c05dd80c`: a waiting event keeps the time of its first delivery, its state and its address when the keys change. Contract section 5 and ADR-0158 decision 10 follow. One clash, in the question rows; both sides kept.
 - 1,588 connector tests and 1,373 contract tests passed on this machine, with `cryptography` 51.0.1.
 
+## #1007 taken in after the check at `4c05dd80c` (2026-12-26)
+- No finding for this PR's own lines. #1007 at `68e72f459`: once a waiting event is applied, its entry on the list decides, and a valid lift frees the address whatever key the event waited under. Contract section 5 item 2 and ADR-0158 decision 10 say so, still proposed; Q-1005 says when an address is closed. One clash, in the question rows; both sides kept.
+- 2,084 connector tests and 1,373 contract tests passed on this machine, with `cryptography` 51.0.1.
+
 ## Tokens or cost
 Unknown.
 

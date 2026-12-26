@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import sns
 from .errors import Unverified, VerificationUnavailable
-from .gate import address_hash, canonical_json, held_keys, message_key, same_address, sha256_of, single_address
+from .gate import address_hash, canonical_json, held_keys, mail_ref, message_key, same_address, sha256_of, single_address
 from .suppression import when
 
 MAX_BODY = 1024 * 1024  # above SendGrid's 768 KB batch (review H1)
@@ -399,8 +399,8 @@ def apply_event(ctx, ev):
         raise Retry()  # the same event is being processed: let the provider retry
     try:
         _process(ctx, ev, dkey)
-        for waited in _waiting_rows(ctx, ev, dkey).values() if suppressing else ():
-            store.release("events_waiting_for_key", waited)  # after the suppression: the gate reads this table first
+        if suppressing:  # after the suppression: the gate reads this table first
+            _end_waits(ctx, ev, dkey)
         store.put("dedup", key, {"state": "done", "at": now})
     except BaseException:
         try:
@@ -423,9 +423,15 @@ def _waiting_rows(ctx, ev, dkey):
         [ctx["connection"], dkey if v is None else mail, ev["type"], v, hashed]))) for v, hashed in places}
 
 
-def _mail(ctx, ev, dkey):
-    """Which mail an event is about, the same whatever key is held. Without a message id only the event id is left."""
-    return sha256_of(canonical_json([ctx["connection"], ev["providerMessageId"] or dkey]))
+def _end_waits(ctx, ev, dkey):
+    """The event is applied: its own rows end, under any key, and so do those of the same event under another id.
+
+    A row of another id under a key that is lost stays: nobody can compare its address (gate.settled_waits).
+    """
+    here = _waiting_rows(ctx, ev, dkey).values()
+    for key, row in ctx["store"].items("events_waiting_for_key"):
+        if key in here or (key[0], row["dedupKey"], row["type"]) == (ctx["tenant"], dkey, ev["type"]):
+            ctx["store"].release("events_waiting_for_key", key, row)  # not one a delivery has written since
 
 
 def _process(ctx, ev, dkey):
@@ -440,7 +446,7 @@ def _process(ctx, ev, dkey):
         if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
             _audit(ctx, dkey, "EML-002", alert=True)  # never retried: may be mail Seshna did not send (review M3)
             return
-        mail = _mail(ctx, ev, dkey)  # found without a key: the row may be under one that is lost by now
+        mail = mail_ref(connection, mid or dkey)  # found without a key: the row may be under one that is lost by now
         waiting = [row for (owner, _), row in store.items("events_waiting_for_key") if owner == tenant and row["mail"] == mail]
         since = min([row["at"] for row in waiting], default=now)
         claims, gone = _open_claims(ctx, ev, since)
@@ -550,7 +556,8 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     somebody in ``gone`` has that address: until then it may be about a mail Seshna never sent.
 
     When the keys change, the row for the new key takes over ``since``, the time of the first delivery, and ``closed``,
-    that this event counted already. A row under a key that is lost stays, as nobody can compare its address.
+    that this event counted already. A row under a key that is lost stays, as nobody can compare its address. ``seen``
+    is the last delivery that counted: an entry made before it does not answer for this row (gate.settled_waits).
     """
     store, tenant, current = ctx["store"], ctx["tenant"], ctx["store"].get("hash_key_current", ctx["tenant"])
     rows = _waiting_rows(ctx, ev, dkey)
@@ -559,17 +566,19 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     counts = closed or ev["type"] in REVOKES or any(same_address(m, a) for m in mailed for a in ev["recipients"])
     for (v, hashed), key in rows.items():
         if v == version:
-            row = {"at": since, "state": "active" if counts else "unproved", "addressHash": hashed, "addressHashKeyId": v,
-                   "scope": REVOKES.get(ev["type"], ("hard_bounce", "all", None))[1], "dedupKey": dkey,
-                   "mail": _mail(ctx, ev, dkey)}
-            store.append_once("audit", {
-                "event": "email.webhook_event", "tenantId": tenant, "connectionRef": ctx["connection"],
-                "scheme": ctx["scheme"], "code": "optout_key_missing", "dedupKey": dkey,
-                "waitingKey": key[1], "addressHashKeyId": v,
-                "addressHashKeyIds": sorted({c.get("addressHashKeyId") for c in gone}, key=str), "alert": True},
-                "events_waiting_for_key", key, row)
+            row = {"at": since, "seen": ctx["now"], "state": "active" if counts else "unproved", "addressHash": hashed,
+                   "addressHashKeyId": v, "type": ev["type"], "dedupKey": dkey,
+                   "scope": REVOKES.get(ev["type"], ("hard_bounce", "all", None))[1],
+                   "mail": mail_ref(ctx["connection"], ev["providerMessageId"] or dkey)}
+            audit = {"event": "email.webhook_event", "tenantId": tenant, "connectionRef": ctx["connection"],
+                     "scheme": ctx["scheme"], "code": "optout_key_missing", "dedupKey": dkey,
+                     "waitingKey": key[1], "addressHashKeyId": v,
+                     "addressHashKeyIds": sorted({c.get("addressHashKeyId") for c in gone}, key=str), "alert": True}
+            store.append_once("audit", audit, "events_waiting_for_key", key, row)
             if counts:
-                store.put("events_waiting_for_key", key, row)  # one that did not count at an earlier delivery does now
+                if store.get("events_waiting_for_key", key)["state"] != "active":  # it did not count until now
+                    store.append("audit", dict(audit, code="optout_wait_counts"))
+                store.put("events_waiting_for_key", key, row)
     if version is not None:
         store.release("events_waiting_for_key", rows[None, None])
 
@@ -595,7 +604,7 @@ def _unrecorded_send(ctx, ev, dkey, claims):
                       "eev_" + suffix, now)
     if not any(r.get("dedupKey") == dkey for r in store.rows("unmatched_email_events")):
         store.append("unmatched_email_events", {
-            "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"], "dedupKey": dkey,
+            "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"], "dedupKey": dkey, "eventId": "eev_" + suffix,
             "providerMessageId": ev["providerMessageId"], "eventType": ev["type"], "code": code, "alert": True,
             "receivedAt": _iso(now)})
     _audit(ctx, dkey, code, alert=True)

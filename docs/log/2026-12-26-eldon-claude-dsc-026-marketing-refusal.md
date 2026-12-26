@@ -68,6 +68,17 @@ Five tests showed the points on `75402c990` first; all five fail there.
 - 1,666 passed on this machine (connector suite 1,556, email contract tests 110), with `cryptography` 51.0.1. 20 of the new test cases fail on b3453d892. 13 one-line breakages, one at a time in a copy, from a green start: all turn a test red (two needed a new test, two showed a condition that changed nothing, taken out).
 - Not checked: a real provider, a durable store.
 
+## Check of the partner's side at `4c05dd80c` (Claude Haiku 5.5: the window is closed, 1 older Medium, 2 Lows; closed by Claude Opus 5.6)
+- Medium, a valid lift did not free an address when the event had waited under a key that was lost at the moment it was applied. Every pair was tried: three kinds of row (hard bounce that counts, one that does not yet, complaint), waiting under a key or under none, applied under the same or a new event id, the row's key lost or held at that moment, no lift or a lift under three sets of keys, and five sets of keys in the end. That is 480 cases; 122 were wrong on `4c05dd80c`: in 96 a lifted address was not free, in 26 the company stayed stopped or the key could not be retired. All 480 are right now.
+- The rule: an applied event ends its own rows under any key (`webhook._end_waits`). A row of the same mail and type under another event id says nothing more about the address of the entry (`gate.settled_waits`), and goes at the key change. This corrects "Left as it is" of the entry above.
+- What stays closed, each with a test: an address without a lift, another person named for the same mail, a complaint next to a lifted bounce, a later complaint about the same mail.
+- 6,000 random orders of keys, deliveries and lifts against a small model, outside the repo: no address open that should be closed.
+- Low, audit: a hard bounce that closes its address from a later delivery on writes `optout_wait_counts` with an alert, before the row changes.
+- Low, words: Q-1005 says when an address is closed: by a hard bounce, by a later delivery of an event that already counted, and while no key is held.
+- Left as it is: if the later delivery under a new event id writes no entry, because the contact's own opt-in is newer, a row under a lost key stays closed until its own event comes again.
+- 2,162 passed on this machine (connector suite 2,052, email contract tests 110), with `cryptography` 51.0.1. 134 of the 496 cases of the new file `test_waiting_lifts.py` fail on `4c05dd80c`. 25 one-line breakages, one at a time in a copy, from a green start: all turn a test red; one did not at first, and its test was made sharper.
+- Not checked: a real provider, a durable store.
+
 ## Tokens or cost
 Unknown.
 

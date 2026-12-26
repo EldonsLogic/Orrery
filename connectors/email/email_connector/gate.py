@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from .limits import refundable, send_limits
 from .render import ContentRefused, outbound_filter, render, template_hash
 from .sandbox_provider import ProviderRefused
-from .suppression import active_matches
+from .suppression import active_matches, when
 
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
 REF_FIELDS = ("connectionRef", "senderDomainRef", "replyToRef", "contactRef", "consentRef",
@@ -105,6 +105,11 @@ def address_hash(key, address):
     return "hmac-sha256:" + hmac.new(key, _normalised(address).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def mail_ref(connection, message):
+    """Which mail an event is about, the same whatever key is held; ``message`` is the event's id if it names no mail."""
+    return sha256_of(canonical_json([connection, message]))
+
+
 def _normalised(address):
     return address.strip().lower()
 
@@ -146,8 +151,9 @@ def _check_fields(send):
 def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
-    A complaint, unsubscribe or hard bounce that waits for a lost key (webhook._keep_open) counts like an entry. The
-    waiting ones are read first: one that is applied meanwhile is on the list by the time the list is read.
+    A complaint, unsubscribe or hard bounce that waits for a lost key (webhook._keep_open) counts like an entry, until
+    the list decides for it (settled_waits). The waiting ones are read first: one that is applied meanwhile is on the
+    list by the time the list is read.
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     "No" is said only when the keys that were read cover every active entry and the current version: a key change
     between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
@@ -156,9 +162,12 @@ def suppressed(store, tenant, address, purpose):
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
         keys = held_keys(store, tenant)
-        rows = [e for (owner, _), e in store.items("events_waiting_for_key") if owner == tenant]
-        rows += [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
-        if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
+        waiting = [e for (owner, _), e in store.items("events_waiting_for_key") if owner == tenant]
+        listed = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+        hashes = {(k, address_hash(key, address)) for k, key in keys.items()}
+        settled = settled_waits(store, tenant, waiting, listed, hashes)
+        rows = [e for e in waiting if e not in settled] + listed
+        if active_matches(store, tenant, rows, hashes, purpose):
             return True
         named = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} | ({current} if current else set())
         gone = named - set(keys)
@@ -166,6 +175,22 @@ def suppressed(store, tenant, address, purpose):
             return False
     _alert_lost_keys(store, tenant, gone)
     raise SendRefused("unavailable", "an address-hash key is not held")
+
+
+def settled_waits(store, tenant, waiting, listed, hashes):
+    """The ``waiting`` rows that say nothing more about the address of ``hashes``, whatever key they stand under.
+
+    An event of the same type about the same mail was applied to this address after the row's last delivery: its entry
+    on the list decides, with the lift of that entry. For any other address the row still counts.
+    """
+    entered = {e.get("sourceEventId"): when(e["createdAt"]) for e in (listed if waiting else ())
+               if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes}
+    if not entered:
+        return []
+    applied = [(e["eventType"], mail_ref(e["connectionRef"], e["providerMessageId"]), entered[e["eventId"]])
+               for e in store.rows("delivery_events") + store.rows("unmatched_email_events")
+               if e.get("tenantId") == tenant and e.get("eventId") in entered]
+    return [w for w in waiting if any((w["type"], w["mail"]) == (etype, mail) and w["seen"] <= at for etype, mail, at in applied)]
 
 
 def _alert_lost_keys(store, tenant, gone):

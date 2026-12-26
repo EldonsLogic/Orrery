@@ -89,6 +89,7 @@ npm completeness: the `pnpm licenses list --json` report is checked against `web
 | caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
 | csstools-color-helpers | `@csstools/color-helpers` | `MIT-0` | Transitive dependency of `jsdom` (web unit tests, WEB-027) | MIT-0 is MIT without the attribution condition, so it is more permissive than MIT; dev and test tooling only, not shipped. |
 | cffi | `cffi` | `MIT-0` | Transitive dependency of `cryptography` (signed country pack records, CMP-042); 2.1.1 tested, licence from the `License-Expression` of the installed release, read 2026-12-19 | MIT-0 asks less than MIT (no attribution condition); library only, not modified. Allowed for `cffi` only by the partner on 2026-12-19: "2. A", answering the decision card "Licence of a helper library", whose option A was "allow MIT-0 for this helper". |
+| pillow | `pillow` | `MIT-CMU` | Decodes and draws the tenant's uploaded PNG or JPEG logo into the icon set (BRD-008, `services/blueprint/tokens/icon_worker.py`) | Permissive notice licence, no copyleft; unmodified library. MIT-CMU for this package only. Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Partner: pending. |
 
 ### 1e. Python packages recorded for the licence scanner (QA-027)
 
@@ -101,6 +102,7 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **pytest-xdist** | Parallel test workers in CI (GOV-049) | MIT | Test only. |
 | **pydantic** | Models in services | MIT | Library. |
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
+| **pillow** | Picture decoding and drawing for the tenant icon set (BRD-008) | MIT-CMU | Library, pinned 13.0.0 in `services/blueprint/requirements-icons.txt`; `License-Expression` of the installed release, read 2026-12-24. Its wheels bundle image codec libraries (libjpeg-turbo, zlib and others) whose notices are not reviewed for shipping: do that before any hosted use. |
 | **asyncpg** | PostgreSQL driver of the regional AI budget store (PLT-011, ADR-0138) | Apache-2.0 | Library, pinned 0.32.0; [LICENSE](https://raw.githubusercontent.com/MagicStack/asyncpg/v0.32.0/LICENSE) and PyPI `license_expression` read 2026-12-19. No further dependency on Python 3.11+. |
 | **anthropic** | AI provider library of the local demo host, only with `--ai` (WEB-062, ADR-0139) | Apache-2.0 | Library, pinned 2.23.0 in `services/studio/requirements-ai.txt`; licence read in the installed package metadata 2026-12-21. Not installed by default, in CI or in any shipped service. Its own dependencies (anyio, docstring-parser, httpx2, jiter, opentelemetry-api, pydantic, sniffio, truststore, typing-extensions) are not reviewed for shipping: do that before any hosted use. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |

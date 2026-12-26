@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -37,8 +38,39 @@ def _exec(name: str, path: Path) -> ModuleType:
     return mod
 
 
+_icon_generator: Optional[ModuleType] = None
+_load_lock = threading.RLock()     # both loaders change sys.modules while they load
+
+
+def load_icon_generator() -> ModuleType:
+    """The pinned build_tenant_icons.py (BRD-008), which imports its two sibling tools by name."""
+    global _icon_generator
+    with _load_lock:
+        if _icon_generator is None:
+            prev_bytecode = sys.dont_write_bytecode
+            saved = {n: sys.modules.get(n) for n in ("themelib", "build_icons")}
+            sys.dont_write_bytecode = True
+            try:
+                for name in saved:
+                    sys.modules[name] = _exec(name, TOOLS_DIR / f"{name}.py")
+                _icon_generator = _exec("build_tenant_icons", TOOLS_DIR / "build_tenant_icons.py")
+            finally:
+                sys.dont_write_bytecode = prev_bytecode
+                for name, module in saved.items():
+                    if module is None:
+                        sys.modules.pop(name, None)
+                    else:
+                        sys.modules[name] = module
+        return _icon_generator
+
+
 def load() -> Tuple[ModuleType, ModuleType]:
     """Return (themelib, derive_tenant_theme), loading them on first use."""
+    with _load_lock:
+        return _load_locked()
+
+
+def _load_locked() -> Tuple[ModuleType, ModuleType]:
     global _loaded
     if _loaded is not None:
         return _loaded

@@ -1,6 +1,6 @@
 /**
  * Favicon plan for the Branding preview (BRD-008). The icons themselves are built server side by
- * docs/brand/tools/build_tenant_icons.py once the logo is clean (SEC-006); this module only decides what the
+ * services/blueprint/tokens/icons.py once the logo is clean (SEC-006); this module only decides what the
  * preview should say. Warnings are codes: the screen maps them to the EN and AR strings under branding.favicon.warning.
  */
 import type { BrandingSettings } from './port';
@@ -39,6 +39,6 @@ export function faviconPlan(input: { displayName: string; logo: BrandingSettings
   // A logo was received: say it waits for the scan, never that no logo is set.
   if (input.logo.status !== 'clean') return { source: 'monogram', letter, warnings: ['logo_pending_scan'] };
   if (input.report && input.report.assetId === input.logo.assetId) return { source: input.report.source, letter, warnings: [...input.report.warnings] };
-  // The logo upload takes PNG or JPEG, and the builder reads only an SVG mark: never promise the mark without its report.
+  // Never promise the mark without the builder's report for this logo.
   return { source: 'monogram', letter, warnings: ['mark_unreadable'] };
 }

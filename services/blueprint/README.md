@@ -175,3 +175,17 @@ reconcile(path, removals, tenant, revision)    # removals: list of element point
 ### Run
 
 `python3 -m exceptions append|summary|reconcile REGISTER ...` from this folder, or `PYTHONPATH=services/blueprint` from the repo root (flags in `exceptions/__main__.py`). Exit 0 ok, 1 findings (reconcile mismatch, corrupt or unusable register path), 2 refusal (row or input). Tests: `tests/exceptions/`.
+
+## Tenant icons from the cleaned logo (BRD-008)
+
+`tokens.icons.build_icon_set(tenant_id=..., display_name=..., primary=..., cleaned_logo=bytes|None, scanner=...)` returns the favicon and app icon set (`favicon.ico` 16/32/48, apple-touch 180, 192, 512, maskable 512, 1024) for one tenant, or raises `IconRefused` with a code. Each code has an English and Arabic message under `branding.favicon.refused` (`tokens.icons.MESSAGE_KEYS`). `cleaned_logo` is the file the upload check (SEC-006) has sanitised or re-encoded, never the raw upload (BAU-080).
+
+- **PNG and JPEG:** drawn from the picture itself (transparent margins trimmed, shape kept) on a white tile; the dark tile when fewer of a transparent logo's pixels are lost there. The primary colour is not used.
+- **SVG:** simple flat shapes in one fill colour, recoloured on the primary colour: self-closing `rect` and `path` (`M x y`, `L x y`, circular `A`, `Z`) inside the viewBox. Anything the generator would draw differently from a browser is refused.
+- **Letter icon:** only when there is no logo or the owner chose it (`monogram_chosen`). It needs `SESHNA_FONT_CAIRO` and `fontTools`.
+- **Checks:** the type is read from the content; the file name and declared type are not taken. A PNG or JPEG with data after its end, a cut-off file and animation are refused. A file with a proper end but missing pixel data can be accepted and drawn with that part empty or grey.
+- **Limits** (`tokens.icons.Limits`): 2 MB PNG or JPEG, 200 KB SVG, at most 4096 px a side and 8:1, as SEC-018 section 4; 2 s of processor time for PNG and JPEG and 256 MB of memory for SVG, as SEC-018. Different, with the reason: shortest side 128 px (SEC-018's minimum for a mark; its 512 px is for the uploaded logo, which SEC-006 checks); 512 MB for PNG and JPEG (the largest accepted pictures take up to 336 MB); 15 s of processor time for SVG (drawing one takes 2 to 5 s); 20 s of total time (not in SEC-018). Memory is address space, enforced on Linux and not on macOS.
+
+Needs `pip install -r services/blueprint/requirements-icons.txt` (Pillow).
+
+**Still off until SEC-006 and PLT-017:** nothing in the product calls this function. There is no upload route, no upload check, no scanner and no asset storage; the scan port has no implementation (without one every logo is refused), and no tenant's browser tab shows its own icon yet. The call, storing the set under the tenant and recording it are not named in those rows yet. The child process bounds time, CPU and memory and holds no environment; it is not a network or filesystem sandbox. Nothing here limits how many sets one company makes at the same time. The caller holds the share per company, at most 2 at once (SEC-018 section 4), before this is connected. SEC-006 holds it (BAU-093).

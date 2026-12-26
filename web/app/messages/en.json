@@ -783,10 +783,24 @@
       "letter": "Your browser tab icon will show the letter <l>{letter}</l> on your primary colour.",
       "noLetter": "Your workspace name has no letter or digit, so your browser tab icon will show a question mark on your primary colour.",
       "mark": "Your browser tab icon will show the mark from your logo.",
+      "refused": {
+        "logoEmpty": "The file is empty. Choose another logo.",
+        "logoTooLarge": "The file is too large. A PNG or JPEG can be up to {raster} MB and an SVG up to {svg} KB.",
+        "logoNotVerified": "We could not verify this file. Try again later.",
+        "logoType": "Only PNG, JPEG or SVG pictures can be used. Renaming a file does not change its type.",
+        "logoBroken": "We could not read the file. It may be damaged or contain extra data. Save the logo again and upload the new copy.",
+        "logoAnimated": "Animated pictures cannot be used. Upload a still picture.",
+        "logoDimensions": "Each side of the logo must be {min} to {max} pixels, and one side can be at most {aspect} times the other.",
+        "logoBlank": "The picture is empty or one flat colour. Upload a picture that shows your logo.",
+        "logoSvgUnsupported": "Only simple flat shapes in one colour can be drawn from an SVG. Upload your logo as PNG instead.",
+        "logoTimeout": "The logo took too long to process. Upload a smaller or simpler picture.",
+        "colourInvalid": "Enter the primary colour as # followed by 6 hex digits.",
+        "monogramUnavailable": "We could not make the letter icon. Try again later."
+      },
       "warning": {
         "monogramFallback": "No logo is set, so the icon uses the first letter of your workspace name.",
-        "logoPendingScan": "Your logo is waiting for the security check. PNG and JPEG logos cannot be made into an icon yet, so the icon will use the letter either way.",
-        "markUnreadable": "PNG and JPEG logos cannot be made into an icon yet, so the icon uses the letter.",
+        "logoPendingScan": "Your PNG or JPEG logo is waiting for the security check. For now the icon uses the letter.",
+        "markUnreadable": "No icon has been made from your logo yet, so the icon uses the letter.",
         "fineDetailSmall": "Your logo has fine detail that may be hard to see at the smallest icon size.",
         "labelLowContrast": "The letter does not reach the contrast minimum on your primary colour. Choose a darker or lighter shade."
       }

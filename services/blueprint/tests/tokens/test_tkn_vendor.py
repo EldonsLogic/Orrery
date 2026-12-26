@@ -16,6 +16,8 @@ PINNED = [
     ("tools/themelib.py", "docs/brand/tools/themelib.py"),
     ("tools/derive_tenant_theme.py", "docs/brand/tools/derive_tenant_theme.py"),
     ("tokens/tokens.json", "docs/brand/tokens/tokens.json"),
+    ("tools/build_icons.py", "docs/brand/tools/build_icons.py"),
+    ("tools/build_tenant_icons.py", "docs/brand/tools/build_tenant_icons.py"),
 ]
 
 

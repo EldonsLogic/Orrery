@@ -169,6 +169,15 @@ Checks:
 - Merged tree with #1011 at 7fe87ea6 again: with the prepared change for one place rule all tests of `services/operate` pass (5,319 passed, 1 skipped); without it the same five are red as before.
 - Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK. Merges cleanly with main at e6cd9d90.
 
+## The rest of N2, and an older Low (2026-12-26, read by Claude Haiku 5.5 on the partner's side at c176b90e), worked in by Claude Opus 5.6
+Both were shown first by tests that failed on 74b61316.
+- N2, `updates.py`: the count of the tries ended only behind the loop over the frames. When the stream ended inside it, the counts of the company and of the person stayed for up to 120 s, and one short fault in that time could cost somebody the item. Now `decided` ends them with the answer itself: before the frames for an item that is not shown, and right after the question before the first frame for one that is. Tried: the client leaves at the first or the second frame, or while the item is asked about; sending fails; the server stops; the person's role changes, the person is signed out or the identity service does not answer between the answer and the frame.
+- One more case of the same kind, found on the way: an item waited because the resolver failed, and then the resolver said that it is for nobody. The feed leaves it out from then on, so no line saw it again and its count stayed. The stream ends the count now when a page goes past the item it waited at.
+- An item without an answer keeps its count: while it waits, when an answer is followed by a question without one, when the stream ends before the question, and after it was given up. All four have a test.
+- Low, `steps.py`: when a step from the line could not be started for another reason than a `RuntimeError`, its place was lost, and the step that had just ended never got its answer either. Every error is caught there now, as in `submit`.
+
+Checks: agui 558 passed, 2 skipped; `services/operate/tests` complete 5,153 passed, 2 skipped; memory tests 174 passed; contract tests 1,362 passed. 18 lines of this round taken out or changed once each: 16 turned a test red at once, two have a test now and are red. The load run was not repeated: nothing about time or threads changed. Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK.
+
 ## Tokens or cost
 Unknown.
 

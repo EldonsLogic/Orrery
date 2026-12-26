@@ -11,7 +11,7 @@ import pytest
 from agui.streaming import ALIVE, Pause, UpdatesStream
 
 from conftest import HOST, make  # noqa: F401  (make is a fixture)
-from test_updates import FakeFeed, _need_web_stack, cfg_for, note, updates
+from test_updates import FakeFeed, allow_all, _need_web_stack, cfg_for, note, updates
 
 KEY_U1 = ("t_acme", "u_1")
 
@@ -164,6 +164,62 @@ def test_a_client_that_leaves_at_a_comment_line_gives_the_slot_back_once_the_ste
         return held
 
     assert asyncio.run(run()) == {KEY_U1: 1} and cfg._open == {}
+
+
+@pytest.mark.parametrize("ends", ["the client leaves while the item is asked about", "sending fails", "the server stops"])
+def test_the_count_of_a_shown_item_is_over_however_the_stream_ends_at_its_frame(make, ends):
+    """Three polls without an answer, then a yes and the frame, which nobody gets."""
+    _need_web_stack()
+    from agui.app import create_app
+    deps, _ = make()
+    asked, entered, leave = [], threading.Event(), threading.Event()
+
+    def authorize(principal, n):
+        asked.append(n.seq)
+        if len(asked) <= 3:
+            raise RuntimeError("down")
+        if len(asked) == 5 and ends.startswith("the client"):
+            entered.set()
+            leave.wait(10)
+        return allow_all(principal, n)
+
+    cfg = deps.updates = cfg_for(FakeFeed([note(1)]), authorize=authorize, poll_seconds=0, call_seconds=20)
+    counted, sent = [], []
+
+    async def run():
+        body, gone = [{"type": "http.request", "body": b'{"surfaces": ["inbox"]}'}], asyncio.Event()
+
+        async def receive():
+            if body:
+                return body.pop()
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            raw = message.get("body", b"")
+            if b"live.ping" in raw:
+                counted.append(len(cfg._tries._companies) + len(cfg._own_tries._companies))
+            if b"notification.new" in raw:
+                if ends == "the server stops":
+                    cfg.steps._pool.shutdown(wait=False)
+                raise OSError("gone")
+            sent.append(raw)
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "https",
+                 "path": "/v1/agent/updates", "raw_path": b"/v1/agent/updates", "query_string": b"", "root_path": "",
+                 "headers": [(b"host", HOST.encode()), (b"authorization", b"Bearer tok-a")]}
+        served = asyncio.create_task(create_app(deps)(scope, receive, send))
+        if ends.startswith("the client"):
+            await until(entered.is_set)
+            gone.set()
+            await asyncio.wait({served}, timeout=10)
+            leave.set()
+        await asyncio.gather(served, return_exceptions=True)
+        await until(lambda: not cfg._open)
+
+    asyncio.run(run())
+    assert counted == [2, 2, 2] and len(asked) == 5 and b"notification.new" not in b"".join(sent)
+    assert not cfg._open and not cfg._tries._companies and not cfg._own_tries._companies
 
 
 def test_cancel_while_a_step_is_running_releases_once_the_step_ends(make):

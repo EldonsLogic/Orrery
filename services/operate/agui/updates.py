@@ -439,6 +439,13 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     for counts, who in ((cfg._tries, p.tenant_id), (cfg._own_tries, person)))
         return not asked or tries < cfg.undecided_tries  # never given up on a question that was not put
 
+    def decided(item: int, told: bool) -> None:
+        """`item` is decided for this person: the count ends. For the company too when the authorizer said so (`told`), or
+        when the item waited here."""
+        cfg._own_tries.answered(person, item)
+        if told or item == held_item:
+            cfg._tries.answered(p.tenant_id, item)
+
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
         try:
@@ -507,6 +514,10 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                 # few again would push it out as soon as newer ones arrive
                 at = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
                 seq = at if _valid_seq(at, 0) else None
+            if held_item is not None and seq < held_item:  # it waits; if this page goes past it, it is for nobody here
+                past = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
+                if _valid_seq(past) and past >= held_item:
+                    decided(held_item, False)
             first, began, held = seq, clock(), False
             for n in items:
                 if clock() - began > cfg.page_seconds:  # the rest waits: the heartbeat below saves how far this got
@@ -550,16 +561,20 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                             reason = "engine_marker"
                 except Exception:
                     reason, frames = "malformed", None
+                if reason not in ("ok", "undecided"):
+                    decided(nseq, told)
                 item_sent = 0
                 for f in frames if reason == "ok" else ():
                     # before every frame, the first included: the record grant again, and last the identity. The grant
                     # takes time; roles or a session withdrawn meanwhile end the stream, and a grant that was revoked
                     # or narrowed stops the rest of this item
                     now_fields = _fields(cfg, fresh, n)
+                    unsure = now_fields is UNDECIDED or now_fields is NOT_ASKED
+                    if not unsure:  # here and not after the frames: the stream can end at each of them, or at the next line
+                        decided(nseq, True)
                     again, now_allowed = current()
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)
-                    unsure = now_fields is UNDECIDED or now_fields is NOT_ASKED
                     if unsure or now_fields is None or not fields <= now_fields:
                         # an item shown in part is not asked about again: its first frame carried the cursor past it
                         reason = "undecided" if unsure and not item_sent else "record_not_authorized"
@@ -578,10 +593,6 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     if given_up <= MAX_UNDECIDED_AUDITS:
                         deps.auditor.denied(p.tenant_id, reason)
                     break
-                # decided for this person. For the company too when the authorizer said so, or when the item waited here
-                cfg._own_tries.answered(person, nseq)
-                if told or nseq == held_item:
-                    cfg._tries.answered(p.tenant_id, nseq)
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids
                     denied.add(reason)
                     deps.auditor.denied(p.tenant_id, reason)

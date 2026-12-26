@@ -87,7 +87,8 @@ class Steps:
             try:
                 self._pool.submit(self._run, step)
                 return
-            except RuntimeError as exc:  # the process is stopping, or no thread can start: whoever waits is told
+            except BaseException as exc:  # the process is stopping, or no thread can start: whoever waits is told, and
+                # the step that has ended still gets its answer (`_run`)
                 if not self._take(step):
                     return
                 if step.work.set_running_or_notify_cancel():

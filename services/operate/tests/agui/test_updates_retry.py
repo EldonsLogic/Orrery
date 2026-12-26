@@ -1,5 +1,7 @@
 """OPR-027, ADR-0097 item 4: an item that could not be decided is asked about again, a bounded number of
 times. It is never shown before it is decided, nothing behind it is shown first, and a reconnect does not lose it."""
+import threading
+
 import pytest
 
 from agui import Principal
@@ -232,6 +234,83 @@ def test_an_answer_ends_the_count_so_one_short_fault_later_costs_nobody_the_item
     assert office.connect(later, 2) == ["thr_1"] and office.cfg.given_up_count == 0
 
 
+def tried(cfg):
+    """What is counted now for the item of an `Office`: for the company, and for Ann alone."""
+    return [counts._companies.get(who, {}).get(1, (0,))[0]
+            for counts, who in ((cfg._tries, "t_acme"), (cfg._own_tries, ("t_acme", "u_1")))]
+
+
+def leaves_at(office, person, frame, polls=20):
+    """The client is gone when the stream hands over the first frame of this name."""
+    body = updates(office.deps, cfg=office.cfg, token=office.PEOPLE[person], polls=polls, clock=lambda: office.now,
+                   sleep=lambda s: setattr(office, "now", office.now + s), data=SURFACES).body
+    assert any(frame.encode() in raw for raw in body)
+    body.close()
+    assert office.cfg._open == {}
+
+
+@pytest.mark.parametrize("later", ["ann", "ben"])
+@pytest.mark.parametrize("frame", ["notification.new", "live.update"])
+def test_the_count_of_a_shown_item_ends_also_when_the_client_leaves_at_its_frames(make, later, frame):
+    """The frame may not have arrived, so the client can ask for the item again. It is decided all the same: one short
+    fault after it is the first try, not the fifteenth."""
+    office = Office(make, lambda who, nth: who == "u_1" and nth <= 14)
+    leaves_at(office, "ann", frame)
+    assert tried(office.cfg) == [0, 0]
+    seen = office.asked["u_1" if later == "ann" else "u_2"]
+    office.fails, office.now = lambda who, nth: nth == seen + 1, office.now + 5
+    assert office.connect(later, 2) == ["thr_1"] and office.cfg.given_up_count == 0
+
+
+@pytest.mark.parametrize("answer", ["yes", "no"])
+@pytest.mark.parametrize("identity", ["another role", "signed out", "does not answer"])
+def test_an_answer_just_before_the_frame_ends_the_count_also_when_the_identity_check_after_it_ends_the_stream(
+        make, answer, identity):
+    office = Office(make, lambda who, nth: nth <= 4)
+    tokens, verify = office.deps.verifier.tokens, office.deps.verifier.verify
+
+    def answered(principal, n):
+        if office.asked["u_1"] < 6:
+            return allow_all(principal, n)
+        if identity == "another role":
+            tokens["tok-a"] = Principal("t_acme", "u_1", ("hr",), "s1")
+        elif identity == "signed out":
+            office.deps.verifier.revoked.add("tok-a")
+        else:
+            office.cfg.call_seconds, office.deps.verifier.verify = 0.05, lambda *a: threading.Event().wait(1)
+        return allow_all(principal, n) if answer == "yes" else None
+
+    office.answer = answered
+    assert office.connect("ann", 9) == [] and office.asked["u_1"] == 6
+    office.deps.verifier.verify = verify
+    assert tried(office.cfg) == [0, 0]
+
+
+@pytest.mark.parametrize("fails,given_up", [
+    (lambda nth: True, 0),  # it waits
+    (lambda nth: nth <= 4 or nth % 2 == 0, 0),  # an answer first, and none just before the frame
+    (lambda nth: True, 1)])  # the last try was used up
+def test_an_item_without_an_answer_keeps_its_count_when_the_client_leaves(make, fails, given_up):
+    office = Office(make, lambda who, nth: fails(nth), tries=5 if given_up else 15)
+    for _ in range(5):
+        leaves_at(office, "ann", "live.ping", polls=1)
+        office.now += 5
+    assert tried(office.cfg) == [5, 5] and office.cfg.given_up_count == given_up
+
+
+def test_an_item_keeps_its_count_when_the_stream_ends_before_it_is_asked_about(make):
+    office = Office(make, lambda who, nth: True)
+    assert office.connect("ann", 3) == [] and tried(office.cfg) == [3, 3]
+    read, office.now = office.cfg.feed.read, office.now + 5
+
+    def signed_out(*a):
+        office.deps.verifier.revoked.add("tok-a")
+        return read(*a)
+
+    office.cfg.feed.read = signed_out
+    assert office.connect("ann", 3) == [] and office.asked["u_1"] == 3 and tried(office.cfg) == [3, 3]
+
+
 def test_a_colleague_the_item_is_not_for_does_not_end_the_count(make):
     """Ann's screen passes Ben's item, and nobody was asked. Ben's next connection goes on with his four tries."""
     office = Office(make, lambda who, nth: True, tries=6)
@@ -259,6 +338,46 @@ def test_an_answer_of_the_resolver_ends_the_count_also_for_a_screen_the_item_is_
     office.cfg.feed = OutboxNotificationFeed(store, looked_up)
     assert office.connect("ben", 15) == [] and left == [0] and office.asked["u_2"] == 0
     assert office.connect("ann", 2) == ["thr_1"] and office.cfg.given_up_count == 0
+
+
+@pytest.mark.parametrize("behind", [False, True])
+@pytest.mark.parametrize("answer,left", [("for nobody", [0, 0]), ("none", [5, 5])])
+def test_the_count_ends_when_the_resolver_says_the_item_is_for_nobody_and_stays_when_it_is_given_up(
+        make, behind, answer, left):
+    """In both cases the stream gets past the item, and the page of the next poll no longer has it."""
+    office = Office(make, lambda who, nth: False, tries=5)
+    store, looked = MemoryStore(), []
+    for rid in ("1", "2")[:1 + behind]:
+        emit(store, "thread", rid=rid)
+
+    def looked_up(tenant_id, event):
+        if event["sequence"] == 2:
+            return resolve(tenant_id, event)
+        looked.append(1)
+        if answer == "for nobody" and len(looked) > 4:
+            return None
+        raise RuntimeError("lookup down")
+
+    office.cfg.feed = OutboxNotificationFeed(store, looked_up)
+    assert len(office.connect("ann", 8)) == behind and office.cfg.given_up_count == (answer == "none")
+    assert tried(office.cfg) == left
+
+
+@pytest.mark.parametrize("items,scanned,left", [
+    ([note(2)], None, [0, 0]),  # a feed that does not say how far it scanned
+    ([], 0, [3, 3]), ([], "9", [3, 3]), ([], 10 ** 30, [3, 3])])  # not past it, and two answers that say nothing
+def test_the_count_ends_only_when_a_later_page_really_goes_past_the_item(make, items, scanned, left):
+    office = Office(make, lambda who, nth: True, tries=9)
+    pauses = []
+
+    def on_pause():
+        pauses.append(1)
+        if len(pauses) == 3:
+            office.cfg.feed.items, office.fails = items, lambda who, nth: False
+            if scanned is not None:
+                office.cfg.feed.read_page = lambda *a: (items, scanned)
+
+    assert office.connect("ann", 5, on_pause=on_pause) == [f"thr_{n.seq}" for n in items] and tried(office.cfg) == left
 
 
 @pytest.mark.parametrize("pause,shown", [(60, []), (121, ["thr_1"])])

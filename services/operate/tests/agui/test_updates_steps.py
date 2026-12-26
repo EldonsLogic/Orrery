@@ -129,6 +129,28 @@ def test_a_step_whose_thread_cannot_start_never_runs_and_gives_its_place_back_on
     assert ran == [] and soon(lambda: not steps._running) and not steps._lines
 
 
+@pytest.mark.parametrize("error", [RuntimeError, MemoryError, SystemExit])
+def test_whatever_stops_a_step_from_the_line_the_ended_one_is_answered_and_no_place_is_lost(monkeypatch, error):
+    steps, gate, ran = Steps(1, 3), threading.Event(), []
+    first, waits = steps.submit("a", lambda: gate.wait(20) and "ok"), steps.submit("a", ran.append, "from the line")
+    submit, failed = steps._pool.submit, []
+
+    def fails_once(*a):
+        if not failed:
+            failed.append(a)
+            raise error("no")
+        return submit(*a)
+
+    monkeypatch.setattr(steps._pool, "submit", fails_once)
+    behind = steps.submit("a", lambda: "ran")
+    gate.set()
+    assert first.result(5) == "ok"
+    with pytest.raises(error):
+        waits.result(5)
+    assert behind.result(5) == "ran" and ran == []
+    assert soon(lambda: not steps._running) and not steps._lines
+
+
 @pytest.mark.parametrize("from_the_line", [False, True])
 def test_a_step_that_a_thread_took_before_the_pool_raised_is_answered_and_counted_once(from_the_line):
     steps, gate = Steps(1, 3), threading.Event()

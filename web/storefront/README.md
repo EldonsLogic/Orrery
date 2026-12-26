@@ -1,6 +1,6 @@
 # web/storefront
 
-Status: three slices on fixtures and fakes (WEB-046); HTTP surface for this machine and for tests only, not deployed
+Status: four slices on fixtures and fakes (WEB-046); HTTP surface and store pages for this machine and for tests only, not deployed
 Owner: eldon
 
 The storefront service ([ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-scope.md) items 21 and 24): catalogue, cart, delivery choice, stock hold, hosted-checkout handoff and cash on delivery. It creates orders only. Order totals, tax, invoices and e-invoicing come from the books side; payment status comes from the payments service.
@@ -8,26 +8,44 @@ The storefront service ([ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-
 ## Parts
 - `src/service.mjs`: the service. Four injected ports: stock ([business operations](../../contracts/business-operations.md)), order figures, payments ([payments connector](../../contracts/connector-payments.md)) and shipping ([shipping connector](../../contracts/shipping-connector.md)).
 - `src/http.mjs`: the HTTP surface (JSON): store by host name, cart cookie, limits, bot check, one plain message per refusal.
+- `src/pages.mjs`, `src/views.mjs`: the store's own pages on top of the HTTP surface: requests and routes, and their HTML.
+- `src/brand.mjs`, `static/store.css`: the styles and fonts a page may load, and the store's colours.
 - `src/limits.mjs`: limits per visitor, per store and in total.
 - `src/server.mjs`: a server on the loopback address with made-up data.
 - `src/fakes.mjs`: in-memory ports for tests. The order-figures port has no contract yet, and the shipping contract has no operation that lists a tenant's connections; both port shapes are placeholders.
 - `fixtures/shipping.json`: synthetic courier connections (`capability` objects).
-- `fixtures/stores.json`: two synthetic stores and their host names. The tenant comes from this configuration, never from the caller.
-- `messages/{ar,en}.json`: text for every refusal code, and the couriers' names.
+- `fixtures/stores.json`: two synthetic stores, their host names, display names and colours. The tenant comes from this configuration, never from the caller.
+- `messages/{ar,en}.json`: text for every refusal code, the couriers' names and, under `pages`, the texts of the pages.
 
 ## Routes
 Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` with the message in Arabic, or in English with `?lang=en`.
 
 | Route | Does |
 |---|---|
-| `GET /v1/catalogue` | items and published prices, for display |
-| `POST /v1/cart` `{itemRef, quantity}`, `GET /v1/cart` | start a cart with its first item (or set that line in the browser's own cart); show cart, order and state |
+| `GET /v1/catalogue` | items and published prices, for display; a name that is there in the other language only comes with `nameLang`, and an item without a name is left out |
+| `POST /v1/cart` `{itemRef, quantity}`, `GET /v1/cart` | start a cart with its first item (or set that line in the browser's own cart, where 0 is taken only for an item that is in it); show cart, order and state |
 | `PUT /v1/cart/lines` `{itemRef, quantity}` | set one line; 0 removes it |
 | `GET /v1/delivery-options?country=EG`, `PUT /v1/cart/delivery` `{country, connectionRef}` | couriers, and the choice |
 | `POST /v1/order` `{check}` | place the order: holds the stock; `check` is the bot check's token |
 | `DELETE /v1/order` | cancel: gives the held stock back and unlocks the cart |
 | `POST /v1/order/cash-quote`, `POST /v1/order/cash` `{quoteId}` | show the cash total, then confirm exactly that total |
 | `POST /v1/order/payment` | hand off to the hosted payment page |
+
+## Pages
+| Address | Shows |
+|---|---|
+| `/` | all items with their published price |
+| `/product/<itemRef>` | one item, and the form that puts it in the cart or changes its number there |
+| `/cart` | the cart's lines, each with its own form to change or remove it |
+
+Arabic from right to left, or English with `?lang=en`; every link and form keeps the language. Errors have pages of their own: no store here, cart expired, item or page not found, too many tries, store busy or not available.
+
+- **One place decides.** A page asks the HTTP surface with the browser's own host, `Origin`, cookie and address, and turns the answer into HTML. The store, limits, origin check, prices and refusals are the surface's. A page costs one read, two when the browser has a cart, so the visitor limit allows 60 to 120 pages a minute from one address.
+- **Forms.** Plain HTML, no scripts. A form is read only when the surface reads it, inside its limits and its time. A change that worked answers with a redirect to the cart. A refused quantity stays on the page with what was typed and the reason at its field. When the line has left the cart in another tab, or its item is off sale, the page says that instead.
+- **Figures.** Published prices only, written from the minor units. There is no sum on these pages: the total comes from the books side at the order. A price that is not a whole number of minor units, or whose currency or unit has no text under `pages.currency` or `pages.per`, is never printed: the item is "not available for now", its page has no form to buy it, and the log says `price_unreadable`. A page that was open before still can put it in the cart: the service does not look at the price yet. All four listed currencies have two decimals.
+- **Names.** An item named in one language only shows that name on the other language's pages too, marked with its own language and direction. An item without any name is on no page and cannot be bought; the log names it.
+- **Log.** The surface logs its requests; the pages add their own refusals and failures, unreadable prices and refused colours. No entry holds an address, a cookie or anything the shopper wrote.
+- **Look.** Tokens and fonts are the brand's own files (`docs/brand/tokens`, `web/app/public/fonts`), read at the start, so they must ship with the service; a browser gets the styles without their comments. A store's colours are its `branding.light` and `.dark`, made from `primaryColour` with `docs/brand/tools/derive_tenant_theme.py`. All names in `src/brand.mjs` must be there with plain colour values, and words and buttons must be readable in both themes (4.5 to 1 for words, 3 to 1 for the edge of a button); else the store gets the platform's look and the log says `colours_refused` at the start.
 
 ## Rules of the HTTP surface
 - **Store.** The host name is looked up in the `hosts` of the store table. No parameter, header or body field can name a store or a tenant. A host two stores claim stops the service at the start.
@@ -40,7 +58,7 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 - **One visitor** is one IPv4 address or one IPv6 /64, kept only as a keyed hash. Shoppers behind one shared address share its limits. A visitor gets at most a quarter of a store's carts, holds and cash orders. At the cash limit, the visitor's or the store's, the answer is `cod_full`: contact the store.
 - **Courier connections.** `/v1/delivery-options` and the cart show a courier's `connectionRef`, our own name for the store's connection, to the shopper. It opens nothing: a choice is taken only from the list of the store's own tenant. Ids that say nothing are owed with the list the shipping contract does not have yet (last row of the gaps below).
 - **Waiting.** A port gets 10 seconds, a body and the bot check 5; then the request is refused and its place is free.
-- **Log.** Store, route, code, status and order id; never the cart id or an address.
+- **Log.** Store, route, code, status and order id, and for the catalogue the items left out because they have no name (how many, and the first five ids); never the cart id or an address.
 
 ## Rules it keeps
 - Carts never call out. Stock is held only when an order is placed (record ownership E4a), for 30 minutes.
@@ -62,17 +80,20 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 ```
 node --test web/storefront/src/*.test.mjs
 ```
-CI runs it in `.github/workflows/web.yml`. To try it by hand:
+CI runs it in `.github/workflows/web.yml`. To try it by hand, start the server and open `http://demo-trading.localhost:8787/` or `http://demo-gifts.localhost:8787/` in a browser:
 ```
 STOREFRONT_MODE=local node web/storefront/src/server.mjs
+```
+Without `STOREFRONT_MODE=local` the server counts as production and refuses every page and every route, because its ports are made up; only the styles and fonts load.
+
+The routes under `/v1` answer beside the pages:
+```
 curl "http://demo-trading.localhost:8787/v1/catalogue?lang=en"
 ```
-Without `STOREFRONT_MODE=local` the server counts as production and refuses every request, because its ports are made up.
-
 A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the cookie of `POST /v1/cart` sent back with `-H 'cookie: ...'`.
 
 ## Not built yet (WEB-046 stays open)
-1. Store pages (Arabic and English, right to left, themes) on these routes, `/pay/return/<id>` included, and the link from the [public pages](../public/README.md) store route.
+1. Checkout pages: delivery choice, the person check, the cash total and its confirmation, order placed, sold out meanwhile, store closed. Then `/pay/return/<id>`, pictures of the items, the store's logo, and the link from the [public pages](../public/README.md) store route.
 2. Payment status. The payments contract has `payment.*` events (section 6) but no operation that reads a payment. Until the service takes them, a cart with a checkout stays locked after its hold ends, even if it was never paid or the payments service never got the request, and counts toward `maxCarts` for good. If the first checkout call is lost, a retry more than a minute later is always refused, and until the hold ends the order can be neither paid, cancelled nor confirmed for cash.
 3. Durable storage and an outbox for carts and orders (state is in memory: a restart forgets every cart, order and key).
 4. Full schema validation of what the ports return.

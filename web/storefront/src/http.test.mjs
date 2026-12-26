@@ -433,6 +433,17 @@ test('a cart is made with its first item and with nothing else', async () => {
   assert.equal((await visitor.send('POST', '/v1/cart', ITEM)).body.code, 'cart_locked'); // no way round a placed order
 });
 
+test('an item without a name is left out of the catalogue, and the log says which', async () => {
+  const items = { ...stores['demo-trading'].items, 'ITEM-A': { ...stores['demo-trading'].items['ITEM-A'], name: { en: 'Roasted coffee' } }, 'ITEM-X': { name: {}, unit: 'pcs', unitPriceMinor: 1 } };
+  const { browser, log } = setup({ table: withStore({ items }) });
+  const { body } = await browser().send('GET', '/v1/catalogue');
+  assert.deepEqual(Object.keys(body), ['ok', 'items']);
+  assert.deepEqual(body.items.map(({ itemRef, name, nameLang }) => [itemRef, name, nameLang]), [['ITEM-A', 'Roasted coffee', 'en'], ['ITEM-B', 'كوب خزفي', undefined]]);
+  assert.deepEqual(log, [{ event: 'storefront_request', store: 'demo-trading', route: 'GET /v1/catalogue', code: undefined, orderId: undefined, unnamed: { count: 1, items: ['ITEM-X'] }, status: 200 }]);
+  await browser(GIFTS).send('GET', '/v1/catalogue');
+  assert.equal('unnamed' in log.at(-1), false);
+});
+
 test('four addresses that fill a store with carts shut nobody out', async () => {
   const { browser, clock } = setup();
   const early = browser(TRADING, '198.51.100.1');

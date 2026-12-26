@@ -36,6 +36,14 @@ const ALREADY_RELEASED = new Set(['duplicate_effect', 'not_found']);
 /** Cash on delivery is off until the store sets the most it will collect. */
 export const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
 
+/** A text in the language asked for, else in the other one, with the language it is in; null when there is none. */
+export function textIn(lang, texts) {
+  const own = [lang, lang === 'ar' ? 'en' : 'ar'].find((l) => typeof texts?.[l] === 'string' && texts[l].trim());
+  return own ? { text: texts[own], lang: own } : null;
+}
+// An item without any name is not sold: no page could say what it is.
+const listed = (store, itemRef) => typeof itemRef === 'string' && Object.hasOwn(store.items, itemRef) && Boolean(textIn('ar', store.items[itemRef]?.name));
+
 const refuse = (code) => ({ ok: false, code });
 const copy = (confirmed) => ({ ...confirmed, amountDue: { ...confirmed.amountDue } });
 const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
@@ -96,15 +104,22 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return Boolean(oldest) && mine.delete(oldest[0]);
   }
 
+  // `nameLang` is there only when the name is not in the language asked for.
+  const named = (lang, names) => {
+    const own = textIn(lang, names);
+    return { name: own.text, ...(own.lang !== lang && { nameLang: own.lang }) };
+  };
+
   function catalogue(slug, locale) {
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
     const lang = locale === 'en' ? 'en' : 'ar';
-    const items = Object.entries(store.items).map(([itemRef, item]) => ({
-      itemRef, name: item.name[lang], unit: item.unit,
+    const unnamed = Object.keys(store.items).filter((itemRef) => !listed(store, itemRef)); // for the log
+    const items = Object.entries(store.items).filter(([itemRef]) => listed(store, itemRef)).map(([itemRef, item]) => ({
+      itemRef, ...named(lang, item.name), unit: item.unit, ...(item.description && { description: item.description[lang] }),
       unitPrice: { minor: item.unitPriceMinor, currency: store.currency }, // published copy, display only
     }));
-    return { ok: true, items };
+    return { ok: true, items, unnamed };
   }
 
   // A cart starts with its first item, so a visit alone takes no place. `visitor` is an opaque key for
@@ -150,7 +165,8 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   }
 
   function putLine(store, cart, itemRef, quantity) {
-    if (typeof itemRef !== 'string' || !Object.hasOwn(store.items, itemRef)) return refuse('item_not_found');
+    const leaving = quantity === 0 && cart.lines.has(itemRef); // an item the store stopped selling can still be taken out
+    if (!leaving && !listed(store, itemRef)) return refuse('item_not_found');
     if (!Number.isInteger(quantity) || quantity < 0) return refuse('invalid_quantity');
     if (quantity > MAX_QUANTITY) return refuse('cart_limit');
     const others = [...cart.lines].reduce((sum, [ref, qty]) => (ref === itemRef ? sum : sum + qty), 0);

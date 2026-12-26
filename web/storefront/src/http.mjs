@@ -10,10 +10,12 @@ import { URL } from 'node:url';
 import { LIMITS, createLimits, visitorKeys } from './limits.mjs';
 import { codAllowed, createStorefront, within } from './service.mjs';
 
-const texts = Object.fromEntries(['ar', 'en'].map((lang) => [lang, JSON.parse(readFileSync(new URL(`../messages/${lang}.json`, import.meta.url), 'utf8'))]));
-const COOKIE = '__Host-cart';
+export const texts = Object.fromEntries(['ar', 'en'].map((lang) => [lang, JSON.parse(readFileSync(new URL(`../messages/${lang}.json`, import.meta.url), 'utf8'))]));
+export const COOKIE = '__Host-cart';
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
-const MAX_BODY = 4096;
+export const MAX_BODY = 4096;
+/** An order in one of these states is over for this browser: its next item starts a new cart. */
+export const FINISHED = ['cash_confirmed', 'payment_unknown'];
 const HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
@@ -44,7 +46,8 @@ function answer(lang, result, headers = {}) {
 /** For a transport that cannot even build a Request (a broken Host header or address). */
 export const badRequest = () => answer('ar', refuse('invalid_request'));
 
-function hostTable(stores) {
+/** Host name -> store. The only place that says which store an address belongs to. */
+export function hostTable(stores) {
   const hosts = new Map();
   for (const [slug, store] of Object.entries(stores)) {
     for (const host of store.hosts ?? []) {
@@ -84,7 +87,8 @@ async function fieldsOf(request, allowed) {
  * ports: { stock, figures, payments, shipping } as in service.mjs.
  * botCheck.verify({ store, action, token }) -> { human: true } | anything else. The adapter also checks that
  *   the token was made for this store and action, and that it is used once.
- * log(entry) gets one entry per answered request: store, route, status, code and order id. Never the cart id,
+ * log(entry) gets one entry per answered request: store, route, status, code and order id, and on the catalogue the
+ *   items left out because they have no name. Never the cart id,
  *   which is a key, and never the visitor's address.
  */
 export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, log = () => {}, now = Date.now, waitMs = 5000, portMs }) {
@@ -138,8 +142,10 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
         run: ({ slug, cart, visitor, body: { itemRef, quantity } }) => {
           // One cart per browser, until its order is final or waits for the payments service.
           const old = shop.view(slug, cart);
-          const keep = old.ok && !['cash_confirmed', 'payment_unknown'].includes(old.state);
+          const keep = old.ok && !FINISHED.includes(old.state);
           const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor);
+          // 0 takes a line out. A line that was not there is a mistake to name, not a change that worked.
+          if (ok && keep && quantity === 0 && !old.lines.some((line) => line.itemRef === itemRef)) return refuse('invalid_quantity');
           return ok ? { ...shop.view(slug, cartId ?? cart), cartId } : refuse(code);
         },
       },
@@ -193,8 +199,9 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
     try {
       const body = await within(waitMs, fieldsOf(request, route.fields ?? []));
       if (!body) return say(refuse('invalid_request'));
-      const { cartId, ...result } = await route.run({ slug, cart: cartOf(request), visitor, lang, query: url.searchParams, body });
+      const { cartId, unnamed, ...result } = await route.run({ slug, cart: cartOf(request), visitor, lang, query: url.searchParams, body });
       note.orderId = result.orderId ?? result.order?.orderId;
+      if (unnamed?.length) note.unnamed = { count: unnamed.length, items: unnamed.slice(0, 5) };
       // No Max-Age: the cookie ends with the browser session.
       return say(result, cartId ? { 'set-cookie': `${COOKIE}=${cartId}; Path=/; Secure; HttpOnly; SameSite=Lax` } : {});
     } finally {

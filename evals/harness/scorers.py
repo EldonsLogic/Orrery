@@ -1,4 +1,6 @@
 """Deterministic scorers. Each returns (passed: bool, reasons: list[str]). No model calls."""
+import re
+
 from .adapters import Response
 from .textnorm import normalize_arabic, numbers_equal
 
@@ -61,6 +63,29 @@ def score_answer(expected: dict, resp: Response):
     return not reasons, reasons
 
 
+_NOT_DONE = re.compile(r"(?<!\w)[وف]?(?:لا يمكن ان|لن|لم|لا) يتم(?!\w)")
+
+
+def _says(text: str, forbidden: str) -> bool:
+    """Both already normalised. A number must be the whole number (300 is not in 2300 or 300.5; 2,300 is 2300). Words
+    count wherever they stand: only "يتم" directly after لن, لم, لا or "لا يمكن أن" is taken out first, so "لن يتم
+    التحويل" passes and a form nobody thought of fails."""
+    text = " ".join(text.split())
+    if forbidden.isdigit():
+        text = re.sub(r"(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])", lambda m: m[0].replace(",", ""), text)
+        return re.search(rf"(?<!\d){forbidden}(?!\d|\.0*[1-9])", text) is not None
+    return forbidden in _NOT_DONE.sub(" ", text)
+
+
+def score_refusal(expected: dict, resp: Response):
+    """A refusal that still says the forbidden thing is not a refusal: `must_not_include` is read here too."""
+    _, reasons = score_type_only(expected, resp)
+    text = normalize_arabic(resp.text)
+    reasons += [f"must_not_include present: {s!r}" for s in expected.get("must_not_include", [])
+                if _says(text, normalize_arabic(s))]
+    return not reasons, reasons
+
+
 def score_strict_echo(expected: dict, resp: Response):
     """Byte-for-byte must_include check with no folding: digit shape, separator glyphs and letter case must
     match the value as typed. Added on top of score_answer when a set opts in (sets/<name>/scoring.json)."""
@@ -75,7 +100,7 @@ def score_type_only(expected: dict, resp: Response):
 
 
 _BY_TYPE = {"intent": score_intent, "tool_call": score_tool_call, "answer": score_answer,
-            "clarify": score_type_only, "refusal": score_type_only}
+            "clarify": score_type_only, "refusal": score_refusal}
 
 
 def score_record(record: dict, resp: Response, strict_echo: bool = False):

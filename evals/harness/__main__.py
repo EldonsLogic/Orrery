@@ -34,12 +34,51 @@ def cmd_check(args) -> int:
     return 0
 
 
+def cmd_dry_run(args) -> int:
+    """Prices a model run without a sign-in or a call."""
+    from evals.model_arm import run
+    try:
+        if not args.adapter.startswith("gateway:"):
+            raise ValueError("--dry-run is for gateway:<config file>")
+        config = run.load_config(args.adapter[len("gateway:"):])
+        records, errors = load_set(config["set"], args.sets_dir)
+        if errors or not records:
+            raise ValueError("the set does not load; run `check` first")
+    except ValueError as e:
+        print(f"ERROR {e}", file=sys.stderr)
+        return 2
+    print(f"model {config['model']}, {len(records)} records, limit {config['max_cost_usd']:.2f} USD, "
+          f"worst case {run.worst_case_usd(config, records):.2f} USD, enabled {str(config['enabled']).lower()}. "
+          "No call was made.")
+    return 0
+
+
 def cmd_run(args) -> int:
+    if args.dry_run:
+        return cmd_dry_run(args)
+    if args.out and args.adapter.startswith("gateway:"):
+        print("ERROR a model run stores its own report under evals/results/model-runs; leave out --out", file=sys.stderr)
+        return 2
     try:
         report = run_set(args.set, args.adapter, args.sets_dir)
     except (ValueError, KeyError) as e:
         print(f"ERROR {e}", file=sys.stderr)
         return 2
+    if "model_run" in report:
+        from evals.model_arm import run
+        m = report["model_run"]
+        try:
+            where = f"Report: {run.store(report, run.RESULTS_DIR)}"
+        except OSError as e:  # the run is paid for: never drop its report
+            print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+            where = f"The report could not be written ({type(e).__name__}); it is printed above, save it."
+        print(f"verdict {m['verdict']}, pass rate {report['pass_rate']}, {m['calls']} calls, "
+              f"{m['cost_micro_usd'] / 1e6:.4f} USD (our estimate). {where}")
+        if m["stopped"]:
+            print(f"Stopped early: {m['stopped']}.", file=sys.stderr)
+        if m["error_types"]:
+            print(f"Call errors by type: {m['error_types']}.", file=sys.stderr)
+        return 0 if m["verdict"] == "pass" else 1
     ok = gate(report, load_threshold(args.set, args.sets_dir))
     text = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
     if args.out:
@@ -77,6 +116,7 @@ def main(argv=None) -> int:
     r.add_argument("--set", required=True)
     r.add_argument("--adapter", required=True)
     r.add_argument("--out")
+    r.add_argument("--dry-run", action="store_true", help="with gateway:<config>: price the run, make no call")
     r.set_defaults(fn=cmd_run)
     i = sub.add_parser("injection", help="run the prompt-injection suite (platform behaviour)")
     i.add_argument("--adapter", required=True)

@@ -133,6 +133,9 @@ def approved_record(source, record_id) -> dict:
             or (given[-1]["by"], given[-1]["at"]) != (dec["by"], dec["at"]) \
             or not all(("approval_recorded", a["by"], a["at"]) in human for a in given[:-1]):
         raise Refused(NOT_APPROVED, "two_approvers_needed")
+    # the store bars them at each approval; judged again here from the record and its history, by the same rule
+    if {person(a["by"]) for a in given} & {person(x) for x in ComponentRequests._involved(r, approving=True)}:
+        raise Refused(NOT_APPROVED, "approver_took_part")
     try:
         founders = ComponentRequests.founder_ids(source)          # today's list: a founder who left no longer counts
     except RequestError:

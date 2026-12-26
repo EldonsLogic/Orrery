@@ -132,7 +132,8 @@ def _sweep(root: Path) -> None:
 @dataclass
 class Promoter:
     """`principal` is the verified reviewer identity the host builds from live claims. `drafted(name)` returns the final
-    `drafted` audit record of that draft from the audit store (None if unknown). `audit` receives one record per
+    `drafted` audit record of that draft from the audit store (None if unknown, or if a later record of the same
+    `call_id` refused it). `audit` receives one record per
     outcome. `source` is the host's BPL-016 store, as for the drafter. The host builds one Promoter per request from live
     claims, so staff and MFA status are current.
     A consumer trusts a candidate only when the latest `factory.promotion` record of the draft is `candidate`: a sink

@@ -23,6 +23,7 @@ Order: platform staff check, read and verify the record, build the request from 
 | `FDR-017` | `no_human_decision` | Marked approved, but the decision and the last history event do not name the same human at the same time |
 | `FDR-017` | `decision_not_for_this_draft` | The decision, or one of the two approvals, covers another draft or another need |
 | `FDR-017` | `two_approvers_needed` | Not exactly two approvals by two different people that the record's history confirms |
+| `FDR-017` | `approver_took_part` | One of the two approvers asked for the need, drafted or submitted the request, or attested something about it, by the record or its history. The store refuses such an approval already (`CRQ-012`); this is the second look, at every read of the record, at promotion too (`PRM-009`) |
 | `FDR-017` | `founder_approval_needed` | Neither approver is a founder now. The host's list is asked again at every read of the record, at promotion too (`PRM-009`), so a founder who left no longer counts |
 | `FDR-017` | `founder_list_unreadable` | The host's list of founders is missing, empty or cannot be read |
 | `FDR-018` | `wrong_key_or_changed_after_sealing` | The seal does not verify, or the store has no key for it. A keyed seal cannot tell the two apart |
@@ -34,6 +35,8 @@ Order: platform staff check, read and verify the record, build the request from 
 
 `FDR-003` with the reason "the text names the underlying engine" (ADR-0016): the engine's name is in the request, or anywhere in the draft except the manifest's `engineCompatibility`. Caught: any letter case; spaces, hyphens, underscores, invisible characters or other separators inside the name; accents; full-width letters; the Cyrillic and Greek look-alikes of `component_request/text.py`. Not caught: digits for letters, other look-alikes (such as small capitals), Arabic spelling, a name escaped or computed inside Python code, or a separated name whose first part is stuck to the word or single letters before it. Refused although ordinary: a word that holds the name (a cafe's drink), and words that spell it from the start of one ("ERP. Next visits").
 
+**Hidden or hostile text in the draft** (`FDR-006`, `hostile_text`): control, bidi and other invisible characters, instruction-like phrases, e-mail addresses, phone numbers, web addresses and keys, in the manifest, a file, a file name or the decoded texts of a JSON file. The tests part has the same check, `vet._no_hostile` (`FGN-008`). In `engineCompatibility`, version numbers such as `15.126.0` are left out before the check, because a row of them reads like a phone number. Refused although ordinary: Persian written with its zero-width non-joiner. Not recognised: the name of a person or a company; the reviewer reads for those.
+
 Codes `FDR-001` to `FDR-020` are listed in `approval.py` and explained in ADR-0065. Codes are stable: add at the end, with a text in `labels.json` in both languages (`labels_for(status, code, reason)`). The Arabic texts were not read by a native speaker.
 
 ## What the model is told, and what is recorded
@@ -42,6 +45,9 @@ Codes `FDR-001` to `FDR-020` are listed in `approval.py` and explained in ADR-00
 - Every audit record names the `record_id` that was asked for, refusals included (empty when it is not a valid id).
 - `draft.json`, every drafting audit record after the check and the promotion records of that draft carry `approved_record`: record id, component version, draft digest, seal, key id, both approvers and the time of the second approval. The seal covers the whole record. The store can seal an unchanged record again under a new key, so match older audit records by draft digest, approvers and approval time.
 - The draft folder and the model call key are bound to the draft digest. One sandbox root never holds two drafts of one approved version. After a refused reply, `attempt=2` asks the model again; the same attempt replays the stored reply for 24 hours.
+
+- **The latest record wins.** Trust a draft only when the latest `factory.draft` record with its `call_id` is `drafted`. An audit store that keeps the `drafted` record and then fails leaves `drafted` followed by `refused`, and the draft is removed. Two identical calls at the same moment can leave a good draft whose latest record is `refused`: delete it and ask again. `draft.json` is only a copy.
+- **A folder that stays.** When a draft is taken back and its folder cannot be removed, the `refused` record names the folder in `leftover`. When the process stops after the move, the folder stays with only a `pending` record. In both cases its `draft.json` still says `draft`, and every later call for that approved version, also with a higher `attempt`, is refused with `draft_exists` until a person deletes the folder.
 
 ## Claims set by code
 `vet.unverified` sets five values in the manifest of every AI draft, for both parts, whatever the approved draft says: `storesPersonalData` true, `sendsDataToModels` false (an approved draft that says true is refused before the model is asked), `promotableToLibrary` false, `rtlVerified` false, and every test `blocking`. A model reply that holds `dataHandling` is refused.

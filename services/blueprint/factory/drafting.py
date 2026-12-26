@@ -22,11 +22,11 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import secrets
 import shutil
 import stat
 import time
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -47,7 +47,7 @@ from .errors import FacError
 from .labels import labels_for
 from .runner import check
 from .scan import check_relpath
-from .vet import (_FORMAT_CHARS, ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _strings, rigid_hits,
+from .vet import (ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _no_hostile, _strings, rigid_hits,
                   unverified)  # noqa: F401
 
 REQUEST_SCHEMA = Draft202012Validator(json.loads(Path(__file__).with_name("request.schema.json").read_text("utf-8")))
@@ -68,6 +68,7 @@ JSON_KEYS = {"fields", "fieldname", "name", "id", "label", "title", "description
              "hidden", "read_only", "width", "help"}
 FILE_TYPES = {".py", ".json"}
 STALE_TMP_SECONDS = 3600
+VERSION_RE = re.compile(r"(?<![\d.])\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")      # 15.126.0: a row of them reads like a phone number
 PARAM_TYPES = {"string": "text", "enum": "select"}       # other manifest parameter types are never plain here
 
 
@@ -140,6 +141,7 @@ def _json_fields(rel: str, content: str) -> None:
     except (ValueError, RecursionError):
         raise Refused(MALFORMED, "json_file")
     _no_engine(*_strings(doc))          # decoded, and before any hit that would quote a name from the file
+    _no_hostile(MALFORMED, *_strings(doc))
     _deny(RIGID, *_strings(doc))        # decoded: escapes (\\u007b, Arabic as \\u0636...) cannot hide a word or a mark
     stack = [doc]
     while stack:
@@ -190,9 +192,10 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     if size > MAX_BYTES:
         raise Refused(MALFORMED, "too_big")
     _layout(out)
-    # the manifest's `engineCompatibility` names the engine adapter by contract; everything else may not
-    _no_engine(*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(c for _, c in out),
-               *(r for r, _ in out))
+    # the manifest's `engineCompatibility` names the engine adapter by contract, with version numbers; everything else may not
+    texts = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(x for f in out for x in f)]
+    _no_engine(*texts)
+    _no_hostile(MALFORMED, *texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility"))))
     if any(posixpath.splitext(r)[1].casefold() not in FILE_TYPES for r, _ in out):   # .py and .json only here
         raise Refused(MALFORMED, "file_type")
     if m.get("provides") != expected_provides(req):    # exactly the requested need: no extra artifact or capability
@@ -216,8 +219,6 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     for rel, content in out:
         if rel.casefold().endswith(".json"):
             _json_fields(rel, content)
-        elif _FORMAT_CHARS.search(content) or any(unicodedata.category(c) == "Cf" for c in content):
-            raise Refused(MALFORMED, "format_characters")       # bidi and other invisible characters (L3)
     _deny(RIGID, *_strings(m), *(c for _, c in out), *paths)
     manifest = dict(unverified(m), id=req["component_id"], kind="configurable", requires=[], owner={"github": owner},
                     licence={"spdx": "LicenseRef-Proprietary"},
@@ -257,7 +258,12 @@ class Drafter:
     a tenant admin or a principal with no realm included, is refused before any model call. `audit` receives one record per outcome;
     if it raises, no draft is kept. Candidate tests are never run here (no OS sandbox before INF-014). `source` is the
     host's BPL-016 store, which holds the seal key: like the port and the principal it is wired by the host, never named
-    in a call."""
+    in a call.
+    A consumer trusts a draft only when the latest `factory.draft` record with its `call_id` is `drafted`: a sink that
+    stores the `drafted` record and then raises leaves `drafted` followed by `refused` (the draft removed). `draft.json`
+    is a copy. A folder that could not be removed is named in the `refused` record (`leftover`); one left by a process
+    that stopped after the move has only its `pending` record. In place, either stops every later call for that approved
+    version with `draft_exists` until a person deletes it; a `.tmp-` folder is removed by a call an hour later."""
     port: object
     principal: dict
     sandbox_root: Path
@@ -311,7 +317,8 @@ class Drafter:
             manifest, files = part.vet(record, req, reply["text"], self.owner)
             rec.update(manifest_sha256=_sha(manifest), files_sha256=_sha(sorted(
                 [r, hashlib.sha256(c.encode("utf-8")).hexdigest()] for r, c in files)))
-            tmp = self._write(root, final.name, manifest, files)
+            tmp = root / f".tmp-{final.name}-{secrets.token_hex(6)}"
+            self._write(tmp, manifest, files)
             rep = check(tmp / "component", run_tests=True, trusted_source=False)   # static only: FAC-012 expected
             errors = sorted({f.code for f in rep.findings if f.is_error})
             rec["sandbox"] = {"levelReached": rep.level_reached, "testsRun": rep.tests_run,
@@ -345,6 +352,8 @@ class Drafter:
             for d in (tmp, placed):
                 if d is not None:
                     shutil.rmtree(d, ignore_errors=True)
+                    if os.path.lexists(d):
+                        rec["leftover"] = str(d)       # removal failed: the record says so
         self.audit(copy.deepcopy(rec))
         return Outcome(rec["outcome"], rec["code"], rec["reason"], rec)
 
@@ -393,20 +402,13 @@ class Drafter:
             raise Refused(MALFORMED, "untraceable_reply")
         return reply
 
-    def _write(self, root: Path, name: str, manifest: dict, files: list) -> Path:
-        tmp = root / f".tmp-{name}-{secrets.token_hex(6)}"
-        comp = tmp / "component"
-        comp.mkdir(parents=True, exist_ok=False)
-        try:
-            comp = comp.resolve()
-            for rel, content in [("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"), *files]:
-                target = (comp / rel).resolve()
-                if comp not in target.parents:      # belt and braces after check_relpath and _layout
-                    raise Refused(OUTSIDE, "path_outside_sandbox")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with open(target, "x", encoding="utf-8") as fh:
-                    fh.write(content)
-        except BaseException:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise
-        return tmp
+    def _write(self, tmp: Path, manifest: dict, files: list) -> None:
+        (tmp / "component").mkdir(parents=True, exist_ok=False)
+        comp = (tmp / "component").resolve()
+        for rel, content in [("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"), *files]:
+            target = (comp / rel).resolve()
+            if comp not in target.parents:          # belt and braces after check_relpath and _layout
+                raise Refused(OUTSIDE, "path_outside_sandbox")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "x", encoding="utf-8") as fh:
+                fh.write(content)

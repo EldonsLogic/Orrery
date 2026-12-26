@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062: the online demo's pages of made-up examples, and its notifications page. No request leaves the test: the
 // practice company is the fixture of components/practice (real output of services/studio/practice).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -215,6 +217,38 @@ describe('tax invoice and receipt', () => {
     const p = [...host.querySelectorAll('p')].find((e) => e.textContent === note)!;
     expect(p.compareDocumentPosition(frame()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it.each([
+    ['en', 'Full size', 'Fit the screen', 'The page is wider than the screen: move it sideways.'],
+    ['ar', 'الحجم الكامل', 'ملاءمة الشاشة', 'الصفحة أعرض من الشاشة: حرّكها أفقيًا.'],
+  ] as const)('fits a phone as a whole, and opens at full size (%s)', async (locale, full, fit, sideways) => {
+    let width = 360;
+    let tell = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(f: (all: unknown[]) => void) { tell = () => f([{ contentRect: { width } }]); }
+      observe() { tell(); }
+      disconnect() {}
+    });
+    await mount(<DocumentSamples />, locale);
+    const paper = host.querySelector<HTMLElement>('[role="region"]')!;
+    const frame = host.querySelector('iframe')!;
+    const sheet = readFileSync(join(__dirname, 'Samples.module.css'), 'utf8').match(/\.sheet \{[^}]*?block-size: (\d+)px/)!;
+    expect([frame.style.transform, paper.style.blockSize]).toEqual(['scale(0.5)', `${Number(sheet[1]) / 2}px`]); // the whole page, half as large
+    const banded = () => doc().querySelector('.document-page')!.firstElementChild!.className === 'sample-band';
+    expect(banded()).toBe(true);
+    expect(text()).not.toContain(sideways);
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === full)!;
+    act(() => button.click());
+    expect([frame.style.transform, paper.style.blockSize, button.textContent]).toEqual(['', '', fit]);
+    expect(banded()).toBe(true);
+    expect(text()).toContain(sideways);
+    expect(paper.tabIndex).toBe(0); // the arrow keys move it
+    act(() => button.click());
+    expect(frame.style.transform).toBe('scale(0.5)');
+    width = 794;
+    act(() => tell());
+    expect([frame.style.transform, host.querySelectorAll('button').length]).toEqual(['', 0]); // a wide screen shows it as it is
+  });
 });
 
 describe('bring your files', () => {
@@ -242,7 +276,7 @@ describe('bring your files', () => {
     choose('ask');
     expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(why()).toContain('one customer spelled two ways');
-    expect(host.querySelector('a[href^="/records/customer"]')).not.toBeNull();
+    expect(host.querySelector('a[href^="/records"][href$="?type=customer"]')).not.toBeNull();
   });
   it.each([['en', 'Date'], ['ar', 'التاريخ']] as const)('shows the date of each row, so the Hijri one can be seen (%s)', async (locale, header) => {
     await mount(<FileCheck />, locale);
@@ -282,10 +316,10 @@ describe('notifications', () => {
     expect(document.activeElement).toBe(again);
     expect(status.isConnected && status.textContent).toContain('14 items need your approval.');
   });
-  it.each(['en', 'ar'] as const)('says once whose records these are (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('leaves it to the line above to say whose records these are (%s)', async (locale) => {
     await mount(<NotificationsPage />, locale);
     expect(items()).toBe(15);
-    expect(text().split(fixture.notices.company[locale])).toHaveLength(2);
+    expect(text()).not.toContain(fixture.notices.company[locale]);
   });
   it('shows one kind when it is chosen', async () => {
     await mount(<NotificationsPage />);

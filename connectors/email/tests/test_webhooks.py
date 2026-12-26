@@ -466,7 +466,7 @@ def test_revoke_predating_contacts_own_latest_opt_in_writes_nothing(scheme, etyp
 
 def test_tenant_recorded_grant_does_not_make_complaint_stale():
     s = wh_store("sns_signature_v2")
-    s.consents.append({"id": "cr_tenant", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_tenant", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "granted", "recordedAt": "2026-12-10T00:00:00Z",
                        "capturedBy": "usr_sender", "capturedAt": "2026-12-10T00:00:00Z"})
     assert receive(s, request("sns_signature_v2", "complained", when=datetime(2026, 12, 5, tzinfo=timezone.utc))) == 200
@@ -742,10 +742,10 @@ def test_recent_delivered_for_mail_we_did_not_send_is_not_retried(scheme):
 
 
 def test_complaint_revokes_the_send_country_as_well_as_the_contacts_current_one():
-    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for EG
     s.contacts[(T, "ct_a")]["country"] = "AE"
     assert receive(s, request("hmac_sha256_timestamp_token", "complained")) == 200
-    assert {c["country"] for c in s.consents if c["status"] == "revoked" and c["contactRef"] == "ct_a"} == {"SA", "AE"}
+    assert {c["country"] for c in s.consents if c["status"] == "revoked" and c["contactRef"] == "ct_a"} == {"EG", "AE"}
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -800,7 +800,7 @@ def test_mailgun_retry_of_the_same_signed_request_after_the_window_is_refused_an
 
 
 def test_late_complaint_for_old_country_never_cancels_the_contacts_newer_opt_in_elsewhere():
-    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for EG
     s.contacts[(T, "ct_a")]["country"] = "AE"
     s.consents.append({"id": "cr_ae", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "AE",
                        "purpose": "marketing", "status": "granted", "recordedAt": iso(NOW), "capturedBy": "contact",

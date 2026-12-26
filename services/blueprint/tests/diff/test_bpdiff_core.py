@@ -267,3 +267,63 @@ def test_path_info_matches_table():
 def test_public_api():
     for name in ("diff", "apply", "invert", "diff_validated"):
         assert callable(getattr(bpdiff, name))
+
+
+def test_revisions_in_different_schema_versions_are_refused_both_ways():
+    """A migrated document against its old self would show a change nobody decided (ADR-0144)."""
+    old, new = h.base(), h.base()
+    new["meta"]["schemaVersion"] = "0.16.0"
+    for a, b in ((old, new), (new, old)):
+        with pytest.raises(bpdiff.BpdError) as e:
+            bpdiff.diff(a, b)
+        assert e.value.code == "BPD-INPUT-004" and "meta.schemaVersion" in e.value.message
+    assert bpdiff.diff(new, copy.deepcopy(new))["ops"] == []
+
+
+@pytest.mark.parametrize("drop", [lambda d: d["meta"].pop("schemaVersion"), lambda d: d.pop("meta")])
+def test_a_revision_without_a_version_against_one_with_is_refused_both_ways(drop):
+    old, new = h.base(), h.base()
+    drop(old)
+    for a, b in ((old, new), (new, old)):
+        with pytest.raises(bpdiff.BpdError) as e:
+            bpdiff.diff(a, b)
+        assert e.value.code == "BPD-INPUT-004" and "meta.schemaVersion" in e.value.message
+    assert bpdiff.diff(old, copy.deepcopy(old))["ops"] == []
+
+
+def test_only_the_empty_start_of_a_first_build_may_have_no_version():
+    """The compiler's start has no `meta` at all; a plan that lost its version stays refused."""
+    from compiler.steps import skeleton
+    plan = h.base()
+    empty = skeleton(plan)
+    assert "meta" not in empty and bpdiff.diff(empty, plan, from_empty=True)["ops"]
+    lost = h.base()
+    del lost["meta"]["schemaVersion"]
+    for a, b, kw in ((lost, plan, {"from_empty": True}), (plan, empty, {"from_empty": True}), (empty, plan, {})):
+        with pytest.raises(bpdiff.BpdError) as e:
+            bpdiff.diff(a, b, **kw)
+        assert e.value.code == "BPD-INPUT-004"
+
+
+def test_a_plan_without_an_entities_list_is_compared_and_not_a_crash():
+    """The whole list is one operation: added it is new data shape, removed it takes every entity with it."""
+    plan, bare = h.base(), h.base()
+    del bare["entities"]
+    for a, b, want in ((bare, plan, ("add", "data_shape")), (plan, bare, ("remove", "destructive"))):
+        d = check(a, b)
+        assert [(o["op"], o["impact"], o["pointer"]) for o in d["ops"]] == [(*want, "/entities")]
+        assert d["risk"]["needsDdlPlanGate"]
+    flags = bpdiff.diff_validated(plan, bare).flags
+    assert [f["code"] for f in flags] == ["BPD-VALID-002"]  # the person reads why the plan is refused
+
+
+@pytest.mark.parametrize("name, added", [("entity relations", "data_shape"), ("entity components", "data_shape"),
+                                         ("workflows", "config"), ("components", "config"), ("locations", "config")])
+def test_a_whole_list_counts_like_its_items(name, added):
+    """The owner reads this label: a list dropped in one piece takes away as much as its items one by one."""
+    plan, bare = h.base(), h.base()
+    del (h.by_id(bare["entities"], "sales_order") if name.startswith("entity ") else bare)[name.split()[-1]]
+    for a, b, want in ((plan, bare, ("remove", "destructive")), (bare, plan, ("add", added))):
+        d = check(a, b)
+        assert [(o["op"], o["impact"]) for o in d["ops"]] == [want]
+        assert d["risk"]["needsDdlPlanGate"] is (want[1] != "config")

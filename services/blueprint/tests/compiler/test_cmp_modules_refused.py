@@ -28,7 +28,7 @@ def _module_issues(issues):
 
 def test_initial_build_with_modules_is_refused():
     target = _with_modules(H.blueprint())
-    ops = [o for o in diff(skeleton(target), target)["ops"] if o["path"][:1] == ["modules"]]
+    ops = [o for o in diff(skeleton(target), target, from_empty=True)["ops"] if o["path"][:1] == ["modules"]]
     steps, skipped, issues = steps_from_ops(ops)
     assert ops and steps == [] and skipped == []
     assert _module_issues(issues) == [("CMP-ART-001", "/modules")]
@@ -106,7 +106,7 @@ def test_a_manufacturing_only_modules_block_is_refused():
     target = copy.deepcopy(H.blueprint())
     target["meta"]["revision"] += 1
     target["modules"] = {"manufacturing": mod}
-    ops = [o for o in diff(skeleton(target), target)["ops"] if o["path"][:1] == ["modules"]]
+    ops = [o for o in diff(skeleton(target), target, from_empty=True)["ops"] if o["path"][:1] == ["modules"]]
     steps, skipped, issues = steps_from_ops(ops)
     assert ops and steps == [] and skipped == []
     assert _module_issues(issues) == [("CMP-ART-001", "/modules")]

@@ -1,0 +1,51 @@
+{
+  "$schema": "../blueprint.schema.json",
+  "meta": { "id": "example-current-001", "schemaVersion": "0.16.0", "revision": 1, "locales": ["ar", "en"], "defaultLocale": "ar", "buildState": "draft" },
+  "company": {
+    "legalName": { "ar": "شركة المثال للتجارة", "en": "Example Trading Co." },
+    "country": "SA",
+    "languages": { "primary": "ar", "secondary": ["en"] },
+    "locale": {
+      "timezone": "Asia/Riyadh",
+      "calendar": { "primary": "gregorian" },
+      "week": { "startDay": "sun", "weekendDays": ["fri", "sat"] },
+      "workingTime": { "workDays": ["sun", "mon", "tue", "wed", "thu"], "hours": { "from": "08:00", "to": "17:00" } },
+      "fiscalYear": { "type": "gregorian", "startMonth": 1, "startDay": 1 },
+      "holidays": { "calendarRef": { "id": "sa.holidays", "version": "0.1.0" } },
+      "numberSystem": "western",
+      "currency": "SAR"
+    }
+  },
+  "locations": [{ "id": "hq_riyadh", "kind": "branch", "labels": { "ar": "المقر الرئيسي", "en": "Head office" } }],
+  "entities": [
+    {
+      "id": "customer",
+      "labels": { "ar": "عميل", "en": "Customer" },
+      "kind": "master",
+      "fields": [{ "id": "customer_name", "type": "string", "required": true, "maxLength": 140, "labels": { "ar": "اسم العميل", "en": "Customer name" } }],
+      "provenance": { "source": "template", "ref": "example", "humanEdited": false }
+    }
+  ],
+  "roles": [
+    {
+      "id": "owner",
+      "labels": { "ar": "المالك", "en": "Owner" },
+      "function": "owner",
+      "scope": { "type": "company" },
+      "permissions": [{ "entity": "customer", "actions": ["read", "create", "update"] }],
+      "homeView": { "layout": "owner_overview" },
+      "isAdmin": true,
+      "provenance": { "source": "template", "ref": "example", "humanEdited": false }
+    }
+  ],
+  "compliance": {
+    "country": "SA",
+    "countryPack": { "id": "sa", "version": "0.1.0" },
+    "eInvoicing": { "mode": "none" },
+    "vat": { "registered": false },
+    "hijriDisplay": { "enabled": false, "primary": "gregorian" },
+    "documentLanguages": ["ar", "en"]
+  },
+  "i18n": { "defaultLocale": "ar" },
+  "branding": { "displayName": { "ar": "المثال للتجارة", "en": "Example Trading" }, "primaryColour": "#1F5FAE", "poweredBy": { "show": true }, "provenance": { "source": "template", "ref": "example", "humanEdited": false } }
+}

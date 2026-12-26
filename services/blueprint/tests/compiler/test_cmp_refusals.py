@@ -164,6 +164,17 @@ def test_mapping_for_another_blueprint_contract_is_refused():
     assert H.codes(H.compile_fixture(mp=mp)) == {"CMP-MAP-004"}
 
 
+def test_a_migrated_blueprint_needs_a_mapping_for_its_version_and_then_compiles_to_the_same_steps():
+    """The mapping pins one contract version (contracts/README.md rule 7), so a 0.1.0 mapping never builds a migrated
+    document; with the pin moved, only the Blueprint hash differs (BPL-047, ADR-0144)."""
+    from migrate import migrate
+    moved, mp = migrate(H.blueprint()).blueprint, H.mapping()
+    assert H.codes(H.compile_fixture(bp=moved)) == {"CMP-MAP-004"}
+    mp["blueprintRef"]["contract"] = moved["meta"]["schemaVersion"]
+    old, new = H.compile_fixture().artifact, H.compile_fixture(bp=moved, mp=mp).artifact
+    assert new["steps"] == old["steps"] and new["blueprint"]["target"]["hash"] != old["blueprint"]["target"]["hash"]
+
+
 def test_grant_beyond_the_blueprint_role_is_refused():
     mp = H.mapping()
     mp["roles"][1]["grants"][1]["actions"].append("delete")

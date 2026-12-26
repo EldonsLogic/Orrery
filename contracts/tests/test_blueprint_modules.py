@@ -20,7 +20,11 @@ CASE_FILES = sorted((C / "examples" / "invalid").glob("blueprint-modules-*-cases
 
 
 def load(name):
-    return json.loads((C / "examples" / name).read_text(encoding="utf-8"))
+    """The example as a document of the current contract. The files on disk say 0.1.0; the migration to 0.16.0 changes
+    the label only (ADR-0144), and test_blueprint_versions.py checks the files as they are."""
+    doc = json.loads((C / "examples" / name).read_text(encoding="utf-8"))
+    doc["meta"]["schemaVersion"] = SCHEMA["version"]
+    return doc
 
 
 def _walk(doc, pointer):

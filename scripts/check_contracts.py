@@ -18,7 +18,8 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 C = ROOT / "contracts"
 # example glob -> schema file
-PAIRS = [("examples/blueprint-*.json", "blueprint.schema.json"),
+BLUEPRINT = "blueprint.schema.json"  # its examples are checked against the version each one names (ADR-0144)
+PAIRS = [("examples/blueprint-*.json", BLUEPRINT),
          ("examples/compiled-artifact-*.json", "compiled-artifact.schema.json"),
          ("examples/model-call-*.json", "model-call.schema.json"),
          ("examples/country-pack-record-*.json", "country-pack-record.schema.json"),
@@ -66,14 +67,22 @@ def main():
         registry = registry.with_resource(f.resolve().as_uri(), res)
         if "$id" in data:
             registry = registry.with_resource(data["$id"], res)
+    versions = json.loads((C / "blueprint-versions.json").read_text(encoding="utf-8"))["versions"]
     for pattern, schema_name in PAIRS:
         sf = C / schema_name
         if not sf.exists():
             errors.append(f"missing schema {schema_name}")
             continue
-        validator = Draft202012Validator(json.loads(sf.read_text(encoding="utf-8")), registry=registry)
         for ex in sorted(C.glob(pattern)):
-            for e in validator.iter_errors(load_example(ex, schema_name)):
+            doc = load_example(ex, schema_name)
+            if schema_name == BLUEPRINT:
+                named = doc.get("meta", {}).get("schemaVersion")
+                sf = next((C / r["schema"] for r in versions if r["schemaVersion"] == named), None)
+                if sf is None:
+                    errors.append(f"{ex.relative_to(ROOT)}: meta.schemaVersion is not listed in blueprint-versions.json")
+                    continue
+            validator = Draft202012Validator(json.loads(sf.read_text(encoding="utf-8")), registry=registry)
+            for e in validator.iter_errors(doc):
                 errors.append(f"{ex.relative_to(ROOT)}: {'/'.join(map(str, e.absolute_path))}: {e.message[:160]}")
     for pattern, schema_name in INVALID_PAIRS:
         validator = Draft202012Validator(json.loads((C / schema_name).read_text(encoding="utf-8")), registry=registry)

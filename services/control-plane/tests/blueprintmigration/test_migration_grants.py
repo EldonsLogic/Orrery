@@ -13,6 +13,7 @@ from auditstore.fake import FakeTamperer
 from conftest import OTHER, STEP, TENANT
 
 from blueprintmigration import MigrationGrantError
+from migrate import CURRENT_SCHEMA_VERSION
 
 
 def _issue(w, staff=None, gid=None, tenant=TENANT, target="0.2.0", revision=1, bp_id=None):
@@ -490,13 +491,22 @@ def test_four_threads_on_migrate_stored_save_once(w):
     assert sorted(out) == ["MGV-010"] * 3 + ["ok"] and _actions(w).count("saved") == 1
 
 
-def test_with_the_result_validator_on_the_run_saves_a_valid_result(w):
-    """migrate() validates the result against the Blueprint schema before the service stores it. (The migrate
-    package has no real step yet, CURRENT_SCHEMA_VERSION is 0.1.0, so the test registry's step stands in.)"""
-    staff, gid, grant = _issue(w)
-    w.svc._validate = True
+def test_the_real_chain_with_its_checks_moves_a_stored_revision_to_the_current_version(w):
+    """The service as it is built outside tests: the migrate package's own registry, every document checked."""
+    before = w.stored()
+    w.svc._registry, w.svc._validate = None, True
+    staff, gid, grant = _issue(w, target=CURRENT_SCHEMA_VERSION)
     saved = w.svc.migrate_stored(staff, gid, TENANT, grant)
-    assert saved["meta"]["buildState"] == "draft" and _status(w, grant) == "saved"
+    before["meta"].update(schemaVersion=CURRENT_SCHEMA_VERSION, buildState="draft")
+    assert saved == w.stored() == before and _status(w, grant) == "saved"
+
+
+def test_the_checks_refuse_a_target_without_a_schema_and_store_nothing(w):
+    staff, gid, grant = _issue(w)  # the test registry's made-up 0.2.0
+    w.svc._validate = True
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010" and _status(w, grant) == "issued" and w.stored()["meta"]["buildState"] == "owner_approved"
 
 
 def test_a_refused_issue_after_the_tenant_binding_is_audited_once(w):

@@ -2,7 +2,8 @@
 refuses it until a person approves it again."""
 import copy
 
-from bs_support import World, code
+import pytest
+from bs_support import BP, T, World, code
 from migrate import OperatorGrant, Registry, migrate
 
 
@@ -43,3 +44,39 @@ def test_a_step_that_changes_only_meta_still_needs_a_new_approval():
     assert content_digest(moved) != content_digest(before)
     w.bps.d[(T, BP)] = moved
     assert code(w.review) == "BS-008"
+
+
+@pytest.mark.parametrize("state", ["draft", "owner_approved"])
+def test_a_plan_the_machine_recorded_cannot_be_approved_after_a_migration_yet(state):
+    """Why no stored plan is migrated (ADR-0144 decision 5 and point 3): once a plan is recorded, the machine takes
+    new content only with a higher `revision`, and a migration keeps the number (Q-86). This test changes when
+    point 3 is built."""
+    w = World()
+    w.bps.d[(T, BP)]["meta"]["schemaVersion"] = "0.1.0"
+    w.to(state)
+    old = copy.deepcopy(w.bps.d[(T, BP)])
+    old["meta"]["buildState"] = state
+    grant = None if state == "draft" else OperatorGrant("op_1", True, "aud_1", BP, 3, "0.16.0")
+    r = migrate(old, validate_result=False, allow_non_draft=grant, grant_verifier=lambda g: True)  # the real chain
+    assert r.ok and r.to_version == "0.16.0" and r.blueprint["meta"]["revision"] == 3
+    if state == "owner_approved":
+        w.m.roll_back("owner", **w.args(to_state="draft", reason="content_changed"))
+    w.bps.d[(T, BP)] = r.blueprint
+    assert (code(w.approve), code(w.m.revise, "author", **w.args()), w.state()) == ("BS-008", "BS-008", "draft")
+    w.bps.d[(T, BP)]["meta"]["revision"] = 4  # only an edit that raises the number is taken
+    w.m.revise("author", **w.args())
+    w.approve()
+    assert w.state() == "owner_approved"
+
+
+def test_a_plan_the_machine_never_recorded_is_created_and_approved_after_a_migration():
+    """The limit is about recorded plans only: a plan that is migrated first is new to the machine."""
+    w = World()
+    plan = w.bps.d[(T, BP)]
+    plan["meta"]["schemaVersion"] = "0.1.0"
+    r = migrate(plan, validate_result=False)  # the real chain
+    assert r.ok and r.to_version == "0.16.0"
+    w.bps.d[(T, BP)] = r.blueprint
+    w.to("draft")
+    w.approve()
+    assert w.state() == "owner_approved"

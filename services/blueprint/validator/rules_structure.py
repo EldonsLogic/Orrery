@@ -12,7 +12,7 @@ def rule_i18n(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
     locales = [x for x in as_list(meta.get("locales")) if isinstance(x, str)]
     if not locales:
         return
-    schema = load_schema(ctx)
+    schema = load_schema(ctx, bp)
     for name, path, value in walk_refs(bp, schema, schema):
         if name != "localizedText" or not isinstance(value, dict):
             continue

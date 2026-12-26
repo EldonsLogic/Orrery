@@ -9,6 +9,10 @@ try:
     import validator  # type: ignore  # noqa: F401
 except ImportError:
     sys.path.insert(0, str(BLUEPRINT_DIR))
-from validator import validate  # type: ignore  # noqa: E402
+from validator import Report, validate  # type: ignore  # noqa: E402
+from validator.schema_step import run_schema  # type: ignore  # noqa: E402
+from validator.versions import (VersionRefused, check_version, current_version, known_versions,  # type: ignore  # noqa: E402
+                                parse_version, schema_of)
 
-__all__ = ["validate"]
+__all__ = ["Report", "validate", "run_schema", "VersionRefused", "check_version", "current_version", "known_versions",
+           "parse_version", "schema_of"]

@@ -1,0 +1,12 @@
+{
+  "version": "0.1.0",
+  "description": "Every value meta.schemaVersion can have in a Blueprint, oldest first; the last row is the current version (ADR-0144). A document is checked against the schema file of the version it names. A file that is no longer current is frozen by its sha256. Blueprints carried 0.1.0 while the contract file went from 0.1.0 to 0.15.0, so the 0.1.0 row points at the last of those files and no document carries a version in between.",
+  "versions": [
+    {
+      "schemaVersion": "0.1.0",
+      "schema": "blueprint-versions/blueprint-0.1.0.schema.json",
+      "sha256": "caea27130439c323b02fbd4b0006f17d458bcc16353d5b618bb7e56602a8d7a1"
+    },
+    { "schemaVersion": "0.16.0", "schema": "blueprint.schema.json" }
+  ]
+}

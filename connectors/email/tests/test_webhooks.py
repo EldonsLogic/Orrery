@@ -591,7 +591,7 @@ def test_an_event_under_a_lost_key_stays_open_and_is_applied_once_the_key_is_bac
     row = dict(*s.events_waiting_for_key.values())
     assert row.pop("mail").startswith("sha256:") and row.pop("dedupKey") == alert["dedupKey"]
     assert row == {
-        "at": NOW, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",
+        "at": NOW, "seen": NOW, "type": etype, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",
         "scope": "all" if invoices else "marketing"}
     assert active(s) == [] and s.unmatched_email_events == [] and s.dedup == {}
 
@@ -722,7 +722,7 @@ def test_an_event_that_is_applied_between_two_reads_of_the_gate_is_not_missed():
     s = lost_claim_key(SES)
     assert receive(s, lost_event(SES, "complained")) == 503
     [(key, row)] = s.events_waiting_for_key.items()
-    entry = {"tenantId": T, "suppressionId": "sup_1", "supersedes": None,
+    entry = {"tenantId": T, "suppressionId": "sup_1", "supersedes": None, "createdAt": iso(NOW),
              **{k: row[k] for k in ("state", "scope", "addressHash", "addressHashKeyId")}}
     seen = []
 
@@ -893,7 +893,7 @@ def test_a_waiting_event_keeps_its_first_time_its_state_and_its_address(way, ety
     hold(s, "key_v1", *then)  # the key of the send is back, a key lost in between is not
     assert receive(s, lost_event(SES, etype, eid=eid), now=later) == 200
     assert [(e["contactRef"], e["addressHash"]) for e in active(s, reason)] == [("ct_a", address_hash(KEY, A_ADDR))]
-    assert set(waits(s)) == {v for v in places if v not in then and (v or eid == "ev_2")}  # only what it cannot compare
+    assert set(waits(s)) == {v for v in places if v not in then and eid == "ev_2"}  # another id: only what it cannot compare
     hold(s, *KEYS)
     assert company_stopped(s) or stopped(s, "ct_new") == "EML-005"
 

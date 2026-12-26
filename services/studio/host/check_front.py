@@ -35,13 +35,14 @@ class Front:
     def line(self, port: int, timeout: float = 20):
         return socket.create_connection((self.host, port), timeout, self.source)
 
-    def ask(self, first: str = "GET /healthz", more: str = "", body: bytes = b"", host: str = "", called: str = "", port: int = 443) -> tuple:
-        """(status, headers in small letters, body) of one request; status 0 when no answer came. `called`: the name in the TLS handshake."""
+    def ask(self, first: str = "GET /healthz", more: str = "", body: bytes = b"", host: str = "", called: str = "", port: int = 443, plain: bool = False) -> tuple:
+        """(status, headers in small letters, body) of one request; status 0 when no answer came. `called`: the name in the TLS handshake.
+        `plain`: http, also on the port for https."""
         said = f"{first} HTTP/1.1\r\nHost: {host or self.host}\r\nConnection: close\r\n{more}\r\n".encode() + body
         raw = b""
         try:
             with self.line(port) as s:
-                if port == 443:
+                if port == 443 and not plain:
                     trust = ssl.create_default_context()
                     if called:  # not our name: nobody has a certificate for it, and only the server may be the one that refuses
                         trust.check_hostname, trust.verify_mode = False, ssl.CERT_NONE
@@ -121,9 +122,12 @@ def door(front: Front):
 
 def refuse(front: Front):
     said = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n"), front.ask("POST /demo/", "Content-Length: 1025\r\n"),
-            front.ask("GET /demo/", host="no/name")]  # over a handshake with the right name
+            front.ask("GET /demo/", host="no/name"),  # over a handshake with the right name
+            front.ask("GET"), front.ask("GET /" + "a" * 10_000), front.ask("TRACE /demo/"), front.ask("GET /demo/", "Transfer-Encoding: unknown\r\n"),
+            front.ask("GET /demo/ HTTP/2.0"), front.ask("GET /refused"), front.ask("GET /demo/", plain=True)]
     seen = [status for status, _, _ in said]
-    yield "a request that is too large is refused, one to the pages already above 1 KB, and so is a broken one", seen == [413, 413, 400], seen
+    yield ("a request that is too large is refused, one to the pages already above 1 KB, and so is one that is broken, too long, of an unknown kind, or http "
+           "on the port for https"), seen == [413, 413, 400, 400, 414, 405, 501, 505, 404, 400], seen
     own = [b'<p lang="en">The demo cannot take this request.' in body and b'<p lang="ar" dir="rtl">' in body and b"nginx" not in body.lower() for _, _, body in said]
     yield "and each time the demo's own page says so, in both languages", all(own), own
 

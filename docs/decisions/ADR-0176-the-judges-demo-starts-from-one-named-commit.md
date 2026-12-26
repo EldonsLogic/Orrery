@@ -1,8 +1,8 @@
 # ADR-0176: The judges' demo is deployed from one named commit of the demo branch that both sides have read
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending. It needs the typed acceptance of both founders
+Approved by: both founders on 2026-12-26, each typed in chat and posted on #1087. Eldon: "Yes, agreed" ([posted 11:45:49Z](https://github.com/EldonsLogic/Orrery/pull/1087#issuecomment-8092166702)), in answer to "Do you agree that the demo may go online from one named, fully read version of the demo branch?". The partner: "A" ([posted 12:00:44Z](https://github.com/EldonsLogic/Orrery/pull/1087#issuecomment-8092428972)), where A was "yes. It's what you already agreed to, and nobody can slip in an unchecked version.", on a card that said "The demo starts only from one exact version that both sides have checked for security, with no serious problem open. Every later version goes through the same check." Limits that both comments state: each yes covers the decision as worded in the question, and neither founder read the text of this record. Neither yes is an approval or a read of pull request #1087, a word to merge it, or the word to go online
 
 Plan ID: WEB-062.
 

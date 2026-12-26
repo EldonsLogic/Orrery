@@ -90,7 +90,7 @@ def test_the_visitors_address_comes_from_the_connection_only():
 def test_the_front_door_writes_down_no_visitor_and_no_word():
     assert re.findall(r"access_log\s+(\S+);", FRONT) == ["off"] and re.findall(r"error_log\s+(.*?);", FRONT) == ["/var/log/nginx/error.log emerg"]
     most, kept = (re.findall(rf"{name}\s+(\w+);", FRONT) for name in ("client_max_body_size", "client_body_buffer_size"))
-    assert most == kept == ["300k", "1k"] and check_front.MOST_BYTES == 300 * 1024  # what fits is kept in memory whole
+    assert most == ["300k", "0", "1k"] and kept == ["300k", "1k"] and check_front.MOST_BYTES == 300 * 1024  # what fits is kept in memory whole
     assert re.search(r"location / \{[^}]*client_max_body_size 1k;", FRONT)
     assert re.search(r"location /v1/ \{[^}]*proxy_max_temp_file_size 0;", FRONT)
     assert not re.search(r"-j (N?F?LOG)\b", read("demo-firewall"))
@@ -466,22 +466,32 @@ def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
 
 def test_a_closed_site_says_so_in_both_languages():
     assert "if (-f /var/lib/demo/closed) { return 503; }" in FRONT and "error_page 503 @closed;" in FRONT and "error_page 429 500 502 504 @busy;" in FRONT
-    own = {name: (re.findall(r'add_header (\S+) .* always;', body), said) for name, body, said in re.findall(r"location (@\w+) \{(.*?)return \d+ '(.*?)';\s+\}", FRONT, re.S)}
-    assert set(own) == {"@closed", "@busy", "@refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
+    own = {name: (re.findall(r'add_header (\S+) .* always;', body), said) for name, body, said in re.findall(r"location (@\w+|= /\w+) \{(.*?)return \d+ '(.*?)';\s+\}", FRONT, re.S)}
+    assert set(own) == {"@closed", "@busy", "= /refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
     said = own["@closed"][1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
     busy = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["busy"]
     assert re.findall(r"<p (.*?)>(.*?)</p>", own["@busy"][1]) == [('lang="en"', busy["en"]), ('lang="ar" dir="rtl"', busy["ar"])]
     assert re.findall(r"<p (.*?)>(.*?)</p>", said) == [('lang="en"', "This demo is closed for now. Write to hello@seshna.com."),
                                                       ('lang="ar" dir="rtl"', "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.")]
-    assert "error_page 400 413 @refused;" in FRONT and "error_page 494 497 =400 @refused;" in FRONT
-    assert re.findall(r"<p (.*?)>(.*?)</p>", own["@refused"][1]) == [('lang="en"', "The demo cannot take this request. It may be too long. Go back, shorten your text, then try again."),
-                                                                     ('lang="ar" dir="rtl"', "لا يمكن للعرض التجريبي قبول هذا الطلب، وقد يكون أطول من المسموح. ارجع واختصر النص، ثم حاول مرة أخرى.")]
+    assert re.findall(r"<p (.*?)>(.*?)</p>", own["= /refused"][1]) == [
+        ('lang="en"', "The demo cannot take this request. If you sent a long text, make it shorter. If not, open https://__HOST__ and try again."),
+        ('lang="ar" dir="rtl"', "لا يمكن للعرض التجريبي قبول هذا الطلب. إذا أرسلت نصًا طويلًا فاختصره. وإلا فافتح https://__HOST__ وحاول مرة أخرى.")]
     assert not any(re.search(r"nginx|frappe|erpnext|style|color|#[0-9a-f]{3}", text, re.I) for _, text in own.values())
     said = re.findall(r">([^<]+)</p>", said)
     assert 'default_type "text/html; charset=utf-8";' in FRONT
     assert all(x.split(". ")[1] in ended[lang] for x, lang in zip(said, ("en", "ar")))  # the same address and words as on the day the demo ends
     assert "OnUnitActiveSec=1min" in read("demo-watch.timer")
+
+
+def test_every_refusal_of_the_front_door_leads_to_the_demos_own_page():
+    """A request line that is too long or cannot be read has no address yet. nginx finds no @name for such a request and would answer with its own page."""
+    leads = {code: where for codes, where in re.findall(r"^    error_page ([\d ]+?)(?: =400)? (\S+);", FRONT, re.M) for code in codes.split()}
+    assert {x for x, where in leads.items() if where == "/refused"} == {"400", "404", "405", "413", "414", "494", "497", "501", "505"}
+    assert "error_page 494 497 =400 /refused;" in FRONT  # nginx's own numbers go to nobody
+    page = re.search(r"location = /refused \{(.*?)return", FRONT, re.S)[1]
+    assert "internal;" in page and "client_max_body_size 0;" in page  # a large request must not be refused once more on the way to the page
+    assert FRONT.count("recursive_error_pages on;") == 1  # a closed site says so here too, and not with nginx's page
 
 
 @pytest.mark.parametrize("words", [(), ("https://demo.example.com", "2027-02-01", "x@sha256:" + "a" * 64), ("demo.example.com", "soon", "x@sha256:" + "a" * 64),
@@ -667,12 +677,15 @@ def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connect
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good
 
 
-@pytest.mark.parametrize("wrong, statuses, good", [(None, [413, 413, 400], [True, True]), ("nginx", [413, 413, 400], [True, False]), (None, [413, 200, 400], [False, True])])
+REFUSED = [413, 413, 400, 400, 414, 405, 501, 505, 404, 400]
+
+
+@pytest.mark.parametrize("wrong, statuses, good", [(None, REFUSED, [True, True]), ("nginx", REFUSED, [True, False]), (None, [413, 200, *REFUSED[2:]], [False, True]), (None, [*REFUSED[:4], 500, *REFUSED[5:]], [False, True])])
 def test_the_check_wants_the_demos_own_page_for_a_refused_request(monkeypatch, wrong, statuses, good):
-    page = re.search(r"location @refused \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
+    page = re.search(r"location = /refused \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
     front, left = Pretending(), iter(statuses)
     monkeypatch.setattr(front, "ask", lambda *_, **__: (next(left), [], b"<center>nginx</center>" if wrong else page))
-    assert [holds for _, holds, _ in check_front.refuse(front)] == good
+    assert [holds for _, holds, _ in check_front.refuse(front)] == good and next(left, None) is None
     assert check_front.refuse in check_front.check.__defaults__[1]
 
 
@@ -700,6 +713,14 @@ def test_the_package_is_made_from_the_named_commit_only(tmp_path, named, packed)
     block = re.search(r"```bash\n(COMMIT=.*?)```", read("RUNBOOK.md"), re.S)[1]
     ran = subprocess.run(["bash"], input=block.replace("FULL_NAMED_COMMIT", {"before": before, "short": tip[:12]}.get(named, tip)), cwd=here, env=env, capture_output=True, text=True)
     assert old.exists() is packed and ("PACKED: the named commit" in ran.stdout, "STOP: " in ran.stdout) == (packed, not packed), ran.stderr
+
+
+def test_the_build_at_google_uses_the_builder_that_reads_the_ignore_file():
+    """The plain `build` of Google's Docker 20.10.24 reads the order of the lines in Dockerfile.dockerignore differently, and the Dockerfile stops it."""
+    steps = re.search(r"^steps:\n.*?^END$", read("RUNBOOK.md"), re.M | re.S)[0]
+    args = re.findall(r"^  args: \[(.*)\]$", steps, re.M)
+    assert [re.findall(r"'([^']*)'", x) for x in args] == [["buildx", "build", "--load", "-f", "services/studio/Dockerfile", "-t", "$IMAGE", "."]]
+    assert "images: ['$IMAGE']" in steps
 
 
 # ----- the check of the way out, which runs inside the container ------------------------------------------------------

@@ -41,7 +41,7 @@ It takes up to three minutes, starts the demo with the newest values of Secret M
 
 Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.md) (item 10: one small container in Frankfurt). Internal. The host is Google Cloud in Frankfurt (Eldon, 2026-12-25). What the service itself needs stands in [the README of the studio](../README.md), "Online judge demo".
 
-**Do not start before** there is one named commit. The demo is installed from one commit of the demo branch `web-062-online-service` and from nothing else ([ADR-0176](../../../docs/decisions/ADR-0176-the-judges-demo-starts-from-one-named-commit.md), which counts once both founders have accepted it):
+**Do not start before** there is one named commit. The demo is installed from one commit of the demo branch `web-062-online-service` and from nothing else ([ADR-0176](../../../docs/decisions/ADR-0176-the-judges-demo-starts-from-one-named-commit.md), accepted by both founders on 2026-12-26):
 1. **#1087 is merged into the demo branch first.** Without that merge the branch does not hold this folder, so B6 stops and B7 has nothing to copy.
 2. **Then the commit is named** on #950, with all 40 characters. A commit from before that merge does not work.
 3. **Both sides have read exactly that commit** for security, and no Blocker or High is open. Until then nothing of it goes on the server.
@@ -246,7 +246,7 @@ openssl rand -hex 16 | tr -d '\n' | gcloud secrets versions add DEMO_PASSCODE --
 
 Neither value is shown or lands in the list of past commands. The passcode is one for testing. *Now A3 to A6.*
 
-**B6. The image, from reviewed code [the package and the image: tried; the rest: first time]**
+**B6. The image, from reviewed code [the package, and the image on Debian: tried; the build at Google: first time]**
 
 On the Mac, from the repo, by whoever coordinates. This makes a package of exactly the committed files; no secret is in it, and no Docker runs:
 
@@ -273,7 +273,7 @@ cat > ~/build.yaml <<END
 steps:
 - name: gcr.io/cloud-builders/docker
   env: ['DOCKER_BUILDKIT=1']
-  args: ['build', '-f', 'services/studio/Dockerfile', '-t', '$IMAGE', '.']
+  args: ['buildx', 'build', '--load', '-f', 'services/studio/Dockerfile', '-t', '$IMAGE', '.']
 images: ['$IMAGE']
 serviceAccount: 'projects/$PROJECT/serviceAccounts/$BUILD_SA'
 options:
@@ -284,6 +284,8 @@ gcloud builds submit ~/demo-src.tgz --config="$HOME/build.yaml" --region="$REGIO
   --gcs-source-staging-dir="gs://$PROJECT-demo-src/source"
 gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.fully_qualified_digest)'
 ```
+
+`buildx` has to stand in `args`. The plain `build` of Google's builder (Docker 20.10.24) reads the order of the lines in `Dockerfile.dockerignore` differently and sends test files along, so the check in the Dockerfile stops it with "Build with BuildKit"; that happened at Google on 2026-12-26. The partner's side then tried `buildx build --load` of the same builder image on a Docker 20.10.24 of its own, as far as that check: it passes, with the right files ([#1087](https://github.com/EldonsLogic/Orrery/pull/1087#issuecomment-8092755055)). **A whole build with `buildx` at Google is not proved yet.** When it fails, stop here: nothing has reached the server.
 
 The last line prints the image with `@sha256:` and its fingerprint. That goes to the server: a name can be pointed at something else later, a fingerprint cannot, and `install.sh` takes nothing else. If Google refuses to build in Frankfurt for a new project, use `--region=europe-west1`: the build holds only our code, nothing of a judge.
 
@@ -510,7 +512,7 @@ sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
-The third line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones go on and so does the old version: find the reason first. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
+The third line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones and the old version go on, but only until something restarts: `install.sh` has already put the new image and the new files in place. So put the old image back at once, `sudo cp /etc/demo/image.before /etc/demo/image`, and then find the reason. After a restart of the whole server the old rules are gone too, and the demo does not start until the new ones can be loaded or the `demo-firewall` of the old commit is back in `/usr/local/sbin`. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
 
 **Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950).
 
@@ -639,6 +641,6 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
-**Not tried on Debian yet:** `demo-firewall replace`, and the front door's own page for a request that is too large or broken. Both came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
+**Not tried on Debian yet:** `demo-firewall replace`, and the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https). Both came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

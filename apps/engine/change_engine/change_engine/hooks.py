@@ -123,7 +123,7 @@ doc_events = {
 # CMP-046 (ADR-0142): a UAE company's draft invoice gets the suggested answers of its tax invoice
 # facts on every draft save; posting fills nothing and refuses a missing or contradicting fact. Added to the record
 # event hooks of Sales Invoice above, which a second "Sales Invoice" key would replace. A cancel puts back
-# the stored rules stamp (ADR-0177): the engine saves a cancel without its check of locked fields.
+# the stored rules stamp and six facts (ADR-0177): the engine saves a cancel without its check of locked fields.
 doc_events["Sales Invoice"].update({
     "validate": "change_engine.print_formats.uae_invoice_facts.fill_defaults",
     "before_submit": "change_engine.print_formats.uae_invoice_facts.check_before_posting",

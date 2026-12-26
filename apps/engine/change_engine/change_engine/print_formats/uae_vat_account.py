@@ -69,7 +69,7 @@ from typing import Any, Iterable
 
 from .bilingual_tax_invoice import _doc_num_to_dec, _format_issue_date, _get_attr_or_key
 from . import uae_vat_rates as _rates  # its clock and search roots, read at call time
-from .rules_stamp import note
+from .rules_stamp import NOT_THE_PINNED_FILE, note
 from .uae_vat_rates import VatFileRefused, _day, _no_number, _object, _signoff, _text, _unique
 
 ACCOUNT_FILE = "apps/engine/compliance/uae/vat_output_account.json"
@@ -176,7 +176,10 @@ def signed_accounts(roots: Iterable[Path] | None = None,
                 return None
             data = path.read_bytes()
             read.update(state="read", sha256=hashlib.sha256(data).hexdigest())
-            if len(data) > _MAX_BYTES or read["sha256"] != PINNED_ACCOUNT_FILE[1]:
+            if read["sha256"] != PINNED_ACCOUNT_FILE[1]:
+                read.update(state=NOT_THE_PINNED_FILE)
+                return None
+            if len(data) > _MAX_BYTES:
                 return None
             content = parse_account_file(data.decode("utf-8"))
         except (VatFileRefused, OSError, UnicodeDecodeError):

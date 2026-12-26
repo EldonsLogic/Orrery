@@ -34,3 +34,13 @@ Unknown.
 
 ## Next step
 - Review by a different model. ADR-0177 lists what only a real engine can prove; the exact bench steps are in the coordinator's result file.
+
+## Fix round (review c301, RULES 42 PASS with M1 and L1 to L6)
+Fixer: Claude Opus 5.5 (Claude Code), one round. No posting, print, draft or cancel answer changed, and no new refusal.
+- M1: a test ties `signed` to the pin for both files. A file that says reviewed under an unsigned pin is stamped `signed: false`, and the rate check is stamped `not_checked_rate_file_unsigned`.
+- L1: `changed_during_check` now stamps no version, no SHA-256 and `signed: false`, even when one of its reads was signed.
+- L2: an account file whose bytes are not the pinned file gets the new state `not_the_pinned_file`, and its SHA-256 is stamped. It still posts, as before.
+- L3: when the stamp cannot be built, the cause goes to the app's log at ERROR before the refusal. A fixed cause is logged in full; any other error is logged by its kind and line only, never its text or a trace. A log that fails does not replace the refusal.
+- L4, L5: ADR-0177 now lists "its rate is not verified" under `rate_file_unusable`, and point 6 names the F4 words as the one difference. The compliance doc lists every word.
+- L6 (pre-existing): the same `before_cancel` line now also puts back the stored values of the six facts, as stored. This replaces the "open, not fixed here" note above for the six facts. The hidden record of who answered still keeps the caller's value at a cancel (not in the brief).
+- Tests: 301 pass across the 7 CMP-046 files (4 new). erp_030 label catalogue, erp_030 net total discount and erp_007 bilingual pass. All 12 one-change breaks of the new code turn a test red.

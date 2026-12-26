@@ -82,10 +82,10 @@ def signed_account_copy(root: Path, entries: list | None = None, **account) -> P
     return path
 
 
-def trust_account(case: unittest.TestCase, path: Path) -> None:
+def trust_account(case: unittest.TestCase, path: Path, signed: bool = True) -> None:
     data = path.read_bytes()
     patcher = mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
-                                (json.loads(data)["version"], hashlib.sha256(data).hexdigest(), True))
+                                (json.loads(data)["version"], hashlib.sha256(data).hexdigest(), signed))
     patcher.start()
     case.addCleanup(patcher.stop)
 

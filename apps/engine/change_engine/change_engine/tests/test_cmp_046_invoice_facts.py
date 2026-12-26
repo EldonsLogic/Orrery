@@ -603,6 +603,53 @@ class TestTheStampIsOnlyTheServers(unittest.TestCase):
         self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_rules_stamp_not_written"][1])
         self.assertIsNone(getattr(doc, STAMP))
 
+    def test_the_cause_of_a_stamp_not_built_is_logged_without_a_path(self):
+        # Review L3 (c301): logged before the refusal, at ERROR; a fixed cause in full, any other
+        # error by its kind only (its text may hold a path or a value).
+        logged = []
+        self.engine.logger = lambda name: SimpleNamespace(error=lambda *args: logged.append((name, args)))
+        refusal = DOCUMENT_LABELS["uae_rules_stamp_not_written"][1]
+        for error, cause in ((facts.rules_stamp.StampNotWritten("rateFile.version: not a known form"),
+                              "rateFile.version: not a known form"),
+                             (OSError("/srv/bench/secret-file"), "OSError")):
+            with self.subTest(cause=cause):
+                logged.clear()
+                with mock.patch.object(facts.rules_stamp, "build", side_effect=error), \
+                        self.assertRaises(_Refused) as caught:
+                    facts.check_before_posting(_Invoice(docstatus=1, **ANSWERED), frappe_module=self.engine)
+                self.assertEqual(str(caught.exception), refusal)
+                self.assertEqual(len(logged), 1)
+                name, (form, text) = logged[0]
+                self.assertEqual((name, form), ("change_engine", "CMP-046: rules stamp not written: %s"))
+                self.assertTrue(text.startswith(cause), text)
+                self.assertNotIn("/", text)
+                self.assertNotIn("secret", text)
+        self.engine.logger = None  # a log that fails never replaces the refusal
+        with mock.patch.object(facts.rules_stamp, "build", side_effect=ValueError("x")), \
+                self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(_Invoice(docstatus=1, **ANSWERED), frappe_module=self.engine)
+        self.assertEqual(str(caught.exception), refusal)
+
+    def test_a_cancel_puts_back_the_stored_six_facts(self):
+        # Review L6 (c301, pre-existing): a cancel kept the caller's values for the six facts.
+        stored_values = {**ANSWERED, SUPPLY: date(2026, 12, 20), AGENT: None}
+        stored = _Invoice(docstatus=1, **stored_values)
+        forged = dict.fromkeys(facts.ALL_FIELDS, "Yes") | {SUPPLY: "2027-01-31"}
+        doc = _Invoice(before=stored, docstatus=2, **forged)
+        facts.keep_stamp_on_cancel(doc)
+        self.assertEqual({f: getattr(doc, f) for f in facts.ALL_FIELDS},
+                         {f: stored_values[f] for f in facts.ALL_FIELDS})
+        self.assertIs(type(doc.custom_uae_supply_date), date)  # as stored, never turned into text
+        orphan = _Invoice(docstatus=2, **forged)  # no stored invoice (cannot happen at a cancel)
+        facts.keep_stamp_on_cancel(orphan)
+        self.assertEqual({f: getattr(orphan, f) for f in facts.ALL_FIELDS}, forged)
+        partial = _Invoice(before=stored, installed=facts.ALL_FIELDS, docstatus=2, **forged)
+        facts.keep_stamp_on_cancel(partial)  # facts installed, the stamp field not yet
+        self.assertEqual(partial.custom_uae_supply_date, date(2026, 12, 20))
+        bare = _Invoice(before=stored, installed=(), docstatus=2, **forged)
+        facts.keep_stamp_on_cancel(bare)  # no field installed: nothing is put back
+        self.assertEqual({f: getattr(bare, f) for f in facts.ALL_FIELDS}, forged)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,8 @@ answers code suggested. This module:
 
 * writes the rules stamp at posting (``STAMP_FIELD``, ADR-0177): which rule files the rate check of
   that same call read, and whether it checked (``rules_stamp``). Only the server writes it: a draft
-  save, a note and a company outside the UAE empty it, and a cancel puts back the stored one.
+  save, a note and a company outside the UAE empty it, and a cancel puts back the stored one (and
+  the stored six facts).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -348,9 +349,13 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
         _warn_if_unprintable(fm, doc)
 
 
-def _has_stamp_field(doc: Any) -> bool:
+def _has_field(doc: Any, field: str) -> bool:
     meta = getattr(doc, "meta", None)
-    return STAMP_FIELD in doc if meta is None and isinstance(doc, dict) else bool(meta and meta.has_field(STAMP_FIELD))
+    return field in doc if meta is None and isinstance(doc, dict) else bool(meta and meta.has_field(field))
+
+
+def _has_stamp_field(doc: Any) -> bool:
+    return _has_field(doc, STAMP_FIELD)
 
 
 def _clear_stamp(doc: Any) -> None:
@@ -360,11 +365,15 @@ def _clear_stamp(doc: Any) -> None:
 
 def keep_stamp_on_cancel(doc: Any, method: str | None = None) -> None:
     """``before_cancel`` hook: a cancel saves the whole document without the engine's check of
-    fields locked after posting, so the stored stamp is put back; a value the cancel carries is
-    never kept. Nothing is refused here."""
+    fields locked after posting, so the stored stamp and the stored six facts are put back, as
+    stored; a value the cancel carries is never kept. Nothing is refused here."""
+    before = _before(doc)
     if _has_stamp_field(doc):
-        before = _before(doc)
         _set(doc, STAMP_FIELD, _raw(before, STAMP_FIELD) if before is not None else "")
+    if before is not None:
+        for field in ALL_FIELDS:
+            if _has_field(doc, field):
+                _set(doc, field, _get_attr_or_key(before, field))
 
 
 def _has_fields(doc: Any) -> bool:
@@ -561,10 +570,29 @@ def _write_stamp(fm: Any, doc: Any, seen: dict[str, Any]) -> None:
     that cannot be built is refused, never left out (fail closed)."""
     try:
         _set(doc, STAMP_FIELD, rules_stamp.build(seen))
-    except Exception:
+    except Exception as exc:
         from .document_labels import DOCUMENT_LABELS
 
+        _log_stamp_failure(fm, exc)
         fm.throw(DOCUMENT_LABELS["uae_rules_stamp_not_written"][1])
+
+
+def _log_stamp_failure(fm: Any, exc: Exception) -> None:
+    """The cause in the app's log (ERROR: the engine drops a warning). ``StampNotWritten`` words are
+    fixed and hold no value; of any other error only its kind and the line it came from, never its
+    text or a trace (they may hold a path or a value). A log that fails never replaces the refusal."""
+    try:
+        if isinstance(exc, rules_stamp.StampNotWritten):
+            cause = str(exc)
+        else:
+            frame = exc.__traceback__
+            while frame is not None and frame.tb_next is not None:
+                frame = frame.tb_next
+            where = f" in {frame.tb_frame.f_code.co_name} line {frame.tb_lineno}" if frame is not None else ""
+            cause = type(exc).__name__ + where
+        fm.logger("change_engine").error("CMP-046: rules stamp not written: %s", cause)
+    except Exception:  # the refusal follows anyway
+        pass
 
 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",

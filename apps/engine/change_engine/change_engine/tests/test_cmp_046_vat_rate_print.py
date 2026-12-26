@@ -37,7 +37,7 @@ from change_engine.tests.test_cmp_046_uae_tax_invoice import (
     _record,
     _vat_row,
 )
-from change_engine.tests.test_cmp_046_vat_rate_file import AE_PACK, period, use_signed_vat_copy
+from change_engine.tests.test_cmp_046_vat_rate_file import AE_PACK, period, trust, trust_account, use_signed_vat_copy
 
 
 def setUpModule():
@@ -786,6 +786,38 @@ class TestTheRulesStamp(unittest.TestCase):
         self.assertEqual((stamp["rateCheck"], stamp["rateFile"]),
                          ("rate_file_unusable", {"version": None, "sha256": None, "signed": False}))
 
+    def _freight(self):
+        """Untaxed, with a typed freight row on a Chargeable account: the account file is read, and
+        the invoice posts ("V: B")."""
+        freight = _record(rate=0.0, account_head="Freight - SC", charge_type="Actual", tax_amount=50.0)
+        return self._invoice(items=[_item(custom_vat_category="Z")], taxes=[freight])
+
+    def test_signed_is_true_only_when_the_pin_says_signed_too(self):
+        # Review M1 (c301): each file says "reviewed", and its pin says unsigned.
+        vat_copy = use_signed_vat_copy(self)
+        trust(self, vat_copy, signed=False)
+        stamp = self._stamp()
+        self.assertEqual(stamp["rateCheck"], "not_checked_rate_file_unsigned")
+        self.assertEqual(stamp["rateFile"], {"version": json.loads(vat_copy.read_bytes())["version"],
+                                             "sha256": _sha(vat_copy), "signed": False})
+        vat_copy = use_signed_vat_copy(self)
+        account_copy = rates.search_roots()[0] / account.ACCOUNT_FILE
+        trust_account(self, account_copy, signed=False)
+        stamp = self._stamp(self._freight())
+        self.assertEqual(stamp["rateCheck"], "checked_no_rate_on_invoice")
+        self.assertEqual(stamp["accountFile"], {"state": "read", "sha256": _sha(account_copy), "signed": False,
+                                                "version": json.loads(account_copy.read_bytes())["version"]})
+
+    def test_an_account_file_that_is_not_the_pinned_file_has_its_own_word(self):
+        # Review L2 (c301): it was stamped "read".
+        use_signed_vat_copy(self)
+        account_copy = rates.search_roots()[0] / account.ACCOUNT_FILE
+        self.assertEqual(self._stamp(self._freight())["accountFile"]["signed"], True)
+        account_copy.write_bytes(account_copy.read_bytes() + b" ")
+        stamp = self._stamp(self._freight())  # still posts, as before
+        self.assertEqual(stamp["accountFile"], {"state": "not_the_pinned_file", "version": None,
+                                                "sha256": _sha(account_copy), "signed": False})
+
     def test_an_unreadable_pack_stamps_no_pack_and_no_rate_file(self):
         with mock.patch.object(routing, "_load_ae_pack", side_effect=OSError("gone")):
             stamp = self._stamp()
@@ -826,14 +858,17 @@ class TestTheRulesStamp(unittest.TestCase):
                        {"accountFile": [{"state": "guessed"}]}):
             with self.subTest(broken=broken), self.assertRaises(rules_stamp.StampNotWritten):
                 rules_stamp.build({**good, **broken})
+        signed = {"state": "read", "version": "0.2.0", "sha256": sha, "signed": True}
+        # Review L1 (c301): a read that changed during the check stamps no identity, even when one
+        # of its reads was signed.
         for reads, state in (([{"state": "not_found"}], "not_found"), ([{"state": "unreadable"}], "unreadable"),
-                             ([{"state": "read", "sha256": sha}, {"state": "read", "sha256": "b" * 64}],
-                              "changed_during_check"),
-                             ([{"state": "read", "sha256": sha}, {"state": "not_found"}], "changed_during_check")):
-            with self.subTest(state=state):
+                             ([signed, {**signed, "sha256": "b" * 64}], "changed_during_check"),
+                             ([signed, {"state": "not_found"}], "changed_during_check"),
+                             ([signed, {**signed, "state": "not_the_pinned_file"}], "changed_during_check")):
+            with self.subTest(reads=reads):
                 stamp = json.loads(rules_stamp.build({**good, "accountFile": reads}))
-                self.assertEqual(stamp["accountFile"]["state"], state)
-                self.assertIs(stamp["accountFile"]["signed"], False)
+                self.assertEqual(stamp["accountFile"], {"state": state, "version": None, "sha256": None,
+                                                        "signed": False})
         with mock.patch.object(rules_stamp, "MAX_CHARS", 100), self.assertRaises(rules_stamp.StampNotWritten):
             rules_stamp.build(good)  # a very long value is refused, never cut
 

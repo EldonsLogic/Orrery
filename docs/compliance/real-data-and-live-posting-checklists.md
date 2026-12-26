@@ -65,7 +65,7 @@ Re-sign triggers: a new pack version; a change to chart of accounts, tax codes, 
 | ID | Question | Recorded in | Must be answered before |
 |---|---|---|---|
 | X1 | Confirm Moving Average valuation and half-away-from-zero rounding | ADR-0033, BPL-028 | Phase 2 starts, and in any case before real data |
-| X2 | A sales return comes back at the current moving-average cost, not the delivery cost (decided, Q-514 (a)). The Saudi review 1 record states that returns reverse at the original cost (CMP-066). The founders settle the difference with the accountant and record it in an ADR beside ADR-0033 | Q-514, O6 | Stock goes live |
+| X2 | A sales return comes back at the current moving-average cost, not the delivery cost (decided, Q-514 (a)). The Saudi review 1 record states that returns reverse at the original cost (accountant review 1; the control is in ERP-041). The founders settle the difference with the accountant and record it in an ADR beside ADR-0033 | Q-514, O6 | Stock goes live |
 | X3 | Quantities are limited to 2 decimals. Confirm this fits the business; the input guards are ERP-041 | Q-514 (b), Q-557 | Stock goes live |
 | X4 | Review the golden-path spec and engine settings | BPL-028 | Phase 2 starts |
 | X5 | Accounting and tax terms in Arabic, and whether wording differs by market (a native Arabic speaker reviews the language) | Q-28, Q-812 | Live posting |
@@ -110,6 +110,7 @@ The signed original goes to the approved evidence store. The record holds: state
 #### Saudi Arabia
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
 |---|---|---|---|---|---|
+| SA-RD0 | The SA-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md); exit log | Founder | | |
 | SA-RD1 | Books, invoices and records are kept in the Kingdom; backups and admin access too until Q-863 is answered (that extension is our reading) | VAT Implementing Regulations Art. 66(3), VERIFIED (unofficial English), 2026-12-10: https://www.zatca.gov.sa/en/RulesRegulations/Taxes/Documents/Implmenting%20Regulations%20of%20the%20VAT%20Law_EN.pdf ([cmp-001](../research/cmp-001-reverification.md) K9) | Lawyer, Founder | | |
 | SA-RD2 | Personal data law duties met: transfer basis, registration with the regulator and data protection officer answered | Registration tracks, partly verified, 2026-12-10: https://dgp.sdaia.gov.sa/wps/portal/pdp/home (cmp-001 K16); transfer regulation v2.0, read 2026-12-03: https://sdaia.gov.sa/Documents/RegulationonPersonalDataEN.pdf ([inf-017](inf-017-in-country-hosting-fact-sheet.md) K2a) | Lawyer | | |
 | SA-RD3 | Customer is not a government body, critical infrastructure operator or SAMA-regulated firm, or a separate review covers it | NCA CCC scope, verified 2026-12-03: https://cdn.nca.gov.sa/api/files/public/upload/6d5408a3-d8e6-4e96-963b-2c7198e5b7c2_CCC-2-2024-EN-.pdf ; government data under CST rules and SAMA approval are secondary, `UNVERIFIED`, 2026-12-03: https://www.morganlewis.com/blogs/sourcingatmorganlewis/2026/03/saudi-arabia-cloud-compliance-part-1-data-residency-and-contractual-expectations ([cmp-019 Saudi](cmp-019-saudi-ai-and-hosting-rules.md) A5 to A10) | Founder, Lawyer | | |
@@ -117,6 +118,7 @@ The signed original goes to the approved evidence store. The record holds: state
 #### United Arab Emirates
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
 |---|---|---|---|---|---|
+| AE-RD0 | The AE-release exit is recorded ([GATES.md](../GATES.md)). A pilot with a real company's data counts, free or paid | [ADR-0165](../decisions/ADR-0165-market-release-rows-saudi-uae.md); exit log | Founder | | |
 | AE-RD1 | Which data protection regime applies (federal law, DIFC or ADGM), and the transfer basis, are answered | Federal Decree-Law 45/2021 in force since 2022-01-02, partly verified, 2026-12-10: https://u.ae/en/about-the-uae/digital-uae/data/data-protection-laws ; executive regulations and ADGM rules `UNVERIFIED` (cmp-001 U13, U14) | Lawyer | | |
 | AE-RD2 | Sector localisation rules checked for the customer's sector | No general rule found, `UNVERIFIED` (cmp-001 U15, [inf-017](inf-017-in-country-hosting-fact-sheet.md)) | Lawyer | | |
 
@@ -175,7 +177,7 @@ Checklist 1 is complete and still true.
 | SA-LP4 | Retention set to at least six years from the end of the tax period, longer for capital assets | Art. 66(1), VERIFIED (unofficial English), 2026-12-10, URL as SA-RD1 (cmp-001 K9) | Accountant, Lawyer | | |
 | SA-LP5 | Payroll, if in scope: social insurance rates and wage file format confirmed by a payroll accountant; otherwise excluded | Social insurance rates `UNVERIFIED` (cmp-001 K12); wage file upload through Mudad partly verified, 2026-12-10: https://www.hrsd.gov.sa/en/ministry-services/services/%D8%B1%D9%81%D8%B9-%D9%85%D9%84%D9%81-%D8%AD%D9%85%D8%A7%D9%8A%D8%A9-%D8%A7%D9%84%D8%A3%D8%AC%D9%88%D8%B1 ; layout `UNVERIFIED` (K13) | Accountant | | |
 | SA-LP6 | Zakat, corporate income tax and withholding tax treatment confirmed for the tenant's ownership, or excluded in writing | Zakat 2.5% of the base, guideline, 2026-12-10: https://zatca.gov.sa/en/HelpCenter/guidelines/Documents/Guideline-for-Regional-Headquarters-in-KSA.pdf ; withholding rates, guideline, 2026-12-10: https://zatca.gov.sa/en/HelpCenter/guidelines/Documents/General-Guideline-for-Withholding-Tax-In-accordance-with-the-provisions-of-the-Income-Tax-Law-and-its-Implementing-Regulations.pdf ; general income tax rate `UNVERIFIED` (cmp-001 K10, K11) | Accountant | | |
-| SA-LP7 | If the founders adopt it (CMP-066, Q-810): the opening-balance clearing account 1190 is zero at cut-over | Accountant review 1 record (the reviewer's statement, `UNVERIFIED`) | Accountant | | |
+| SA-LP7 | If the founders adopt it (ERP-041, Q-810): the opening-balance clearing account 1190 is zero at cut-over | Accountant review 1 record (the reviewer's statement, `UNVERIFIED`) | Accountant | | |
 
 #### United Arab Emirates
 | ID | Check | Source and confidence | Signs | Result | Reference, name, date |
@@ -239,7 +241,7 @@ A phase-exit log cites only the evidence-store reference, the market and the pac
 | O8 | Payroll rows depend on rates and file layouts that are not verified in any market but the `AE` items marked so | Payroll accountant |
 | O9 | Egypt: whether the founders accept the risk for placeholder model calls before counsel answers (EG-RD1, ADR-0122) | Founders, counsel |
 | O10 | Q-819: what the accepted Saudi review 1 covers for this row | Founders |
-| O11 | Whether the opening-balance clearing rule of accountant review 1 (CMP-066, Q-810) is adopted | Founders |
+| O11 | Whether the opening-balance clearing rule of accountant review 1 (ERP-041, Q-810) is adopted | Founders |
 
 ## Phase 2 coverage
 | Evidence | Text in short | Rows |

@@ -1,0 +1,163 @@
+{
+ "sources": {
+  "what": "web/marketing/content/resources/facts.json",
+  "how": "web/marketing/content/resources/facts.json",
+  "where": "web/marketing/content/resources/facts.json",
+  "status": "web/marketing/content/resources/facts.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "metaTitle": "About Seshna: what it is and how we build it",
+  "metaDescription": "What Seshna is, how the work is divided between the assistant, code and people, who it is for and where it stands today.",
+  "h1": "What is Seshna, and how do we build it?",
+  "answer": "Seshna is an AI-native business operating system for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar. It is pre-launch.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "what",
+    "heading": "What we are building",
+    "body": [
+     "You describe your company in chat, in Arabic or English. {assistant}, the assistant, drafts a plan called a Blueprint. You change and approve it, and the system is set up from it."
+    ]
+   },
+   {
+    "id": "how",
+    "heading": "How we build it",
+    "list": [
+     "{assistant} drafts. Code computes every amount and tax figure.",
+     "A person approves anything that moves money or reaches a customer.",
+     "Ledger and tax logic is written as deterministic code.",
+     "Arabic and English, right to left and left to right, on every screen and document."
+    ]
+   },
+   {
+    "id": "where",
+    "heading": "Who it is for and where",
+    "body": [
+     "Owner-led companies with 10 to 200 staff in Saudi Arabia, the United Arab Emirates, Egypt and Qatar."
+    ]
+   },
+   {
+    "id": "status",
+    "heading": "Where we are",
+    "body": [
+     "Seshna is pre-launch and not open for sign-up. The facts page and the trust centre list what is designed and what is not done yet."
+    ],
+    "links": [
+     {
+      "page": "facts",
+      "label": "Seshna at a glance"
+     },
+     {
+      "page": "trust",
+      "label": "Trust centre"
+     }
+    ]
+   },
+   {
+    "id": "founders",
+    "heading": "Who builds it",
+    "gap": "Founder names, roles and a short background for each"
+   },
+   {
+    "id": "story",
+    "heading": "Why we started",
+    "gap": "The founding story in the founders’ own words"
+   },
+   {
+    "id": "company",
+    "heading": "The company",
+    "gap": "Company legal name, registered address and registration number"
+   },
+   {
+    "id": "team",
+    "heading": "The team",
+    "gap": "Team size and locations"
+   },
+   {
+    "id": "contact",
+    "heading": "Write to us",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "metaTitle": "عن Seshna: ما هي وكيف نبنيها",
+  "metaDescription": "ما هي Seshna، وكيف يتوزع العمل بين المساعد والكود والأشخاص، ولمن هي، وأين وصلت اليوم.",
+  "h1": "ما هي <bdi>Seshna</bdi>، وكيف نبنيها؟",
+  "answer": "<bdi>Seshna</bdi> نظام تشغيل للأعمال بالذكاء الاصطناعي للشركات التي يديرها أصحابها في السعودية والإمارات ومصر وقطر. وهي في مرحلة ما قبل الإطلاق.",
+  "reviewed": "2026-12-24",
+  "sections": [
+   {
+    "id": "what",
+    "heading": "ما الذي نبنيه",
+    "body": [
+     "تصف شركتك في محادثة، بالعربية أو الإنجليزية. يُعدّ <bdi>{assistant}</bdi>، المساعد، خطة تسمى المخطط. تعدّلها وتعتمدها أنت، ويُجهّز النظام منها."
+    ]
+   },
+   {
+    "id": "how",
+    "heading": "كيف نبنيها",
+    "list": [
+     "يجهّز <bdi>{assistant}</bdi> المسودات، ويحسب الكود كل مبلغ وكل رقم ضريبي.",
+     "يعتمد شخص كل ما يحرّك المال أو يصل إلى عميل.",
+     "يُكتب منطق الدفاتر والضرائب بكود حتمي.",
+     "العربية والإنجليزية، من اليمين إلى اليسار ومن اليسار إلى اليمين، في كل شاشة ومستند."
+    ]
+   },
+   {
+    "id": "where",
+    "heading": "لمن هي وأين",
+    "body": [
+     "الشركات التي يديرها أصحابها وفيها من 10 إلى 200 موظف في السعودية والإمارات العربية المتحدة ومصر وقطر."
+    ]
+   },
+   {
+    "id": "status",
+    "heading": "أين وصلنا",
+    "body": [
+     "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق والتسجيل غير متاح. تعرض صفحة الحقائق ومركز الثقة ما صُمِّم وما لم يُنجز بعد."
+    ],
+    "links": [
+     {
+      "page": "facts",
+      "label": "<bdi>Seshna</bdi> في لمحة"
+     },
+     {
+      "page": "trust",
+      "label": "مركز الثقة"
+     }
+    ]
+   },
+   {
+    "id": "founders",
+    "heading": "من يبنيها",
+    "gap": "Founder names, roles and a short background for each"
+   },
+   {
+    "id": "story",
+    "heading": "لماذا بدأنا",
+    "gap": "The founding story in the founders’ own words"
+   },
+   {
+    "id": "company",
+    "heading": "الشركة",
+    "gap": "Company legal name, registered address and registration number"
+   },
+   {
+    "id": "team",
+    "heading": "الفريق",
+    "gap": "Team size and locations"
+   },
+   {
+    "id": "contact",
+    "heading": "راسلنا",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

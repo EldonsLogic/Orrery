@@ -37,11 +37,18 @@ export function Amount({ value }: { value: string }) {
   return <bdi dir="ltr" className={styles.number}>{figureText(value, locale, 'latn')}</bdi>;
 }
 
+/** The currency code stands before the number in English and after it in Arabic (brand spec, amount field). */
+export function CodedAmount({ lang, code, amount }: { lang: 'ar' | 'en'; code: Currency; amount: ReactNode }) {
+  const unit = <bdi dir="ltr" className={styles.unit}>{code}</bdi>;
+  return lang === 'en' ? <>{unit} {amount}</> : <>{amount} {unit}</>;
+}
+
 /** A stored amount with its currency code, for totals. */
 export function Money({ value, currency }: { value: string; currency: Currency }) {
+  const { locale } = useText();
   return (
     <span className={styles.number}>
-      <Amount value={value} /> <bdi dir="ltr" className={styles.unit}>{currency}</bdi>
+      <CodedAmount lang={locale} code={currency} amount={<Amount value={value} />} />
     </span>
   );
 }
@@ -50,6 +57,9 @@ export function Status({ status }: { status: RunStatus }) {
   const { t } = useText();
   return <Badge tone={TONES[status]}>{t(`status.${status}`)}</Badge>;
 }
+
+/** The sentence of an empty table. The shared cell has no padding of its own. */
+export const EmptyLine = ({ children }: { children: ReactNode }) => <p className={styles.emptyLine}>{children}</p>;
 
 /** Denied and not-found keep a page heading; it never names a record. */
 export function Blocked({ title, message }: { title: string; message: 'denied' | 'deniedSalaries' | 'notFound' }) {

@@ -19,7 +19,7 @@ const WORDS = { en: 'Here is what I understood', ar: 'هذا ما فهمته' };
 // jsdom lays nothing out: a page in numbers. The screen is 800 high and the reply begins at 700; `earlier` is where an older
 // one begins, and `bar` the room a row leaves for the top bar. `box` is the height of the message box and `strip` that of the
 // next steps above it; both are the last things in the page.
-const page = { height: 800, reply: 700, earlier: 100, bar: 0, y: 0, box: 0, strip: 0 };
+const page = { height: 800, reply: 700, earlier: 100, bar: 0, y: 0, box: 0, strip: 0, words: 0 }; // `words`: how far below its beginning the first line of the reply stands
 const strip = () => document.querySelector<HTMLElement>('section > div:nth-last-child(2)')!;
 const full = () => page.height + (document.querySelector('[role=group] > *') ? page.strip : 0);
 const style = window.getComputedStyle.bind(window);
@@ -28,7 +28,7 @@ let calm = false;
 let root: Root;
 let host: HTMLElement;
 beforeEach(() => {
-  Object.assign(page, { height: 800, reply: 700, earlier: 100, bar: 0, y: 0, box: 0, strip: 0 });
+  Object.assign(page, { height: 800, reply: 700, earlier: 100, bar: 0, y: 0, box: 0, strip: 0, words: 0 });
   moves.length = 0;
   calm = false;
   vi.stubGlobal('innerHeight', 800);
@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.querySelector('textarea') && this.matches('section > div')) return { top: Math.min(800, full() - page.y) - page.box } as DOMRect; // held at the bottom
     if (this === strip()) return { top: page.height - page.box - page.y, bottom: full() - page.box - page.y, height: full() - page.height } as DOMRect;
+    if (this.matches('li:last-child[data-role=assistant] p')) return { top: page.reply + page.words - page.y } as DOMRect;
     return { top: (this.dataset.role !== 'assistant' ? 0 : this.nextElementSibling ? page.earlier : page.reply) - page.y } as DOMRect;
   });
   vi.stubGlobal('getComputedStyle', (el: Element) => ((el as HTMLElement).dataset.role ? { scrollMarginTop: `${page.bar}px` } : style(el)));
@@ -148,6 +149,7 @@ describe('a reply lands', () => {
     const sheet = readFileSync(join(__dirname, '../components/chat/Chat.module.css'), 'utf8');
     expect(sheet).toMatch(/\.row \{[^}]*scroll-margin-block-start: calc\(var\(--shell-bar-offset, 0rem\) \+ var\(--space-\d\)\)/);
     expect(landing({ innerHeight: 800, scrollY: 0, scrollHeight: 2600, replyTop: 700 })).toBe(700);
+    expect([27, 52].map((give) => landing({ innerHeight: 800, scrollY: 0, scrollHeight: 1552, replyTop: 700, give }))).toEqual([700, 752]); // all of it or nothing
     expect(landing({ innerHeight: 800, scrollY: 0, scrollHeight: 2600 })).toBe(1800); // the reader's own message: the end
     expect(landing({ innerHeight: 800, scrollY: 900, scrollHeight: 2600, replyTop: 700 })).toBeNull(); // never up
   });
@@ -227,6 +229,18 @@ describe('an answer that waits for a yes', () => {
     expect([page.y, held()]).toEqual([700, false]);
     act(() => scrolled(752));
     expect(held()).toBe(true);
+  });
+
+  it.each(LOCALES)('comes into sight at once where the page has to move by less than the name above the reply (%s)', async (l) => {
+    page.words = 60;
+    await offered(l, ['confirm'], 1500);
+    expect([page.y, held()]).toEqual([752, true]); // the first line is 8 below the top bar, and the button is whole
+  });
+
+  it.each(LOCALES)('waits where the page would have to move over the first line (%s)', async (l) => {
+    page.words = 40;
+    await offered(l, ['confirm'], 1500);
+    expect([page.y, held()]).toEqual([700, false]);
   });
 
   it.each(LOCALES)('comes into sight for a reader who is at the end of the reply already, and moves nobody else (%s)', async (l) => {

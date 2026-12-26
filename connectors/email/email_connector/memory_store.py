@@ -149,7 +149,9 @@ class MemoryStore:
                 rows[i] = row
             return True
 
-    def release(self, table, key):
+    def release(self, table, key, was=None):
+        """Remove ``key``; with ``was``, only a row that still says what it said when it was read."""
         with self._lock:
             self._check()
-            getattr(self, table).pop(key, None)
+            if was is None or getattr(self, table).get(key) == was:
+                getattr(self, table).pop(key, None)

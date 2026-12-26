@@ -170,8 +170,45 @@ def test_a_yes_beside_an_emirates_id_confirms_nothing(host, ai, lang, typed):  #
     ai.on("We sell food in Dubai", [("q_country", {"country": "ae"}, "in Dubai")])
     say(host, "We sell food in Dubai", locale=lang)
     reply = say(host, typed, locale=lang)
-    assert W[lang]["nothing"] in reply and W[lang]["check"] in reply and session(host).answers["q_country"]["status"] == "proposed"
+    assert W[lang]["rest_unread"] in reply and W[lang]["check"] in reply and session(host).answers["q_country"]["status"] == "proposed"
     assert say(host, "yes" if lang == "en" else "نعم", locale=lang) and session(host).answers["q_country"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("lang,typed", [
+    ("en", "yes 784-1990-1234567-1"), ("en", "No, my ID is 784199012345671"), ("en", "784 1990 1234567 1, yes please"),
+    ("ar", "نعم ٧٨٤-١٩٩٠-١٢٣٤٥٦٧-١"), ("ar", "لا، هويتي 784199012345671")])
+def test_a_yes_or_no_beside_an_emirates_id_is_told_as_not_read(host, plain_host, ai, lang, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        s = at(srv, "q_credit_notes")
+        reply = say(srv, typed, locale=lang)
+        assert reply.startswith(W[lang]["number_personal"] + "\n\n" + W[lang]["retry"]) and "q_credit_notes" not in s.answers and s.current == "q_credit_notes"
+    ai.on("We sell food in Dubai", [("q_country", {"country": "ae"}, "in Dubai")])
+    host.deps.runtime._sessions.clear()
+    say(host, "We sell food in Dubai", locale=lang)
+    reply = say(host, typed, locale=lang)  # a list waits for the yes
+    assert W[lang]["rest_unread"] in reply and W[lang]["check"] in reply and session(host).answers["q_country"]["status"] == "proposed"
+
+
+@pytest.mark.parametrize("lang,typed", [
+    ("en", "We are Al Noor Trading in Dubai, my ID is 784-1990-1234567-1"), ("en", "yes 784-1990-1234567-1"), ("en", "12,784, 1990, 1234567, 1"),
+    ("ar", "نحن شركة النور في دبي، هويتي ٧٨٤-١٩٩٠-١٢٣٤٥٦٧-١"), ("ar", "لا، 784199012345671")])
+def test_a_first_message_or_a_new_thread_with_an_emirates_id_says_that_the_rest_was_not_read(host, plain_host, ai, caplog, lang, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        reply = say(srv, typed, locale=lang)
+        then = W[lang]["tell" if srv is host else "resume"]
+        assert reply.startswith("\n\n".join([W[lang]["number_personal"], W[lang]["rest_unread"], then])) and session(srv).answers == {}
+        s = at(srv, "q_branches")
+        reply = say(srv, typed, thread="another", locale=lang)
+        assert reply.startswith("\n\n".join([W[lang]["number_personal"], W[lang]["rest_unread"], W[lang]["resume"]])) and "q_branches" not in s.answers
+        kept_nowhere(srv, ai, reply, caplog)
+    assert ai.calls == []
+
+
+@pytest.mark.parametrize("lang,typed", [("en", "784-1990-1234567-1"), ("en", "Hello, my ID is 784-1990-1234567-1"), ("ar", "٧٨٤١٩٩٠١٢٣٤٥٦٧١"), ("ar", "مرحبا ٧٨٤١٩٩٠١٢٣٤٥٦٧١")])
+def test_a_first_message_with_nothing_beside_the_emirates_id_does_not_speak_of_a_rest(host, plain_host, ai, lang, typed):  # noqa: F811
+    for srv in (host, plain_host):
+        reply = say(srv, typed, locale=lang)
+        assert reply.startswith(W[lang]["number_personal"] + "\n\n" + W[lang]["tell" if srv is host else "resume"])
 
 
 @pytest.mark.parametrize("lang,typed", [("en", "784-1990-1234567-1"), ("ar", "٧٨٤١٩٩٠١٢٣٤٥٦٧١")])

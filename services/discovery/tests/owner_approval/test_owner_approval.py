@@ -441,8 +441,9 @@ def test_notes_are_cleaned_bounded_and_shown_as_untrusted_text():
 
 
 @pytest.mark.parametrize("number", ["784-1990-1234567-1", "784, 1990, 1234567, 1", "٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١", "784, 1990, 12345, 784, 1990, 1234567, 1", "784\u200b1990\u034f1234567\u200b1", "784\ue000123456789012"])
-def test_an_emirates_id_in_a_note_is_neither_sealed_nor_shown(number):
-    svc, w, _ = build()
+@pytest.mark.parametrize("host", [{}, {"mask_notes": True}])
+def test_an_emirates_id_in_a_note_is_neither_sealed_nor_shown(number, host):
+    svc, w, _ = build(**host)
     sb, sq = seen(svc)
     out = svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"my ID is {number} , call me", seen_blueprint_digest=sb, seen_quote_digest=sq)
     assert out["state"] == "changes_requested" and log_of(svc)[0]["body"]["data"]["note"] == "my ID is … , call me"
@@ -502,17 +503,39 @@ def test_a_note_that_cleaning_makes_too_long_is_refused_before_anything_is_seale
     ("sara 784 1990\n1234567 1 or 0551234567", "sara … or …"),
     ("784\ue0001234.56789012 is mine", "… is mine"),  # the ID goes first: the mask alone would leave its beginning
     ("Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001", "Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001")])
-def test_a_phone_number_or_an_e_mail_in_a_note_is_neither_sealed_nor_shown(typed, kept):
-    """What the chat hides, and the sign-in notice names, is hidden in a note as well. Amounts, dates and document numbers stay."""
-    svc, w, _ = build()
+def test_a_host_can_have_phone_numbers_and_e_mails_in_a_note_neither_sealed_nor_shown(typed, kept):
+    """What the chat hides, and the sign-in notice names, is hidden in a note as well. Amounts with separators, dates and short document
+    numbers stay."""
+    svc, w, _ = build(mask_notes=True)
     sb, sq = seen(svc)
     svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
     assert log_of(svc)[0]["body"]["data"]["note"] == kept
     assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept  # the sealed record reads back
 
 
-def test_hiding_an_address_neither_lengthens_a_note_nor_makes_a_long_one_pass():
+@pytest.mark.parametrize("typed", [
+    "Pay 12500000 for order 20261226001, PO 12345678", "our registration is 1010123456, not 1010654321", "الدفعة ١٢٥٠٠٠٠٠ للسجل ١٠١٠١٢٣٤٥٦",
+    "call me on 055 123 4567 , please", "write to sara@example.com , please", "IBAN SA03 8000 0000 6080 1016 7519, ours", "VAT 300000000000003", "12,784 or [pd:x]"])
+def test_a_note_keeps_every_number_as_it_was_written_unless_the_host_asks_for_the_mask(typed):
+    """The owner decides once on a version, so a detail that is lost here cannot be told again."""
     svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="wrong_details", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == typed
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == typed
+
+
+@pytest.mark.parametrize("typed,kept", [("the field says [pd:x], why", "the field says [pd:x], why"), ("[pd:phone] 0551234567 [pd:number]", "[pd:phone] … [pd:number]"),
+                                        ("[pd:0551234567]", "[pd:…]"), ("[pd:sara@example.com]", "[pd:…]")])
+def test_the_mask_of_a_note_leaves_what_the_owner_typed_like_a_mark(typed, kept):
+    svc, w, _ = build(mask_notes=True)
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept
+
+
+def test_hiding_an_address_neither_lengthens_a_note_nor_makes_a_long_one_pass():
+    svc, w, _ = build(mask_notes=True)
     sb, sq = seen(svc)
     base = dict(tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", seen_blueprint_digest=sb, seen_quote_digest=sq)
     assert code(svc.decide, Claims(), note="x" * 990 + " 0551234567", **base) == "OA-001" and svc._log._logs == {}  # 1,001 as it was written

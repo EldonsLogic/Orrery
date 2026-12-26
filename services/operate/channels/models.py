@@ -62,6 +62,9 @@ class Binding:
     address: str
     verified_at: float
     active: bool = True
+    # What the person was when they proved the address (`People`). Another membership, or one role less, refuses.
+    member_version: int | None = None
+    roles: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -70,3 +73,30 @@ class Delivery:
     status: str  # "sent" | "refused" | "unknown"
     reason: str | None = None
     message_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Person:
+    """An active member of one company, made by `People` and never from a request."""
+    tenant_id: str
+    user_id: str
+    member_version: int
+    roles: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the opt-in screen shows. The version and the language are recorded from here, not from the screen."""
+    opt_in_id: str
+    text_version: str
+    language: str
+    text: str
+
+
+@dataclass(frozen=True)
+class InboxItem:
+    event_id: str
+    kind: str
+    count: int
+    created_at: float
+    opened_at: float | None = None

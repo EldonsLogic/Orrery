@@ -2732,6 +2732,7 @@
       "no_binding": "This channel is not linked to this person.",
       "binding_expired": "The link to this channel expired. It must be verified again.",
       "budget_exhausted": "The message budget for this period is used up.",
+      "person_share_used": "This person has used their share of the message budget for this period. New reminders are in their inbox.",
       "lint_failed": "The message did not pass the content check and was not sent.",
       "template_unavailable": "The message text could not be loaded, so nothing was sent.",
       "adapter_failed": "The message could not be delivered.",
@@ -2745,6 +2746,32 @@
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    },
+    "consent": {
+      "push": {
+        "consent-v1": "I want {brand} to send reminders to this device. A reminder says that something is waiting for me and holds a link. It travels through the push service of Apple, Google, Microsoft or Mozilla. I can stop at any time in {brand}."
+      },
+      "whatsapp": {
+        "consent-v1": "I want {brand} to send reminders to my phone on WhatsApp. First I get one message with a code. A reminder says what kind of item is waiting, how many there are, and holds a link. WhatsApp belongs to Meta, which receives my phone number and the messages and may process them in another country. I can stop at any time in {brand}, or by answering STOP."
+      }
+    },
+    "code_message": "{code} is your code to link this phone to {brand}. It works for {minutes} minutes. Enter it only in {brand} and share it with nobody. If you did not ask for it, ignore this message.",
+    "person": {
+      "signed_out": "You are signed out. Sign in, then open this again.",
+      "confirm_identity": "Before you link a phone we need to be sure it is you. Sign in again with your second factor, then enter the number.",
+      "not_offered": "Reminders on WhatsApp are not available for your company yet. Your reminders are in your inbox.",
+      "no_role": "You have no role in this company yet, so there is nothing to remind you of. Ask your administrator for one, then start again.",
+      "phone_format": "This phone number is not complete. Start with + and the country code, for example +966, and then the number without the 0 at its start. Use digits only.",
+      "too_many_codes": "Too many codes were sent to this number today. Try again tomorrow. Your reminders stay in your inbox.",
+      "too_many_tries": "You asked for a code too often today. Try again tomorrow. Your reminders stay in your inbox.",
+      "code_not_sent": "We could not send a code to this phone. If it once answered STOP to our messages, send START from it in the same WhatsApp chat first. Then start again in a few minutes, or ask your administrator. Your reminders stay in your inbox.",
+      "code_wrong": "This code is not right. Check the last message on your phone and enter its 6 digits.",
+      "code_closed": "This code can no longer be used. Start again to get a new one.",
+      "phone_taken": "This number is linked to another account. Unlink it there first, then start again here. If that account is not yours, send STOP and then START from this phone in our WhatsApp chat, and start again here.",
+      "link_used": "This link was already opened. The reminder is in your inbox.",
+      "link_expired": "This link is too old to open. The reminder is in your inbox.",
+      "link_unknown": "This link does not open for the account you are signed in with. Sign in with the account that got the message, or open your inbox.",
+      "try_again": "We could not finish this. Try again in a few minutes."
     }
   },
   "notifications": {

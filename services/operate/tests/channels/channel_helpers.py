@@ -1,10 +1,11 @@
 import threading
 import time
 
-from fakes import (FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore,
-                   MemorySendGuards, MemoryTenantSettings)
+from fakes import (FakeAdapter, FakePeople, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore,
+                   MemoryConsentStore, MemoryInboxStore, MemoryOptInStore, MemorySendGuards, MemoryTenantSettings,
+                   XorBox)
 
-from channels import ChannelConfig, ChannelService, Notification
+from channels import AddressVault, ChannelConfig, ChannelService, Notification
 
 DOMAIN = "app.example.test"
 LINK_ID = "Abc123_-Abc123_-Abc123"
@@ -30,21 +31,26 @@ def default_address(channel, user="u1"):
 
 
 class Rig:
-    def __init__(self, whatsapp=False, cleared=True, push=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
+    def __init__(self, whatsapp=False, cleared=True, push=True, budget=100, tenants=("t1",), catalog_dir=None, **kw):
         self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
         self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
         self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set(), push_tenants=set(tenants))
         self.audit_log, self.now = [], [1000.0]
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
+        self.people = FakePeople((t, f"u{i}") for t in tenants for i in range(1, 9))
         self.claims = MemoryClaimStore()
         self.guards = MemorySendGuards({PUSH_HOST})
         self.alerts = []
+        clock = lambda: self.now[0]  # noqa: E731
+        self.inbox_store = MemoryInboxStore(clock)
+        self.store = MemoryOptInStore(self.consent, self.bindings, self.inbox_store, AddressVault(XorBox(), b"k" * 32), clock)
         args = dict(
             config=ChannelConfig(platform_domain=DOMAIN, push_enabled=push, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
-            settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.budget, claims=self.claims, guards=self.guards, alert=lambda e: self.alerts.append(e) or True)
+            settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=clock,
+            spend=self.budget, claims=self.claims, guards=self.guards, alert=lambda e: self.alerts.append(e) or True,
+            people=self.people, links=self.store)
         args.update(kw)
         self.svc = ChannelService(**args)
 

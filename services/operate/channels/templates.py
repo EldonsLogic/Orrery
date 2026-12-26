@@ -17,6 +17,11 @@ from urllib.parse import urlsplit
 from .errors import ChannelFailure
 from .models import KINDS, LOCALES
 
+# The consent texts that count, per channel; the last one is shown. The texts are in the web catalog under
+# `channels.consent.<channel>.<version>` and a published one is never edited: a change is a new version. An older version
+# stays in the row only when people who agreed to it need not be asked again (an open founder question).
+CONSENT_VERSIONS = {"push": ("consent-v1",), "whatsapp": ("consent-v1",)}
+
 FSI, PDI = "\u2068", "\u2069"  # FIRST STRONG ISOLATE, POP DIRECTIONAL ISOLATE
 BRAND = "Seshna"
 DEFAULT_CATALOG_DIR = Path(__file__).resolve().parents[3] / "web" / "app" / "messages"
@@ -92,6 +97,34 @@ def render_template(kind: str, locale: str, count: int, link: str, catalog_dir: 
     if "{" in text or "}" in text:
         raise ChannelFailure("template_unavailable")
     return text
+
+
+def _fill(text: str, locale: str, **values: str) -> str:
+    """Fixed text with our own values; in Arabic each value is a Latin run and gets its isolates."""
+    for name, value in values.items():
+        text = text.replace(f"{{{name}}}", f"{FSI}{value}{PDI}" if locale == "ar" else value)
+    if "{" in text or "}" in text:
+        raise ChannelFailure("template_unavailable")
+    return text
+
+
+def consent_text(channel: str, version: str, locale: str, catalog_dir: str | None = None) -> str:
+    """The published text for exactly this channel, version and language, or a refusal."""
+    try:
+        if version not in CONSENT_VERSIONS[channel]:
+            raise KeyError(version)
+        text = load_catalog(catalog_dir)[locale]["consent"][channel][version]
+    except (KeyError, TypeError):
+        raise ChannelFailure("template_unavailable") from None
+    return _fill(text, locale, brand=BRAND)
+
+
+def render_code(locale: str, code: str, minutes: int, catalog_dir: str | None = None) -> str:
+    try:
+        text = load_catalog(catalog_dir)[locale]["code_message"]
+    except KeyError:
+        raise ChannelFailure("template_unavailable") from None
+    return _fill(text, locale, code=code, brand=BRAND, minutes=str(minutes))
 
 
 def _isolates_nest(text: str) -> bool:

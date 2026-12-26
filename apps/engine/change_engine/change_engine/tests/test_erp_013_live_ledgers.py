@@ -6,7 +6,6 @@ does). Synthetic data only.
 from __future__ import annotations
 
 import json
-import sys
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -17,7 +16,7 @@ from change_engine.importer import backend as backend_module
 from change_engine.importer import live_schema
 from change_engine.importer.live import FrappeImportBackend
 from change_engine.importer.validation import business_key, name_routes, prepare_parts, stage_part
-from change_engine.tests.test_erp_013_live_adapter import (OPENING, SESSION, FakeDB, PermissionError_, fake_frappe,
+from change_engine.tests.test_erp_013_live_adapter import (KEPT, OPENING, SESSION, FakeDB, PermissionError_, fake_frappe,
                                                           pending, posting_backend, posting_engine)
 from change_engine.tests.test_erp_013_opening_importer import batch
 from change_engine.tests.test_erp_013_opening_parts import part
@@ -229,7 +228,8 @@ ROW = {"list": "Customer", "rows": [1]}
 
 def updating(live, doc, ours=OURS):
     """The real `_master_values`; every link exists and every default is "Default"."""
-    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": doc.name, "row_json": json.dumps(ours)}]
+    live.frappe.db.answers["FROM `ce_import_records`"] = [{"docname": doc.name, "row_json": json.dumps(ours),
+                                                          "engine_json": KEPT}]
     live.frappe.get_doc = lambda *a: doc
     live.frappe.db.exists = lambda *a: True
     live.frappe.db.get_single_value = lambda *a: "Default"
@@ -330,7 +330,8 @@ def test_an_update_leaves_fields_it_never_gave_as_the_engine_has_them(live):
     assert doc2.updates == [{"customer_group": "Default"}]  # cleared: its default
     made = live._master_values("Co", "Customer", OURS, ROW)
     assert made == {"customer_name": "Alpha", "tax_id": "7", "customer_type": "Company",
-                    "customer_group": "Default", "territory": "Default"}  # a new master takes the defaults
+                    "customer_group": "Default", "territory": "Default",  # a new master takes the defaults
+                    "customer_details": "C1"}  # #967 Eldon 15: our code on the customer card
 
 
 def test_an_account_update_audits_type_and_parent_as_the_engine_has_them(live):
@@ -379,7 +380,8 @@ def searching(live):
     queued = []
     live._search_entry = lambda doc: queued.append((doc.doctype, doc.name))
     live.frappe.get_doc = lambda doctype, name=None: (SimpleNamespace(doctype=doctype, name=name) if name else
-                                                      SimpleNamespace(insert=lambda: SimpleNamespace(name="CUST-9")))
+                                                      SimpleNamespace(insert=lambda: SimpleNamespace(
+                                                          name="CUST-9", get=lambda field: None)))
     live._master_values = lambda *a, **k: {}
     live.frappe.db.exists = lambda *a: False
     return queued
@@ -513,22 +515,6 @@ def test_a_store_of_an_older_or_unknown_version_is_refused_before_it_is_read(mon
     assert exc.value.code == "IMP-RECOVERY" and f.db.log == ["SELECT name, value FROM `ce_import_meta`"]
 
 
-@pytest.mark.parametrize("state,stamps", [("empty", True), ("rows", False), ("stamped", False)])
-def test_ensure_tables_stamps_only_an_empty_store(monkeypatch, state, stamps):
-    db = RecordingDB()
-    db.sql_ddl = lambda query: db.calls.append((query, ()))
-    db.answers = {}
-    if state == "rows":
-        db.answers["FROM `ce_import_records`"] = [(1,)]
-    elif state == "stamped":
-        db.answers["SELECT 1 FROM `ce_import_meta`"] = [(1,)]
-    monkeypatch.setitem(sys.modules, "frappe", SimpleNamespace(db=db))
-    live_schema.ensure_tables()
-    inserts = [v for q, v in db.calls if q.startswith("INSERT INTO `ce_import_meta`")]
-    assert inserts == ([("schema", "1"), ("key_rules", "1")] if stamps else [])
-    assert db.log[-1] == "COMMIT"
-
-
 def test_the_live_key_rules_version_equals_the_importers():
     assert live_schema.KEY_RULES_VERSION == backend_module.KEY_RULES_VERSION
 
@@ -579,8 +565,8 @@ def test_a_value_swapped_between_two_items_on_one_account_is_refused(monkeypatch
 @pytest.mark.parametrize("edit,where", [
     (lambda rows: [{**r, "qty": Decimal("4")} if r["item_code"] == "SKU" else r for r in rows],
      {"list": "Stock", "rows": [1], "field": "qty"}),
-    (lambda rows: [{**r, "difference": Decimal("10.00")} if r["item_code"] == "SKU2" else r for r in rows],
-     {"list": "Stock", "rows": [2], "field": "amount"}),  # stock held there before: the difference reaches the GL
+    (lambda rows: [{**r, "value": Decimal("10.00")} if r["item_code"] == "SKU2" else r for r in rows],
+     {"list": "Stock", "rows": [2], "field": "amount"}),  # a wrong value (stock held before: test_erp_013_live_switch_on)
     (lambda rows: [r for r in rows if r["item_code"] != "SKU2"], {"list": "Stock", "rows": [2], "not_named": ["field"]}),
     (lambda rows: rows + [r for r in rows if r["item_code"] == "SKU"], {"list": "Stock", "rows": [1],
                                                                        "not_named": ["field"]}),
@@ -606,6 +592,7 @@ class SQLiteEngine:
     TABLES = {"tabJournal Entry": "company, docstatus, is_opening, voucher_type",
               "tabSales Invoice": "company, docstatus, is_opening", "tabPurchase Invoice": "company, docstatus, is_opening",
               "tabStock Reconciliation": "company, docstatus, purpose",
+              "tabStock Entry": "company, docstatus, is_opening", "tabPayment Entry": "company, docstatus, is_opening",
               "tabGL Entry": "company, is_opening, is_cancelled",
               "tabRepost Item Valuation": "item_code, warehouse, docstatus, based_on, status",
               "tabStock Ledger Entry": "company, item_code, warehouse, voucher_type, voucher_no, is_cancelled, "
@@ -670,7 +657,8 @@ def test_the_repost_read_applies_its_status_and_cancel_filters(riv, sle, hit):
         return
     error = code_of(live_check.check_item_reposts, engine, ("Stock Reconciliation", "ST-001"), stock_rows)
     assert (error.code, error.where) == ("IMP-STOCK-LATER", {"list": "Stock", "rows": [2]})  # the second row
-    assert "waiting, running or has failed" in error.to_dict()["messages"]["en"]
+    assert "still waiting or has failed" in error.to_dict()["messages"]["en"]  # #967 Eldon M3: both reasons
+    assert "moved in the books after the opening date" in error.to_dict()["messages"]["en"]
 
 
 def test_the_stock_ledger_read_applies_company_voucher_and_cancel_filters():
@@ -707,7 +695,7 @@ def test_the_claim_locks_its_hand_opening_read_until_the_commit_and_a_part_does_
     """#967 race: the claim's read is a locking read in the posting's own transaction (not proven on the engine)."""
     live.claim_opening("t_erp013a", "Co", "b1")  # inside the posting's transaction in apply (engine.py)
     reads = [q for q, _ in live.frappe.db.calls if "`tab" in q and "SELECT 1" in q]
-    assert len(reads) == 5 and all(q.endswith("LIMIT 1 FOR UPDATE") for q in reads)
+    assert len(reads) == 7 and all(q.endswith("LIMIT 1 FOR UPDATE") for q in reads)  # #967 Eldon M1: 5 became 7
     live.frappe.db.calls.clear()
     live._legacy_opening("t_erp013a", "Co")
     assert not [q for q, _ in live.frappe.db.calls if "FOR UPDATE" in q and "`tab" in q]

@@ -9,13 +9,15 @@ submission_queue.py:95), so here they post in the foreground of this one transac
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 
 from .errors import ImportFailure
-from .live_check import check_item_reposts, check_payment_ledger, check_stock_ledger
+from .live_check import check_balance_sheet_accounts, check_item_reposts, check_payment_ledger, check_stock_ledger
 from .validation import RATE_PRECISION, at, derived_rate
 
 CONTROL = {"Receivable", "Payable", "Stock"}
+WIDE = Context(prec=128)  # #952 Low 6: our own sums never round at 28 digits (as validation.py)
+OPENING_TIME = "00:00:00"  # #952 Low 5: the stock document at the start of its day, never the clock of the run
 
 
 def _dec(value) -> Decimal:
@@ -32,7 +34,8 @@ def journal_lines(tb_rows, docname, temporary):
     for _, row in tb_rows:
         debit, credit = _dec(row["debit"]), _dec(row["credit"])
         if row["account_type"] in CONTROL:
-            control_net += debit - credit
+            with localcontext(WIDE):
+                control_net += debit - credit
         elif debit or credit:
             lines.append({"account": docname(row["account"]), "debit_in_account_currency": str(debit),
                           "credit_in_account_currency": str(credit)})
@@ -46,9 +49,12 @@ def expected_ledger(tb_rows, docname, temporary):
     """What the ledger must show per account for this batch: the approved net, and zero on temporary."""
     expected = {temporary: Decimal(0)}
     for _, row in tb_rows:
-        net = _dec(row["debit"]) - _dec(row["credit"])
+        with localcontext(WIDE):
+            net = _dec(row["debit"]) - _dec(row["credit"])
         if net:
-            expected[docname(row["account"])] = expected.get(docname(row["account"]), Decimal(0)) + net
+            account = docname(row["account"])
+            with localcontext(WIDE):
+                expected[account] = expected.get(account, Decimal(0)) + net
     return expected
 
 
@@ -87,9 +93,26 @@ def post_opening(backend, plan, pending):
             raise (at(exc, where) if where else exc) from None
 
     vouchers, invoices = [], []
+    # #952 M2: before anything is submitted, every trial balance line that posts must be on a balance sheet account
+    # (the engine refuses income and expense accounts in an opening, gl_entry.py:207-217).
+    tb_rows = pending.get("TrialBalance", [])
+    posting = [(index, docname(row["account"], where={"list": "TrialBalance", "rows": [index], "field": "account"}))
+               for index, row in tb_rows if _dec(row["debit"]) or _dec(row["credit"])]
+    on_temporary = sorted(index for index, account in posting if account == temporary)
+    if on_temporary:  # #1024 Eldon L2: the offsets account must end at zero (live.py docstring); never a line of its own
+        raise ImportFailure("IMP-TEMPORARY-LINE", where={"list": "TrialBalance", "rows": on_temporary, "field": "account"})
+    check_balance_sheet_accounts(f, company, posting)
 
-    def submit(where, doc):
-        doc = backend._engine_call(where, lambda: f.get_doc(doc).insert())
+    def make(values):
+        doc = f.get_doc(values)
+        if values["doctype"] in ("Sales Invoice", "Purchase Invoice"):
+            # #952 Low 2: as the engine's opening tool (opening_invoice_creation_tool.py:289-291), no tax rule is
+            # added on top of an opening amount.
+            doc.flags.dont_auto_add_taxes = True
+        return doc.insert()
+
+    def submit(where, values):
+        doc = backend._engine_call(where, lambda: make(values))
         backend._engine_call(where, doc._submit)
         vouchers.append([doc.doctype, doc.name])
         backend._saved.append((doc.doctype, doc.name))
@@ -108,11 +131,15 @@ def post_opening(backend, plan, pending):
     if stock:
         items = []
         # The engine rounds a stock quantity to the field's precision (stock_reconciliation.py:621-624, :979;
-        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3).
-        # A finer quantity would post a different value and fail the compare with no row named: refused first.
-        qty_places = f.new_doc("Stock Reconciliation Item").precision("qty")
+        # Document.precision, document.py:2926-2952: the field's own, else the site's float precision, else 3),
+        # and the stock ledger keeps `cint(float_precision) or 2` (#952 M1, stock_ledger.py:792, :1461). A finer
+        # quantity would post another quantity: refused first (the preview refuses above 2 already, Q-557).
+        qty_places = _qty_places(f.new_doc("Stock Reconciliation Item").precision("qty"),
+                                 f.db.get_default("float_precision"))
         for index, row in stock:
-            if qty_places is None or -_dec(row["qty"]).normalize().as_tuple().exponent > qty_places:
+            with localcontext(WIDE):
+                places = -_dec(row["qty"]).normalize().as_tuple().exponent
+            if qty_places is None or places > qty_places:
                 raise ImportFailure("IMP-NUMBER", where={"list": "Stock", "rows": [index], "field": "qty"})
             where = {"list": "Stock", "rows": [index]}
             warehouse = docname(row["warehouse"], "Warehouse", {**where, "field": "warehouse"})
@@ -128,11 +155,11 @@ def post_opening(backend, plan, pending):
             items.append({"item_code": item, "warehouse": warehouse, "qty": str(row["qty"]), "valuation_rate": str(rate)})
         doc = submit({"list": "Stock"}, {"doctype": "Stock Reconciliation", "company": company,
                                          "purpose": "Opening Stock", "posting_date": plan["posting_date"],
-                                         "set_posting_time": 1, "expense_account": temporary,
+                                         "posting_time": OPENING_TIME, "set_posting_time": 1,
+                                         "expense_account": temporary,
                                          "cost_center": cost_center, "items": items})
         check_item_reposts(f, (doc.doctype, doc.name), stock_rows)
         check_stock_ledger(f, company, (doc.doctype, doc.name), approved)  # #967 M3: per item and warehouse
-    tb_rows = pending.get("TrialBalance", [])
     lines = journal_lines(tb_rows, docname, temporary)
     if lines:
         for line in lines:
@@ -143,6 +170,17 @@ def post_opening(backend, plan, pending):
     _check_posted(backend, company, tb_rows, docname, temporary, vouchers)
     check_payment_ledger(f, company, invoices)
     return vouchers
+
+
+def _qty_places(field_places, float_precision):
+    """The smaller of the field's precision and the stock ledger's (`cint(float_precision) or 2`); None refuses."""
+    try:
+        site = int(str(float_precision or 0).strip() or 0) or 2
+    except ValueError:
+        return None
+    if field_places is None or site < 0:
+        return None
+    return min(int(field_places), site)
 
 
 def _warehouse_account(f, warehouse):
@@ -185,7 +223,9 @@ def _check_posted(backend, company, tb_rows, docname, temporary, vouchers):
         WHERE company=%s AND ({match}) AND is_cancelled=0 GROUP BY account""",
                     [company, *(v for pair in pairs for v in pair)], as_dict=True)
     actual = {r["account"]: Decimal(r["net"]) for r in rows}
-    wrong = compare_ledger(expected_ledger(tb_rows, docname, temporary), actual)
+    expected = expected_ledger(tb_rows, docname, temporary)
+    with localcontext(WIDE):
+        wrong = compare_ledger(expected, actual)
     if wrong:  # B2 item 3: the approved rows of the accounts that differ; none (e.g. the temporary one): said so
         found = sorted(index for index, row in tb_rows if docname(row["account"]) in wrong)
         raise ImportFailure("IMP-RECONCILE", where={"list": "TrialBalance", "rows": found, "not_named": ["field"]}

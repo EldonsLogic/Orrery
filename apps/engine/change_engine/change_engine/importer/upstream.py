@@ -105,10 +105,10 @@ def _same_names(entity, raw, mappings, grouped):
     DSC-019 compares distinct spellings only, so equal spellings under two codes form no group there;
     spellings that differ yet normalise equal already form an exact_key group (skipped here as `grouped`).
     Equal names without a code never get here: they are twins, refused before (IMP-DUPLICATE).
-    Only this list's own submitted rows are read, never a stored record. Q-556: shown and refused until
-    the owner confirms (Eldon's recommendation of 2026-12-24). A "refuse" answer needs more than this rule:
-    a name comparison under NFKC beside the code key, since full-width letters and the two Unicode forms of
-    one accented letter would still be a group that can be confirmed. An empty name is no pair (no group).
+    Only this list's own submitted rows are read, never a stored record. Q-556, answered by both founders
+    (Eldon 2026-12-24 09:08Z, the partner 13:38Z): shown and refused until the owner confirms; once confirmed,
+    two customers may share one name (the live import lets the second in, live.py `_equal_names`), while two
+    suppliers with one name stay refused live. An empty name is no pair (no group).
     """
     field = next(iter(mappings.get(entity, {}).values()), None)
     if field is None:

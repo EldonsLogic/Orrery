@@ -184,16 +184,16 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | Anonymised patterns already promoted | Output of DAT-008, class C1 | Not tenant data once anonymised under the contract clause; cannot be traced back |
 | Compliance-store and archive data | The tenant's compliance-store and archive data, under the compliance store's own key, readable after `crypto_shred` | Each country's statutory retention period (counsel confirms the periods, UNVERIFIED until then); then destroyed and the destruction logged (ADR-0040 item 16, answers 4 and 4d) |
 
-Nothing else is kept. No "soft-deleted" tenant survives the grace period. Inside the recovery window after `destroy_secrets`, a deletion can be cancelled and the same `tenantId` restored on the owner's request with a second approver; e-invoice keys and connector credentials are not restored (ADR-0040 item 18).
+Nothing else is kept. No "soft-deleted" tenant survives the grace period. Inside the recovery window after `destroy_secrets`, a deletion can be cancelled and the same `tenantId` restored by two founders on proof checked through a check channel known before the request, or by the Owner who made the deletion request with a fresh identity check plus one founder (both founders' answers of 2026-12-26, ADR-0087 D10, changing ADR-0040 item 18); the window is 30 days; e-invoice keys and connector credentials are not restored (ADR-0040 item 18).
 
 ## 12. Decisions needed
 | # | Decision | Note |
 |---|---|---|
-| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, and the period of no activity after which an abandoned trial's deletion starts (ADR-0040 item 17). The trial grace period is decided: 30 days after the trial ends (ADR-0040 item 17) | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
+| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge (35 days, see D-5). An abandoned trial's deletion may start after 90 days without a login (a starting value, both founders, 2026-12-26, ADR-0040 item 17). The trial grace period is decided: 30 days after the trial ends (ADR-0040 item 17) | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
 | D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing. Overlaps answer 4d (ADR-0040 item 16): the platform already keeps compliance-store and archive data for the statutory period. D-2 stays open and tracked |
 | D-3 | For an active tenant, purge statutory records past their period automatically, on request only, or never | Proposed: on request only |
 | D-4 | Audit-log retention: longest statutory period in the market, or a single platform-wide figure | Proposed: per market, from the pack |
-| D-5 | Backup retention period, and length of the recovery window before key destruction | Shorter is safer for deletion, riskier for recovery |
+| D-5 | Backup retention period, and length of the recovery window before key destruction. Answered by both founders on 2026-12-26 (#997, question 7; ADR-0087 D12): backups 35 days, recovery (undo) window 30 days; both founders may change them before the first real customer; the legal check per country is UNVERIFIED | Shorter is safer for deletion, riskier for recovery |
 | D-6 | Retention for unsuccessful job applicants' data | No statutory source found |
 | D-7 | How long raw uploaded discovery documents are kept after import | Ties to Q-G in the prompt-injection design |
 | D-8 | Support ticket retention | |

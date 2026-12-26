@@ -298,7 +298,7 @@ def _backend():
                                 frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True), sim
 
 
-@pytest.mark.parametrize("kind", ["made.up", "field.reorder", 7, None])
+@pytest.mark.parametrize("kind", ["made.up", "binding.add", 7, None])  # slice 5 B: field.reorder has its branch
 def test_the_final_else_refuses_a_kind_the_branches_do_not_run_even_if_the_first_check_is_bypassed(kind, engine_env, monkeypatch):
     """The first line (`accepts_step_kind`, before a session) is forced open here, so only the closing `else` of
     `execute_step` stands between the step and a silent success: it must raise, never return."""

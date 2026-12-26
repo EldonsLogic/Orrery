@@ -148,6 +148,68 @@ revision runs (it writes the same report again and brings the record back), the 
 can be wrong (for example it can say a reader was removed while the engine lets them read again). What the next forward
 apply does after an endpoint revert has not been traced. Whether the endpoint should refuse deployments the adapter made is open (#979 M3).
 
+**The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
+`field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the
+adapter's `artifactSchemaVersions` (a 0.2.0 artifact is refused, `unsupported_contract_version`, because this adapter lists
+0.1 and 0.3 only). The reorder writes the type's whole field order as the engine's own type-level setter (`field_order`, the
+row its form layout tool writes), through the guarded property setter writer (`execute_field_order_deployment`: locks, audit,
+baseline, clean refusal, read-back; a `dep_fo_` deployment). That property is not on the public setter path's allowlist and
+no caller argument opens it. Only fields this adapter placed move (`_adapter_placed`); the engine's own fields, layout fields,
+hidden fields and fields made by hand keep their relative order. A Blueprint order that would move a hand-made field is refused
+(`definition_conflict`). The engine's own fields are never judged (#985 item 4): they keep the engine's order among
+themselves, and each of ours stays right after the field the Blueprint puts before it, also when two engine fields stand the
+other way round (the trading Blueprint has `paid_amount` before `outstanding_amount` on both invoices, the engine the other
+way); the read-back checks that same list. A change that only asks to move the engine's own fields moves none of them: the form
+keeps the engine's order for them, our fields that follow one are placed after it, and nothing is written when none of
+ours changes place. As few of ours move as possible: the longest run of the Blueprint list already in order on the
+engine stays put, each other one goes right after its Blueprint predecessor (after any hand-made field inserted after that
+one), or right before its successor when it leads; so a plain add moves only the new field. A field of ours that would move
+while a hand-made field is inserted after it (`insert_after`) is refused, never torn off. After the write the engine order
+is read again, uncached.
+A person's order is kept; the plan refuses the step (`definition_conflict`) at plan, at readiness and in the writer under its
+locks (again just before the write as a locking read, one `get_values ... for_update` that sees the latest committed rows
+even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
+stored (each stores its place among ours, `fieldOrderSeq`, taken under the writer's locks; a stamp with no place, or two at
+the top place with different values, is refused too): a person's form layout save (before our first write on that type, any
+such save on a type with custom fields writes one), or an older order of ours set again; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
+of its own, read from the engine's field list so an `insert_after` setter counts too (#985 item 5) (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
+type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
+form layout tool after our write does not change the setter (the tool writes it only when the order changes).
+A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so
+that comparison only weighed our own last write against the compiler's list, and the two differ after our own chains: the
+compiler lists the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different
+orders, and the undo of a removal has no reorder, so the restored field stands out of the Blueprint order until the next
+order write (the fix removes the refusal, not that). Before, an undo, a compensation, a re-add, or a later add after a
+chain of our own changes and undos was refused with no person involved. A move and a move back, or a person saving our
+exact value, leaves the layout we wrote; nothing of theirs is overwritten. On a type we made with no setter yet there is no
+stamp, so there every field counts and the step is judged only when it writes. So, on such a type, these are refused
+(`definition_conflict`): an undo that must write while one of its own restored fields stands out of the sorted order, and a
+field removed (no reorder step, so no stamp) then added back at another place. The rule is unit-tested offline; these two
+cases follow from it by reading the code and are not run as scenarios (the bench class has no such type); no stamp proves
+who moved a field there.
+A person's save that lands after the writer's checks and before its write (in the window between the writer's baseline and
+the write's own locking read) stops the write before it writes: the deployment ends `FAILED_CLEAN` (the writer is told
+nothing was written in that call, `RefusedBeforeWrite`), the step is refused `definition_conflict`, the apply is compensated,
+the site stays `ready`, nothing is held and the person's order stays. When that write is the undo reorder inside a
+compensation, the refusal stops the compensation and the site ends `recovery_required` (the `dep_fo_` row still holds
+nothing). Before #985 the writer then saw its target changed
+since its read before the intent (taken before the person's save) and held the type with no tool to clear it; bench
+test_18d shows on the real engine that the two differ and that the run now ends clean. Still held (fails closed): when the
+locking read itself fails (for example a lock wait timeout) and a person's save commits meanwhile, the writer cannot tell
+that nothing was written, compares as before and holds the type.
+What goes back: the inverse writes the base revision's Blueprint order; it does not restore the engine's earlier order (v1's
+fields carry no `insert_after`, so the engine sorts them its own way until the first reorder), and our setter row stays. The
+revert endpoint refuses a `dep_fo_` deployment before any hold (`adapter_rollback_only`): a field order goes back only by
+the adapter's rollback. Known limits: the drift check is content only (no `modified`); a person with bench rights who copies
+our last stored value into the setter passes as ours; once a person's order is on a type, every later field add there is
+refused until the person's order is put back to our last stored one (any order-changing save in the form layout tool
+triggers this, and so, by the engine source the reviewer read but not run on the bench, does adding a field there). Removing the person's row works only on a type where we
+never wrote an order (afterwards a reset reads like a lost write and is refused too). The type-we-made branch is covered
+offline only; the bench class has no such type.
+Not told to the owner yet (#985 L4): before approving, nothing says that taking a field add back hides the field and keeps
+its values, or that the undo can be refused after someone saved the form layout. That owner text is part of slice S4b, in
+English and Arabic; this slice does not build it.
+
 **The way on for the owner** (fix round 1; these go into the owner sentences of S4b, in English and Arabic):
 - The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that
   undoes them; the report keeps its entity.

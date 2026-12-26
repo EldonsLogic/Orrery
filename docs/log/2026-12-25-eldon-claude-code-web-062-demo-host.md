@@ -89,12 +89,26 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 
 ## The partner's review (at f697c7b7a: no Blocker, no High, three Medium, ten Low; RULES 42 PASS) and what came of it
 - **M1, connections that nobody finishes.** They fill no total any more, and the kernel forgets them early. The try asks for connections from forged addresses and in the name of a judge's address; with the settings as they were both tests fail. What is left stands in the last part of the runbook.
-- **M2, one address and the month.** One address gets 400 MB in 24 hours in the place of 2,000. The partner proposed 200. Against that: each page of the records reads all of the company's records again, so ten judges in one office can need more on a very busy day; the try measures such a day (DAYLOG). The runbook says what a judge sees when the month is used up, and what it costs to open again.
+- **M2, one address and the month.** One address gets 400 MB in 24 hours in the place of 2,000. The partner proposed 200. Against that: each page of the records reads all of the company's records again, so ten judges in one office can need more on a very busy day; the try measured such a day, 294 MB. The runbook says what a judge sees when the month is used up, and what it costs to open again.
 - **M3, the watch.** A step that goes wrong keeps no later one from being done. The site closes before anything is written, so a full disk does not keep it open. A message that does not get out is tried again each minute. When the watch goes wrong or hangs, `demo-watch-failed.service` tells the owner, once an hour at most. With a full disk each minute would have been a new month; the month now stands in memory too.
 - **L1** the runbook asks everybody on the server, AI tools too, for `docker inspect --format`. **L2** "Stop now" switches the start at night off when somebody was in the program. **L3** see `install.sh` above. **L4** "New version" brings in new rules of the firewall. **L5** the firewall waits for the network and tries again. **L6** the front door may ask Google's name server over TCP too; the try prints which name server it used. **L7** C6 looks for an IPv6 address. **L8** "busy" and "closed" of the front door come in both languages, with two protecting headers. The page for a request that is too large stays nginx's own: no page of ours sends one. **L9** see the second review. **L10** the runbook says that the try does not start by itself.
 - **The runbook:** the price as agreed on #950, A2 after P2 without holding up part B, the demo branch as a start in the place of `main` (Eldon, #950), the roles of somebody who runs the server without being Owner, and curl and the Google Cloud CLI in the licence register.
 - **What no test held:** 21 changes of the partner went unnoticed. The unit tests now hold the times and rates of the front door, the redirect to https, each single empty secret, the rights of the files and the disk, the logs, the updates and the order of the firewall.
 - Not of this change: the sign-in page does not say that the plain address stands in the server's memory for up to 24 hours (partner, Low). Its text belongs to the screens.
+
+## Four answers by Eldon in chat (2026-12-25, recorded on #950)
+- A5: the alarms go to a Slack channel that both founders read. The end day: 10 May 2027, the first day on which the demo is closed. B8: the terms of Let's Encrypt are accepted for `demo.seshna.com`, with hello@seshna.com as the contact. The runbook says all three.
+- The partner's side may measure the speed on a second, closed machine for a few hours, with its own steps (#950). It measures 36abdc6e43b8907836f4a3f90eb48b1be9a30142 of #1084, where all 117 proofs of this setup passed.
+
+## The image held to one core, and where the time goes (run 51828563002, on #1084 only)
+- Ten judges on an EPYC 7763, the image alone: held to one core the last company opened after 13.0 to 15.0 seconds and the slowest approval took 3.4 to 5.2; free on 4 cores 11.5 to 13.9 and 3.3 to 5.0. A second core hardly helps, because Python works out one thing at a time.
+- The partner's old processor was too slow with the same code: 37 to 39 and 29 to 32 seconds (#950). The speed of one core decides, so C4 on the real server stays the answer.
+- Each judge costs about 2.7 seconds of the EPYC 7763, one after the other. About half of it repeats work on content that was worked out before. What can be done about it belongs to #1093 and its own security review; nothing of it is in this change.
+- A machine at GitHub that was to rehearse a speed test never reported. It is taken out again.
+
+## The one push after both reviews (2026-12-26, another agent, claude-opus-5-6)
+- One sentence came into C4 of the runbook: the partner's older processor was too slow with #1093 too (#950). Nothing else of the setup changed.
+- `test_host.py`: 85 passed. The docs, hygiene, secret, licence and engine-import checks are OK. The whole try was not run again: since its last run (51823839638, 117 proofs, at 36abdc6e4 of #1084) only the runbook, one line of `test_host.py` and this log differ.
 
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.

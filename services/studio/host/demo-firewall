@@ -1,7 +1,11 @@
 #!/bin/sh
 # The firewall inside the judges' demo server (WEB-062, RUNBOOK.md, B7). Safe to run again: a rule that stands is not added twice.
+#   demo-firewall           sets what is missing
+#   demo-firewall replace   also loads the table below anew, for new rules or another count (RUNBOOK.md, C7 and D)
 # 169.254.169.254 is where any program on a Google server can fetch the server's own rights, and with them the secrets.
 set -eu
+replace=""
+if [ "${1:-}" = replace ]; then replace=yes; shift; fi
 add() { iptables -w -C "$@" 2>/dev/null || iptables -w -I "$@"; }
 # The front door never needs that address, except as a name server (port 53): at Google it is one.
 add OUTPUT -d 169.254.169.254/32 -p tcp ! --dport 53 -m owner --uid-owner www-data -j REJECT --reject-with tcp-reset
@@ -17,8 +21,11 @@ add DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tc
 # visitors: what one address may get in 24 hours, 400 MB, so that one visitor cannot use up the month. In memory only.
 #   Only somebody whose computer has answered comes onto the list (assured), so that forged addresses cannot fill it. Were it full, the month's cap would hold.
 # from_container, onward, redirected: the container (demo0) reaches one port of this server, where nginx lets two names through, and nothing else, here or outside.
-# A changed number holds after a restart of the server.
-nft list quota inet demo sent >/dev/null 2>&1 || nft -f - <<RULES
+# A changed number holds after a restart of the server, or after "replace".
+# nft takes all of it or nothing: the old table goes and the new one comes in one step, and after an error the old one stands as before.
+[ -z "$replace" ] && nft list quota inet demo sent >/dev/null 2>&1 || nft -f - <<RULES
+add table inet demo
+delete table inet demo
 table inet demo {
   quota sent { over 200000 mbytes used $(sed -n "s/^$(TZ=UTC+9 date +%Y-%m) //p" /var/lib/demo/sent 2>/dev/null | grep . || echo 0) bytes }
   counter refused { }

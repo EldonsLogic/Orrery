@@ -9,7 +9,7 @@ for page in {"demo", *(p["path"] for p in json.loads((tree / "web/app/demo-pages
     (static / page).mkdir(parents=True, exist_ok=True); (static / page / "index.html").write_text("x")
 out = sys.stdout; sys.stdout = open(os.devnull, "w")
 import jsonschema
-from services.studio import online, rehearsal, stand_in_ai, demo_identity
+from services.studio import online, rehearsal, stand_in_ai
 from services.studio.demo_ai import ProviderResponse
 from services.studio.rehearsal import _Here, ORIGIN, PASSCODE, SECRET
 from services.studio.online import App, Limits, Store

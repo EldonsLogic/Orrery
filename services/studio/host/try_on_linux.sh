@@ -313,7 +313,7 @@ systemctl stop try-large; systemctl start demo
 proof "  the demo is back" wait_up
 
 say "What the container can reach and write"
-new_table() { nft delete table inet demo; systemctl restart demo-firewall; }  # the count comes back from the disk
+new_table() { /usr/local/sbin/demo-firewall replace; }  # as in the runbook (C7, D); the count comes back from the disk
 other_container() { from docker run --rm "$IMAGE"; }
 proof "the metadata address is closed to the container and the front door" metadata_shut
 proof "  and to any other container on this server" is refused other_container
@@ -324,8 +324,14 @@ rules_away() {
 }
 proof "  these tests can fail: without the rules five doors stand open" rules_away
 new_table
-proof "  closed again after a restart of the firewall unit" metadata_shut
+proof "  closed again after demo-firewall replace" metadata_shut
 proof "  and the way out as before" way_out
+bad_rules() {  # new rules with a mistake: the very same table stands afterwards, by the number that the kernel gave it
+  local before now; before=$(nft -a list table inet demo | head -1)
+  sed 's/quota name "sent" drop/quota name "absent" drop/' /usr/local/sbin/demo-firewall | sh -s replace && return 1
+  now=$(nft -a list table inet demo | head -1); echo "$before / $now"; [[ $before == *handle* ]] && [ "$before" = "$now" ] && way_out
+}
+proof "  new rules that cannot be loaded: the old ones stay, and the way out as before" bad_rules
 from_inside() {  # one of the demo's own messages, sent by its own code
   docker exec -i demo sh -c 'cat > /tmp/ca.crt' < "$WORK/ca.crt"
   docker exec -e SSL_CERT_FILE=/tmp/ca.crt demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('from inside the container')"

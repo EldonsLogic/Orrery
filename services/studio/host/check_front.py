@@ -2,10 +2,10 @@
 
     python3 services/studio/host/check_front.py https://demo.example.com
 
-Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large is refused. A visitor
-cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240 connections, with 200 requests under
-way. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right passcode still works. A restart of the
-demo clears the count.
+Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large or broken is refused, on
+the demo's own page. A visitor cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240
+connections, with 200 requests under way. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right
+passcode still works. A restart of the demo clears the count.
 Standard library only; it changes nothing."""
 from __future__ import annotations
 
@@ -35,13 +35,14 @@ class Front:
     def line(self, port: int, timeout: float = 20):
         return socket.create_connection((self.host, port), timeout, self.source)
 
-    def ask(self, first: str = "GET /healthz", more: str = "", body: bytes = b"", host: str = "", called: str = "", port: int = 443) -> tuple:
-        """(status, headers in small letters, body) of one request; status 0 when no answer came. `called`: the name in the TLS handshake."""
+    def ask(self, first: str = "GET /healthz", more: str = "", body: bytes = b"", host: str = "", called: str = "", port: int = 443, plain: bool = False) -> tuple:
+        """(status, headers in small letters, body) of one request; status 0 when no answer came. `called`: the name in the TLS handshake.
+        `plain`: http, also on the port for https."""
         said = f"{first} HTTP/1.1\r\nHost: {host or self.host}\r\nConnection: close\r\n{more}\r\n".encode() + body
         raw = b""
         try:
             with self.line(port) as s:
-                if port == 443:
+                if port == 443 and not plain:
                     trust = ssl.create_default_context()
                     if called:  # not our name: nobody has a certificate for it, and only the server may be the one that refuses
                         trust.check_hostname, trust.verify_mode = False, ssl.CERT_NONE
@@ -117,8 +118,18 @@ def door(front: Front):
     except OSError:
         shut = True
     yield "the service has no way in of its own (port 8080)", shut, "closed" if shut else "OPEN"
-    seen = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n")[0], front.ask("POST /demo/", "Content-Length: 1025\r\n")[0]]
-    yield "a request that is too large is refused, one to the pages already above 1 KB", seen == [413, 413], seen
+
+
+def refuse(front: Front):
+    said = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n"), front.ask("POST /demo/", "Content-Length: 1025\r\n"),
+            front.ask("GET /demo/", host="no/name"),  # over a handshake with the right name
+            front.ask("GET"), front.ask("GET /" + "a" * 10_000), front.ask("TRACE /demo/"), front.ask("GET /demo/", "Transfer-Encoding: unknown\r\n"),
+            front.ask("GET /demo/ HTTP/2.0"), front.ask("GET /refused"), front.ask("GET /demo/", plain=True)]
+    seen = [status for status, _, _ in said]
+    yield ("a request that is too large is refused, one to the pages already above 1 KB, and so is one that is broken, too long, of an unknown kind, or http "
+           "on the port for https"), seen == [413, 413, 400, 400, 414, 405, 501, 505, 404, 400], seen
+    own = [b'<p lang="en">The demo cannot take this request.' in body and b'<p lang="ar" dir="rtl">' in body and b"nginx" not in body.lower() for _, _, body in said]
+    yield "and each time the demo's own page says so, in both languages", all(own), own
 
 
 def pretend(front: Front):
@@ -146,7 +157,7 @@ def tell(checks, say=print) -> bool:
     return good
 
 
-def check(url: str, say=print, parts=(door, pretend, share)) -> bool:
+def check(url: str, say=print, parts=(door, refuse, pretend, share)) -> bool:
     front = Front(url)
     good = all([tell(part(front), say) for part in parts])  # all of them run, also after a failure
     say("PASS" if good else "FAIL: do not open the demo at this address.")

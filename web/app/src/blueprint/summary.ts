@@ -67,14 +67,14 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
   }
 
   const locations = bp.locations.filter((l) => scope.all || scope.locations.has(l.id));
-  const functions = [...new Set(scope.roles.map((r) => r.function))];
-  const depFns = scope.all ? [...new Set(bp.roles.map((r) => r.function))] : functions;
-  if (locations.length > 0 || depFns.length > 0) {
+  // A department is what the plan holds as one; the work of a role is not a department.
+  const departments = locations.filter((l) => l.kind === 'department');
+  if (locations.length > 0) {
     sections.push({
       id: 'places',
       badges: plain,
-      locations: locations.map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id), kind: msg(`locationKind.${l.kind}`), city: l.city })),
-      departments: depFns.map((f) => ({ id: f, label: msg(`function.${f}`) })),
+      locations: locations.filter((l) => l.kind !== 'department').map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id), kind: msg(`locationKind.${l.kind}`), city: l.city })),
+      departments: departments.map((l) => ({ id: l.id, label: pick(l.labels, locale, l.id) })),
     });
   }
 

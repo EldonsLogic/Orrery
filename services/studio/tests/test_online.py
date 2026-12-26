@@ -563,13 +563,56 @@ def test_the_chat_offers_every_step_from_the_first_yes_to_the_decision(make):
     assert b.next() == []
     assert "Is that right?" in b.say(STORY) and b.next() == ["confirm"]
     said = b.say("yes")
-    assert "usual settings" in said and not re.search(r"\d+/\d+", said) and b.next() == ["usual"]
+    assert "usual settings" in said and not re.search(r"\d+/\d+", said)
+    choices = [f"say:{x}" for x in ("Trading: wholesale, import or distribution", "Shop", "Restaurant or café", "Services or agency", "Factory",
+                                    "Something else, in your own words")]
+    assert b.next() == ["usual", *choices]
     b.app = make(Provider())  # and after a restart, or a page change
-    assert b.next() == ["usual"]
+    assert b.next() == ["usual", *choices]
     assert "Your plan is ready" in b.say("usual settings") and b.next() == ["plan", "approval"]
     assert b.approve().status == 200
     assert b.next() == ["practice", "try", "plan"]
     assert Browser(b.app).call("GET", "/v1/demo/next").status == 401
+
+
+@pytest.mark.parametrize("language,hello", [("en", "hello"), ("ar", "مرحبا")])
+def test_every_question_with_one_choice_offers_its_choices_and_reads_each_pressed_one(make, language, hello):
+    b, seen = Browser(make()).sign_in(), set()  # no AI: code reads every answer
+    space = lambda: b.app.spaces.get(b.app.store.space_of(b.cookie.split("=")[1]))  # noqa: E731
+    say = lambda text: b.send(text, HTTP_ACCEPT_LANGUAGE=language)  # noqa: E731
+    say(hello)
+    assert b.next() == []  # a greeting is answered with no question
+    say("Al Noor Trading")
+    say({"en": "yes", "ar": "نعم"}[language])
+    for _ in range(60):
+        session = space()._sessions[(space().tenant, online.SUBJECT)][0]
+        if session.state == "complete" or space().talk.open(session):
+            break
+        q = space().interviewer.catalog.get(session.current)
+        labels = [names[language] for _, names in q.options] if q.type != "multi_choice" else []
+        offered = b.next()
+        assert [x for x in offered if x.startswith("say:")] == [f"say:{x}" for x in labels], q.id
+        if not labels:
+            say({"en": "I don't know", "ar": "لا أعرف"}[language])
+            continue
+        assert " · ".join(labels) in b.conversation()["turns"][-1]["text"]
+        b.app = make()  # and after a restart
+        assert b.next() == offered
+        say(labels[0])
+        value = space()._sessions[(space().tenant, online.SUBJECT)][0].answers[q.id]["values"]
+        assert value == {q.keys[0]: q.options[0][0]}, q.id
+        seen.add(q.type)
+    assert seen == {"choice", "boolean"}
+
+
+def test_a_choice_is_offered_only_below_the_reply_that_shows_it(make):
+    b = Browser(make()).sign_in()
+    for text in ("hello", "Al Noor Trading", "yes"):
+        b.say(text)
+    assert "say:Shop" in b.next()
+    space = b.app.spaces.get(b.app.store.space_of(b.cookie.split("=")[1]))
+    space._keep(("seshna", online.WORDS["en"]["tell"]))
+    assert not any(x.startswith("say:") for x in b.next())
 
 
 def test_questions_are_counted_until_the_usual_settings_are_offered(make):

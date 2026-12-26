@@ -12,6 +12,7 @@ import re
 import uuid
 from typing import Any
 
+from interview.catalog import without_personal
 from interview.free_text import hide_registration
 from privacy.mask import mask
 
@@ -149,12 +150,17 @@ def transport(client: Any, sdk: Any):
     return send
 
 
+def _masked(text: str) -> str:
+    """`mask` reads one line at a time and would take out a part of an Emirates ID on two lines, so each whole one is taken out first."""
+    return mask(without_personal(text, "[pd:number]"))
+
+
 class DemoAI:
     """The extraction port the interview calls. Raises on any failure; the interview then asks one question at a time."""
 
     model_id, prompt_version = MODEL, PROMPT_VERSION
     companies = re.compile(re.escape(DEMO_TENANT))  # the tenants it serves, by their whole name
-    mask = staticmethod(mask)  # `interview.free_text.tell` runs it first, so it knows what was taken out
+    mask = staticmethod(_masked)  # `interview.free_text.tell` runs it first, so it knows what was taken out
 
     def __init__(self, send, tenant: str, subject: str, cap_usd: float = DEFAULT_CAP_USD):
         if not self.companies.fullmatch(tenant):
@@ -174,7 +180,7 @@ class DemoAI:
         questions = request["questions"]
         asked = request["asked"] if request["asked"] in {q["id"] for q in questions} else None
         # `tell` has masked it already; again here, so that no caller can skip it (`mask` first: it needs whole numbers)
-        message = hide_registration(mask(request["untrusted_text"]), request["asked"])
+        message = hide_registration(self.mask(request["untrusted_text"]), request["asked"])
         user = json.dumps({"questions": [{k: q[k] for k in ("id", "text", "type", "options")} for q in questions],
                            "asked": asked, "message": message}, ensure_ascii=False)
         result = self.router.execute(

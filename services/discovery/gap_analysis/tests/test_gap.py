@@ -84,6 +84,26 @@ def test_example_blueprint_against_fixture_library():
     assert "engine_incompatible" in codes(by_id(analyse(other, fixture_lib()))["entity:customer"])
 
 
+@pytest.mark.parametrize("own,vat_report,invoicing", [
+    ([], "uncovered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),), requires=[{"capability": "sales.thing.entities", "versionRange": "^0.1.0"}])], "uncovered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),), requires=[{"capability": "sales.thing.entities", "versionRange": "^0.1.0"}]), mk()], "covered", "uncovered"),
+    ([mk("reports.vat_summary", arts=(("report", "vat_summary"),)), mk("compliance.made_up", cap="compliance.made_up.entities")], "covered", "covered")])
+def test_a_sample_covers_no_tax_need_and_everything_else_as_before(own, vat_report, invoicing):
+    """ADR-0174: with a `tax_library` only that one counts for e-invoicing, VAT, the VAT report, payroll and wage protection."""
+    b = bp(["thing"], [{"id": "compliance.made_up", "versionRange": "^0.1.0"}], reports=["vat_summary", "sales"], ei={"mode": "made_up", "componentId": "compliance.made_up"})
+    b["compliance"].update(country="SA", vat={"registered": True}, payroll={"socialInsurance": "gosi", "wpsEnabled": True})
+    samples = [mk(), mk("compliance.made_up", cap="compliance.made_up.entities"), mk("reports.all", arts=(("report", "vat_summary"), ("report", "sales"))),
+               *(mk(f"tax.{x}", cap=f"{x}.sa") for x in ("vat", "payroll", "wps"))]
+    tax = {"compliance:einvoicing.made_up", "vat:vat.sa", "payroll:payroll.sa", "wps:wps.sa", "report:vat_summary"}
+    before = by_id(analyse(b, samples))
+    assert {before[x]["status"] for x in tax} == {"covered"}
+    after = by_id(analyse(b, samples, tax_library=own))
+    assert {x: after[x]["status"] for x in tax} == {"compliance:einvoicing.made_up": invoicing, "vat:vat.sa": "uncovered", "payroll:payroll.sa": "uncovered",
+                                                    "wps:wps.sa": "uncovered", "report:vat_summary": vat_report}
+    assert {k: v for k, v in after.items() if k not in tax} == {k: v for k, v in before.items() if k not in tax}
+
+
 def test_covered_has_manifest_evidence_and_blueprint_pointer():
     r = by_id(analyse(bp(["thing"]), [mk()]))["entity:thing"]
     assert r["status"] == "covered"

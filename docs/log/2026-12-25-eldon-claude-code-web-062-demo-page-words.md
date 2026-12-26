@@ -37,3 +37,12 @@ WEB-062: the menu entries and pages that stand on #981, #1036 and #1038.
 
 ## One line more
 - The history of a record says "You approved the invoice" (or the payment) where the service names the document whose approval moved it on, in both languages. #1069 has the service's part; without it the line reads as before.
+
+## After the partner's review of 2026-12-25 (2 Medium, 5 Low, claude-opus-5-6)
+- #1061 at 465dc30f is in, and with it `main` at 1aa1271f. Conflicts: the export page is `main`'s file as it is; `payroll.exports.later` and `demoMarkets` are gone; `approvedNow` keeps "entered", beside `main`'s new `required`; the email builder test takes the language and the words of the frame.
+- M1: the question before a sample staff decision says that the fresh check is not connected to this screen yet, in both languages.
+- M2: the export page of the demo has no sentence and no filter of its own any more. The test compares its tiles with the pages in `payroll/exports/`.
+- L1: a request's name is one line; a name of spaces only falls back to what was asked for.
+- L5: `payroll.test.tsx` of `main` holds that a normal build links all four files.
+- Not changed: L2, L3, L4 and the `data-code` mark; the reasons are in the answer to the review.
+- Six one-line breaks of the changed lines: each turns a test red.

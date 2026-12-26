@@ -54,7 +54,7 @@ from agui.errors import InputRejected  # noqa: E402
 from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES, parse_run_input  # noqa: E402
 from privacy.mask import mask  # noqa: E402
-from interview.catalog import MAX_TEXT  # noqa: E402
+from interview.catalog import MAX_TEXT, without_personal  # noqa: E402
 from interview.session import Session, SessionInvalid  # noqa: E402
 
 from services.gateway.pricing import compute_call_cost  # noqa: E402
@@ -296,7 +296,7 @@ class Space(DiscoveryRuntime):
 
     def run(self, ctx):
         events = list(super().run(ctx))  # what is kept is what was sent: a refused reply went out as a fixed sentence
-        self._keep(("owner", ctx.user_text), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
+        self._keep(("owner", without_personal(ctx.user_text)), ("seshna", "".join(e["delta"] for e in events if "delta" in e)))
         with self._lock:  # the page names the latest reply it shows as its thread: only such a message is an answer (`_turn`)
             session, thread = self._sessions[(self.tenant, SUBJECT)]
             if thread is not None:  # None: this reply's question was not shown
@@ -354,20 +354,33 @@ class Space(DiscoveryRuntime):
 
     def next_steps(self) -> list:
         """What the chat offers after its latest message, in order: ids the screen knows as an answer to send or a page
-        to open (web/app/src/demo/NextSteps.tsx). A page added later is one more id here and one more row there."""
+        to open (web/app/src/demo/NextSteps.tsx). A page added later is one more id here and one more row there.
+        "say:<label>" is a choice of the question on the screen: the page shows the label and sends it as the answer."""
         with self._lock:
             session, _ = self._sessions.get((self.tenant, SUBJECT), (None, None))
             if session is None:
                 return []
             if self.talk.open(session):
                 return ["confirm"]
+            choices = self._choices(session)
             if self.talk.can_finish(session):
                 asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
-                return [*(["no_number"] if asks_number else []), "usual"]
+                return [*(["no_number"] if asks_number else []), "usual", *choices]
+            if choices:
+                return choices
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []
         return NEXT.get(self.decided(draft), ["plan"])
+
+    def _choices(self, session) -> list:
+        """The choices that the latest reply shows as "Options: ...", for a question that takes one of them. Code reads each label
+        as the answer (`talk._direct`), so a pressed button asks no AI."""
+        prompt = self.interviewer.prompt(session)
+        if prompt is None or not prompt.options or self.interviewer.catalog.get(prompt.qid).type == "multi_choice":
+            return []
+        shown = self.talked["turns"][-1][1] if self.talked["turns"] else ""
+        return [f"say:{label}" for _, label in prompt.options] if self._options(prompt, self.labels[prompt.language]) in shown else []
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):

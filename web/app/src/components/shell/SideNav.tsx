@@ -52,6 +52,9 @@ const ICONS: Readonly<Record<string, IconName>> = {
   approvals: 'statusWaiting',
   reminders: 'receipt',
   ask: 'chat',
+  accountant: 'receipt',
+  tools: 'settings',
+  search: 'search',
   notifications: 'bell',
   sampleDocuments: 'receipt',
   files: 'sheet',
@@ -81,6 +84,9 @@ function useDemoSections() {
   const reminders = useTranslations('practiceReminders');
   const ask = useTranslations('practiceAsk');
   const users = useTranslations('settingsUsers');
+  const accountant = useTranslations('demoAccountant');
+  const tools = useTranslations('demoTools');
+  const search = useTranslations('demoSearch');
   const notifications = useTranslations('demoNotifications');
   const documents = useTranslations('demoDocuments');
   const files = useTranslations('demoFiles');
@@ -94,6 +100,9 @@ function useDemoSections() {
     departments: { href: `/departments/${fixtureHomes[0]!.id}/` },
     reminders: { label: reminders('title') },
     ask: { label: ask('nav') },
+    accountant: { label: accountant('title') },
+    tools: { label: tools('title') },
+    search: { label: search('title') },
     notifications: { label: notifications('title') },
     documents: { id: 'sampleDocuments', label: documents('title') }, // settings/documents has the id `documents`
     files: { label: files('title') },
@@ -128,16 +137,17 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
   const demo = onlineDemo();
-  // A menu longer than the window scrolls to the page that is open, so it always shows where you are.
+  // The demo's menu is longer than most windows: it scrolls to the page that is open, so it always shows where you are.
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (!demo) return;
     const box = nav.current?.parentElement;
     const link = nav.current?.querySelector('[aria-current="page"]');
     if (!box || !link) return;
     const [seen, open] = [box.getBoundingClientRect(), link.getBoundingClientRect()];
     // Two rows of room below: "More pages below" (MenuBelow.tsx) may still appear there and takes them.
     if (open.bottom + 2 * open.height > seen.bottom || open.top < seen.top) box.scrollTop += open.top - seen.top - seen.height / 2;
-  }, [pathname]);
+  }, [demo, pathname]);
   const product = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [

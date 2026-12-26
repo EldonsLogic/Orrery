@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import select
 import threading
 import time
@@ -185,6 +186,13 @@ def test_a_refusable_request_does_not_use_up_the_code(world, bad, expected):
     assert decide(srv, body_for(v, code=code_now, **bad)) == (409, {"error": {"code": expected}})
     status, out = decide(srv, body_for(v, code=code_now))  # the same code still works for the corrected request
     assert status == 200 and out["ok"] is True
+
+
+def test_the_review_shows_no_emirates_id_or_phone_number_that_the_owner_wrote_in_the_note(world):
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), decision="request_changes", reason="unclear", note="my ID is 784-1990-1234567-1, call 055 123 4567", code=fresh(idn, clock)))[0] == 200
+    status, shown = review(srv)
+    assert status == 200 and [h["note"] for h in shown["view"]["history"]] == ["my ID is …, call …"] and not re.search("1234567|123 4567", json.dumps(shown))
 
 
 def test_a_note_naming_the_engine_is_refused_before_anything_is_sealed(world):

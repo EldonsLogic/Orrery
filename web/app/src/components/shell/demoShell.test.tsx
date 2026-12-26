@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-// WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, and the console's gate. The service is a fake; no request leaves the test.
+// WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, the console's gate,
+// and the pages that read differently online. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -8,12 +11,31 @@ import axe from 'axe-core';
 import { messages, type Locale } from '../../i18n';
 import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
+import { fixtureHomePort } from '../../home/port';
+import AppLayout from '../../app/(app)/layout';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
 import { BUSY_GAPS, patientFetch } from '../../demo/patient';
+import { fixtureRequests } from '../../factory/fixture';
+import { actionState } from '../../factory/model';
+import { fixturePort } from '../../factory/port';
+import { ReviewActions } from '../factory/ReviewActions';
+import { Builder } from '../email-builder/Builder';
+import { templates } from '../email-builder/fixture';
+import { conversations } from '../inbox/fixture';
+import { ConversationList } from '../inbox/InboxViews';
+import { OutcomeAlert } from '../packpublish/PackDetail';
+import { accessFor } from '../payroll/access';
+import { ExportIndex } from '../payroll/ExportViews';
+import { RecordPageScreen } from '../records/DemoScreens';
+import { BrandingScreen } from '../settings/branding/BrandingScreen';
+import { DocumentTemplatesScreen } from '../settings/documents/DocumentTemplatesScreen';
 import { Providers } from '../Providers';
+import AskPage from '../../app/(app)/ask/page';
+import RemindersPage from '../../app/(app)/reminders/page';
+import { AppShell } from './AppShell';
 import { GroupNotice } from './GroupNotice';
-import { SessionProvider } from './SessionProvider';
+import { SessionProvider, useSession } from './SessionProvider';
 import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
@@ -106,6 +128,13 @@ describe('menu', () => {
     expect(await axeClean()).toEqual([]);
     await moved(500);
     expect(more()).toBeUndefined(); // the end
+    // Worked with the keyboard, the button that goes hands the focus to the last page of the menu; otherwise the focus stays.
+    expect(document.activeElement).toBe(document.body);
+    await moved(0);
+    more()!.focus();
+    await moved(500);
+    expect(more()).toBeUndefined();
+    expect(document.activeElement).toBe([...box.querySelectorAll('a')].at(-1));
   });
   it.each([[500, false], [630, true], [660, true], [900, true]])('brings the open page to the middle when it is below, or where the button may come (%i of 700)', async (top, moves) => {
     path.now = '/inbox/';
@@ -117,6 +146,44 @@ describe('menu', () => {
     expect(host.querySelector('#app-nav')!.scrollTop).toBe(moves ? top - 350 : 0);
     vi.restoreAllMocks();
   });
+  it('opens the questions and the reminders only in the demo', () => {
+    expect(() => RemindersPage()).not.toThrow();
+    expect(() => AskPage()).not.toThrow();
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(() => RemindersPage()).toThrow('not found');
+    expect(() => AskPage()).toThrow('not found');
+  });
+  it('keeps the phone dock away from the page that is itself a place to ask', async () => {
+    const dock = () => host.querySelector(`nav[aria-label="${messages.en.practiceAsk.title}"]`)!;
+    path.now = '/reminders/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><RemindersPage /></DemoArea></Providers>);
+    expect(dock().getAttribute('data-hidden')).toBeNull();
+    path.now = '/ask/';
+    await mount(<Providers initialLocale="en"><DemoArea brand={null}><AskPage /></DemoArea></Providers>);
+    expect(dock().getAttribute('data-hidden')).toBe('true');
+  });
+  it.each(['en', 'ar'] as const)('asks about the figures where the figures are, and opens the interview elsewhere (%s)', async (locale) => {
+    localStorage.setItem('platform.locale.v1', locale);
+    const m = messages[locale];
+    for (const [at, to, words] of [['/home/', '/ask/', m.practiceAsk.title], ['/records/item/', '/ask/', m.practiceAsk.title], ['/blueprint/', '/chat/', m.shell.dock.label], ['/crm/', '/chat/', m.shell.dock.label]] as const) {
+      path.now = at;
+      await mount(<Providers initialLocale={locale}>{page(at)}</Providers>, locale);
+      const dock = host.querySelector(`nav[aria-label="${words}"] a`)!;
+      expect([dock?.getAttribute('href')?.replace(/\/?$/, '/'), dock?.textContent], at).toEqual([to, words]);
+    }
+  });
+  it('does not move the menu of the product itself', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/inbox/';
+    const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.getAttribute('aria-current') === 'page' ? rect(1000, 36) : rect(100, 700);
+    });
+    await mount(<SessionProvider><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
+    expect(host.querySelector('[aria-current=page]')).not.toBeNull();
+    expect(host.querySelector('#app-nav')!.scrollTop).toBe(0);
+    vi.restoreAllMocks();
+  });
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     const c = fixtureSession.status === 'ready' ? fixtureSession.claims : claims;
@@ -126,6 +193,35 @@ describe('menu', () => {
       '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/branding/', '/settings/documents/',
       '/records/customer/', '/records/item/', '/records/sales_order/', '/records/sales_invoice/',
     ]);
+    for (const at of ['/home/', '/records/', '/reports/', '/departments/sales/']) {
+      path.now = at;
+      await mount(<Providers initialLocale="en"><SessionProvider initial={session}><AppShell>{null}</AppShell></SessionProvider></Providers>);
+      const dock = host.querySelector(`nav[aria-label="${messages.en.shell.dock.label}"] a`);
+      expect(dock?.getAttribute('href')?.replace(/\/?$/, '/'), at).toBe('/chat/'); // Ask is a page of the demo only
+    }
+  });
+});
+
+describe('the frame of the pages', () => {
+  const heads = () => [...host.querySelectorAll('#app-nav nav h2')].map((h) => h.textContent);
+  const inside = <Providers initialLocale="en"><AppLayout><Who /></AppLayout></Providers>;
+  function Who() {
+    return <pre>{JSON.stringify(useSession().session)}</pre>;
+  }
+  it('is the demo with the switch: the pages see an owner without a second factor, and nobody else', async () => {
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(DEMO_GROUPS.map((g) => messages.en.shell.group.heading[g]));
+    expect(host.querySelector('main')!.textContent).toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(session);
+  });
+  it('is the product without it, with its own session', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(['Workspace', 'Records']);
+    expect(host.querySelector('main')!.textContent).not.toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(fixtureSession);
   });
 });
 
@@ -136,13 +232,13 @@ describe('the line that says whose data this is', () => {
   });
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team], ['/nobody-listed-this/', n.more]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);
       expect(await axeClean()).toEqual([]);
     }
-    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/', '/login/']) {
+    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/']) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toBe('');
@@ -198,6 +294,16 @@ describe('staff console', () => {
       expect(host.textContent).toBe(messages[locale].shell.group.notice.team);
     }
   });
+  it('says of its strip that customers do not see it in real use, for the visitor does see it', async () => {
+    const { note, demoNote } = messages.en.console.realm;
+    await mount(layout);
+    expect(host.textContent).toContain(demoNote);
+    expect(host.textContent).not.toContain(note);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await mount(layout);
+    expect(host.textContent).toContain(note);
+    expect(host.textContent).not.toContain(demoNote);
+  });
   it('says nothing of a build or of a live system in the menu: this company runs nowhere', async () => {
     await mount(layout);
     const menu = host.querySelector('#app-nav')!.textContent!;
@@ -214,6 +320,7 @@ describe('staff console', () => {
     let asked: Promise<unknown>[] = [];
     await act(async () => { asked = [patientFetch('/a', {}), patientFetch('/b', {})]; await vi.advanceTimersByTimeAsync(BUSY_GAPS[0]!); });
     expect(host.textContent!.split(messages.en.demo.busy)).toHaveLength(2);
+    expect([...host.querySelectorAll('[role=status]')].some((e) => e.textContent!.includes(messages.en.demo.busy))).toBe(true); // read out when it comes
     answer = () => new Response('{}', { status: 200 });
     await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_GAPS[1]!); await Promise.all(asked); });
     expect(host.textContent).not.toContain(messages.en.demo.busy);
@@ -243,5 +350,106 @@ describe('staff console', () => {
     expect(host.textContent).toContain('inside');
     expect(host.textContent).not.toContain(messages.en.demo.notice.keep.text);
     expect(fetched).not.toHaveBeenCalled();
+  });
+});
+
+describe('pages that read differently online', () => {
+  // The group line above the page says whose data it is; the page adds nothing about "your" records and saves nothing.
+  const online = async (node: ReactNode, locale: Locale = 'en') => mount(<SessionProvider initial={session}>{node}</SessionProvider>, locale);
+  const press = (name: string) => act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
+
+  it('an import ends on what happened, in place of the dialog, and the focus is there', async () => {
+    const m = messages.en.records;
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', ''); // the sample company; the judge's own records are in records/planData.test.tsx
+    await online(<RecordPageScreen entityId="customer" page="import" />);
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: [Object.assign(new File([''], 'c.csv', { type: 'text/csv' }), { text: async () => 'Customer name\nTest Co\n' })] });
+    await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
+    await settle();
+    for (const name of [m.import.next, m.import.next, m.confirm.confirm]) await press(name);
+    await settle();
+    expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+    expect(document.activeElement!.textContent).toBe(m.form.result.waiting_for_gateway);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+  it.each(['en', 'ar'] as const)('saving a sample setting says that nothing was saved (%s)', async (locale) => {
+    const m = messages[locale];
+    for (const [node, words] of [[<BrandingScreen key="b" />, m.branding], [<DocumentTemplatesScreen key="d" />, m.documents]] as const) {
+      await online(node, locale);
+      await settle();
+      await press(words.save);
+      await settle();
+      expect(host.textContent).toContain(m.shell.group.notSaved);
+      expect(host.textContent).not.toContain(words.saved);
+    }
+  });
+  it.each(['en', 'ar'] as const)('the tab icon takes the sample company\'s letter (%s)', async (locale) => {
+    await online(<BrandingScreen />, locale);
+    await settle();
+    const f = messages[locale].branding.favicon;
+    expect(host.textContent).toContain(f.title);
+    expect(host.textContent).not.toContain(f.noLetter);
+  });
+  it.each(['en', 'ar'] as const)('a staff decision is not sent, and says so without our internal words (%s)', async (locale) => {
+    const f = messages[locale].console.factory;
+    const c = f.actions;
+    const reviewer = { staffId: 'staff-reviewer-9', roles: ['owner'] as const };
+    await mount(<ReviewActions record={fixtureRequests.find((r) => actionState(r, reviewer, 'reject', 1).enabled)!} reviewer={reviewer} minTenants={1} port={fixturePort} onDone={() => undefined} />, locale);
+    await press(c.reject);
+    expect(host.textContent).toContain(f.stepUp.demoBody);
+    expect(host.textContent).not.toMatch(/ADR-|MFA/);
+    await press(f.stepUp.demoConfirm);
+    await settle();
+    expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
+    expect(host.textContent).not.toContain(c.refusedTitle);
+  });
+  it.each(['en', 'ar'] as const)('a sample sign-off, a sample version and a sample campaign say that nothing was saved (%s)', async (locale) => {
+    const m = messages[locale];
+    for (const kind of ['signed', 'published'] as const) {
+      await mount(<OutcomeAlert outcome={{ kind }} />, locale);
+      expect(host.textContent).toBe(m.shell.group.notSaved);
+    }
+    await mount(<OutcomeAlert outcome={{ kind: 'error', code: 'unavailable' }} />, locale);
+    expect(host.textContent).toContain(m.console.packs.errors.unavailable);
+    const send = m.emailBuilder.send;
+    await mount(<Builder initial={templates[0]!} userName="Sample Person" roleIds={['owner']} />, locale);
+    await press(m.emailBuilder.step.send);
+    for (const [label, value] of [[send.segment, 'contacts_with_mobile'], [send.date, '2099-01-04'], [send.time, '11:00']] as const) {
+      const field = document.getElementById([...host.querySelectorAll('label')].find((l) => l.textContent === label)!.htmlFor)!;
+      const list = field.tagName === 'SELECT';
+      await act(async () => {
+        Object.getOwnPropertyDescriptor((list ? HTMLSelectElement : HTMLInputElement).prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event(list ? 'change' : 'input', { bubbles: true }));
+      });
+    }
+    await press(send.request);
+    expect(host.textContent).toContain(send.cancel);
+    expect(host.textContent).toContain(m.shell.group.notSaved);
+    expect(host.textContent).not.toContain(send.requested);
+  });
+  it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
+    const m = messages[locale];
+    await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
+    const tiles = [...host.querySelectorAll('article')].map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1));
+    const pages = readdirSync(join(__dirname, '../../app/(app)/payroll/exports'), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
+    await mount(<ConversationList allowed rows={conversations} />, locale);
+    expect(host.textContent).toContain(m.inbox.sampleNotice);
+    expect(host.textContent).not.toContain(m.inbox.instagram);
+    expect(host.textContent).toContain(m.inbox.demoChannels);
+    await online(<DocumentTemplatesScreen />, locale);
+    await settle();
+    expect(host.textContent).not.toContain(m.documents.buyerVat.note);
+  });
+  it('the staff console says customers, in both languages', () => {
+    expect(JSON.stringify(Object.values(messages.ar.console))).not.toContain('مستأجر');
+    const words = (o: object): string[] => Object.values(o).flatMap((v) => (typeof v === 'string' ? [v.replace(/\{[^{}]*\}/g, '')] : words(v as object)));
+    expect(words(messages.en.console).filter((w) => /tenant/i.test(w))).toEqual([]);
+  });
+  it('keeps the sample companies only without the switch', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    expect(await fixtureHomePort.overview(claims)).toBeNull();
   });
 });

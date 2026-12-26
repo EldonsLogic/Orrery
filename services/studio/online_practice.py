@@ -25,7 +25,7 @@ import simulator  # noqa: E402  (practice put services/blueprint on the path)
 PARTS = ("practice", "records", "figures")  # one page address each: /v1/demo/<part>
 WAITING = 3  # what may wait behind the one at work, in the line of the builds and in the line of the lists: at most 8 of the 12 places of pace.py, so 4 are always left for the pages
 YIELDS = 8.0  # seconds: how long after its own approval a company that is made ahead lets the approvals of other judges go first
-MOST = 400_000  # characters of one stored answer; the largest plans of the interview need under 260,000
+MOST = 400_000  # characters of one stored answer; the largest company of the interview needs about 265,000 (test_practice_records.py)
 MOST_IDS = 200  # of one approval: more documents than a sample month may have (practice/month.py)
 
 
@@ -66,7 +66,8 @@ class Line:
 class Ahead:
     """The companies that are made while their judges read that the plan is approved: one at a time, first for those who already asked for
     theirs, each group in the order of the approvals. So a room that opens its companies at one moment is served in turn: who is far back
-    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else."""
+    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else.
+    Nobody looks again by themselves: whatever changes who is first, or ends the work, wakes all who wait."""
 
     def __init__(self, clock=time.monotonic):
         self._clock, self._moved, self._waits, self._here = clock, threading.Condition(), [], set()
@@ -82,8 +83,11 @@ class Ahead:
         me, until = SimpleNamespace(sid=sid, asked=False), self._clock() + YIELDS
         with self._moved:
             self._waits.append(me)
-            self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
-            self._waits.remove(me)
+            try:
+                self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
+            finally:  # also when the wait itself fails: who is first and never goes would keep all others
+                self._waits.remove(me)
+                self._moved.notify_all()
             self._work, self._began = me, self._clock()
         try:
             quiet(until - self._clock())
@@ -109,6 +113,7 @@ class Ahead:
             for p in (self._work, *self._waits):
                 if p and p.sid == sid:
                     p.asked = True
+                    self._moved.notify_all()  # another one may be first now, and it may have looked and gone back to sleep
             left = self._left(sid)
             if not left or left > soon or sid in self._here:
                 return left

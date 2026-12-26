@@ -114,6 +114,12 @@ class Interviewer:
         return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True
                 and instantiate_module().number_first(self._val(s, "q_country", "country")))
 
+    def takes_number(self, s: Session) -> bool:
+        """A registration number still has a place: the question for one is to come, or the plan lacks the VAT number."""
+        to_come = {q for q in ("q_cr_number", VAT_NUMBER) if q not in s.answers and s.retries.get(q, 0) <= self.max_retries}
+        vat = VAT_NUMBER not in s.answers and not self._no_vat(s) and (VAT_NUMBER in to_come or self._val(s, "q_vat_registered", "vat_registered") is True)
+        return vat or "q_cr_number" in to_come
+
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
         """Process one owner message for the current question, or for `qid` (a correction). What code or a sure model reads counts
@@ -170,8 +176,8 @@ class Interviewer:
 
     def _use_default(self, s: Session, q: Question, accepted: list) -> None:
         s.flag("uncertain", q.id, "owner does not know")
-        if q.default is None:
-            s.retries[q.id] = s.retries.get(q.id, 0) + 1   # required with no default: ask again, then defer
+        if q.default is None:  # a required question is asked again, then left open; any other one is left open at once
+            s.retries[q.id] = s.retries.get(q.id, 0) + 1 if q.required else self.max_retries + 1
             return
         key, usual = q.keys[0], q.default
         if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:

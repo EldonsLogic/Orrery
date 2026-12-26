@@ -237,6 +237,7 @@ describe('the pages', () => {
       const text = (await show(q, l, <Providers initialLocale={l}><DemoArea brand={null}><PlanRecordsPage /></DemoArea></Providers>)).textContent!;
       expect(text, q).toContain(messages[l].shell.group.notice.practice);
       expect(text.split(says), q).toHaveLength(2);
+      expect(text.indexOf(says), q).toBeLessThan(text.indexOf(host.querySelector('main h1')!.textContent!)); // above the page
     }
     localStorage.clear();
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
@@ -488,7 +489,7 @@ describe('what the visitor adds stays in this tab', () => {
   it('a list goes out as CSV and comes back in', async () => {
     const view = planView(plan, {}, 'en');
     const caller = { roleIds: ['owner'] };
-    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.')!.csv).rows;
+    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.', { yes: 'Yes', no: 'No' })!.csv).rows;
     const importPlan = buildImportPlan(view, 'customer', caller, 'en')!;
     expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
     await show('type=customer&id=import');
@@ -527,4 +528,23 @@ it('leaves out columns that say nothing, keeps total and status near the start, 
   expect(shown('sales_order', wide)).toEqual(['customer', 'order_date', 'total_amount', 'state', 'branch']);
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
   expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
+});
+
+describe('a busy demo on the records pages (WEB-062)', () => {
+  it.each(['en', 'ar'] as const)('says try again, not that the records did not load, in %s', async (l) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'busy', message: both('Wait.', 'انتظر.') } }), { status: 429 })));
+    vi.useFakeTimers();
+    try {
+      nav.at = new URLSearchParams('');
+      host = document.body.appendChild(document.createElement('div'));
+      root = createRoot(host);
+      await act(async () => root!.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider initial={session}><PlanRecordsPage /></SessionProvider></NextIntlClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(host.textContent).toContain(messages[l].practice.busy);
+      expect(host.textContent).not.toContain(messages[l].records.plan.error.title);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

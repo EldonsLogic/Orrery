@@ -119,17 +119,19 @@ def documents() -> dict:
         from change_engine.print_formats.uae_tax_invoice import render_branded_uae_tax_invoice_html
         from components.compliance.zatca_sa.phase1 import decode_phase1_tlv
 
+        # The footer that names the platform is turned off in the samples: its words are the product's to set (ERP-030).
+        plain = {"branding": {"show_powered_by": False}, "entitlements": {"branding.removePoweredBy": True}}
         saudi = render_branded_tax_invoice_html(
             {**_invoice("SA"), "issue_time": "10:00:00", "timezone": "Asia/Riyadh", "invoice_type": "standard",
-             "transaction_type": "tax_invoice"}, mode="zatca_sa")
+             "transaction_type": "tax_invoice"}, mode="zatca_sa", **plain)
         pack = json.loads((REPO / "components/compliance/country_pack/packs/ae/0.1.0/pack.json").read_text("utf-8"))
         uae = _invoice("AE")
         uae["buyer"]["vat_registered"] = True
         uae = render_branded_uae_tax_invoice_html(
             {**uae, "supply_date": uae["issue_date"], "invoice_type": "standard", "transaction_type": "invoice",
              "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
-             "implementing_state_supply": False}, vat_number_pattern=pack["tax"]["vatNumberPattern"])
-        receipt = render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24))
+             "implementing_state_supply": False}, vat_number_pattern=pack["tax"]["vatNumberPattern"], **plain)
+        receipt = render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24), **plain)
         tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', saudi).group(1))
         qr = dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))
     every = {"saudi": {"html": saudi, "qr": qr}, "uae": {"html": uae, "qr": None},
@@ -424,6 +426,12 @@ def test_the_documents_carry_the_dataset_amounts_and_only_the_saudi_one_has_a_qr
     assert "172.50 SAR" in documents_["saudi"]["html"]
     assert documents_["saudi"]["qr"]["total"] == "172.50" and documents_["saudi"]["qr"]["vat"] == "22.50"
     assert documents_["receipt"]["qr"] is None and "data-zatca-tlv" not in documents_["receipt"]["html"]
+
+
+def test_no_sample_document_names_a_platform():
+    """An owner reads these as their own company's papers."""
+    text = (SAMPLES / "documents.json").read_text(encoding="utf-8")
+    assert not re.search(r"Powered by|مدعوم من", text)
 
 
 def test_no_uae_invoice_is_in_the_samples():

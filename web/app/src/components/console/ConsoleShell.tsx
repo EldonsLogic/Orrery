@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Icon, Mark, type IconName } from '../../ui';
 import { canSeeAudit, canSeeGrants, can } from '../../console/access';
+import { listComma } from '../../lib/format';
 import { useSettings } from '../Providers';
 import { GrantBanner } from './GrantBanner';
 import { useConsole } from './ConsoleProvider';
@@ -20,14 +21,14 @@ export const isCurrentConsolePath = (href: string, pathname: string): boolean =>
   return h === '/console' ? p === h : p === h || p.startsWith(`${h}/`);
 };
 
-/** The strip that marks the staff realm. */
-function Realm() {
+/** The strip that marks the staff realm. `shown`: a visitor of the online judge demo sees it, whom "customers never see this" would puzzle. */
+function Realm({ shown = false }: { shown?: boolean }) {
   const t = useTranslations('console.realm');
   return (
     <div className={styles.realm}>
       <Icon name="lock" />
       <strong className={styles.realmLabel}>{t('label')}</strong>
-      <span className={styles.realmNote}>{t('note')}</span>
+      <span className={styles.realmNote}>{t(shown ? 'demoNote' : 'note')}</span>
     </div>
   );
 }
@@ -36,7 +37,7 @@ function Realm() {
 export function StaffFrame({ children }: { children: ReactNode }) {
   return (
     <div className={styles.inside} data-realm="staff">
-      <Realm />
+      <Realm shown />
       <div className={styles.main}>
         <GrantBanner />
         {children}
@@ -90,7 +91,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             {t('session.mfa')}
           </Badge>
           <span className={styles.meta}>
-            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(', ')}
+            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(listComma(locale))}
           </span>
           <span className={styles.meta}>
             {t('session.version')} <bdi dir="ltr">{session.sessionVersion}</bdi>

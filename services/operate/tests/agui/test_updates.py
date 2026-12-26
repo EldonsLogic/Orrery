@@ -51,8 +51,8 @@ def updates(deps, feed=None, data=None, headers=None, token="tok-a", method="POS
     h = {"authorization": f"Bearer {token}"}
     h.update(headers or {})
     b = json.dumps(data if data is not None else {"surfaces": ["inbox", "board", "hr"]}).encode()
-    return handle_updates_request(deps, method=method, headers=h, host=HOST, body=b, sleep=lambda s: None,
-                                  max_polls=polls, **kw)
+    kw.setdefault("sleep", lambda s: None)
+    return handle_updates_request(deps, method=method, headers=h, host=HOST, body=b, max_polls=polls, **kw)
 
 
 def data_events(evs):
@@ -263,6 +263,20 @@ def test_roles_are_rechecked_on_every_poll(make):
     rest = [json.loads(f[6:]) for f in b"".join(it).decode().split("\n\n") if f.startswith("data: ")]
     assert notes(rest) == [] and feed.calls == []  # no permitted surface left, nothing read or sent
     assert rest[-1]["type"] == "RUN_ERROR" and rest[-1]["code"] == "permission_denied"  # and the stream ends
+
+
+def test_roles_are_read_again_for_an_item_that_shows_nothing(make):
+    """No frame is sent, so only the look before each item can notice. The second item must not be judged with the
+    roles of the first."""
+    deps, _ = make()
+    asked = []
+
+    def denies_and_the_role_is_taken_away(principal, n):
+        asked.append((n.seq, principal.role_ids))
+        deps.verifier.tokens["tok-a"] = Principal("t_acme", "u_1", ("hr",), "s1")
+
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2)]), authorize=denies_and_the_role_is_taken_away)))
+    assert asked == [(1, ("sales",))] and notes(evs) == [] and evs[-1]["code"] == "permission_denied"
 
 
 def test_changed_identity_ends_stream(make):
@@ -620,7 +634,8 @@ def test_authorizer_failure_or_bad_answer_shows_nothing(make):
             raise RuntimeError("down")
         return ["name"] if n.seq == 2 else frozenset({"name"})  # a list is not a field set: denied
 
-    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom, undecided_tries=2)))
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom, undecided_tries=2),
+                               polls=3))
     assert [n["refId"] for n in notes(evs)] == ["thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
 
 

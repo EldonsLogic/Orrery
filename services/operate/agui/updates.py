@@ -13,7 +13,6 @@ import re
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
 from . import cursor as cursors
@@ -24,7 +23,9 @@ from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
 from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
+from .steps import Share, Steps
 from .streaming import Pause, UpdatesStream
+from .tries import Tries
 
 log = logging.getLogger("agui")
 PATH = "/v1/agent/updates"
@@ -33,6 +34,7 @@ MAX_BODY_BYTES = 4 * 1024
 MIN_KEY_BYTES = 32
 SEAL_TRIES = 5
 MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor can hold (30 digits)
+MAX_UNDECIDED_AUDITS = 20  # audit records one stream writes about items it gave up; all are counted and logged
 
 
 @dataclass
@@ -49,7 +51,7 @@ class UpdatesConfig:
     max_streams_per_subject: int = 3
     max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
     max_streams_total: int = 30  # per process; the real limit is workers x this. An open stream holds a slot, not a
-    # thread: its steps run on the shared `step_workers` pool
+    # thread: its steps run on the shared `step_workers` pool (`steps.py`)
     initial_backlog: int = 20  # with no cursor, at most this many of the newest items are replayed
     max_drain_reads: int = 20  # reads allowed to reach the head of the feed when there is no cursor
     poll_seconds: float = 2.0
@@ -58,6 +60,8 @@ class UpdatesConfig:
     batch: int = 50
     max_events: int = 500
     step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    max_steps_per_tenant: int = 4  # of them one company uses at the same moment, and never all; its further steps wait in
+    # a line of their own
     max_connects_per_tenant: int = 10  # requests to open a stream that are being answered at the same moment, on threads
     max_connects_total: int = 40  # of their own (`connects.py`): all streams of a company can come back at once, and
     # one company never takes every place
@@ -65,7 +69,8 @@ class UpdatesConfig:
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
     # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`)
-    undecided_tries: int = 15  # polls that ask again about an item nobody could decide, before it is given up
+    undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
+    # on when a client reconnects (`tries.py`); undecided items directly behind a given-up one get one poll each
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids. It
     # runs on a thread of its own and is limited in number (`alerts.py`)
     tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
@@ -73,7 +78,6 @@ class UpdatesConfig:
     call_refused_count: int = 0  # per process, every call that got no answer in time or was refused at a cap
     given_up_count: int = 0  # per process and stream, every item given up undecided
     connect_refused_count: int = 0  # per process, every connect refused at its company's share or at the total
-    _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -83,6 +87,7 @@ class UpdatesConfig:
         # open stream. A place for every thread that may ask
         self._calls, self._connecting = BoundedCalls(self.step_workers), BoundedCalls(self.max_connects_per_tenant)
         self.connects = Connects(self.max_connects_per_tenant, self.max_connects_total)
+        self.steps, self._tries = Steps(self.max_steps_per_tenant, self.step_workers), Tries()
 
     def acquire(self, key) -> bool:
         """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
@@ -94,11 +99,8 @@ class UpdatesConfig:
             self._open[key] = self._open.get(key, 0) + 1
             return True
 
-    def executor(self):
-        with self._lock:
-            if self._pool is None:
-                self._pool = ThreadPoolExecutor(max_workers=self.step_workers, thread_name_prefix="agui-updates")
-            return self._pool
+    def executor(self, tenant_id: str) -> Share:
+        return Share(self.steps, tenant_id)
 
     def tenant_mismatch(self, tenant_id: str) -> None:
         """A feed handed this caller another tenant's item: a fault that must page someone, not only be dropped."""
@@ -251,9 +253,10 @@ def _permitted(cfg, principal, surfaces) -> tuple:
     return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
 
 
-def _valid_seq(x) -> bool:
-    """ADR-0097 item 5: a sequence is an int from 1 to MAX_SEQ; anything else is dropped as `bad_sequence`."""
-    return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= MAX_SEQ
+def _valid_seq(x, least: int = 1) -> bool:
+    """ADR-0097 item 5: a sequence is an int from 1 to MAX_SEQ; anything else is dropped as `bad_sequence`. A position
+    may also be 0 (`least`)."""
+    return isinstance(x, int) and not isinstance(x, bool) and least <= x <= MAX_SEQ
 
 
 UNDECIDED, NOT_ASKED = object(), object()
@@ -326,7 +329,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         if not allowed:
             deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
-        start = 0
+        start = None  # no position yet. 0 is one: nothing was there, or the very first item still waits
         if cursor:
             opened = cursors.unseal(cfg.cursor_key, principal.tenant_id, _binding(principal, allowed), cursor)
             if opened is None:
@@ -345,7 +348,8 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     gen = _stream(streaming, cfg, principal, allowed, start, locale, headers, clock,
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
-    return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep, cfg.executor))
+    return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep,
+                                                    lambda: cfg.executor(principal.tenant_id)))
 
 
 def _frame(out):
@@ -359,15 +363,19 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
-    waiting = [None, 0]  # the position held at, and the polls in a row that asked in vain about the item after it
+    held_item, tries, in_run, given_up = None, None, False, 0  # the item this stream waits at and the polls that asked
+    # about it in vain; whether the item before was given up; how many were
 
     def read(call, *args):
         return cfg.ask("feed", p.tenant_id, cfg.feed_seconds, call, *args)
 
-    def try_later(position, asked: bool) -> bool:
-        """The item after `position` could not be decided. True: stay before it and ask again on the next poll."""
-        waiting[:] = [position, (waiting[1] if waiting[0] == position else 0) + asked]
-        return waiting[1] < cfg.undecided_tries
+    def try_later(item: int, asked: bool) -> bool:
+        """`item` could not be decided. True: stay before it and ask again on the next poll."""
+        nonlocal held_item, tries
+        if item != held_item:  # in a run the tries are used up but for one, else a long run would hold for hours
+            held_item, tries = item, cfg.undecided_tries - 1 if in_run else None
+        tries = cfg._tries.add(p.tenant_id, item, tries, asked, clock(), cfg.poll_seconds)
+        return tries < cfg.undecided_tries
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
@@ -393,13 +401,13 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
             emitted, scanned = False, 0
             read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned
             if read_page is not None:
-                page, scanned = read(read_page, fresh, sorted(allowed), str(seq) if seq else None,
-                                     cfg.batch if seq else cfg.initial_backlog)
+                page, scanned = read(read_page, fresh, sorted(allowed), None if seq is None else str(seq),
+                                     cfg.initial_backlog if seq is None else cfg.batch)
                 items = list(page)
                 _count_foreign(cfg, p.tenant_id, items)
-                if not seq:
+                if seq is None:
                     items = items[-cfg.initial_backlog:]
-            elif seq:
+            elif seq is not None:
                 items = read(_listed, cfg.feed, fresh, sorted(allowed), str(seq), cfg.batch)
                 _count_foreign(cfg, p.tenant_id, items)
             else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
@@ -426,6 +434,10 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                         break
                 else:
                     raise DomainFailure("limit")  # the head was not reached: fail closed, replay nothing
+            if seq is None:  # from here on there is a position, also when the first item has to wait: reading the newest
+                # few again would push it out as soon as newer ones arrive
+                at = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
+                seq = at if _valid_seq(at, 0) else None
             first, began, held = seq, clock(), False
             for n in items:
                 if clock() - began > cfg.page_seconds:  # the rest waits: the heartbeat below saves how far this got
@@ -450,10 +462,12 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                         fields = _fields(cfg, fresh, n)
                         if fields is UNDECIDED or fields is NOT_ASKED:
                             reason, asked = "undecided", fields is UNDECIDED
-                        elif fields is None:
-                            reason = "record_not_authorized"
                         else:
-                            value["params"] = {k: v for k, v in value["params"].items() if k in fields}
+                            in_run = False  # an answer: the next item without one gets all its tries
+                            if fields is None:
+                                reason = "record_not_authorized"
+                            else:
+                                value["params"] = {k: v for k, v in value["params"].items() if k in fields}
                     frames = None
                     if reason == "ok":
                         cur = _sign(cfg, fresh, sorted(allowed), nseq)
@@ -486,10 +500,15 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     sent += 1
                     item_sent += 1
                 if reason == "undecided":
-                    if try_later(before, asked):  # neither shown nor passed over: this item and all after it wait
-                        seq, held = before, True
+                    held = True  # what is behind it waits for the next poll: one question a poll while a service is down
+                    if try_later(nseq, asked):  # neither shown nor passed over: this item waits too
+                        seq = before
                         break
+                    in_run, given_up = True, given_up + 1
                     cfg.given_up(p.tenant_id)
+                    if given_up <= MAX_UNDECIDED_AUDITS:
+                        deps.auditor.denied(p.tenant_id, reason)
+                    break
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids
                     denied.add(reason)
                     deps.auditor.denied(p.tenant_id, reason)
@@ -504,7 +523,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                 seq = scanned
             if items and seq == first and not held:  # every item had a bad seq: reading on would see the same batch forever
                 raise DomainFailure("limit")
-            if not emitted:
+            in_run = in_run and held  # a poll that ran into nothing undecided ends the run
+            if not emitted and seq is not None:
                 # the heartbeat carries the scanned position (sealed, so the client cannot read it), so a reconnect
                 # resumes past what this connection already scanned instead of re-reading it (ADR-0097 item 4)
                 f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), seq)}))

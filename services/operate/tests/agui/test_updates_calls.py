@@ -292,6 +292,14 @@ def test_at_the_limit_of_the_process_only_keys_with_a_stuck_call_are_refused_and
     assert until(lambda: not calls._open and not calls._stuck)  # nothing is kept about a key that is quiet
 
 
+def test_after_a_burst_only_a_few_threads_are_kept_for_the_next_calls():
+    calls, met, threads = BoundedCalls(places=12, idle=3), threading.Barrier(12), []
+    assert together(calls, ("t", "a"), 12, lambda: (threads.append(threading.current_thread()), met.wait())[0], 5
+                    ) == [None] * 12
+    assert until(lambda: sum(t.is_alive() for t in threads) == 3 == len(calls._idle)) and len(threads) == 12
+    assert calls.run(("t", "a"), 5, threading.current_thread) in threads
+
+
 def test_the_late_answer_of_a_stuck_call_is_never_handed_to_a_later_one():
     calls, over = BoundedCalls(), threading.Event()
     with pytest.raises(CallRefused):

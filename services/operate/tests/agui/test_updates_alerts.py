@@ -193,6 +193,24 @@ def test_the_total_a_minute_is_limited_and_a_tenant_held_back_comes_through_late
     assert soon(lambda: len(seen) == 4) and seen[-1] == ("a", "t_9") and alerts.held_back == 7
 
 
+def test_a_wide_outage_does_not_hide_a_foreign_item_or_a_given_up_one():
+    seen, clock = [], Clock()
+    alerts = Alerts(lambda *a: seen.append(a), clock=clock)
+    for i in range(40):  # every company raises the same alerts
+        for name in ("call_refused", "authorize_failed", "item_given_up"):
+            alerts.send(name, f"t_{i}")
+    alerts.send("tenant_mismatch", "t_1")
+    assert soon(lambda: ("tenant_mismatch", "t_1") in seen)
+    names = [name for name, _ in seen]
+    assert names.count("item_given_up") >= 5 and len(seen) == 26  # four more places stay kept for a foreign item
+    for i in range(2, 40):
+        alerts.send("tenant_mismatch", f"t_{i}")
+    assert soon(lambda: len(seen) == 30) and alerts.held_back == 40 * 3 + 39 - 30  # never more than 30 in all
+    clock.now = 60.0
+    alerts.send("call_refused", "t_39")
+    assert soon(lambda: len(seen) == 31)
+
+
 def test_a_hook_that_hangs_costs_one_thread_and_a_bounded_queue(caplog):
     entered, over = threading.Event(), threading.Event()
     alerts = Alerts(lambda *a: (entered.set(), over.wait(20)), waiting=2, per_minute=100)

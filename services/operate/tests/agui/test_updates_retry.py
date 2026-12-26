@@ -238,6 +238,7 @@ def test_a_colleague_the_item_is_not_for_does_not_end_the_count(make):
     office.cfg.feed.items = [note(1, audience_roles=(), audience_subjects=("u_2",))]
     assert office.connect("ben", 4) == [] and office.connect("ann", 1) == []
     assert office.asked == {"u_1": 0, "u_2": 4} and office.cfg.given_up_count == 0
+    assert office.cfg._tries._companies["t_acme"][1][0] == 4  # the company's count too, not only Ben's own
     office.now += 5
     assert office.connect("ben", 2) == [] and office.cfg.given_up_count == 1
 

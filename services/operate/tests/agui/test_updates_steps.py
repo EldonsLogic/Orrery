@@ -129,6 +129,22 @@ def test_a_step_whose_thread_cannot_start_never_runs_and_gives_its_place_back_on
     assert ran == [] and soon(lambda: not steps._running) and not steps._lines
 
 
+@pytest.mark.parametrize("from_the_line", [False, True])
+def test_a_step_that_a_thread_took_before_the_pool_raised_is_answered_and_counted_once(from_the_line):
+    steps, gate = Steps(1, 3), threading.Event()
+    before = [steps.submit("a", gate.wait, 20)] if from_the_line else []
+
+    def quick(run, step):
+        run(step)
+        raise RuntimeError("can't start new thread")
+
+    steps._pool.submit = quick
+    work = steps.submit("a", lambda: "ok")
+    gate.set()
+    assert work.result(5) == "ok" and all(w.result(5) for w in before)
+    assert soon(lambda: not steps._running) and not steps._lines
+
+
 def test_when_the_process_stops_whoever_waits_is_told():
     steps, gate = Steps(1, 2), threading.Event()
     first, second = steps.submit("a", gate.wait, 20), steps.submit("a", lambda: "never")

@@ -13,7 +13,9 @@
     },
     "market": {
       "qa": "Qatar",
-      "eg": "Egypt"
+      "eg": "Egypt",
+      "sa": "Saudi Arabia",
+      "ae": "United Arab Emirates"
     },
     "status": {
       "draft": "Draft",
@@ -38,10 +40,16 @@
       "heading": "{market}, {period}",
       "payDate": "Pay date {date}",
       "lines": "People in this run",
-      "linesIn": "People in this run, amounts in {currency}",
-      "empty": "No payroll runs yet."
+      "linesIn": "People, amounts in {currency}",
+      "empty": "No payroll runs yet.",
+      "noPay": "No pay calculated",
+      "noPeople": "No people in this run."
     },
     "issues": {
+      "noPeople": "This run has no people in the list, so there is nothing to approve.",
+      "headcount": "People stated for the run: {stated}. People in the list: {listed}. They must match.",
+      "noTotals": "This run has no totals to check the list against.",
+      "totals": "{field}: the total {total} does not match the people in the list.",
       "title": "Check before approving",
       "blocking": "Must fix",
       "check": "Check",
@@ -50,6 +58,8 @@
       "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
     },
     "approval": {
+      "more": "and {n} more (see the list)",
+      "unknown": "Person not found ({id})",
       "title": "Approval",
       "preparedBy": "Prepared by {name}",
       "approvedBy": "Approved by {name}",
@@ -57,11 +67,14 @@
       "ownerOnly": "Only the workspace owner can approve this run.",
       "blocked": "Fix the items marked \"Must fix\" before approving.",
       "approve": "Approve run",
-      "confirm": "Approve the {period} run? Check the totals and the items above first.",
+      "confirm": "Approve the {period} run {count, plural, =0 {with nobody in it} one {with {n} person} other {with {n} people}}? Check the totals and the items above first.",
+      "people": "{count, plural, =0 {This run has <list>nobody in it</list>.} one {This run has {n} person. Their pay is <list>listed below</list>.} other {This run has {n} people. Their pay is <list>listed below</list>.}}",
+      "noPay": "{count, plural, one {{n} of them has pay that is missing, zero or below zero:} other {{n} of them have pay that is missing, zero or below zero:}}",
       "confirmApprove": "Yes, approve",
       "cancel": "Cancel",
       "sendBack": "Send back",
       "reason": "What needs to change?",
+      "required": "(required)",
       "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
@@ -104,12 +117,11 @@
     "exports": {
       "title": "Salary files and forms",
       "subtitle": "Built from approved payroll runs.",
-      "later": "Coming later",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
       "preview": "Preview, amounts in {currency}",
-      "notConnected": "Downloading is not available on sample data.",
+      "notConnected": "The file is not made yet.",
       "fields": {
         "qid": "QID",
         "account": "Bank account",
@@ -124,7 +136,7 @@
       "qatarWps": {
         "title": "Qatar WPS salary file",
         "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
-        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "layout": "The file layout is not confirmed yet, and this preview is not the full file. Check with your bank before the first upload.",
         "download": "Download salary file"
       },
       "egyptForms": {
@@ -138,11 +150,15 @@
       },
       "saudiMudad": {
         "title": "Saudi Mudad wage file",
-        "body": "Wage file for Saudi employers."
+        "body": "Wage file for Saudi employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download wage file"
       },
       "uaeWps": {
         "title": "UAE WPS salary file",
-        "body": "Salary file for UAE employers."
+        "body": "Salary file for UAE employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download salary file"
       }
     }
   },
@@ -3041,6 +3057,9 @@
       "remove": "Remove: {name}",
       "duplicate": "Duplicate: {name}",
       "duplicated": "{name} duplicated at position {position} of {total}",
+      "added": "{name} added at position {position} of {total}",
+      "full": "An email holds up to {max} blocks. Remove one to add another.",
+      "notDropped": "Nothing changed.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },
@@ -3104,19 +3123,27 @@
       "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
       "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "abSubjects": "The test uses these subjects in place of the one in the Design step:",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
       "requested": "Approval requested for this email and plan. Any change withdraws the request.",
       "cancel": "Withdraw request",
       "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
       "missing": {
+        "inBlock": "{language}, block {position} ({type}): fix {field}",
+        "inMessage": "{language}, message settings: fix {field}",
         "segment": "Recipients: choose a segment.",
         "date": "Date: pick the sending date.",
         "time": "Time: pick a time between {from} and {to}.",
-        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "content": "Content: some fields need fixing ({languages}).",
         "past": "Date: pick a day and time that have not passed.",
         "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
       }
+    },
+    "newBlock": {
+      "text": "New text",
+      "alt": "Describe the picture",
+      "button": "Order now"
     },
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",

@@ -375,7 +375,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         if item != held_item:  # in a run the tries are used up but for one, else a long run would hold for hours
             held_item, tries = item, cfg.undecided_tries - 1 if in_run else None
         tries = cfg._tries.add(p.tenant_id, item, tries, asked, clock(), cfg.poll_seconds)
-        return tries < cfg.undecided_tries
+        return not asked or tries < cfg.undecided_tries  # never given up on a question that was not put
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""

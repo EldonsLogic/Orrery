@@ -161,6 +161,29 @@ def test_the_count_of_others_never_passes_over_an_item_that_is_decided_for_this_
     assert ids(collect(updates(deps, cfg=cfg, polls=1))[0]) == ["thr_1"]
 
 
+@pytest.mark.parametrize("already", ["others used up the tries", "behind a given-up item"])
+def test_an_item_nobody_was_asked_about_is_never_given_up_whatever_was_counted_before(make, already):
+    deps, _ = make()
+    crowded = [3]
+
+    def not_put(principal, n):
+        if n.seq == 1:
+            raise RuntimeError("down")
+        if crowded[0]:
+            crowded[0] -= 1
+            raise NotAsked("too many calls of others are stuck")
+        return allow_all(principal, n)
+
+    cfg = cfg_for(FakeFeed([note(2)] if already.startswith("others") else [note(1), note(2)]), undecided_tries=2,
+                  authorize=Flaky(2))
+    if already.startswith("others"):
+        collect(updates(deps, cfg=cfg, polls=3))
+    before, cfg.authorize = cfg.given_up_count, not_put
+    evs, _ = collect(updates(deps, cfg=cfg, polls=8))
+    assert ids(evs) == ["thr_2"] and crowded == [0]
+    assert cfg.given_up_count - before == (0 if already.startswith("others") else 1)
+
+
 def test_a_stream_audits_a_limited_number_of_given_up_items_and_counts_all(make):
     deps, store = make()
     n = MAX_UNDECIDED_AUDITS + 5

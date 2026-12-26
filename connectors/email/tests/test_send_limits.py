@@ -85,7 +85,7 @@ def w():
 def test_send_over_a_cap_is_refused_before_the_provider_until_the_window_has_passed(w, name, window):
     w.cap(name, 2)
     assert [w.send(), w.send()] == [None, None]
-    before = (dict(w.store.send_counts), dict(w.store.recipient_claims), list(w.store.unsubscribe_tokens))
+    before = (dict(w.store.send_counts), dict(w.store.recipient_claims), dict(w.store.unsubscribe_tokens))
     assert w.send() == "EML-007"
     w.later(seconds=window.total_seconds(), microseconds=-1)  # a rolling window: a new calendar day alone frees nothing
     assert w.send() == "EML-007" and len(w.provider.outbox) == 2

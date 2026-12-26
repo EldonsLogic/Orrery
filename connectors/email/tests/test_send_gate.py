@@ -18,7 +18,7 @@ from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  #
 T, OTHER = "t_alpha", "t_beta"
 CONFIG = {"unsubscribe_host": "unsub.example.test",
           "clock": lambda: datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)}  # fixed send time for tests
-KEY = b"synthetic-test-key-not-a-secret"
+KEY = b"synthetic-first-key-not-a-secret"
 # Template revisions (EML-009, EML-017): typed parts, params fill labelled body slots only.
 PROMO = {"subject": "December offers", "body": [
     {"text": "Hello "}, {"slot": 0}, {"text": ", see "}, {"link": "https://shop.example.test/offers"},
@@ -30,7 +30,7 @@ def make_store():
     s = MemoryStore()
     for t in (T, OTHER):
         s.capabilities[(t, "con_main")] = {
-            "tenantId": t, "environment": "sandbox", "siteClass": "sandbox",
+            "tenantId": t, "connectorId": "email.postmark", "environment": "sandbox", "siteClass": "sandbox",
             "apiKeyRef": "secret://tenant/%s/email/con_main/api_key" % t,
             "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t,
             "rateLimit": {"maxPerSecond": 500, "maxPerDay": 5000},
@@ -44,7 +44,7 @@ def make_store():
         s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
         for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
-            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "SA"}
+            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "EG"}
         s.templates[(t, "tpl_promo", 1, "en")] = {"hash": template_hash(PROMO), "category": "marketing",
                                                    "source": copy.deepcopy(PROMO)}
         s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": template_hash(INVOICE), "category": "transactional",
@@ -54,7 +54,7 @@ def make_store():
         s.segments[(t, "seg_all")] = ["ct_a", "ct_b", "ct_c", "ct_x"]
     for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
         s.consents.append({"id": "cr_%s" % c, "tenantId": T, "contactRef": c, "channel": "email",
-                           "country": "SA", "purpose": "marketing", "status": "granted",
+                           "country": "EG", "purpose": "marketing", "status": "granted",
                            "recordedAt": "2026-12-01T00:00:00Z", "capturedBy": "contact",
                            "capturedAt": "2026-12-01T00:00:00Z"})
     return s
@@ -76,7 +76,7 @@ def confirm(store, send, approver="usr_approver"):
 def base(purpose="marketing", mode="single", tenant=T):
     send = {"kind": "send_request", "tenantId": tenant, "idempotencyKey": "01JF0000000000000000000000",
             "connectionRef": "con_main", "senderDomainRef": "dom_news", "fromLocalPart": "hello",
-            "fromDomain": "news.example.test", "purpose": purpose, "mode": mode, "country": "SA",
+            "fromDomain": "news.example.test", "purpose": purpose, "mode": mode, "country": "EG",
             "language": "en", "origin": "human", "sentBy": "usr_sender", "confirmationId": "cf_1",
             "riskClass": "R3", "tracking": {"opens": False, "clicks": False}, "sandbox": True,
             "testAllowlistRef": "tal_test", "params": ["Synthetic Co"]}
@@ -119,7 +119,7 @@ def test_marketing_single_sends_with_one_click_headers_and_hashed_token():
     assert headers["List-Unsubscribe"].startswith("<https://unsub.example.test/u/")
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     token = headers["List-Unsubscribe"][len("<https://unsub.example.test/u/"):-1]
-    assert [r["tokenHash"] for r in s.unsubscribe_tokens] == [sha256_of(token)] and token not in str(s.sends)
+    assert [r["tokenHash"] for r in s.unsubscribe_tokens.values()] == [sha256_of(token)] and token not in str(s.sends)
 
 
 def test_transactional_sends_without_unsubscribe_headers():
@@ -147,6 +147,15 @@ def test_ref_of_other_tenant_is_not_followed():
     refused("EML-014", s, confirm(s, base()))
 
 
+@pytest.mark.parametrize("purpose", ["marketing", "transactional"])
+def test_a_reply_to_is_refused_until_it_can_be_looked_up_in_the_tenant(purpose):
+    s, provider = make_store(), SandboxProvider()
+    for ref in ("rt_of_another_tenant", "rt_own", ""):
+        send = confirm(s, dict(base(purpose), replyToRef=ref))
+        refused("EML-014", s, send, provider=provider)
+    assert provider.outbox == [] and s.recipient_claims == {}
+
+
 def test_secret_ref_tenant_segment_must_match():
     s = make_store()
     s.capabilities[(T, "con_main")]["apiKeyRef"] = "secret://tenant/t_beta/email/con_main/api_key"
@@ -165,7 +174,7 @@ def test_unverified_or_mismatched_sender_domain_refused():
 
 def test_marketing_single_needs_latest_consent_granted():
     s = make_store()
-    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-05T00:00:00Z"})
     refused("EML-004", s, confirm(s, base()))
 
@@ -179,7 +188,7 @@ def test_consent_of_other_tenant_does_not_count():
 
 def test_suppressed_recipient_refused_under_any_held_key_and_invalid_lift_not_honoured():
     s = make_store()
-    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key-not-a-secret"}
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
              "addressHash": address_hash(KEY, " CT_A@inbox.example.test"), "scope": "marketing", "supersedes": None}
     s.suppressions.append(entry)
@@ -198,7 +207,7 @@ def test_batch_skips_and_counts_refused_recipients():
     s.suppressions.append({"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1",
                            "state": "active", "scope": "all", "supersedes": None,
                            "addressHash": address_hash(KEY, "ct_b@inbox.example.test")})
-    s.consents.append({"id": "cr_r", "tenantId": T, "contactRef": "ct_c", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_r", "tenantId": T, "contactRef": "ct_c", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-06T00:00:00Z"})
     result, provider = run(s, confirm(s, base(mode="campaign_batch")))
     assert result == {"sent": ["ct_a"], "skipped": {"EML-005": 1, "EML-004": 1, "EML-012": 1}}
@@ -277,7 +286,7 @@ def test_duplicate_segment_member_refused():
 
 def test_consent_order_uses_parsed_time():
     s = make_store()
-    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-01T01:00:00+02:00"})
     assert run(s, confirm(s, base()))[0]["sent"] == ["ct_a"]  # 23:00Z the day before: older than the grant
 
@@ -390,7 +399,7 @@ def test_m1_contact_address_must_be_exactly_one_address(address):
 
 
 def _consent(status, at, by="contact", cid="cr_x"):
-    rec = {"id": cid, "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    rec = {"id": cid, "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
            "purpose": "marketing", "status": status, "recordedAt": at}
     if status == "granted":
         rec.update(capturedBy=by, capturedAt=at)
@@ -477,7 +486,7 @@ def test_m4_unsubscribe_token_bound_to_recipient():
     send = confirm(s, base(mode="campaign_batch"))
     s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
     run(s, send)
-    rows = s.unsubscribe_tokens
+    rows = list(s.unsubscribe_tokens.values())
     assert sorted(r["contactRef"] for r in rows) == ["ct_a", "ct_b", "ct_c", "ct_x"]
     assert all(r["tenantId"] == T and r["idempotencyKey"] == send["idempotencyKey"]
                and r["connectionRef"] == "con_main" and r["purpose"] == "marketing" for r in rows)
@@ -537,7 +546,7 @@ def test_l5_unsubscribe_mid_batch_is_honoured():
         def send(self, message):
             if not self.outbox:
                 s.consents.append({"id": "cr_late", "tenantId": T, "contactRef": "ct_b", "channel": "email",
-                                   "country": "SA", "purpose": "marketing", "status": "revoked",
+                                   "country": "EG", "purpose": "marketing", "status": "revoked",
                                    "recordedAt": "2026-12-09T00:00:00Z"})
             return super().send(message)
 
@@ -547,7 +556,7 @@ def test_l5_unsubscribe_mid_batch_is_honoured():
 
 def test_l6_consent_country_comes_from_contact():
     s = make_store()
-    s.contacts[(T, "ct_a")]["country"] = "AE"
+    s.contacts[(T, "ct_a")]["country"] = "QA"
     refused("EML-004", s, confirm(s, base()))
 
 
@@ -582,7 +591,7 @@ def test_provider_without_usable_message_id_is_refused_and_not_resent():
 
 def test_send_record_uses_the_explicit_current_key_not_dict_order():
     s = make_store()
-    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key", "key_v1": KEY}  # v1 current though listed last
+    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key-not-a-secret", "key_v1": KEY}  # v1 current though listed last
     run(s, confirm(s, base("transactional")))
     [record] = s.provider_messages.values()
     assert record["addressHashKeyId"] == "key_v1"
@@ -609,7 +618,7 @@ def test_live_is_refused_before_anything_is_claimed_or_counted():
     del send["sandbox"], send["testAllowlistRef"]  # a live send names neither
     refused("EML-016", s, confirm(s, send), provider=provider)
     assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
-    assert s.unsubscribe_tokens == []
+    assert s.unsubscribe_tokens == {}
 
 
 @pytest.mark.parametrize("environment", [
@@ -624,3 +633,69 @@ def test_only_the_exact_word_sandbox_passes(environment):
     del send["sandbox"], send["testAllowlistRef"]
     refused("EML-016", s, confirm(s, send), provider=provider)
     assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
+
+
+# --- marketing by the recipient's country (ADR-0165, LEG-011) --------------------------------------------
+
+def country_store(country):
+    """ct_a's contact, consent and send all name ``country``, so only the country itself can refuse."""
+    s = make_store()
+    s.contacts[(T, "ct_a")]["country"] = country
+    for c in s.consents:
+        if c["contactRef"] == "ct_a":
+            c["country"] = country
+    return s
+
+
+def country_send(country, purpose="marketing"):
+    send = base(purpose)
+    send["country"] = country
+    return send
+
+
+NOT_ALLOWED = ["SA", "AE", None, "", "XX", "sa", "eg", " EG", "KSA", ["EG"]]
+
+
+@pytest.mark.parametrize("country", NOT_ALLOWED, ids=repr)
+def test_marketing_refused_where_consent_rule_is_not_confirmed_or_country_not_established(country):
+    s = country_store(country)
+    provider = SandboxProvider()
+    refused("EML-004", s, confirm(s, country_send(country)), provider=provider)
+    assert provider.outbox == [] and s.unsubscribe_tokens == {} and s.recipient_claims == {}
+
+
+def test_marketing_refused_when_the_contact_has_no_country_field():
+    s = country_store(None)
+    del s.contacts[(T, "ct_a")]["country"]
+    refused("EML-004", s, confirm(s, country_send(None)))
+
+
+@pytest.mark.parametrize("country", ["EG", "QA"])
+def test_marketing_sent_in_an_allowed_country(country):
+    s = country_store(country)
+    result, provider = run(s, confirm(s, country_send(country)))
+    assert result["sent"] == ["ct_a"] and len(provider.outbox) == 1
+
+
+@pytest.mark.parametrize("country", ["SA", "AE"])
+def test_marketing_country_is_the_contacts_not_the_one_the_send_names(country):
+    s = make_store()
+    s.contacts[(T, "ct_a")]["country"] = country
+    refused("EML-004", s, confirm(s, country_send("EG")))
+
+
+def test_batch_skips_and_counts_recipients_in_a_country_not_allowed():
+    s = make_store()
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    s.contacts[(T, "ct_a")]["country"] = "SA"
+    s.contacts[(T, "ct_b")]["country"] = "AE"
+    del s.contacts[(T, "ct_c")]["country"]
+    result, provider = run(s, confirm(s, base(mode="campaign_batch")))
+    assert result == {"sent": ["ct_x"], "skipped": {"EML-004": 3}} and len(provider.outbox) == 1
+
+
+@pytest.mark.parametrize("country", ["SA", "AE", "EG", "XX", None])
+def test_transactional_does_not_depend_on_the_contacts_country(country):
+    s = country_store(country)
+    result, _ = run(s, confirm(s, country_send("SA", "transactional")))
+    assert result["sent"] == ["ct_a"]

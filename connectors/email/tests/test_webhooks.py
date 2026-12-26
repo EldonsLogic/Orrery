@@ -162,7 +162,6 @@ def test_verified_hard_bounce_suppresses_before_ack_and_blocks_next_send(scheme)
 
 BAD = [
     ("sns_signature_v2", {}, {"sns_signature_v2": lambda m, s, g: False}),
-    ("sns_signature_v2", {}, {}),  # no verifier configured: refuse
     ("sns_signature_v2", {"version": "1"}, VERIFIERS),
     ("sns_signature_v2", {"cert": "https://sns.me-south-1.amazonaws.com.evil.test/x.pem"}, VERIFIERS),
     ("sns_signature_v2", {"cert": "http://sns.me-south-1.amazonaws.com/x.pem"}, VERIFIERS),
@@ -170,7 +169,6 @@ BAD = [
     ("basic_auth_ip_allowlist", {"password": "wrong-pass"}, VERIFIERS),
     ("basic_auth_ip_allowlist", {"ip": "203.0.113.9"}, VERIFIERS),
     ("ecdsa_signed_timestamp", {}, {"ecdsa_signed_timestamp": lambda m, s, g: False}),
-    ("ecdsa_signed_timestamp", {}, {}),
     ("ecdsa_signed_timestamp", {"signed_at": NOW - timedelta(seconds=301)}, VERIFIERS),
     ("hmac_sha256_timestamp_token", {"key": b"another-key"}, VERIFIERS),
     ("hmac_sha256_timestamp_token", {"signed_at": NOW - timedelta(seconds=301)}, VERIFIERS),
@@ -366,13 +364,49 @@ def test_stuck_in_progress_dedup_claim_is_retaken_after_lease():
     assert receive(s, req, now=NOW + timedelta(minutes=10)) == 200 and len(active(s)) == 1
 
 
-def test_verifier_exception_is_a_refusal_with_audit():
+def not_checked(store, req, verifiers=VERIFIERS, config=CONFIG):
+    """Nothing is processed, an alert is written, and the provider is asked to send again: never 401."""
+    status = receive_webhook(store, EP, req, config, NOW, verifiers)
+    return (status == 503 and audit_codes(store) == ["verification_unavailable"] and store.audit[0]["alert"] is True
+            and active(store) == [] and store.delivery_events == [] and store.dedup == {})
+
+
+class Panic(BaseException):
+    """As a panic in the library's Rust code: not an Exception."""
+
+
+@pytest.mark.parametrize("scheme", ["sns_signature_v2", "ecdsa_signed_timestamp"])
+@pytest.mark.parametrize("fault", [None, RuntimeError("can't start new thread"), ValueError("x"), KeyError("x"), MemoryError(), Panic()])
+def test_a_check_that_could_not_run_is_503_with_an_alert(scheme, fault):
     def boom(*a):
-        raise RuntimeError("invalid signature")
-    for scheme in ("sns_signature_v2", "ecdsa_signed_timestamp"):
+        raise fault
+    assert not_checked(wh_store(scheme), request(scheme, "bounced"), {scheme: boom} if fault else {})
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_stored_secret_that_cannot_be_used_is_503_and_never_lets_a_request_in(scheme):
+    s = wh_store(scheme)
+    good, s.webhook_secrets[(T, "con_main")] = s.webhook_secrets[(T, "con_main")], "text"
+    assert not_checked(s, request(scheme, "bounced"))
+    for name in good:
+        for bad in (None, 7, type(good[name])()):
+            s = wh_store(scheme)
+            s.webhook_secrets[(T, "con_main")] = dict(good, **{name: bad})
+            assert not_checked(s, request(scheme, "bounced", key=b"")), (name, bad)  # b"": signed with an empty key
+
+
+@pytest.mark.parametrize("scheme,name", [("sns_signature_v2", "dedupRetentionHours"), ("hmac_sha256_timestamp_token", "dedupRetentionHours"),
+                                         ("hmac_sha256_timestamp_token", "replayWindowSeconds"), ("ecdsa_signed_timestamp", "replayWindowSeconds")])
+def test_a_limit_missing_from_the_connection_is_503(scheme, name):
+    for bad in (None, "300", 0, True):
         s = wh_store(scheme)
-        assert receive(s, request(scheme, "bounced"), verifiers={scheme: boom}) == 401
-        assert audit_codes(s) == ["EML-001"]
+        s.capabilities[(T, "con_main")]["webhook"][name] = bad
+        assert not_checked(s, request(scheme, "bounced")), bad
+
+
+def test_without_usable_source_ranges_a_postmark_request_is_503():
+    for config in ({}, {"postmark_ip_ranges": []}, {"postmark_ip_ranges": None}, {"postmark_ip_ranges": ["x"]}):
+        assert not_checked(wh_store("basic_auth_ip_allowlist"), request("basic_auth_ip_allowlist", "bounced"), config=config)
 
 
 def test_one_bad_sendgrid_event_does_not_drop_the_batch():
@@ -432,7 +466,7 @@ def test_revoke_predating_contacts_own_latest_opt_in_writes_nothing(scheme, etyp
 
 def test_tenant_recorded_grant_does_not_make_complaint_stale():
     s = wh_store("sns_signature_v2")
-    s.consents.append({"id": "cr_tenant", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_tenant", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "granted", "recordedAt": "2026-12-10T00:00:00Z",
                        "capturedBy": "usr_sender", "capturedAt": "2026-12-10T00:00:00Z"})
     assert receive(s, request("sns_signature_v2", "complained", when=datetime(2026, 12, 5, tzinfo=timezone.utc))) == 200
@@ -499,6 +533,22 @@ def test_hard_bounce_for_unrecorded_send_suppresses_the_recipient_from_our_claim
     assert event["contactRef"] == "ct_a" and event["sendRef"] == "snd_01JF0000000000000000000000"
     assert s.unmatched_email_events == []
     assert resend_refused(s) == "EML-005"
+
+
+@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all"])
+def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothing_itself(weak):
+    scheme = "ecdsa_signed_timestamp"
+    s = unrecorded(scheme)
+    s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
+    assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
+    assert [e["addressHashKeyId"] for e in active(s, "hard_bounce")] == ["key_v1"]
+    if isinstance(weak, bytes):
+        s = unrecorded(scheme)
+        [claim] = s.recipient_claims.values()
+        claim.update(addressHashKeyId="key_v0", addressHash=address_hash(weak, A_ADDR))
+        s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
+        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
+        assert active(s) == [] and len(s.unmatched_email_events) == 1
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -692,10 +742,10 @@ def test_recent_delivered_for_mail_we_did_not_send_is_not_retried(scheme):
 
 
 def test_complaint_revokes_the_send_country_as_well_as_the_contacts_current_one():
-    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for EG
     s.contacts[(T, "ct_a")]["country"] = "AE"
     assert receive(s, request("hmac_sha256_timestamp_token", "complained")) == 200
-    assert {c["country"] for c in s.consents if c["status"] == "revoked" and c["contactRef"] == "ct_a"} == {"SA", "AE"}
+    assert {c["country"] for c in s.consents if c["status"] == "revoked" and c["contactRef"] == "ct_a"} == {"EG", "AE"}
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -750,7 +800,7 @@ def test_mailgun_retry_of_the_same_signed_request_after_the_window_is_refused_an
 
 
 def test_late_complaint_for_old_country_never_cancels_the_contacts_newer_opt_in_elsewhere():
-    s = wh_store("hmac_sha256_timestamp_token")  # mailed for SA
+    s = wh_store("hmac_sha256_timestamp_token")  # mailed for EG
     s.contacts[(T, "ct_a")]["country"] = "AE"
     s.consents.append({"id": "cr_ae", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "AE",
                        "purpose": "marketing", "status": "granted", "recordedAt": iso(NOW), "capturedBy": "contact",

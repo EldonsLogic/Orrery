@@ -10,6 +10,7 @@ from typing import Any
 from component_request import codes as C
 from component_request import policy
 from component_request.draft import MODEL_MANIFEST_KEYS, PERMISSION_ACTIONS
+from component_request.pipeline import APPROVERS
 from component_request.text import clean, personal_data, scope_hits
 
 from . import codes
@@ -78,6 +79,10 @@ def check_approved(rec: Any) -> dict:
     dec, d = rec.get("decision"), rec.get("draft")
     if not isinstance(dec, dict) or dec.get("outcome") != "approved" or not isinstance(dec.get("by"), str) or not dec["by"]:
         no("no recorded human decision")
+    given = [a.get("by") for a in rec.get("approvals") or []]
+    if len(given) != APPROVERS or not all(isinstance(b, str) and b for b in given) or given[-1] != dec["by"] \
+            or len({b.lower() for b in given}) != APPROVERS:
+        no("two different people must approve (Q-420)")
     if not isinstance(d, dict) or dec.get("draft_digest") != rec.get("draft_digest"):
         no("approval does not cover the stored draft")
     if not isinstance(rec.get("id"), str):

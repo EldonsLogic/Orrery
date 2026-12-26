@@ -18,7 +18,7 @@ import {
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
-    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder }} timeZone="UTC" onError={(e) => { throw e; }}>
+    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder, shell: (locale === 'ar' ? ar : en).shell }} timeZone="UTC" onError={(e) => { throw e; }}>
       {el}
     </NextIntlClientProvider>,
   );
@@ -173,6 +173,12 @@ describe.each(['en', 'ar'] as const)('email screens (%s)', (ui) => {
     expect(out).toContain('aria-label="' + t.blocks.up.replace('{name}', ''));
     expect(out).toContain('draggable="true"');
     expect(out).not.toContain(t.send.request);
+  });
+  it('says whose address a test goes to, also where the person has no name to show', () => {
+    for (const name of ['Sample Person', '']) {
+      const out = render(ui, <Builder initial={offer} userName={name} roleIds={['owner']} initialStep="send" />).replace(/<[^>]+>/g, '');
+      expect(out).toContain(name ? t.test.about.replace('<name></name>', name) : t.test.aboutYou);
+    }
   });
   it('asks for approval and never offers to send; the test goes to the user only', () => {
     const out = render(ui, <Builder initial={offer} userName="Sample Person" roleIds={['owner']} initialStep="send" />);

@@ -19,13 +19,13 @@ export class ListRefused extends Error {
   }
 }
 
-/** Tells the page when the list call is refused because the sign-in ended, so it can say so. */
-export function useListDenied<P extends { list(): Promise<unknown> }>(create: () => P) {
+/** Tells the page when the list call is refused because the sign-in ended, so it can say so. Arguments of `list` pass through. */
+export function useListDenied<P extends { list(...args: unknown[]): Promise<unknown> }>(create: () => P) {
   const [denied, setDenied] = useState(false);
   const [port] = useState(() => {
     const inner = create();
-    const list = () =>
-      inner.list().catch((e: unknown) => {
+    const list = (...args: unknown[]) =>
+      inner.list(...args).catch((e: unknown) => {
         if (e instanceof ListRefused && e.code === 'denied') setDenied(true);
         throw e;
       });

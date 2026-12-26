@@ -80,9 +80,10 @@ def end_wait_without_key(store, tenant, waiting_key, operator, decision_ref):
     """End the wait of one event that came while no key of ``tenant`` was held and that is not delivered again.
 
     Such a row names no address and stops the company (webhook._keep_open). The person it is about may be mailed after
-    this, so a founder decides it in writing first; ``decision_ref`` says where that stands. ``operator`` is the
-    verified caller from the session: a person of Seshna, never a user of a company. A row that names an address does
-    not end here, and the opt-out list is not touched. The audit row comes first, so nothing ends without it.
+    this, so a founder decides it in writing first; ``decision_ref`` says where that stands. Only its form is checked
+    here; that the decision exists, the operator answers for. ``operator`` is the verified caller from the session: a
+    person of Seshna, never a user of a company. A row that names an address does not end here, and the opt-out list is
+    not touched. The audit row comes first, so nothing ends without it.
     """
     if (store.get("platform_operators", operator) or {}).get("human") is not True:
         raise ValueError("not an operator of Seshna")

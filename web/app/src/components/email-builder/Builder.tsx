@@ -389,7 +389,7 @@ export function Builder({
           <div className={styles.sendColumn}>
             <Card as="section" className={styles.panel} aria-labelledby="test-title">
               <h2 id="test-title" className={styles.panelTitle}>{t('test.title')}</h2>
-              <p className={styles.muted}>{t.rich('test.about', { name: () => <bdi>{userName}</bdi> })}</p>
+              <p className={styles.muted}>{userName ? t.rich('test.about', { name: () => <bdi>{userName}</bdi> }) : t('test.aboutYou')}</p>
               {broken.length > 0 ? <p className={styles.muted} id="test-blocked">{t('send.missing.content', { languages: brokenList })}</p> : null}
               <Button variant="secondary" disabled={issues.length > 0} aria-describedby={broken.length > 0 ? 'test-blocked' : undefined}
                 onClick={() => setTested(true)}>{t('test.button')}</Button>

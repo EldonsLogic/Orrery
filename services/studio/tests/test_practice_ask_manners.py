@@ -1,6 +1,7 @@
 """WEB-062: greetings, "please" and other small words of a question name nobody, so the question keeps its figure; a name beside them still gets none."""
 from __future__ import annotations
 
+import copy
 import re
 
 import pytest
@@ -155,6 +156,100 @@ def test_a_small_word_beside_a_name_nobody_has_brings_no_figure(lang, small, beh
     "هل لدينا علي متأخر|لو سمحت كم على علي|من فضلك رصيد علي|من مدين لنا، علي لو سمحت|رصيد رجاء|سلام كم عليه لنا|طيب كم عليه لنا|طيب كم مشترياته|سلام كم مبيعاته|طيب كم فواتيره المتأخرة|تمام هل عليه مبالغ لنا|سلام مدين لنا|طيب مدين لنا|رجاء مدينة لنا|كم على سلام|هل عندنا علي متأخر|شكرا علي مدين لنا"))
 def test_words_that_may_be_a_name_stay_in_the_question(text):
     assert not shows(text)
+
+
+# «رجاء» without its ending and «مشكور» are names too, and so are the small words «سلام», «طيب», «رجاء», «هلا», «تمام», «ممتاز» and «حسناء» before a question about "him" or "her".
+MAYBE_NAMES = "سلام|طيب|رجاء|هلا|تمام|ممتاز|حسناء"
+AS_A_NAME = ("كم يدين لنا رجاء|كم تدين لنا رجاء|يدين لنا رجاء|من يدين لنا رجاء|هل دفع لنا رجاء|هل دفعت لنا رجاء|متى يدفع لنا رجاء|متى تدفع لنا رجاء|كم اشترى منا رجاء|كم علينا رجاء|كم ندفع رجاء|كم مبيعاتنا رجاء|رصيدنا رجاء|كم لنا رجاء|كم بعنا رجاء|"
+             "كم يدين لنا مشكور|كم تدين لنا مشكور|هل دفع لنا مشكور|متى يدفع لنا مشكور|"
+             "how much does Raja owe us|Raja owes us how much|what do we owe Raja|receivables from Raja|when does Raja pay|please how much does Raja owe us|Right, how much do we owe him|Right how much does she owe us")
+HIM_OR_HER = ("ما المستحق عليه|ما المستحق عليها|وما المستحق عليه لنا|ما هو المستحق عليه|كم المستحق عليه|كم عليه لنا|كم عليها لنا|هل عليه مبالغ لنا|أي فواتير عليه|ما الفواتير التي عليه|ما الفواتير التي لم يدفع|هل لدينا فواتير عليه|هل لدينا مستحقات عليه|ما المتأخر عليه|لنا عليه كم|"
+              "ما مستحقاته|كم مستحقاته|كم مستحقاتها|أين مستحقاته|كم مبيعاته|كم مشترياته|ما فواتيره|كم رصيده|ما هو رصيدها|كم مخزونها|كم إيراداته|أين مستودعه|متى اعتماده|ما دفعه|ما الذي دفعه|ما يدفعه|ما طلباته|متى استحقاقه|"
+              "متى يدفع|متى تدفع|متى يدفع لنا|متى يدفع الفواتير|متى يدفع هذا الشهر|كم يدين لنا|كم يدين|ماذا يدين لنا|كم دفع|هل دفع|هل دفع لنا|هل دفع الفواتير|كم مرة دفع|كم مبلغ دفع|كم فاتورة دفع|ما الذي دفع|ماذا اشترى|ماذا اشترت|كم اشترى هذا الشهر|هل اشترى|ما اشترى|ما الذي اشترى|ماذا طلب|كم طلب|هل طلب|"
+              "هل هو أفضل عميل|هل هي أكبر عميل|هل هو متأخر|هل هي متأخرة|هل متأخر|هل متأخرة|هل كان متأخرا|ما زال متأخر|ما زالت متأخرة|كم كان مدين لنا|متى كان متأخر|هل ما زال متأخرا|هل تأخر|هل تأخرت|كم هو مدين لنا|كم هو مدين|هل هو مدين لنا|هل مدين لنا|هل هي مدينة لنا|هل ما زال مدينا لنا|كم باع|ممكن أعرف متى يدفع|ممكن أعرف ما المستحق عليه|"
+              "من أفضل العملاء|من أكبر عملائنا")
+# With a subject of its own, or about "who", the same question is about nobody the small word may name.
+ABOUT_OTHERS = {"best_item": "ما هو أفضل صنف", "low_stock": "أي أصناف مخزونها منخفض", "who_approves": "متى يحتاج الطلب موافقة", "owed_until": "متى تستحق الفواتير|متى يدفع العملاء|متى يدفع لنا العملاء", "receivables": "من لم يدفع|هل لدينا فواتير لم تدفع|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|من عليه مبالغ لنا|أي عميل عليه مبالغ لنا|من هو العميل الذي عليه مبالغ لنا", "sales_by_branch": "كم باع كل فرع|أي فرع باع أكثر", "overdue": "هل لدينا فواتير متأخرة|ما هي الفواتير المتأخرة|هل لدينا فواتير تجاوزت موعدها",
+                "sales_month": "كم مبيعاتنا|كم هي مبيعاتنا|كم بعنا هذا الشهر", "best_customer": "من هو أفضل عميل|من أفضل عميل لدينا", "purchases_month": "كم اشترينا هذا الشهر", "waiting": "ما الذي ينتظر الموافقة|ما الذي يحتاج موافقتي", "payables": "كم علينا للموردين"}
+
+
+def no_figure(text, month=MONTH):
+    """No figure for these words, neither by code nor whatever an AI picks."""
+    for says in (None, *A.IDS):
+        out = ask(text, PLAN, month, [], "ar", says and Chooser(says))
+        assert out["kind"] in ("cannot", "unsure") and "figure" not in out and "rows" not in out, (text, says, out.get("question"))
+    assert not shows(text), text
+
+
+@pytest.mark.parametrize("text", split(AS_A_NAME))
+def test_a_polite_word_that_may_be_a_name_stays_one_where_a_name_may_stand(text):
+    no_figure(text)
+
+
+@pytest.mark.parametrize("name", split(MAYBE_NAMES))
+def test_a_greeting_before_a_question_about_him_or_her_is_a_name(name):
+    for question in split(HIM_OR_HER):
+        assert not shows(f"{name} {question}"), question
+        assert question.startswith("من ") or not shows(f"{name}، {question}؟"), question
+    for more in ("ما المستحق عليه", "هل هو متأخر", "متى يدفع"):
+        no_figure(f"{name} {more}")
+        no_figure(f"{name} مرحبا {more}")
+        no_figure(f"شكرا {name} {more}")
+        no_figure(f"{name}، مرحبا، {more}؟")
+
+
+@pytest.mark.parametrize("small", split(f"{MAYBE_NAMES}|رجاءً|مرحبا|لو سمحت|من فضلك|صباح الخير"))
+def test_a_small_word_before_a_question_about_others_is_none(small):
+    for question, texts in ABOUT_OTHERS.items():
+        for text in split(texts):
+            found = heard(f"{small} {text}")
+            assert (found.question, found.topic, found.unknown) == (question, None, ()), text
+    assert heard(f"{small}، من أفضل العملاء؟").question == "best_customer"
+    for text, question in (("ماذا طلب الخيمة", "customer_orders"), ("كم يدين لنا الخيمة", "receivables"), ("هل الخيمة متأخرة", None)):
+        found = heard(f"{small} {text}")
+        assert (found.question, found.about, found.unknown) == (question, "CUST-004", ()), text
+
+
+@pytest.mark.parametrize("please", ["رجاءً", "رجاًء", "رَجاءً", "رجاءًا", "رجاءاً", "لو سمحت", "من فضلك"])
+def test_please_with_its_ending_is_please_wherever_it_stands(please):
+    for text, question in (("كم علينا", "payables"), ("كم مبيعاتنا", "sales_month"), ("كم بعنا هذا الشهر", "sales_month"), ("رصيدنا", "bank_balance"), ("ما الفواتير المتأخرة", "overdue")):
+        for whole in (f"{text} {please}", f"{please} {text}", f"{text}، {please}", f"{please}، {text}"):
+            found = heard(whole)
+            assert (found.question, found.topic, found.unknown) == (question, None, ()), whole
+    assert please in ("لو سمحت", "من فضلك") or not (shows(f"مستحقات من {please}") or shows(f"كم لنا عند {please}"))
+
+
+@pytest.mark.parametrize("name,typed", [("رجاء", "كم يدين لنا رجاء"), ("رجاء", "كم لنا عند رجاء لو سمحت"), ("رجاء", "رجاء ما المستحق عليها"), ("سلام", "سلام ما المستحق عليه"), ("سلام", "سلام كم عليه لنا"), ("مشكور", "كم يدين لنا مشكور"), ("معين", "مستحقات معين"),
+                                        ("Raja", "how much does Raja owe us"), ("Raja", "please what does Raja owe us")])
+def test_a_customer_of_that_name_is_found(name, typed):
+    month = copy.deepcopy(MONTH)
+    one = month["customers"][0]
+    one["name"] = {"en": name, "ar": name}
+    found = A.find(typed, month)
+    assert found.about == one["id"] and found.question in ("receivables", None) and found.topic is None
+    assert not shows(typed)
+
+
+# «مرحبا», «لطفا», «فضلا» and «مشكور» right behind "balance", "sales" and the like may be whose balance it is; behind "our balance" or a whole question they are not.
+@pytest.mark.parametrize("small", ["مرحبا", "لطفا", "فضلا", "مشكور", "رجاء"])
+def test_a_small_word_behind_a_balance_or_sales_may_be_whose_they_are(small):
+    for of in split("مستحقات عميل|مبيعات شركة|رصيد|كم رصيد|مبيعات|كم مبيعات|ما مستحقات|مستحقات|فواتير|كم مشتريات|ديون|ومبيعات|رصيد البنك ومبيعات"):
+        no_figure(f"{of} {small}")
+    if small != "رجاء":
+        for text, question in (("كم علينا", "payables"), ("كم رصيدنا", "bank_balance"), ("كم المبيعات", "sales_month"), ("كم بعنا هذا الشهر", "sales_month"),
+                               ("مبيعات كل فرع", "sales_by_branch"), ("ما أكبر طلب", "largest_order"), ("من أفضل عميل", "best_customer"), ("هل لدينا مخزون", "stock_on_hand")):
+            for whole in (*([] if small == "مشكور" or text.startswith("مبيعات") else [f"{small}، {text}؟", f"{small} {text}"]), *([] if small == "مرحبا" else [f"{text} {small}"])):
+                assert heard(whole).question == question, whole
+
+
+@pytest.mark.parametrize("please", ["لطفًا", "لطفاً", "فضلًا", "فضلاً", "رجاءً", "لو سمحت", "من فضلك"])
+def test_please_behind_a_balance_is_please_when_it_can_be_nothing_else(please):
+    assert heard(f"رصيد {please}").question == "bank_balance" and heard(f"مبيعات الشهر {please}").question == "sales_month"
+
+
+@pytest.mark.parametrize("text", split("رصيد معين|مستحقات عميل معين|مستحقات العميل معين|طلبات العميل معين|مستحقات معين|مبيعات معين|كم مستحقات معين|كم مبيعات معينة|رصيد معينة|كم يدين لنا معين|receivables من معين|مستحقات إعمار|رصيد إعمار|sales of Hello|balance Hello"))
+def test_a_name_that_is_an_ordinary_word_too_gets_no_figure(text):
+    no_figure(text)
 
 
 @pytest.mark.parametrize("text", split("what do we owe suppliers by value|what do we owe suppliers ranked by value|what do we owe suppliers by size|what do we owe suppliers in dirhams|how much did we sell in money terms"))

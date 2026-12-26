@@ -96,11 +96,15 @@ Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to
   ID, order, invoice, licence). It waits for a yes, as before.
 - (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
   is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
-  says so. Code finds it in Latin, Arabic, Persian and full-width digits, in one piece or with any signs or spaces between the digits.
+  says so. In the note of a decision on the plan it is taken out before the decision is recorded. Code finds it in Latin, Arabic,
+  Persian and full-width digits, in one piece or with any signs or spaces between the digits: any characters that Unicode counts neither
+  as letters nor as numbers. A number in front that begins like an ID does not hide the one behind it.
   With other signs than spaces, dots, dashes, slashes and underscores, or with more than three of those together, the year in it has to
-  begin with 19 or 20, so that most lists of amounts stay; a list that still reads like an ID is taken out too. Code does not find one in
-  words, with letters between its digits, or with a digit too many or too few: such a number stays in the
-  stored conversation, and what the mask of P1 leaves of it can reach the AI. (This point was written anew on 2026-12-26, #1093.)
+  begin with 19 or 20, so that most lists of amounts stay; a list that still reads like an ID is taken out too, also when it
+  starts inside an amount ("12,784; 20,000; 15,000; 30,000"). Code does not find one in words, with letters or a raised digit between
+  its digits, with a digit too many or too few, two written in one piece (30 digits), one split over two messages, or one in the digits
+  of another script: such a number stays in the stored conversation or the note, and what the mask of P1 leaves
+  of it can reach the AI. (This point was written anew on 2026-12-26, #1093.)
 
 ## Alternatives rejected
 - A larger set of rules instead of a model: brittle in two languages, and each new phrase needs code.

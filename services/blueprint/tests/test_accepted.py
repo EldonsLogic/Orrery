@@ -151,8 +151,8 @@ def test_what_one_thread_remembers_is_no_rule_for_another(reads):
 
 def test_the_numbers_of_adr_0175_are_the_ones_in_the_code():
     """At most 500 digests, and at most 8 seconds. Only the text of `online_practice.py` is read: this package does not import the studio."""
-    waits = re.search(r"^YIELDS = ([\d.]+)\b", (REPO / "services/studio/online_practice.py").read_text(encoding="utf-8"), re.M)
-    assert accepted.MOST == 500 and float(waits[1]) == 8
+    waits = re.findall(r"^YIELDS\b[^#\n]*", (REPO / "services/studio/online_practice.py").read_text(encoding="utf-8"), re.M)
+    assert accepted.MOST == 500 and [w.strip() for w in waits] == ["YIELDS = 8.0"]  # the whole line up to its comment, and only one
 
 
 def test_the_memory_never_grows_past_its_limit():

@@ -41,6 +41,8 @@ from __future__ import annotations
 import contextvars
 import re
 
+from interview.catalog import without_personal
+
 from .errors import OwnerApprovalError
 from .ledger import SealedLog
 from .ports import CONFLICT_ROLES, KINDS, OWNER, REALMS, Principal
@@ -471,6 +473,7 @@ class OwnerApproval:
             text = clean_note(note)
             if len(text) > NOTE_LIMIT:
                 raise OwnerApprovalError("OA-001", "note")
+            text = clean_note(without_personal(text))  # no Emirates ID is sealed; cleaned again, as `_fold` reads only a clean note
             seen_b, seen_q = _dig(seen_blueprint_digest, "seen"), _dig(seen_quote_digest, "seen")
             if decision == "approve" and (type(confirmations) not in (list, tuple) or tuple(sorted(confirmations)) != CONFIRMATIONS):
                 raise OwnerApprovalError("OA-014")

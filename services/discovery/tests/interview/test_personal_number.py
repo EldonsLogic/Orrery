@@ -1,7 +1,9 @@
 """WEB-062: an Emirates ID has as many digits as a VAT number and is personal. No reader takes one as a registration number, and no AI sees
 one. The numbers are made up."""
 import json
+import re
 import time
+import unicodedata
 
 import pytest
 
@@ -61,13 +63,56 @@ def test_one_behind_other_numbers_is_found(before):
     assert without_personal(f"{before}784,1990,1234567,1") == f"{before}…"
 
 
+# Numbers in front that begin like an ID themselves: 15 digits counted from the first 784 end inside the real one.
+OVERLAPS = ["784, 1990, 12345, 784, 1990, 1234567, 1", "784-1990-12345, 784: 1990: 1234567: 1", "784-1990-12345 784-1990-1234567-1", "784, 2001, 784, 1990, 1234567, 1",
+            "784, 1990, 12, 784, 1990, 12, 784, 1990, 1234567, 1", "784 1990 1 784 2001 22 784 1985 333 784-1990-1234567-1", "784; " * 9 + "784; 1990; 1234567; 1",
+            "784-1990-12345 784-1990-1234567-1 784-1991-7654321-2"]
+
+
+@pytest.mark.parametrize("digits", SCRIPTS)
+@pytest.mark.parametrize("numbers", OVERLAPS)
+def test_a_number_in_front_that_begins_like_one_does_not_hide_it(numbers, digits):
+    numbers = numbers.translate(str.maketrans("0123456789", digits))
+    for clean in (without_personal(f"IDs {numbers} thanks"), hide_registration(f"IDs {numbers} thanks")):
+        assert not re.search("1234567|7654321", left(clean)) and clean.startswith("IDs ") and clean.endswith(" thanks")
+    assert without_personal(f"IDs {numbers} thanks").endswith("… thanks")  # nothing of its end stays
+
+
+def test_numbers_that_share_digits_leave_one_mark():
+    assert without_personal("IDs 784-1990-12345 784-1990-1234567-1 thanks") == "IDs … thanks"
+
+
+def test_two_in_a_row_leave_two_marks_and_the_words_between():
+    assert without_personal("784-1990-1234567-1 and 784-1991-7654321-2, 784, 1992, 1111111, 3.") == "… and …, …."
+
+
+@pytest.mark.parametrize("text,clean", [("12,784; 20,000; 15,000; 30,000", "12,…,000"), ("1,784, 2000, 1500, 3000", "1,…"), ("5,784,1990,1234567,1", "5,…"), ("1.784-1990-1234567-1", "1.…"),
+                                        ("12,784; 19,901; 23,456; 71", "12,…")])
+def test_one_behind_a_digit_and_a_sign_is_taken_out_also_when_it_could_be_an_amount(text, clean):
+    """12,784 may be an amount, or an ID behind the number 12: code cannot tell, so it does not keep it."""
+    assert without_personal(text) == clean
+
+
+@pytest.mark.parametrize("text", ["784199012345671784199112345672", "७८४-१९९०-१२३४५६७-१", "784-1990-1234567-a-1", "784-1990-1234567-²-1"])
+def test_what_the_readme_says_is_not_found(text):
+    """Two in one piece, digits of another script, a letter or a raised digit in between. If code learns one, the README and ADR-0139 change too."""
+    assert without_personal(text) is text
+
+
+def test_every_sign_that_is_neither_letter_nor_number_may_stand_between():
+    signs = [c for c in map(chr, range(0x3000)) if unicodedata.category(c)[0] in "PSZM"] + ["\u0640", "\n", "\t"]
+    assert len(signs) > 1500 and [c for c in signs if without_personal(f"784{c}1990{c * 5}1234567{c}1") != "…"] == []
+
+
 @pytest.mark.parametrize("amounts", ["784, 2000, 1500, 3000", "784.20, 1200.75, 3000", "784, +201012345678"])
 def test_what_reads_like_one_is_taken_out_too(amounts):
     """784 first, then 19 or 20, and 15 digits in all: code cannot tell, so it does not keep it."""
     assert without_personal(f"we sold {amounts}") == "we sold …"
 
 
-@pytest.mark.parametrize("text", ["7,8,4,1,9," * 1600, ("7" + " " * 20) * 400, "784" + " " * 8000, "784, 1990, 12" + "," * 8000, "784,199,012,345," * 500, "7 8 4 " * 1300])
+@pytest.mark.parametrize("text", ["7,8,4,1,9," * 1600, ("7" + " " * 20) * 400, "784" + " " * 8000, "784, 1990, 12" + "," * 8000, "784,199,012,345," * 500, "7 8 4 " * 1300,
+                                  *((x * 100_000)[:100_000] for x in ("7", "784", "1", "784 ", "784,", "784-1990-", "784, 1990, 12345, ", "7,8,4,1,9,9,0,", "7" + "," * 50, "7 8 4 1 9" + " " * 500, "٧٨٤، ")),
+                                  "784, 1990, 1234567" + "," * 100_000, "7" + " " * 100_000 + "8"])
 def test_a_long_text_is_read_in_no_time(text):
     start = time.perf_counter()
     without_personal(text)

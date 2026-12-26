@@ -544,6 +544,10 @@ def test_who_is_far_back_hears_when_to_ask_again_and_keeps_the_place(make, monke
     assert [b.call("GET", PATH).status for b in judges] == [200] * 5 and len(made) == 4 and slow.most == 1
 
 
+def test_the_wait_is_the_one_of_adr_0175():
+    assert online_practice.YIELDS == 8  # services/blueprint/tests/test_accepted.py reads the same line, but does not run for a change of the studio alone
+
+
 def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built, monkeypatch):
     b, ahead = jobs
     monkeypatch.setattr(online_practice, "YIELDS", 5)

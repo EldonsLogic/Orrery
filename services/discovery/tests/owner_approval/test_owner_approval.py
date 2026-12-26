@@ -440,6 +440,30 @@ def test_notes_are_cleaned_bounded_and_shown_as_untrusted_text():
     assert h["untrustedText"] is True and h["note"] == note and h["stale"] is False
 
 
+@pytest.mark.parametrize("number", ["784-1990-1234567-1", "784, 1990, 1234567, 1", "٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١", "784, 1990, 12345, 784, 1990, 1234567, 1", "784\u200b1990\u034f1234567\u200b1"])
+def test_an_emirates_id_in_a_note_is_neither_sealed_nor_shown(number):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    out = svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"my ID is {number} , call me", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert out["state"] == "changes_requested" and log_of(svc)[0]["body"]["data"]["note"] == "my ID is … , call me"
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == "my ID is … , call me"  # the sealed record reads back
+
+
+@pytest.mark.parametrize("note,kept", [("one \u034f two 784-1990-1234567-1", "one two …"), ("caf" + "e\u200d\u0301", "caf\u00e9")])
+def test_a_note_with_an_invisible_mark_in_it_still_reads_back(note, kept):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=note, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept
+
+
+def test_a_note_over_the_limit_is_refused_also_when_the_mask_would_shorten_it():
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    assert code(svc.decide, Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note="784-1990-1234567-1 " + "x" * 990,
+                seen_blueprint_digest=sb, seen_quote_digest=sq) == "OA-001"
+
+
 def test_note_length_is_refused_not_silently_cut_and_types_are_strict():
     svc, w, _ = build()
     sb, sq = seen(svc)

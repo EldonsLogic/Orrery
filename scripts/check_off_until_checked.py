@@ -425,9 +425,9 @@ def other_ways_on(tree):
                 if any(name in text for name in HOMES):
                     bad += [f"{p}, line {line}: {name} is used for more than a question about its value"
                             for line, name in sorted(set(second_changes(code, p)))]
-                if TEST_MACHINE in text or ITS_NAME in text:
-                    bad += [f"{p}, line {line}: {TEST_MACHINE} is used for more than the known question about it; "
-                            "a server that counts as a test machine has no locks" for line in sorted(set(test_machine_faults(code, p)))]
+                # Asked of the code as read, not of its text: "CHANGE\x5fENGINE_ENV" is the same name.
+                bad += [f"{p}, line {line}: {TEST_MACHINE} is used for more than the known question about it; "
+                        "a server that counts as a test machine has no locks" for line in sorted(set(test_machine_faults(code, p)))]
                 bad += [f"{p}, line {line}: {what}" for line, what in sorted(set(unreadable_ways(code)))]
         except Unreadable as e:
             bad.append(f"a file that names a switch cannot be read ({e})")

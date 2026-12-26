@@ -294,7 +294,8 @@ def test_the_names_of_a_test_machine_inside_a_question_do_not_grow(root, path, m
     'on = os.environ.get("CHANGE_ENGINE_ENV") != {"dev", "test"}', 'on = os.environ.get("CHANGE_ENGINE_ENV") in NAMES', 'env = os.environ.get("CHANGE_ENGINE_ENV", "")', 'on = "CHANGE_ENGINE_ENV" not in os.environ',
     'V = "CHANGE_ENGINE_ENV"\nos.environ[V] = "test"', "from .document_labels import ENGINE_ENV_VAR as V", 'ENGINE_ENV_VAR = "KIND"',
     'env = dict(os.environ, CHANGE_ENGINE_ENV="test")', 'env = f"CHANGE_ENGINE_ENV={kind}"',
-    'os.environb[b"CHANGE_ENGINE_ENV"] = b"test"', 'env = {b"CHANGE_ENGINE_ENV": b"test"}', 'args = [b"-eCHANGE_ENGINE_ENV=test"]'])
+    'os.environb[b"CHANGE_ENGINE_ENV"] = b"test"', 'env = {b"CHANGE_ENGINE_ENV": b"test"}', 'args = [b"-eCHANGE_ENGINE_ENV=test"]',
+    'os.environ["CHANGE\\x5fENGINE_ENV"] = "test"', 'os.putenv("CHANGE_" "ENGINE_ENV", "test")'])
 @pytest.mark.parametrize("path", ["infra/run.py", LABELS, STORE])
 def test_only_the_known_question_about_a_test_machine_is_fine(root, path, line):
     (root / path).parent.mkdir(parents=True, exist_ok=True)

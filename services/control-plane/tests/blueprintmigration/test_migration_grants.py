@@ -1,6 +1,6 @@
 """BPL-047 (Q-87, ADR-0117 Proposed): the control plane migrates a tenant's stored frozen Blueprint revision.
 
-The grant is built only from a verified staff human session with a fresh, spent step-up, the migrator role and an
+The grant is built only from a verified staff human session with a spent step-up ticket, the migrator role and an
 owner-approved support grant for the tenant; the service reads the stored revision itself, never a caller's copy;
 the verifier re-checks everything, the audit record and single use; the result is saved once, audited first."""
 import dataclasses
@@ -153,27 +153,7 @@ def test_the_migrator_role_is_required_fail_closed(w, roles):
     assert _code(e) == "MGV-003"
 
 
-def test_a_stale_step_up_cannot_issue(w):
-    staff = w.staff()
-    gid = w.support_grant(staff)
-    w.clock.advance(301)
-    with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
-    assert _code(e) == "MGV-004"
-
-
-def test_one_sign_in_issues_one_grant_whatever_tokens_it_minted(w):
-    staff, gid, _ = _issue(w)
-    second_token = w.staff("s-1")  # same sign-in time, a new session id
-    assert second_token.session_id != staff.session_id and second_token.auth_time == staff.auth_time
-    for caller in (staff, second_token):
-        with pytest.raises(MigrationGrantError) as e:
-            w.svc.issue(caller, gid, TENANT, w.bp_id, 1, "0.2.0")
-        assert _code(e) == "MGV-004"
-    assert _actions(w) == ["grant_issue_requested", "grant_issued"]
-
-
-def test_a_failed_audit_write_issues_nothing_and_keeps_the_step_up(w):
+def test_a_failed_audit_write_issues_nothing_and_a_new_code_works(w):
     staff = w.staff()
     gid = w.support_grant(staff)
     w.audit.fail_next_write()
@@ -186,10 +166,10 @@ def test_a_failed_audit_write_issues_nothing_and_keeps_the_step_up(w):
 def test_a_lost_record_race_leaves_only_the_request_event(w, monkeypatch):
     staff = w.staff()
     gid = w.support_grant(staff)
-    monkeypatch.setattr(w.records, "put_new", lambda rec, key: False)
+    monkeypatch.setattr(w.records, "put_new", lambda rec: False)
     with pytest.raises(MigrationGrantError) as e:
         w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
-    assert _code(e) == "MGV-004" and _actions(w) == ["grant_issue_requested"]
+    assert _code(e) == "MGV-007" and _actions(w) == ["grant_issue_requested"]
 
 
 def test_a_grant_whose_issued_event_and_void_both_failed_is_refused(w, monkeypatch):
@@ -250,17 +230,24 @@ def test_another_staff_session_cannot_spend_the_grant(w):
     assert _v(w, s2, w.support_grant(s2), TENANT)(grant) is False
 
 
-def test_a_step_up_gone_stale_before_use_is_refused(w):
+@pytest.mark.parametrize("wait, ok", [(299, True), (300, False)])
+def test_a_grant_runs_for_300_seconds_after_it_was_paid_for(w, wait, ok):
     staff, gid, grant = _issue(w)
-    w.clock.advance(301)
+    w.clock.advance(wait)
+    if ok:
+        assert w.svc.migrate_stored(staff, gid, TENANT, grant)["meta"]["buildState"] == "draft"
+        return
     assert _v(w, staff, gid, TENANT)(grant) is False
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-004" and _status(w, grant) == "issued"
 
 
 def test_an_expired_support_grant_stops_the_verifier(w):
     staff = w.staff()
     gid = w.support_grant(staff, duration=60)
     _, _, grant = _issue(w, staff=staff, gid=gid)
-    w.clock.advance(61)  # step-up still fresh, support grant over
+    w.clock.advance(61)  # the grant is still young, the support grant is over
     assert _v(w, staff, gid, TENANT)(grant) is False
 
 

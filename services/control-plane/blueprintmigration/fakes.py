@@ -18,7 +18,6 @@ class InMemoryGrantRecords:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._records: dict = {}
-        self._spent_step_ups: set = set()
         self._denials: set = set()
         self.fail_all = False  # test hook: every call raises, as a store outage would
 
@@ -26,20 +25,14 @@ class InMemoryGrantRecords:
         if self.fail_all:
             raise RuntimeError("grant record store unavailable")
 
-    def put_new(self, record, step_up_key: tuple) -> bool:
-        """Store a new record and spend its step-up in one step; False if either was already there."""
+    def put_new(self, record) -> bool:
+        """Store a new record; False if its `audit_ref` was already there."""
         self._check()
         with self._lock:
-            if record.audit_ref in self._records or step_up_key in self._spent_step_ups:
+            if record.audit_ref in self._records:
                 return False
             self._records[record.audit_ref] = record
-            self._spent_step_ups.add(step_up_key)
             return True
-
-    def step_up_spent(self, step_up_key: tuple) -> bool:
-        self._check()
-        with self._lock:
-            return step_up_key in self._spent_step_ups
 
     def get(self, audit_ref: str):
         self._check()

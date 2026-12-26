@@ -36,7 +36,7 @@ Unknown.
 - Review by a different model. ADR-0177 lists what only a real engine can prove; the exact bench steps are in the coordinator's result file.
 
 ## Fix round (review c301, RULES 42 PASS with M1 and L1 to L6)
-Fixer: Claude Opus 5.5 (Claude Code), one round. No posting, print, draft or cancel answer changed, and no new refusal.
+Fixer: Claude Opus 5.5 (Claude Code), one round; one comment line in `hooks.py` by the coordinator (Claude Opus 5.6). No posting, print or draft answer changed, and no new refusal; a cancel ends the same way but now saves the stored six facts (L6 below).
 - M1: a test ties `signed` to the pin for both files. A file that says reviewed under an unsigned pin is stamped `signed: false`, and the rate check is stamped `not_checked_rate_file_unsigned`.
 - L1: `changed_during_check` now stamps no version, no SHA-256 and `signed: false`, even when one of its reads was signed.
 - L2: an account file whose bytes are not the pinned file gets the new state `not_the_pinned_file`, and its SHA-256 is stamped. It still posts, as before.
@@ -44,3 +44,4 @@ Fixer: Claude Opus 5.5 (Claude Code), one round. No posting, print, draft or can
 - L4, L5: ADR-0177 now lists "its rate is not verified" under `rate_file_unusable`, and point 6 names the F4 words as the one difference. The compliance doc lists every word.
 - L6 (pre-existing): the same `before_cancel` line now also puts back the stored values of the six facts, as stored. This replaces the "open, not fixed here" note above for the six facts. The hidden record of who answered still keeps the caller's value at a cancel (not in the brief).
 - Tests: 301 pass across the 7 CMP-046 files (4 new). erp_030 label catalogue, erp_030 net total discount and erp_007 bilingual pass. All 12 one-change breaks of the new code turn a test red.
+- Fix-check, round 2 of 2 (Claude Sonnet 5.5, a different model of the same family), `ee084c59b..7fb0342c0`: M1 and L1 to L6 fixed, nothing new at Blocker or High, RULES 42 PASS for `5b6b7d8d8..7fb0342c0`. Old against new code over 182 cells differed only in the new state word. Two wording points about this log are corrected here. Not checked: a real engine.

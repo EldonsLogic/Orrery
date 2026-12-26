@@ -14,7 +14,6 @@ without a key.
 from __future__ import annotations
 
 import copy
-import functools
 import hashlib
 import hmac
 import json
@@ -79,7 +78,10 @@ MAX_DRAFT_ATTEMPTS = 3
 MAX_CLOCK_JUMP = timedelta(hours=1)
 HOST_SKEW = timedelta(minutes=5)
 DEFAULT_MIN_TENANTS = 2
-APPROVERS = 2                   # two different people, one of them a founder (Q-420, Eldon 2026-12-24 on PR 921, item 55)
+# two different people (Eldon 2026-12-24 on PR 921, item 55), one of them a founder (Eldon 2026-11-26, PR 372); both in Q-420
+APPROVERS = 2
+# history events that name who asked for the need and who attested something about it
+ASKED, ATTESTED = {"requested", "evidence_added"}, {"attested", "attested_plain"}
 MIN_KEY_BYTES = 32
 REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "other")
 REOPEN_REJECT_REASONS = {"quality", "other"}
@@ -172,29 +174,21 @@ def _key_ring(single: Any, ring: Any, active: Any) -> tuple[dict, str | None]:
     return keys, active or (list(keys)[-1] if keys else None)
 
 
+def _actors(rec: dict, events: set) -> set:
+    """Everyone the history names for these events, in lower case."""
+    return {h["actor"].lower() for h in rec["history"] if h["event"] in events}
+
+
 def _moves(rec: dict) -> int:
     """How often the status of the record changed."""
     return sum(h["from"] is not None for h in rec["history"])
 
 
-def _sealed(fn: Callable) -> Callable:
-    """One change at a time, so that two approvals at once cannot both pass the rules; `draft` lets go while the model is
-    asked. Reseal every record a mutating call touched, even when it raised half way."""
-    @functools.wraps(fn)
-    def wrapper(self, *a, **kw):
-        with self._lock:
-            self._dirty = set()
-            try:
-                return fn(self, *a, **kw)
-            finally:
-                for rid in self._dirty:
-                    self._seal(self._records[rid])
-                self._dirty = set()
-    return wrapper
-
-
 class ComponentRequests:
     """In-memory store and pipeline. A real store replaces `_records`; the rules stay here.
+
+    A change works on a copy (`_take`) and is stored whole, only when the stored record is still the version it was made
+    from (`_out`). What a real store must do for that is in README.md, "One change at a time".
 
     `integrity_key` is required to approve and to trust any stored approval: without it `approve` and the read of an
     approved record fail closed (CRQ-022). A key that is not bytes of 32 or more, an empty or non-text key id, an empty
@@ -222,10 +216,11 @@ class ComponentRequests:
         # the seal of the latest version of each record: a seal proves who wrote a copy, not that it is the newest. A real
         # store keeps these marks where whoever writes the records cannot write them
         self._latest: dict[str, str | None] = {}
+        # who asked for a request while it was approved: the approved record stays as it is, `reopen` writes them into it
+        self._asked_since: dict[str, dict[str, tuple]] = {}
         self._sessions: dict[tuple[str, str], str] = {}
         self._high: datetime | None = None
-        self._dirty: set[str] = set()
-        self._lock = threading.RLock()      # one process; several need a transaction per record (ADR-0065)
+        self._lock = threading.Lock()       # held only to compare and store, never while the host or a model is asked
 
     # reading: every read re-validates the stored record (shape, seal, draft digest)
     def get(self, request_id: str) -> dict:
@@ -265,7 +260,7 @@ class ComponentRequests:
     def _seal(self, rec: dict) -> None:
         """Seal under the active key id (a record is resealed under the new key on its next change after a rotation)."""
         rec["key_id"] = self._active
-        rec["seal"] = self._latest[rec["id"]] = self._mac(rec) if self._keys else None
+        rec["seal"] = self._mac(rec) if self._keys else None
 
     def _draft_digest(self, rec: dict, draft: dict) -> str:
         return digest(draft, self._derived(rec["draft_key_id"], b"draft-digest"))
@@ -298,8 +293,16 @@ class ComponentRequests:
         if r["draft"] is not None and (r["draft_key_id"] not in (self._keys or {None: 1}) or self._draft_digest(r, r["draft"]) != r["draft_digest"]):
             raise RequestError(codes.DRAFT_TAMPERED, "stored draft does not match its digest")
         if self._latest.get(request_id, "none") != r["seal"]:
-            raise RequestError(codes.NOT_LATEST, "this is not the latest version of the record")
+            with self._lock:                                    # `_out` stores a record and its mark together: look at both again
+                old = self._records.get(request_id) is r and self._latest.get(request_id, "none") != r["seal"]
+            if old:
+                raise RequestError(codes.NOT_LATEST, "this is not the latest version of the record")
+            return self._load(request_id)                       # it changed while it was read
         return r
+
+    def _take(self, request_id: Any) -> dict:
+        """A copy to change. Its seal tells `_out` which version it was made from."""
+        return copy.deepcopy(self._load(request_id))
 
     # clock: caller's, never earlier than the record's last event, bounded by the host clock when there is one
     def _tick(self, now: Any, rec: dict | None = None) -> str:
@@ -314,7 +317,6 @@ class ComponentRequests:
         return now
 
     # intake
-    @_sealed
     def intake(self, gap_request: Any, principal: Any, now: str) -> dict:
         """Turn one gap analysis component_request into a record. Returns {"outcome", "request"|"components"}.
 
@@ -334,13 +336,18 @@ class ComponentRequests:
         g = self._shape(gap_request)
         rid = f"CR-{g['request_key']}"
         if rid in self._records:
-            rec = self._load(rid)
+            rec = self._take(rid)
             if rec["need"]["kind"] != g["kind"] or rec["need"]["ref"] != g["need_ref"]:
                 raise RequestError(codes.MALFORMED_INTAKE, "request key does not belong to this need")
             self._tick(now, rec)
             self._sessions[(subject, session)] = tenant
             if rec["status"] not in codes.TERMINAL and self._add_evidence(rec, tenant, g["evidence"]):
                 self._event(rec, now, by, "evidence_added", detail={"tenant": tenant, "tenants": len(rec["tenants"])})
+            elif rec["status"] != codes.REFUSED and by.id.lower() not in _actors(rec, ASKED):       # who asks may not decide later
+                if rec["status"] == codes.APPROVED:
+                    return {"outcome": "duplicate", "code": codes.DUPLICATE,
+                            "request": self._out(rec, asked=(by, {"tenant": tenant, "asked_at": now}))}
+                self._event(rec, now, by, "requested", detail={"tenant": tenant})
             return {"outcome": "duplicate", "code": codes.DUPLICATE, "request": self._out(rec)}
         self._tick(now)
         found = self._in_library(g["kind"], g["need_ref"], g["ref_raw"])
@@ -356,7 +363,6 @@ class ComponentRequests:
                "classification": {"need_attested_by": None, "need_attested_at": None, "draft": None,
                                   "draft_attested_by": None, "draft_attested_at": None, "draft_attested_digest": None},
                "refusal": None, "approvals": [], "decision": None, "history": [], "key_id": None, "draft_key_id": None, "seal": None}
-        self._records[rid] = rec
         self._add_evidence(rec, tenant, g["evidence"])
         self._event(rec, now, by, "requested", detail={"tenant": tenant})
         self._gate_need(rec, now, by, g["need_ref"] == g["ref"])
@@ -450,11 +456,10 @@ class ComponentRequests:
         return sorted(out)
 
     # drafting
-    @_sealed
     def draft(self, request_id: str, now: str, actor: Actor) -> dict:
         """Ask the drafting port for a spec. Only a `requested` record can be drafted. The result is validated, not trusted.
         Nothing waits for the model: other changes go through meanwhile, and when this request went on, the answer is dropped."""
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         by = _check_actor(actor)
         self._need(rec, codes.REQUESTED, codes.DRAFTED)
@@ -463,29 +468,23 @@ class ComponentRequests:
             return self._out(rec)
         brief = {"instructions": INSTRUCTIONS, "request_id": rec["id"], "data": {"kind": rec["need"]["kind"], "ref": rec["need"]["ref"]},
                  "shape": copy.deepcopy(SHAPE), "fixed_fields": ["owner", "licence", "origin", "certification"]}
-        moves, raw, failed = _moves(rec), None, None
-        self._lock.release()                                  # nothing is changed yet; a withdrawal never waits for a model
+        moves, failed = _moves(rec), None
         try:
             raw = self._drafter.draft(brief)
-        except Exception as e:                                # judged below, once the record is known to be the same one
-            failed = e
-        finally:
-            self._lock.acquire()
-        rec = self._load(request_id)
-        if _moves(rec) != moves:                              # also when it was reopened: it is `requested` again, but anew
-            raise RequestError(codes.BAD_TRANSITION, "the request went on while the model was asked, so its answer is not kept")
-        now = self._tick(max(now, rec["history"][-1]["at"]), rec)            # evidence may have come in meanwhile
-        try:
-            if failed is not None:
-                raise failed
             if raw is None:
                 raise RequestError(codes.DRAFTER_FAILED, "the drafting port returned nothing")
             clean_draft = validate_draft(raw, rec["id"], self._fixed | self._engine_part(), self._library)
             self._provides_need(rec["need"], clean_draft)
         except RequestError as e:
-            return self._draft_failed(rec, now, by, e)
+            failed = e
         except Exception:                                       # a port may raise anything; none of it is trusted or shown
-            return self._draft_failed(rec, now, by, RequestError(codes.DRAFTER_FAILED, "the drafting port failed"))
+            failed = RequestError(codes.DRAFTER_FAILED, "the drafting port failed")
+        rec = self._take(request_id)                            # again: others went on while the model was asked
+        if _moves(rec) != moves:                                # also when it was reopened: it is `requested` again, but anew
+            raise RequestError(codes.BAD_TRANSITION, "the request went on while the model was asked, so its answer is not kept")
+        now = max(now, rec["history"][-1]["at"])                # evidence may have come in meanwhile
+        if failed:
+            return self._draft_failed(rec, now, by, failed)
         rec["draft_key_id"] = self._active
         rec["draft"], rec["draft_digest"], rec["drafted_by"] = clean_draft, self._draft_digest(rec, clean_draft), by.id
         rec["classification"]["draft"] = classify_draft(clean_draft, self._library)
@@ -516,14 +515,13 @@ class ComponentRequests:
         return self._out(rec)
 
     # human classification and review
-    @_sealed
     def attest_risk_class(self, request_id: str, reviewer: Actor, risk_class: str, now: str) -> dict:
         """A verified human reviewer records the risk class of a need or draft that was not provably plain.
 
         Only `plain` lets the request go on; any other class routes it to the human-built path. A human can never attest
         `plain` for a draft with a money-typed field. The attestation of a draft is bound to that draft's digest.
         """
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer)
         if rec["status"] != codes.NEEDS_CLASSIFICATION or risk_class not in RISK_CLASSES:
@@ -542,9 +540,8 @@ class ComponentRequests:
             self._move(rec, codes.DRAFTED, now, reviewer, "attested_plain", detail={"stage": "draft"})
         return self._out(rec)
 
-    @_sealed
     def submit_for_review(self, request_id: str, now: str, actor: Actor) -> dict:
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         by = _check_actor(actor)
         self._need(rec, codes.DRAFTED, codes.IN_REVIEW)
@@ -553,10 +550,9 @@ class ComponentRequests:
         rec["submitted_by"] = by.id
         return self._out(rec)
 
-    @_sealed
     def attest_generalisable(self, request_id: str, reviewer: Actor, now: str) -> dict:
         """A verified human reviewer records that the need is general (the model's rationale proves nothing, M5)."""
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer)
         if rec["status"] not in (codes.DRAFTED, codes.IN_REVIEW):
@@ -583,7 +579,6 @@ class ComponentRequests:
             raise RequestError(codes.CHECK_MISSING, "the check of what the factory would refuse is missing or failed")
         return {"items": items, "seen": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
-    @_sealed
     def approve(self, request_id: str, reviewer: Actor, now: str, seen: str | None = None) -> dict:
         """Record one human approval. The second one, by another person, approves the request; one of the two is a founder
         (Q-420). Never automatic; every approval re-checks the need and re-validates the stored draft. When there are
@@ -592,28 +587,40 @@ class ComponentRequests:
             raise RequestError(codes.INTEGRITY, "no integrity key configured: an approval cannot be trusted")
         if self._host_now is None:
             raise RequestError(codes.BAD_CLOCK, "approval needs a host clock to bound the time")
-        rec = self._load(request_id)
-        self._tick(now, rec)
-        self._human(rec, reviewer, approving=True)
-        self._need(rec, codes.IN_REVIEW, codes.APPROVED)
-        if reviewer.id.lower() in {a["by"].lower() for a in rec["approvals"]}:
-            raise RequestError(codes.SAME_APPROVER, "this person has approved it already: the second approval needs another person")
-        self._verify(rec)
+        asked = self._approvable(request_id, reviewer, now)     # what can be refused is refused before the host is asked
         founders = self.founder_ids()                           # the list of now, for both approvers
-        if rec["approvals"] and not founders & {reviewer.id.lower(), *(a["by"].lower() for a in rec["approvals"])}:
-            raise RequestError(codes.FOUNDER_NEEDED, "one of the two approvers must be a founder")
         told = self.warnings(request_id)
+        rec = self._approvable(request_id, reviewer, now)       # again: others may have decided while the host answered
+        if _moves(rec) != _moves(asked):
+            raise RequestError(codes.BAD_TRANSITION, "the request went on meanwhile: read it again, then decide")
+        given = [a["by"].lower() for a in rec["approvals"]]
+        if given and not founders & {reviewer.id.lower(), *given}:
+            raise RequestError(codes.FOUNDER_NEEDED, "one of the two approvers must be a founder")
         if told["items"] and seen != told["seen"]:
             raise RequestError(codes.WARNING_NOT_SEEN, "the factory would refuse this draft: show the warnings before the approval")
         known = {"detail": {"warnings": sorted({i["code"] for i in told["items"]})}} if told["items"] else {}
         covers = {"draft_digest": rec["draft_digest"], "need": dict(rec["need"])}
-        rec["approvals"].append({"by": reviewer.id, "at": now, **covers})
-        if len(rec["approvals"]) < APPROVERS:
+        if len(given) + 1 < APPROVERS:
             self._event(rec, now, reviewer, "approval_recorded", **known)
-            return self._out(rec)
-        self._move(rec, codes.APPROVED, now, reviewer, "approved", **known)
-        rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "approved", **copy.deepcopy(covers)}
+        else:
+            self._move(rec, codes.APPROVED, now, reviewer, "approved", **known)
+            rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "approved", **copy.deepcopy(covers)}
+        rec["approvals"].append({"by": reviewer.id, "at": now, **covers})
         return self._out(rec)
+
+    def _approvable(self, request_id: str, reviewer: Actor, now: str) -> dict:
+        """The record as it is now, when this person may approve it; otherwise the refusal."""
+        rec = self._take(request_id)
+        self._tick(now, rec)
+        self._human(rec, reviewer, approving=True)
+        self._need(rec, codes.IN_REVIEW, codes.APPROVED)
+        given = {a["by"].lower() for a in rec["approvals"]}
+        if reviewer.id.lower() in given:
+            raise RequestError(codes.SAME_APPROVER, "this person has approved it already: the second approval needs another person")
+        if given & self._involved(rec, approving=True):
+            raise RequestError(codes.SELF_APPROVAL, "who approved it has asked for it since: reject the request and open it again")
+        self._verify(rec)
+        return rec
 
     def founder_ids(self) -> set:
         """Who is a founder now, in lower case, or RequestError. Asked at every approval, draft and promotion: that an
@@ -627,9 +634,8 @@ class ComponentRequests:
             raise RequestError(codes.FOUNDER_NEEDED, "the list of founders is missing, empty or cannot be read")
         return {i.lower() for i in ids}
 
-    @_sealed
     def reject(self, request_id: str, reviewer: Actor, now: str, reason: str) -> dict:
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer)
         self._need(rec, codes.IN_REVIEW, codes.REJECTED)
@@ -639,12 +645,11 @@ class ComponentRequests:
         rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "rejected", "reason": reason}
         return self._out(rec)
 
-    @_sealed
     def withdraw(self, request_id: str, reviewer: Actor, now: str, reason: str) -> dict:
         """Take an approval back (Eldon on PR 921, item 60). Any verified human reviewer may, also one who asked, drafted or
         approved: stopping is not barred. Nothing is drafted or promoted from the request any more; candidates that exist
         already stay. The approvals stay in the record until a `reopen`."""
-        rec = self._load(request_id)
+        rec = self._take(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer, barred=False)
         if reason not in WITHDRAW_REASONS:
@@ -653,17 +658,20 @@ class ComponentRequests:
         rec["decision"] = {"by": reviewer.id, "at": now, "outcome": "withdrawn", "reason": reason}
         return self._out(rec)
 
-    @_sealed
     def reopen(self, request_id: str, reviewer: Actor, now: str) -> dict:
         """A human puts a parked (drafting_failed), quality-rejected or withdrawn request back to `requested`. Scope refusals
-        stay refused. Every attestation is cleared: nothing a human attested survives a reopen."""
-        rec = self._load(request_id)
+        stay refused. Every attestation is cleared: nothing a human attested survives a reopen. Who asked while it was approved
+        goes into the history now, so that they stay barred like everyone who asked."""
+        rec = self._take(request_id)
         self._tick(now, rec)
         self._human(rec, reviewer, barred=False)
         ok = rec["status"] in (codes.DRAFTING_FAILED, codes.WITHDRAWN) or (
             rec["status"] == codes.REJECTED and (rec["decision"] or {}).get("reason") in REOPEN_REJECT_REASONS)
         if not ok:
             raise RequestError(codes.BAD_TRANSITION, "only a parked, quality-rejected or withdrawn request can be reopened")
+        for by, detail in self._asked_since.get(request_id, {}).values():
+            if by.id.lower() not in _actors(rec, ASKED):
+                self._event(rec, now, by, "requested", detail=detail)
         self._move(rec, codes.REQUESTED, now, reviewer, "reopened")
         rec.update(draft=None, draft_digest=None, draft_attempts=0, drafted_by=None, submitted_by=None, approvals=[], decision=None,
                    generalisation={"attested_by": None, "attested_at": None},
@@ -675,12 +683,19 @@ class ComponentRequests:
         r = _check_actor(reviewer)
         if r.kind != "human" or r.verified is not True or not self._roles & set(r.roles):
             raise RequestError(codes.NOT_HUMAN, "only a verified human with a reviewer role may decide")
+        if barred and r.id.lower() in self._involved(rec, approving):
+            raise RequestError(codes.SELF_APPROVAL, "a requester, the drafter, the submitter or an attester may not decide")
+
+    @staticmethod
+    def _involved(rec: dict, approving: bool = False) -> set:
+        """Who may not decide, in lower case: everyone who asked for the need, the drafter and the submitter; for an approval
+        also everyone who attested the need, a draft or generalisation (R1). The record's fields keep the latest name only,
+        so the history is read too. It survives a `reopen`, and so does this."""
         who = [rec["requested_by"], rec.get("drafted_by"), rec.get("submitted_by")]
-        if approving:      # separation of duties: whoever attested the need, the draft or generalisation may not approve (R1)
+        if approving:
             c = rec["classification"]
             who += [c.get("need_attested_by"), c.get("draft_attested_by"), rec["generalisation"].get("attested_by")]
-        if barred and r.id.lower() in {x.lower() for x in who if x}:
-            raise RequestError(codes.SELF_APPROVAL, "the requester, drafter, submitter or an attester may not decide")
+        return {x.lower() for x in who if x} | _actors(rec, ASKED | ATTESTED if approving else ASKED)
 
     def _verify(self, rec: dict, final: bool = True) -> None:
         """Re-judge the need, re-validate the draft, check the human attestations. Fails closed."""
@@ -710,9 +725,22 @@ class ComponentRequests:
             raise RequestError(codes.NO_GENERALISATION, "too few distinct tenants and no human attestation")
 
     # status machine and history
-    def _out(self, rec: dict) -> dict:
+    def _out(self, rec: dict, asked: tuple | None = None) -> dict:
+        """Store the changed copy whole, with the mark of the latest version, and return another copy. Nothing is stored when
+        the stored record is no longer the version the change was made from. Without a key there is no seal to compare, and
+        nothing can be approved. `asked` is a new person who asked for an approved request."""
+        made_from = rec["seal"]                                 # None: a new record
         self._seal(rec)
-        return copy.deepcopy(rec)
+        out, last = copy.deepcopy(rec), _parse(rec["history"][-1]["at"])
+        with self._lock:
+            if self._records.get(rec["id"], {"seal": None})["seal"] != made_from:
+                raise RequestError(codes.BAD_TRANSITION, "the request changed at the same moment: read it again, then decide")
+            self._records[rec["id"]] = rec
+            self._latest[rec["id"]] = rec["seal"]
+            if asked:
+                self._asked_since.setdefault(rec["id"], {}).setdefault(asked[0].id.lower(), asked)
+            self._high = max(self._high, last) if self._high else last      # the clock moves only on a recorded event
+        return out
 
     def _need(self, rec: dict, frm: str, to: str) -> None:
         if rec["status"] != frm or to not in codes.TRANSITIONS.get(frm, ()):
@@ -728,9 +756,6 @@ class ComponentRequests:
                code: str | None = None, detail: dict | None = None) -> None:
         rec["history"].append({"seq": len(rec["history"]) + 1, "at": now, "actor": by.id, "actor_kind": by.kind, "event": event,
                                "from": frm, "to": to or rec["status"], "code": code, "detail": detail or {}})
-        t = _parse(now)
-        self._high = max(self._high, t) if self._high else t         # the clock moves only on a recorded event
-        self._dirty.add(rec["id"])
 
     def _refuse(self, rec: dict, now: str, by: Actor, code: str, detail: dict) -> None:
         self._move(rec, codes.REFUSED, now, by, "refused", code=code, detail=detail)

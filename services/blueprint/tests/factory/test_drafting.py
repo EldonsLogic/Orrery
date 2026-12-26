@@ -75,7 +75,7 @@ def forge(source, fn):
     rec["draft_digest"] = source._draft_digest(rec, rec["draft"])
     for x in (rec["decision"], *rec["approvals"]):
         x["draft_digest"] = rec["draft_digest"]
-    source._seal(rec)
+    CR.seal(source, CR.RID)
 
 
 def approve(source, r=None):

@@ -46,3 +46,10 @@ Unknown.
 
 ## Next step
 BPL-017: review, line-by-line read, then the live run when the gateway transport exists.
+
+## 2026-12-26: #1000 taken in after its review (281441a99)
+Tool and model: claude-code / claude-opus-5-6.
+- The merge of `bpl-016-two-approvers` clashed in five files. `factory/codegen/gate.py`, its README and `factory/README.md` stay as they are here: the shared gate (`approval.approved_record`) checks two people, the history and today's founder list, so the small check that #1000 added to the old codegen gate is not needed. `test_codegen_generate.py` stays deleted; its case of an approver that is not text is now a case of the shared gate, for both parts.
+- ADR-0065 items 1 and 7 have the sources of #1000. Item 3 names the log behind the answer on attested needs and says that no answer of Eldon to it is recorded.
+- Three notes of the second read of #1000 are closed: the approver that is not text (`test_drafting_approved_record.py`), a test that needs the store's lock around comparison and store (`test_overlapping_changes.py`), and a sentence in `component_request/README.md` on who can still reject.
+- New: two overlapping approvals of one person draft nothing, for both parts.

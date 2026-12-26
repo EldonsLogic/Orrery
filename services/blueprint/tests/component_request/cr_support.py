@@ -90,7 +90,13 @@ def forge(s, rid, fn, reseal=False):
     """Simulate a store writer; with reseal=True, one who also holds the integrity key."""
     fn(s._records[rid])
     if reseal:
-        s._seal(s._records[rid])
+        seal(s, rid)
+
+
+def seal(s, rid):
+    """Seal the stored record as it is now, and mark it as the latest version."""
+    s._seal(s._records[rid])
+    s._latest[rid] = s._records[rid]["seal"]
 
 
 AGENT = Actor("agent", "discovery-agent")

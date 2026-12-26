@@ -534,6 +534,22 @@ def test_one_approval_is_not_enough(env, tmp_path):
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, "status_in_review", tmp_path)
 
 
+def test_two_overlapping_approvals_of_one_person_draft_nothing(env, tmp_path):
+    s = at_status("in_review")
+    founders = s._founders
+
+    def other_click():                                                          # while the host looks up the founders
+        s._founders = founders
+        s.approve(RID, CR.REVIEWER, CR.T3)
+        return founders()
+    s._founders = other_click
+    with pytest.raises(RequestError) as e:
+        s.approve(RID, CR.REVIEWER, CR.T3)
+    assert e.value.code == C.SAME_APPROVER
+    e = env(source=s)
+    refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, "status_in_review", tmp_path)
+
+
 def _event(r, **kw):
     next(h for h in r["history"] if h["event"] == "approval_recorded").update(kw)
 
@@ -544,6 +560,8 @@ def _event(r, **kw):
     (lambda r: r["approvals"].append(dict(r["approvals"][0], by="reviewer-e")), "two_approvers_needed"),
     (lambda r: (r["approvals"][0].update(by=" Founder\u200b-B"), _event(r, actor=" Founder\u200b-B")), "two_approvers_needed"),
     (lambda r: (r["approvals"][0].update(by=""), _event(r, actor="")), "two_approvers_needed"),
+    (lambda r: (r["approvals"][0].update(by=None), _event(r, actor=None)), "two_approvers_needed"),                 # not text
+    (lambda r: (r["approvals"][0].update(by=7), _event(r, actor=7)), "two_approvers_needed"),
     (lambda r: r["approvals"][0].update(by="reviewer-e"), "two_approvers_needed"),          # no such event in the history
     (lambda r: _event(r, actor_kind="agent"), "two_approvers_needed"),
     (lambda r: r["approvals"].reverse(), "two_approvers_needed"),                           # the last one is not the decision

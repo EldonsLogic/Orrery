@@ -62,7 +62,7 @@ Codes `FDR-001` to `FDR-020` are listed in `approval.py` and explained in ADR-00
 Not told: what depends on the model's reply, on the approval itself or on who starts the draft. The library can change after the approval. The drafter checks everything again, so a warning permits nothing.
 
 ## Who approves
-Only the BPL-016 pipeline approves: two different verified human reviewers, one of them a founder, neither of them the requester, drafter, submitter or an attester (Q-420). A third person reviews the draft: promotion refuses both approvers (`PRM-002`, `reviewer_is_approver`). This module has no approval path, and a model reply that claims one is refused as malformed.
+Only the BPL-016 pipeline approves: two different verified human reviewers, one of them a founder, neither of them a requester, the drafter, the submitter or an attester (Q-420). A third person reviews the draft: promotion refuses both approvers (`PRM-002`, `reviewer_is_approver`). This module has no approval path, and a model reply that claims one is refused as malformed.
 
 ## Limits
 - **Tenants.** BPL-016 records are global: they hold hashed tenant references, name no owning tenant, and staff tokens carry no tenant. So any platform staff member can draft from any approved record, and a principal from any tenant is refused (`FDR-015`) before the record is read. Requests stay shared for all customers (Eldon, #921 item 54).

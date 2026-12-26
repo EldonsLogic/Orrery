@@ -38,3 +38,13 @@ Unknown.
 
 ## Next step
 The five items left in the BPL-017 row. First the host: it wires the store, the port, the founder list and the warnings check, and keeps the latest marks apart from the records. PLT-040 (partner) serves the screens and needs `warnings`, `seen`, `withdraw`, `reopen` and `approvals`.
+
+## 2026-12-26: #1018 taken in, with what #1000 changed after its review (281441a99)
+Tool and model: claude-code / claude-opus-5-6.
+- The store's own lock of this branch is gone (`_sealed`, `_dirty`, release and acquire in `draft`). `withdraw` and `reopen` work on a copy and store it whole, as every change does since #1000. An approval no longer holds the others while the founder list and the warnings check answer.
+- `approve` asks the warnings check next to the founder list and reads the record again after both.
+- The mark of the latest version is written together with the record, under the lock (`_out`). A reader that finds the two apart looks at both again under the lock; without that, a record that changed while it was read would be reported as an older copy (`CRQ-029`).
+- Who asks for a request while it is approved is barred after a withdrawal and a reopen. The approved record stays as it is; the store keeps the name (`_asked_since`) and `reopen` writes it into the history.
+- Tests: `test_overlapping_withdrawals.py`, ordered with events. It replaces `test_two_approvals_at_the_same_moment_follow_the_same_rules`, whose result now depended on timing. The tests of #1000 pass here unchanged.
+- ADR-0065 and `component_request/README.md` describe one way to store a change. The ADR names the log behind the answer on a missing `origin` and says that no answer of Eldon to it is recorded.
+- Seen, left as it is: the review screens gray out Approve only for the latest requester, drafter, submitter and attester, not for everyone the history names (`web/app/src/factory/model.ts`). The store refuses the others.

@@ -46,6 +46,10 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - #1007 taken in at `75402c990`: an event under a lost key holds only the people it could be about (contract section 5, ADR-0158 decision 10, Q-1005).
 - 1,657 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
 
+## Third read at `b6cf14c98` (Claude Sonnet 5.6: passed for its own lines, no finding; 2026-12-26)
+- #1007 taken in at `d9fc58760`: an event under a lost key closes the address it names, kept as a hash under a held key; the operator's step is gone. Contract section 5 item 2 and ADR-0158 decision 10 follow, still proposed; Q-1005 now asks both founders about the two limits. Clashes in the README, the store's table list and the open questions: both sides kept.
+- 1,652 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
+
 ## Tokens or cost
 Unknown.
 

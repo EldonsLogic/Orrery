@@ -9,16 +9,19 @@ has also checked the backups that name it.
 
 from .gate import address_hash, current_key, held_keys, key_check, single_address, usable_key
 
-HASHED = ("suppressions", "recipient_claims", "provider_messages", "unsubscribe_tokens")
+HASHED = ("suppressions", "events_waiting_for_key", "recipient_claims", "provider_messages", "unsubscribe_tokens")
 
 
 def record_key_check(store, tenant, version, key):
     """Write the check value of a key version that was just made, before the key is held. True if it was written.
 
-    Once only: a version that has one keeps it, so a wrong key put back later never becomes the right one.
+    Once only: a version that has one keeps it, so a wrong key put back later never becomes the right one. A version
+    without one that rows already name has lost it, and nothing here shows that ``key`` is the right one.
     """
     if not usable_key(key):
         raise ValueError("not a usable key")
+    if store.get("hash_key_checks", (tenant, version)) is None and any(rows_per_version(store, tenant).get(version, {}).values()):
+        raise ValueError("rows name this version: restore its check value from the backup")
     return store.claim("hash_key_checks", (tenant, version), key_check(tenant, version, key), None)
 
 

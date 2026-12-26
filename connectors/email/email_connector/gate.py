@@ -143,23 +143,11 @@ def _check_fields(send):
         raise SendRefused("invalid_request", "params")
 
 
-def waited_for(store, tenant, contact_ref, address, purpose):
-    """Whether a complaint, unsubscribe or hard bounce that waits for a lost key closes ``purpose`` for this person.
-
-    The row says whom it could be about and what it closes for them (webhook._keep_open). A contact on the address of
-    one who is held for it is held too.
-    """
-    for (owner, _), row in store.items("events_waiting_for_key"):
-        for ref, scope in row["holds"].items() if owner == tenant else ():
-            if scope in ("all", purpose) and (ref == contact_ref or (ref in row["atAddress"] and same_address(
-                    (store.get("contacts", (tenant, ref)) or {}).get("address"), address))):
-                return True
-    return False
-
-
 def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
+    A complaint, unsubscribe or hard bounce that waits for a lost key (webhook._keep_open) counts like an entry. The
+    waiting ones are read first: one that is applied meanwhile is on the list by the time the list is read.
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     "No" is said only when the keys that were read cover every active entry and the current version: a key change
     between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
@@ -168,7 +156,8 @@ def suppressed(store, tenant, address, purpose):
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
         keys = held_keys(store, tenant)
-        rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+        rows = [e for (owner, _), e in store.items("events_waiting_for_key") if owner == tenant]
+        rows += [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
         if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
             return True
         named = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} | ({current} if current else set())
@@ -529,9 +518,7 @@ def _recipient_check(store, tenant, send, contact_ref, contact, allowlist):
         return "invalid_request"
     if allowlist is not None and contact_ref not in allowlist:
         return "EML-012"
-    # The waiting events are read first: one that is applied meanwhile is on the list by the time the list is read.
-    if (waited_for(store, tenant, contact_ref, contact["address"], send["purpose"])
-            or suppressed(store, tenant, contact["address"], send["purpose"])):
+    if suppressed(store, tenant, contact["address"], send["purpose"]):
         return "EML-005"
     if send["purpose"] == "marketing":
         if contact.get("country") not in MARKETING_COUNTRIES:  # whatever consent is on record

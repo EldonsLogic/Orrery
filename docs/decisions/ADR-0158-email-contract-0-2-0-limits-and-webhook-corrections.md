@@ -24,7 +24,7 @@ Contract 0.2.0, sections 2, 4, 5, 10 and 11, with its schema:
 7. **What SNS signs (Q-973, proposed, open).** The text says that Amazon signs the time. `signedTimestamp` stays `false` for SES, because it stands for the short replay window: a repeated delivery may be older than that window and must still count. Its age is held to the dedup memory instead.
 8. **Could not check is 503 (Q-973, proposed, open).** 401 is only for a check that was made and failed.
 9. **Who changes the budget (proposed).** Only the platform changes a `send_budget`, the cap and the percentage alike, never the tenant or its users, and every change is audited. Otherwise a tenant could raise its own limit.
-10. **An event under a lost key, and our own clock (proposed).** A complaint, unsubscribe or hard bounce that can only be tied to a send whose address-hash key is not held is answered 503 and stays open. Until it is applied, or a person of Seshna settles it in an audited step, the people it could be about get no mail of the kind it closes; the rest of the tenant's mail goes on. Whom exactly it holds is Q-1005. A signed Amazon SNS message more than 300 seconds ahead is 503 too, because it shows that our own clock is behind.
+10. **An event under a lost key, and our own clock (proposed).** A complaint, unsubscribe or hard bounce that can only be tied to a send whose address-hash key is not held is answered 503 and stays open. Until it is applied, the address it names gets no mail of the kind it closes, whoever has it; the rest of the tenant's mail goes on. The address is kept as a hash under a key that is held, as section 7 keeps every address, and is no entry of the suppression list: whose event it is, is still read from our own claim only. If no key is held at all, the tenant's sends stay refused until the event is delivered again. Two limits are Q-1005: somebody whose address changed in between is not held at the new one, and the wait has no end if the key or the event never comes back. A signed Amazon SNS message more than 300 seconds ahead is 503 too, because it shows that our own clock is behind.
 
 ## Points open for both founders
 None is decided. Unless a point says otherwise, it is built or written as recommended.
@@ -33,7 +33,7 @@ None is decided. Unless a point says otherwise, it is built or written as recomm
 - **Which parent counts (Q-944). Recommended: the registrable domain.** The alternative, only a parent the customer has also connected, would let two subdomains of an unconnected parent have two allowances.
 - **Two tenants with different subdomains of one registrable domain (Q-944). Recommended: allowed**, for example a group with two companies, each with its own count. Decision 6 refuses only the same name. A mailbox provider may still judge the registrable domain as one (UNVERIFIED), so look at it again if one tenant's complaints hurt the other.
 - **Both corrections of section 5 (Q-973). Recommended: yes.** Decisions 7 and 8.
-- **Who changes the budget, and events under a lost key (decisions 9 and 10; Q-1005 for the second). Recommended: as written there.**
+- **Who changes the budget, and events under a lost key (decisions 9 and 10; the two limits of the second are Q-1005). Recommended: as written there.**
 - **When campaigns stop (Q-999)** and **how a verified domain becomes free again (Q-1004)**: not built, recommendation in the question.
 
 ## Alternatives rejected

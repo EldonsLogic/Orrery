@@ -296,7 +296,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     for (const id of ['receivables_aging', 'stock_on_hand', 'my_orders']) {
       await report(id, data.after, locale);
       for (const title of mine()) {
-        const scroller = table(title!).closest('[role="region"]')!;
+        const scroller = table(title!).parentElement!; // the box that scrolls; a named region only when it does
         const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === title)!;
         expect(heading, title!).toBeDefined();
         expect(scroller.contains(heading)).toBe(false);

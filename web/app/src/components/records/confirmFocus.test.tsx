@@ -106,7 +106,7 @@ describe.each(['en', 'ar'] as const)('payroll approval step (%s)', (l) => {
     expect(document.body.textContent).toContain(m.approvedNow);
   });
 
-  it('Cancel approves nothing and leaves focus on a button of the card; Escape does nothing', async () => {
+  it('Cancel approves nothing and returns focus to Approve; Escape does nothing', async () => {
     await mount(screen(), l);
     await press(button(m.approve));
     await key('Escape');
@@ -114,7 +114,6 @@ describe.each(['en', 'ar'] as const)('payroll approval step (%s)', (l) => {
     await press(button(m.cancel));
     expect(button(m.confirmApprove)).toBeUndefined();
     expect(document.body.textContent).not.toContain(m.approvedNow);
-    // the pressed button is reused as "Send back", as before this change
-    expect(document.activeElement).toBe(button(m.sendBack));
+    expect(document.activeElement).toBe(button(m.approve));
   });
 });

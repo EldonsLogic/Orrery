@@ -46,6 +46,9 @@ own account is not built yet (ADR-0148).
   its rate is not checked (the partner's "EE: A" of 2026-12-24, Eldon's "Q: C"), and its VAT typed by
   hand usually cannot print (review M1 on #1059, confirmed by the partner for VAT typed only as an
   amount, "8 to 10 ok"; beside a rate, line 4 of Eldon's side's read of #1059 at b2122741).
+* Once both files are signed, beside the VAT row only the VAT may carry tax on an account of type
+  Tax, or on one that cannot be read (``other_tax_on_tax_account``): the partner's answer to card 15,
+  2026-12-26, option A.
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -85,6 +88,7 @@ TYPED_BESIDE_VAT = "uae_tax_row_typed_beside_vat"
 UNTYPED = "uae_tax_row_account_type_blank"  # a typed amount on an account without a type ("OO: A")
 RATE_UNCHECKED = "uae_vat_rate_not_checked_draft"  # the draft warning while the rate pin is unsigned
 TYPED_UNCHECKED = "uae_vat_typed_not_printable_draft"  # the same, for a tax amount typed by hand
+OTHER_TAX = "uae_tax_row_on_other_tax_account"  # tax beside the VAT row on another account of type Tax
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
@@ -449,6 +453,22 @@ def typed_row_names(doc: Any, fm: Any, untyped: bool = False, rows: Rows | None 
     return names
 
 
+def other_tax_on_tax_account(doc: Any, fm: Any, vat_account: Any) -> bool:
+    """True when, beside the VAT row on ``vat_account``, a row with an amount, of any kind (a
+    percentage, a share of another row, an amount per piece), is on another account of type Tax or
+    on one that cannot be read (fail closed): Eldon's side's second read of #1027 (High); the
+    partner chose "refuse it when the invoice is booked, once the files are signed" (card 15, A). A rate that stands only in a line's ``item_tax_rate`` shows as
+    the row's amount, as the engine computes amounts before this check; a row with no amount (every
+    line at 0 or "N/A" under its account) adds no tax and posts. Accounts of another type
+    ("Chargeable", "Expense Account") still post ("V: B")."""
+    company = _get_attr_or_key(doc, "company")
+    # A row typed by hand (an amount per piece included) is judged by ``typed_rows``, not here.
+    return any(_get_attr_or_key(row, "account_head") != vat_account and _has_amount(row)
+               and _get_attr_or_key(row, "charge_type") in _RATE_KINDS
+               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
+               for row in _get_attr_or_key(doc, "taxes") or [])
+
+
 def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
     """``(rates, None, vat_row)``: each line's VAT rate read from the company's VAT account, and the
     VAT row; otherwise ``(None, code, None)``. An invoice where no tax row and no ``item_tax_rate``
@@ -503,8 +523,9 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
 
 
 __all__ = ["ACCOUNT_FILE", "NOT_APPLICABLE_LINE", "NOT_IN_BOOKS", "NOT_IN_FORCE", "NOT_NAMED", "NOT_PERCENTAGE",
-           "NUMBERED", "PINNED_ACCOUNT_FILE", "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING", "SUPPLY_DATE_FIELD",
-           "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE", "UNTYPED", "carries_rate", "company_account",
-           "draft_rate_warning", "fraction", "in_force", "item_tax_map", "line_rates", "named_account",
-           "named_number", "parse_account_file", "signed_accounts", "supply_day", "typed_code",
-           "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names", "typed_rows", "warn"]
+           "NUMBERED", "OTHER_TAX", "PINNED_ACCOUNT_FILE", "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING",
+           "SUPPLY_DATE_FIELD", "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE", "UNTYPED", "carries_rate",
+           "company_account", "draft_rate_warning", "fraction", "in_force", "item_tax_map", "line_rates",
+           "named_account", "named_number", "other_tax_on_tax_account", "parse_account_file", "signed_accounts",
+           "supply_day", "typed_code", "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names",
+           "typed_rows", "warn"]

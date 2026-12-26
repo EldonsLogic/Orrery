@@ -31,8 +31,9 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import (NUMBERED, TYPED_BESIDE_VAT, UNTYPED, carries_rate, draft_rate_warning, item_tax_map,
-                              line_rates, named_number, typed_code, typed_row_names, typed_rows, warn)
+from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, carries_rate, draft_rate_warning,
+                              item_tax_map, line_rates, named_number, other_tax_on_tax_account, typed_code,
+                              typed_row_names, typed_rows, warn)
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -428,7 +429,10 @@ def rate_refusals(doc: Any, fm: Any = None, typed: tuple[list, list] | None = No
       invoice with a tax amount typed on an account of type Tax (``typed_code``: beside a right VAT
       row its own words that name the row, rows "3, 5" of the read of #1027; with no row on the found
       VAT account ``uae_vat_row_missing``, Eldon's item 1 on #1049; else ``uae_vat_row_not_percentage``,
-      item 3), next to a wrong rate when there is one.
+      item 3), next to a wrong rate when there is one. Beside the VAT row, a row with an amount on
+      another account of type Tax, or on one that cannot be read, is refused too
+      (``uae_tax_row_on_other_tax_account``, next to a wrong rate when there is one): Eldon's side's
+      second read of #1027 (High), the partner's answer to card 15 (2026-12-26, A).
     * Once the pin says signed, in both cases, a tax amount typed on an account whose type is blank
       or cannot be read is refused with its own code (``UNTYPED``, the partner's "OO: A").
 
@@ -452,10 +456,12 @@ def rate_refusals(doc: Any, fm: Any = None, typed: tuple[list, list] | None = No
         # A VAT rate, or VAT typed as an amount on the VAT account or on any account of type Tax.
         codes = [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or on_tax else []
     else:
-        rates, code, _ = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
+        rates, code, vat_row = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
         wrong = ["uae_vat_rate_not_standard"] if {r for r in rates or [] if r != 0} - {standard} else []
+        # Once signed, only the VAT may be on an account of type Tax (second read of #1027, High; card 15, A).
+        other = vat_row is not None and other_tax_on_tax_account(doc, fm, _get_attr_or_key(vat_row, "account_head"))
         # A wrong rate and a typed row: both reasons at once (Eldon's item 1 on #1049).
-        codes = [code] if code else wrong + ([typed_code(doc, fm)] if on_tax else [])
+        codes = [code] if code else wrong + ([typed_code(doc, fm)] if on_tax else []) + ([OTHER_TAX] if other else [])
     return codes + ([UNTYPED] if untyped else [])
 
 

@@ -13,6 +13,7 @@ import { liveServices } from '../../lib/live';
 import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
+import { canManageUsers } from '../../settings/users/access';
 import { fixtureBlueprint } from '../../blueprint/fixture';
 import { fixtureData } from '../../records/fixture/rows';
 import { maySee as maySeeCrm } from '../crm/fixture';
@@ -31,6 +32,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   blueprint: 'workflow',
   approval: 'statusDone',
   branding: 'palette',
+  users: 'users',
   customer: 'users',
   item: 'package',
   sales_order: 'cart',
@@ -66,6 +68,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     // the decision screen exists only against the local demo host (WEB-062); fixture builds keep the link back
     if (liveServices() && canDecideBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'approval', label: t('approval'), href: '/approval/' });
+    if (canManageUsers(fixtureBlueprint, caller)) extra.push({ id: 'users', label: t('users'), href: '/settings/users/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };

@@ -1,4 +1,7 @@
-// Deny by default, by the same rule as the other settings screens: a role with isAdmin === true. The contract has no
-// separate "manage people" right (ADR-0007 item 12 speaks of invite permission), so none is made up here.
-// TODO(partner lane, gateway): the gateway must enforce this on read and write; this check only hides.
-export { canEditBranding as canManageUsers } from '../branding/access';
+// Deny by default, by the rule the server applies to this list (ADR-0159 item 2): an owner or an administrator of the
+// workspace. The contract has no separate "manage people" right (ADR-0007 item 12 speaks of invite permission), so none is
+// made up here. This check only hides the menu entry and the sample screen; on the real port the server decides.
+import type { Blueprint, Caller } from '../../blueprint/types';
+
+export const canManageUsers = (bp: Blueprint, caller: Caller): boolean =>
+  bp.roles.some((r) => (r.isAdmin === true || r.function === 'owner') && caller.roleIds.includes(r.id));

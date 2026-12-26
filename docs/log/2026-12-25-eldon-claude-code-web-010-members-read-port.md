@@ -1,0 +1,35 @@
+# Session log: web-010-members-read-port
+
+Date: 2026-12-25
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: WEB-010
+
+## Summary
+"Users and roles" gets its menu entry and a real reading route: an owner or admin of the company in the verified token reads its people, open invites and roles, whole or not at all. Changing a role is refused for everybody, because the role store does not exist (SEC-024).
+
+## Files touched
+- `services/control-plane/members/` and `tests/members/`: the rules, the route's status and body, the tests
+- `contracts/member-routes.json`: shape, refusals, limits and a worked example; the Python and the web tests both read it
+- `web/app/src/settings/users/`: the real port, off by default; the menu rule follows the server's (admin or owner)
+- `web/app/src/components/settings/users/LiveUsers.tsx`: the screen on the real port, without any sample data
+- `web/app/src/components/shell/SideNav.tsx`: the menu entry
+- `web/app/messages/*.json`: the texts in English and Arabic (the Arabic is unreviewed, ADR-0033)
+
+## Task trail
+- Looked for a role store on main: none. ADR-0060 item 15 forbids code that writes assignments before the store's design is accepted; SEC-024 and ADR-0087 are open, and #1002, #1020 and #1046 carry the rules in front of it. So the change route refuses.
+- `services/control-plane/identity/` is untouched, because those three pull requests and #1013 edit it. The list of a company's invites is therefore a reader handed in from outside.
+- The record is ADR-0159; 0155 to 0158 are taken by open pull requests.
+- Checked: 34 server tests and 128 web tests pass. 25 server guards and 24 web guards were taken out one at a time on a copy; each turns a test red. The first round found three server guards without a test (staff realm, the reader's own role store fault, an empty role list); they have one now.
+- Looked at the real screen in a browser with the contract's example as the server: English and Arabic, light and dark, desktop and phone, and the three refusals. No sideways scrolling, no page error.
+- First review (claude-sonnet-5-6) at `9f7d2ceeb`: security passed, one Medium and five Lows. All closed: long words break inside every text of the company; a hidden sign in an invite address shows as U+FFFD; a text that is cut says so; a try with a password only is logged with its person and company; tests for the empty label, the invite kind and the address limit; one limit of 1000 for the roles of a person and the places of a role in the server, the contract and the browser; the withdrawal of invites stands in the SEC-026 row and the one-or-two-people question is Q-975.
+- Q-41 already says that a sole owner approves no permission change of their own. The two ways out for a company with one owner would change that or ADR-0060 item 6, so ADR-0159 leaves the point open for both founders.
+
+## Decisions
+- [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed), with four answers on Eldon's side (general word); partner pending
+
+## Tokens or cost
+Unknown.
+
+## Next step
+The security review with another model, then Eldon's line-by-line read. The exact list of what is open stands in the WEB-010 row.

@@ -684,7 +684,8 @@
       "departments": "Departments",
       "reports": "Reports",
       "inbox": "Inbox",
-      "approval": "Owner approval"
+      "approval": "Owner approval",
+      "users": "Users and roles"
     },
     "workspace": {
       "label": "Workspace",
@@ -3524,7 +3525,7 @@
     "sample": "These are sample people. You can preview a role change, but you cannot save one yet.",
     "noAccess": {
       "title": "You do not have access",
-      "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
+      "body": "Only an owner or administrator of this workspace can see users and roles. Ask one of them."
     },
     "loading": "Loading users and roles…",
     "failed": "Users and roles could not be loaded. Try again.",
@@ -3585,7 +3586,31 @@
     "mustApprove": "{approvers} must approve.",
     "secondPerson": "A second person must approve.",
     "notOwn": "Nobody approves their own.",
-    "mayNeed": "May need an approval."
+    "mayNeed": "May need an approval.",
+    "live": {
+      "intro": "The people of this workspace, the invites that are still open, and the roles.",
+      "noChange": "Roles cannot be changed here yet.",
+      "signIn": {
+        "title": "Sign in again",
+        "body": "Your sign-in has ended, or it was made without the second step. Sign in again to see users and roles.",
+        "action": "Sign in"
+      },
+      "tooMany": "Too many requests in a short time. Wait a minute, then try again.",
+      "left": "Someone who has left is not on this list.",
+      "noName": "No name on record",
+      "closed": "Account switched off",
+      "invites": "Open invites",
+      "invitesNote": "Whoever receives an invite can join with it until it ends, even if the person who sent it has left.",
+      "noInvites": "No invite is open.",
+      "noAddress": "No address on record",
+      "email": "By email",
+      "phone": "By phone",
+      "until": "Open until {when}.",
+      "by": "Invited by <b>{name}</b>.",
+      "byLeft": "Invited by someone who has left.",
+      "roles": "Roles",
+      "rolesNote": "What each role may see and do is not shown here yet."
+    }
   },
   "demoDocuments": {
     "title": "Tax invoice and receipt",

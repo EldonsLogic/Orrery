@@ -6,8 +6,8 @@
 :lang(ar) .heading { line-height: var(--text-h1-line-ar); }
 .subTitle { font-family: var(--font-heading); font-size: var(--text-h2-size); line-height: var(--text-h2-line); font-weight: var(--text-h2-weight); }
 .name { font-family: var(--font-heading); font-size: var(--text-h3-size); line-height: var(--text-h3-line); font-weight: var(--text-h3-weight); }
-/* Names and role labels are company data and may be one long word. */
-.name, .facts dd, .rights { overflow-wrap: anywhere; }
+/* Names, places and role labels are company data and may be one long word. */
+.name, .muted, .facts dd, .rights { overflow-wrap: anywhere; }
 :lang(ar) .subTitle { line-height: var(--text-h2-line-ar); }
 :lang(ar) .name { line-height: var(--text-h3-line-ar); }
 .muted, .warn { max-inline-size: var(--measure); color: var(--color-text-muted); font-size: var(--text-label-size); line-height: var(--text-label-line); }

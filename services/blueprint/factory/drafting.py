@@ -141,7 +141,7 @@ def _json_fields(rel: str, content: str) -> None:
     except (ValueError, RecursionError):
         raise Refused(MALFORMED, "json_file")
     _no_engine(*_strings(doc))          # decoded, and before any hit that would quote a name from the file
-    _no_hostile(MALFORMED, *_strings(doc))
+    _no_hostile(MALFORMED, _strings(doc))
     _deny(RIGID, *_strings(doc))        # decoded: escapes (\\u007b, Arabic as \\u0636...) cannot hide a word or a mark
     stack = [doc]
     while stack:
@@ -193,9 +193,9 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
         raise Refused(MALFORMED, "too_big")
     _layout(out)
     # the manifest's `engineCompatibility` names the engine adapter by contract, with version numbers; everything else may not
-    texts = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(x for f in out for x in f)]
-    _no_engine(*texts)
-    _no_hostile(MALFORMED, *texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility"))))
+    texts, code = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(r for r, _ in out)], [c for _, c in out]
+    _no_engine(*texts, *code)
+    _no_hostile(MALFORMED, [*texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility")))], code)
     if any(posixpath.splitext(r)[1].casefold() not in FILE_TYPES for r, _ in out):   # .py and .json only here
         raise Refused(MALFORMED, "file_type")
     if m.get("provides") != expected_provides(req):    # exactly the requested need: no extra artifact or capability

@@ -633,8 +633,11 @@ def _took_part(r, event, by):
     lambda r, by: r["classification"].update(need_attested_by=by), lambda r, by: r["classification"].update(draft_attested_by=by),
     lambda r, by: r["generalisation"].update(attested_by=by),
     lambda r, by: _took_part(r, "requested", by), lambda r, by: _took_part(r, "evidence_added", by),
-    lambda r, by: _took_part(r, "attested", by), lambda r, by: _took_part(r, "attested_plain", by)],
-    ids=["requester", "drafter", "submitter", "need", "draft", "general", "asked", "evidence", "attested", "attested-plain"])
+    lambda r, by: _took_part(r, "attested", by), lambda r, by: _took_part(r, "attested_plain", by),
+    lambda r, by: _took_part(r, "drafted", by), lambda r, by: _took_part(r, "needs_classification", by),
+    lambda r, by: _took_part(r, "submitted", by)],
+    ids=["requester", "drafter", "submitter", "need", "draft", "general", "asked", "evidence", "attested", "attested-plain",
+         "drafted-before", "drafted-and-parked-before", "submitted-before"])
 @pytest.mark.parametrize("by", ["founder-b", "Reviewer-C", " Reviewer\u200b-c"], ids=["first", "second", "second-spelled-otherwise"])
 def test_an_approver_who_took_part_is_refused_here_too_even_when_the_seal_is_right(env, tmp_path, fn, by):
     s = store()

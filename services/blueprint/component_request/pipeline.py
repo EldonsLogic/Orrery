@@ -82,6 +82,7 @@ DEFAULT_MIN_TENANTS = 2
 APPROVERS = 2
 # history events that name who asked for the need and who attested something about it
 ASKED, ATTESTED = {"requested", "evidence_added"}, {"attested", "attested_plain"}
+MADE = {"drafted", "needs_classification", "submitted"}      # drafted, drafted but parked, submitted
 MIN_KEY_BYTES = 32
 REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "other")
 REOPEN_REJECT_REASONS = {"quality", "other"}
@@ -635,13 +636,13 @@ class ComponentRequests:
     @staticmethod
     def _involved(rec: dict, approving: bool = False) -> set:
         """Who may not decide, in lower case: everyone who asked for the need, the drafter and the submitter; for an approval
-        also everyone who attested the need, a draft or generalisation (R1). The record's fields keep the latest name only,
-        so the history is read too. It survives a `reopen`, and so does this."""
+        also everyone who attested the need, a draft or generalisation (R1), or who drafted or submitted an earlier draft. The
+        record's fields keep the latest name only, so the history is read too. It survives a `reopen`, and so does this."""
         who = [rec["requested_by"], rec.get("drafted_by"), rec.get("submitted_by")]
         if approving:
             c = rec["classification"]
             who += [c.get("need_attested_by"), c.get("draft_attested_by"), rec["generalisation"].get("attested_by")]
-        return {x.lower() for x in who if x} | _actors(rec, ASKED | ATTESTED if approving else ASKED)
+        return {x.lower() for x in who if x} | _actors(rec, ASKED | ATTESTED | MADE if approving else ASKED)
 
     def _verify(self, rec: dict, final: bool = True) -> None:
         """Re-judge the need, re-validate the draft, check the human attestations. Fails closed."""

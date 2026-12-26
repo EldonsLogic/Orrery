@@ -19,6 +19,7 @@ REG = {"platform": {(REQ["prompt_version"], "p_rules"): {"text": "Scheduled sale
        "tenant_config": {}, "tools": {}, "applied_revision": {},
        "active_releases": {"operate": {REQ["prompt_version"]}}}
 OWNER = Principal("t_acme", "u_1", ("sales",))
+CLASSES = dict(agent_classes=lambda t, role: ["C1", "C2"], person_class=lambda t, u: "C3")
 DAY = 86400
 
 
@@ -80,7 +81,7 @@ def make(port_kw=None, factory=None, roles=None, emit=None, defs=None, market_fo
     s = Scheduler(tool_defs=lambda t: defs if defs is not None else DEFS,
                   roles_of=roles or (lambda t, u: ("sales",)),
                   port_factory=factory or default_factory, clock=clock, emit=emit or events.append,
-                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch())
+                  market_for=market_for or (lambda t: "SA"), kill_switch=FakeKillSwitch(), **CLASSES)
     return s, clock, events, ports
 
 
@@ -690,7 +691,7 @@ def test_platform_errors_are_not_counted_as_the_schedules_fault():
             raise OSError("factory down")
         return fake_port(p, b, cls=Flaky)
     s = Scheduler(tool_defs=defs, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=Clock(0),
-                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch())
+                  emit=lambda e: None, market_for=lambda t: "SA", kill_switch=FakeKillSwitch(), **CLASSES)
     clock = s._clock
     sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
     day = 0
@@ -1031,7 +1032,7 @@ def test_an_unusable_settlement_reading_dates_spend_at_the_run_deadline():
         digest_agent(ctx)
         clock.t = math.nan
     rec = first_run(s, clock, clock_breaks)
-    assert (rec.outcome, rec.code) == ("failed", "run_timeout") and rec.cost > 0
+    assert (rec.outcome, rec.code) == ("failed", "clock_fault") and rec.cost > 0
     assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed: the latest it may count
 
 

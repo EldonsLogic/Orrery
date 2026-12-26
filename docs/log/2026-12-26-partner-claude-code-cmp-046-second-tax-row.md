@@ -22,6 +22,7 @@ On #1027 (head 11e42831): once both UAE VAT files are signed, a UAE invoice is r
 
 ## Decisions
 - None new; the partner's answer above. ADR-0148 not changed here.
+- Text round (same day, later): ADR-0148 now records this refusal in its excise point and in the "V: B" consequence (Tax or unreadable account refused once both files are signed; a blank type still posts), and `docs/compliance/uae-tax-invoice.md` no longer says posting checks "nothing more" than the VAT; no code changed.
 
 ## Tokens or cost
 Unknown.

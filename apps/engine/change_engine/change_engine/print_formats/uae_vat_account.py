@@ -46,9 +46,10 @@ own account is not built yet (ADR-0148).
   its rate is not checked (the partner's "EE: A" of 2026-12-24, Eldon's "Q: C"), and its VAT typed by
   hand usually cannot print (review M1 on #1059, confirmed by the partner for VAT typed only as an
   amount, "8 to 10 ok"; beside a rate, line 4 of Eldon's side's read of #1059 at b2122741).
-* Once both files are signed, beside the VAT row only the VAT may carry tax on an account of type
-  Tax, or on one that cannot be read (``other_tax_on_tax_account``): the partner's answer to card 15,
-  2026-12-26, option A.
+* Once both files are signed, beside the VAT row only the VAT may carry tax worked out from a rate
+  on an account of type Tax, or on one whose type is blank or cannot be read (``OTHER_TAX``, the
+  third list of ``tax_rows``): the partner's answer to card 15, 2026-12-26, option A. While the rate
+  pin says unsigned, a draft with two such rows is warned (``OTHER_TAX_UNCHECKED``).
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -89,6 +90,7 @@ UNTYPED = "uae_tax_row_account_type_blank"  # a typed amount on an account witho
 RATE_UNCHECKED = "uae_vat_rate_not_checked_draft"  # the draft warning while the rate pin is unsigned
 TYPED_UNCHECKED = "uae_vat_typed_not_printable_draft"  # the same, for a tax amount typed by hand
 OTHER_TAX = "uae_tax_row_on_other_tax_account"  # tax beside the VAT row on another account of type Tax
+OTHER_TAX_UNCHECKED = "uae_tax_rows_other_tax_account_draft"  # the same, warned on a draft while unsigned
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
@@ -317,7 +319,8 @@ def _account_type(fm: Any, company: Any, head: Any) -> str | None:
 Rows = list[tuple[int, Any]]
 
 
-def typed_rows(doc: Any, fm: Any, rated: bool | None = None) -> tuple[Rows, Rows]:
+def tax_rows(doc: Any, fm: Any, rated: bool | None = None, shares: bool = False,
+             vat_head: Any = None) -> tuple[Rows, Rows, Rows]:
     """(position among all tax rows, row) of each tax row with an amount typed by hand (type
     "Actual", "On Item Quantity", blank or unknown): those on an account of type Tax, and those on an
     account whose type is blank or cannot be read (fail closed). Each row's account type is read once,
@@ -325,17 +328,31 @@ def typed_rows(doc: Any, fm: Any, rated: bool | None = None) -> tuple[Rows, Rows
     read of #1059); one check takes every answer, its row names included, from one call. A row of a
     kind computed as a share (``_RATE_KINDS``) is skipped only when the invoice carries a rate
     (``carries_rate``, read once; ``rated`` gives it): with no rate anywhere its amount came from no
-    rate, so it is judged as typed (line 1 of Eldon's side's read of #1059 at b2122741)."""
-    company, on_tax, untyped = _get_attr_or_key(doc, "company"), [], []
+    rate, so it is judged as typed (line 1 of Eldon's side's read of #1059 at b2122741).
+
+    With ``shares``, the third list: each such share row with an amount, when the invoice carries a
+    rate, on an account of type Tax or of a blank or unreadable type, read in the same pass (a second
+    read could fail where this one did not); a row on ``vat_head``, the VAT row's own account, is
+    neither read nor listed. Beside the VAT row these are refused once signed (``OTHER_TAX``, card 15,
+    A). Without ``shares`` the third list is empty and share rows are not read."""
+    company, on_tax, untyped, beside = _get_attr_or_key(doc, "company"), [], [], []
     rated = carries_rate(doc) if rated is None else rated
     for index, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
-        if (rated and _get_attr_or_key(row, "charge_type") in _RATE_KINDS) or not _has_amount(row):
+        share = rated and _get_attr_or_key(row, "charge_type") in _RATE_KINDS
+        head = _get_attr_or_key(row, "account_head")
+        if not _has_amount(row) or (share and (not shares or (vat_head is not None and head == vat_head))):
             continue
-        kind = _account_type(fm, company, _get_attr_or_key(row, "account_head"))
-        if kind == _TAX_TYPE:
-            on_tax.append((index, row))
-        elif kind in (None, ""):
-            untyped.append((index, row))
+        kind = _account_type(fm, company, head)
+        if kind not in (None, "", _TAX_TYPE):
+            continue
+        (beside if share else on_tax if kind == _TAX_TYPE else untyped).append((index, row))
+    return on_tax, untyped, beside
+
+
+def typed_rows(doc: Any, fm: Any, rated: bool | None = None) -> tuple[Rows, Rows]:
+    """The first two lists of ``tax_rows``: rows typed by hand on an account of type Tax, and on one
+    whose type is blank or cannot be read."""
+    on_tax, untyped, _ = tax_rows(doc, fm, rated)
     return on_tax, untyped
 
 
@@ -375,18 +392,24 @@ def draft_rate_warning(doc: Any, fm: Any) -> list[str]:
     on an account of another type can cancel the typed amount, and the print compares only the
     totals (review F7 on the own-account slice). ``rated=True`` below: the rows computed as a share
     are never typed here; with no rate their amount is 0 by the time this ``validate`` hook runs
-    (``taxes_and_totals.py`` lines 391-397, 587, 15.129.2)."""
+    (``taxes_and_totals.py`` lines 391-397, 587, 15.129.2). ``OTHER_TAX_UNCHECKED`` when two or more
+    rows worked out from a rate carry tax on accounts of type Tax, or of a blank or unreadable type:
+    the VAT row cannot be told apart before the account file is signed, so the words say "if one of
+    them is not the VAT" (card 15, A)."""
     if _rates.pinned_signed():
         return []
     rated = carries_rate(doc)
-    typed = [row for _, row in sum(typed_rows(doc, fm, rated=True), [])
-             if _get_attr_or_key(row, "charge_type") != "On Item Quantity"]
+    on_tax, untyped, beside = tax_rows(doc, fm, rated=True, shares=rated)  # one read per row
+    typed = [row for _, row in on_tax + untyped if _get_attr_or_key(row, "charge_type") != "On Item Quantity"]
     try:  # read as the print reads it (``uae_invoice_routing._refusals``)
         total = sum(map(_amount, typed), Decimal(0)) if rated else _doc_num_to_dec(
             _get_attr_or_key(doc, "total_taxes_and_charges", 0), "total_taxes_and_charges")
     except (ValueError, TypeError, ArithmeticError):
         total = None
-    return ([RATE_UNCHECKED] if rated else []) + ([TYPED_UNCHECKED] if typed and total != 0 else [])
+    # Two rows worked out from a rate on such accounts (card 15, A): whichever is the VAT row, once
+    # signed the invoice is refused (the second row, two VAT rows, or no VAT row).
+    return ([RATE_UNCHECKED] if rated else []) + ([TYPED_UNCHECKED] if typed and total != 0 else []) \
+        + ([OTHER_TAX_UNCHECKED] if len(beside) > 1 else [])
 
 
 def warn(fm: Any, codes: list[str]) -> None:
@@ -453,22 +476,6 @@ def typed_row_names(doc: Any, fm: Any, untyped: bool = False, rows: Rows | None 
     return names
 
 
-def other_tax_on_tax_account(doc: Any, fm: Any, vat_account: Any) -> bool:
-    """True when, beside the VAT row on ``vat_account``, a row with an amount, of any kind (a
-    percentage, a share of another row, an amount per piece), is on another account of type Tax or
-    on one that cannot be read (fail closed): Eldon's side's second read of #1027 (High); the
-    partner chose "refuse it when the invoice is booked, once the files are signed" (card 15, A). A rate that stands only in a line's ``item_tax_rate`` shows as
-    the row's amount, as the engine computes amounts before this check; a row with no amount (every
-    line at 0 or "N/A" under its account) adds no tax and posts. Accounts of another type
-    ("Chargeable", "Expense Account") still post ("V: B")."""
-    company = _get_attr_or_key(doc, "company")
-    # A row typed by hand (an amount per piece included) is judged by ``typed_rows``, not here.
-    return any(_get_attr_or_key(row, "account_head") != vat_account and _has_amount(row)
-               and _get_attr_or_key(row, "charge_type") in _RATE_KINDS
-               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
-               for row in _get_attr_or_key(doc, "taxes") or [])
-
-
 def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
     """``(rates, None, vat_row)``: each line's VAT rate read from the company's VAT account, and the
     VAT row; otherwise ``(None, code, None)``. An invoice where no tax row and no ``item_tax_rate``
@@ -523,9 +530,9 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
 
 
 __all__ = ["ACCOUNT_FILE", "NOT_APPLICABLE_LINE", "NOT_IN_BOOKS", "NOT_IN_FORCE", "NOT_NAMED", "NOT_PERCENTAGE",
-           "NUMBERED", "OTHER_TAX", "PINNED_ACCOUNT_FILE", "RATE_UNCHECKED", "ROWS_SEVERAL", "ROW_MISSING",
-           "SUPPLY_DATE_FIELD", "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE", "UNTYPED", "carries_rate",
+           "NUMBERED", "OTHER_TAX", "OTHER_TAX_UNCHECKED", "PINNED_ACCOUNT_FILE", "RATE_UNCHECKED", "ROWS_SEVERAL",
+           "ROW_MISSING", "SUPPLY_DATE_FIELD", "TYPED_BESIDE_VAT", "TYPED_UNCHECKED", "UNREADABLE", "UNTYPED", "carries_rate",
            "company_account", "draft_rate_warning", "fraction", "in_force", "item_tax_map", "line_rates",
-           "named_account", "named_number", "other_tax_on_tax_account", "parse_account_file", "signed_accounts",
-           "supply_day", "typed_code", "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names",
+           "named_account", "named_number", "parse_account_file", "signed_accounts", "supply_day", "tax_rows",
+           "typed_code", "typed_on_tax_account", "typed_on_untyped_account", "typed_row_names",
            "typed_rows", "warn"]

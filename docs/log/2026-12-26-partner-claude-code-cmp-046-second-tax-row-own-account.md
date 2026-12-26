@@ -1,0 +1,31 @@
+# Session log: cmp-046-second-tax-row-own-account
+
+Date: 2026-12-26
+Author: partner
+Tool and model: claude-code / Claude Opus 5.5 (implementation sub-agent of the coordinator; advisor called)
+Plan IDs: CMP-046
+
+## Summary
+On the own-account slice on top of #1059 (head fe4963af): merged the card 15 change of #1027 and #1049, then made it fit this slice.
+
+- Decided (quoted, nothing more claimed): the partner answered card 15 ("a second tax line on a UAE invoice") in chat on 2026-12-26, word for word "go on, proceed with the recommendations". The recommended option was A: refuse it when the invoice is booked, once the files are signed. The one honest case the card named is a company that charges excise tax as a percentage, which waits until an accountant says how excise is booked.
+- Other honest invoices it stops (in `docs/compliance/uae-tax-invoice.md`): a levy charged as a percentage on an account of type Tax (UNVERIFIED whether such levies are invoiced this way); a correction row with a percentage on an account of type Tax; any of these when the rate stands only in the item's tax template. On this slice also the same on an account whose type is blank.
+- Merge: a wrong rate, the typed row's code and the second-row code are given side by side; a per-piece row is judged as typed here, so it gets its one typed code.
+- Second commit: `tax_rows` reads each row's account type once and returns three lists (typed on Tax, typed on a blank or unreadable type, rows worked out from a rate beside the VAT row); the VAT row's own account is not read; blank and unreadable types count; the message names the rows from that same read, never the VAT row; while the rate pin is unsigned, a draft with two or more such rows is warned (`uae_tax_rows_other_tax_account_draft`, Arabic unreviewed). `other_tax_on_tax_account` (a second read) is gone. One expectation turned on purpose: a percentage on an account without a type beside the VAT row is now refused once signed.
+
+## Files touched
+- `print_formats/uae_vat_account.py` (`tax_rows`, `typed_rows`, `draft_rate_warning`, `OTHER_TAX_UNCHECKED`), `print_formats/uae_invoice_facts.py` (`rate_refusals`, `_rate_refusals`, `check_before_posting`), `i18n/document_labels.json` (1 label widened, 1 new).
+- Tests: `test_cmp_046_draft_warning.py` (+7 tests, 1 turned), `test_cmp_046_vat_rate_print.py` (per-piece case), `test_erp_030_label_catalogue.py` (hashes).
+- `docs/compliance/uae-tax-invoice.md`; the two earlier logs of today arrive by the merge.
+
+## Tests
+- CMP-046 files: 283 OK. `test_erp_030_label_catalogue.py`: 12 OK. Six changes each turn the new tests red when made (blank or unreadable type not counted, names from a second read, the VAT row read and listed, no second-row code, no draft sentence). No bench.
+
+## Decisions
+- None new. ADR-0148 not changed here.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+- Review by a different model of the three branches. ADR-0148's open item on the second percentage row is now stale and needs its own edit.

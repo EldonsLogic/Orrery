@@ -15,6 +15,10 @@
 * The own-account slice (coordinator 287): the VAT account file names a number per period (Eldon's
   Medium 3 on #982); an amount per piece and a computed row without any rate are judged as typed;
   the Lows of Eldon's side's reads at b2122741 and of its second reads.
+* Card 15 (the partner, 2026-12-26, "go on, proceed with the recommendations"; recommended option A):
+  once signed, a second row worked out from a rate on another account of type Tax, or of a blank or
+  unreadable type, beside the VAT row is refused at posting; the rows are named from the same read;
+  while the rate pin is unsigned a draft with two such rows is warned.
 Synthetic data only.
 """
 
@@ -353,12 +357,12 @@ class TestATypedAmountOnAnAccountWithoutAType(unittest.TestCase):
         self.assertEqual(self._refusals(_invoice(taxes=[_vat_row(), _typed()])),
                          ["uae_standard_rate_unavailable", UNTYPED])
 
-    def test_a_percentage_on_an_account_without_a_type_is_left_as_it_was(self):
-        # Read, not changed: beside a right VAT row it posts (the print refuses the totals); alone, the
-        # VAT row is missing.
+    def test_a_percentage_on_an_account_without_a_type_is_refused_beside_vat(self):
+        # Beside a right VAT row it is refused once signed since card 15 (A) (the print refuses the
+        # totals too); alone, the VAT row is missing.
         use_signed_vat_copy(self)
         share = _record(rate=2.0, account_head="Shipping & Handling - SC", charge_type="On Net Total", tax_amount=4.0)
-        self.assertEqual(self._refusals(_invoice(taxes=[_vat_row(), share])), [])
+        self.assertEqual(self._refusals(_invoice(taxes=[_vat_row(), share])), [account.OTHER_TAX])
         self.assertEqual(self._refusals(_invoice(taxes=[share])), ["uae_vat_row_missing"])
         with mock.patch.object(routing, "_load_ae_pack", return_value=_pack()), \
                 self.assertRaises(routing.UaeInvoiceNotPrintable) as printed:
@@ -601,6 +605,139 @@ class TestTheLowsOfTheReadsAtB2122741(unittest.TestCase):
                 self.assertIn(code, UNREVIEWED_ARABIC_LABELS)
                 self.assertNotIn(code, account.NUMBERED)
         self.assertIn("rate 0 %", DOCUMENT_LABELS[account.NOT_APPLICABLE_LINE][1])
+
+
+def _share(head="VAT 5% - SC", description="City levy", **fields):
+    """A second row worked out from a rate: 2 % of the net amount."""
+    return _record(**{"account_head": head, "charge_type": "On Net Total", "rate": 2.0, "tax_amount": 4.0,
+                      "tax_amount_after_discount_amount": 4.0, "description": description, **fields})
+
+
+class TestASecondRowWorkedOutFromARateIsRefusedOnceSigned(unittest.TestCase):
+    """Card 15, A: beside the VAT row, a row worked out from a rate with an amount on another account
+    of type Tax, or of a blank or unreadable type, is refused when the invoice is posted, once signed."""
+
+    ROWS = DOCUMENT_LABELS["uae_tax_row_typed_rows"][1]
+    HEADS = ("VAT 5% - SC", "Shipping & Handling - SC", "Unknown - SC")  # Tax, blank, cannot be read
+
+    def _post(self, doc, engine=None):
+        engine = engine or _engine()
+        try:
+            facts.check_before_posting(doc, frappe_module=engine)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    def test_tax_blank_and_unreadable_types_refused_in_every_kind_once_signed(self):
+        for kind in ("On Net Total", "On Previous Row Amount", "On Previous Row Total"):
+            for head in self.HEADS:
+                with self.subTest(kind=kind, head=head):
+                    _signed(self, "both")
+                    doc = _invoice(taxes=[_vat_row(), _share(head, charge_type=kind, row_id=1)])
+                    self.assertEqual(facts.rate_refusals(doc, _engine()), [account.OTHER_TAX])
+        keyed = _item(item_tax_rate='{"VAT 5% - SC": 15}')  # the rate only in the item's tax template
+        doc = _invoice(items=[keyed], taxes=[_vat_row(), _share(rate=0.0, tax_amount=30.0,
+                                                                tax_amount_after_discount_amount=30.0)])
+        self.assertEqual(facts.rate_refusals(doc, _engine()), [account.OTHER_TAX])
+        zero = _invoice(items=ZERO, taxes=[_vat_row(0.0, 0.0), _share("Shipping & Handling - SC", rate=15.0)])
+        self.assertEqual(facts.rate_refusals(zero, _engine()), [account.OTHER_TAX])
+
+    def test_unchanged_while_unsigned_and_other_types_still_post(self):
+        for state, extra in (("neither", []), ("account", []), ("rate", ["uae_vat_account_not_named"])):
+            for head in self.HEADS:
+                with self.subTest(state=state, head=head):
+                    _signed(self, state)
+                    doc = _invoice(taxes=[_vat_row(), _share(head)])
+                    self.assertEqual(facts.rate_refusals(doc, _engine()), extra)
+        _signed(self, "both")
+        for name, taxes in {"7 % fee on Chargeable": [_vat_row(), _share("Fees - SC", rate=7.0)],
+                            "share on Expense Account": [_vat_row(), _share("Office - SC")],
+                            "a row without an amount": [_vat_row(), _share(tax_amount=0.0,
+                                                                           tax_amount_after_discount_amount=0.0)],
+                            "VAT alone": [_vat_row()]}.items():
+            with self.subTest(name=name):
+                self.assertEqual(facts.rate_refusals(_invoice(taxes=taxes), _engine()), [])
+                self.assertIsNone(self._post(_invoice(taxes=taxes)))
+
+    def test_every_reason_at_once_and_the_rows_named_never_the_vat_row(self):
+        _signed(self, "both")
+        doc = _invoice(taxes=[_vat_row(15.0, 30.0, description="Output VAT"), _typed("VAT 5% - SC", description="Fee"),
+                              _share("Shipping & Handling - SC", description="Tourism levy"), _share(description="")])
+        self.assertEqual(facts.rate_refusals(doc, _engine()),
+                         ["uae_vat_rate_not_standard", TYPED, account.OTHER_TAX])
+        words = self._post(doc)
+        self.assertIn(f'{DOCUMENT_LABELS[account.OTHER_TAX][1]} {self.ROWS} "Tourism levy", #4', words)
+        self.assertIn(f'{DOCUMENT_LABELS[TYPED][1]} {self.ROWS} "Fee"', words)
+        self.assertNotIn("Output VAT", words)
+        self.assertNotIn("2210", words)
+
+    def test_a_read_that_fails_once_refuses_and_names_the_row_each_type_read_once(self):
+        _signed(self, "both")
+        doc = _invoice(taxes=[_vat_row(), _share("Fees - SC", description="Freight share")])
+        engine, reads = _engine(), []
+        site = engine.db.get_all
+
+        def get_all(doctype, filters, fields):  # the type read fails the first time only
+            if set(filters) == {"name", "company"}:
+                reads.append(filters["name"])
+                if len(reads) == 1:
+                    raise RuntimeError("read failed")
+            return site(doctype, filters, fields)
+        engine.db.get_all = get_all
+        words = self._post(doc, engine)
+        self.assertIn(f'{DOCUMENT_LABELS[account.OTHER_TAX][1]} {self.ROWS} "Freight share"', words)
+        self.assertEqual(reads, ["Fees - SC"])  # read once; the VAT row's own account is not read
+        counted, reads[:] = _engine(), []
+        counted.db.get_all = get_all
+        reads.append("primed")  # no failure this time: every type read once
+        self.assertEqual(self._post(_invoice(taxes=[_vat_row(), _share("Fees - SC"), _typed("Freight - SC")]),
+                                    counted), None)
+        self.assertEqual(reads, ["primed", "Fees - SC", "Freight - SC"])
+
+    def test_the_words_and_the_draft_sentence(self):
+        english = DOCUMENT_LABELS[account.OTHER_TAX][1]
+        self.assertIn("whose type is blank or cannot be read", english)
+        self.assertNotIn("per piece", english)
+        for code in (account.OTHER_TAX, account.OTHER_TAX_UNCHECKED):
+            with self.subTest(code=code):
+                self.assertIn(code, UNREVIEWED_ARABIC_LABELS)
+                self.assertNotIn(code, account.NUMBERED)
+                self.assertTrue(DOCUMENT_LABELS[code][0].strip())
+                self.assertNotIn("2210", DOCUMENT_LABELS[code][1])
+        self.assertIn("If one of these rows is not the VAT", DOCUMENT_LABELS[account.OTHER_TAX_UNCHECKED][1])
+
+
+class TestADraftWithTwoRowsWorkedOutFromARate(unittest.TestCase):
+    """Card 15, A, on the draft: while the rate pin says unsigned, two rows worked out from a rate on
+    accounts of type Tax, or of a blank or unreadable type, are warned; once signed, posting decides."""
+
+    OTHER = DOCUMENT_LABELS[getattr(account, "OTHER_TAX_UNCHECKED", account.RATE_UNCHECKED)][1]
+
+    def _draft(self, doc, engine=None):
+        engine = engine or _engine()
+        facts.fill_defaults(doc, frappe_module=engine)
+        return engine.messages
+
+    def test_warned_while_unsigned_only(self):
+        for state, warned in (("neither", True), ("account", True), ("rate", False), ("both", False)):
+            for head in TestASecondRowWorkedOutFromARateIsRefusedOnceSigned.HEADS:
+                with self.subTest(state=state, head=head):
+                    _signed(self, state)
+                    self.assertEqual(self._draft(_invoice(taxes=[_vat_row(), _share(head)])),
+                                     [WARNING + " " + self.OTHER] if warned else [])
+
+    def test_not_warned_for_one_such_row_or_another_type_and_never_a_stopped_save(self):
+        for name, taxes in {"VAT alone": [_vat_row()], "7 % fee on Chargeable": [_vat_row(), _share("Fees - SC")],
+                            "one levy, no VAT row": [_share()],
+                            "a second row without an amount": [_vat_row(), _share(tax_amount=0.0,
+                                                                                  tax_amount_after_discount_amount=0.0)]
+                            }.items():
+            with self.subTest(name=name):
+                self.assertEqual(self._draft(_invoice(taxes=taxes)), [WARNING])
+        broken = _engine()
+        broken.db.get_all = mock.Mock(side_effect=RuntimeError("read failed"))
+        facts.fill_defaults(_invoice(taxes=[_vat_row(), _share("Fees - SC")]), frappe_module=broken)  # no raise
+        self.assertEqual(broken.messages, [WARNING + " " + self.OTHER])  # types that cannot be read: warned
 
 
 if __name__ == "__main__":

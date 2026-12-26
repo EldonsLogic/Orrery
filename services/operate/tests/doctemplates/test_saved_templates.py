@@ -286,6 +286,34 @@ def test_the_relay_of_the_outbox_hands_the_events_over_once(deps):
     assert len(events(d, "t_globex")) == 1
 
 
+def test_an_event_the_event_store_refuses_waits_and_holds_up_no_other(deps):
+    sys.path.insert(0, str(REPO / "services/control-plane"))
+    from evstream import MemoryStore
+    from reconciliation.outbox import MAX_REFUSALS, relay
+    d, sink, alerts = deps(), MemoryStore(), []
+
+    class Refused(Exception):
+        code = "EVS-TYPE-001"
+
+    class Refusing:
+        def append(self, event):
+            if event["data"]["version"] == 1:
+                raise Refused()
+            return sink.append(event)
+    for n, position in enumerate(("start", "end")):
+        assert save(d, expected=n, header={**HEADER, "logoPosition": position})[0] == 200
+    runs = [relay(d.store.outbox("t_acme"), Refusing(), lambda *a: alerts.append(a)) for _ in range(MAX_REFUSALS + 1)]
+    assert runs == [1] + [0] * MAX_REFUSALS and [e["data"]["version"] for e in events(d)] == [1]
+    assert [(kind, detail["reason"]) for kind, detail in alerts] == [("outbox_event_refused", "EVS-TYPE-001")] * len(runs)
+    assert relay(d.store.outbox("t_acme"), sink, lambda *a: pytest.fail(str(a))) == 1 and events(d) == []
+
+
+def test_one_relay_at_a_time_for_a_company(deps):
+    store = deps().store
+    with store.outbox("t_acme").relaying:
+        assert store.outbox("t_acme").relaying.locked() and not store.outbox("t_globex").relaying.locked()
+
+
 def test_an_event_of_another_company_is_not_written(deps):
     d = deps()
     for event in ({"tenant_id": "t_globex"}, {}):

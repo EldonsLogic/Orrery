@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 from dataclasses import dataclass
 from typing import Callable, Iterator, Optional
 
@@ -58,6 +59,7 @@ class TemplateStore:
 
     def __init__(self, path: str, busy_s: float = 2.0):
         self._path, self._busy_s = os.fspath(path), busy_s
+        self._relaying: dict[str, threading.Lock] = {}
         with contextlib.suppress(FileExistsError):
             os.close(os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         with self._open() as db:
@@ -130,16 +132,23 @@ class TemplateStore:
 
 class Outbox:
     """One company's audit events that the event store has not taken yet, in the shape the relay of PLT-038 reads
-    (services/control-plane/reconciliation/outbox.py)."""
+    (services/control-plane/reconciliation/outbox.py). An event that the event store refuses waits here and is sent
+    again at each run, with the relay's alert each time; it holds up no other event and is never given up. Dead letters
+    and the report for R-OUTBOX come with the host of the routes (ADR-0162 item 7)."""
 
     def __init__(self, store: TemplateStore, tenant_id: str):
         self._store, self.service, self.tenant_id = store, store.service, tenant_id
+        self.relaying = store._relaying.setdefault(tenant_id, threading.Lock())  # one relay at a time for a company
 
-    def pending(self, limit: int = 100) -> list:
+    def unsent(self) -> list:
         with self._store._open() as db:
-            rows = db.execute("SELECT seq, event FROM template_audit WHERE tenant_id = ? AND sent = 0 ORDER BY seq "
-                              "LIMIT ?", (self.tenant_id, limit)).fetchall()
-        return [{"seq": seq, "event": json.loads(event)} for seq, event in rows]
+            rows = db.execute("SELECT seq, event FROM template_audit WHERE tenant_id = ? AND sent = 0 ORDER BY seq",
+                              (self.tenant_id,)).fetchall()
+        events = [(seq, json.loads(event)) for seq, event in rows]  # none has a subject, so each is a record of its own
+        return [{"seq": seq, "event": e, "record": ("", e["event_id"]), "status": "pending"} for seq, e in events]
+
+    def refuse(self, row: dict, reason: str) -> bool:
+        return False  # not a dead letter: it waits
 
     def mark_sent(self, row: dict) -> None:
         with self._store._open(write=True) as db:

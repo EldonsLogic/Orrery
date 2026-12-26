@@ -12,7 +12,7 @@ from doctemplates import OPEN_COUNTRIES, PrintRefused, print_invoice, verdict
 
 PACKS_DIR = REPO / "components/compliance/country_pack/packs"
 REAL = {c: json.loads(next((PACKS_DIR / c.lower()).glob("*/pack.json")).read_text(encoding="utf-8")) for c in ("SA", "AE", "EG", "QA")}
-BAD_NUMBERS = [(None, "missing"), ("", "missing"), ("   ", "missing"), ("123", "invalid"), ("39999962899999", "invalid"),
+BAD_NUMBERS = [(None, "missing"), ("", "missing"), ("   ", "missing"), ("123", "invalid"), ("123456789", "invalid"), ("39999962899999", "invalid"),
                ("399999628999993\n1", "invalid"), ("x399999628999993", "invalid"), ("VAT 399999628999993", "invalid"),
                (399999628999993, "invalid"), (["399999628999993"], "invalid"), (True, "invalid")]
 
@@ -74,7 +74,8 @@ def test_only_a_country_with_a_ready_layout_is_printed():
     assert OPEN_COUNTRIES == {"SA"}
     for country in ("AE", "EG", "QA", "sa", "", None, ["SA"]):
         for kind in ("standard", "simplified"):
-            assert printed(invoice(number="100000000000003", kind=kind, country=country)) == ([], "country_closed")
+            for number in ("100000000000003", "123456789"):  # nine digits is the form in Egypt (ADR-0170)
+                assert printed(invoice(number=number, kind=kind, country=country)) == ([], "country_closed")
     two = invoice()
     two["seller"]["country_code"] = "AE"  # beside the name, and another one in the address
     assert printed(two) == ([], "country_closed")

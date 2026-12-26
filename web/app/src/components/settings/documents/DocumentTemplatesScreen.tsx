@@ -25,6 +25,7 @@ import {
   type TemplateKind,
 } from '../../../settings/documents/port';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
+import { onlineDemo } from '../../../lib/live';
 import { identityOf, liveDataEnabled } from '../../../lib/liveData';
 import { callerOf, type SessionClaims } from '../../../lib/session';
 import { useSession } from '../../shell/SessionProvider';
@@ -49,6 +50,9 @@ function Page({ claims, portFor }: { claims: SessionClaims; portFor: PortFor }) 
 
 export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invoice' }: { port: DocumentTemplatesPort; initial: SavedTemplates | null; initialKind?: TemplateKind }) {
   const t = useTranslations('documents');
+  const tg = useTranslations('shell.group');
+  const demo = onlineDemo(); // the online judge demo keeps nothing and checks no invoice (WEB-062)
+  const saved = demo ? tg('notSaved') : t('saved');
   const locale = useLocale();
   const [kind, setKind] = useState<TemplateKind>(initialKind);
   const [invoiceId, setInvoiceId] = useState<string>(port.samples?.[0] ?? '');
@@ -146,7 +150,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             <Card as="section" aria-labelledby="documents-buyer-vat">
               <Stack>
                 <h2 id="documents-buyer-vat" className={styles.subTitle}>{t('buyerVat.title')}</h2>
-                <p className={styles.muted}>{t('buyerVat.note')}</p>
+                <p className={styles.muted}>{t(demo ? 'buyerVat.demoNote' : 'buyerVat.note')}</p>
                 {port.samples ? (
                   <Select label={t('buyerVat.sample')} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
                     {port.samples.map((s) => (
@@ -165,14 +169,14 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
                 </div>
                 {/* One live region: the Alert carries its own role (status when passed, alert when failed). */}
                 {shown ? (
-                  <Alert tone={isPrintable(shown) ? 'success' : 'danger'} title={isPrintable(shown) ? t('buyerVat.passed') : t('buyerVat.failed')}>
+                  <Alert tone={demo ? 'info' : isPrintable(shown) ? 'success' : 'danger'} title={t(demo ? 'buyerVat.demoAnswer' : isPrintable(shown) ? 'buyerVat.passed' : 'buyerVat.failed')}>
                     {t(`buyerVat.result.${shown}`)}
                   </Alert>
                 ) : null}
               </Stack>
             </Card>
           ) : null}
-          <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
+          <VisuallyHidden role="status">{status === 'saved' ? saved : ''}</VisuallyHidden>
           {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
           {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}
           {loaded === 'session' ? <Alert tone="danger">{t('errors.session')}</Alert> : null}
@@ -188,7 +192,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             </div>
           )}
           <div aria-live="polite">
-            {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
+            {status === 'saved' ? <Alert tone={demo ? 'info' : 'success'}>{saved}</Alert> : null}
             {refusal ? <Alert tone="danger">{t(`errors.${refusal}`)}</Alert> : null}
           </div>
           {status === 'conflict' ? (

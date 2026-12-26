@@ -77,4 +77,4 @@ def save(d, expected=0, header=None, logo=None, **kw):
 
 
 def events(d, tenant="t_acme"):
-    return [row["event"] for row in d.store.outbox(tenant).pending()]
+    return [row["event"] for row in d.store.outbox(tenant).unsent()]

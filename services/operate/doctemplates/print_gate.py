@@ -14,7 +14,8 @@ import re
 from typing import Any, Callable, Mapping
 
 # Countries whose branded tax invoice is ready. The UAE layout waits for CMP-046, which also has to say what holds for
-# a buyer who is stated as not registered; Egypt has no layout and Qatar no VAT.
+# a buyer who is stated as not registered; Egypt has no layout, and its pack still takes almost any text as a number
+# (ADR-0170 item 7, nine digits); Qatar has no VAT.
 OPEN_COUNTRIES = frozenset({"SA"})
 KINDS, STATED = ("standard", "simplified"), "stated"
 OK, NOT_NEEDED = "ok", "not_needed"

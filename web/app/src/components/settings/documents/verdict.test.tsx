@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WEB-009: the screen's own pass or fail display for the buyer VAT number check.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -16,6 +16,7 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   root = null;
+  vi.unstubAllEnvs();
 });
 
 const portWith = (check: (sample: string) => Promise<unknown>): DocumentTemplatesPort => ({ ...createFakeDocumentTemplatesPort(), checkBuyerVat: check as DocumentTemplatesPort['checkBuyerVat'] });
@@ -108,6 +109,47 @@ describe.each(['en', 'ar'] as const)('buyer VAT verdict on the screen (%s)', (l)
     expect(v.alert()).toBeNull();
     await act(async () => d.resolve('invalid'));
     expect(v.alert()?.textContent).toContain(t.result.invalid);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('the online judge demo and the normal page (%s)', (l) => {
+  const { buyerVat: t, save, saved } = messages[l].documents;
+  const { notSaved } = messages[l].shell.group;
+  const open = async (online: '1' | '') => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', online);
+    return mount(l, createFakeDocumentTemplatesPort());
+  };
+  const pressSave = () => check([...host!.querySelectorAll('button')].find((b) => b.textContent === save)!);
+  /** The words of the save status: the hidden live region and the message on the page. */
+  const status = () => [...host!.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent).filter(Boolean);
+
+  it('demo: the card says that nothing is checked or kept, and says it again on every answer', async () => {
+    const v = await open('1');
+    expect(v.card.textContent).toContain(t.demoNote);
+    expect(v.card.textContent).not.toContain(t.note);
+    for (const [sample, code] of [['valid', 'ok'], ['missing', 'missing'], ['invalid', 'invalid']] as const) {
+      await choose(v.select, sample);
+      await check(v.button());
+      expect(v.alert()!.textContent).toBe(t.demoAnswer + t.result[code]);
+      expect(v.alert()!.getAttribute('role')).toBe('status');
+    }
+  });
+  it('demo: the save status says that nothing was saved', async () => {
+    await open('1');
+    await pressSave();
+    expect(status()).toEqual([notSaved, notSaved]);
+  });
+  it('normal page: the card and the save status have their own words and none of the demo', async () => {
+    const v = await open('');
+    expect(v.card.textContent).toContain(t.note);
+    await check(v.button());
+    expect(v.alert()!.textContent).toBe(t.passed + t.result.ok);
+    await choose(v.select, 'missing');
+    await check(v.button());
+    expect(v.alert()!.textContent).toBe(t.failed + t.result.missing);
+    await pressSave();
+    expect(status()).toEqual([t.failed + t.result.missing, saved, saved]);
+    for (const words of [t.demoNote, t.demoAnswer, notSaved]) expect(host!.textContent).not.toContain(words);
   });
 });
 

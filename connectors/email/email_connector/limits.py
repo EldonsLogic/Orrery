@@ -27,13 +27,15 @@ def _marketing_cap(warmup):
 
 
 def _domain_warmup(store, send, now):
-    """(shared domain, daily cap): the subdomains of one parent share one count (ADR-0158).
+    """(shared domains, daily cap): the subdomains of one parent share one count (ADR-0158).
 
     The parent is ``warmupDomain``, written by the platform when it verifies the domain. The lowest number of the
     tenant's records with that parent holds, so neither a second record nor a second subdomain raises it.
 
     When a newer public suffix list has moved that parent for one name (``warmup_moves``), the tenant's names at the
     old and at the new place send no campaign for a day: by then every mail counted before the move is a day old.
+    Until that name is checked again its parent is still the old one, so one parent lies under another, which one list
+    never says. A mail then counts for both, under the lowest number of both.
     """
     tenant, name = send["tenantId"], send["fromDomain"].lower()
     own = store.get("domains", (tenant, send["senderDomainRef"]))
@@ -43,10 +45,14 @@ def _domain_warmup(store, send, now):
     a_day_ago = (now - timedelta(seconds=DAY)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if any(owner == tenant and moved >= a_day_ago and (name == place or name.endswith("." + place))
            for (owner, place), moved in store.items("warmup_moves")):
-        return shared, 0
-    siblings = [record for (owner, _), record in store.items("domains")
-                if owner == tenant and record.get("warmupDomain") == shared and "warmup" in record]
-    return shared, min(_marketing_cap(record["warmup"]) for record in [own] + siblings)
+        return {shared}, 0
+    family = [own] + [record for (owner, _), record in store.items("domains") if owner == tenant and "warmup" in record
+                      and _one_under_the_other(shared, record.get("warmupDomain", ""))]
+    return {record["warmupDomain"] for record in family}, min(_marketing_cap(record["warmup"]) for record in family)
+
+
+def _one_under_the_other(one, other):
+    return ("." + one).endswith("." + other) or ("." + other).endswith("." + one)
 
 
 def send_limits(store, send, now):
@@ -68,11 +74,11 @@ def send_limits(store, send, now):
                   (("budget", tenant), DAY, tenant_day)]
         if send["purpose"] != "transactional":
             open_part = 100 - _whole(budget["transactionalReservePercent"], 1, 99)
-            shared, domain_cap = _domain_warmup(store, send, now)
+            parents, domain_cap = _domain_warmup(store, send, now)
             limits += [(("marketing_day", tenant, connection), DAY, per_day * open_part // 100),
                        (("marketing_budget", tenant), DAY, tenant_day * open_part // 100),
-                       (("warmup_connection", tenant, connection), DAY, _marketing_cap(capability["warmup"])),
-                       (("warmup_domain", tenant, shared), DAY, domain_cap)]
+                       (("warmup_connection", tenant, connection), DAY, _marketing_cap(capability["warmup"]))]
+            limits += [(("warmup_domain", tenant, parent), DAY, domain_cap) for parent in sorted(parents)]
     except (KeyError, TypeError):
         raise LimitsUnreadable() from None
     return limits

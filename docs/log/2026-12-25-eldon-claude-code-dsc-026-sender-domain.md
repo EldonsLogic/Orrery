@@ -63,6 +63,14 @@ All reproduced first (12 red tests).
 - 1,850 connector tests and 1,377 contract tests passed on this machine, with `cryptography` 51.0.1. 20 one-line breakages of this round and the 13 of #1007, one at a time in a copy, from a green start: all turn a test red; two did not at first and got a test.
 - Not checked: real DNS, a durable store, the Arabic texts by a native reader.
 
+## First read on GitHub at `c0e79b04d` (claude-sonnet-5-6: RULES 42 PASS, 3 Lows; closed by claude-opus-5-6, 2026-12-26)
+- **Low 1, a name that joined before the old one was checked again had an allowance of its own.** Two tests showed it first, for a list that adds an ending and one that drops one. While one registered domain of a company lies under another, a campaign mail counts for both, under the lowest number of both (`limits._domain_warmup`). This holds as long as the old name is not checked again; the 24 hours after that check stay as they are.
+- **Low 2.** The wait of 24 hours is point 5 of Q-976 and an open point of ADR-0163; README and contract section 10 call it proposed.
+- **Low 3.** README, ADR-0163 decision 6 and Q-976 say that two short mistakes 90 days apart, with no check between them, stop a domain or give its name to another company until the repeating job is built.
+- #1051 is taken in at `be463d451`, with #1007 at `68e72f459`. Two text clashes, in the README and the question rows, joined by hand.
+- 2,349 connector tests and 1,377 contract tests passed on this machine, with `cryptography` 51.0.1. 7 one-line breakages of this round and the 25 of #1007, one at a time in a copy, from a green start: all turn a test red; one did not at first and got a test.
+- Not checked: real DNS, a durable store, the Arabic texts by a native reader.
+
 ## Tokens or cost
 Unknown.
 

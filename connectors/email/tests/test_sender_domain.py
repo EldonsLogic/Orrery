@@ -893,6 +893,20 @@ def test_a_newer_list_that_moves_the_registered_domain_gives_no_second_allowance
     assert campaign(w, provider, name, DAY) == (None, 3)
 
 
+@pytest.mark.parametrize("change,old,sibling", [
+    ({"add": ["example.com.sa"]}, NEWS, "shop.example.com.sa"), ({"drop": ["sa.com"]}, "one.sa.com", "two.sa.com")], ids=["down", "up"])
+def test_a_name_that_joins_before_the_old_one_is_checked_again_shares_its_allowance(w, renewed, change, old, sibling):
+    before = w.verified(old)["warmupDomain"]
+    cap(w, old, 4)
+    provider = SandboxProvider()
+    assert campaign(w, provider, old) == (None, 3)
+    renewed(**change)
+    assert w.verified(sibling)["warmupDomain"] != before
+    assert campaign(w, provider, sibling) == ("EML-007", 1) and campaign(w, provider, old) == ("EML-007", 0)
+    assert send(w, domain=old) is None and send(w, domain=sibling, idempotencyKey=next(KEYS)) is None  # invoices go on
+    assert campaign(w, provider, sibling, DAY) == (None, 3) and campaign(w, provider, old, DAY) == ("EML-007", 1)
+
+
 @pytest.mark.parametrize("other", ["b.example.com.sa", TOP])
 def test_two_names_of_which_only_one_was_checked_again_share_no_second_allowance(w, renewed, other):
     w.verified("a.example.com.sa"), w.verified(other)
@@ -914,6 +928,13 @@ def test_a_move_holds_back_no_other_name_and_no_other_company(w, renewed):
     assert campaign(w, provider, "a.example.com.eg") == (None, 3) and campaign(w, provider) == ("EML-007", 0)
     others = from_domain(w, base(mode="campaign_batch", tenant=OTHER), "shop.example.com.sa")
     assert send_limits(w.store, others, CONFIG["clock"]())[-1] == (("warmup_domain", OTHER, TOP), 86400, 50)
+
+
+def test_a_registered_domain_that_only_ends_in_the_same_letters_has_its_own_count(w):
+    w.verified("a.example.com.eg"), w.verified("a.myexample.com.eg")
+    for name in ("example.com.eg", "myexample.com.eg"):
+        limits = send_limits(w.store, from_domain(w, base(mode="campaign_batch"), "a." + name), CONFIG["clock"]())
+        assert [scope for scope, _, _ in limits if scope[0] == "warmup_domain"] == [("warmup_domain", T, name)]
 
 
 def test_a_move_that_cannot_be_noted_or_read_gives_no_allowance(w, renewed):

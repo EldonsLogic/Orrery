@@ -253,6 +253,33 @@ class TestDefaults(unittest.TestCase):
             self.assertEqual(self.engine.messages, [])
         facts.check_before_posting(_Invoice(items=two, advances=advance, **ANSWERED), frappe_module=self.engine)
 
+    def test_a_price_with_vat_inside_warns_the_draft_and_never_refuses(self):
+        # Eldon's Low 12 on #982: it posts and its UAE print is refused for good.
+        inside = [SimpleNamespace(included_in_print_rate=1)]
+        self._fill(_Invoice(taxes=inside))
+        self.assertEqual(self.engine.messages, [" ".join([
+            DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
+            DOCUMENT_LABELS["uae_tax_inclusive_prices_unsupported"][1]])])
+        self.engine.messages.clear()
+        self._fill(_Invoice(taxes=[SimpleNamespace(included_in_print_rate=0)]))
+        self.assertEqual(self.engine.messages, [])
+        facts.check_before_posting(_Invoice(taxes=inside, **ANSWERED), frappe_module=self.engine)
+
+    def test_the_tick_box_is_read_as_the_engine_stores_it_and_the_warning_never_raises(self):
+        # Eldon's item 9 on #1027: a direct call may send True or False; the save went through on
+        # main and must not fail on our warning.
+        warned = " ".join([DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
+                           DOCUMENT_LABELS["uae_tax_inclusive_prices_unsupported"][1]])
+        for value, warns in ((True, True), (False, False), ("1", True), ("0", False), (1, True),
+                             (0, False), (None, False), ("", False), ("yes", True)):
+            self.engine.messages.clear()
+            with self.subTest(value=value):
+                self._fill(_Invoice(taxes=[SimpleNamespace(included_in_print_rate=value)]))
+                self.assertEqual(self.engine.messages, [warned] if warns else [])
+        self.engine.messages.clear()  # anything unreadable: the general warning, never an error
+        self._fill(_Invoice(advances=[SimpleNamespace(allocated_amount="a lot")]))
+        self.assertEqual(self.engine.messages, [DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1]])
+
     def test_an_invoice_more_than_14_days_after_the_supply_is_warned_not_refused(self):
         self._fill(_Invoice(**{SUPPLY: "2026-12-06"}))
         self.assertEqual(self.engine.messages, [])

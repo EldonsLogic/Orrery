@@ -45,7 +45,7 @@ test('the page texts have the same keys in both languages, none empty, Arabic in
 });
 
 test('tokens and fonts come from the brand\'s own files, and only listed files are served', () => {
-  assert.equal(text('/assets/tokens.css'), readFileSync(`${root}/../../docs/brand/tokens/tokens.css`, 'utf8'));
+  assert.equal(text('/assets/tokens.css'), readFileSync(`${root}/../../docs/brand/tokens/tokens.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''));
   for (const [, url] of text('/fonts/fonts.css').matchAll(/url\("([^"]+)"\)/g)) assert.equal(asset(url, null).type, 'font/woff2', url);
   for (const path of ['/assets/', '/assets/../package.json', '/fonts/Cairo-OFL.txt', '/__proto__', 'constructor', '/assets/STORE.css']) assert.equal(asset(path, null), null, path);
 });
@@ -53,8 +53,12 @@ test('tokens and fonts come from the brand\'s own files, and only listed files a
 test('no served style names the engine or loads anything from another place', () => {
   for (const path of STYLES) {
     assert.doesNotMatch(text(path), /frappe|erpnext|hrms|webshop/i, path);
-    assert.doesNotMatch(text(path).replace(/\/\*[\s\S]*?\*\//g, ''), /https?:|@import|url\((?!"\/fonts\/)/, path);
+    assert.doesNotMatch(text(path), /https?:|@import|url\((?!"\/fonts\/)/, path);
   }
+});
+
+test('a served style brings no comment, so no plan or decision number', () => {
+  for (const path of STYLES) assert.doesNotMatch(text(path, 'demo-trading'), /\/\*|\b(WEB|BRD|ADR|Q)-\d/, path);
 });
 
 test('a store sets the brandable colours and nothing else, in both themes', () => {

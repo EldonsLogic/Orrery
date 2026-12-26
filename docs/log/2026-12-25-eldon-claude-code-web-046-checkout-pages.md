@@ -44,6 +44,14 @@ Every point was a failing test first.
 - Chromium: 13 changed states in both languages at 375 and 1280 px, 320 px, 400 % zoom and the dark theme: no sideways scrolling, no axe-core finding.
 - Known limit: the page has no script, so the minutes are those of the moment it was opened. A late "Confirm" is refused with the reason.
 
+## After the partner side's review of #1078 (2026-12-26, Claude Sonnet 5.5: 4 Low)
+- Low 1: a courier that goes between the choice and the order: the page now says that this option is gone, no longer that none was chosen.
+- Low 2: a confirmation that waited while the shopper cancelled answers `order_closed`; one whose hold ran out still answers `hold_expired`.
+- Low 3, with the Medium of #1057: outside local mode every order is refused with `store_closed` before the person check, because neither online payment nor delivery is open there. The two tests that let an Egyptian store with an issuer place such an order now assert the refusal and that no stock is held. The rules for the day cash opens there stay in the code: `takesCash` in `http.mjs` and `cashOnly` in the service, each with a test. The refusal without a bot check stays too, but no request reaches it now, so its test left with the orders.
+- Low 4: the README says that the delivery form sent again after a cancel places a new order; a test shows that it confirms nothing.
+- The Low of #1077 about an old page and an unreadable price is closed here by the price rule of the service: "a page that was open before cannot put an item without a readable price in the cart" in `checkout.test.mjs`.
+- Merged #1077's new head: marked names on the checkout too, and an item that lost its name is not ordered.
+
 ## Tokens or cost
 Unknown.
 

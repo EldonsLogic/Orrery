@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { texts } from './http.mjs';
 import { LIMITS } from './limits.mjs';
 import { createPages } from './pages.mjs';
 import {
-  GIFTS, TOTAL, TRADING, add, capabilities, choose, couriers, forms, heading, press, quoteIn, setup, state, stores, total, with1, words,
+  GIFTS, TOTAL, TRADING, add, capabilities, cartOf, choose, couriers, forms, heading, orderIn, press, quoteIn, setup, state, stores, total, with1, words,
 } from './test-browser.mjs';
+
+const copyOf = (table) => JSON.parse(JSON.stringify(table));
 
 test('a visitor without scripts goes from the cart to a placed cash on delivery order, in either language', async () => {
   for (const [lang, money, placed] of [['ar', '571.23 ج.م', 'طلبك مؤكد'], ['en', 'EGP 571.23', 'Your order is confirmed']]) {
@@ -268,6 +271,66 @@ test('cancelling gives the cart back; an ended hold starts again from the cart',
   assert.equal(await state(shopper), 'hold_ended');
   await press(shopper, 'cancel');
   assert.match((await choose(shopper, { check: 'person-3' })).html, /name="quoteId"/);
+});
+
+test('a courier that goes between the choice and the order: the page says so, not that nothing was chosen', async () => {
+  let asked = 0;
+  const both = capabilities.map((c) => ({ ...c, codSupported: true }));
+  const shipping = { capabilities: async () => { asked += 1; return both.filter((c) => asked === 1 || c.connectionRef !== 'con_bosta1'); } };
+  for (const [lang, gone] of [['en', texts.en.delivery_unavailable], ['ar', texts.ar.delivery_unavailable]]) {
+    asked = 0;
+    const { browser, calls } = setup({ ports: { shipping } });
+    const shopper = browser();
+    await add(shopper, 'ITEM-A', 1, lang);
+    const refused = await choose(shopper, {}, lang);
+    assert.ok(words(refused.html).includes(gone), words(refused.html));
+    assert.equal(words(refused.html).includes(texts[lang].delivery_not_chosen), false);
+    assert.equal(calls.stock.length, 0);
+  }
+});
+
+test('the delivery form sent again after a cancel holds stock for a new order, shows its total and confirms nothing', async () => {
+  const { browser, calls } = setup({ ports: total(() => TOTAL) });
+  const shopper = browser();
+  await add(shopper);
+  const first = orderIn((await choose(shopper)).html);
+  await press(shopper, 'cancel');
+  await add(shopper, 'ITEM-A', 3);
+  const again = await choose(shopper, { check: 'person-2' });
+  assert.ok(orderIn(again.html) && orderIn(again.html) !== first);
+  assert.match(words(again.html), /571\.23/);
+  assert.equal(calls.stock.at(-1).input.lines[0].quantity, '3'); // what the cart holds now
+  const { state: now, order } = await cartOf(shopper);
+  assert.deepEqual([now, order.amountDue], ['held', null]);
+});
+
+test('a page that was open before cannot put an item without a readable price in the cart', async () => {
+  for (const [lang, dir] of [['en', 'ltr'], ['ar', 'rtl']]) {
+    const table = copyOf(stores);
+    const { browser } = setup({ table });
+    const shopper = browser();
+    await add(shopper, 'ITEM-B', 2, lang);
+    assert.match((await shopper.open(`/product/ITEM-A?lang=${lang}`)).html, /name="quantity"/); // the page that stays open
+    table['demo-trading'].items['ITEM-A'].unit = 'crate';
+    const refused = await add(shopper, 'ITEM-A', 1, lang);
+    assert.equal(refused.status, 409);
+    assert.ok(refused.html.includes(`dir="${dir}"`) && words(refused.html).includes(texts[lang].item_off_sale));
+    assert.deepEqual((await cartOf(shopper)).lines, [{ itemRef: 'ITEM-B', quantity: 2 }]);
+    // So a wrong number for it can only come from an old page, and is never blamed on a field that is not there.
+    const wrong = words((await shopper.post(`/cart/line?lang=${lang}`, { itemRef: 'ITEM-A', quantity: 'x' })).html);
+    assert.ok(wrong.includes(texts[lang].pages.leftCart));
+    assert.equal(wrong.includes(texts[lang].invalid_quantity), false);
+  }
+});
+
+test('an item named in the other language only is marked on the checkout too', async () => {
+  const items = copyOf(stores['demo-trading'].items);
+  delete items['ITEM-A'].name.en;
+  const shopper = setup({ table: with1({ items }) }).browser();
+  await add(shopper);
+  const marked = '<li><bdi lang="ar" dir="rtl">قهوة محمصة</bdi> ';
+  assert.ok((await shopper.open('/checkout?lang=en')).html.includes(marked));
+  assert.ok((await choose(shopper)).html.includes(marked));
 });
 
 test('an unclear answer is never shown as an order or as a cancellation', async () => {

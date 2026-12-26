@@ -9,7 +9,7 @@ import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { LIMITS, createLimits, visitorKeys } from './limits.mjs';
-import { createStorefront, within } from './service.mjs';
+import { codAllowed, createStorefront, within } from './service.mjs';
 
 export const texts = Object.fromEntries(['ar', 'en'].map((lang) => [lang, JSON.parse(readFileSync(new URL(`../messages/${lang}.json`, import.meta.url), 'utf8'))]));
 export const COOKIE = '__Host-cart';
@@ -46,6 +46,9 @@ function answer(lang, result, headers = {}) {
 }
 /** For a transport that cannot even build a Request (a broken Host header or address). */
 export const badRequest = () => answer('ar', refuse('invalid_request'));
+
+/** Whether a store's orders can be finished in cash: only an Egyptian store's couriers collect, and it needs an issuer and a limit. */
+export const takesCash = (store) => store.currency === 'EGP' && Boolean(store.eReceiptIssuer) && codAllowed(store);
 
 /** Host name -> store. The only place that says which store an address belongs to. */
 export function hostTable(stores) {
@@ -88,7 +91,8 @@ async function fieldsOf(request, allowed) {
  * ports: { stock, figures, payments, shipping } as in service.mjs.
  * botCheck.verify({ store, action, token }) -> { human: true } | anything else. The adapter also checks that
  *   the token was made for this store and action, and that it is used once.
- * log(entry) gets one entry per answered request: store, route, status, code and order id. Never the cart id,
+ * log(entry) gets one entry per answered request: store, route, status, code and order id, and on the catalogue the
+ *   items left out because they have no name. Never the cart id,
  *   which is a key, and never the visitor's address.
  */
 export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, log = () => {}, now = Date.now, waitMs = 5000, portMs }) {
@@ -115,11 +119,14 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   // no online payment, because the action policy (AP-PAY-01) knows no shopper without a sign-in, and
   // no order in an Egyptian store that names no e-receipt issuer (ADR-0076 item 10).
   const mayPay = local;
-  const mayOrder = (slug) => local || stores[slug].currency !== 'EGP' || Boolean(stores[slug].eReceiptIssuer);
-
   // Nobody is asked yet for the name, phone and address a delivery needs (README, "Not built yet"). So outside local
   // mode no delivery is offered and no cash order is confirmed, whatever a cart holds.
-  const deliver = (run) => (asked) => (local ? run(asked) : refuse('receiver_closed'));
+  const mayDeliver = local;
+  // An order holds stock, so it starts only where it can be finished: online, or in cash. Both are closed outside local
+  // mode, so no order starts there. When cash opens, the service asks the same of the cart (`cashOnly`).
+  const mayOrder = (slug) => mayPay || (mayDeliver && takesCash(stores[slug]));
+
+  const deliver = (run) => (asked) => (mayDeliver ? run(asked) : refuse('receiver_closed'));
   // A button of a page may name the order the page was about; another order than the cart's own is left alone.
   const sameOrder = (run) => (asked) => shop.otherOrder(asked.slug, asked.cart, asked.body.orderId) ?? run(asked);
 
@@ -127,7 +134,7 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   const inWords = (cart, lang) => (cart?.delivery ? { ...cart, delivery: named(cart.delivery, lang) } : cart);
   const viewOf = (slug, cart, lang) => {
     const seen = shop.view(slug, cart);
-    return seen.ok ? { ...inWords(seen, lang), earlier: inWords(seen.earlier, lang), ...(!local && { noDelivery: 'receiver_closed' }) } : seen;
+    return seen.ok ? { ...inWords(seen, lang), earlier: inWords(seen.earlier, lang), ...(!mayDeliver && { noDelivery: 'receiver_closed' }) } : seen;
   };
 
   // kind: which limit counts the request. fields: all a body may hold. run gets { slug, cart, visitor, lang, query, body }.
@@ -152,6 +159,8 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
           const old = shop.view(slug, cart);
           const keep = old.ok && !FINISHED.includes(old.state);
           const { ok, code, cartId } = keep ? shop.setLine(slug, cart, itemRef, quantity) : shop.createCart(slug, itemRef, quantity, visitor, old.ok ? cart : null);
+          // 0 takes a line out. A line that was not there is a mistake to name, not a change that worked.
+          if (ok && keep && quantity === 0 && !old.lines.some((line) => line.itemRef === itemRef)) return refuse('invalid_quantity');
           return ok ? { ...viewOf(slug, cartId ?? cart, lang), cartId } : refuse(code);
         },
       },
@@ -171,7 +180,7 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       POST: {
         kind: 'act',
         fields: ['check', 'orderId'],
-        run: sameOrder(({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check)) : refuse('store_closed'))),
+        run: sameOrder(({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check), { cashOnly: !mayPay }) : refuse('store_closed'))),
       },
       DELETE: { kind: 'act', fields: ['orderId'], run: sameOrder(({ slug, cart }) => shop.cancelOrder(slug, cart)) },
     },
@@ -205,8 +214,9 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
     try {
       const body = await within(waitMs, fieldsOf(request, route.fields ?? []));
       if (!body) return say(refuse('invalid_request'));
-      const { cartId, ...result } = await route.run({ slug, cart: cartOf(request), visitor, lang, query: url.searchParams, body });
+      const { cartId, unnamed, ...result } = await route.run({ slug, cart: cartOf(request), visitor, lang, query: url.searchParams, body });
       note.orderId = result.orderId ?? result.order?.orderId;
+      if (unnamed?.length) note.unnamed = { count: unnamed.length, items: unnamed.slice(0, 5) };
       // No Max-Age: the cookie ends with the browser session.
       return say(result, cartId ? { 'set-cookie': `${COOKIE}=${cartId}; Path=/; Secure; HttpOnly; SameSite=Lax` } : {});
     } finally {

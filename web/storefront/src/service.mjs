@@ -36,6 +36,17 @@ const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_versi
 // Answers to a release that prove the stock is no longer held: released before, or expired.
 const ALREADY_RELEASED = new Set(['duplicate_effect', 'not_found']);
 
+/** Cash on delivery is off until the store sets the most it will collect. */
+export const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
+
+/** A text in the language asked for, else in the other one, with the language it is in; null when there is none. */
+export function textIn(lang, texts) {
+  const own = [lang, lang === 'ar' ? 'en' : 'ar'].find((l) => typeof texts?.[l] === 'string' && texts[l].trim());
+  return own ? { text: texts[own], lang: own } : null;
+}
+// An item without any name is not sold: no page could say what it is.
+const listed = (store, itemRef) => typeof itemRef === 'string' && Object.hasOwn(store.items, itemRef) && Boolean(textIn('ar', store.items[itemRef]?.name));
+
 const refuse = (code) => ({ ok: false, code });
 const copy = (confirmed) => ({ ...confirmed, amountDue: { ...confirmed.amountDue } });
 const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
@@ -98,15 +109,22 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return Boolean(oldest) && mine.delete(oldest[0]);
   }
 
+  // `nameLang` is there only when the name is not in the language asked for.
+  const named = (lang, names) => {
+    const own = textIn(lang, names);
+    return { name: own.text, ...(own.lang !== lang && { nameLang: own.lang }) };
+  };
+
   function catalogue(slug, locale) {
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
     const lang = locale === 'en' ? 'en' : 'ar';
-    const items = Object.entries(store.items).map(([itemRef, item]) => ({
-      itemRef, name: item.name[lang], unit: item.unit, ...(item.description && { description: item.description[lang] }),
+    const unnamed = Object.keys(store.items).filter((itemRef) => !listed(store, itemRef)); // for the log
+    const items = Object.entries(store.items).filter(([itemRef]) => listed(store, itemRef)).map(([itemRef, item]) => ({
+      itemRef, ...named(lang, item.name), unit: item.unit, ...(item.description && { description: item.description[lang] }),
       unitPrice: { minor: item.unitPriceMinor, currency: store.currency }, // published copy, display only
     }));
-    return { ok: true, items };
+    return { ok: true, items, unnamed };
   }
 
   // A cart starts with its first item, so a visit alone takes no place. `visitor` is an opaque key for
@@ -164,7 +182,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
 
   function putLine(store, cart, itemRef, quantity) {
     const leaving = quantity === 0 && cart.lines.has(itemRef); // an item the store stopped selling can still be taken out
-    if (typeof itemRef !== 'string' || !(leaving || Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
+    if (!leaving && !listed(store, itemRef)) return refuse('item_not_found');
     if (!leaving && !onSale(store, itemRef)) return refuse('item_off_sale');
     if (!Number.isInteger(quantity) || quantity < 0) return refuse('invalid_quantity');
     if (quantity > MAX_QUANTITY) return refuse('cart_limit');
@@ -183,9 +201,6 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     && ((c.environment === 'sandbox' && store.allowSandboxCouriers === true)
       || (c.environment === 'live' && c.sandboxVerified === true))
     && typeof c.codSupported === 'boolean';
-
-  // Cash on delivery is off until the store sets the most it will collect.
-  const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
 
   const noDelivery = (store) => (store.currency === SHIPPING.currency ? null : refuse('delivery_not_offered'));
 
@@ -232,7 +247,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
   // The amount due is the books side's figure; null means we cannot trust what came back.
   async function amountDue(store, cart, order, paymentMethod) {
     // A price damaged after the hold: no total is asked for. An item the store stopped selling keeps its order.
-    if ([...cart.lines.keys()].some((itemRef) => Object.hasOwn(store.items, itemRef) && !onSale(store, itemRef))) return null;
+    if ([...cart.lines.keys()].some((itemRef) => listed(store, itemRef) && !onSale(store, itemRef))) return null;
     const amount = await within(portMs, figures.forOrder({
       tenantId: store.tenantId, orderId: order.id, lines: order.input.lines, paymentMethod,
       delivery: cart.delivery && { connectionRef: cart.delivery.connectionRef },
@@ -350,38 +365,49 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return refuse('hold_expired');
   }
 
+  // Why this cart cannot become a new order; null when it can. Asked before the person check, which costs a call and
+  // the shopper's token, and again when the order is saved. `cashOnly`: there is no other way to finish an order.
+  function stops(slug, store, cart, cashOnly) {
+    if (cart.lines.size === 0) return refuse('cart_empty');
+    const items = [...cart.lines.keys()];
+    if (!items.every((itemRef) => listed(store, itemRef))) return refuse('item_not_found');
+    if (!items.every((itemRef) => onSale(store, itemRef))) return refuse('item_off_sale');
+    if (!cart.delivery && (cashOnly || needsDelivery(store))) return refuse('delivery_not_chosen');
+    if (cashOnly && noRoom(slug, store, 'maxCodOrders', cart.visitor, (c) => c.order?.cod)) return refuse('cod_full');
+    return noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
+  }
+
   // `check` is asked before a new order only: a repeated request finds the order it already made.
-  async function placeOrder(slug, cartId, check = null) {
+  async function placeOrder(slug, cartId, check = null, { cashOnly = false } = {}) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (cart.order) return place(slug, store, cart);
+    if (cart.order) return place(slug, store, cart, cashOnly);
+    const stopped = stops(slug, store, cart, cashOnly);
+    if (stopped) return stopped;
     cart.placing += 1; // until the order is saved or refused
     try {
       const refused = check && (await check());
       if (refused) return refused;
       // A courier that is gone is found before stock is held, while another one can still be chosen.
-      const gone = cart.delivery && (await offeredChoice(store, cart.delivery)).error;
+      const { option, error: gone } = cart.delivery ? await offeredChoice(store, cart.delivery) : {};
       if (gone && !cart.order) { // a double click may have placed it meanwhile, or may still do so
         if (gone.code === 'delivery_unavailable' && cart.placing === 1) cart.delivery = null;
         return gone;
       }
-      return place(slug, store, cart);
+      if (cashOnly && !cart.order && option && !option.cashOnDelivery) return refuse('cod_unavailable');
+      return place(slug, store, cart, cashOnly);
     } finally {
       cart.placing -= 1;
     }
   }
 
   // Saves the order before anything is waited for, so what was checked just now still holds.
-  function place(slug, store, cart) {
+  function place(slug, store, cart, cashOnly) {
     const ended = closed(cart);
     if (ended) return ended;
     if (!cart.order) {
-      if (cart.lines.size === 0) return refuse('cart_empty');
-      if ([...cart.lines.keys()].some((itemRef) => !Object.hasOwn(store.items, itemRef))) return refuse('item_not_found');
-      if (![...cart.lines.keys()].every((itemRef) => onSale(store, itemRef))) return refuse('item_off_sale');
-      if (!cart.delivery && needsDelivery(store)) return refuse('delivery_not_chosen');
-      const full = noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
-      if (full) return full;
+      const stopped = stops(slug, store, cart, cashOnly);
+      if (stopped) return stopped;
       const id = randomUUID();
       const lines = [...cart.lines].map(([itemRef, quantity], i) => ({
         lineRef: `L${i + 1}`, itemRef, locationRef: store.locationRef,
@@ -453,7 +479,7 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     } catch {
       // treated like an unusable figure
     }
-    if (cart.order !== order) return refuse('hold_expired');
+    if (cart.order !== order) return refuse(order.release ? 'order_closed' : 'hold_expired'); // cancelled, or out of time
     const ended = closed(cart);
     if (ended) return ended;
     if (order.checkout) return refuse('payment_started');

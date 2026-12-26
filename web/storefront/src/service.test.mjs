@@ -739,6 +739,57 @@ test('one visitor gets a quarter of a store\'s carts, stock holds and cash order
   assert.equal((await order('late')).code, 'cod_full'); // the store's own limit gives the same advice
 });
 
+test('where cash is the only way to finish, no stock is held for an order cash cannot finish', async () => {
+  const cashOnly = { cashOnly: true };
+  const table = { ...stores, [SLUG]: { ...stores[SLUG], maxCodOrders: 1 } };
+  const { shop, fakes, cartId } = setup({ stores: table });
+  assert.equal((await shop.placeOrder(SLUG, cartId, null, cashOnly)).code, 'delivery_not_chosen'); // it may be collected
+  const other = shop.createCart(SLUG, 'ITEM-A', 1).cartId;
+  for (const cart of [cartId, other]) await shop.chooseDelivery(SLUG, cart, BOSTA);
+  assert.equal((await shop.placeOrder(SLUG, cartId, null, cashOnly)).ok, true);
+  const { quoteId } = await shop.quoteCash(SLUG, cartId);
+  assert.equal((await shop.confirmCashOnDelivery(SLUG, cartId, quoteId)).ok, true);
+  assert.equal((await shop.placeOrder(SLUG, other, null, cashOnly)).code, 'cod_full'); // as the confirmation would say
+  assert.equal(fakes.calls.stock.length, 1);
+});
+
+test('where cash is the only way to finish, a courier that takes none holds no stock', async () => {
+  const none = { capabilities: async (tenant) => (await createFakes({ stores }).shipping.capabilities(tenant)).map((c) => ({ ...c, codSupported: false })) };
+  const { shop, fakes, cartId } = setup({ shipping: none });
+  await shop.chooseDelivery(SLUG, cartId, BOSTA);
+  assert.equal((await shop.placeOrder(SLUG, cartId, null, { cashOnly: true })).code, 'cod_unavailable');
+  assert.equal(fakes.calls.stock.length, 0);
+  assert.equal((await shop.placeOrder(SLUG, cartId)).ok, true); // it can still be paid online
+});
+
+test('a confirmation that waited while the order was cancelled says closed, not that time ran out', async () => {
+  let answer = null;
+  const forOrder = () => new Promise((resolve) => { answer = () => resolve({ minor: 50000, currency: 'EGP' }); });
+  for (const [ends, code] of [
+    [async ({ shop, cartId }) => { assert.equal((await shop.cancelOrder(SLUG, cartId)).ok, true); }, 'order_closed'],
+    [async ({ shop, clock, cartId }) => { clock.t += 31 * 60 * 1000; assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'hold_expired'); }, 'hold_expired'],
+  ]) {
+    const made = setup({ figures: { forOrder } });
+    await made.shop.chooseDelivery(SLUG, made.cartId, BOSTA);
+    await made.shop.placeOrder(SLUG, made.cartId);
+    answer = null;
+    const confirming = made.shop.confirmCashOnDelivery(SLUG, made.cartId, 'x');
+    for (let i = 0; i < 100 && !answer; i += 1) await turn();
+    await ends(made);
+    answer();
+    assert.equal((await confirming).code, code);
+  }
+});
+
+test('what stops an order is asked again after the person check', async () => {
+  const table = { ...stores, [SLUG]: { ...stores[SLUG], maxOpenHolds: 4 } }; // one for each visitor
+  const { shop, fakes, cartId } = setup({ stores: table });
+  const other = shop.createCart(SLUG, 'ITEM-A', 1).cartId;
+  const meanwhile = async () => { assert.equal((await shop.placeOrder(SLUG, other)).ok, true); };
+  assert.equal((await shop.placeOrder(SLUG, cartId, meanwhile)).code, 'visitor_limit');
+  assert.equal(fakes.calls.stock.length, 1);
+});
+
 test('a cancelled order gives the stock back once and unlocks the cart', async () => {
   const { shop, fakes, cartId, operations } = setup();
   const { orderId } = await shop.placeOrder(SLUG, cartId);

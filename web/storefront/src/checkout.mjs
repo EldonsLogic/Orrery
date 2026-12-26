@@ -72,7 +72,7 @@ export function checkoutRoutes({ page, now, ask, load, html, refused, refuse, go
     const sent = form((typed) => ({ ...typed, check: undefined, country: SHIPPING.country }));
     const choice = await ask('PUT', '/v1/cart/delivery', sent);
     if (!choice.ok) return settle({ ...choice, typed: sent.typed });
-    return placed(await ask('POST', '/v1/order', { body: JSON.stringify({ check: sent.typed.check }) }));
+    return placed({ ...(await ask('POST', '/v1/order', { body: JSON.stringify({ check: sent.typed.check }) })), typed: sent.typed });
   }
 
   const placed = (result) => (result.ok ? total() : settle(result));

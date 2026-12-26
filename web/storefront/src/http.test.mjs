@@ -6,9 +6,9 @@ import { test } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
-import { createHandler } from './http.mjs';
+import { createHandler, takesCash } from './http.mjs';
 import { LIMITS } from './limits.mjs';
-import { serve } from './server.mjs';
+import { modeOf, serve } from './server.mjs';
 
 const stores = JSON.parse(readFileSync(new URL('../fixtures/stores.json', import.meta.url), 'utf8'));
 const TRADING = 'demo-trading.localhost';
@@ -312,24 +312,8 @@ function unmarked() {
   return { fakes, ports, botCheck: { verify: async ({ token }) => ({ human: token === 'person' }) } };
 }
 const NOT_LOCAL = ['production', undefined, 'LOCAL', 'test', true];
-
-test('outside local mode a missing bot check refuses the order', async () => {
-  for (const mode of NOT_LOCAL) {
-    const { fakes, ports, botCheck } = unmarked();
-    const order = async (options) => {
-      const shopper = setup({ ports, mode, checked: false, ...options }).browser(GIFTS);
-      const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${GIFTS}` });
-      await go('POST', '/v1/cart', ITEM);
-      assert.equal((await shopper.send('POST', '/v1/cart')).body.code, 'origin_refused'); // only https pages
-      return go('POST', '/v1/order', { check: 'person' });
-    };
-    const { status, body } = await order();
-    assert.deepEqual([status, body.code], [503, 'check_unavailable'], String(mode));
-    assert.equal(fakes.calls.stock.length, 0);
-    assert.equal((await order({ botCheck })).body.ok, true);
-  }
-  assert.equal((await setup({ checked: false }).browser().order(null)).body.ok, true); // this machine only
-});
+// The one kind of store whose orders can be finished outside local mode: Egypt, an e-receipt issuer named, cash taken.
+const withStore = (more) => ({ ...stores, 'demo-trading': { ...stores['demo-trading'], eReceiptIssuer: 'someone', ...more } });
 
 test('outside local mode one made-up port refuses everything', async () => {
   const { fakes, ports, botCheck } = unmarked();
@@ -343,19 +327,61 @@ test('outside local mode one made-up port refuses everything', async () => {
   }
 });
 
-test('outside local mode: no online payment, and no order in an Egyptian store without an e-receipt issuer', async () => {
-  const { fakes, ports, botCheck } = unmarked();
-  const origin = { origin: `https://${TRADING}` };
-  const closed = setup({ mode: 'production', ports, botCheck }).browser();
-  assert.equal((await closed.send('POST', '/v1/order', { check: 'person' }, origin)).body.code, 'store_closed');
-  const table = { ...stores, 'demo-trading': { ...stores['demo-trading'], eReceiptIssuer: 'someone', deliveryOptional: true } };
-  const open = setup({ mode: 'production', ports, botCheck, table }).browser();
-  const go = (method, path, body) => open.send(method, path, body, origin);
-  await go('POST', '/v1/cart', ITEM);
-  assert.equal((await go('POST', '/v1/order', { check: 'person' })).body.ok, true);
-  const refused = await go('POST', '/v1/order/payment');
-  assert.deepEqual([refused.status, refused.body.code], [409, 'payment_closed']); // not "try again shortly"
-  assert.equal(fakes.calls.payments.length, 0);
+test('outside local mode no order starts and no stock is held: there is no way to finish one there', async () => {
+  const collect = withStore({ deliveryOptional: true });
+  for (const mode of NOT_LOCAL) {
+    for (const [host, table] of [[TRADING, stores], [TRADING, withStore()], [TRADING, collect], [GIFTS, stores]]) {
+      const { fakes, ports, botCheck } = unmarked();
+      for (const checked of [true, false]) {
+        const { browser } = setup({ mode, ports, table, checked, ...(checked && { botCheck }) });
+        const shopper = browser(host);
+        const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${host}` });
+        assert.equal((await go('POST', '/v1/cart', ITEM)).body.ok, true);
+        assert.equal((await go('PUT', '/v1/cart/delivery', BOSTA)).body.code, 'receiver_closed');
+        const { status, body } = await go('POST', '/v1/order', { check: 'person' });
+        assert.deepEqual([status, body.code], [409, 'store_closed'], `${mode} ${host}`);
+        const paid = await go('POST', '/v1/order/payment');
+        assert.deepEqual([paid.status, paid.body.code], [409, 'payment_closed']); // not "try again shortly"
+      }
+      assert.deepEqual([fakes.calls.stock.length, fakes.calls.payments.length], [0, 0]);
+    }
+  }
+  assert.equal((await setup({ checked: false }).browser().order(null)).body.ok, true); // this machine only, also without a bot check
+});
+
+test('a store takes cash only in Egypt, with an e-receipt issuer and a limit', () => {
+  const able = withStore()['demo-trading'];
+  assert.equal(takesCash(able), true);
+  for (const less of [{ currency: 'QAR' }, { eReceiptIssuer: undefined }, { eReceiptIssuer: '' }, { codMaxMinor: undefined }, { codMaxMinor: 0 }]) assert.equal(takesCash({ ...able, ...less }), false, JSON.stringify(less));
+});
+
+test('an order that cannot be placed asks no person check', async () => {
+  let asked = 0;
+  const botCheck = { verify: async () => { asked += 1; return { human: true }; } };
+  const { browser } = setup({ botCheck, table: withStore({ maxOpenHolds: 1 }) });
+  const shopper = browser();
+  const place = async (who) => (await who.send('POST', '/v1/order', { check: 'x' })).body.code;
+  await shopper.send('POST', '/v1/cart', ITEM);
+  assert.equal(await place(shopper), 'delivery_not_chosen');
+  await shopper.send('PUT', '/v1/cart/lines', { ...ITEM, quantity: 0 });
+  assert.equal(await place(shopper), 'cart_empty');
+  assert.equal(asked, 0);
+  await shopper.send('PUT', '/v1/cart/lines', ITEM);
+  await shopper.send('PUT', '/v1/cart/delivery', BOSTA);
+  assert.equal(await place(shopper), undefined);
+  const second = browser();
+  await second.send('POST', '/v1/cart', ITEM);
+  await second.send('PUT', '/v1/cart/delivery', BOSTA);
+  assert.equal(await place(second), 'visitor_limit');
+  assert.equal(asked, 1);
+});
+
+test('the server is local only when it is told so', async () => {
+  for (const env of [{}, { NODE_ENV: 'development' }, { STOREFRONT_MODE: '' }, { STOREFRONT_MODE: 'LOCAL' }, { STOREFRONT_MODE: 'production' }]) {
+    const { status } = await setup({ mode: modeOf(env) }).browser().send('GET', '/v1/catalogue');
+    assert.equal(status, 503, JSON.stringify(env));
+  }
+  assert.equal((await setup({ mode: modeOf({ STOREFRONT_MODE: 'local', NODE_ENV: 'production' }) }).browser().send('GET', '/v1/catalogue')).status, 200);
 });
 
 test('outside local mode no delivery and no cash order, because nobody is asked who receives it', async () => {
@@ -365,7 +391,6 @@ test('outside local mode no delivery and no cash order, because nobody is asked 
     const shopper = setup({ mode, ports, botCheck, table }).browser();
     const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${TRADING}` });
     assert.equal((await go('POST', '/v1/cart', ITEM)).body.noDelivery, 'receiver_closed', String(mode));
-    assert.equal((await go('POST', '/v1/order', { check: 'person' })).body.ok, true);
     for (const [method, path, body] of [
       ['GET', '/v1/delivery-options?country=EG'], ['PUT', '/v1/cart/delivery', BOSTA], ['POST', '/v1/order/cash-quote'], ['POST', '/v1/order/cash', { quoteId: 'x' }],
     ]) {
@@ -373,7 +398,7 @@ test('outside local mode no delivery and no cash order, because nobody is asked 
       assert.deepEqual([refused.status, refused.body.code], [409, 'receiver_closed'], `${mode} ${path}`);
       assert.match(refused.body.message, /اسمك وهاتفك وعنوانك/);
     }
-    assert.equal((await go('GET', '/v1/cart')).body.state, 'held');
+    assert.equal((await go('GET', '/v1/cart')).body.state, 'open');
   }
   assert.equal(fakes.calls.figures.length + fakes.calls.shipping.length, 0);
   const local = setup().browser();
@@ -406,6 +431,17 @@ test('a cart is made with its first item and with nothing else', async () => {
   await visitor.send('PUT', '/v1/cart/delivery', BOSTA);
   await visitor.send('POST', '/v1/order', { check: 'person-1' });
   assert.equal((await visitor.send('POST', '/v1/cart', ITEM)).body.code, 'cart_locked'); // no way round a placed order
+});
+
+test('an item without a name is left out of the catalogue, and the log says which', async () => {
+  const items = { ...stores['demo-trading'].items, 'ITEM-A': { ...stores['demo-trading'].items['ITEM-A'], name: { en: 'Roasted coffee' } }, 'ITEM-X': { name: {}, unit: 'pcs', unitPriceMinor: 1 } };
+  const { browser, log } = setup({ table: withStore({ items }) });
+  const { body } = await browser().send('GET', '/v1/catalogue');
+  assert.deepEqual(Object.keys(body), ['ok', 'items']);
+  assert.deepEqual(body.items.map(({ itemRef, name, nameLang }) => [itemRef, name, nameLang]), [['ITEM-A', 'Roasted coffee', 'en'], ['ITEM-B', 'كوب خزفي', undefined]]);
+  assert.deepEqual(log, [{ event: 'storefront_request', store: 'demo-trading', route: 'GET /v1/catalogue', code: undefined, orderId: undefined, unnamed: { count: 1, items: ['ITEM-X'] }, status: 200 }]);
+  await browser(GIFTS).send('GET', '/v1/catalogue');
+  assert.equal('unnamed' in log.at(-1), false);
 });
 
 test('four addresses that fill a store with carts shut nobody out', async () => {

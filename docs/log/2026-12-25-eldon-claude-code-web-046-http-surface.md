@@ -25,6 +25,11 @@ The storefront can be reached over HTTP on this machine and in tests: from the c
 - L4: a cancellation while an order is being placed answers `order_pending`. The review named the wait for the courier list; the wait for the bot check had the same fault and is covered too. The cart is locked during both waits. Two more cases of double clicks, found by the new tests: an order could lose its courier when two clicks got different courier lists, and a cancellation could be followed by the second click's new order.
 - L5: comment and README say that holds are counted, not units. L6: a visitor gets twice one store's limit in all stores together. L7: the pull request text names finding 4 of the #682 security review (caller `system`) as open.
 
+## Findings of the partner side's review (2026-12-26, Claude Sonnet 5.5: 1 Medium, 4 Low)
+- Medium: outside local mode an order starts only where cash can finish it (EGP store, issuer, cash limit; cart with a courier that takes cash; a place left for a cash order); otherwise it is refused before stock is held. Two tests that let the QAR store, and an Egyptian store with an issuer alone, place such an order now assert the refusal or use a store that can finish it. A total above the store's cash limit still shows only after the hold: the books side prices an order that exists.
+- Low 2: the README says the flood rule is owed and has no owner; Q-1002 asks both founders. Low 3: local mode only with `STOREFRONT_MODE=local`, also in the README's start line. Low 4: the checks that cost nothing come before the person check and again when the order is saved.
+- Low 5: answered in words in the README. Ids that say nothing would change the choice in every layer above, so they stay owed with the contract's list of connections.
+
 ## Decisions
 - None new. ADR-0076 items 10, 21 and 24; tenant from the host as in `docs/architecture/tenancy-and-identity.md`.
 - Payment status left out: the contract has events but no read, and which state frees a cart is a money rule.

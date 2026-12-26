@@ -1,6 +1,6 @@
 // HTML of the checkout pages (WEB-046). Same rules as views.mjs. The one amount here is the books side's figure.
 import { esc } from '../../public/src/render.mjs';
-import { ICON, money, notice, say, shell, to } from './views.mjs';
+import { ICON, itemName, money, notice, say, shell, to } from './views.mjs';
 
 const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(value)}">`;
 /** Each button names the order its page is about: the page may still be open when the browser has another one. */
@@ -12,7 +12,7 @@ const itemList = (page, items, lines) => `<h2>${say(page, 'pages.itemsHeading')}
 <ul class="order">
 ${lines.map(({ itemRef, quantity }) => {
     const item = items.find((i) => i.itemRef === itemRef);
-    return `<li>${item ? esc(item.name) : say(page, 'pages.itemGone')} <span class="muted">${say(page, 'pages.count', { count: quantity })}</span></li>`;
+    return `<li>${item ? itemName(item) : say(page, 'pages.itemGone')} <span class="muted">${say(page, 'pages.count', { count: quantity })}</span></li>`;
   }).join('\n')}
 </ul>`;
 

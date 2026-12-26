@@ -5,6 +5,7 @@ import { esc } from '../../public/src/render.mjs';
 import { STYLES } from './brand.mjs';
 import { texts } from './http.mjs';
 import { priced } from './price.mjs';
+import { textIn } from './service.mjs';
 
 const t = translator(texts);
 /** A text for HTML. `values` are already HTML. */
@@ -17,10 +18,11 @@ export const productPath = (itemRef) => `/product/${encodeURIComponent(itemRef)}
 
 /** The store's name, and the language it is written in when that is not the page's. */
 export function nameOf(lang, branding) {
-  const names = branding?.displayName ?? {};
-  const own = [lang, lang === 'ar' ? 'en' : 'ar'].find((l) => typeof names[l] === 'string' && names[l].trim());
-  return own ? { text: names[own], lang: own } : { text: t(lang, 'pages.store'), lang };
+  return textIn(lang, branding?.displayName) ?? { text: t(lang, 'pages.store'), lang };
 }
+
+/** An item's name. One that is not in the page's language is marked with its own, for the eye and for a screen reader. */
+export const itemName = ({ name, nameLang }) => (nameLang ? `<bdi lang="${nameLang}" dir="${directionOf(nameLang)}">${esc(name)}</bdi>` : esc(name));
 
 export const ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M10 5.75v5.5M10 14v.25"/></svg>';
 
@@ -76,7 +78,7 @@ export const notice = (text) => `<p class="notice wrong" role="alert">${ICON} <s
 
 export function catalogueView(page, items) {
   const cards = items.map((item) => `<li class="card">
-<h2><a href="${to(page, productPath(item.itemRef))}">${esc(item.name)}</a></h2>
+<h2><a href="${to(page, productPath(item.itemRef))}">${itemName(item)}</a></h2>
 ${price(page, item)}
 </li>`);
   const list = cards.length ? `<ul class="items">\n${cards.join('\n')}\n</ul>` : `<p>${say(page, 'pages.noItems')}</p>`;
@@ -89,7 +91,7 @@ export function productView(page, item, inCart, refusal) {
   const atField = refusal && AT_FIELD.includes(refusal.code);
   const wrong = atField && say(page, refusal.code === 'invalid_quantity' && !inCart ? 'pages.quantityWrong' : refusal.code);
   const body = `<p><a href="${to(page, '/')}">${say(page, 'pages.items')}</a></p>
-<h1 id="item-0">${esc(item.name)}</h1>
+<h1 id="item-0">${itemName(item)}</h1>
 ${refusal && !atField ? notice(say(page, refusal.code)) : ''}
 ${price(page, item)}
 ${item.description ? `<p>${esc(item.description)}</p>` : ''}
@@ -135,7 +137,7 @@ ${quantity(page, n, mine ? refusal.typed.quantity ?? '' : count, mine && say(pag
 <button id="update-${n}" aria-labelledby="update-${n} item-${n}">${say(page, 'pages.update')}</button>
 </form>`;
     return `<li class="card">
-<h2 id="item-${n}">${item ? `<a href="${to(page, productPath(itemRef))}">${esc(item.name)}</a>` : say(page, 'pages.itemGone')}</h2>
+<h2 id="item-${n}">${item ? `<a href="${to(page, productPath(itemRef))}">${itemName(item)}</a>` : say(page, 'pages.itemGone')}</h2>
 ${item ? price(page, item) : ''}
 ${!open ? `<p>${say(page, 'pages.count', { count })}</p>` : `<div class="actions">
 ${changeable(item) ? change : ''}

@@ -32,6 +32,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 SERVICES = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(SERVICES / "operate"), str(SERVICES / "blueprint/events")]
@@ -72,7 +73,8 @@ class World:
     def __init__(self, cell: Cell, delay: float, **limits):
         self.cell, self.delay, self.store, self.calls, self.sent = cell, delay * cell.slower, MemoryStore(), Counter(), {}
         self.trouble_since, self.over = None, threading.Event()
-        rights = FeedRights(lambda t: self.answer("definitions", t, [TOOL]), self.record)
+        rights = FeedRights(lambda t: self.answer("definitions", t, SimpleNamespace(
+            tenant_id=t, tools=[TOOL], locations=[])), self.record)
         resolve_seconds = limits.pop("resolve_seconds", 1.0)
         self.cfg = UpdatesConfig(feed=OutboxNotificationFeed(self, rights.resolve, resolve_seconds=resolve_seconds),
                                  surface_roles=rights.surface_roles, authorize=rights.authorize,

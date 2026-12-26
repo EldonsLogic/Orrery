@@ -72,12 +72,15 @@ class Records:
         return self.by_id.get(record_id)
 
 
-LEAVE = Record("t_acme", "leave_request", "rec_1", owner="u_1", places={"branch": "riyadh"},
+LEAVE = Record("t_acme", "leave_request", "rec_1", owner="u_1", places=("riyadh",),
                title_field="employee_name", title="Layla")
 
 
-def rights_for(tools, *records):
-    return FeedRights(lambda tenant_id: tools if tenant_id == "t_acme" else [], Records(*(records or (LEAVE,))))
+def rights_for(tools, *records, locations=()):
+    def plan(tenant_id):
+        return SimpleNamespace(tenant_id=tenant_id, tools=tools if tenant_id == "t_acme" else [], locations=locations)
+
+    return FeedRights(plan, Records(*(records or (LEAVE,))))
 
 
 def notice(rights, entity="leave_request", rid="rec_1", type=None):
@@ -213,13 +216,21 @@ def test_the_scope_of_the_callers_own_role_decides(tools, who, sees):
     assert (rights.authorize(who, notice(rights)) is not None) is sees
 
 
+@pytest.mark.parametrize("places,sees", [
+    (("riyadh",), True), (("riyadh", "riyadh"), True), ((), False), (("jeddah",), False),
+    (("riyadh", "jeddah"), False), (("jeddah", "riyadh"), False)])  # moved from one branch to the other: not to one lead
+def test_every_place_of_a_record_has_to_be_one_the_role_names(tools, places, sees):
+    rights = rights_for(tools, replace(LEAVE, places=places))
+    assert (rights.authorize(person("branch_lead", subject="u_5"), notice(rights)) is not None) is sees
+
+
 def test_the_record_is_judged_as_it_is_now(tools):
     rights = rights_for(tools)
     n = notice(rights)
     assert rights.authorize(person("staff"), n) and rights.authorize(person("branch_lead"), n)
-    rights._record.by_id["rec_1"] = replace(LEAVE, owner="u_2", places={"branch": "jeddah"})
+    rights._record.by_id["rec_1"] = replace(LEAVE, owner="u_2", places=("jeddah",))
     assert rights.authorize(person("staff"), n) is None and rights.authorize(person("branch_lead"), n) is None
-    rights._record.by_id["rec_1"] = replace(LEAVE, owner="", places={})
+    rights._record.by_id["rec_1"] = replace(LEAVE, owner="", places=())
     assert rights.authorize(person("staff", subject=""), n) is None and rights.authorize(person("branch_lead"), n) is None
     rights._record.by_id.clear()
     assert rights.authorize(person("hr"), n) is None
@@ -268,7 +279,7 @@ def world(make, tools):
     store = MemoryStore()
     emit(store, "leave_request", rid="rec_1")
     emit(store, "leave_request", rid="rec_2")
-    rights = rights_for(tools, LEAVE, replace(LEAVE, id="rec_2", owner="u_2", title="Omar", places={}))
+    rights = rights_for(tools, LEAVE, replace(LEAVE, id="rec_2", owner="u_2", title="Omar", places=()))
 
     class World:
         def sign_in(self, who, *held, tenant="t_acme"):

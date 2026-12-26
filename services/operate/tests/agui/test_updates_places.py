@@ -1,8 +1,9 @@
 """OPR-027 and OPR-004: a person sees a record in the live feed exactly when a tool call may read it. Both are asked
 here through their own front door, for each kind of scope and every pair of places.
 
-The two still have a rule of their own each (`agui/rights.py`, `toolapi/authorize.py`). Until both are on one tree this
-is skipped; then it is red until the feed uses the rule of the tool calls. The change is written out in PR #1013."""
+The two still have a rule of their own each (`agui/rights.py`, `toolapi/authorize.py`). The feed's is the stricter one: it
+knows nothing of a branch above a warehouse. Until both are on one tree this is skipped; then it is red until the feed
+asks the rule of the tool calls. The change is written out in PR #1013 and in its log."""
 from itertools import combinations
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ LOCATIONS = [{"id": i, "kind": kind, **({"parent": parent} if parent else {})} f
     ("riyadh", "branch", None), ("jeddah", "branch", None), ("riyadh_store", "warehouse", "riyadh"),
     ("riyadh_shelf", "warehouse", "riyadh_store"), ("jeddah_store", "warehouse", "jeddah"),
     ("lone_store", "warehouse", None), ("sales_team", "department", "riyadh"), ("hr_team", "department", None))]
-KINDS = {loc["id"]: loc["kind"] for loc in LOCATIONS} | {"closed_store": "warehouse"}  # one the plan no longer has
+PLACES = sorted([loc["id"] for loc in LOCATIONS] + ["closed_store"])  # one the plan no longer has
 SCOPES = {"company": {"type": "company"}, "own": {"type": "own_records"},
           "branch": {"type": "branch", "values": ["riyadh"]},
           "branches": {"type": "branch", "values": ["jeddah", "riyadh"]},
@@ -36,8 +37,8 @@ def tools():
 
 
 def feed_shows(tools, held, places) -> bool:
-    record = Record("t_acme", "leave_request", "rec_1", owner="u_1", places={KINDS[p]: p for p in places})
-    rights = rights_for(tools, record)
+    record = Record("t_acme", "leave_request", "rec_1", owner="u_1", places=places)
+    rights = rights_for(tools, record, locations=LOCATIONS)
     return rights.authorize(person(held), notice(rights)) is not None
 
 
@@ -57,7 +58,7 @@ def tool_reads(tools, held, places) -> bool:
 
 @pytest.mark.parametrize("held", SCOPES)
 def test_the_feed_shows_a_record_exactly_where_a_tool_call_may_read_it(tools, held):
-    every = [p for n in range(3) for p in combinations(sorted(KINDS), n)]
+    every = [p for n in range(3) for p in combinations(PLACES, n)]
     calls = {p: tool_reads(tools, held, p) for p in every}
     assert any(calls.values()) and (held in ("company", "own") or not all(calls.values()))
     assert {p for p in every if feed_shows(tools, held, p)} == {p for p in every if calls[p]}

@@ -3,10 +3,10 @@
 Nothing here is a list of roles of our own. Three sources decide, and the calling user's rights are the only ones used:
 - the roles the person holds now: the identity service (control plane). The stream asks it before every item and
   every frame and hands the answer in as `principal.role_ids` (`ports.IdentityAdapter`);
-- what a role may read: `tools(tenant_id)`, the generated Tool API definitions of the Blueprint revision applied now
-  (`requires.roles`, `scopes_by_role`, `field_access`), the same source as for the chat's tools and the search. So the
-  feed shows nothing the person could not read there. It is asked for every item: the host keeps the definitions of
-  the applied revision in memory;
+- what a role may read: `plan(tenant_id).tools`, the generated Tool API definitions of the Blueprint revision applied
+  now (`requires.roles`, `scopes_by_role`, `field_access`), the same source as for the chat's tools and the search. So
+  the feed shows nothing the person could not read there. It is asked for every item: the host keeps the applied
+  revision in memory. A plan has a `tenant_id`, its `tools` and the `locations` of the same revision;
 - whose record it is: `record(tenant_id, entity, record_id)`, read again for every item, so a record that has just
   moved to another person or branch is judged as it is now.
 
@@ -17,8 +17,8 @@ silence that there was a record.
 Any doubt denies. An error is not a no: it is passed on, and the stream asks again (ADR-0097 item 4)."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Callable, Iterable, Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
 from privacy.fields import filter_result
 from search.service import _LOCATION_SCOPES, Scope, _scope
@@ -35,7 +35,7 @@ class Record:
     entity: str
     id: str  # our own id, the one in the event's subject; never the engine's name for the record
     owner: str = ""  # person id
-    places: dict = field(default_factory=dict)  # "branch", "warehouse", "department" -> location id
+    places: tuple = ()  # the plan's location ids in all its location fields: both warehouses of a transfer
     title_field: str = ""  # the Blueprint field the title comes from
     title: str = ""
     deleted: bool = False  # owner and places are the last ones it had; the title is not used
@@ -44,19 +44,19 @@ class Record:
 class FeedRights:
     """The three answers `UpdatesConfig` and `OutboxNotificationFeed` need: `surface_roles`, `resolve`, `authorize`."""
 
-    def __init__(self, tools: Callable[[str], Iterable[dict]], record: Callable[[str, str, str], Optional[Record]]):
-        self._tools, self._record = tools, record
+    def __init__(self, plan: Callable[[str], Any], record: Callable[[str, str, str], Optional[Record]]):
+        self._plan, self._record = plan, record
 
     def surface_roles(self, tenant_id: str) -> dict:
         """surface -> the roles it is open to: those that may read at least one kind of record shown there."""
-        tools, out = list(self._tools(tenant_id)), {s: set() for s in SURFACES}
+        tools, out = list(self._plan(tenant_id).tools), {s: set() for s in SURFACES}
         for entity, (surface, _) in ENTITIES.items():
             out[surface] |= _audience(_reading(tools, entity))
         return {surface: frozenset(roles) for surface, roles in out.items()}
 
     def resolve(self, tenant_id: str, event: dict) -> Target | None:
         """The roles an event is for and the record's name. Only a first cut: `authorize` decides per person."""
-        entity, tools = event["subject"]["entity"], list(self._tools(tenant_id))
+        entity, tools = event["subject"]["entity"], list(self._plan(tenant_id).tools)
         roles = _audience(_reading(tools, entity))
         if event["type"] == APPROVAL_REQUESTED:
             roles = roles & _approvers(tools, entity)
@@ -69,7 +69,7 @@ class FeedRights:
 
     def authorize(self, principal: Principal, n: Notification) -> frozenset | None:
         """The parts of the text this person may see of this record now, or None: not this record."""
-        tools = list(self._tools(principal.tenant_id))
+        tools = list(self._plan(principal.tenant_id).tools)
         tool, held = _reading(tools, n.entity), frozenset(principal.role_ids)
         scopes = {scope for role, scope in _readers(tool).items() if role in held}
         if len(scopes) != 1 or None in scopes:  # no role that reads it, a scope we cannot apply, or roles whose scopes
@@ -124,8 +124,11 @@ def _approvers(tools: list, entity: str) -> frozenset:
 
 
 def _inside(scope: Scope, record: Record, person: str) -> bool:
+    """Each place of the record has to be one the role names itself. That is never more than the tool calls allow; their
+    rule (`toolapi/authorize.py`, OPR-004) also knows which branch a warehouse belongs to, and takes the place of this
+    one as soon as both are on one tree (ADR-0097 item 10)."""
     if scope.type == "company":
         return True
     if scope.type == "own_records":
         return bool(person) and record.owner == person
-    return scope.type in _LOCATION_SCOPES and record.places.get(scope.type) in scope.values
+    return scope.type in _LOCATION_SCOPES and bool(record.places) and set(record.places) <= set(scope.values)

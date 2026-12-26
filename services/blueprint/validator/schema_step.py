@@ -53,6 +53,17 @@ def load_schema(ctx: ValidationContext | None = None) -> dict:
     return _load(str(path))
 
 
+# The library's message repeats the value it refused. A company's registration numbers stay out of findings and logs.
+REGISTRATION_NUMBERS = {("company", "vatNumber"), ("company", "crNumber")}
+
+
+def _message(e: Any) -> str:
+    path = tuple(e.absolute_path)
+    if path[:2] in REGISTRATION_NUMBERS or (path == ("company",) and e.validator == "type"):
+        return f"does not fit the contract ({e.validator}: {json.dumps(e.validator_value)})"
+    return e.message
+
+
 def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
     """Add BP-SCHEMA-001 errors. `version` and `x-validator-rules` are unknown keywords and are ignored."""
     if not isinstance(blueprint, dict):
@@ -61,7 +72,8 @@ def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
     validator = Draft202012Validator(schema, format_checker=_formats)
     errs = sorted(validator.iter_errors(blueprint), key=lambda e: [str(p) for p in e.absolute_path])
     for e in errs[:MAX_SCHEMA_ERRORS]:
-        msg = e.message if len(e.message) <= 160 else e.message[:157] + "..."
+        msg = _message(e)
+        msg = msg if len(msg) <= 160 else msg[:157] + "..."
         report.error("BP-SCHEMA-001", ptr(*e.absolute_path), msg)
     if len(errs) > MAX_SCHEMA_ERRORS:
         report.error("BP-SCHEMA-001", "", f"{len(errs) - MAX_SCHEMA_ERRORS} more schema errors not shown")

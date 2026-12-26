@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:blueprint:0.15.0",
-  "version": "0.15.0",
+  "$id": "urn:platform:contract:blueprint:0.16.0",
+  "version": "0.16.0",
   "title": "Blueprint",
   "description": "Contract 1. The typed, versioned description of one tenant's business: entities, workflows, roles, approvals, reports, integrations, compliance, i18n, branding. The Blueprint is configuration, never code. Cross-reference rules that JSON Schema cannot express (ids resolve, locales covered, contrast passes) are enforced by the Blueprint validator in Part 2 and listed in x-validator-rules.",
   "type": "object",
@@ -75,7 +75,7 @@
     "Branding: primary and accent colours pass WCAG AA against the surfaces of BOTH themes after token resolution (see docs/architecture/theming.md); otherwise auto-adjust or reject.",
     "Branding assets: media type, size and sanitisation fields match the stored asset record.",
     "branding.poweredBy.show=false requires the white-label entitlement on the tenant plan.",
-    "Compliance: when compliance.eInvoicing.mode is not 'none' for country SA, documentLanguages must contain 'ar' and company.vatNumber must be set.",
+    "Compliance: when compliance.eInvoicing.mode is not 'none' for country SA, documentLanguages must contain 'ar' and company.vatNumber must be set. The zatca modes and the component compliance.zatca_sa need country SA (BP-EINV-003).",
     "Assistants (ADR-0043): roles resolve and belong to the department (or are owner or general manager); the department has at least one role; tools are in the tenant's generated tool set, agent-creatable, at most R2, and every R2 tool has confirm=true; at least one invoking role may call each tool; never approve, reject, submit, cancel, amend or delete verbs, approval.decide, blueprint tools, protected bank, contact or access tools, or writes other than create, update and export on ledger- or stock-class entities, with or without a tool set; a transition tool lists its allowed transitions, none an approve, reject or reversal move or one with its own approval rule; no tool is listed twice; memory tools need a memory scope; limits are within platform and plan caps; the instructions key resolves.",
     "Modules (ADR-0079, BPL-060): a module is on for this company only when its key is present. Its component is listed in components and provides the capability <module>.module (BP-MOD-011); every concept entity resolves and has exactly one implementing component for its concept: the module component (which provides <module>.<concept>) or, for a shared concept listed in x-module-shared-concepts, a component providing one of the listed capabilities, never both; two concepts of one module never name the same entity (BP-MOD-012); every module role resolves and holds read on each required concept entity (listing a role grants nothing; BP-MOD-013). A report metric whose id starts with a module prefix (crm., projects., manufacturing., marketing.) needs that module on and must be in the module's metric list in contracts/blueprint-modules.md (BP-MOD-014). Without a registry the capability checks give a not-checked warning.",
     "CRM (ADR-0079, BP-MOD-015): pipeline stage ids are unique and the order is the pipeline order; open stages have strictly increasing probabilityPercent; leadSources and lostReasons ids are unique.",
@@ -874,7 +874,7 @@
         "tradeName": { "$ref": "#/$defs/localizedText" },
         "country": { "enum": ["SA", "AE", "EG", "BH", "KW", "OM", "QA"], "description": "Operating countries are SA, AE, EG and QA (no fixed launch order). Others are reserved." },
         "crNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{10}$", "description": "Commercial registration number (KSA format: 10 digits). Optional until compliance needs it. UNVERIFIED for other countries; the country pack may relax the pattern." },
-        "vatNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{15}$", "description": "VAT registration number or UAE TRN, 15 digits. Optional until VAT registered." },
+        "vatNumber": { "type": "string", "description": "The number the tax authority gave the company for VAT. Its form follows company.country (allOf below; sources in ADR-0170): Saudi Arabia and the UAE (TRN) 15 digits, Egypt 9 digits, Qatar none because it has no VAT. The reserved countries keep 15 digits, UNVERIFIED. Optional until VAT registered." },
         "languages": {
           "type": "object",
           "required": ["primary"],
@@ -887,7 +887,18 @@
         "locale": { "$ref": "#/$defs/companyLocale" },
         "sizeBand": { "enum": ["1-9", "10-24", "25-49", "50-100", "100+"] },
         "industry": { "$ref": "#/$defs/id" }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["country"], "properties": { "country": { "const": "EG" } } },
+          "then": { "properties": { "vatNumber": { "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{9}$" } } },
+          "else": { "properties": { "vatNumber": { "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{15}$" } } }
+        },
+        {
+          "if": { "required": ["country"], "properties": { "country": { "const": "QA" } } },
+          "then": { "properties": { "vatNumber": { "not": {} } } }
+        }
+      ]
     },
     "weekday": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
     "timeOfDay": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "HH:MM, ASCII digits only (Blueprint 0.14.0; BP-MOD-010 compares times as strings)." },

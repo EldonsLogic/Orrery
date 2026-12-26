@@ -92,10 +92,22 @@ def rule_white_label(bp: dict, ctx: ValidationContext | None, rep: Report) -> No
                   "poweredBy.show=false requires the white_label entitlement (none confirmed)")
 
 
+SAUDI_E_INVOICING = "compliance.zatca_sa"
+
+
 def rule_einvoicing(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
-    """Rule 13. For country SA with e-invoicing on: 'ar' in documentLanguages and a VAT number."""
+    """Rule 13. For country SA with e-invoicing on: 'ar' in documentLanguages and a VAT number. The Saudi modes and
+    the Saudi component need country SA, so they never run on another country's number."""
     comp = as_dict(bp.get("compliance"))
     mode = as_dict(comp.get("eInvoicing")).get("mode")
+    if comp.get("country") != "SA":
+        if isinstance(mode, str) and mode.startswith("zatca_"):
+            rep.error("BP-EINV-003", ptr("compliance", "eInvoicing", "mode"), "the Saudi e-invoicing modes need country SA")
+        bound = [ptr("components", i, "id") for i, c in enumerate(as_list(bp.get("components"))) if as_dict(c).get("id") == SAUDI_E_INVOICING]
+        if as_dict(comp.get("eInvoicing")).get("componentId") == SAUDI_E_INVOICING:
+            bound.append(ptr("compliance", "eInvoicing", "componentId"))
+        for where in bound:
+            rep.error("BP-EINV-003", where, f"component '{SAUDI_E_INVOICING}' needs country SA")
     if comp.get("country") != "SA" or not isinstance(mode, str) or mode == "none":
         return
     if "ar" not in as_list(comp.get("documentLanguages")):

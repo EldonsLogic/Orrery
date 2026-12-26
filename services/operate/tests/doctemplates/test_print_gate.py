@@ -58,6 +58,18 @@ def test_a_type_that_is_not_stated_is_not_printed(kind):
     assert printed(no_type) == ([], "type_unknown")
 
 
+@pytest.mark.parametrize("source", [None, "", "inferred", "Stated", "stated ", True, ["stated"]])
+def test_a_type_that_was_worked_out_is_no_stated_type(source):
+    """A reader that guesses "simplified" for a sale at the till or a buyer without data must not open the door (M1)."""
+    for kind in ("simplified", "standard"):
+        for number in ("399999628999993", "123", None):
+            guessed = invoice(number=number, kind=kind, invoice_type_source=source)
+            assert printed(guessed) == ([], "type_unknown")
+            del guessed["invoice_type_source"]
+            assert printed(guessed) == ([], "type_unknown")
+    assert printed(invoice(kind=None, invoice_type_source="stated")) == ([], "type_unknown")
+
+
 def test_only_a_country_with_a_ready_layout_is_printed():
     assert OPEN_COUNTRIES == {"SA"}
     for country in ("AE", "EG", "QA", "sa", "", None, ["SA"]):
@@ -78,7 +90,8 @@ def test_the_whole_number_has_to_match():
     """Also when a pack's pattern has no anchors of its own."""
     loose = {"SA": {"countryCode": "SA", "tax": {"vatNumberPattern": "3[0-9]{13}3"}}}
     assert printed(invoice(), loose)[1] is None
-    assert printed(invoice(number="VAT 399999628999993"), loose) == ([], "invalid")
+    for junk in ("VAT 399999628999993", "3999996289999931", "399999628999993 x", "399999628999993\nx"):
+        assert printed(invoice(number=junk), loose) == ([], "invalid")
 
 
 @pytest.mark.parametrize("pack", [None, {}, {**PACK, "countryCode": "AE"}, {"countryCode": "SA", "tax": {}},
@@ -107,9 +120,12 @@ def test_every_tax_invoice_renderer_in_our_lane_is_behind_the_gate():
     names = re.compile(r"\brender_\w*(?:tax|sales)_invoice\w*")
     lane = [p for d in ("services", "connectors", "scripts", "evals") for p in (REPO / d).rglob("*.py")
             if "node_modules" not in p.parts and p.name != "test_print_gate.py"]
-    using = {p.relative_to(REPO).as_posix(): p.read_text(encoding="utf-8") for p in lane}
-    using = {p: text for p, text in using.items() if names.search(text)}
+    every = {p.relative_to(REPO).as_posix(): p.read_text(encoding="utf-8") for p in lane}
+    using = {p: text for p, text in every.items() if names.search(text)}
     assert set(using) == {"services/studio/tests/test_product_samples.py"}
+    # whatever a renderer is called: nothing else in the lane imports the engine's print formats
+    reads = re.compile(r"^\s*(?:from|import)\b.*\bprint_formats\b|import_module\(.*\bprint_formats\b", re.M)
+    assert {p for p, text in every.items() if reads.search(text)} == set(using)
     (text,) = using.values()
     uses = [m for m in names.finditer(text) if not re.search(r"\bimport\s+$", text[:m.start()])]
     assert uses and all(re.search(r"print_invoice\([^=]*?lambda \w+: $", text[:m.start()], re.S) for m in uses)

@@ -37,7 +37,8 @@ PACK = {"countryCode": "SA", "tax": {"vatNumberPattern": "^3[0-9]{13}3$"}}
 
 def invoice(number="399999628999993", kind="standard", country="SA", **more):
     """An invoice in the shape the renderers read (only what the gate looks at, and the words it must not look at)."""
-    return {"invoice_id": "INV-1", "invoice_type": kind, "seller": {"name": "Acme", "address": {"country_code": country}},
+    return {"invoice_id": "INV-1", "invoice_type": kind, "invoice_type_source": "stated",
+            "seller": {"name": "Acme", "address": {"country_code": country}},
             "buyer": {"name": "VAT number الرقم الضريبي 399999628999993", "vat_number": number}, **more}
 
 

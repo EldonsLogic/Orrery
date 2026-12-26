@@ -54,7 +54,10 @@ class Dependencies:
     counter: Any  # readroutes SecurityCounter
     slots: Any  # readroutes SlotPool
     assets: Any = None  # (tenant id, asset id) -> asset record or None; without it no own logo can be chosen (SEC-006)
-    invoices: Any = None  # (session, invoice id) -> the invoice as that person may read it, in the renderers' shape
+    # (session, invoice id) -> the invoice as that person may read it, in the renderers' shape. `invoice_type` only as
+    # the document states it, with `invoice_type_source` "stated"; a type worked out from other data is "inferred" or
+    # left out, and the check refuses it (contracts/document-templates.md section 4)
+    invoices: Any = None
     packs: Any = None  # country code -> country pack
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     time_limit_s: float = 5.0

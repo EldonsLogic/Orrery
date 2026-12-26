@@ -50,14 +50,25 @@ Body: `{"invoiceId"}`, 1 to 140 characters. The invoice is read with the person'
 | `code` | `allowed` | Meaning |
 |---|---|---|
 | `ok` | true | a standard tax invoice whose buyer VAT number matches the rule of the seller's country pack (`tax.vatNumberPattern`) |
-| `not_needed` | true | a simplified invoice |
+| `not_needed` | true | the document states that it is a simplified invoice |
 | `missing` | false | a standard tax invoice without the buyer's VAT number |
 | `invalid` | false | a standard tax invoice whose buyer VAT number does not match |
-| `type_unknown` | false | the invoice does not say whether it is standard or simplified |
+| `type_unknown` | false | the document does not state whether it is standard or simplified, or the type was worked out from other data |
 | `country_closed` | false | no branded tax invoice is open for the seller's country (open today: Saudi Arabia) |
 | `unavailable` | false | the country's rule cannot be read |
 
-The kind of invoice is its own field `invoice_type`. A title, a label or a name on the invoice decides nothing. Whatever prints a branded tax invoice runs the same check on the data it prints, at that moment; an earlier answer of this route is no permission.
+The kind of invoice is its own field `invoice_type`, and it counts only when the document states it. A title, a label or a name on the invoice decides nothing.
+
+**What the invoice read passes.** The read behind this route, and any job that runs the check, gives the invoice in the renderers' shape with one field more, `invoice_type_source`:
+- `stated`: the type field of the document itself says `standard` or `simplified`, set by a person or by the system that issued the invoice. Only this value lets the type count.
+- `inferred`: the type was worked out from other data or filled in as a default, for example "simplified" for a sale at the till, or for an invoice without a number and an address of the buyer. That is also what a business customer looks like whose data nobody filled in. Refused as `type_unknown`.
+- Left out, or any other value: refused as `type_unknown`. A read that cannot tell leaves the type out.
+
+The engine's reader (`sales_invoice_to_zatca_dict` in `apps/engine/change_engine/change_engine/print_formats/bilingual_tax_invoice.py`) always gives a type and no source, so everything it reads is refused today. It has to pass `stated` when `custom_zatca_invoice_type` on the invoice says `standard` or `simplified`, and `inferred` otherwise. Nothing in this repo creates that field on an invoice yet; until it exists and is filled in, no invoice of the engine passes this check.
+
+A stated simplified invoice passes without a look at the buyer. Whether it needs one, and up to which amount a business customer may get one, is a tax question and open (Q-996, Q-997); this contract sets no rule for it.
+
+Whatever prints a branded tax invoice runs the same check on the data it prints, at that moment; an earlier answer of this route is no permission.
 
 ## Changelog
 - 0.1.0: first version.

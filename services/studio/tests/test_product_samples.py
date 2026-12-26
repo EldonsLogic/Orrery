@@ -129,7 +129,7 @@ def documents() -> dict:
         def saudi() -> dict:
             html = print_invoice(
                 {**_invoice("SA"), "issue_time": "10:00:00", "timezone": "Asia/Riyadh", "invoice_type": "standard",
-                 "transaction_type": "tax_invoice"},
+                 "invoice_type_source": "stated", "transaction_type": "tax_invoice"},
                 _pack, lambda inv: render_branded_tax_invoice_html(inv, mode="zatca_sa"))
             tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', html).group(1))
             return {"html": html, "qr": dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))}
@@ -139,8 +139,8 @@ def documents() -> dict:
             inv["buyer"]["vat_registered"] = True
             pattern = _pack("AE")["tax"]["vatNumberPattern"]
             return {"qr": None, "html": print_invoice(
-                {**inv, "supply_date": inv["issue_date"], "invoice_type": "standard", "transaction_type": "invoice",
-                 "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
+                {**inv, "supply_date": inv["issue_date"], "invoice_type": "standard", "invoice_type_source": "stated",
+                 "transaction_type": "invoice", "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
                  "implementing_state_supply": False},
                 _pack, lambda inv: render_branded_uae_tax_invoice_html(inv, vat_number_pattern=pattern))}
 
@@ -452,6 +452,28 @@ def test_a_sample_invoice_goes_through_the_print_gate(monkeypatch):
     with pytest.raises(Exception) as refused:
         documents()
     assert refused.type.__name__ == "PrintRefused" and refused.value.code == "country_closed"
+
+
+def test_a_type_the_engines_reader_worked_out_does_not_open_the_print_gate():
+    """The reader says "simplified" for a sale at the till and for a buyer without data, whoever the buyer is. It names
+    no source for the type, so nothing it guesses is printed (contracts/document-templates.md section 4)."""
+    bill = {"name": "INV-1", "posting_date": "2026-12-01", "customer_name": "Buyer", "currency": "SAR", "net_total": 5000,
+            "total_taxes_and_charges": 750, "grand_total": 5750, "items": []}
+    number, address = "399999628999993", {"city": "Riyadh", "country": "Saudi Arabia"}
+    guessed = {"at the till, valid number": ({**bill, "is_pos": 1, "tax_id": number}, address, "simplified"),
+               "at the till, wrong number": ({**bill, "is_pos": 1, "tax_id": "123"}, address, "simplified"),
+               "no data of the buyer": (bill, None, "simplified"),
+               "a number and an address": ({**bill, "tax_id": number}, address, "standard")}
+    with imports():
+        from change_engine.print_formats.bilingual_tax_invoice import sales_invoice_to_zatca_dict
+        from doctemplates.print_gate import verdict
+
+        for name, (doc, buyer_address, kind) in guessed.items():
+            read, mode = sales_invoice_to_zatca_dict(
+                doc, company_doc={"company_name": "Acme", "country": "Saudi Arabia", "tax_id": "399999999900003"},
+                customer_doc={"customer_name": "Buyer"}, customer_address_doc=buyer_address)
+            assert (read["invoice_type"], mode) == (kind, "zatca_sa"), name
+            assert verdict(read, _pack) == "type_unknown", name
 
 
 def test_no_uae_invoice_is_in_the_samples():

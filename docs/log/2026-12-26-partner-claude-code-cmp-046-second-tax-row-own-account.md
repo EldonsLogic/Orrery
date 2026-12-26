@@ -30,7 +30,7 @@ On the own-account slice on top of #1059 (head fe4963af): merged the card 15 cha
 
 ## Decisions
 - None new. ADR-0148 not changed here.
-- Text round (same day, later): the #1049 text round merged in; ADR-0148 gains point 6 (card 15, checked against this head's code), its lines on an untyped percentage, a rate-0 share row, the changeover checklist, excise and "V: B" follow it, and the open item on the second percentage row is removed; `uae-tax-invoice.md` "Known limit" names card 15; no code changed.
+- Text round (same day, later): the #1049 text round merged in; ADR-0148 gains point 6 (card 15, checked against this head's code), its lines on an untyped percentage, a rate-0 share row, the changeover checklist, excise and "V: B" follow it, and the open item on the second percentage row is removed; `uae-tax-invoice.md` "Known limit" names card 15; no code changed. Second merge: #1027 and #1049 wording of "Known limit" and "V: B" not taken, this branch's own kept.
 
 ## Tokens or cost
 Unknown.

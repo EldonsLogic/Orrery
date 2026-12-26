@@ -22,7 +22,7 @@ The source to show the accountant: ZATCA, Guideline for Tax Invoicing and Record
 
 ## Questions for the founders
 - **A table until the Blueprint store exists?** Recommended: yes. The rejected option in ADR-0014 failed on versions, preview and audit; this record has versions and audit, the screen shows the preview before a save, and the table is marked as temporary. `documentHeader` has the contract's shape and can move as it is; the document logo has no Blueprint field yet and needs one first. Waiting would leave the screen without saving. The routes stay off until both founders have answered.
-  Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Recorded 2026-12-25. Partner: pending.
+  Open, no answer from either founder.
 - **A UAE buyer who is not registered for VAT.** ADR-0142 records on the invoice whether the buyer is registered. Recommended: when that field says "no", a UAE tax invoice may be printed without a number, once CMP-046 has opened the layout. Open, no answer from either founder: it is a tax question. Until answered every UAE invoice is refused.
 - **A simplified Saudi invoice.** Whether the check has to look at the buyer of one, and up to which amount a business customer may get one: Q-996 and Q-997 in [open-questions](../open-questions.md), for both founders and a tax adviser. Until answered a simplified invoice passes only when the document states that type, and the routes are off.
 

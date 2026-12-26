@@ -23,8 +23,10 @@ Closed the partner side's review of #1066 (2026-12-26T18:31Z, Claude Sonnet 5.5:
 ## Decisions
 None taken for a founder. Whether a simplified Saudi invoice needs a look at the buyer (Q-996) and the line of SAR 1,000 (Q-997) are open for both founders and a tax adviser. The two ZATCA texts are named as read by the partner side; they were not read again here.
 
+Correction, 2026-12-26: the round-1 log of 2026-12-25 and ADR-0162 gave question 1 (a table until the Blueprint store exists) as answered on Eldon's side by a general word of 2026-12-24. The question came up on 2026-12-25, so that word does not answer it. It is open for both founders, with "yes" as the recommended option; ADR-0162 says so now.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-WEB-009: the partner's side checks this round. The engine's reader has to say where the type comes from, and the invoice needs a type field that a person or the issuing system fills in (partner's lane); until then the check refuses every invoice read from the engine.
+WEB-009: the partner's side checks this round. Both founders answer the questions of ADR-0162. The engine's reader has to say where the type comes from, and the invoice needs a type field that a person or the issuing system fills in (partner's lane); until then the check refuses every invoice read from the engine.

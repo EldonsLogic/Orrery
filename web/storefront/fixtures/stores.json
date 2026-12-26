@@ -1,5 +1,6 @@
 {
   "demo-trading": {
+    "hosts": ["demo-trading.localhost"],
     "tenantId": "t_demo_trading",
     "currency": "EGP",
     "locationRef": "LOC-1",
@@ -13,6 +14,7 @@
     }
   },
   "demo-gifts": {
+    "hosts": ["demo-gifts.localhost"],
     "tenantId": "t_demo_gifts",
     "currency": "QAR",
     "locationRef": "LOC-1",

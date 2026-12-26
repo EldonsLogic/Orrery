@@ -73,7 +73,7 @@ describe.each(['en', 'ar'] as const)('list and detail focus (%s)', (l) => {
     <FactoryScreen port={{ list: listOnce(fixturePort.list, later), act: async () => { await wait; return { ok: true }; } }} />;
   const packs = (wait: Promise<void>, later: PackPublishPort['list'] = never) => {
     const port = createFakePort();
-    return <PackPublishScreen port={{ ...port, list: listOnce(port.list, later), signOff: async (id, role) => { await wait; return port.signOff(id, role); } }} />;
+    return <PackPublishScreen port={{ ...port, list: listOnce(port.list, later), signOff: async (...asked) => { await wait; return port.signOff(...asked); } }} />;
   };
   const down = async () => ({ ok: false as const, code: 'unavailable' });
   describe.each([

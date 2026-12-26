@@ -4,8 +4,10 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import threading
 
 from .canon import signoff_challenge
+from .ports import DraftConflict
 
 
 class FakeTrustedSigners:
@@ -46,8 +48,17 @@ class FakeAuditStore:
         self.entries[audit_id] = copy.deepcopy(entry)
 
 
+def _atomic(fn):
+    """The compare and the write are one step, as the ports ask."""
+    def locked(self, *a):
+        with self.lock:
+            return fn(self, *a)
+    return locked
+
+
 class FakePackStore:
     def __init__(self):
+        self.lock = threading.Lock()
         self.indexes, self.records, self.pins, self.requests, self.pin_log = {}, {}, {}, {}, []
         self.change_records = {}
 
@@ -58,10 +69,14 @@ class FakePackStore:
         r = self.requests.get(request_id)
         return None if r is None else (r[0], copy.deepcopy(r[1]))
 
+    def get_record(self, publish_id):
+        return copy.deepcopy(self.records.get(publish_id))
+
     def get_pin(self, tenant_id, country):
         p = self.pins.get((tenant_id, country))
         return None if p is None else copy.deepcopy(p)
 
+    @_atomic
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)
         if (json.loads(cur)["indexSeq"] if cur else 0) != expected_seq or request_id in self.requests:
@@ -70,6 +85,7 @@ class FakePackStore:
         self.records[record["publishId"]] = copy.deepcopy(record)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
+    @_atomic
     def commit_change(self, country, expected_seq, change_record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)
         if (json.loads(cur)["indexSeq"] if cur else 0) != expected_seq or request_id in self.requests:
@@ -78,6 +94,7 @@ class FakePackStore:
         self.change_records[change_record["id"]] = copy.deepcopy(change_record)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
+    @_atomic
     def commit_pin(self, tenant_id, country, expected_pin_seq, pin, request_id, fingerprint, result):
         cur = self.pins.get((tenant_id, country))
         if (cur["pinSeq"] if cur else 0) != expected_pin_seq or request_id in self.requests:
@@ -85,3 +102,22 @@ class FakePackStore:
         self.pins[(tenant_id, country)] = copy.deepcopy(pin)
         self.pin_log.append(copy.deepcopy(pin))
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+
+
+class FakeDraftStore:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+
+    def get(self, draft_id):
+        return copy.deepcopy(self.rows.get(draft_id))
+
+    def all(self):
+        return [copy.deepcopy(r) for r in self.rows.values()]
+
+    @_atomic
+    def put(self, expected_seq, row):
+        cur = self.rows.get(row.draft_id)
+        if (cur.seq if cur else 0) != expected_seq:
+            raise DraftConflict
+        self.rows[row.draft_id] = copy.deepcopy(row)

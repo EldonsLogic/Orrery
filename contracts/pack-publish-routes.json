@@ -1,0 +1,191 @@
+{
+  "version": "0.1.0",
+  "status": "draft (ADR-0150 Proposed, WEB-050)",
+  "description": "Staff routes of country pack publishing: what the browser sends, what the desk answers, and one worked example that both sides test against. Rules: docs/decisions/ADR-0150. Producer services/control-plane/packpublish/routes.py behind the gateway (route not built), consumer web/app/src/packpublish/httpPort.ts. Fictional data. The step-up route belongs to identity and the gateway; it is listed because the browser needs it.",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/staff/packs/drafts",
+      "answer": "example.list"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/staff/packs/sign-off/{draftId}",
+      "body": {
+        "digest": "64 lowercase hex: bindings.signOffAs*[2]",
+        "ticket": "64 lowercase hex, single use",
+        "signature": "optional signerSignature of country-pack-record.schema.json"
+      },
+      "answer": {
+        "status": "signed"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/staff/packs/publish/{draftId}",
+      "body": {
+        "digest": "64 lowercase hex: bindings.publish[2]",
+        "ticket": "64 lowercase hex, single use"
+      },
+      "answer": {
+        "status": "published",
+        "publishId": "ULID",
+        "replayed": "true when it was published before this request"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/staff/step-up",
+      "body": {
+        "code": "the code from the authenticator app",
+        "action": "packs.sign_off or packs.publish",
+        "target": "draftId",
+        "digest": "the same digest"
+      },
+      "answer": {
+        "ticket": "64 lowercase hex, single use, 120 seconds"
+      },
+      "refusals": {
+        "403": [
+          "step_up_failed",
+          "step_up_locked"
+        ]
+      }
+    }
+  ],
+  "refusalBody": {
+    "code": "one of the codes below"
+  },
+  "refusals": {
+    "400": [
+      "PP-001"
+    ],
+    "403": [
+      "PP-010",
+      "PP-013",
+      "PP-014",
+      "PP-017"
+    ],
+    "409": [
+      "PP-002",
+      "PP-011",
+      "PP-012",
+      "PP-015",
+      "PP-016",
+      "PP-020",
+      "PP-021",
+      "PP-022",
+      "PP-024",
+      "PP-025",
+      "PP-063"
+    ],
+    "503": [
+      "PP-030",
+      "PP-031",
+      "PP-032",
+      "PP-041"
+    ]
+  },
+  "limits": {
+    "noteCharacters": 200,
+    "evidence": 100,
+    "changes": 10000
+  },
+  "digest": "Lowercase hex SHA-256 over the UTF-8 bytes of a compact JSON array, written in services/control-plane/packpublish/stepup.py. bindings are [action, target, digest]. The sign-off digests are the ones before anyone signed; sign-offs do not change them.",
+  "example": {
+    "list": {
+      "me": {
+        "staffId": "staff:founder-a"
+      },
+      "drafts": [
+        {
+          "id": "sa-020",
+          "country": "SA",
+          "packId": "sa",
+          "version": "0.2.0",
+          "baseVersion": "0.1.0",
+          "baseDigest": "sha256:c2995936f0f6ec3638a9a4687c42481755f04f06642a24f3f44fb42497b78975",
+          "changeKind": "urgent",
+          "reviewRef": "review:sa:01",
+          "statementDigest": "sha256:9d6eb2872e34a3916e51910a1c55dc51eb111c97bf6a739f1cb77fd5258b74ce",
+          "evidence": [
+            {
+              "id": "evidence:sa:0.2.0:01",
+              "sha256": "sha256:abababababababababababababababababababababababababababababababab",
+              "note": "إشعار تجريبي رقم 7 \\ sample"
+            }
+          ],
+          "changes": [
+            {
+              "file": "pack.json",
+              "path": "labels.old",
+              "op": "removed",
+              "before": "\"goes\"",
+              "after": null,
+              "class": "statutory"
+            },
+            {
+              "file": "pack.json",
+              "path": "labels.title",
+              "op": "changed",
+              "before": "\"A \\\"quoted\\\" title\"",
+              "after": "\"سطر\\nثانٍ \u2028 </b>\"",
+              "class": "statutory"
+            },
+            {
+              "file": "pack.json",
+              "path": "limits",
+              "op": "added",
+              "before": null,
+              "after": "{\"days\":30,\"none\":null,\"on\":true}",
+              "class": "statutory"
+            },
+            {
+              "file": "pack.json",
+              "path": "tax.codes.2",
+              "op": "added",
+              "before": null,
+              "after": "\"E\"",
+              "class": "statutory"
+            }
+          ],
+          "myRole": "founder",
+          "status": "draft",
+          "basePublished": false,
+          "publishedAt": null,
+          "signOffs": [
+            {
+              "role": "market_accountant",
+              "signerId": "staff:acct-sa-01",
+              "signedAt": "2030-03-17T17:47:00Z",
+              "signerName": "Fictional Accountant"
+            },
+            {
+              "role": "founder",
+              "signerId": "staff:founder-a",
+              "signedAt": "2030-03-17T17:47:00Z",
+              "signerName": "fictional-founder"
+            }
+          ]
+        }
+      ]
+    },
+    "bindings": {
+      "signOffAsFounder": [
+        "packs.sign_off",
+        "sa-020",
+        "f621ec2b0d58e0b3155df3b0931105a59ea1cb1f56dfc83f70269c26fcf36412"
+      ],
+      "signOffAsAccountant": [
+        "packs.sign_off",
+        "sa-020",
+        "8e792dd3fbd1b2c09ba1e2d583d16d0552f6d4c0d60fcf7680f8fbbb6d1fa05b"
+      ],
+      "publish": [
+        "packs.publish",
+        "sa-020",
+        "610fee50850d77bdb9a1753df282407ba8cfacb7ed45a81b39fbea026e3339dc"
+      ]
+    }
+  }
+}

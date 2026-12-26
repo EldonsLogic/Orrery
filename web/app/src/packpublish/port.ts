@@ -1,20 +1,13 @@
-import { fixtureDrafts, FIXTURE_ME, FIXTURE_NOW_ISO } from './fixture';
+import { fixtureDrafts, FIXTURE_ME, FIXTURE_NOW_ISO, type FakeMe } from './fixture';
 import type { Me, PackDraft, SignRole } from './types';
 
 /**
- * The only way the screen reads or changes anything. An injected interface and an in-memory fake, no backend.
- * REAL WIRING GOES HERE (a later row, through the gateway with the staff token): list reads the drafts, signOff asks for
- * the MFA step-up and the signer's own signature and calls `PackPublisher.sign_off`, publish calls `PackPublisher.publish`.
- * The SERVER enforces the roster, two different people, MFA freshness, the signatures and the audit write. The screen
- * only guesses the outcome so that a person is not offered a button that is certain to fail.
+ * The only way the screen reads or changes anything: an injected interface with two implementations, the in-memory one
+ * below (the default) and the staff routes in `httpPort.ts` (ADR-0150, off unless the build switches it on).
+ * The SERVER decides everything that counts: the role from its roster, two different people, the code, the draft and the
+ * audit entry. The screen only guesses the outcome so that a person is not offered a button that is certain to fail.
+ * Both acts take the draft as it is shown, because that is what the person agrees to.
  * Error codes are internal; the screen shows a sentence per code (`console.packs.errors`).
- *
- * WIRING NOTES (the real input shapes are not in this port yet; WEB-050 stays `doing` until they are):
- * `PackPublisher.sign_off(draft, role, signer_id, mfa, signature)` needs `mfa` = {assertionRef, method, authTime} from a
- * fresh WebAuthn step-up and, in production, the signer's own WebAuthn signature over the statement digest;
- * `PackPublisher.publish(request_id, draft, sign_offs, actor)` needs a stable `request_id` (one per confirm click, reused
- * on retry) and the sign-off list. `me.roles` must come only from the server's signer roster, never from the browser.
- * Wiring touches authentication and MFA: it needs an ADR and a security review first.
  */
 export type PackCode = string;
 export type ListResult = { ok: true; me: Me; drafts: ReadonlyArray<PackDraft> } | { ok: false; code: PackCode };
@@ -22,20 +15,22 @@ export type ActResult = { ok: true } | { ok: false; code: PackCode };
 
 export type PackPublishPort = {
   list: () => Promise<ListResult>;
-  signOff: (draftId: string, role: SignRole) => Promise<ActResult>;
-  publish: (draftId: string) => Promise<ActResult>;
+  /** True for the real service: the confirm step then asks for a code and the sample note is gone. */
+  live?: boolean;
+  signOff: (draft: PackDraft, role: SignRole, code: string) => Promise<ActResult>;
+  publish: (draft: PackDraft, code: string) => Promise<ActResult>;
 };
 
 /** In-memory fake that applies the same visible rules as the server, on invented drafts. Nothing leaves the page. */
-export function createFakePort(me: Me = FIXTURE_ME, seed: ReadonlyArray<PackDraft> = fixtureDrafts): PackPublishPort {
+export function createFakePort(me: FakeMe = FIXTURE_ME, seed: ReadonlyArray<PackDraft> = fixtureDrafts): PackPublishPort {
   let drafts: PackDraft[] = seed.map((d) => ({ ...d, signOffs: [...d.signOffs] }));
   const find = (id: string) => drafts.find((d) => d.id === id);
   const update = (id: string, fn: (d: PackDraft) => PackDraft) => {
     drafts = drafts.map((d) => (d.id === id ? fn(d) : d));
   };
   return {
-    list: async () => ({ ok: true, me, drafts }),
-    signOff: async (id, role) => {
+    list: async () => ({ ok: true, me: { staffId: me.staffId }, drafts: drafts.map((d) => ({ ...d, myRole: me.roles[0] ?? null })) }),
+    signOff: async ({ id }, role) => {
       const d = find(id);
       if (!d || d.status !== 'draft') return { ok: false, code: 'PP-020' };
       if (!me.roles.includes(role)) return { ok: false, code: 'PP-010' };
@@ -47,7 +42,7 @@ export function createFakePort(me: Me = FIXTURE_ME, seed: ReadonlyArray<PackDraf
       }));
       return { ok: true };
     },
-    publish: async (id) => {
+    publish: async ({ id }) => {
       const d = find(id);
       if (!d || d.status !== 'draft') return { ok: false, code: 'PP-020' };
       const roles = d.signOffs.map((s) => s.role).sort().join();

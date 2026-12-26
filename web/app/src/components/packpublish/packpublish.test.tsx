@@ -48,6 +48,35 @@ describe('pack publishing screen', () => {
     expect(out).toContain(messages.en.console.packs.noAccess.title);
     expect(out).not.toContain('PD-sample');
   });
+  it('shows a long value in full, a missing one in words, and says when there is nothing published to compare with', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const long = `${'x'.repeat(5000)}END`;
+      const first = { ...fixtureDrafts[0], basePublished: false, changes: [{ ...fixtureDrafts[0].changes[0], op: 'added' as const, before: null, after: long }] };
+      const out = wrap(<PackDetail draft={first} me={FIXTURE_ME} port={fixturePort} locale={l} onDone={() => undefined} />, l);
+      expect(out).toContain(long);
+      expect(out).toContain(messages[l].console.packs.diff.none);
+      expect(out).toContain(messages[l].console.packs.diff.firstVersion);
+      expect(detail('PD-sample-sa-240', l)).not.toContain(messages[l].console.packs.diff.firstVersion);
+    }
+  });
+  it('shows the fingerprints that are signed with the draft', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const out = detail('PD-sample-sa-240', l);
+      const d = fixtureDrafts.find((x) => x.id === 'PD-sample-sa-240')!;
+      const all = [d.baseDigest, d.statementDigest, ...d.evidence.map((e) => e.sha256)];
+      expect(new Set(all).size).toBe(all.length);
+      for (const digest of all) expect(out).toContain(digest);
+      expect(out).toContain(messages[l].console.packs.evidence.fingerprint);
+    }
+  });
+  it('is seen by the owner only: the roles that see the component factory do not see a pack', () => {
+    for (const role of ['tenant_admin_staff', 'security', 'support']) expect(wrap(<PackPublishScreen />, 'en', [role])).toContain(messages.en.console.packs.noAccess.title);
+    expect(wrap(<PackPublishScreen />, 'en', ['owner'])).not.toContain(messages.en.console.packs.noAccess.title);
+  });
+  it('shows the sample note for the in-memory port only', () => {
+    expect(wrap(<PackPublishScreen />)).toContain(messages.en.console.packs.sampleNote);
+    expect(wrap(<PackPublishScreen port={{ ...fixturePort, live: true }} />)).not.toContain(messages.en.console.packs.sampleNote);
+  });
   it('shows plain text only: a script in a value is escaped', () => {
     const evil = { ...fixtureDrafts[0], changes: [{ ...fixtureDrafts[0].changes[0], after: '<script>alert(1)</script>‮' }] };
     const out = wrap(<PackDetail draft={evil} me={FIXTURE_ME} port={fixturePort} locale="en" onDone={() => undefined} />);

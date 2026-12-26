@@ -1,14 +1,19 @@
-import type { Me, PackDraft } from './types';
+import type { PackDraft, SignRole } from './types';
 
 /** Synthetic data only: invented packs, values, signers and references. Nothing here is a real rate or law. */
 export const FIXTURE_NOW_ISO = '2026-01-15T09:30:00Z';
-export const FIXTURE_ME: Me = { staffId: 'staff-fixture-1', roles: ['founder'] };
+/** The in-memory port has no roster: the sample person brings their roles. */
+export type FakeMe = { staffId: string; roles: ReadonlyArray<SignRole> };
+export const FIXTURE_ME: FakeMe = { staffId: 'staff-fixture-1', roles: ['founder'] };
 
-const ev = (id: string, note: string) => ({ id, note });
+/** An invented fingerprint: the in-memory port has no files and signs nothing. */
+const digestOf = (of: string) => `sha256:${Array.from({ length: 32 }, (_, i) => ((of.charCodeAt(i % of.length) * 31 + i * 47) % 256).toString(16).padStart(2, '0')).join('')}`;
+const ev = (id: string, note: string) => ({ id, note, sha256: digestOf(id) });
 const acc = (signedAt: string) => ({ role: 'market_accountant' as const, signerId: 'staff-sample-acc-1', signerName: 'Sample Accountant', signedAt });
 const fnd = (signedAt: string) => ({ role: 'founder' as const, signerId: 'staff-sample-fnd-2', signerName: 'Sample Founder', signedAt });
 
-export const fixtureDrafts: ReadonlyArray<PackDraft> = [
+type Sample = Omit<PackDraft, 'baseDigest' | 'basePublished' | 'statementDigest' | 'myRole' | 'changes'> & { changes: ReadonlyArray<Omit<PackDraft['changes'][number], 'op'>> };
+const samples: ReadonlyArray<Sample> = [
   {
     id: 'PD-sample-sa-240', country: 'SA', packId: 'pack-sa-sample', version: '2.4.0', baseVersion: '2.3.1', changeKind: 'scheduled', reviewRef: null, status: 'draft',
     evidence: [ev('evidence-sample-001', 'Sample notice A, change of a reporting threshold'), ev('evidence-sample-002', 'Sample circular B, new field on the return')],
@@ -42,3 +47,7 @@ export const fixtureDrafts: ReadonlyArray<PackDraft> = [
     publishedAt: '2026-01-10T09:40:00Z',
   },
 ];
+
+export const fixtureDrafts: ReadonlyArray<PackDraft> = samples.map((d) => ({
+  ...d, baseDigest: digestOf(d.packId + d.baseVersion), basePublished: true, statementDigest: digestOf(d.id), myRole: FIXTURE_ME.roles[0], changes: d.changes.map((c) => ({ ...c, op: 'changed' as const })),
+}));

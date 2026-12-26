@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useMessages, useTranslations } from 'next-intl';
-import { Alert, Badge, Button } from '../../ui';
+import { Alert, Badge, Button, TextField } from '../../ui';
+import { normalizeDigits } from '../../ui/dateLogic';
 import { countClasses, outcomeMessageKey, publishState, runConfirm, slots, stageIcon, stageOf, stageTone, type Outcome, type PendingAction, type Slot } from '../../packpublish/model';
 import type { PackPublishPort } from '../../packpublish/port';
 import type { Me, PackDraft } from '../../packpublish/types';
@@ -13,11 +14,13 @@ import styles from './PackPublish.module.css';
 const P = ({ v, max }: { v: unknown; max?: number }) => (
   <bdi dir="auto" className={styles.plain}>{plainText(v, max)}</bdi>
 );
+/** Always in full: a value cut on screen would be signed unseen. */
 const Code = ({ v }: { v: unknown }) => (
-  <bdi dir="ltr" className={styles.code}>{plainText(v, 200)}</bdi>
+  <bdi dir="ltr" className={styles.code}>{plainText(v, Infinity)}</bdi>
 );
 
 type Pending = PendingAction;
+const CODE = /^[0-9]{6,8}$/;
 
 /** The result of the last confirmed action: a sentence for a refusal (never the code), a success line only for a success. */
 export function OutcomeAlert({ outcome }: { outcome: Outcome | null }) {
@@ -37,6 +40,7 @@ type Props = { draft: PackDraft; me: Me; port: PackPublishPort; locale: 'ar' | '
 export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const t = useTranslations('console.packs');
   const [pending, setPending] = useState<Pending | null>(null);
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
@@ -46,14 +50,18 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const counts = countClasses(draft);
   const pub = publishState(draft, me);
 
-  // No state change and no reload for a confirm that finishes after this detail was cleaned up.
+  // A confirm that finishes after this detail was cleaned up sets no state here; a success still reloads the list.
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const confirm = () =>
-    runConfirm({ port, draftId: draft.id, pending, busy, isActive: () => alive.current, setBusy, setPending, setOutcome, onDone });
+  const ready = !port.live || CODE.test(code.trim());
+  const confirm = () => {
+    if (!ready) return;
+    setCode(''); // a code works once
+    void runConfirm({ port, draft, code: code.trim(), pending, busy, isActive: () => alive.current, setBusy, setPending, setOutcome, onDone });
+  };
 
   // Focus follows the confirm prompt and comes back: to the button used, or to the draft's heading once that button is off.
   // It goes to the prompt itself, never to its confirm button: a held Enter key would repeat onto that button and sign or publish.
@@ -110,6 +118,10 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
           <dd><Code v={draft.baseVersion} /> <span aria-hidden="true" className={styles.arrow}>→</span> <Code v={draft.version} /></dd>
           <dt>{t('detail.kind')}</dt>
           <dd>{t(`kind.${draft.changeKind}`)}</dd>
+          <dt>{t('detail.baseDigest', { version: draft.baseVersion })}</dt>
+          <dd><Code v={draft.baseDigest} /></dd>
+          <dt>{t('detail.statementDigest')}</dt>
+          <dd><Code v={draft.statementDigest} /></dd>
           {draft.publishedAt ? (<><dt>{t('detail.publishedAt')}</dt><dd>{fmt(draft.publishedAt)}</dd></>) : null}
         </dl>
       </header>
@@ -123,15 +135,21 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
 
       <section className={styles.block} aria-labelledby={`ev-${draft.id}`}>
         <h3 id={`ev-${draft.id}`}>{t('evidence.title')}</h3>
+        {draft.status === 'draft' ? <p className={styles.note}>{t('evidence.check')}</p> : null}
         <ul className={styles.evidence}>
           {draft.evidence.map((e) => (
-            <li key={e.id} className={styles.evItem}><span><P v={e.note} max={200} /></span><span className={styles.note}><Code v={e.id} /></span></li>
+            <li key={e.id} className={styles.evItem}>
+              <span><P v={e.note} max={200} /></span>
+              <span className={styles.note}><Code v={e.id} /></span>
+              <span className={styles.note}>{t('evidence.fingerprint')} <Code v={e.sha256} /></span>
+            </li>
           ))}
         </ul>
       </section>
 
       <section className={styles.block} aria-labelledby={`diff-${draft.id}`}>
         <h3 id={`diff-${draft.id}`}>{t('diff.title')}</h3>
+        {draft.basePublished ? null : <Alert tone="warning">{t('diff.firstVersion')}</Alert>}
         <p className={styles.note}>{t('diff.summary', { statutory: counts.statutory, productChoice: counts.productChoice })}</p>
         <div className={styles.tableWrap}>
           <table className={styles.table} aria-label={t('diff.caption')}>
@@ -147,8 +165,8 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
               {draft.changes.map((c) => (
                 <tr key={`${c.path}:${c.field}`}>
                   <th scope="row"><Code v={c.field} /><br /><span className={styles.note}><Code v={c.path} /></span></th>
-                  <td className={styles.before}><Code v={c.before} /></td>
-                  <td className={styles.after}><Code v={c.after} /></td>
+                  <td className={styles.before}>{c.before === null ? t('diff.none') : <Code v={c.before} />}</td>
+                  <td className={styles.after}>{c.after === null ? t('diff.none') : <Code v={c.after} />}</td>
                   <td><Badge tone={c.class === 'statutory' ? 'warning' : 'neutral'} icon={c.class === 'statutory' ? '§' : '·'}>{t(`diff.classes.${c.class}`)}</Badge></td>
                 </tr>
               ))}
@@ -168,14 +186,18 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
         <Alert tone="warning" ref={prompt} role="dialog" tabIndex={-1} aria-labelledby={`ask-${draft.id}`} aria-describedby={`ask-body-${draft.id}`} title={<span id={`ask-${draft.id}`}>{pending.kind === 'sign' ? t('stepUp.title') : t('publishConfirm.title')}</span>} data-testid="confirm">
           <p id={`ask-body-${draft.id}`}>
             {pending.kind === 'sign'
-              ? t('stepUp.body', { role: t(`roles.${pending.role}`) })
+              ? t(port.live ? 'stepUp.bodyLive' : 'stepUp.body', { role: t(`roles.${pending.role}`) })
               : t('publishConfirm.body', { country: t(`countries.${draft.country}`), version: draft.version })}
           </p>
+          {port.live ? (
+            <TextField label={t('stepUp.code')} hint={t('stepUp.codeHint')} inputMode="numeric" autoComplete="one-time-code" maxLength={8} dir="ltr" value={code} disabled={busy}
+              onChange={(e) => setCode(normalizeDigits(e.target.value))} onKeyDown={(e) => { if (e.key === 'Enter' && !e.repeat) confirm(); }} />
+          ) : null}
           <div className={styles.buttons}>
-            <Button loading={busy} onClick={() => void confirm()}>
+            <Button loading={busy} disabled={!ready} onClick={confirm}>
               {pending.kind === 'sign' ? t('stepUp.confirm') : t('publishConfirm.confirm')}
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => setPending(null)}>{t('cancel')}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => { setCode(''); setPending(null); }}>{t('cancel')}</Button>
           </div>
         </Alert>
       ) : null}

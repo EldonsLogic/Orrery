@@ -34,3 +34,16 @@ Unknown. No AI call of the product.
 
 ## Next step
 WEB-062: the try on Debian with these files; the merge into the demo branch, then the named commit.
+
+## Second push of the day: the five Lows of the read of f437432d
+1. **Refused requests that name another site, or none.** On port 80 and as plain http on port 443 the two servers for other names now end the connection, also for a broken or too long request. No page there: it would tell a stranger who tries addresses the demo's name. A refused request on port 80 that does name the demo gets the demo's own page. This closes the "Left" above.
+2. **`/refused` and the limits.** nginx answers a `return` before it counts a request, and `try_files` after that (source of nginx 1.26.3). The page now lies behind a `try_files`, so every refused request counts. Above the limit the answer is the busy page with 429; on port 80 the connection ends. No loop: nginx counts a request only once, and neither page leads anywhere else.
+3. **The old firewall file.** Runbook, part D: the copy before `install.sh`, the lines that put it back, and the one line after a restart of the server. `try_on_linux.sh` does the same with rules that cannot be loaded.
+4. **Real checks.** `check_front.py` reads plain sockets to the last byte (also a page without a status), sends 2,000 requests for the refused page in one go, and has a second mode for a closed demo. `try_on_linux.sh` runs both.
+5. **ADR-0176 is left as it is.** It is Accepted, and AGENTS.md and RULES 14 say that an accepted ADR is superseded and not edited; they name no exception for a branch that is not merged. For the founders, what the comparison of its Decision with the two questions shows:
+   - Asked and answered: one exact, named version; read by both sides for security; no serious finding open; never an unread version; the same for each later version. The partner's card also said that judges wait for the full review, the traffic test and Eldon's word.
+   - Written by the author, and in neither question: that each side reads "with a different model"; the full 40 characters, written on #950; item 3 (the package is made only when the newest commit is the named one); and that the decision allows "the installation on the demo's own server for our own tests".
+   - The partner's option A was marked "(recommended)". The quote in the ADR leaves that out. Eldon's question said "I recommend yes".
+
+Checks of this push: `test_host.py`, `test_container.py` and `test_check_proxy.py`, 157 passed; `check_docs.py` and `check_repo_hygiene.py` pass.
+Not run: nginx with these files. The next try on #1084 has to show it before a server gets them.

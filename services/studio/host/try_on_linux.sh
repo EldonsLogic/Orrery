@@ -332,6 +332,18 @@ bad_rules() {  # new rules with a mistake: the very same table stands afterwards
   now=$(nft -a list table inet demo | head -1); echo "$before / $now"; [[ $before == *handle* ]] && [ "$before" = "$now" ] && way_out
 }
 proof "  new rules that cannot be loaded: the old ones stay, and the way out as before" bad_rules
+old_rules_back() {  # the runbook's part D: such rules are on the server, it has restarted, and the copy from before the update goes back
+  local said=0
+  sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
+  sed 's/quota name "sent" drop/quota name "absent" drop/' /etc/demo/demo-firewall.before > /usr/local/sbin/demo-firewall
+  nft delete table inet demo; systemctl restart --no-block demo-firewall; sleep 8
+  nft list table inet demo 2>&1 && { echo "the wrong rules were loaded"; said=1; }
+  sudo install -m 700 /etc/demo/demo-firewall.before /usr/local/sbin/demo-firewall
+  sudo systemctl restart demo-firewall nginx demo
+  wait_up && metadata_shut && way_out && cmp /etc/demo/demo-firewall.before "$HERE/demo-firewall" || said=1
+  rm /etc/demo/demo-firewall.before; return $said
+}
+proof "  the server restarts with such rules: the copy of the old file goes back, and the demo runs again" old_rules_back
 from_inside() {  # one of the demo's own messages, sent by its own code
   docker exec -i demo sh -c 'cat > /tmp/ca.crt' < "$WORK/ca.crt"
   docker exec -e SSL_CERT_FILE=/tmp/ca.crt demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('from inside the container')"
@@ -613,6 +625,7 @@ say "Stop now (the first page of the runbook)"
 systemctl stop demo-watch.timer
 stop_now() { sudo demo-watch close && is_closed && ! docker inspect demo > /dev/null 2>&1 && echo "the page says closed, the container is gone"; }
 proof "sudo demo-watch close: the page says so and the container is stopped" stop_now
+proof "  and to a request that is broken, too large or http on the port for https (check_front.py)" visitor python3 "$HERE/check_front.py" "https://$TRY_HOST" closed
 stays_closed() {  # the server restarts in the night, and a new month begins
   echo "2000-01 5" > /var/lib/demo/sent; rm -f /run/demo/month; systemctl start demo; sleep 5; docker inspect -f '{{.State.Status}}' demo; systemctl start demo-watch; is_closed
 }

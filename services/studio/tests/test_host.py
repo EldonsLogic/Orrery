@@ -36,6 +36,8 @@ def code(name: str) -> str:
 UNIT = re.sub(r"\\\n\s*", " ", read("demo.service"))
 RUN = re.search(r"^ExecStart=(.*)$", UNIT, re.M)[1]
 FRONT = code("nginx.conf")
+SERVERS = re.findall(r"^  server \{\n(.*?)^  \}", FRONT[FRONT.index("http {"):], re.M | re.S)  # another name on port 80 and on 443, the demo on port 80 and on 443
+PAGE = re.search(r"map \$server_port \$refused_page \{\s+default '(.*?)';", FRONT, re.S)[1]
 
 
 def test_the_settings_of_the_host_are_those_the_service_reads():
@@ -90,7 +92,7 @@ def test_the_visitors_address_comes_from_the_connection_only():
 def test_the_front_door_writes_down_no_visitor_and_no_word():
     assert re.findall(r"access_log\s+(\S+);", FRONT) == ["off"] and re.findall(r"error_log\s+(.*?);", FRONT) == ["/var/log/nginx/error.log emerg"]
     most, kept = (re.findall(rf"{name}\s+(\w+);", FRONT) for name in ("client_max_body_size", "client_body_buffer_size"))
-    assert most == ["300k", "0", "1k"] and kept == ["300k", "1k"] and check_front.MOST_BYTES == 300 * 1024  # what fits is kept in memory whole
+    assert most == ["300k", "0", "0", "1k"] and kept == ["300k", "1k"] and check_front.MOST_BYTES == 300 * 1024  # what fits is kept in memory whole
     assert re.search(r"location / \{[^}]*client_max_body_size 1k;", FRONT)
     assert re.search(r"location /v1/ \{[^}]*proxy_max_temp_file_size 0;", FRONT)
     assert not re.search(r"-j (N?F?LOG)\b", read("demo-firewall"))
@@ -131,7 +133,7 @@ def test_the_server_keeps_its_files_logs_and_updates_as_written():
 def test_one_visitor_cannot_fill_the_memory():
     """Each request under way may need 300 KB of nginx. HTTP/2 puts many on one connection, so connections alone would bound nothing."""
     at_once = {zone: int(most) for zone, most in re.findall(r"limit_conn (\w+) (\d+);", FRONT)}
-    assert at_once == {"at_once": check_front.MOST_AT_ONCE, "at_once_in_all": 3000} and re.findall(r"limit_conn_status (\d+);", FRONT) == ["429"]
+    assert at_once == {"at_once": check_front.MOST_AT_ONCE, "at_once_in_all": 3000} and re.findall(r"limit_conn_status (\d+);", FRONT) == ["429", "444"]
     assert re.findall(r"limit_conn_zone (\S+) zone=(\w+):", FRONT) == [("$binary_remote_addr", "at_once"), ("$server_name", "at_once_in_all")]
     streams = int(re.search(r"http2_max_concurrent_streams (\d+);", FRONT)[1])
     assert 10 * streams < at_once["at_once"] > check_proxy.VISITORS  # ten judges behind one address, and check_proxy.py's slow visitors
@@ -466,15 +468,16 @@ def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
 
 def test_a_closed_site_says_so_in_both_languages():
     assert "if (-f /var/lib/demo/closed) { return 503; }" in FRONT and "error_page 503 @closed;" in FRONT and "error_page 429 500 502 504 @busy;" in FRONT
-    own = {name: (re.findall(r'add_header (\S+) .* always;', body), said) for name, body, said in re.findall(r"location (@\w+|= /\w+) \{(.*?)return \d+ '(.*?)';\s+\}", FRONT, re.S)}
-    assert set(own) == {"@closed", "@busy", "= /refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
+    own = {name: (re.findall(r'add_header (\S+) .* always;', body), said or PAGE)
+           for name, body, said in re.findall(r"location (@\w+) \{(.*?)return \d+ (?:'(.*?)'|\$refused_page);\s+\}", FRONT, re.S)}
+    assert set(own) == {"@closed", "@busy", "@refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
     said = own["@closed"][1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
     busy = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["busy"]
     assert re.findall(r"<p (.*?)>(.*?)</p>", own["@busy"][1]) == [('lang="en"', busy["en"]), ('lang="ar" dir="rtl"', busy["ar"])]
     assert re.findall(r"<p (.*?)>(.*?)</p>", said) == [('lang="en"', "This demo is closed for now. Write to hello@seshna.com."),
                                                       ('lang="ar" dir="rtl"', "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.")]
-    assert re.findall(r"<p (.*?)>(.*?)</p>", own["= /refused"][1]) == [
+    assert re.findall(r"<p (.*?)>(.*?)</p>", own["@refused"][1]) == [
         ('lang="en"', "The demo cannot take this request. If you sent a long text, make it shorter. If not, open https://__HOST__ and try again."),
         ('lang="ar" dir="rtl"', "لا يمكن للعرض التجريبي قبول هذا الطلب. إذا أرسلت نصًا طويلًا فاختصره. وإلا فافتح https://__HOST__ وحاول مرة أخرى.")]
     assert not any(re.search(r"nginx|frappe|erpnext|style|color|#[0-9a-f]{3}", text, re.I) for _, text in own.values())
@@ -486,12 +489,43 @@ def test_a_closed_site_says_so_in_both_languages():
 
 def test_every_refusal_of_the_front_door_leads_to_the_demos_own_page():
     """A request line that is too long or cannot be read has no address yet. nginx finds no @name for such a request and would answer with its own page."""
-    leads = {code: where for codes, where in re.findall(r"^    error_page ([\d ]+?)(?: =400)? (\S+);", FRONT, re.M) for code in codes.split()}
-    assert {x for x, where in leads.items() if where == "/refused"} == {"400", "404", "405", "413", "414", "494", "497", "501", "505"}
-    assert "error_page 494 497 =400 /refused;" in FRONT  # nginx's own numbers go to nobody
-    page = re.search(r"location = /refused \{(.*?)return", FRONT, re.S)[1]
-    assert "internal;" in page and "client_max_body_size 0;" in page  # a large request must not be refused once more on the way to the page
-    assert FRONT.count("recursive_error_pages on;") == 1  # a closed site says so here too, and not with nginx's page
+    broken = {"400", "405", "413", "414", "494", "501", "505"}  # what nginx refuses before it asks a line of the server
+    leads = lambda server: {code: where for codes, where in re.findall(r"^    error_page ([\d ]+?)(?: =400)? (\S+);", server, re.M) for code in codes.split()}
+    other_80, other_443, http, https = SERVERS
+    assert {x for x, where in leads(https).items() if where == "/refused"} == broken | {"404", "497"} and {x for x, where in leads(http).items() if where == "/refused"} == broken | {"403", "404"}
+    assert "error_page 494 497 =400 /refused;" in https and "error_page 494 =400 /refused;" in http  # nginx's own numbers go to nobody
+    assert https.count("recursive_error_pages on;") == 1  # a closed site says so here too, and not with nginx's page
+    for server in (other_80, other_443):  # on the way to /none the last line is asked: the connection ends, and nobody hears the demo's name
+        assert leads(server) == dict.fromkeys(broken | {"497"}, "/none") and server.count("return 444;") == 1 and "location" not in server and "__HOST__" not in server
+
+
+def test_the_refused_page_has_the_limits_of_every_other_page():
+    """nginx answers a `return` before it counts the request, and try_files after that."""
+    http, https = SERVERS[2:]
+    for server in (http, https):
+        way = re.search(r"location = /refused \{(.*?)\}", server, re.S)[1]
+        assert "internal;" in way and "client_max_body_size 0;" in way and "try_files /none @refused;" in way and "return" not in way  # 0: a large request must not be refused once more
+        assert server.count("return 500 $refused_page;") == 1
+    ours = ("limit_req zone=visitor burst=1200 nodelay;", "limit_conn at_once 200;")
+    assert all(re.search(f"^    {re.escape(x)}", https, re.M) for x in ours) and "limit_" not in re.search(r"location = /refused \{(.*?)\}", https, re.S)[1]  # they come from above
+    assert all(x in http for x in (*ours, "limit_req_status 444;", "limit_conn_status 444;"))  # above them no page of nginx
+
+
+def test_the_old_firewall_goes_back_as_the_runbook_says(tmp_path):
+    """Part D: the copies are made before install.sh, and the lines for going back bring back exactly these files."""
+    text = read("RUNBOOK.md")
+    part = text[text.index("**New version.**"):text.index("**Before a changed file of this folder")]
+    keep, new, back, start = re.findall(r"```bash\n(.*?)```", part, re.S)
+    assert "host/install.sh" in new and start == "sudo systemctl restart demo-firewall nginx demo\n"
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "sbin").mkdir()
+    rules, image = tmp_path / "sbin/demo-firewall", tmp_path / "etc/image"
+    run = lambda block: subprocess.run(["bash", "-euc", "sudo() { \"$@\"; }\n" + block.replace("/etc/demo", str(tmp_path / "etc")).replace("/usr/local/sbin", str(tmp_path / "sbin"))], check=True)
+    rules.write_text("old"), rules.chmod(0o700), image.write_text("old")
+    run(keep)
+    rules.write_text("new"), image.write_text("new")
+    run(back)
+    assert (rules.read_text(), image.read_text(), rules.stat().st_mode & 0o777) == ("old", "old", 0o700)
 
 
 @pytest.mark.parametrize("words", [(), ("https://demo.example.com", "2027-02-01", "x@sha256:" + "a" * 64), ("demo.example.com", "soon", "x@sha256:" + "a" * 64),
@@ -677,16 +711,65 @@ def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connect
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good
 
 
-REFUSED = [413, 413, 400, 400, 414, 405, 501, 505, 404, 400]
+REFUSED, HTTP = [413, 413, 400, 400, 414, 405, 501, 505, 404, 400, 400], [413, 404, 405, 501, 400]
 
 
-@pytest.mark.parametrize("wrong, statuses, good", [(None, REFUSED, [True, True]), ("nginx", REFUSED, [True, False]), (None, [413, 200, *REFUSED[2:]], [False, True]), (None, [*REFUSED[:4], 500, *REFUSED[5:]], [False, True])])
-def test_the_check_wants_the_demos_own_page_for_a_refused_request(monkeypatch, wrong, statuses, good):
-    page = re.search(r"location = /refused \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
+@pytest.mark.parametrize("wrong, statuses, bytes_back, good", [
+    (None, REFUSED + HTTP, b"", [True] * 4), ("nginx", REFUSED + HTTP, b"", [True, False, False, True]), (None, [413, 200, *REFUSED[2:], *HTTP], b"", [False, True, True, True]),
+    (None, [*REFUSED[:4], 500, *REFUSED[5:], *HTTP], b"", [False, True, True, True]), (None, [*REFUSED, 301, *HTTP[1:]], b"", [True, True, False, True]),
+    (None, REFUSED + HTTP, b"<center>nginx</center>", [True, True, True, False])])  # a page without a status
+def test_the_check_wants_the_demos_own_page_for_a_refused_request(monkeypatch, wrong, statuses, bytes_back, good):
     front, left = Pretending(), iter(statuses)
-    monkeypatch.setattr(front, "ask", lambda *_, **__: (next(left), [], b"<center>nginx</center>" if wrong else page))
+    monkeypatch.setattr(front, "ask", lambda *_, **__: (next(left), [], b"<center>nginx</center>" if wrong else PAGE.encode()))
+    monkeypatch.setattr(front, "send", lambda *_, **__: bytes_back)
     assert [holds for _, holds, _ in check_front.refuse(front)] == good and next(left, None) is None
-    assert check_front.refuse in check_front.check.__defaults__[1]
+    assert {check_front.refuse, check_front.limit} < set(check_front.check.__defaults__[1])
+
+
+def test_the_check_of_a_closed_demo(monkeypatch):
+    shut = re.search(r"location @closed \{.*?return 503 '(.*?)';", FRONT, re.S)[1].encode()
+    front = Pretending()
+    for answers, good in ([(503, shut)], True), ([(503, shut)] * 5 + [(400, PAGE.encode())], False), ([(503, b"<center>nginx</center>")], False):
+        left = iter(answers + answers[:1] * 20)
+        monkeypatch.setattr(front, "ask", lambda *_, **__: (lambda x: (x[0], [], x[1]))(next(left)))
+        assert [holds for _, holds, _ in check_front.closed(front)] == [good]
+
+
+@pytest.mark.parametrize("passed, over, http, good", [(1200, "busy", 60, [True, True]), (2000, "busy", 500, [False, False]), (1200, "nginx", 60, [False, True]), (1200, "twice", 60, [False, True])])
+def test_the_check_wants_a_limit_on_the_refused_page(monkeypatch, passed, over, http, good):
+    busy = re.search(r"location @busy \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
+    page, left = b"HTTP/1.1 404 Not Found\r\n\r\n" + PAGE.encode(), iter(range(2000))
+    above = b"HTTP/1.1 429 Too Many Requests\r\n\r\n" + (b"<center>nginx</center>" if over == "nginx" else busy)
+
+    def send(said, port=443, **_):
+        asked = said.count(b"GET ")
+        assert asked == check_front.EACH and said.count(b"Connection: close") == 1
+        if port == 80:
+            return page * min(http, asked)
+        return b"".join(page if next(left) < passed else above * (2 if over == "twice" else 1) for _ in range(asked))
+    slept = []
+    monkeypatch.setattr(check_front.time, "sleep", slept.append)
+    front = Pretending()
+    monkeypatch.setattr(front, "send", send)
+    assert [holds for _, holds, _ in check_front.limit(front)] == good and slept == [21]
+
+
+@pytest.mark.parametrize("answer", [b"HTTP/1.1 400 Bad Request\r\nServer: nginx\r\n\r\nthe page", b"<html>a page without a status", b""])
+def test_the_check_reads_a_real_plain_socket(monkeypatch, answer):
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        def serve():
+            for _ in range(2):
+                line = door.accept()[0]
+                line.recv(65536)
+                line.sendall(answer)
+                line.close()
+        ending = threading.Thread(target=serve)
+        ending.start()
+        front = check_front.Front("https://demo.example.com")
+        monkeypatch.setattr(front, "line", lambda port: socket.create_connection(door.getsockname(), 5))
+        assert front.send(b"GET /\r\n\r\n", plain=True) == answer
+        assert front.ask(plain=True)[::2] == ((400, b"the page") if answer.startswith(b"HTTP") else (0, b""))
+        ending.join()
 
 
 @pytest.mark.parametrize("named, packed", [("tip", True), ("before", False), ("short", False), ("bare", False)])

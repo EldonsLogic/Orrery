@@ -415,6 +415,8 @@ After about two minutes it asks for a second network: switch the phone's Wi-Fi o
 python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, the share of one address
 ```
 
+It sends 2,500 requests in one go at the end and then waits 21 seconds, until this address is served again.
+
 Then in Cloud Shell. Both must fail:
 
 ```bash
@@ -504,15 +506,34 @@ For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes),
 
 Do planned work when no judge is there. **Any restart** means up to three minutes in which the page cannot be reached. Judges stay signed in, answers and approvals stay, a message on its way must be sent again.
 
-**New version.** Never two at once: the old one stops, then the new one starts. Name the new commit as at the start of this runbook, write it into `~/demo.env` too, do B6 and the copying of B7 with it, then on the server:
+**New version.** Never two at once: the old one stops, then the new one starts. Name the new commit as at the start of this runbook, write it into `~/demo.env` too, do B6 and the copying of B7 with it. Then, on the server, keep what runs now. Do this once for each new version and before `install.sh`: a second time would write the new version over the copies.
 
 ```bash
 sudo cp /etc/demo/image /etc/demo/image.before
+sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
+```
+
+```bash
 sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
-The third line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones and the old version go on, but only until something restarts: `install.sh` has already put the new image and the new files in place. So put the old image back at once, `sudo cp /etc/demo/image.before /etc/demo/image`, and then find the reason. After a restart of the whole server the old rules are gone too, and the demo does not start until the new ones can be loaded or the `demo-firewall` of the old commit is back in `/usr/local/sbin`. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
+The second line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones and the old version go on, but only until something restarts: `install.sh` has already put the new image and the new files in place. So put the old image and the old rules back at once:
+
+```bash
+sudo cp /etc/demo/image.before /etc/demo/image
+sudo install -m 700 /etc/demo/demo-firewall.before /usr/local/sbin/demo-firewall
+```
+
+From then on a restart of the server brings back the old version with the old rules. When the server has restarted before you did this, no rules stand and the page cannot be reached. Then run the same two lines, and after them:
+
+```bash
+sudo systemctl restart demo-firewall nginx demo
+```
+
+`/etc/nginx/nginx.conf` and the units stay those of the new version. Then C1, and find the reason before the next try. A new number for connections (`connlimit`) comes in with a restart of the server.
+
+After an update that worked: C1, C2 and one walk through the pages.
 
 **Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950).
 

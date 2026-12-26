@@ -178,6 +178,29 @@ Both were shown first by tests that failed on 74b61316.
 
 Checks: agui 558 passed, 2 skipped; `services/operate/tests` complete 5,153 passed, 2 skipped; memory tests 174 passed; contract tests 1,362 passed. 18 lines of this round taken out or changed once each: 16 turned a test red at once, two have a test now and are red. The load run was not repeated: nothing about time or threads changed. Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK.
 
+## The reads of 160c340e (2026-12-26, Claude Sonnet 5.6 and Claude Haiku 5.5 on Eldon's side, Claude Haiku 5.5 on the partner's side), worked in by Claude Opus 5.6
+Each point was shown first by a test that failed.
+- Medium B, `tries.py`, `updates.py`: when colleagues had used up the tries for an item, a person got one question and then lost the item. Now a person's own questions alone decide: a full round for everybody. The count of the company is gone from the code, and with it one of the two counts; price (d) of ADR-0097 item 4 is gone too.
+- What the count of the company was there for still holds. A client that reconnects does not start again (the person's count). Ten people who look at the same time are past an item nobody can decide after one round, 30 s, all at the same moment, and who comes later holds up nobody else (`test_an_item_nobody_can_decide_holds_each_screen_for_one_round_and_nobody_for_the_round_of_another`).
+- The price: who comes later waits an own round, up to 30 s, for what lies behind such an item. Before it was one question, and the item was lost. Items directly behind a given-up one still get one question each, as item 4 says. Whether the screen is told is Q-991, open on both sides.
+- The red `python-tests` on GitHub: the test looked too early, no place is lost. The last step of a stream closes its generator, and the stream does not wait for it; the test counted places before that step had ended. With the closing step held for 0.3 s the old test fails every time. It waits now until every thread of the pool has ended and then counts, so a place that stays counted still turns it red. A new test holds the closing steps of ten streams, in their threads and in the line, also with an error in each. Besides that, 183,010 streams that ended in every way (finished, left, cancelled, error while sending) on small pools: no place was left counted.
+- Low A, `updates.py`: a rename between the two frames of an item dropped the second frame. It has no name in it and goes out now. ADR item 10 says so.
+- Low C, `updates.py`: a rename raises no alert and is not counted as a failed authorizer any more (`NameChanged` stands in `notifications.py` now, since the stream has to know it). It ends a run too, so a renamed item behind a given-up one has a full round. An item that is renamed at every question is given up after a round, with the alert `item_given_up`.
+- Low, `contracts/updates-stream.md`: version 0.2.0 with a changelog, and the same version in the list of `contracts/README.md`; a test compares the three.
+
+Load, the six existing cells again, one run each on the same laptop, all pass:
+
+| Cell | Event to screen, 95 of 100 | Longest silence | Longest wait for a frame | Failed streams of ten |
+|---|---|---|---|---|
+| healthy | 2.31 s | 2.2 s | 2.2 s | - |
+| services four times slower | 3.23 s | 3.0 s | 3.0 s | - |
+| one company's record reads hang | 2.31 s | 3.1 s | 3.1 s | 0 |
+| one company's identity checks hang | 2.32 s | 4.0 s | 4.0 s | 10 |
+| one company's record reads fail for 5 s | 2.31 s | 2.3 s | 2.3 s | 0 |
+| one company's identity 1.9 s and record reads 0.9 s | 2.31 s | 10.0 s | 33.1 s | 0 |
+
+Checks: agui 572 passed, 2 skipped; `services/operate/tests` complete 5,167 passed, 2 skipped; memory tests 174 passed; contract tests 1,362 passed. 21 lines taken out or changed once each: 20 turned a test red at once, one has a test now and is red. Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK.
+
 ## Tokens or cost
 Unknown.
 

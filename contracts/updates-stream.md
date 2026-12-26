@@ -1,6 +1,6 @@
 # Notification and live-update stream
 
-Version: 0.1.0
+Version: 0.2.0
 Status: draft
 Owner: eldon
 
@@ -28,3 +28,7 @@ The server-sent stream that tells the web client about new items on the board, i
 - `refId` is `<prefix>_<id>` (prefix 1 to 8 lowercase letters). A `notification.new` and its `live.update` carry the same `cursor`.
 - `cursor` is opaque, sealed to tenant, user, surfaces and roles; the client stores and returns it unread. `live.ping` keeps the position moving when nothing new arrives. While the service cannot decide yet whether the next item may be shown, it sends nothing newer and `live.ping` stays at the position before that item (ADR-0097 item 4).
 - No frame carries an engine name or another tenant's id.
+
+## Changelog
+- 0.2.0 (OPR-027, [ADR-0097](../docs/decisions/ADR-0097-notifications-endpoint-authorization-and-tenancy.md) item 9): a comment line (`:`) can come between frames while the service needs long for the next one (section 2). Backward compatible: a reader of server-sent events skips it.
+- 0.1.0 (OPR-027): first draft.

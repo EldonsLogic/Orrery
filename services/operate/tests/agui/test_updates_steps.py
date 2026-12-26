@@ -3,6 +3,8 @@ of them, so one whose services are slow but answer in time does not hold up the 
 import asyncio
 import threading
 import time
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
@@ -68,7 +70,41 @@ def test_a_company_with_a_slow_service_does_not_hold_up_another_one(make, asks):
     full, got, still = asyncio.run(run())
     assert full and b"notification.new" in b"".join(got) and b"RUN_FINISHED" in got[-1]
     assert still == (cfg.max_steps_per_tenant, False)  # all of that happened while the first company still waited
+    cfg.steps._pool.shutdown(wait=True)  # the last step of a stream closes its generator, and the stream does not wait
     assert not cfg.steps._running and not cfg.steps._lines and cfg._open == {}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_step_that_closes_a_stream_is_counted_until_it_has_ended_and_not_after(make, fails):
+    """Ten clients leave. Four of the closing steps run and are held, six wait in the line. The streams have given their
+    slots back by then, and nobody is told how the closing steps end."""
+    deps, _ = make()
+    cfg, hold, closing, lock = cfg_for(FakeFeed(), max_streams_per_subject=10), threading.Event(), [], threading.Lock()
+
+    def close(gen):
+        with lock:
+            closing.append(1)
+        hold.wait(20)
+        gen.close()
+        if fails:
+            raise RuntimeError("the last record could not be written")
+
+    async def run():
+        streams = [updates(deps, cfg=cfg, polls=50).body for _ in range(10)]
+        clients = [stream.aiter() for stream in streams]
+        for client in clients:
+            await anext(client)
+        for stream, client in zip(streams, clients):
+            stream._gen = SimpleNamespace(close=partial(close, stream._gen))
+            await client.aclose()
+
+    asyncio.run(run())
+    assert soon(lambda: len(closing) == cfg.steps.share) and cfg._open == {}
+    assert cfg.steps._running == {"t_acme": cfg.steps.share} and cfg.steps.waiting("t_acme") == 10 - cfg.steps.share
+    hold.set()
+    assert soon(lambda: len(closing) == 10)  # all of them have begun, so the pool has them
+    cfg.steps._pool.shutdown(wait=True)
+    assert not cfg.steps._running and not cfg.steps._lines
 
 
 # -- the share itself ------------------------------------------------------------------------------------------------

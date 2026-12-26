@@ -22,7 +22,7 @@ from .calls import BoundedCalls, CallRefused, NotAsked
 from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
-from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
+from .notifications import SURFACES, NameChanged, Notification, NotificationFeed, Unresolved, check, message_for
 from .ports import RolesUnread
 from .steps import Share, Steps
 from .streaming import Pause, UpdatesStream
@@ -72,9 +72,9 @@ class UpdatesConfig:
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll
     alive_seconds: float = 10.0  # with no bytes for so long while a step waits in its company's line or for a service, a
     # comment line goes out. The web client gives a stream up after 30 s of silence (`ssePort.ts`)
-    undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
-    # on when a client reconnects and ends with a decision (`tries.py`); undecided items directly behind a given-up one
-    # get one poll each
+    undecided_tries: int = 15  # polls in which a person asks about an item nobody could decide, before it is given up for
+    # that person. The count goes on when a client reconnects and ends with a decision (`tries.py`); undecided items
+    # directly behind a given-up one get one poll each
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids. It
     # runs on a thread of its own and is limited in number (`alerts.py`)
     tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
@@ -92,7 +92,6 @@ class UpdatesConfig:
         self._calls, self._connecting = BoundedCalls(self.step_workers), BoundedCalls(self.max_connects_per_tenant)
         self.connects = Connects(self.max_connects_per_tenant, self.max_connects_total)
         self.steps, self._tries = Steps(self.max_steps_per_tenant, self.step_workers), Tries()
-        self._own_tries = Tries(companies=1024)  # the same count for one person of a company, over the own connections
 
     def acquire(self, key) -> bool:
         """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
@@ -318,14 +317,18 @@ def _valid_seq(x, least: int = 1) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and least <= x <= MAX_SEQ
 
 
-UNDECIDED, NOT_ASKED = object(), object()
+UNDECIDED, NOT_ASKED, RENAMED = object(), object(), object()
+NO_DECISION = (UNDECIDED, NOT_ASKED, RENAMED)
 
 
 def _fields(cfg, principal, n):
     """The record and field grant in force now: a frozenset of param names, None to deny, UNDECIDED when the authorizer
-    raised or did not answer, or NOT_ASKED (`calls.NotAsked`). Only a set of names shows anything."""
+    raised or did not answer, NOT_ASKED (`calls.NotAsked`), or RENAMED (`NameChanged`). Only a set of names shows
+    anything."""
     try:
         fields = cfg.ask("authorize", principal.tenant_id, cfg.call_seconds, cfg.authorize, principal, n)
+    except NameChanged:
+        return RENAMED
     except Exception as exc:
         cfg.authorize_failed(principal.tenant_id, exc)
         return NOT_ASKED if isinstance(exc, NotAsked) else UNDECIDED
@@ -435,16 +438,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         nonlocal held_item, tries
         if item != held_item:  # in a run the tries are used up but for one, else a long run would hold for hours
             held_item, tries = item, cfg.undecided_tries - 1 if in_run else None
-        tries = max(counts.add(who, item, tries, asked, clock(), cfg.poll_seconds)
-                    for counts, who in ((cfg._tries, p.tenant_id), (cfg._own_tries, person)))
+        tries = cfg._tries.add(person, item, tries, asked, clock(), cfg.poll_seconds)
         return not asked or tries < cfg.undecided_tries  # never given up on a question that was not put
-
-    def decided(item: int, told: bool) -> None:
-        """`item` is decided for this person: the count ends. For the company too when the authorizer said so (`told`), or
-        when the item waited here."""
-        cfg._own_tries.answered(person, item)
-        if told or item == held_item:
-            cfg._tries.answered(p.tenant_id, item)
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
@@ -517,7 +512,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
             if held_item is not None and seq < held_item:  # it waits; if this page goes past it, it is for nobody here
                 past = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
                 if _valid_seq(past) and past >= held_item:
-                    decided(held_item, False)
+                    cfg._tries.answered(person, held_item)
             first, began, held = seq, clock(), False
             for n in items:
                 if clock() - began > cfg.page_seconds:  # the rest waits: the heartbeat below saves how far this got
@@ -533,21 +528,21 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
                 before, seq = seq, nseq  # past dropped items too (no stall); the heartbeat signs this, so no resume retries them
                 fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
-                asked, told = getattr(n, "asked", True), False
+                asked = getattr(n, "asked", True)
                 try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
                     reason, value = ("undecided", None) if isinstance(n, Unresolved) else check(n, p.tenant_id, allowed)
                     if reason == "ok" and not _audience_ok(n, fresh):
                         reason = "audience_mismatch"
                     if reason == "ok":  # current record and field authorization, per principal, not just per role
                         fields = _fields(cfg, fresh, n)
-                        if fields is UNDECIDED or fields is NOT_ASKED:
-                            reason, asked = "undecided", fields is UNDECIDED
+                        if fields is not UNDECIDED and fields is not NOT_ASKED:
+                            in_run = False  # an answer: the next question without one gets all its tries
+                        if fields in NO_DECISION:
+                            reason, asked = "undecided", fields is not NOT_ASKED
+                        elif fields is None:
+                            reason = "record_not_authorized"
                         else:
-                            in_run, told = False, True  # an answer: the next item without one gets all its tries
-                            if fields is None:
-                                reason = "record_not_authorized"
-                            else:
-                                value["params"] = {k: v for k, v in value["params"].items() if k in fields}
+                            value["params"] = {k: v for k, v in value["params"].items() if k in fields}
                     frames = None
                     if reason == "ok":
                         cur = _sign(cfg, fresh, sorted(allowed), nseq)
@@ -562,16 +557,18 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                 except Exception:
                     reason, frames = "malformed", None
                 if reason not in ("ok", "undecided"):
-                    decided(nseq, told)
+                    cfg._tries.answered(person, nseq)
                 item_sent = 0
                 for f in frames if reason == "ok" else ():
                     # before every frame, the first included: the record grant again, and last the identity. The grant
                     # takes time; roles or a session withdrawn meanwhile end the stream, and a grant that was revoked
                     # or narrowed stops the rest of this item
                     now_fields = _fields(cfg, fresh, n)
-                    unsure = now_fields is UNDECIDED or now_fields is NOT_ASKED
+                    if now_fields is RENAMED and item_sent:
+                        now_fields = fields  # the second frame has no name. The rename has an event of its own
+                    unsure = now_fields in NO_DECISION
                     if not unsure:  # here and not after the frames: the stream can end at each of them, or at the next line
-                        decided(nseq, True)
+                        cfg._tries.answered(person, nseq)
                     again, now_allowed = current()
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)

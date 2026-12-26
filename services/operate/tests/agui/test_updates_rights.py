@@ -383,9 +383,10 @@ def test_one_of_two_roles_withdrawn_just_before_the_first_frame_ends_the_stream(
     assert notes(evs) == [] and "rec_1" not in raw and evs[-1]["code"] == "permission_denied"
 
 
-@pytest.mark.parametrize("read", [2, 3])
-def test_after_a_rename_the_old_name_is_not_sent_and_the_item_is_not_lost(world, read):
-    """The name is read when the item is looked up, and again for the decision and before the first frame."""
+@pytest.mark.parametrize("read,name", [(2, "Nadia"), (3, "Nadia"), (4, "Layla")])
+def test_a_rename_is_no_fault_and_costs_nobody_the_item(world, read, name):
+    """The name is read when the item is looked up, for the decision and before each of the two frames. Before the first
+    one the item is looked up again. After it the second one, which has no name, goes out as it is."""
     world.records.by_id.pop("rec_2")
     look, reads = world.records.__call__, []
 
@@ -398,9 +399,12 @@ def test_after_a_rename_the_old_name_is_not_sent_and_the_item_is_not_lost(world,
     world.records.asked.clear()
     res = world.stream(world.sign_in("u_3", "hr"))
     world.deps.updates.authorize.__self__._record = renamed
+    alerts, world.deps.updates._alerts = [], SimpleNamespace(send=lambda *a: alerts.append(a))
     evs, raw = collect(res)
-    assert [n["params"] for n in notes(evs)] == [{"name": "Nadia"}] and "Layla" not in raw
-    assert evs[-1]["type"] == "RUN_FINISHED" and world.deps.updates.given_up_count == 0
+    assert [n["params"] for n in notes(evs)] == [{"name": name}] and ("Layla" in raw) is (name == "Layla")
+    assert len([e for e in evs if e.get("name") == "live.update"]) == 1 and evs[-1]["type"] == "RUN_FINISHED"
+    assert alerts == [] and world.deps.updates.authorize_failed_count == 0
+    assert "permission.denied" not in [e["type"] for e in world.store.read("t_acme", limit=1000)]
 
 
 def test_a_role_taken_away_while_an_item_is_decided_shows_nothing_of_it(world):

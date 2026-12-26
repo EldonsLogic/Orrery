@@ -23,7 +23,7 @@ from typing import Any, Callable, Optional
 from privacy.fields import filter_result
 from search.service import _LOCATION_SCOPES, Scope, _scope
 
-from .notifications import MAX_PARAM_CHARS, SURFACES, Notification
+from .notifications import MAX_PARAM_CHARS, SURFACES, NameChanged, Notification
 from .outbox import APPROVAL_REQUESTED, ENTITIES, Target
 from .ports import Principal
 
@@ -39,10 +39,6 @@ class Record:
     title_field: str = ""  # the Blueprint field the title comes from
     title: str = ""
     deleted: bool = False  # owner and places are the last ones it had; the title is not used
-
-
-class NameChanged(Exception):
-    """The record has another name than the one this item was looked up with. Not a no: the next poll looks it up again."""
 
 
 class FeedRights:

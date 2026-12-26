@@ -61,6 +61,11 @@ class Unresolved:
     asked: bool = True
 
 
+class NameChanged(Exception):
+    """Raised by the authorizer: this person may read the record and its name, but the record has another name than the
+    one the item was looked up with. No fault and not a no: the next poll looks the item up again."""
+
+
 class NotificationFeed(Protocol):
     """Read-only, scoped by the principal it is given. Real feeds sit on the outbox events (ADR-0076 item 7).
 

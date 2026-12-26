@@ -198,7 +198,7 @@ def test_the_count_of_a_shown_item_is_over_however_the_stream_ends_at_its_frame(
         async def send(message):
             raw = message.get("body", b"")
             if b"live.ping" in raw:
-                counted.append(len(cfg._tries._companies) + len(cfg._own_tries._companies))
+                counted.append(len(cfg._tries._people))
             if b"notification.new" in raw:
                 if ends == "the server stops":
                     cfg.steps._pool.shutdown(wait=False)
@@ -218,8 +218,8 @@ def test_the_count_of_a_shown_item_is_over_however_the_stream_ends_at_its_frame(
         await until(lambda: not cfg._open)
 
     asyncio.run(run())
-    assert counted == [2, 2, 2] and len(asked) == 5 and b"notification.new" not in b"".join(sent)
-    assert not cfg._open and not cfg._tries._companies and not cfg._own_tries._companies
+    assert counted == [1, 1, 1] and len(asked) == 5 and b"notification.new" not in b"".join(sent)
+    assert not cfg._open and not cfg._tries._people
 
 
 def test_cancel_while_a_step_is_running_releases_once_the_step_ends(make):

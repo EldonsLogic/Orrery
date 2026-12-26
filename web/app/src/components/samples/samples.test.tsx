@@ -282,10 +282,10 @@ describe('notifications', () => {
     expect(document.activeElement).toBe(again);
     expect(status.isConnected && status.textContent).toContain('14 items need your approval.');
   });
-  it.each(['en', 'ar'] as const)('says once whose records these are (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('leaves it to the line above to say whose records these are (%s)', async (locale) => {
     await mount(<NotificationsPage />, locale);
     expect(items()).toBe(15);
-    expect(text().split(fixture.notices.company[locale])).toHaveLength(2);
+    expect(text()).not.toContain(fixture.notices.company[locale]);
   });
   it('shows one kind when it is chosen', async () => {
     await mount(<NotificationsPage />);

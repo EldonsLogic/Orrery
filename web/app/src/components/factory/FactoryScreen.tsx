@@ -7,6 +7,7 @@ import { useConsole } from '../console/ConsoleProvider';
 import { AuditGate } from '../console/AuditGate';
 import { useViewAudit } from '../console/useViewAudit';
 import { can } from '../../console/access';
+import { onlineDemo } from '../../lib/live';
 import { countByStatus, filterByStatus, statusTone } from '../../factory/model';
 import { fixturePort, type FactoryReviewPort, type ListResult } from '../../factory/port';
 import { plainText } from '../../factory/text';
@@ -134,7 +135,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     <section className={styles.screen} aria-labelledby="factory-h">
       <h1 id="factory-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
-      <Alert tone="info">{t('serverNote')}</Alert>
+      <Alert tone="info">{t(onlineDemo() ? 'demoNote' : 'serverNote')}</Alert>
       {body()}
     </section>
   );

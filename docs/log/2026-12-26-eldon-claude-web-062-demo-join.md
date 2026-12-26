@@ -38,3 +38,13 @@ Four more merges, one commit each: #1093 at c2f02538, #1083 at 42e1cdf6, #1087 a
 - `infra/dev/docker/tests`: 242 run, none failed, 12 skipped, 49 errors. Each error is the missing `docker` program, which is off on this Mac; CI runs them. The three new tests of the demo's image pins passed.
 - Not run: the image and the ten judges against it (job `online-demo-image`), nginx and the host files on a real server, a browser.
 - Next: the runs of GitHub on this head, then the review of the head by the other side before a commit is named for the server (ADR-0176).
+
+## The last heads
+Four more merges, one commit each: #1036 at d1ac86bb, #1093 at adcbc0d6, #1087 at 4a92e170, main at e6cd9d90. This is the head that is pushed.
+- One conflict, twice: `docs/open-questions.md`. Q-985 and Q-986 are as in #1083, Q-987 and Q-988 as in #1087, Q-989 as in #1093; each number stands once.
+- `services/studio/README.md`, the row of 429 `busy`: #1093 wrote that the page asks again until the company is there, and the page of #1083 stops after 180 seconds. The row now says what the joined page does.
+- Fixtures: written again, all four byte for byte the same.
+- Compared by script. Lines that stand in no part, not in main and not in the demo branch: this log, the sentence above, and in three fixtures the lines with the plan's digest. Lines of a part that are not here were replaced by a later version in #1093, the demo branch or main. No file of a part is missing.
+- Tests: `services/studio/tests` 6,553; `services/discovery` 3,224 (5 expected failures) and 494; web unit 3,853, types and the build of the online demo passed. The other suites were not run again; they are above, and GitHub runs them on the pushed head.
+- What a visitor can load (893 files of the built demo, no source maps, plus the four fixtures of real answers) holds "frappe" and "erpnext" 0 times.
+- `pnpm lint` was not run on the version of typescript-eslint that main brings (8.77.0): it is not on this Mac.

@@ -1,0 +1,51 @@
+# Session log: dsc-026-sender-domain
+
+Date: 2026-12-25
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: DSC-026
+
+## Summary
+A company can name its own sender domain. A pinned public suffix list says which domain is the registered one, a code of the company at that domain proves it, and one company has each name (`EML-019`). Draft PR #1070, Tier 3, stacked on #1051.
+
+## Files touched
+- `connectors/email/email_connector/suffix_list/`: the public suffix list, unchanged, with its MPL-2.0 text and `PROVENANCE.md`; rows in `docs/legal/licence-register.md` and `NOTICE.md`; `.pre-commit-config.yaml` leaves the folder byte for byte, as it does for the look-alike list.
+- `connectors/email/email_connector/registered_domain.py`, `sender_domain.py`, `sender_domain_labels.json` (English and Arabic), `memory_store.py` (`settle_domain`, `domain_codes`), two test files, `README.md`.
+- `contracts/connector-email.md` and `.schema.json` 0.3.0, `contracts/README.md`, one contract test.
+- `docs/decisions/ADR-0163-sender-domain-proved-at-the-registered-domain.md` (Proposed), the index, `docs/open-questions.md` (Q-976), `docs/PLAN.md`.
+
+## Decisions
+- ADR-0163, Proposed, pending on both sides. Q-976 has three points for the founders; the code does the stricter thing until they are answered.
+- The list is a pinned file, not a package: no new dependency, and a renewal is a reviewed change.
+- No DNS is read in this slice. The row asks for the DNS checks, so they stand behind a port with a fake.
+
+## Test runs
+- 1,613 connector tests and 1,377 contract tests passed on this machine, each with only the packages that its GitHub step installs.
+- At `7c4dfcaf6` the connector step on GitHub was red: the new test file imported `jsonschema`, which that step does not install and this machine had. The connector tests now check the fields without it, and a contract test holds the records the connector writes to the whole schema.
+- 67 guards were taken out of a copy one at a time, from a green start; each turned a test red. A first run showed four that did not: two got a test case, one a test, and one branch was not needed and is gone.
+- The expected results for the list are the public tests of its authors at the pinned commit, plus the endings of our four countries.
+- `check_contracts.py`, `check_docs.py`, repo hygiene, secret scan, plan independence and licences: OK.
+
+## Review round 1 (claude-sonnet-5-6 at `c6842dbe5`, changes needed)
+Every point was reproduced first (65 red tests) and none was refused. All in this PR:
+- **H1, an old answer gives a sold domain back.** `settle_domain` writes only if the record and the code are still those the check started from, and a company that loses a domain gets a new code. One more case came up: a company that was never verified but whose code stood in the old zone. A code from before the holder's proof now takes nothing and is replaced. A test runs two real threads.
+- **M1, one answer stops invoices.** An open answer changes nothing for a verified domain; a failure warns and stops it only when a check 24 hours later still sees it (`FAIL_AFTER`, Q-976 point 4, open). Only a company new at the registered domain moves a domain. `repeat_check` is for the later job and takes verified domains only. New optional contract field `failingSince`.
+- **M2, a renewed list.** A stored name that the list no longer takes fails at its next check, with an alert. A code at the old registered domain counts until the new one is there.
+- **L1 to L5.** The code is made before the name is kept; Latin pieces in Arabic texts are isolated; hidden characters and other scripts have their own words; "sending has stopped" and "will stop" have their own words; audit rows have user and time, and naming writes one.
+- Corrected sentences in ADR-0163, `PROVENANCE.md` and `README.md`; the CNAME question stands under "Not yet built".
+- 1,660 connector tests and 1,377 contract tests passed. 109 guards were cut out of a copy one at a time, from a green start: 108 turned a test red; the last (skipping the comment lines of the list) changes no result.
+- Not checked: real DNS, the Arabic texts in a browser and by a native reader.
+
+## Review round 2 (claude-sonnet-5-6 at `83e3e5175`, RULES 42 PASS, one Medium and two Lows)
+All reproduced first (11 red tests), none refused:
+- **Medium, a company that has a name there could never take the former owner's name.** Its first proof without the holder's code in the answer now warns the holder; a check 24 hours later that still misses the code moves the name. The wait has its own start (`missedSince`, beside the holder's code), so an older failure of another kind does not shorten it, and any answer that has the code ends it.
+- **Low 1.** The same step covers the code at the old place after a renewal of the list.
+- **Low 2.** Sentences in ADR-0163, Q-976 and the PR; the name server that never agrees stands under "Not yet built".
+- Found while building: a company whose name had failed by its own checks could take it back with an old zone, if the next holder already had another name there. Every new proof of a name now makes the older codes of others old.
+- 1,673 connector tests and 1,377 contract tests passed. 145 guards cut one at a time, 144 red; the last (comment lines of the list) changes no result.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+DSC-026: the real DNS reader of a sender domain and the job that repeats its check, or connect staging (`EML-011`, `EML-015`). The full list is "Not yet built" in `connectors/email/README.md`.

@@ -14,7 +14,8 @@ is computed here (ADR-0031):
   invoice's date of supply; the pack holds no rate (Q-657). Until that file is reviewed, an invoice
   with a standard-rated line is refused. A line's rate is read from the tax row on the company's VAT
   account, which the accountant names (``uae_vat_account``); no named and signed account, no VAT
-  row on a taxed invoice or two VAT rows are refused;
+  row on a taxed invoice, two VAT rows, or a VAT row that is not a percentage of the net amount are
+  refused, and the message names the account number to look for;
 * outside dev and test the pack's status must be one the pack loader accepts in production, and its
   ``templateRef`` must name this layout: that reference is the release switch of ADR-0125 item 6.
 """
@@ -48,7 +49,6 @@ from .uae_invoice_facts import (
     FLAG_FIELDS,
     SUPPLY_DATE_FIELD,
     print_blockers,
-    unreadable_line_rates,
 )
 from .uae_tax_invoice import (
     KIND,
@@ -58,7 +58,7 @@ from .uae_tax_invoice import (
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
-from .uae_vat_account import line_rates
+from .uae_vat_account import NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
 _ZERO = Decimal(0)
@@ -79,12 +79,16 @@ class UaeInvoiceNotPrintable(UaeTaxInvoiceRefused):
 
     ``codes`` are keys of the label catalogue. The Arabic is unreviewed (ADR-0033), so it is kept
     on ``message_ar`` for a screen that may show it once a native speaker approves it, as in
-    ``CompanyCountryMissing``.
+    ``CompanyCountryMissing``. ``account_number``: the VAT account number named by the signed file,
+    added to the words after an account code (``uae_vat_account.NUMBERED``); never a code.
     """
 
-    def __init__(self, codes: list[str]) -> None:
+    def __init__(self, codes: list[str], account_number: str | None = None) -> None:
         self.codes = tuple(dict.fromkeys(codes))
         texts = [DOCUMENT_LABELS[code] for code in self.codes]
+        if account_number and NUMBERED & set(self.codes):
+            ar, en = DOCUMENT_LABELS["uae_vat_account_number"]
+            texts.append((f"{ar} {account_number}", f"{en} {account_number}"))
         self.message_ar = " ".join(ar for ar, _ in texts)
         self.message_en = " ".join(en for _, en in texts)
         super().__init__(self.codes[0], self.message_en)
@@ -299,25 +303,21 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
         codes.append("uae_terms_unsupported")
     if payload["amendment_reason"]:
         codes.append("uae_amendment_reason_unsupported")
-    if any(_nonzero(row, "included_in_print_rate") for row in _get_attr_or_key(doc, "taxes") or []):
-        # The engine's line amount is then before VAT and its unit price is not.
-        codes.append("uae_tax_inclusive_prices_unsupported")
     if not account_code:  # otherwise the lines still carry the converter's first-row reading
         codes += _treatment_refusals(payload["lines"])
     if any(_has_item_discount(item) for item in _get_attr_or_key(doc, "items") or []):
         codes.append("uae_item_discount_unsupported")
     if payload["totals"].get("apply_discount_on") == "Grand Total":
         codes.append("uae_discount_after_vat_unsupported")
-    # An advance or several deliveries: refused until the lawyer says which dates to show; the draft
-    # is warned by the same test (``uae_invoice_facts.print_blockers``).
+    # An advance, several deliveries or a price with VAT inside: refused; the draft is warned by the
+    # same test (``uae_invoice_facts.print_blockers``).
     codes += print_blockers(doc)
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")
     if _rounds_tax_per_row(fm):
         codes.append("uae_row_tax_rounding_unsupported")
-    if unreadable_line_rates(doc):  # also with no tax row, where the adapter would read 0
-        codes.append("uae_vat_rate_not_standard")
+    # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
     if account_code:  # no named and signed VAT account, none in the books, no VAT row, or two
         codes.append(account_code)
     elif vat_row is not None:
@@ -372,7 +372,7 @@ def render_uae_sales_invoice_html(
         payload = _uae_payload(doc, invoice, rates)
     codes = _refusals(doc, payload, frappe_module, pack, account_code, vat_row)
     if codes:
-        raise UaeInvoiceNotPrintable(codes)
+        raise UaeInvoiceNotPrintable(codes, named_number() if account_code in NUMBERED else None)
     if isinstance(branding, InvoiceBranding):
         branding = {"display_name": branding.display_name, "primary_color": branding.primary_color,
                     "logo": branding.logo_data_uri, "mono_logo": branding.mono_logo,

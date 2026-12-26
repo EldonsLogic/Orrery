@@ -53,10 +53,11 @@ def signed_vat_copy(root: Path, rates: list | None = None, *, verified: bool = T
     return path
 
 
-def trust(case: unittest.TestCase, path: Path) -> None:
-    """For the rest of ``case``: pin ``path`` as the reviewed file and set the reader's clock."""
+def trust(case: unittest.TestCase, path: Path, signed: bool = True) -> None:
+    """For the rest of ``case``: pin ``path`` (as signed unless ``signed`` is false) and set the
+    reader's clock."""
     data = path.read_bytes()
-    pin = (json.loads(data)["version"], hashlib.sha256(data).hexdigest())
+    pin = (json.loads(data)["version"], hashlib.sha256(data).hexdigest(), signed)
     for patcher in (mock.patch.dict(vat.PINNED_FILES, {"AE": pin}),
                     mock.patch.object(vat, "_today", return_value=TODAY)):
         patcher.start()
@@ -80,7 +81,7 @@ def signed_account_copy(root: Path, **account) -> Path:
 def trust_account(case: unittest.TestCase, path: Path) -> None:
     data = path.read_bytes()
     patcher = mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
-                                (json.loads(data)["version"], hashlib.sha256(data).hexdigest()))
+                                (json.loads(data)["version"], hashlib.sha256(data).hexdigest(), True))
     patcher.start()
     case.addCleanup(patcher.stop)
 
@@ -145,7 +146,15 @@ class TestTheRealFile(unittest.TestCase):
     def test_the_pin_names_the_real_file(self):
         data = REAL.read_bytes()
         self.assertEqual(vat.PINNED_FILES["AE"],
-                         (json.loads(data)["version"], hashlib.sha256(data).hexdigest()))
+                         (json.loads(data)["version"], hashlib.sha256(data).hexdigest(), False))
+
+    def test_each_pin_says_signed_exactly_when_its_file_is_reviewed(self):
+        # Medium 1 on #982: the PR that signs a file must flip its pin, or posting stays open.
+        rates = vat.parse_vat_file(REAL.read_text(encoding="utf-8"), "AE", today=TODAY)
+        account = acct.parse_account_file((REPO / acct.ACCOUNT_FILE).read_text(encoding="utf-8"))
+        self.assertIs(vat.PINNED_FILES["AE"][2], rates["reviewed"])
+        self.assertIs(acct.PINNED_ACCOUNT_FILE[2], account["reviewed"])
+        self.assertIs(vat.pinned_signed(), False)
 
     def test_signed_as_it_stands_the_unverified_label_alone_gives_no_rate(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -371,10 +380,34 @@ class TestASignOffIsCheckedNotTrusted(unittest.TestCase):
             self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]),
                              (None, vat.UNAVAILABLE))
 
+    def test_the_reader_refuses_a_pinned_file_it_cannot_read(self):
+        # #975 item 5: each refusal with its bytes pinned, so the hash check is not what refuses.
+        path = self.root / REF
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for data, words in ((b" " * (64 * 1024 + 1), "too large"), (b'{"status": "\xff"}', "not UTF-8"),
+                            (b"[" * 30000 + b"]" * 30000, "not readable JSON")):
+            path.write_bytes(data)
+            with self.subTest(words=words), mock.patch.dict(
+                    vat.PINNED_FILES, {"AE": ("0.1.0", hashlib.sha256(data).hexdigest(), True)}):
+                with self.assertRaisesRegex(vat.VatFileRefused, words):
+                    vat.read_vat_file(REF, "AE", [self.root], today=TODAY)
+        trust(self, signed_vat_copy(self.root))
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("not allowed")):
+            self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (None, vat.UNAVAILABLE))
+
     def test_the_pin_does_not_make_the_draft_usable(self):
         content = vat.read_vat_file(REF, "AE", [REPO], today=TODAY)
         self.assertFalse(content["reviewed"])
         self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[REPO]), (None, vat.UNAVAILABLE))
+
+    def test_a_signed_file_whose_pin_says_unsigned_gives_no_rate(self):
+        # Eldon's item 1 on #1027: otherwise posting would open again once the file breaks.
+        path = signed_vat_copy(self.root)
+        trust(self, path)
+        self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (Decimal("0.05"), None))
+        trust(self, path, signed=False)
+        self.assertEqual(vat.standard_rate(REF, SUPPLY, roots=[self.root]), (None, vat.UNAVAILABLE))
+        self.assertTrue(vat.read_vat_file(REF, "AE", [self.root], today=TODAY)["reviewed"])
 
     def test_a_date_of_supply_that_is_not_a_date_gives_the_code(self):
         trust(self, signed_vat_copy(self.root))
@@ -404,7 +437,7 @@ class TestASignOffIsCheckedNotTrusted(unittest.TestCase):
 
 
 class TestTheVatAccountFile(unittest.TestCase):
-    """The accountant names the VAT output account in a small file, signed and pinned (R = A)."""
+    """The accountant names the VAT output account in a small file, signed and pinned ("R. A")."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -423,7 +456,7 @@ class TestTheVatAccountFile(unittest.TestCase):
         self.assertIsNone(acct.named_account([REPO]))
 
     def test_the_vat_file_is_not_reviewed_before_the_account_file(self):
-        # The partner's answer (R = A): the account is named before the VAT file is signed.
+        # The partner's answer ("R. A"): the account is named before the VAT file is signed.
         vat_file = vat.parse_vat_file(REAL.read_text(encoding="utf-8"), "AE", today=TODAY)
         account = acct.parse_account_file((REPO / acct.ACCOUNT_FILE).read_text(encoding="utf-8"))
         self.assertTrue(account["reviewed"] or not vat_file["reviewed"])
@@ -456,8 +489,29 @@ class TestTheVatAccountFile(unittest.TestCase):
         path = signed_account_copy(self.root)
         path.write_bytes(b'{"status": "reviewed", "status": "draft"}')
         with mock.patch.object(acct, "PINNED_ACCOUNT_FILE",
-                               ("0.1.0", hashlib.sha256(path.read_bytes()).hexdigest())):
+                               ("0.1.0", hashlib.sha256(path.read_bytes()).hexdigest(), True)):
             self.assertIsNone(acct.named_account([self.root]))
+
+    def test_a_pinned_file_that_is_too_large_of_another_version_or_unsigned_in_the_pin(self):
+        # Eldon's items 2 and 6 on #982 (uae_vat_account.py, the size and the version and signed test).
+        path = signed_account_copy(self.root)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps(data) + " " * (16 * 1024), encoding="utf-8")
+        trust_account(self, path)
+        self.assertIsNone(acct.named_account([self.root]))  # pinned, but too large
+        path = signed_account_copy(self.root)
+        trust_account(self, path)
+        pin = acct.PINNED_ACCOUNT_FILE
+        self.assertIsNotNone(acct.named_account([self.root]))
+        for other in (("0.1.1", pin[1], True), (pin[0], pin[1], False), pin[:2]):
+            with self.subTest(pin=other), mock.patch.object(acct, "PINNED_ACCOUNT_FILE", other):
+                self.assertIsNone(acct.named_account([self.root]))
+
+    def test_a_draft_under_a_pin_that_says_signed_names_no_account(self):
+        # Eldon's item 7 on #1027 (uae_vat_account.py, the reviewed test): the pin alone is not enough.
+        pin = acct.PINNED_ACCOUNT_FILE
+        with mock.patch.object(acct, "PINNED_ACCOUNT_FILE", (pin[0], pin[1], True)):
+            self.assertIsNone(acct.named_account([REPO]))
 
     def test_a_signed_pinned_file_outside_the_folder_names_no_account(self):
         # The folder guard: a link to a signed, pinned copy elsewhere is not read.

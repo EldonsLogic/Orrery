@@ -1,13 +1,15 @@
 """Which tax row of a UAE invoice is VAT: the row on the company's VAT output account (CMP-046).
 
-The partner decided on 2026-12-24 (R = A): the accountant names the VAT account before the UAE VAT
+The partner's answer "R. A" (2026-12-24): the accountant names the VAT account before the UAE VAT
 file is signed, and the code reads the VAT from that account, never from "the first row with a
 rate". Freight, fees and rows on other accounts are not read as VAT; the totals check judges them.
+Eldon's question "R" (may a company name its own account, with a start date): his side recommends
+"C", the partner's answer is pending, not built (ADR-0148).
 
 * The account is named in one small file, ``apps/engine/compliance/uae/vat_output_account.json``:
   an account number with its account type and root type, signed by the accountant (ADR-0031
-  condition 3), pinned by version and SHA-256 like the VAT file (``uae_vat_rates``). A draft or
-  unpinned file names no account.
+  condition 3), pinned by version and SHA-256 like the VAT file (``uae_vat_rates``), the pin saying
+  whether it is signed. A draft, unpinned or not-signed-in-the-pin file names no account.
 * A company's own account is found by that number inside the company, never by its name text (an
   engine account name carries the company's abbreviation and an owner may rename it). The engine
   refuses a second account with the same number in one company (``Account.validate_account_number``,
@@ -15,8 +17,23 @@ rate". Freight, fees and rows on other accounts are not read as VAT; the totals 
   Settings were not used: one untyped list of accounts per company, which the engine's VAT 201
   report matches against both sales and purchase tax rows (``uae_vat_201.py``, same version).
 * A line's rate is the value under the VAT account's key in its ``item_tax_rate``, else the VAT row's
-  rate, as the engine itself reads it (``_get_tax_rate``, ``erpnext/controllers/taxes_and_totals.py``,
-  15.129.2). Nothing is computed or corrected (ADR-0031).
+  rate, as the engine itself reads it (``_get_tax_rate``, ``erpnext/controllers/taxes_and_totals.py``
+  lines 510-517, 15.129.2). The engine reads that number as a percentage of the line's net amount
+  only for a row of type "On Net Total" (``(tax_rate / 100.0) * item.net_amount``, lines 719-725);
+  "On Item Quantity" is an amount per piece (line 734) and "Actual" ignores it. So the VAT row must be
+  "On Net Total", and every number is divided by 100 (Eldon's Medium 2 on #982). The engine's "N/A"
+  mark (``NOT_APPLICABLE_TAX``, ``erpnext/stock/get_item_details.py`` line 59) means no tax from that
+  row (``taxes_and_totals.py`` line 700): ignored under another account, refused under the VAT
+  account's key. The engine's UAE set-up adds a read-only ``tax_rate`` to a line
+  (``erpnext/regional/united_arab_emirates/setup.py``); it is filled from the rows and not read
+  here. Nothing is computed or corrected (ADR-0031).
+* A tax amount typed by hand (a row of type "Actual", or of a blank or unknown type) on an account
+  of type Tax, or on an account that cannot be read, is never VAT this module can check
+  (``typed_on_tax_account``, Eldon's item 3 on #1027). Freight and fee accounts have another type,
+  or none, and are left to the totals check ("V: B").
+* Once both files are signed, beside the VAT row only the VAT may carry tax on an account of type
+  Tax, or on one that cannot be read (``other_tax_on_tax_account``): the partner's answer to card 15,
+  2026-12-26, option A.
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -39,12 +56,22 @@ from .uae_vat_rates import VatFileRefused, _no_number, _object, _signoff, _text,
 
 ACCOUNT_FILE = "apps/engine/compliance/uae/vat_output_account.json"
 # The pin: the version and SHA-256 of the exact bytes the reviewers saw. A hash, not an account.
-PINNED_ACCOUNT_FILE = ("0.1.0", "7f525fc25e28ed082b9940da7d2b120f8a81c9f96477fe1e3049a1bc275e41e0")
+# The last value: the pinned file is signed (a test keeps it equal to the file's status).
+PINNED_ACCOUNT_FILE = ("0.1.0", "7f525fc25e28ed082b9940da7d2b120f8a81c9f96477fe1e3049a1bc275e41e0", False)
 NOT_NAMED = "uae_vat_account_not_named"
 NOT_IN_BOOKS = "uae_vat_account_not_in_books"
 ROW_MISSING = "uae_vat_row_missing"
 ROWS_SEVERAL = "uae_vat_rows_several"
-NOT_STANDARD = "uae_vat_rate_not_standard"
+UNREADABLE = "uae_vat_rate_unreadable"
+NOT_PERCENTAGE = "uae_vat_row_not_percentage"
+OTHER_TAX = "uae_tax_row_on_other_tax_account"  # tax beside the VAT row on another account of type Tax
+# The codes whose message names the account number to look for (Eldon's Low 7 on #982).
+NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
+NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
+_ON_NET_TOTAL = "On Net Total"
+# The engine computes a row's amount from its rate for these types; any other row's amount is typed.
+_RATE_KINDS = frozenset({_ON_NET_TOTAL, "On Previous Row Amount", "On Previous Row Total", "On Item Quantity"})
+_TAX_TYPE = "Tax"
 _MAX_BYTES = 16 * 1024
 _NUMBER_RE = re.compile(r"[0-9][0-9.\-]{0,19}")
 _SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -102,8 +129,16 @@ def named_account(roots: Iterable[Path] | None = None) -> dict[str, Any] | None:
             content = parse_account_file(data.decode("utf-8"))
         except (VatFileRefused, OSError, UnicodeDecodeError):
             return None
-        return content if content["reviewed"] and content["version"] == PINNED_ACCOUNT_FILE[0] else None
+        signed = len(PINNED_ACCOUNT_FILE) > 2 and PINNED_ACCOUNT_FILE[2] is True
+        return content if signed and content["reviewed"] and content["version"] == PINNED_ACCOUNT_FILE[0] \
+            else None
     return None
+
+
+def named_number() -> str | None:
+    """The account number the signed file names, for a message; None without one."""
+    named = named_account()
+    return named["number"] if named else None
 
 
 def company_account(fm: Any, company: Any, named: Mapping[str, Any]) -> str | None:
@@ -128,18 +163,18 @@ def company_account(fm: Any, company: Any, named: Mapping[str, Any]) -> str | No
 
 
 def fraction(value: Any) -> Decimal:
-    """A posted rate as the shared adapter reads it: above 1 is a percentage. Raises on anything
-    that is not a finite number, an overflow included (fix round 1 of PR #976)."""
+    """A posted rate as the engine reads it: a percentage, always divided by 100 (``0.05`` is
+    0.05 %). Raises on anything that is not a finite number, an overflow included."""
     dec = _doc_num_to_dec(value, "rate")
     if not dec.is_finite():
         raise ValueError("rate: not finite")
-    return (dec / Decimal(100)).normalize() if dec > 1 else dec
+    return (dec / Decimal(100)).normalize()
 
 
-def item_tax_map(raw: Any) -> dict[str, Decimal]:
-    """A line's ``item_tax_rate`` as account -> fraction. Blank is ``{}``. Raises ``ValueError`` (or
-    an arithmetic error) on text that is not one JSON object, a repeated key or a value that is not
-    a finite number, the engine's ``N/A`` included."""
+def item_tax_map(raw: Any) -> dict[str, Decimal | None]:
+    """A line's ``item_tax_rate`` as account -> fraction, the engine's ``N/A`` as None. Blank is
+    ``{}``. Raises ``ValueError`` (or an arithmetic error) on text that is not one JSON object, a
+    repeated key or any other value that is not a finite number."""
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return {}
     if isinstance(raw, str):
@@ -150,28 +185,94 @@ def item_tax_map(raw: Any) -> dict[str, Decimal]:
         raw = json.loads(raw, object_pairs_hook=no_repeat)
     if not isinstance(raw, Mapping):
         raise ValueError("item_tax_rate: not an object")
-    return {str(key): fraction(value) for key, value in raw.items()}
+    return {str(key): None if value == NOT_APPLICABLE else fraction(value) for key, value in raw.items()}
 
 
 def _nonzero_rate(value: Any) -> bool:
     return value not in (None, "") and fraction(value) != 0
 
 
+def _has_amount(row: Any) -> bool:
+    try:
+        return any(_get_attr_or_key(row, name) not in (None, "")
+                   and _doc_num_to_dec(_get_attr_or_key(row, name), name) != 0
+                   for name in ("tax_amount", "tax_amount_after_discount_amount"))
+    except (ValueError, TypeError, ArithmeticError):
+        return True
+
+
+def carries_rate(doc: Any) -> bool:
+    """True when a tax row or an ``item_tax_rate`` value carries a rate other than 0, or a value
+    cannot be read (fail closed). ``N/A`` is no rate."""
+    try:
+        return any(_nonzero_rate(_get_attr_or_key(row, "rate")) for row in _get_attr_or_key(doc, "taxes") or []) \
+            or any(value not in (None, Decimal(0)) for item in _get_attr_or_key(doc, "items") or []
+                   for value in item_tax_map(_get_attr_or_key(item, "item_tax_rate")).values())
+    except (ValueError, TypeError, ArithmeticError, RecursionError):
+        return True
+
+
+def _account_type(fm: Any, company: Any, head: Any) -> str | None:
+    """The account type of ``head`` inside ``company`` ("" when blank); None when the account is
+    not found once in that company or cannot be read. Read with the system's rights, as above."""
+    if not company or not isinstance(head, str) or not head or fm is None:
+        return None
+    try:
+        rows = fm.db.get_all("Account", filters={"name": head, "company": company},
+                             fields=["name", "company", "account_type"])
+        found = [row for row in rows
+                 if _get_attr_or_key(row, "name") == head and _get_attr_or_key(row, "company") == company]
+    except Exception:
+        return None
+    if len(found) != 1:
+        return None
+    kind = _get_attr_or_key(found[0], "account_type")
+    return "" if kind is None else kind if isinstance(kind, str) else None
+
+
+def typed_on_tax_account(doc: Any, fm: Any) -> bool:
+    """True when a tax row with an amount typed by hand (type "Actual", blank or unknown) is on an
+    account of type Tax, or its account cannot be read (fail closed). Whether the VAT account file
+    is signed, and whether the books hold its number, does not matter here (Eldon's item 3 on
+    #1027). A row on an account of another type (freight, fees) is not refused ("V: B")."""
+    company = _get_attr_or_key(doc, "company")
+    return any(_get_attr_or_key(row, "charge_type") not in _RATE_KINDS and _has_amount(row)
+               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
+               for row in _get_attr_or_key(doc, "taxes") or [])
+
+
+def other_tax_on_tax_account(doc: Any, fm: Any, vat_account: Any) -> bool:
+    """True when, beside the VAT row on ``vat_account``, a row with an amount, of any kind (a
+    percentage, a share of another row, an amount per piece), is on another account of type Tax or
+    on one that cannot be read (fail closed): Eldon's side's second read of #1027 (High); the
+    partner chose "refuse it when the invoice is booked, once the files are signed" (card 15, A). A rate that stands only in a line's ``item_tax_rate`` shows as
+    the row's amount, as the engine computes amounts before this check; a row with no amount (every
+    line at 0 or "N/A" under its account) adds no tax and posts. Accounts of another type
+    ("Chargeable", "Expense Account") still post ("V: B")."""
+    company = _get_attr_or_key(doc, "company")
+    return any(_get_attr_or_key(row, "account_head") != vat_account and _has_amount(row)
+               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
+               for row in _get_attr_or_key(doc, "taxes") or [])
+
+
 def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
     """``(rates, None, vat_row)``: each line's VAT rate read from the company's VAT account, and the
-    VAT row; otherwise ``(None, code, None)``. An invoice where no tax row, no line and no
-    ``item_tax_rate`` value carries a rate above 0 needs no account: every line at 0 and no VAT row,
-    as before this slice (a freight row with an amount and no rate included; the layout's totals
-    check judges it)."""
+    VAT row; otherwise ``(None, code, None)``. An invoice where no tax row and no ``item_tax_rate``
+    value carries a rate other than 0 needs no account: every line at 0 and no VAT row, as before
+    this slice (a freight row with an amount and no rate included; the layout's totals check judges
+    it). Only a row with an amount on the named account that is not "On Net Total" (VAT typed as an
+    amount) is refused there, when that account is found; at posting ``typed_on_tax_account`` also
+    refuses such a row on any account of type Tax."""
     taxes, items = _get_attr_or_key(doc, "taxes") or [], _get_attr_or_key(doc, "items") or []
+    if not carries_rate(doc):
+        named = named_account() if any(_has_amount(row) for row in taxes) else None
+        account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
+        if account and any(_get_attr_or_key(row, "account_head") == account and _has_amount(row)
+                           and _get_attr_or_key(row, "charge_type") != _ON_NET_TOTAL for row in taxes):
+            return None, NOT_PERCENTAGE, None
+        return [Decimal(0)] * len(items), None, None
     try:
-        # A line with its own rate is read by that rate, as the shared adapter reads it.
-        maps = [{} if _get_attr_or_key(item, "vat_rate") not in (None, "")
-                else item_tax_map(_get_attr_or_key(item, "item_tax_rate")) for item in items]
-        if not any(_nonzero_rate(_get_attr_or_key(row, "rate")) for row in taxes) \
-                and not any(_nonzero_rate(_get_attr_or_key(item, "vat_rate")) for item in items) \
-                and not any(value != 0 for m in maps for value in m.values()):
-            return [Decimal(0)] * len(items), None, None
+        maps = [item_tax_map(_get_attr_or_key(item, "item_tax_rate")) for item in items]
         named = named_account()
         if named is None:
             return None, NOT_NAMED, None
@@ -184,18 +285,20 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
         if not rows:
             # Tax on other accounts only, or a line that says it is taxed: none of it is VAT here.
             return None, ROW_MISSING, None
+        if _get_attr_or_key(rows[0], "charge_type") != _ON_NET_TOTAL:
+            return None, NOT_PERCENTAGE, None  # its number is not a percentage of the net amount
         raw_row = _get_attr_or_key(rows[0], "rate")
         row_rate = fraction(raw_row) if raw_row not in (None, "") else Decimal(0)
-        rates = []
-        for item, line_map in zip(items, maps):
-            own = _get_attr_or_key(item, "vat_rate")
-            # The line's own rate first; then the value under the VAT account's key; then the row's.
-            rates.append(fraction(own) if own not in (None, "") else line_map.get(account, row_rate))
+        # The value under the VAT account's key, else the row's; "N/A" there is refused.
+        rates = [line_map.get(account, row_rate) for line_map in maps]
+        if None in rates:
+            raise ValueError("item_tax_rate: N/A under the VAT account")
     except (ValueError, TypeError, ArithmeticError, RecursionError):
-        return None, NOT_STANDARD, None
+        return None, UNREADABLE, None
     return rates, None, rows[0]
 
 
-__all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "PINNED_ACCOUNT_FILE", "ROWS_SEVERAL", "ROW_MISSING",
-           "company_account", "fraction", "item_tax_map", "line_rates", "named_account",
-           "parse_account_file"]
+__all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "OTHER_TAX",
+           "PINNED_ACCOUNT_FILE", "ROWS_SEVERAL", "ROW_MISSING", "UNREADABLE", "carries_rate", "company_account",
+           "fraction", "item_tax_map", "line_rates", "named_account", "named_number", "other_tax_on_tax_account",
+           "parse_account_file", "typed_on_tax_account"]

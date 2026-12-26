@@ -235,24 +235,12 @@ def test_propose_refuses_what_needs_no_approval(w):
     assert code(lambda: w.admin.propose(w.fresh("s-1"), "other", "go ahead", key=R)) == "FLG-003"
 
 
-def test_each_change_spends_its_own_step_up(w):
-    a = w.staff("s-1")
-    w.admin.propose(a, "global", "first", key=R)
-    # the same sign-in cannot pay for a second proposal (the probe: one step-up, three changes)
-    assert code(lambda: w.admin.propose(a, "global", "second", key="pay.run_batching")) == "FLG-011"
-    assert code(lambda: w.admin.propose(a, "global", "third", key="tax.new_pack_path")) == "FLG-011"
-    # a refreshed token keeps auth_time, so it is still the same step-up
-    w.clock.advance(5)
-    assert code(lambda: w.admin.propose(w.staff("s-1", auth_time=a.auth_time), "percent", "more ramp",
-                                        key=R, value=5)) == "FLG-011"
-
-
-def test_stale_step_up_refused(w):
-    stale = w.staff(auth_time=w.clock() - 301)
-    assert code(lambda: w.admin.propose(stale, "global", "go ahead", key=R)) == "FLG-011"
+def test_a_fresh_sign_in_pays_for_nothing(w):
+    # step-up tickets: test_flags_sec026_stepup.py
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "global", "go ahead", key=R,
+                                        step_up_ticket=None)) == "FLG-011"
     p = w.admin.propose(w.fresh("s-1"), "global", "go ahead", key=R)
-    stale2 = w.staff("s-2", auth_time=w.clock() - 301)
-    assert code(lambda: w.admin.approve(stale2, p.proposal_id)) == "FLG-011"
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id, None)) == "FLG-011"
 
 
 def test_disabling_restricted_and_percent_decrease_need_one_staff_only(w):
@@ -358,10 +346,12 @@ def test_unrelated_changes_do_not_void_a_proposal(w):
     assert w.admin.approve(w.fresh("s-2"), p.proposal_id).new is True
 
 
-def test_flag_kill_release_on_restricted_flag_needs_the_role(w):
+def test_flag_kill_release_on_restricted_flag_needs_the_role_of_both(w):
     w.admin.engage_kill(w.staff(), "flag", "incident", key=R)
-    assert code(lambda: w.admin.release_kill(w.fresh("s-3"), "flag", "clear it", key=R)) == "FLG-013"
-    assert w.admin.release_kill(w.fresh("s-1"), "flag", "clear it", key=R).new is False
+    assert code(lambda: w.admin.propose(w.fresh("s-3"), "release_kill_flag", "clear it", key=R)) == "FLG-013"
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear it", key=R)
+    assert code(lambda: w.admin.approve(w.fresh("s-3"), p.proposal_id)) == "FLG-013"
+    assert w.admin.approve(w.fresh("s-2"), p.proposal_id).new is False
 
 
 def test_spam_cannot_block_platform_kill_release(w):

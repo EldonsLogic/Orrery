@@ -11,8 +11,9 @@ tenant), lets every slot drain between waves and starts each wave with an empty 
 no event load returns before every slot is taken; a wave that never fills them stops the harness with an error. A
 cell passes when the 95th percentile of all answers, counted from the common release, is under the time limit and
 the only refusals are the time limit's own ("pass, N refused" when there are any). The routes give a failed loader
-those codes too, so a refusal counts as the time limit's own only when that call itself took the time limit; any
-other refusal makes the cell INVALID. Exit code 1 means a cell did not pass. `test_load_harness.py` runs the same
+those codes too, so a refusal counts as the time limit's own only when that call itself took the time limit, and the
+harness records a failed load itself (the route's limit starts later than the call does). Any other refusal, or any
+failed load, makes the cell INVALID. Exit code 1 means a cell did not pass. `test_load_harness.py` runs the same
 code at a tiny size and asserts no speed.
 """
 from __future__ import annotations
@@ -33,7 +34,7 @@ from datetime import date, timedelta
 from rr_support import NOW, SECRET, FakeVerifier, MemoryStore, call, inv
 
 from metrics import MetricService, default_registry
-from readroutes import Dependencies, SecurityCounter, Session, SlotPool, default_limiter
+from readroutes import Dependencies, SecurityCounter, Session, SlotPool, core, default_limiter
 
 _CAPS = SlotPool()  # the product's own default caps and time limit (ADR-0126 item 16 (d))
 PER_TENANT, PROCESS = _CAPS.per_tenant, _CAPS.process
@@ -41,9 +42,7 @@ TIME_LIMIT_S = Dependencies.time_limit_s
 TENANTS = PROCESS // PER_TENANT
 RUN = "/v1/reports/run"
 TIMEOUT_CODES = ("RPT-007", "DEP-003")
-# Hidden timing of the stuck-load checks: every slot thread has to reach the stuck load within this time, or its own
-# deadline check (or the first refusal) comes first and the check fails on a machine that is only busy.
-STUCK_LIMIT_S = 2.0
+STUCK_LIMIT_S = 2.0  # how long a caller of the stuck-loader probe waits for its refusal
 VOLUMES = (1000, 2500, 5000, 10000, 25000)  # events per tenant; no cap exists in code or ADR
 YEARS_BACK_DAYS = 3652  # events spread over the oldest date a run may ask for (ADR-0126 item 14)
 REPORTS_STORED = 100  # the list's cap; every run checks every stored definition
@@ -100,6 +99,14 @@ class Slots(SlotPool):
             time.sleep(0.005)
 
 
+class _Unchecked(core.Deadline):
+    """For the stuck-loader probe: the caller still times out, but the work does not stop itself first, so it
+    reaches the stuck load and holds its slot however late its thread starts."""
+
+    def check(self) -> None:
+        pass
+
+
 class World:
     """TENANTS tenants at the caps plus one more, to meet the process-wide cap from outside."""
 
@@ -107,6 +114,7 @@ class World:
         self.events = {f"t_load{t}": events_for(f"t_load{t}", n_events) for t in range(TENANTS + 1)}
         self.gate = None  # a threading.Event the loader waits on
         self.error = None
+        self.load_errors: list = []  # one entry per failed load, whatever answer the route gave
         verifier = FakeVerifier()
         for t in range(TENANTS + 1):
             for u in range(10):
@@ -129,8 +137,15 @@ class World:
             raise self.error
         return list(self.events[tenant])
 
+    def _recorded_load(self, tenant):
+        try:
+            return self.load(tenant)
+        except Exception:
+            self.load_errors.append(tenant)
+            raise
+
     def cold(self):
-        self.deps.metrics = MetricService(default_registry(), self.load)
+        self.deps.metrics = MetricService(default_registry(), self._recorded_load)
 
     def ask(self, what: str, tenant: int = 0, user: int = 0):
         """One call of route `what`: (status, code or "served", response)."""
@@ -186,6 +201,7 @@ def percentile(values, q: float) -> float:
 def measure(world: World, what: str, waves: int) -> dict:
     """One latency cell: one call alone, then `waves` waves at the caps. `waves` stays within the rate limits."""
     world.deps.limiter = default_limiter()
+    world.load_errors.clear()
     world.cold()
     start = time.perf_counter()
     world.ask(what, TENANTS)
@@ -205,7 +221,7 @@ def measure(world: World, what: str, waves: int) -> dict:
     other = set(codes) - {"served", *TIMEOUT_CODES}
     refused = len(calls) - codes["served"]
     passed = f"pass, {refused} refused" if refused else "pass"
-    verdict = "INVALID" if other else passed if p95 < limit else "FAIL"
+    verdict = "INVALID" if other or world.load_errors else passed if p95 < limit else "FAIL"
     return {"calls": len(calls), "codes": codes, "alone": alone, "p50": percentile(seconds, 0.50), "p95": p95,
             "p99": percentile(seconds, 0.99), "hold": max(world.slots.holds, default=None), "verdict": verdict,
             "in_use": world.slots.in_use()}
@@ -218,6 +234,7 @@ def probe_slot_caps(world: World) -> dict:
     limit = world.deps.time_limit_s
     world.deps.limiter, world.deps.time_limit_s, world.gate = default_limiter(), STUCK_LIMIT_S, threading.Event()
     codes: Counter = Counter()
+    checked, core.Deadline = core.Deadline, _Unchecked
 
     def together(tenants):
         callers = [(t, u) for t in tenants for u in range(PER_TENANT)]
@@ -231,7 +248,7 @@ def probe_slot_caps(world: World) -> dict:
         held = world.slots.in_use()
     finally:
         world.gate.set()
-        world.gate, world.deps.time_limit_s = None, limit
+        world.gate, world.deps.time_limit_s, core.Deadline = None, limit, checked
     world.slots.drain()
     after = world.ask("home sales")[1]
     world.slots.drain()

@@ -28,8 +28,10 @@ class WriteStops:
     def ready(self) -> bool:
         """False: a local-volume failure, or a marker that could not be written (6.5, N8). In the `tenant` file it
         means the instance refuses everything. A missing key does not clear it: that stops write-through only, and
-        sign-in, reads and ordinary records are served and counted (4.4 step 4, 4.8, A3)."""
-        return self.state in (STATE_SERVING, STATE_KEY_MISSING) and not self._ledger.unwritten_markers
+        sign-in, reads and ordinary records are served and counted (4.4 step 4, 4.8, A3). Also false while the last
+        look at the path could not `stat` it, so that every write is refused (Eldon's D14 on #934)."""
+        return self.state in (STATE_SERVING, STATE_KEY_MISSING) and not self._ledger.unwritten_markers \
+            and not self._main_file_unseen
 
     @property
     def writes_ready(self) -> bool:
@@ -145,9 +147,11 @@ class WriteStops:
         A marker for what the check of every write found at the path (`FILE_AT_PATH_REASONS`) is written only while the
         lock file at the path is the one this writer holds (round-1 review, trap (i)): with the lock file moved away
         with the database, another writer may own the file at the path now, and the marker would stop it at its next
-        start. Then it is withheld, never retried, and `marker_withheld` pages once."""
+        start. Then it is withheld, never retried, and `marker_withheld` pages once. The same holds for every marker of a
+        file that has stopped for such a reason: those of `fail_closed`, `stop_write_through` and their retries (N1;
+        Eldon's D19 (b) on #934)."""
         ledger = self._ledger
-        if reason in FILE_AT_PATH_REASONS:
+        if reason in FILE_AT_PATH_REASONS or self.reason in FILE_AT_PATH_REASONS:
             try:
                 ours = self._lock_file_is_ours()
             except OSError as exc:  # not to be looked at: kept as unwritten, retried, the lock looked at again then
@@ -188,15 +192,17 @@ class WriteStops:
             self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
 
     def _lock_file_is_ours(self) -> bool:
-        """The lock file at the path is the one `_lock_fd` holds: same device and inode. False if this writer holds no
-        lock, or if nothing or something else is at the path; an OSError if it cannot be looked at."""
+        """The lock file at the path is the one `_lock_fd` holds: same device and inode, or no lock file at all (Eldon's
+        D19 (a) on #934: no other writer can hold a lock file that is not there, and withholding the marker then let the
+        next start serve a new, empty file). False if this writer holds no lock, or if something else is at the path, a
+        symbolic link included (`lstat`); an OSError if it cannot be looked at."""
         if self._lock_fd is None:
             return False
         held = os.fstat(self._lock_fd)
         try:
             found = os.lstat(self.path + LOCK_SUFFIX)
         except FileNotFoundError:
-            return False
+            return True
         return (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino)
 
     def _marker_wait(self) -> float:

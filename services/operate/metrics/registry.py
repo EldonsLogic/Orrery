@@ -18,6 +18,8 @@ _AMOUNT = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,6})?$")
 _PERIOD = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _DIM_VALUE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+# `occurred_at` as the event contract writes it (envelope.schema.json): UTC, with or without 1 to 6 decimals of a second
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?Z")
 _MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -39,9 +41,31 @@ def amount(v) -> Decimal:
     return Decimal(v)
 
 
-def _when(e) -> datetime:
+class EventList(list):
+    """One metric's events. `times` keeps the dates read so far in this request (exact text -> time)."""
+
+    def __init__(self, times: dict):
+        super().__init__()
+        self.times = times
+
+
+def _read_time(s) -> datetime:
+    # strptime takes one lock for the whole process per call, so threads queue for it: only for unusual forms
+    if type(s) is str and _UTC.fullmatch(s):
+        # `fromisoformat` takes a `Z`, or a fraction that is not 3 or 6 digits long, only from Python 3.11
+        return datetime.fromisoformat(s[:19] + "." + s[20:-1].ljust(6, "0") + "+00:00")
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _when(e, events) -> datetime:
     try:
-        return datetime.strptime(e["occurred_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        s = e["occurred_at"]
+        if type(s) is not str or not isinstance(events, EventList):
+            return _read_time(s)
+        t = events.times.get(s)
+        if t is None:
+            t = events.times[s] = _read_time(s)
+        return t
     except (KeyError, TypeError, ValueError):
         raise MetricError("MET-006") from None
 
@@ -66,16 +90,17 @@ def parse_window(grain: str, params: dict):
 
 
 def _documents(events, window, filters=None, strict=True):
-    """Issued invoices and credit notes in the window. A filter keeps only documents whose data carries
-    exactly that value; an invoice without the field is excluded, but a credit note whose filtered field is
-    missing, null, empty or not a valid string refuses (MET-006), because dropping it would overstate
-    filtered revenue. strict=False skips that guard for metrics that never count credit notes."""
+    """Issued invoices and credit notes in the window. A missing or any other `document_type` refuses (MET-006),
+    because leaving that document out would give a false figure or a false zero. A filter keeps only documents
+    whose data carries exactly that value; an invoice without the field is excluded, but a credit note whose
+    filtered field is missing, null, empty or not a valid string refuses (MET-006), because dropping it would
+    overstate filtered revenue. strict=False skips that guard for metrics that never count credit notes."""
     filters = filters or {}
     for e in events:
-        if e["type"] == "document.issued" and window[0] <= _when(e) < window[1]:
+        if e["type"] == "document.issued" and window[0] <= _when(e, events) < window[1]:
             d = e.get("data") or {}
             if d.get("document_type") not in ("invoice", "credit_note"):
-                continue
+                raise MetricError("MET-006")
             if strict and d["document_type"] == "credit_note" and any(
                     not isinstance(d.get(k), str) or not _DIM_VALUE.fullmatch(d[k]) for k in filters):
                 raise MetricError("MET-006")
@@ -118,7 +143,7 @@ def invoice_count(events, window, currency, filters=None):
 def receivables(events, window, currency, filters=None):
     total = _signed_total(events, window, currency)
     for e in events:
-        if e["type"] == "payment.created" and _when(e) < window[1]:
+        if e["type"] == "payment.created" and _when(e, events) < window[1]:
             d = e.get("data") or {}
             if d.get("currency") != currency:
                 raise MetricError("MET-005")

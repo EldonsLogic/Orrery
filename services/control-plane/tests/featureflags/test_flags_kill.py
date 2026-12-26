@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from featureflags import FlagError
+from featureflags import FlagError, approve_binding
 from featureflags.model import AuditRecord
 
 K = "ui.new_viewer"
@@ -62,16 +62,11 @@ def test_engage_needs_staff_but_no_step_up_or_role(w):
     assert w.admin.engage_kill(old, "platform", "incident").new is True
 
 
-def test_non_money_flag_release_still_needs_a_fresh_step_up_spent_once(w):
-    s = w.staff()
-    w.admin.engage_kill(s, "flag", "incident", key=K)
-    w.admin.engage_kill(s, "flag", "incident", key="ui.dark_default")
-    w.clock.advance(1000)
-    old = w.staff(auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.release_kill(old, "flag", "all clear", key=K)) == "FLG-011"
-    fresh = w.fresh()
+def test_non_money_flag_release_by_one_person_needs_a_step_up_ticket(w):
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    fresh = w.fresh()  # a sign-in a moment ago is no ticket
+    assert code(lambda: w.admin.release_kill(fresh, "flag", "all clear", key=K, step_up_ticket=None)) == "FLG-011"
     assert w.admin.release_kill(fresh, "flag", "all clear", key=K).new is False
-    assert code(lambda: w.admin.release_kill(fresh, "flag", "clear", key="ui.dark_default")) == "FLG-011"
 
 
 MONEY = "pay.run_batching"
@@ -134,13 +129,10 @@ def test_release_proposal_fails_closed(w, level, kw, kind):
     w.admin.engage_kill(w.staff(), level, "incident", **kw)
     # proposer needs the role
     assert code(lambda: w.admin.propose(w.fresh("s-3"), kind, "clear", **kw)) == "FLG-013"
-    # a stale step-up cannot propose or approve
-    w.clock.advance(1000)
-    old = w.staff("s-1", auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.propose(old, kind, "clear", **kw)) == "FLG-011"
+    # no step-up ticket: cannot propose or approve
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), kind, "clear", step_up_ticket=None, **kw)) == "FLG-011"
     p = w.admin.propose(w.fresh("s-1"), kind, "clear", **kw)
-    old2 = w.staff("s-2", auth_time=w.clock() - 900)
-    assert code(lambda: w.admin.approve(old2, p.proposal_id)) == "FLG-011"
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id, None)) == "FLG-011"
     assert w.store.kill_state().flags or w.store.kill_state().tenants
     # agents and customers cannot propose
     assert code(lambda: w.admin.propose("agent:x", kind, "clear", **kw)) == "FLG-010"
@@ -160,7 +152,7 @@ def test_unused_release_proposal_is_void_after_any_kill_change(w, level, kw, kin
     assert (MONEY in k.flags) if level == "flag" else ("t-a" in k.tenants)
 
 
-def test_flag_release_proposal_only_for_money_flags(w):
+def test_flag_release_proposal_only_for_restricted_flags(w):
     w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
     assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear", key=K)) == "FLG-003"
 
@@ -187,13 +179,14 @@ def test_platform_release_is_propose_approve_bound_and_single_use(w):
     w.admin.engage_kill(w.staff(), "platform", "incident again")
     assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"
     assert w.store.kill_state().platform is True
-    # one approver session cannot release three times
-    s2 = w.fresh("s-2")
+    # one approver ticket cannot release twice
     p2 = w.admin.propose(w.fresh("s-1"), "release_platform_kill", "second clear")
-    w.admin.approve(s2, p2.proposal_id)
+    s2 = w.fresh("s-2")
+    ticket = w.ticket(s2, approve_binding(p2))
+    w.admin.approve(s2, p2.proposal_id, ticket)
     w.admin.engage_kill(w.staff(), "platform", "incident 3")
     p3 = w.admin.propose(w.fresh("s-1"), "release_platform_kill", "third clear")
-    assert code(lambda: w.admin.approve(s2, p3.proposal_id)) == "FLG-011"
+    assert code(lambda: w.admin.approve(s2, p3.proposal_id, ticket)) == "FLG-011"
 
 
 def test_platform_release_needs_the_role_and_nothing_to_release_is_refused(w):
@@ -202,12 +195,13 @@ def test_platform_release_needs_the_role_and_nothing_to_release_is_refused(w):
     assert code(lambda: w.admin.propose(w.fresh("s-3"), "release_platform_kill", "clear")) == "FLG-013"
 
 
-def test_kill_audited_and_idempotent(w):
+def test_kill_audited_also_when_it_is_set_again(w):
     s = w.staff()
     w.admin.engage_kill(s, "flag", "incident", key=K)
-    assert w.admin.engage_kill(s, "flag", "again", key=K) is None
-    r = w.store.audit()[0]
-    assert (r.action, r.flag_key, r.old, r.new, r.staff_id) == ("kill.engage.flag", K, False, True, "s-1")
+    w.admin.engage_kill(s, "flag", "again", key=K)
+    assert [(r.action, r.flag_key, r.old, r.new, r.staff_id, r.reason) for r in w.store.audit()] == [
+        ("kill.engage.flag", K, False, True, "s-1", "incident"), ("kill.engage.flag", K, True, True, "s-1", "again")]
+    assert w.store.kill_state().flags == {K} and w.store.kill_state().epoch == 2
 
 
 @pytest.mark.parametrize("kw", [
@@ -242,14 +236,14 @@ def test_money_flag_cannot_be_recategorised_out_of_money(w, to):
     assert MONEY in w.store.kill_state().flags
 
 
-def test_flag_counts_as_money_through_the_pin_alone(w):
-    """Definition says compliance, sealed pin says money: release needs two people."""
-    tax = "tax.new_pack_path"
-    w.store.pin_categories({tax: "money"})
-    assert w.registry.get(tax).category == "compliance"
-    w.admin.engage_kill(w.staff(), "flag", "incident", key=tax)
-    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=tax)) == "FLG-014"
-    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=tax)
+@pytest.mark.parametrize("category", ["agent_authority", "compliance", "money"])
+def test_flag_counts_as_restricted_through_the_pin_alone(w, category):
+    """Definition says rollout, sealed pin says restricted: release needs two people."""
+    w.store.pin_categories({K: category})
+    assert w.registry.get(K).category == "rollout"
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=K)) == "FLG-014"
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=K)
     assert w.admin.approve(w.fresh("s-2"), p.proposal_id).approved_by == "s-2"
 
 
@@ -974,7 +968,7 @@ def _refused_release_world(w, dropped):
     else:
         _took_then_unreadable(w)  # never healed: the store's own refused write stays in the anchor
     s = w.fresh("s-3")
-    release = lambda: w.admin.release_kill(s, "flag", "all clear", key=MONEY)
+    release = lambda: w.admin.release_kill(s, "flag", "all clear", key=MONEY, step_up_ticket=None)  # refused earlier
     assert code(release) == "FLG-050"
     if dropped:
         anchor.fail_set = False

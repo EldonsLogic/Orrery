@@ -1470,14 +1470,16 @@ class FrappeRuntimeBackend:
         kind = step["kind"]
         if not self.accepts_step_kind(kind):
             raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
+        # CMP-046 (ADR-0142): a step naming a reserved UAE field is `protected_subject` before the shape check, as at
+        # plan (`inspect_step_plan`); read tolerantly, so a step with no pointer or subject still meets the shape check.
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        if names_reserved_field(kind, step.get("subject"), step.get("params") or {}, segs):
+            raise self._refuse("protected_subject")  # before any session, nothing written
         if named_subject_conflict(step) or field_subject_conflict(step):
             raise self._refuse("definition_conflict")  # fix round 1 (H1), slice 4: before any session, nothing ran
         pointer = step["pointer"]
         subject = step["subject"]
         params = step.get("params") or {}
-        segs = [s.replace("~1", "/").replace("~0", "~") for s in pointer.split("/")[1:]]
-        if names_reserved_field(kind, subject, params, segs):
-            raise self._refuse("protected_subject")  # CMP-046 (ADR-0142): before any session, nothing written
 
         with self._site_session(tenant_id) as (f, _site_name):
             dep = self._deployment_adapter(f)

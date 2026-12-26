@@ -1,6 +1,6 @@
 # connectors/messaging
 
-Status: built from the contract, sandbox only (DSC-024, doing)
+Status: built from the contract, sandbox only (DSC-024, done; real accounts: DSC-034)
 Owner: eldon
 
 Messaging and SMS connector (WhatsApp and Messenger through Meta's business platform, plus a provider-agnostic SMS port) built from [contracts/connector-messaging.md](../../contracts/connector-messaging.md) 0.2.0 (DSC-022, ADR-0078 and ADR-0123 Proposed). Test accounts, synthetic contacts and an in-memory sandbox provider only: no real sends, no network, no engine writes (ADR-0076 item 18). Instagram stays blocked (Q-724). Auto-reply stays off: its sends carry `riskClass: null` and are refused until an AP-MSG row and a floor ADR amending ADR-0027 exist (Q-720).

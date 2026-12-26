@@ -74,7 +74,7 @@ def main():
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--pr", type=int, help="PR number, so IDs folded into this PR resolve (default: from GITHUB_REF)")
     a = ap.parse_args()
-    changed = git("diff", "--name-only", a.base, a.head)
+    changed = git("diff", "--no-renames", "--name-only", a.base, a.head)  # a moved file counts at both paths
     added = git("diff", "--name-only", "--diff-filter=A", a.base, a.head)
     new_logs = [f for f in added if f.startswith("docs/log/") and not re.search(r"/(README|TEMPLATE)\.md$", f)]
     outside = [f for f in changed if not (f.startswith("docs/") or f.startswith(".github/"))]

@@ -27,9 +27,12 @@ const isRow = (r: unknown): r is ResultRow =>
 
 export function createHttpReportsPort(opts: HttpOptions = {}): ReportsPort {
   return {
-    async list() {
+    async list(onCut) {
       const a = await requestJson(REPORTS_PATH, opts, CODES);
-      if (a.ok && isObject(a.body) && listOf(a.body.reports, isDefinition)) return a.body.reports;
+      if (a.ok && isObject(a.body) && listOf(a.body.reports, isDefinition) && (a.body.more === undefined || a.body.more === true)) {
+        if (a.body.more) onCut?.();
+        return a.body.reports;
+      }
       throw new ListRefused(a.ok ? 'other' : a.code, a.ok ? undefined : a.retryAfter);
     },
     async run(reportId, { period, as_of }) {

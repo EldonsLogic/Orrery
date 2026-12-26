@@ -9,7 +9,7 @@ BLUEPRINT_DIR = Path(__file__).resolve().parents[2] / "blueprint"
 
 def _ensure(path: Path) -> None:
     if str(path) not in sys.path:
-        sys.path.insert(0, str(path))
+        sys.path.append(str(path))  # last: services/blueprint has its own `metrics`, which must not hide Operate's
 
 
 try:

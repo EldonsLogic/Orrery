@@ -213,6 +213,18 @@ describe('sample data', () => {
 });
 
 describe('live mode', () => {
+  it.each([['en', 'This list shows the first 2 reports; there are more.'], ['ar', 'تعرض هذه القائمة أول 2 من التقارير، وهناك تقارير أخرى.']] as const)('says on the page in %s that the list is cut, only when the server says so', async (locale, words) => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_DATA', '1');
+    vi.stubGlobal('fetch', heldFetch({ reports: fixtureDefinitions, more: true }).fetch);
+    await mount(<ReportsPage />, undefined, locale);
+    expect(host!.querySelector('nav')?.textContent).toContain(words);
+    await act(async () => root!.unmount());
+    host!.remove();
+    vi.stubGlobal('fetch', heldFetch({ reports: fixtureDefinitions }).fetch);
+    await mount(<ReportsPage />, undefined, locale);
+    expect(host!.querySelectorAll('nav li')).toHaveLength(2);
+    expect(host!.querySelector('nav')?.textContent).not.toContain(words);
+  });
   it('offers the months counted from the day it is opened', async () => {
     vi.stubEnv('NEXT_PUBLIC_LIVE_DATA', '1');
     vi.useFakeTimers({ toFake: ['Date'] });

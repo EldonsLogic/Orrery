@@ -7,6 +7,7 @@ import json
 import pytest
 
 from services.studio import apphost
+from services.studio.decide import validate
 from test_apphost import draft, say
 from test_apphost import host as plain_host  # noqa: F401  (the host without an AI)
 from test_apphost_free_text import VAT, ScriptedAI, ai, at, host, session  # noqa: F401
@@ -276,6 +277,30 @@ def test_a_number_beside_an_own_no_is_still_brought_together(host):  # noqa: F81
     say(host, f"Our VAT number is {VAT}")
     say(host, "yes")
     assert W["en"]["refused_vat"] in say(host, W["en"]["usual_reply"])
+
+
+EGYPT_VAT = "999001999"
+
+
+@pytest.mark.parametrize("typed", [EGYPT_VAT, "٩٩٩٠٠١٩٩٩", "999-001-999"])
+@pytest.mark.parametrize("locale", ["en", "ar"])
+def test_an_egyptian_company_gives_its_nine_digits_and_gets_a_valid_plan(host, locale, typed):  # noqa: F811
+    at(host, "q_vat_number", {"q_country": {"country": "eg"}, "q_vat_registered": {"vat_registered": True}})
+    say(host, typed, locale=locale)
+    say(host, "yes" if locale == "en" else "نعم", locale=locale)
+    rest(host, locale)
+    plan = draft(host)[1]["blueprint"]
+    assert (plan["company"]["country"], plan["company"]["vatNumber"]) == ("EG", EGYPT_VAT)
+    assert [str(e) for e in validate(plan).errors if e.code == "BP-SCHEMA-001"] == []
+
+
+@pytest.mark.parametrize("country,number", [("sa", EGYPT_VAT), ("ae", EGYPT_VAT), ("eg", VAT)])
+def test_a_number_of_another_country_is_asked_again_and_reaches_no_plan(host, country, number):  # noqa: F811
+    at(host, "q_vat_number", {"q_country": {"country": country}, "q_vat_registered": {"vat_registered": True}})
+    say(host, number)
+    replies = [say(host, "yes"), *rest(host)]
+    assert any(NUMBER["en"] in r for r in replies) and not any(number in r for r in replies)
+    assert "vatNumber" not in draft(host)[1]["blueprint"]["company"]
 
 
 # ---- "we are not registered" away from the two questions about VAT, and a confirmed Yes

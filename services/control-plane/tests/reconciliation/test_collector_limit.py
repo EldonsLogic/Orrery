@@ -121,7 +121,7 @@ def test_a_second_tick_runs_the_jobs_behind_a_hung_one(night):
     first = threading.Thread(target=s.tick, daemon=True)
     first.start()
     assert hang.entered.wait(PATIENCE)
-    assert tick(s) == {AFTER[0]: "overlap_refused", AFTER[1]: "ok", AFTER[2]: "ok"}
+    assert tick(s) == {HUNG: "not_due", AFTER[0]: "overlap_refused", AFTER[1]: "ok", AFTER[2]: "ok"}
     hang.go.set()
     first.join(PATIENCE)
     assert len(calls) == 3 and all(s.ledger.last_success(k) == NIGHT_0200 for k in (HUNG, *AFTER))
@@ -160,6 +160,21 @@ def test_a_collector_that_raises_keyboard_interrupt_fails_its_own_job_only(night
     hang.on = False
     s.enrol(*AFTER[2], _findings([])[0])
     assert tick(s) == {HUNG: "failed", AFTER[2]: "ok"} and alerts == [failed("ReconcileError")]
+
+
+def test_a_collector_that_raises_the_schedulers_own_lost_alert_error_is_alerted(night):  # partner L2, #937
+    s, _, alerts, hang = night(Hang(error=sc.AlertLost()))
+    hang.on = False
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("ReconcileError")]
+
+
+@pytest.mark.parametrize("value", [(1, 2), {1: "a"}, float("nan")])
+def test_an_answer_that_the_copy_would_change_is_refused(value, night):  # partner L3, #937
+    s, _, alerts, _ = night()
+    s._collectors[HUNG] = lambda ctx: [{"tenant_id": "t1", "account": "a", "key": "k", "result": rc.MATCHED,
+                                        "more": value}]
+    assert tick(s) == {HUNG: "failed"} and alerts == [failed("ReconcileError")]
+    assert s.journal.verify("t1", "a") == 0
 
 
 def test_a_collector_that_never_returns_keeps_one_thread(night):
@@ -201,7 +216,8 @@ def test_a_tenant_at_its_own_limit_is_refused_and_another_still_runs(night):
     full = [failed("TenantCollectorsFull", k) for k in bad[4:]]
     for first in ("CollectorTimeout", "CollectorStuck"):
         assert tick(s) == {**dict.fromkeys(bad, "failed"), good: "ok"}
-        assert alerts == [failed(first, k) for k in bad[:4]] + full
+        own = [failed(first, k) for k in bad[:4]]
+        assert alerts == (own + full if first == "CollectorTimeout" else full + own), "what failed last night is last"
         assert hang.calls == len(s._running) == CFG.max_running_collectors_per_tenant == 4
         clock.t += DAY
         alerts.clear()
@@ -237,7 +253,7 @@ def test_a_tenant_with_many_shorter_jobs_cannot_stay_first(monkeypatch):
         s.enrol("t1", f"b{n}", "R-PAY", job("t1", 59))
     for n in range(3):
         s.enrol("t2", f"b{n}", "R-PAY", job("t2", 60))
-    s.tick()
+    tick(s)
     assert order == ["t1", "t2", "t1", "t2", "t1", "t2", "t1", "t1"]
 
 

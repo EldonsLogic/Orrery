@@ -83,13 +83,13 @@ class FakeLease:
 
 
 class FakeRunLedger:
-    """In-memory per-job record of enrolment, last attempt and last success."""
+    """In-memory per-job record of enrolment, last attempt, whether it is still open, and last success."""
 
     def __init__(self) -> None:
         self.rows: dict[tuple[str, str, str], dict] = {}
 
     def enrol(self, key: tuple[str, str, str], at: int) -> None:
-        self.rows.setdefault(key, {"enrolled_at": at, "attempt": None, "success": None})
+        self.rows.setdefault(key, {"enrolled_at": at, "attempt": None, "open": False, "success": None})
 
     def keys(self) -> list[tuple[str, str, str]]:
         return list(self.rows)
@@ -98,13 +98,19 @@ class FakeRunLedger:
         return self.rows[key]["enrolled_at"]
 
     def record_attempt(self, key: tuple[str, str, str], at: int) -> None:
-        self.rows[key]["attempt"] = at
+        self.rows[key].update(attempt=at, open=True)
+
+    def close_attempt(self, key: tuple[str, str, str]) -> None:
+        self.rows[key]["open"] = False
 
     def record_success(self, key: tuple[str, str, str], at: int) -> None:
-        self.rows[key]["success"] = at
+        self.rows[key].update(success=at, open=False)
 
     def last_attempt(self, key: tuple[str, str, str]) -> int | None:
         return self.rows[key]["attempt"]
+
+    def attempt_open(self, key: tuple[str, str, str]) -> bool:
+        return self.rows[key]["open"]
 
     def last_success(self, key: tuple[str, str, str]) -> int | None:
         return self.rows[key]["success"]

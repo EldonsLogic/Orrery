@@ -1,5 +1,6 @@
 import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,8 @@ class Sink:
         if self.fail:
             self.fail -= 1
             raise ConnectionError
-        return self.events.setdefault(event["event_id"], event)  # idempotent on event_id
+        self.events.setdefault(event["event_id"], event)  # idempotent on event_id
+        return {**event, "sequence": list(self.events).index(event["event_id"]) + 1}
 
 
 def ev(i, tenant=T):
@@ -104,7 +106,7 @@ def test_relay_keeps_failed_rows_pending_and_resend_is_idempotent():
             tx.emit(ev(i))
     sink = Sink(fail=1)
     assert outbox.relay(store, sink, lambda *a: alerts.append(a)) == 0  # never skips ahead of a failed row
-    assert alerts == [("outbox_send_failed", {"service": "seshna.mappings", "tenant_id": T,
+    assert alerts == [("outbox_send_failed", {"service": "seshna.mappings", "tenant_id": T, "event_id": "ev1",
                                               "error": "ConnectionError"})]
     assert [r["event"]["event_id"] for r in store.pending()] == ["ev1", "ev2"]
     assert outbox.relay(store, sink, NOOP) == 2 and store.pending() == []
@@ -139,6 +141,26 @@ def test_consumer_handles_each_tenant_event_once():
         dedup({"event_id": "e"})
 
 
+def test_a_handler_may_hand_on_another_event_and_a_failed_one_is_handled_again():  # partner N5, #692
+    handled, fail = [], [RuntimeError]
+
+    def handle(event):
+        handled.append(event["event_id"])
+        if event["event_id"] == "ev1":
+            assert not dedup(ev(1)), "it is being handled"
+            dedup(ev(2))
+        if event["event_id"] == "ev3" and fail:
+            raise fail.pop()
+    dedup, done = outbox.Deduplicator(handle), []
+    worker = threading.Thread(target=lambda: done.append(dedup(ev(1))), daemon=True)
+    worker.start()
+    worker.join(30)
+    assert done == [True] and handled == ["ev1", "ev2"]
+    with pytest.raises(RuntimeError):
+        dedup(ev(3))
+    assert dedup(ev(3)) and not dedup(ev(3))
+
+
 # --- classification -------------------------------------------------------------------------------------------
 EMPTY = rc.JournalState(0)
 REC1 = {"rec_1": rc.EngineRecord("rec_1", 1000, "EGP", 0)}
@@ -169,7 +191,7 @@ def run(journal, facts, mappings, engine, now, approvals=None, alerts=None, atte
 def test_classify_every_result():
     now = 10_000
     facts = [fact("c1", "r1"), fact("c2", "r2", amount=999), fact("c3", "r3"), fact("c4", "r4", at=now - 10),
-             fact("c5", "r5", ok=False), fact("c6", "r6"), fact("c7", "r9", final=False)]
+             fact("c5", "r5", ok=False), fact("c6", "r6"), fact("c7", "r9", final=False, at=now - 10)]
     mappings = {"r1": "rec_1", "r2": "rec_2", "r6": "rec_gone", "r7": "rec_7", "r8": "rec_8"}
     engine = {**REC1, "rec_2": rc.EngineRecord("rec_2", 1000, "EGP", 0),
               "rec_7": rc.EngineRecord("rec_7", 500, "EGP", 0),
@@ -183,7 +205,7 @@ def test_classify_every_result():
 def test_failed_payment_is_never_matched_and_its_state_is_journaled():  # partner H1
     [f] = classify([fact("c5", "r5", ok=False)], {}, {})
     assert f["result"] == "no_effect" and f["succeeded"] is False and f["final"] is True
-    [f] = classify([fact("c5", "r5", ok=False, final=False)], {}, {})
+    [f] = classify([fact("c5", "r5", ok=False, final=False)], {}, {}, grace=11)
     assert f["result"] == "pending"
 
 
@@ -273,11 +295,48 @@ def test_reference_we_never_issued_gets_no_proposal():  # partner M4
     assert f["result"] == "mismatch" and "proposal_id" not in f
 
 
+def test_a_declined_capture_under_a_reference_we_never_issued_is_a_mismatch():  # partner N5, #692
+    declined = [fact("c3", "r3", ok=False)]
+    assert classify(declined, {}, {}, attempts={})[0]["result"] == "mismatch"
+    assert classify(declined, {}, {}, attempts={"r3": "failed"})[0]["result"] == "no_effect"
+
+
+@pytest.mark.parametrize("bad", [dict(amount=-1), dict(ccy="egp"), dict(at="0")])
+def test_a_bad_field_on_a_mapped_record_is_one_finding(bad):  # partner N5, #692
+    got = classify([fact("c1", "r1", **bad)], {"r1": "rec_1", "r2": "rec_2"},
+                   {**REC1, "rec_2": rc.EngineRecord("rec_2", 5, "EGP", 0)})
+    assert [(f["result"], f["key"]) for f in got][1:] == [("missing_at_provider", "engine:rec_2")]
+    assert got[0]["result"] == "mismatch" and "engine_ref" not in got[0]
+
+
+def test_a_reference_that_cannot_be_looked_up_is_a_mismatch_for_that_fact_only():
+    got = classify([fact("c1", ["r1"]), fact("c2", "r1")], {"r1": "rec_1"}, REC1)
+    assert [f["result"] for f in got] == ["mismatch", "matched"]
+
+
 @pytest.mark.parametrize("attempt", ["created", "unknown"])
 def test_no_proposal_while_the_attempt_is_unsettled(attempt):  # partner M4
     approvals, alerts = FakeApprovals(), []
     run(FakeJournal(), [fact("c3", "r3")], {}, {}, 10, approvals, alerts, attempts={"r3": attempt})
     assert approvals.proposals == {} and alerts[0][0] == "proposal_held"
+
+
+@pytest.mark.parametrize("attempt", ["garbage", None, ["applied"]])
+def test_no_proposal_under_an_attempt_state_we_do_not_know(attempt):  # partner N3, #692
+    approvals, alerts = FakeApprovals(), []
+    run(FakeJournal(), [fact("c3", "r3")], {}, {}, 10, approvals, alerts, attempts={"r3": attempt})
+    assert approvals.proposals == {} and alerts[0][0] == "proposal_held"
+
+
+def test_a_fact_that_never_becomes_final_is_a_discrepancy_after_the_grace_period():  # partner N2, #692
+    open_fact = [fact("c1", "r1", final=False)]
+    assert classify(open_fact, {"r1": "rec_1"}, REC1, now=9, grace=10)[0]["result"] == "pending"
+    journal, alerts = FakeJournal(), []
+    for now in (10, 200):
+        run(journal, open_fact, {"r1": "rec_1"}, REC1, now, alerts=alerts, max_age=100)
+    assert [k for k, _ in alerts] == ["mismatch", "mismatch", "aged_discrepancy"]
+    run(journal, [fact("c1", "r1")], {"r1": "rec_1"}, REC1, 300, alerts=alerts, max_age=100)
+    assert len(alerts) == 3, "final and equal: the discrepancy ends"
 
 
 # --- job, journal, proposals, alerts --------------------------------------------------------------------------
@@ -296,6 +355,25 @@ def test_changed_amount_on_a_reported_fact_is_a_mismatch():  # partner M5
     [f] = run(journal, [fact("c3", "r3", amount=9000)], {}, {}, 20, approvals, alerts)
     assert f["result"] == "mismatch" and alerts == [("mismatch", {"tenant_id": T, "account": A, "key": "capture:c3"})]
     assert list(approvals.proposals.values())[0]["amount_minor"] == 1000
+    for now in (30, 40):  # partner N1, #692: it stays a mismatch while the open proposal shows the first amount
+        assert run(journal, [fact("c3", "r3", amount=9000)], {}, {}, now, approvals, alerts)[0]["result"] == "mismatch"
+    assert len(alerts) == 3
+    assert run(journal, [fact("c3", "r3")], {}, {}, 50, approvals, alerts)[0]["result"] == "missing_in_engine"
+
+
+def test_a_part_of_an_amount_that_was_not_final_yet_is_matched():  # review of #1023, M2
+    journal, alerts, mapped = FakeJournal(), [], {"r1": "rec_1"}
+    engine = {"rec_1": rc.EngineRecord("rec_1", 900, "EGP", 0)}
+    first = [fact("c1", "r1", amount=1000, final=False, at=10)]
+    [f] = rc.classify(T, A, first, mapped, engine, {"r1": "applied"}, 10, 60, 0, rc.read_state(journal, T, A))
+    rc.run_job(T, A, "payments", [f], rc.JournalState(0), 10, journal, FakeApprovals(), NOOP, 10**9)
+    assert f["result"] == "pending"
+    for now in (100, 200):
+        [f] = run(journal, [fact("c1", "r1", amount=900, at=10)], mapped, engine, now, alerts=alerts, max_age=0)
+        assert f["result"] == "matched"
+    assert alerts == [] and rc.read_state(journal, T, A).claims == {"rec_1": "capture:c1"}
+    [f] = run(journal, [fact("c1", "r1", amount=1000, at=10)], mapped, engine, 300)
+    assert f["result"] == "mismatch", "the first final amount counts"
 
 
 def test_only_missing_in_engine_opens_a_proposal():  # partner M8
@@ -375,7 +453,8 @@ def test_engine_side_discrepancy_clears_once_the_fact_matches():
 # --- unknown business-operation outcomes and aged alerts -------------------------------------------------------
 def run_ops(journal, keys, answer, now, alerts, max_age):
     state = rc.read_state(journal, T, A)
-    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, keys, answer), state, now, journal,
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, "business_operations", keys, state,
+                                                                               answer), state, now, journal,
                FakeApprovals(), lambda *a: alerts.append(a), max_age)
 
 
@@ -403,19 +482,19 @@ def test_unknown_operations_and_aged_alerts():
                                            ("in_progress", "pending"), ("unknown", "unknown_outcome"),
                                            ("not_found", "unknown_outcome")])
 def test_unknown_outcome_status_map(status, result):
-    assert rc.unknown_outcome_findings(T, A, ["k"], lambda k: status)[0]["result"] == result
+    assert rc.unknown_outcome_findings(T, A, "ops", ["k"], EMPTY, lambda k: status)[0]["result"] == result
 
 
-@pytest.mark.parametrize("status,stored", [(None, "unexpected"), ("Completed", "unexpected"),
+@pytest.mark.parametrize("status,stored", [(None, "unexpected"), ("Completed", "unexpected"), ({}, "unexpected"),
                                            ("<script>", "unexpected"), (ConnectionError, "error")])
-def test_unexpected_answer_is_a_discrepancy_for_that_key_only(status, stored):  # partner L4
+def test_unexpected_answer_is_a_discrepancy_for_that_key_only(status, stored):  # partner L4, N4
     def answer(k):
         if k == "ok":
             return "completed"
         if status is ConnectionError:
             raise ConnectionError("detail that must not be journaled")
         return status
-    got = rc.unknown_outcome_findings(T, A, ["bad", "ok"], answer)
+    got = rc.unknown_outcome_findings(T, A, "ops", ["bad", "ok"], EMPTY, answer)
     assert [(f["key"], f["result"], f["status"]) for f in got] == [
         ("op:bad", "unknown_outcome", stored), ("op:ok", "settled", "completed")]
 
@@ -424,3 +503,28 @@ def test_in_progress_does_not_reset_the_age_clock():
     entries = [{"key": "op:k", "result": r, "at": t}
                for r, t in (("unknown_outcome", 0), ("pending", 50), ("unknown_outcome", 100))]
     assert rc.aged_discrepancies(entries, 200, 150)[0]["since"] == 0
+
+
+# --- journal keys: a fact never writes under the name of something else (partner side's review of #1023, F7) ---
+@pytest.mark.parametrize("ftype", ["op", "engine", "invalid", "op:x"])
+def test_a_fact_whose_type_is_a_name_of_ours_is_a_mismatch_under_a_key_of_its_own(ftype):
+    journal = FakeJournal()
+    unknown = rc.unknown_outcome_findings(T, A, "R-PAY", ["k"], rc.JournalState(0), lambda k: "unknown")
+    head = rc.run_job(T, A, "R-PAY", unknown, rc.JournalState(0), 0, journal, FakeApprovals(), NOOP, 10**9)
+    got = classify([fact("k", "r1", ftype=ftype), fact("c1", "r1")], {"r1": "rec_1"}, REC1,
+                   state=rc.read_state(journal, T, A))
+    assert [f["result"] for f in got] == ["mismatch", "matched"], "the record is not taken by it"
+    assert not {f["key"] for f in got} & {"op:k", "op:x:k", "engine:k"}
+    rc.run_job(T, A, "R-PAY", got, rc.JournalState(head), 1, journal, FakeApprovals(), NOOP, 10**9)
+    assert rc.read_state(journal, T, A).open_ops == {"R-PAY": ["k"]}, "the open operation is still the only one"
+
+
+def test_an_old_mismatch_of_a_fact_is_not_ended_by_the_record_of_the_same_name():
+    entries = [{**f, "at": 0} for f in classify([fact("rec_1", "r9", ftype="engine")], {}, {})]
+    entries += [{**f, "at": 1} for f in classify([fact("c1", "r1")], {"r1": "rec_1"}, REC1)]
+    assert [a["result"] for a in rc.aged_discrepancies(entries, 10, 0)] == ["mismatch"]
+
+
+def test_two_facts_never_share_a_key():
+    got = classify([fact("b:c", "r1"), fact("c", "r1", ftype="capture:b")], {"r1": "rec_1"}, REC1)
+    assert len({f["key"] for f in got}) == 2 and [f["result"] for f in got] == ["matched", "mismatch"]

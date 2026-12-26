@@ -1,6 +1,7 @@
-"""BPL-016: a component request is approved by two different people, one of them a founder (Q-420, Eldon 2026-12-24)."""
+"""BPL-016: a component request is approved by two different people, one of them a founder (Q-420)."""
 import pytest
-from cr_support import AGENT, CLERK, FOUNDER_B, LATE, REVIEWER, RID, SECOND, T0, T1, T2, T3, approve, ask, build, forge, gap
+from cr_support import (AGENT, CLERK, FOUNDER_B, LATE, REVIEWER, RID, SECOND, T0, T1, T2, T3, TEN2, approve, ask, build, forge,
+                        gap, good_draft)
 
 from component_request import Actor, RequestError
 from component_request import codes as C
@@ -139,6 +140,83 @@ def test_who_attested_may_not_approve_and_who_approved_may_not_attest():
     refused(C.SELF_APPROVAL, lambda: s.approve(RID, human("attester-1"), LATE))
     refused(C.SELF_APPROVAL, lambda: s.attest_generalisable(RID, SECOND, LATE))
     assert s.approve(RID, REVIEWER, LATE)["status"] == "approved"
+
+
+# ---- everyone who asked and everyone who attested, not only the latest ---------------------------------------------------
+def test_an_earlier_attester_of_generalisation_may_not_approve():
+    s = in_review()
+    s.attest_generalisable(RID, human("Attester-1"), T3)
+    s.attest_generalisable(RID, human("attester-2"), T3)
+    for who in ("attester-1", "Attester-1", "attester-2"):
+        refused(C.SELF_APPROVAL, lambda: s.approve(RID, human(who), LATE))
+    assert approve(s, RID, LATE)["status"] == "approved"
+
+
+def test_who_attested_before_a_reopen_may_not_approve_after_it():
+    result = good_draft()
+    result["spec"]["fields"][0]["type"] = "integer"                             # parks the draft: a person attests it
+    s, d = build(result=result)
+    ask(s, gap(), T0)
+    s.draft(RID, T1, AGENT)
+    s.attest_risk_class(RID, human("attester-1"), "plain", T1)
+    s.submit_for_review(RID, T2, CLERK)
+    s.reject(RID, SECOND, T2, "quality")
+    s.reopen(RID, SECOND, T2)
+    d.result = good_draft()
+    s.draft(RID, T3, AGENT)
+    s.submit_for_review(RID, T3, CLERK)
+    assert s.get(RID)["classification"]["draft_attested_by"] is None
+    refused(C.SELF_APPROVAL, lambda: s.approve(RID, human("attester-1"), LATE))
+    assert approve(s, RID, LATE)["status"] == "approved"
+
+
+@pytest.mark.parametrize("evidence", [None, []])                                # brings something new; brings nothing
+def test_everyone_who_asked_for_the_same_need_is_a_requester(evidence):
+    s = in_review()
+    for _ in range(2):                                                          # asking again adds no second entry
+        ask(s, gap(evidence=evidence), T3, TEN2, subject="reviewer-d")
+    r = s.get(RID)
+    assert [h["actor"] for h in r["history"]].count("reviewer-d") == 1 and r["requested_by"] == "discovery-agent"
+    for step in (lambda: s.approve(RID, human("Reviewer-D"), LATE), lambda: s.reject(RID, human("reviewer-d"), LATE, "quality"),
+                 lambda: s.attest_generalisable(RID, human("reviewer-d"), LATE)):
+        refused(C.SELF_APPROVAL, step)
+    assert approve(s, RID, LATE)["status"] == "approved"
+
+
+@pytest.mark.parametrize("who", ["reviewer-d", "founder-a"])                    # founder-a submitted it as well
+def test_who_asked_for_a_rejected_request_may_not_approve_it_after_a_reopen(who):
+    s = in_review()
+    s.reject(RID, REVIEWER, T3, "quality")
+    before = s.get(RID)
+    after = ask(s, gap(), T3, TEN2, subject=who)["request"]
+    assert (after["status"], after["tenants"]) == ("rejected", before["tenants"])
+    s.reopen(RID, REVIEWER, T3)
+    s.draft(RID, T3, AGENT)
+    s.submit_for_review(RID, T3, human("clerk-2"))
+    refused(C.SELF_APPROVAL, lambda: s.approve(RID, human(who), LATE))
+
+
+def test_a_new_person_who_asks_does_not_touch_an_approved_or_a_refused_request():
+    s = in_review()
+    approved = approve(s, RID, T3)
+    assert ask(s, gap(), LATE, TEN2, subject="reviewer-d")["request"] == approved == s.get(RID)
+    refused_one = ask(s, gap(ref="payroll_run"), T3)["request"]
+    assert ask(s, gap(ref="payroll_run"), LATE, TEN2, subject="reviewer-d")["request"] == refused_one
+
+
+def test_an_approver_who_asks_for_the_same_need_afterwards_does_not_count():
+    s = in_review()
+    s.approve(RID, SECOND, T3)
+    ask(s, gap(), T3, TEN2, subject="reviewer-c")
+    refused(C.SELF_APPROVAL, lambda: s.approve(RID, REVIEWER, LATE))
+    s.reject(RID, REVIEWER, LATE, "other")                                      # the way out
+    assert s.reopen(RID, REVIEWER, LATE)["status"] == "requested"
+
+
+def test_the_founder_list_is_compared_without_capitals():
+    s = in_review(founders=lambda: ("Founder-B",))
+    s.approve(RID, SECOND, T3)
+    assert s.founder_ids() == {"founder-b"} and s.approve(RID, REVIEWER, LATE)["status"] == "approved"
 
 
 def test_a_reopened_request_starts_with_no_approvals():

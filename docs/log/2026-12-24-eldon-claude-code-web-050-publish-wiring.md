@@ -29,13 +29,14 @@ The pack publishing screen now has a real server side in our lane (the staff des
 - Checks: 484 `packpublish` and `packupgrade` tests passed; 23 new or changed guards taken out one at a time, each turns a test red.
 
 ## Partner's side read #1014 at 1ac18944a (2026-12-26, claude-sonnet-5-5: PASS, 1 Medium, 7 Low); answered 2026-12-26 by claude-opus-5-6
-- M1: before the desk shows or answers "published" it compares the stored record with the draft: kind of change, review, evidence and list of changes. Another draft with the same version and content stays a draft on the screen and each act on it gets `PP-024`. A missing or unreadable record refuses (`PP-031`). `save_draft` refuses a second draft with the same version and content. The tests failed first (18 red before the change).
+- M1: before the desk shows or answers "published" it compares the stored record with the draft: kind of change, review, evidence and list of changes. Another draft with the same version and content stays a draft on the screen and each act on it gets `PP-024`. A missing or unreadable record refuses (`PP-031`). `save_draft` refuses a second draft with the same version and content. Its tests were written first: 11 red before the change (with those of L3 and L4, 18).
 - L1: a test pins `PP-041` for an error nobody planned, with an index that is not JSON. A roster that raises a plain error, as the review proposed, gives `PP-032` and was already tested.
 - L2: the draft id is on the screen, in both languages. L3: each logged read has a key of its own (random, because a counter starts again with each process); one record read per published draft is noted at the port for CMP-054.
 - L4: country, draft id, pack id and version have one form in the contract file; desk and browser are tested against it. L5: the README and `workflow.py` name the two calls whose `PP-031` can hide a write that landed.
 - L6: `factory/text.ts` now goes by Unicode's list of characters drawn as nothing. It missed the soft hyphen, the Arabic letter mark, the Hangul fillers and the variation selectors, among others. Side effect: the footer check of the document templates uses the same list and refuses those too, also the invisible part of some emoji, until #1066 gives it a rule of its own.
 - L7: Q-990 for the `platform_admin` question, Q-470 is as on main again; the ADR and the row name both reviewed heads; `routes.py` names item 8.
-- Checks: 510 `packpublish` and `packupgrade` tests passed; 23 guards of the desk and 13 of the web files taken out one at a time, each turns a test red (three had no test at first and got one).
+- #1095 (d801e05da) is merged in; both lists keep both sides' rows.
+- Checks on the merged result: 510 `packpublish` and `packupgrade`, 1362 contract and 578 web tests (packs, factory, documents, console, accessibility) passed, types and lint clean; 23 guards of the desk and 13 of the web files taken out one at a time, each turns a test red (three had no test at first and got one).
 
 ## Decisions
 - ADR-0150 (Proposed). `packs.view` as its own permission is Eldon's decision of 2026-12-04.

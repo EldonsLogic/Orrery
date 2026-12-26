@@ -6,9 +6,10 @@ whoever can write the store of tool sets cannot write (ADR-0116 item 5)."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 
-from .canon import ident
+from .canon import canonical, ident
 from .errors import BuildStateError
 
 REFUSALS = {"assistant_tools": "BS-019", "assistant_instructions": "BS-020", "tools": "BS-021", "stored": "BS-022"}
@@ -25,6 +26,11 @@ def check_release(v, revision) -> dict:
     return dict(v)
 
 
+def plan_hash(content) -> str:
+    """The hash that the compiler and the publisher give a plan (`bpdiff.model.blueprint_hash`)."""
+    return "sha256:" + hashlib.sha256(canonical(content).encode("utf-8")).hexdigest()
+
+
 def _names(items) -> tuple:
     """Ids only; one that is no id gives none, and the message then speaks of "some assistants"."""
     try:
@@ -35,7 +41,7 @@ def _names(items) -> tuple:
 
 def ask(port, t, bp, kind, content, revision, sealed=None) -> dict:
     """Publish the plan's tool set or, with the `sealed` release of an apply that is sent again, check the stored one.
-    No port, an error, an answer that cannot be read and a refusal all raise: nothing is applied."""
+    No port, an error, an answer that cannot be read or is about another plan, and a refusal all raise: nothing is applied."""
     if port is None:
         raise BuildStateError("BS-021", "not_wired")
     try:
@@ -52,4 +58,6 @@ def ask(port, t, bp, kind, content, revision, sealed=None) -> dict:
     release = check_release(out["release"], revision)
     if sealed is not None and release != sealed:
         raise BuildStateError("BS-022", "release")
+    if release["blueprintHash"] != plan_hash(content):
+        raise BuildStateError("BS-021", "other_plan")
     return release

@@ -9,9 +9,10 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from conftest import OPERATE
+from conftest import FIXTURE, OPERATE
 
-from toolapi.publish import Publisher, _manifests, plan_issues
+from toolapi import publish as publish_module
+from toolapi.publish import MUST_RUN, Publisher, _manifests, plan_issues
 from toolapi.releases import PlanRefused, ReleaseStore, Releases, blueprint_hash, pin_of
 from toolapi.result import canonical, hash_tools
 from toolapi.signing import DOMAIN
@@ -19,11 +20,12 @@ from toolapi.signing import DOMAIN
 from compiler import compile_blueprint  # on the path through toolapi.releases
 from compiler.artifact import check, seal
 from registry import Registry
-from validator import ValidationContext
+from validator import ValidationContext, validate
 
 BLUEPRINT = OPERATE.parents[1] / "services/blueprint"
-MANIFESTS = [json.loads(p.read_text("utf-8")) for p in sorted((BLUEPRINT / "fixtures/registry").glob("*.json"))]
-MAPPING = json.loads((OPERATE.parents[1] / "contracts/examples/engine-mapping-golden-path.json").read_text("utf-8"))
+DRAFT_MANIFESTS = [json.loads(p.read_text("utf-8")) for p in sorted((BLUEPRINT / "fixtures/registry").glob("*.json"))]
+DRAFT_MAPPING = json.loads((OPERATE.parents[1] / "contracts/examples/engine-mapping-golden-path.json").read_text("utf-8"))
+SCHEMAS = ["0.1.0", "0.2.0", "0.3.0"]
 A, B, KID, KEY = "tenant-a", "tenant-b", "tool-set-signing-dev-1", "assistants.sales.instructions"
 
 
@@ -42,14 +44,32 @@ class KeyService:
         return hmac.compare_digest(self.sign(key_id, payload), signature)
 
 
-def compile_plan(plan, kind, manifests=MANIFESTS, **kw):
-    return compile_blueprint(plan, Registry.from_manifests(manifests), MAPPING, environment="sandbox", **kw)
+def _certified(manifest):
+    """Synthetic, as `cmp_helpers.certify`: what a production compile asks of a component."""
+    return {**manifest, "certification": {
+        "level": "certified", "reviewedBy": ["example-reviewer"], "certifiedAt": "2026-01-01T00:00:00Z",
+        "evidence": [{"kind": "ci_run", "ref": "example-ci-run"}],
+        "touchesLedgerOrTax": manifest["certification"].get("touchesLedgerOrTax", False)}}
 
 
-def compile_with_assistants(plan, kind):
+def _verified(mapping):
+    """Synthetic, as `cmp_helpers.production_inputs`: verified, for the fixture's version set, without the two dated fields."""
+    m, dated = copy.deepcopy(mapping), ("cost_price", "selling_price")
+    item = next(e for e in m["entities"] if e["blueprintEntity"] == "item")
+    item["fields"] = [f for f in item["fields"] if f["blueprintField"] not in dated]
+    m.setdefault("unmapped", []).extend({"blueprintEntity": "item", "blueprintField": f, "reason": "example"} for f in dated)
+    m["status"] = "verified"
+    m["engine"]["versionSet"] = json.loads(FIXTURE.read_text("utf-8"))["meta"]["engineTarget"]["versionSet"]
+    return m
+
+
+MANIFESTS, MAPPING = [_certified(m) for m in DRAFT_MANIFESTS], _verified(DRAFT_MAPPING)
+
+
+def compile_with_assistants(plan, *a, **kw):
     """Stands in for the compile rule that `assistants` still needs (the compiler answers CMP-ART-001): they make no engine
     step, so this is the artifact of the plan without them, made out to the whole plan."""
-    made = compile_plan({k: v for k, v in plan.items() if k != "assistants"}, kind)
+    made = compile_blueprint({k: v for k, v in plan.items() if k != "assistants"}, *a, **kw)
     if made.ok:
         made.artifact["blueprint"]["target"]["hash"] = blueprint_hash(plan)
         seal(made.artifact)
@@ -61,11 +81,14 @@ class World:
         self.keys, self.audit, self.kid = KeyService(), [], KID
         self.store = ReleaseStore(path / "releases.db")
         self.trusted, self.instructions, self.manifests, self.pins = frozenset({KID}), {KEY}, MANIFESTS, {}
-        self.compile, self.tool_registry = compile_with_assistants, None
+        self.compile, self.tool_registry, self.mapping, self.own_instructions = compile_with_assistants, None, MAPPING, {}
 
     def context(self, tenant_id):
         return ValidationContext(registry=Registry.from_manifests(self.manifests).as_validation_context_registry(),
-                                 instruction_keys=self.instructions)
+                                 instruction_keys=self.own_instructions.get(tenant_id, self.instructions))
+
+    def inputs(self, plan, kind):
+        return {"registry": Registry.from_manifests(self.manifests), "engine_mapping": self.mapping}
 
     @property
     def releases(self):
@@ -73,8 +96,8 @@ class World:
 
     @property
     def publisher(self):
-        return Publisher(releases=self.releases, compiler=self.compile, context=self.context, signer=self.keys, key_id=self.kid,
-                         tool_registry=self.tool_registry)
+        return Publisher(releases=self.releases, compile_inputs=self.inputs, context=self.context, signer=self.keys,
+                         key_id=self.kid, tool_registry=self.tool_registry)
 
     def publish(self, plan, tenant=A, kind="live"):
         out = self.publisher.publish(tenant, kind, plan)
@@ -106,13 +129,15 @@ class World:
 
 
 @pytest.fixture
-def w(tmp_path):
-    return World(tmp_path)
+def w(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    monkeypatch.setattr(publish_module, "compile_blueprint", lambda *a, **kw: world.compile(*a, **kw))
+    return world
 
 
 @pytest.fixture(scope="session")
 def _compiled(_bp):
-    made = compile_plan(_bp, "live")
+    made = compile_blueprint(_bp, Registry.from_manifests(MANIFESTS), MAPPING, environment="production")
     assert made.ok, [str(e) for e in made.errors]
     return made
 
@@ -169,7 +194,6 @@ def test_an_assistant_that_breaks_the_plans_tools_is_refused_by_name(w, bp, over
 
 def test_the_check_that_needs_the_tool_set_only_warns_in_a_draft_and_refuses_here(w, bp):
     """Without the set the validator lets this plan pass with BP-AST-014; with it the same plan is refused."""
-    from validator import validate
     plan = with_assistants(bp, assistant(tools=[{"tool": "price_list.export"}]))
     draft = validate(plan, w.context(A))
     assert draft.ok and "BP-AST-014" in {i.code for i in draft.warnings}
@@ -198,7 +222,7 @@ def test_a_plan_without_assistants_needs_neither(w, bp):
 
 
 def test_a_plan_with_an_error_is_refused_before_it_is_compiled(w, bp):
-    w.compile = lambda plan, kind: 1 / 0
+    w.compile = lambda *a, **kw: 1 / 0
     bp["roles"][0]["permissions"][0]["entity"] = "nothing"
     assert (w.publish(bp)["refusal"], w.rows()) == ("tools", []) and w.audit[-1]["codes"][0].startswith("BP-REF-001")
     w.instructions = None
@@ -208,11 +232,11 @@ def test_a_plan_with_an_error_is_refused_before_it_is_compiled(w, bp):
 def test_what_the_compiler_or_the_generator_refuses_is_not_published(w, bp, _compiled):
     """The real compiler has no rule for `assistants` yet, so today it stops every plan that has one. When the rule lands,
     this line turns red and `compile_with_assistants` goes."""
-    w.compile = compile_plan
+    w.compile = compile_blueprint
     assert (w.publish(with_assistants(bp, assistant()))["refusal"], w.rows()) == ("tools", [])
     assert w.audit[-1]["codes"] == ["CMP-ART-001 /assistants"]
     del bp["assistants"]
-    w.compile, w.tool_registry = (lambda plan, kind: _compiled), {"source": "test", "entity_classes": {"sales_invoice": "plain"}}
+    w.compile, w.tool_registry = (lambda *a, **kw: _compiled), {"source": "test", "entity_classes": {"sales_invoice": "plain"}}
     assert (w.publish(bp)["refusal"], w.rows()) == ("tools", [])     # a registry may not lower a class
     assert w.audit[-1]["codes"] == ["TAPI-REGISTRY-002 /registry/entity_classes/sales_invoice"]
 
@@ -230,21 +254,20 @@ def _other_plan(a, plan):
 def test_an_artifact_that_is_not_this_plans_is_refused(w, bp, _compiled, change):
     artifact = copy.deepcopy(_compiled.artifact)
     change(artifact, bp)
-    w.compile = lambda plan, kind: SimpleNamespace(ok=True, artifact=artifact, errors=[])
+    w.compile = lambda *a, **kw: SimpleNamespace(ok=True, artifact=artifact, errors=[])
     assert (w.publish(bp)["refusal"], w.rows()) == ("tools", [])
 
 
 def test_every_resolved_component_needs_its_manifest(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.manifests = MANIFESTS[1:]
     assert w.publish(bp)["refusal"] == "tools"
-    registry = Registry.from_manifests(MANIFESTS).as_validation_context_registry()
-    bound = compile_plan(bp, "live", artifact_schemas=["0.1.0", "0.2.0", "0.3.0"]).artifact
-    assert len(_manifests(bound, registry)) == len(bound["components"])
+    registry, bound = Registry.from_manifests(MANIFESTS).as_validation_context_registry(), _compiled.artifact
+    assert len(_manifests(bound, registry, True)) == len(bound["components"])
     registry[bound["components"][0]["id"]][0]["description"] = "changed"  # not the manifest the artifact is bound to
     for reg in (registry, None):
         with pytest.raises(PlanRefused):
-            _manifests(bound, reg)
+            _manifests(bound, reg, False)
 
 
 def test_a_components_higher_risk_class_reaches_the_tools(w, bp):
@@ -252,7 +275,7 @@ def test_a_components_higher_risk_class_reaches_the_tools(w, bp):
     customer = next(m for m in raised if m["id"] == "core.customer")
     entity = next(a for p in customer["provides"] for a in p["artifacts"] if a["type"] == "entity")
     entity.update(ref="customer", riskClass="ledger")
-    w.manifests, w.compile = raised, lambda plan, kind: compile_plan(plan, kind, raised)
+    w.manifests = raised
     out = w.publish(bp)
     assert out["refusal"] is None, w.audit[-1]
     tool = next(t for t in w.releases.live(A)["tools"] if t["name"] == "customer.create")
@@ -260,7 +283,7 @@ def test_a_components_higher_risk_class_reaches_the_tools(w, bp):
 
 
 def test_nothing_is_published_without_a_working_key(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     for kid in ("", None):
         w.kid = kid
         assert w.publish(bp)["refusal"] == "tools" and w.rows() == []
@@ -271,7 +294,7 @@ def test_nothing_is_published_without_a_working_key(w, bp, _compiled):
 
 
 def test_a_store_that_loses_the_set_is_noticed_at_once(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.store.put = lambda *a: None
     assert w.publish(bp)["refusal"] == "stored"
 
@@ -279,6 +302,66 @@ def test_a_store_that_loses_the_set_is_noticed_at_once(w, bp, _compiled):
         raise sqlite3.OperationalError("disk full")
     w.store.put = broken
     assert w.publish(bp)["refusal"] == "tools"
+
+
+# ---- what goes live was compiled for production -----------------------------------------------------------------------------
+@pytest.mark.parametrize("schemas", [None, SCHEMAS])
+def test_a_host_that_ignores_the_kind_cannot_bring_a_sandbox_build_live(w, bp, schemas):
+    """This host always gives what its sandbox takes: components that are only tested and a draft mapping. The bound shape
+    (0.3.0) proves nothing, because a sandbox artifact can have it too. The compiler is the real one."""
+    w.compile, w.manifests, w.mapping = compile_blueprint, DRAFT_MANIFESTS, DRAFT_MAPPING
+    inputs = w.inputs
+    w.inputs = lambda plan, kind: {**inputs(plan, "sandbox"), "artifact_schemas": schemas, "environment": "sandbox"}
+    assert w.publish(bp, kind="sandbox")["refusal"] is None
+    assert (w.publish(bp, kind="live")["refusal"], len(w.rows())) == ("tools", 1)
+    assert {c.split()[0] for c in w.audit[-1]["codes"]} >= {"CMP-COMP-003"}
+    w.manifests = MANIFESTS                                           # certified components, the mapping still a draft
+    assert w.publish(bp, kind="live")["refusal"] == "tools" and w.audit[-1]["codes"][0].startswith("CMP-MAP-")
+    w.mapping = MAPPING
+    assert w.publish(bp, kind="live")["refusal"] is None
+
+
+def test_the_environment_of_the_compile_follows_the_kind(w, bp):
+    seen = []
+    w.compile = lambda *a, **kw: seen.append(kw["environment"]) or compile_blueprint(*a, **kw)
+    assert [w.publish(bp, kind=k)["refusal"] for k in ("sandbox", "live")] == [None, None] and seen == ["sandbox", "production"]
+    for kind in ("production", "Live", "", None, []):
+        assert w.publish(bp, kind=kind)["refusal"] == "tools"
+    assert len(seen) == 2
+
+
+def test_a_live_artifact_names_every_manifest_by_digest(w, bp, _compiled):
+    """A compile that ignores the environment and gives the shape of 0.1.0, without a digest."""
+    plain = compile_blueprint(bp, Registry.from_manifests(MANIFESTS), MAPPING, environment="sandbox")
+    assert plain.artifact["artifactSchema"] == "0.1.0" and _compiled.artifact["artifactSchema"] == "0.3.0"
+    w.compile = lambda *a, **kw: plain
+    assert (w.publish(bp, kind="live")["refusal"], w.rows()) == ("tools", []) and w.audit[-1]["codes"][0].startswith("manifest ")
+    assert w.publish(bp, kind="sandbox")["refusal"] is None
+
+
+def test_each_company_is_checked_with_its_own_catalogue(w, bp):
+    plan = with_assistants(bp, assistant())
+    w.own_instructions = {A: {KEY}, B: set()}
+    assert w.publish(plan, tenant=A)["refusal"] is None
+    assert w.publish(plan, tenant=B)["refusal"] == "assistant_instructions"
+    w.own_instructions = {A: set(), B: {KEY}}
+    pin = w.publish(plan, tenant=B)["release"]
+    assert w.publisher.verify(B, "live", plan, pin)["refusal"] is None
+    assert w.publisher.verify(A, "live", plan, w.pins[A])["refusal"] == "assistant_instructions"
+
+
+def test_a_check_that_did_not_run_refuses(w, bp, mini, _compiled):
+    """Without a component registry the validator only warns. Metrics, connectors and brand pictures are the exceptions."""
+    w.compile = lambda *a, **kw: _compiled
+    pin = w.publish(bp)["release"]
+    w.context = lambda tenant_id: ValidationContext(instruction_keys={KEY})
+    for out in (w.publisher.verify(A, "live", bp, pin), w.publish(bp)):
+        assert out["refusal"] == "tools" and {"BP-CMP-005 /components", "BP-FN-002 /entities"} <= set(w.audit[-1]["codes"])
+    modules = json.loads((OPERATE.parents[1] / "contracts/examples/blueprint-modules-minimal.json").read_text("utf-8"))
+    modules["modules"]["projects"]["timesheets"]["invoicingComponent"] = modules["components"][0]["id"]
+    plans = (with_assistants(bp, assistant()), mini, modules)
+    skipped = {i.code for p in plans for c in (None, World.context(w, A)) for i in validate(p, c).warnings if "not checked" in i.message}
+    assert skipped | {"BP-AST-014"} == MUST_RUN | {"BP-REF-002", "BP-ASSET-003"}   # BP-AST-014 has other words
 
 
 # ---- the stored set, checked again before every use ----------------------------------------------------------------------
@@ -323,7 +406,7 @@ CHANGES = {
 
 @pytest.mark.parametrize("what", sorted(CHANGES))
 def test_a_stored_release_that_was_changed_is_refused(w, bp, _compiled, what):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     change, code = CHANGES[what]
     w.change(change)
@@ -368,7 +451,7 @@ def test_every_edit_the_full_check_refuses_is_refused_at_each_load(w, bp, _compi
     edited = copy.deepcopy(_compiled.artifact)
     ARTIFACT_EDITS[what](edited)
     assert not _full_check_refuses(_compiled.artifact) and _full_check_refuses(edited)
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     w.change(lambda r: ARTIFACT_EDITS[what](r["artifact"]))
     assert stored_refusal(w.releases.live, A) == "artifact"
@@ -376,14 +459,14 @@ def test_every_edit_the_full_check_refuses_is_refused_at_each_load(w, bp, _compi
 
 def test_a_signature_nobody_checks_is_refused_too(w, bp, _compiled):
     """The contract keeps this field for later and nothing verifies it yet, so a well-formed one is no better than none."""
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     w.change(lambda r: r["artifact"]["integrity"].update(signature=SIGNED))
     assert stored_refusal(w.releases.live, A) == "artifact"
 
 
 def test_a_set_signed_with_another_key_is_refused(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
 
     def other_key(release):
@@ -400,7 +483,7 @@ def test_a_set_signed_with_another_key_is_refused(w, bp, _compiled):
 
 def test_a_newly_signed_other_set_is_refused_by_the_sealed_pin(w, bp, _compiled):
     """Even somebody who can use the trusted key cannot swap the set: the digest comes from the sealed log."""
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
 
     def swap(release):
@@ -411,7 +494,7 @@ def test_a_newly_signed_other_set_is_refused_by_the_sealed_pin(w, bp, _compiled)
 
 
 def test_another_companys_set_is_refused(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     (tenant, pin, body), = w.rows()
     w.pins[B] = w.pins[A]                                             # the same plan, so the same pin
@@ -437,7 +520,7 @@ def test_the_set_of_an_older_revision_is_refused(w, bp):
 
 
 def test_no_trusted_key_no_key_service_and_no_live_plan_are_refused(w, bp, _compiled):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     assert stored_refusal(w.releases.live, B) == "no_live_release"
     assert stored_refusal(Releases(w.store, w.keys, w.trusted).live, A) == "no_live_release"
@@ -450,7 +533,7 @@ def test_no_trusted_key_no_key_service_and_no_live_plan_are_refused(w, bp, _comp
 
 @pytest.mark.parametrize("body", ["", "no json", "null", '["x"]', "[" * 100_000, "NaN"])
 def test_a_set_that_cannot_be_read_is_refused(w, bp, _compiled, body):
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.publish(bp)
     w.store.put(A, w.rows()[0][1], body)
     assert stored_refusal(w.releases.live, A)
@@ -473,7 +556,7 @@ def test_verify_validates_the_plan_again(w, bp):
 
 def test_the_file_is_for_its_owner_only_and_an_audit_that_fails_changes_nothing(w, bp, _compiled):
     assert os.stat(w.store._path).st_mode & 0o777 == 0o600
-    w.compile = lambda plan, kind: _compiled
+    w.compile = lambda *a, **kw: _compiled
     w.audit = SimpleNamespace(append=lambda r: 1 / 0)
     assert w.publish(bp)["refusal"] is None
     w.kid = ""

@@ -56,7 +56,8 @@ def pin_of(release: dict) -> dict:
 
 class ReleaseStore:
     """One sqlite file, one row per tenant and pin; each call opens its own connection. Like `dedup.py` a local store: in
-    production this is a table in the tenant's database (the plan is business data at rest)."""
+    production this is a table in the tenant's database (the plan is business data at rest). Rows are only added: the host
+    removes old ones, but never the row of the live plan or of an apply that is not settled."""
 
     def __init__(self, path: str):
         self._path = str(path)

@@ -128,15 +128,15 @@ class NoHolds:
         return False
 
 
-def compile_for(content, kind):
-    """One compile for both sides: the tool set is checked with exactly the artifact the engine port applies. A production
+def compile_inputs(content, kind):
+    """The same inputs for both sides: the tool set is checked with exactly the artifact the engine port applies. A production
     compile needs the certified registry and a verified mapping (synthetic); a sandbox takes the draft."""
     if kind == "sandbox":
-        return cmp.compile_fixture(bp=content, reg=cmp.registry(cmp.manifests() + report_library()), mp=mapping_fixture(), environment="sandbox")
+        return {"registry": cmp.registry(cmp.manifests() + report_library()), "engine_mapping": mapping_fixture()}
     mapping = cmp.resolve_golden_item(mapping_fixture())   # production refuses the dated rigid-target exception (BPL-062)
     mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
     mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
-    return compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")
+    return {"registry": cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), "engine_mapping": mapping}
 
 
 class KeyService:
@@ -169,10 +169,10 @@ class EnginePort:
         content = self.blueprints.load(t, self.bp_id)
         if content_digest(content) != digest:
             return "failed"
-        res = compile_for(content, kind)
+        site, klass = self.SITES[kind]
+        res = compile_blueprint(content, **compile_inputs(content, kind), environment=klass)
         if not res.ok or res.artifact["integrity"]["contentHash"] != artifact_hash:
             return "failed"
-        site, klass = self.SITES[kind]
         if site not in self.sites:
             assert testkit.provision(self.h, tenant=site, site_class=klass, blueprint_id=self.bp_id, target=res.artifact["engineTarget"])["ok"]
             self.sites.add(site)
@@ -243,7 +243,7 @@ class Rehearsal:
         ctx = ValidationContext(registry=cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]).as_validation_context_registry())
         # A plain file store on a path of its own; the live pin comes from the machine's sealed log.
         self.releases = Releases(ReleaseStore(store_path), keys, frozenset({"rehearsal"}), live_pin=lambda t: self.m.live_release(t))
-        self.publisher = Publisher(releases=self.releases, compiler=compile_for, context=lambda t: ctx, signer=keys, key_id="rehearsal")
+        self.publisher = Publisher(releases=self.releases, compile_inputs=compile_inputs, context=lambda t: ctx, signer=keys, key_id="rehearsal")
         self.m = BuildStateMachine(tool_sets=self.publisher, identity=Ident(), blueprints=self.bps, validator=RealValidator(), reviews=self.rev, simulations=self.sims,
                                    signoffs=self.ledger, engine=self.engine, clock=self.clock, owner_approvals=late, integrity_keys=KEYS,
                                    key_id="k1")

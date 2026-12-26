@@ -8,7 +8,8 @@ manifest (every stream with seq and head, plus a counter). Every read checks bot
 no unsealed or sha256 fallback. Rolling back logs, heads and manifest together needs an external anchor (Q-502).
 A real store must write record, head and manifest in ONE atomic transaction with a unique key on (tenant, stream,
 seq), and only if the tenant's manifest still has the `n` that was read before `check`: a check may look at the tenant's
-other streams (one live plan, BS-023). This in-memory store does it under one lock per tenant; reads take that lock too."""
+other streams (one live plan, BS-023). This in-memory store does it under one lock per tenant; reads take that lock too,
+and a lock stays for every tenant ever asked for, so a host that runs for long needs the real store."""
 from __future__ import annotations
 
 import copy

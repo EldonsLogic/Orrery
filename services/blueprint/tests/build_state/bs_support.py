@@ -135,6 +135,11 @@ def sha(text):
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
+def plan_hash(plan):
+    """What the compiler calls the hash of a plan, written out here so that it does not come from the code under test."""
+    return sha(json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+
 class ToolSets:
     """Mimics the `tool_sets` port (OPR-021): one release per kind and content; `patch` and `refusal` script an answer."""
     def __init__(self):
@@ -151,7 +156,7 @@ class ToolSets:
         if self.override is not None:
             return self.override[0]
         tag = f"{t}|{kind}|{json.dumps(plan, sort_keys=True)}"
-        release = {"revision": plan["meta"]["revision"], "blueprintHash": sha("b" + tag), "artifactHash": sha("a" + tag), "inputsHash": sha("i" + tag), "setDigest": sha("s" + tag)}
+        release = {"revision": plan["meta"]["revision"], "blueprintHash": plan_hash(plan), "artifactHash": sha("a" + tag), "inputsHash": sha("i" + tag), "setDigest": sha("s" + tag)}
         return {"tenantId": t, "blueprintId": plan["meta"]["id"], "kind": kind, "refusal": self.refusal, "items": self.items,
                 "release": None if self.refusal else release, **self.patch}
 

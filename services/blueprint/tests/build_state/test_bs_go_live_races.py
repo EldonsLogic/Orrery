@@ -139,8 +139,10 @@ def test_a_new_revision_of_the_same_plan_goes_live_after_a_roll_back():
 
 
 def test_the_message_says_what_is_in_the_way_and_what_to_do():
-    for lang, way_out in (("en", "Ask your team"), ("ar", "اطلب من فريقك")):
-        assert way_out in label("bs.error.BS-023", lang) and "{" not in label("bs.error.BS-023", lang)
+    """A plan that is live cannot be changed yet (Q-501), so nobody is told to change it."""
+    for lang, way_out, change in (("en", "Ask your team to look at both plans", "change"), ("ar", "اطلب من فريقك مراجعة الخطتين", "تغيير")):
+        text = label("bs.error.BS-023", lang)
+        assert way_out in text and "{" not in text and change not in text
 
 
 # ---- what changes while the tool set is made ------------------------------------------------------------------------------

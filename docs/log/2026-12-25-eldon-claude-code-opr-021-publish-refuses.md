@@ -36,11 +36,23 @@ A plan's tool set is made, checked, signed and stored before the sandbox build a
 - 18 kinds of edit that the full check refuses are refused at each load too, and so is a well-formed signature that nothing verifies yet. The comparison weakened in 8 ways in a copy: a test turned red each time. 106 store tests passed.
 - Row item 5 says what every build needs and what only a plan with such an assistant needs.
 
+## Partner's review of 2026-12-26 (head `f3019c5c1`: 1 Medium, 6 Low, 1 test gap), all closed
+- M1: the publisher compiles the plan itself. `kind` sets the environment (live means production); the host gives only the component registry, the engine mapping and the adapter's capabilities. Before, a sandbox artifact went live, in the shape of 0.1.0 and of 0.3.0. What goes live names each manifest by digest; a sandbox artifact of 0.1.0 or 0.2.0 may still go without, because a sandbox holds no real data and the go-live compiles again.
+- L1: the machine compares `blueprintHash` with the content it has just checked before it seals a release (BS-021).
+- L2, L6: `ports.py`, `sealed.py` and `releases.py` say what a real host must bring: a time limit on the ports asked inside the log write, a kept live pin, the second compile in the engine adapter, and the removal of old rows. Row item 5 names them.
+- L3: a missing component registry or engine target refuses now, at publish and before an apply is sent again; without a registry the second check passed before. Metrics and connectors (BP-REF-002) stay a warning, because the metric registry knows 4 metrics, today's templates use others, and there is no connector registry. The text says so.
+- L4: the sentence of BS-023 sends the person to the team for the next step, in English and Arabic.
+- L5: row item 7 names the two things a go-live does not check.
+- T1: a case with one instruction catalogue per company, for publish and for the second check.
+- Red first on the old code: a sandbox build that goes live (both shapes), a release of another plan that gets sealed, and the second check without a registry. 17 guards taken out in a copy, one at a time: every one turned a test red.
+- Passed: `tests/toolapi` 1765, `build_state` with the compiler 928, owner approval 232, rehearsal 24, contracts 1362, studio 1526.
+
 ## Decisions
+- The host hands over inputs instead of a compile callback, so there is no answer of the host left to check for its environment. The mapping leaves no trace in an artifact, so a check of a finished one could not prove a production compile.
 - A second live plan has its own sentence (BS-023) in place of the general BS-005, so a person reads what is in the way.
 - Started from main, not stacked on #1011: nothing here depends on the new tool set format, and the only file shared with #1011 and #1037 is `docs/PLAN.md`, on another row.
 - The live revision and set digest come from the machine's sealed log, so whoever writes the store of tool sets cannot say which set is live.
 - The Arabic sentences are not read by a native speaker yet.
 
 ## Next step
-OPR-021 stays open for the six items on its row; the first and the third wait for #1011, the fourth and part of the fifth need the partner's adapter, the sixth comes before the first go-live.
+OPR-021 stays open for the seven items on its row; the first and the third wait for #1011, the fourth and part of the fifth need the partner's adapter, the sixth comes before the first go-live.

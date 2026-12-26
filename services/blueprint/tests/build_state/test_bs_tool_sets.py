@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from build_state import CODES, BuildStateError, BuildStateMachine, label
-from bs_support import BP, T, World, content
+from bs_support import BP, T, World, content, plan_hash
 
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "build-states.md"
 REASONS = {"assistant_tools": "BS-019", "assistant_instructions": "BS-020", "tools": "BS-021", "stored": "BS-022"}
@@ -52,7 +52,7 @@ def test_a_machine_without_the_port_builds_nothing(kind):
     assert m._tools is None                                          # a host that wires no port gets the refusal
 
 
-GOOD = {"revision": 3, "blueprintHash": "sha256:" + "a" * 64, "artifactHash": "sha256:" + "b" * 64, "inputsHash": "sha256:" + "d" * 64,
+GOOD = {"revision": 3, "blueprintHash": plan_hash(content()), "artifactHash": "sha256:" + "b" * 64, "inputsHash": "sha256:" + "d" * 64,
         "setDigest": "sha256:" + "c" * 64}
 
 
@@ -72,6 +72,33 @@ def test_an_answer_the_machine_cannot_read_is_a_refusal(answer):
         w.tools.override = [answer]
     e = refused(go)
     assert e.code == "BS-021" and w.state() == "team_reviewed" and w.engine.calls == []
+
+
+def test_a_whole_release_of_this_plan_is_taken():
+    w, go = ready("sandbox")
+    w.tools.patch = {"release": GOOD}                                # so each refusal above is about the one thing changed
+    assert go()["state"] == "built_in_sandbox"
+
+
+@pytest.mark.parametrize("kind", ["sandbox", "live"])
+def test_a_release_of_another_plan_is_not_sealed(kind):
+    """The right company, plan id and revision, but made from other content."""
+    w, go = ready(kind)
+    before, calls = w.status(), len(w.engine.calls)
+    w.tools.patch = {"release": {**GOOD, "blueprintHash": plan_hash(content(company={"name": "Changed"}))}}
+    e = refused(go)
+    assert (e.code, e.detail) == ("BS-021", "other_plan") and w.status() == before and len(w.engine.calls) == calls
+
+
+def test_the_machine_hashes_a_plan_as_the_compiler_does():
+    import json
+    import sys
+    from build_state.release import plan_hash as own
+    sys.path.append(str(CONTRACT.parents[1] / "services" / "blueprint" / "diff"))
+    from bpdiff.model import blueprint_hash
+    example = json.loads((CONTRACT.parent / "examples" / "blueprint-modules-minimal.json").read_text(encoding="utf-8"))
+    for plan in (example, content(), content(note="\u0634\u0631\u0643\u0629 \U0001f9ea \" \\ \u2028", n=[0, True, None, {}])):
+        assert own(plan) == blueprint_hash(plan) == plan_hash(plan)
 
 
 def test_a_port_that_fails_is_a_refusal():

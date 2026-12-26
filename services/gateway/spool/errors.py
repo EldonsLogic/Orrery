@@ -46,7 +46,8 @@ class StartInterrupted(MainFileUnseen):
     2026-12-25 09:41Z, Eldon's side yes): an error at start that is no proof of damage (a passing SQLite error in steps
     4 to 7, the usage rewrite, TX6, the read of the source key or before TX0's COMMIT, a full disk, a `MemoryError`).
     The start stops without serving, pages `start_interrupted` once and writes no marker, so the next start checks the
-    file again."""
+    file again; in step 5 of a file this start created that the store answered for, the `store_mismatch` marker comes
+    first (#1063). `create:<code>`: before the create of a new file committed; that file was removed (#1063 F1)."""
 
 
 def error_name(exc: OSError) -> str:

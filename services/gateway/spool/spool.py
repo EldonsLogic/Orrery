@@ -12,6 +12,7 @@ gateway; the PLT-024 in-memory audit sink is unchanged.
 """
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime, timezone
 import errno
 import fcntl
@@ -337,9 +338,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolStartRefused(f"first key of a fresh file does not load: {exc}") from exc
         # Item 14 of #934: the file is pinned before SQLite opens it, and the path is compared with the pin after the
         # open, so a file swapped in during the open is never served. The `-wal` is pinned first, so a fresh file is
-        # created as late as possible: a start that ends between its create and the COMMIT of `_create` leaves a file
-        # that every later start refuses (the runbook, item 11 of #947).
-        main = wal = None
+        # created as late as possible: a start killed between its create and the COMMIT of `_create` leaves a file
+        # that every later start refuses (the runbook, item 11 of #947); a passing error there removes it (`_unmake`).
+        main = wal = made = None
         try:
             wal = _pin(self.path + "-wal")  # SQLite opens it at its first statement; compared after `quick_check`
             main = _create_pinned(self.path) if fresh else _pin(self.path)
@@ -347,6 +348,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._stop_writer(STATE_CORRUPT, "main_file_gone")
                 return
             pinned = os.fstat(main)
+            made = pinned if fresh else None
             if not fresh and _under_one_page(main):  # created owner-only above; SQLite gives -wal and -shm its mode
                 self._stop_writer(STATE_CORRUPT, "file_under_one_page")
                 return
@@ -407,15 +409,49 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 return
             self._wal_id = found.st_dev, found.st_ino
         except sqlite3.DatabaseError as exc:
+            if is_passing_read(exc) and self._unmake(made, wal):
+                raise StartInterrupted(f"create:{_classify(exc)}") from exc
             self._stop_writer(STATE_CORRUPT, f"sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
+        except MemoryError as exc:
+            if self._unmake(made, wal):
+                raise StartInterrupted("create:MemoryError") from exc
+            raise
         except _Fail as exc:
             self._stop_writer(STATE_CORRUPT, str(exc))
+        except MainFileUnseen:  # a failing look keeps its page (`main_file_unseen`)
+            self._unmake(made, wal)
+            raise
         except OSError as exc:  # the main file's `fstat`, `pread` or size look: ends the start as a failing look
             raise MainFileUnseen.of("the database file", exc) from exc
         finally:
             for fd in (main, wal):
                 if fd is not None:
                     os.close(fd)
+
+    def _unmake(self, made: os.stat_result | None, wal: int | None) -> bool:
+        """#1063 F1 (the partner's answer of 2026-12-26 14:11Z): a passing error before the create of a file this start
+        made has committed (`_created`) removes that file, so the next start is a first start again and asks the store.
+        It holds no record (records come after the start); the connection still holds its inode, so the look before each
+        removal cannot match a reused number. Only under this writer's lock, and only if there was no `-wal` when the
+        start began (else it is not ours). Side files first, the main file last: a removal that fails half way leaves
+        the main file (the cut-off first start, or, if the create's COMMIT took, an empty file the next start serves),
+        never a `-wal` without its main file. Safe against writers that respect the lock, not against the folder being
+        changed by hand during the removal (the runbook's known limits). False: nothing more removed."""
+        if made is None or wal is not None or self._created:
+            return False
+        try:
+            if not self._lock_file_is_ours():
+                return False
+            for suffix in ("-journal", "-wal", "-shm", ""):
+                if _at_path(self.path, made) is not None:  # swapped, or gone: not ours to remove
+                    return False
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(self.path + suffix)
+        except (OSError, MainFileUnseen):
+            return False
+        with contextlib.suppress(OSError):  # without it a power cut may bring the cut-off file back (the runbook)
+            self._sync_directory()
+        return True
 
     def _stop_for_start(self, how: str) -> None:
         """Item 14: the file at the path after the open is not the pinned one. No marker, as for every refusal of
@@ -459,9 +495,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             )
             conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (active_key_id,))  # Q-925 (a)
             conn.execute("COMMIT")
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
+        except BaseException as first:  # #1063 F1: a ROLLBACK error that is not passing (damage) replaces the first,
+            try:  # so damage is never hidden in either order and the file this start made is kept
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            except (sqlite3.Error, MemoryError) as second:
+                if isinstance(second, sqlite3.Error) and not is_passing_read(second):
+                    raise second from first
             raise
         self._page("spool_created", f"{self.stream} fresh file, key {active_key_id}")
 

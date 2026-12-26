@@ -134,9 +134,9 @@ class SweepTests(Case):
         self.assertEqual(self.sweep(self.old_file, fresh=False), 0)
 
     def test_a_fresh_file(self) -> None:
-        # the create's own `fstat`, one more look, and since 2b-6h the two link looks before SQLite's first statement
-        # (#1034 item 33): a failing look there leaves the first file cut off (item 11, the runbook)
-        self.assertLessEqual(self.sweep(lambda: None, fresh=True), 4)
+        # only the create's own `fstat` leaves the first file cut off (item 11, the runbook): without it the file
+        # cannot be told from a swapped one; after it the file this start made is removed (#1063 F1)
+        self.assertEqual(self.sweep(lambda: None, fresh=True), 1)
 
 
 class NamedLookTests(Case):

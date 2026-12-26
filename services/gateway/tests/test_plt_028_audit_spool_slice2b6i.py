@@ -28,7 +28,7 @@ import test_plt_028_audit_spool_slice2b5 as b5  # noqa: E402
 import test_plt_028_audit_spool_slice2b6h as h  # noqa: E402
 
 from gateway.spool import MainFileUnseen, SpoolFailedClosed, SpoolFile, StartInterrupted  # noqa: E402
-from gateway.spool import reconcile, stops, store as store_module  # noqa: E402
+from gateway.spool import reconcile, spool as spool_module, stops, store as store_module  # noqa: E402
 from gateway.spool.constants import CHAIN_ZERO  # noqa: E402
 
 err, FIELDS, OK = h.err, h.FIELDS, {"status": 200}
@@ -360,6 +360,53 @@ class StepTests(Case):
         s = self.start(store=answering(ZERO))
         self.assertEqual((s.state, s.stop_reasons()), ("serving", ("store_mismatch",)))
 
+    def test_a_failing_look_then_a_replaced_file_gets_no_stop_marker(self) -> None:
+        """#1063 F2: the second look, before the marker, finds the swap."""
+        looks = []
+
+        def look(spool):
+            looks.append(1)
+            if len(looks) == 1:
+                raise MainFileUnseen.of("the database file", OSError(5, "Input/output error"))
+            return "replaced"
+
+        with self.in_step5(look):
+            pages, s, exc = self.start_with_pager(store=answering(ZERO))
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        self.assertNotIn("write_through_stopped", [p[0] for p in pages])
+        self.no_marker()
+
+    def test_an_old_file_with_a_wrong_answer_and_a_busy_step_5_gets_no_early_stop(self) -> None:
+        """#1063 F3 (m13): the early stop is for a file this start created only."""
+        for answer in ("x", b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth")):
+            with self.subTest(answer=answer):
+                self.clear()
+                self.old_file()
+                with h.fail_sql("step5", "BEGIN IMMEDIATE", err("SQLITE_BUSY")):
+                    self.interrupted("step5:SQLITE_BUSY", store=answering(answer))
+
+    def test_a_new_file_stopped_by_another_thread_before_step_5_gets_no_stop_marker(self) -> None:
+        """#1063 F3 (m07): the file stopped between the answer and the writer lock (here in the same thread)."""
+        real = SpoolFile._answer_mismatch
+
+        def answer_mismatch(spool, answer):
+            if spool._created and not getattr(spool, "cut", False):
+                spool.cut = True
+                spool._stop_writer("fenced", "owner.epoch is 2, this writer holds 1")
+            return real(spool, answer)
+
+        with mock.patch.object(SpoolFile, "_answer_mismatch", answer_mismatch):
+            s = self.start(store=answering(ZERO))
+        self.assertEqual(s.state, "fenced")
+        self.no_marker()
+
+    def test_a_stop_marker_write_that_raises_still_pages_once(self) -> None:
+        """#1063 F3 (m08): `why` is set before the marker is written."""
+        with mock.patch.object(SpoolFile, "_hold_stop", side_effect=MemoryError()):
+            pages, s, exc = self.start_with_pager(store=answering(ZERO))
+        self.assertEqual([p[0] for p in pages].count("write_through_stopped"), 1)
+        self.assertNotEqual(s and s.state, "serving")
+
     def test_damage_in_step_5_of_a_new_file_keeps_what_it_did(self) -> None:
         epoch = "SELECT epoch FROM owner WHERE one = 1"
         for answer in (None, ZERO):
@@ -561,6 +608,173 @@ class RollbackTests(Case):
                 self.served_once_each()
 
 
+def once(faults: dict, *, took: bool = False, then=None):
+    """In the log's own connection, the first statement starting with each key raises its error once (after it ran if
+    `took`); `then()` runs just before."""
+    real, done = sqlite3.connect, set()
+
+    class Conn(sqlite3.Connection):
+        def execute(self, sql, *a):
+            key = next((k for k in faults if sql.startswith(k) and k not in done), None)
+            if key is None:
+                return super().execute(sql, *a)
+            done.add(key)
+            if took:
+                super().execute(sql, *a)
+            if then is not None:
+                then()
+            raise faults[key]
+
+    def connect(database, *a, **kw):
+        return real(database, *a, factory=Conn if "spool-tenant.db" in str(database) else sqlite3.Connection, **kw)
+
+    return mock.patch("sqlite3.connect", connect)
+
+
+class UnmakeTests(Case):
+    """#1063 F1: a passing error before the create has committed removes the file this start made, only if it is still
+    the file pinned, only under this writer's lock, side files first; anything else leaves the cut-off first start."""
+
+    def left(self) -> list[str]:
+        return sorted(os.listdir(self.dir))
+
+    def test_a_commit_of_the_create_that_took_and_then_failed(self) -> None:
+        for code in ("SQLITE_FULL", "SQLITE_IOERR_FSYNC", "SQLITE_BUSY", "MemoryError"):
+            for answer in (None, ZERO):
+                with self.subTest(code=code, answer=answer):
+                    self.clear()
+                    with once({"COMMIT": make(code)}, took=True):
+                        pages, s, exc = self.start_with_pager(store=answering(answer))
+                    self.assertIsInstance(exc, StartInterrupted)
+                    self.assertEqual((pages, self.left()), ([("start_interrupted", f"tenant: create:{code}")],
+                                                            ["spool-tenant.db.lock"]))
+                    s = self.start(store=answering(answer))
+                    stopped = ("store_mismatch",) * (answer is not None)
+                    self.assertEqual((s.state, s.stop_reasons()), ("serving", stopped))
+                    s.close()
+
+    def test_a_removal_that_fails_leaves_the_cut_off_first_start(self) -> None:
+        real = os.unlink
+        for suffix in ("-journal", "-wal", "-shm", ""):
+            with self.subTest(suffix=suffix):
+                self.clear()
+
+                def unlink(path, *a, suffix=suffix):
+                    if path == self.db + suffix:
+                        raise OSError(5, "Input/output error")
+                    return real(path, *a)
+
+                with once({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}), mock.patch("os.unlink", unlink):
+                    s = self.start()
+                self.assertEqual((s.state, s.reason), ("corrupt", "sqlite:SQLITE_BUSY"))
+                s.close()
+                self.assertIn("spool-tenant.db", self.left())
+                s = self.start()
+                self.assertEqual((s.state, s.reason in ("file_under_one_page", "schema_objects")), ("corrupt", True))
+
+    def test_what_is_not_ours_is_left(self) -> None:
+        """A swapped main file, another lock file, a `-wal` there before the create; damage keeps the file too."""
+        def swap():
+            os.rename(self.db, self.db + ".away")
+            Path(self.db).write_bytes(b"other")
+            Path(self.db + "-journal").write_bytes(b"other's")
+
+        def lock():
+            os.rename(self.db + ".lock", self.db + ".lock.away")
+            Path(self.db + ".lock").touch()
+
+        real_pin = spool_module._pin
+
+        def planted(path):
+            if path.endswith("-wal"):
+                Path(path).touch()
+            return real_pin(path)
+
+        cases = {"swap": ({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}, swap, None, "sqlite:SQLITE_BUSY"),
+                 "lock": ({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}, lock, None, "sqlite:SQLITE_BUSY"),
+                 "wal": ({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}, None, planted, "sqlite:SQLITE_BUSY"),
+                 "corrupt": ({"INSERT INTO owner": err("SQLITE_CORRUPT"), "ROLLBACK": err("SQLITE_BUSY")}, None, None,
+                             "sqlite:SQLITE_CORRUPT"),
+                 "notadb": ({"BEGIN IMMEDIATE": err("SQLITE_NOTADB")}, None, None, "sqlite:SQLITE_NOTADB")}
+        for label, (faults, then, pin, reason) in cases.items():
+            with self.subTest(case=label):
+                self.clear()
+                with once(faults, then=then), mock.patch.object(spool_module, "_pin", pin or real_pin):
+                    s = self.start()
+                self.assertEqual((s.state, s.reason), ("corrupt", reason))
+                s.close()
+                self.assertIn("spool-tenant.db", self.left())
+                if label == "swap":
+                    self.assertEqual(Path(self.db).read_bytes(), b"other")
+                    self.assertEqual(Path(self.db + "-journal").read_bytes(), b"other's")
+
+    def test_a_rollback_error_that_is_damage_is_never_hidden(self) -> None:
+        """#1063 F1 (c305): damage from the statement or its ROLLBACK keeps the file; two passing ones remove it."""
+        cases = [("SQLITE_CORRUPT", second, "SQLITE_CORRUPT") for second in ("SQLITE_BUSY", "MemoryError")]
+        cases += [(first, second, second) for first in ("SQLITE_BUSY", "MemoryError")
+                  for second in ("SQLITE_CORRUPT", "SQLITE_NOTADB", "SQLITE_IOERR_SHORT_READ")]
+        for first, second, kept in cases + [("SQLITE_BUSY", "SQLITE_IOERR_WRITE", None)]:
+            with self.subTest(first=first, rollback=second):
+                self.clear()
+                with once({"INSERT INTO owner": make(first), "ROLLBACK": make(second)}):
+                    pages, s, exc = self.start_with_pager()
+                if kept is None:  # IOERR_WRITE is a passing code: removed, the page names the first error
+                    self.assertEqual((pages, self.left()), ([("start_interrupted", f"tenant: create:{first}")],
+                                                            ["spool-tenant.db.lock"]))
+                    continue
+                self.assertEqual((s.state, s.reason), ("corrupt", f"sqlite:{kept}"))
+                s.close()
+                self.assertIn("spool-tenant.db", self.left())
+
+    def test_a_swap_during_the_removal_is_left(self) -> None:
+        """#1063 c305 F3 (m12): the look comes before each removal, not only the first (the runbook's known limits)."""
+        real = os.unlink
+        for at in ("-journal", "-wal", "-shm"):
+            with self.subTest(at=at):
+                self.clear()
+
+                def unlink(path, *a, at=at):
+                    if path == self.db + at and not os.path.exists(self.db + ".away"):
+                        os.rename(self.db, self.db + ".away")
+                        Path(self.db).write_bytes(b"other")
+                    return real(path, *a)
+
+                with once({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}), mock.patch("os.unlink", unlink):
+                    s = self.start()
+                self.assertEqual((s.state, s.reason), ("corrupt", "sqlite:SQLITE_BUSY"))
+                s.close()
+                self.assertEqual(Path(self.db).read_bytes(), b"other")
+
+    def test_the_folder_is_synced_after_the_removal(self) -> None:
+        """#1063 c305 (m11): synced once, after the main file is gone; a sync error does not undo the removal."""
+        synced = []
+
+        def sync(spool):
+            synced.append(os.path.exists(self.db))
+            raise OSError(5, "Input/output error")
+
+        with once({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}), mock.patch.object(SpoolFile, "_sync_directory", sync):
+            pages, s, exc = self.start_with_pager()
+        self.assertIsInstance(exc, StartInterrupted)
+        self.assertEqual((synced, self.left()), ([False], ["spool-tenant.db.lock"]))
+        s = self.start()
+        self.assertEqual(s.state, "serving")
+
+    def test_a_journal_and_a_memory_error_in_the_connect(self) -> None:
+        journal = lambda: Path(self.db + "-journal").touch()  # noqa: E731
+        with once({"BEGIN IMMEDIATE": err("SQLITE_BUSY")}, then=journal):
+            pages, s, exc = self.start_with_pager()
+        self.assertEqual((pages, self.left()), ([("start_interrupted", "tenant: create:SQLITE_BUSY")],
+                                                ["spool-tenant.db.lock"]))
+        self.clear()
+        with mock.patch("sqlite3.connect", side_effect=MemoryError()):
+            pages, s, exc = self.start_with_pager()
+        self.assertEqual((pages, self.left()), ([("start_interrupted", "tenant: create:MemoryError")],
+                                                ["spool-tenant.db.lock"]))
+        s = self.start()
+        self.assertEqual(s.state, "serving")
+
+
 class OnTmpfs(Case):
     """The sweeps make their faults in Python, so the disk adds nothing but time: on tmpfs where there is one."""
 
@@ -639,6 +853,7 @@ class DeeperSweepTests(OnTmpfs):
             self.clear()
             for n, data in saved.items():
                 Path(self.dir, n).write_bytes(data)
+            self.inode = os.stat(self.db).st_ino if os.path.exists(self.db) else None
             faults = Faults(at, code, kind)
             with faults.patch():
                 pages, s, exc = self.start_with_pager(store=store())
@@ -649,6 +864,9 @@ class DeeperSweepTests(OnTmpfs):
             if s is not None:
                 s.close()
             marked = os.path.exists(self.db + ".failed")
+            self.left = sorted(n for n in os.listdir(self.dir) if n.startswith("spool-tenant.db"))
+            self.same_file = os.path.exists(self.db) and os.stat(self.db).st_ino == self.inode
+            self.first_pages = pages
             pages, nxt, exc2 = self.start_with_pager(store=store())
             yield at, code, clean, first, marked, nxt, exc2
             if nxt is not None:
@@ -693,9 +911,14 @@ class DeeperSweepTests(OnTmpfs):
                 self.assertEqual(self.counts(), (6, 0, 0))
         self.assertGreaterEqual(runs, 150)
 
+    def unmade(self, code: str) -> None:
+        """#1063 F1: the file this start made is removed with its side files, one page, and the next start is new."""
+        self.assertEqual(self.left, ["spool-tenant.db.lock"])
+        self.assertEqual(self.first_pages, [("start_interrupted", f"tenant: create:{code}")])
+
     def test_a_fresh_file(self) -> None:
-        """A fault up to the COMMIT of `_create` leaves the cut-off first start (runbook, Known gaps: refused at every start,
-        no records); an I/O error on step 5's COMMIT keeps `.failed`; every other one serves (#1063)."""
+        """A fault up to the COMMIT of `_create` removes the file it made, and the next start is a first start again
+        (#1063 F1); an I/O error on step 5's COMMIT keeps `.failed`; every other one serves (#1063)."""
         runs = 0
         for at, code, clean, first, marked, nxt, exc in self.sweep(
                 self.store, lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
@@ -707,15 +930,19 @@ class DeeperSweepTests(OnTmpfs):
                 commit5 = phase == "_step5" and clean.seen[at - 1] == "COMMIT"
                 self.assertEqual(marked, commit5 and "IOERR" in code, first)
                 if at <= schema:
-                    self.assertEqual((nxt.state, nxt.reason in ("file_under_one_page", "schema_objects")),
-                                     ("corrupt", True), (first, exc))
-                elif not marked:
+                    self.unmade(code)
+                    self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
+                    self.assertIn("spool_created", [p[0] for p in nxt.pages])
+                    continue
+                self.assertIn("spool-tenant.db", self.left)  # committed: never removed
+                if not marked:
                     self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
         self.assertGreaterEqual(runs, 400)
 
     def test_a_fresh_file_with_a_store_answer(self) -> None:
         """#1063: a fault from step 5 on keeps `store_mismatch` at every later start (`.failed` only for an I/O error on
-        its COMMIT); one before step 5 leaves a file the next start takes as old, which passes a 0/0 answer."""
+        its COMMIT); one after the create's COMMIT and before step 5 leaves a file the next start takes as old, which
+        passes a 0/0 answer; one before it removes the file, so the next start is new and stops (#1063 F1)."""
         runs = 0
         for at, code, clean, first, marked, nxt, exc in self.sweep(
                 lambda: answering(ZERO), lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
@@ -726,7 +953,10 @@ class DeeperSweepTests(OnTmpfs):
                 self.assertNotEqual(first and first[0], "serving")
                 commit5 = clean.phases[at - 1] == "_step5" and clean.seen[at - 1] == "COMMIT"
                 self.assertEqual(marked, commit5 and "IOERR" in code, first)
-                if at > schema and not marked:
+                if at <= schema:
+                    self.unmade(code)
+                    self.assertEqual((nxt.state, nxt.stop_reasons()), ("serving", ("store_mismatch",)))
+                elif not marked:
                     self.assertEqual((nxt.state, nxt.stop_reasons()), ("serving", ("store_mismatch",) * (at >= step5)))
         self.assertGreaterEqual(runs, 250)
 
@@ -744,6 +974,58 @@ class DeeperSweepTests(OnTmpfs):
                 if not marked:
                     self.assertEqual((nxt.state, nxt.stop_reasons()), ("serving", ("store_mismatch",)), (first, exc))
         self.assertGreaterEqual(runs, 350)
+
+
+class OldFileKeptTests(OnTmpfs):
+    """#1063 c305 F2: only a file this start made is ever removed. An old file with records, with and without its
+    `-wal`, and each passing code at its connect and at each statement before `quick_check`: the same file (inode)
+    stays, and the next start serves every row. Without its `-wal` only `made`'s `fresh` keeps it."""
+
+    CODES = ("SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_PERM", "SQLITE_READONLY", "SQLITE_IOERR_WRITE", "SQLITE_FULL",
+             "SQLITE_CANTOPEN", "SQLITE_PROTOCOL", "SQLITE_IOERR_CORRUPTFS", "MemoryError")
+    sweep = DeeperSweepTests.sweep
+
+    def without_wal(self) -> None:
+        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        conn.close()
+        for suffix in ("-wal", "-shm"):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self.db + suffix)
+
+    def test_an_old_file_is_never_removed(self) -> None:
+        for wal in (True, False):
+            with self.subTest(wal=wal):
+                self.clear()
+                self.old_file()
+                if not wal:
+                    self.without_wal()
+                self.assertEqual(os.path.exists(self.db + "-wal"), wal)
+                saved = {n: Path(self.dir, n).read_bytes() for n in os.listdir(self.dir)}
+                runs = 0
+                cases = lambda c: [(at, code) for at in range(1, c.seen.index("PRAGMA quick_check") + 1)  # noqa: E731
+                                   for code in self.CODES]
+                for at, code, clean, first, marked, nxt, exc in self.sweep(self.store, cases):
+                    runs += 1
+                    with self.subTest(at=at, code=code, sql=clean.seen[at - 1]):
+                        self.assertTrue(self.same_file, (first, self.left))
+                        self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
+                        nxt.close()
+                        self.assertEqual(self.counts(), (6, 0, 0))
+                for code in self.CODES:
+                    with self.subTest(at="connect", code=code):
+                        self.clear()
+                        for n, data in saved.items():
+                            Path(self.dir, n).write_bytes(data)
+                        self.assertEqual(os.path.exists(self.db + "-wal"), wal)
+                        inode = os.stat(self.db).st_ino
+                        with mock.patch("sqlite3.connect", side_effect=make(code)):
+                            _, s, _ = self.start_with_pager(store=self.store())
+                        if s is not None:
+                            s.close()
+                        self.assertEqual(os.path.exists(self.db) and os.stat(self.db).st_ino, inode)
+                        self.served_once_each()
+                self.assertGreaterEqual(runs, 100)
 
 
 if __name__ == "__main__":

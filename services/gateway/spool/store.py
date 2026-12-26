@@ -4,6 +4,7 @@ sections 1 (first key of a fresh file), 4.4, 4.7 and 4.8), and whether records m
 """
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 import sqlite3
 import threading
@@ -201,8 +202,9 @@ class StoreComparison:
                         raise SpoolNotServing(f"{self.stream} spool is {self.state}")
                     try:  # a swapped, gone or cut file keeps today's result, and gets no stop marker
                         self._check_main_file("step5")
-                    except MainFileUnseen:  # paged; the marker still comes first, and `_transaction` looks again
-                        pass
+                    except MainFileUnseen:  # paged; one more look, so a file found replaced gets no marker (#1063 F2);
+                        with contextlib.suppress(MainFileUnseen):  # two that fail: the marker still comes first, and
+                            self._check_main_file("step5")  # `_transaction` looks again
                     self._call_hook("step5.before_marker")
                     why = early
                     self._hold_stop(MISMATCH)

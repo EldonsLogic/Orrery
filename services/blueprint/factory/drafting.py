@@ -332,8 +332,7 @@ class Drafter:
             self.audit(copy.deepcopy(dict(rec, outcome="pending", status="pending")))   # before anything is in place
             (tmp / "draft.json").write_text(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                                             encoding="utf-8")
-            if record_version(approved_record(self.source, record_id)) != version:      # read again at the point of use
-                raise Refused(SEAL_INVALID, "record_changed_while_drafting")
+            self._unchanged(record_id, version)        # read again at the point of use
             try:
                 os.mkdir(final)                        # atomic reservation: refused if anything is already there
             except FileExistsError:
@@ -343,6 +342,7 @@ class Drafter:
             os.rename(tmp / "draft.json", final / "draft.json")
             os.rmdir(tmp)
             tmp = None
+            self._unchanged(record_id, version)        # and once it is in place: a change just before the move takes it back
             self.audit(copy.deepcopy(rec))             # final `drafted` record after the rename; a failing sink removes it
             placed = None
             return Outcome("drafted", None, None, rec, final)
@@ -357,6 +357,10 @@ class Drafter:
                     shutil.rmtree(d, ignore_errors=True)
         self.audit(copy.deepcopy(rec))
         return Outcome(rec["outcome"], rec["code"], rec["reason"], rec)
+
+    def _unchanged(self, record_id: str, version: dict) -> None:
+        if record_version(approved_record(self.source, record_id)) != version:
+            raise Refused(SEAL_INVALID, "record_changed_while_drafting")
 
     def _root(self) -> Path:
         root = Path(self.sandbox_root)

@@ -12,8 +12,8 @@ candidates root outside the repo, never `components/` or the library. Fail close
 - the review names the manifest and file hashes the reviewer saw; the draft is copied once into a fresh folder with
   `scan.copy_component` (no symlinks, special files or traversal), hashed there, and that same copy is moved into
   place, so a change after review (an edited, added or removed file) is refused and nothing is copied blindly;
-- the approval behind the draft is read again from the host's BPL-016 store just before the `pending` record and it
-  must be the one the draft names (`PRM-009`); the copy of it in the audit record is never enough;
+- the approval behind the draft is read again from the host's BPL-016 store just before the `pending` record, just before
+  the move and right after it, and it must be the one the draft names (`PRM-009`); the copy of it in the audit record is never enough;
 - order: a `pending` audit record before anything is placed, then the move, then the final `candidate` record; if the
   sink fails the candidate is removed; if the sink is down altogether, `promote()` raises.
 A draft is promoted at most once per candidates root: an existing target is refused before the move, and the move
@@ -237,6 +237,7 @@ class Promoter:
             except OSError:
                 raise Refused(EXISTS, "already_promoted")
             tmp, placed = None, final
+            self._check_approval(d, name)               # once it is in place: a change just before the move takes it back
             self.audit(copy.deepcopy(rec))              # a failing sink removes the candidate (finally below)
             placed = None
             return Outcome("promoted", None, None, rec, final)

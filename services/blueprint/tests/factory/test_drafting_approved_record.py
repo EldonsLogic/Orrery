@@ -423,8 +423,9 @@ def rotated(s):
     (lambda s: s._records.clear(), "NO_RECORD", "record_not_found"),
     (rotated, "SEAL_INVALID", "wrong_key_or_changed_after_sealing"),
 ])
-def test_record_changed_during_the_model_call_keeps_no_draft(env, tmp_path, change, code, reason):
-    s = store()
+def test_record_changed_during_the_model_call_keeps_no_draft(env, tmp_path, monkeypatch, change, code, reason):
+    s, moved = store(), []
+    monkeypatch.setattr(D.os, "rename", lambda *a: moved.append(a))
 
     def wrap(reply):
         change(s)
@@ -432,7 +433,30 @@ def test_record_changed_during_the_model_call_keeps_no_draft(env, tmp_path, chan
     drafter, _, sent, audit = env(source=s, wrap=wrap)
     out = go(drafter)
     assert (out.status, out.code, out.reason) == ("refused", getattr(D, code), reason) and len(sent) == 1
+    assert moved == []                                          # seen before the move, so nothing was ever in place
     assert T.empty(tmp_path) and [r["outcome"] for r in audit] == ["pending", "refused"]
+
+
+@pytest.mark.parametrize("change,code,reason", [
+    (lambda s: T.forge(s, set_in("draft", "manifest", "description", "Changed by a key holder.")), "SEAL_INVALID",
+     "record_changed_while_drafting"),
+    (lambda s: T.forge(s, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected")), "NOT_APPROVED",
+     "status_rejected"),
+    (lambda s: s.withdraw(RID, CR.REVIEWER, CR.LATE, "mistake"), "NOT_APPROVED", "status_withdrawn")])
+def test_a_record_that_changes_after_the_last_look_and_before_the_move_takes_the_draft_back(
+        env, tmp_path, monkeypatch, change, code, reason):
+    s, rename, placed = store(), os.rename, []
+
+    def move(a, b):
+        if not placed:
+            change(s)
+        rename(a, b)
+        placed.append(os.path.exists(b))
+    monkeypatch.setattr(D.os, "rename", move)
+    drafter, _, _, audit = env(source=s)
+    out = go(drafter)
+    assert (out.status, out.code, out.reason, out.draft_dir) == ("refused", getattr(D, code), reason, None)
+    assert placed == [True, True] and T.empty(tmp_path) and [r["outcome"] for r in audit] == ["pending", "refused"]
 
 
 def test_library_that_gains_the_component_during_the_model_call_keeps_no_draft(env, tmp_path, monkeypatch):
@@ -560,8 +584,8 @@ def _event(r, **kw):
     (lambda r: r["approvals"].append(dict(r["approvals"][0], by="reviewer-e")), "two_approvers_needed"),
     (lambda r: (r["approvals"][0].update(by=" Founder\u200b-B"), _event(r, actor=" Founder\u200b-B")), "two_approvers_needed"),
     (lambda r: (r["approvals"][0].update(by=""), _event(r, actor="")), "two_approvers_needed"),
-    (lambda r: (r["approvals"][0].update(by=None), _event(r, actor=None)), "two_approvers_needed"),                 # not text
-    (lambda r: (r["approvals"][0].update(by=7), _event(r, actor=7)), "two_approvers_needed"),
+    (lambda r: r["approvals"][0].update(by=None), "two_approvers_needed"),                  # not text
+    (lambda r: r["approvals"][0].update(by=7), "two_approvers_needed"),
     (lambda r: r["approvals"][0].update(by="reviewer-e"), "two_approvers_needed"),          # no such event in the history
     (lambda r: _event(r, actor_kind="agent"), "two_approvers_needed"),
     (lambda r: r["approvals"].reverse(), "two_approvers_needed"),                           # the last one is not the decision

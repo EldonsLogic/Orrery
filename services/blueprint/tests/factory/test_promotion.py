@@ -221,9 +221,10 @@ def test_promotion_refused_when_the_approval_no_longer_stands(made, tmp_path, ch
     no_approval(p, audit, made[1], reason, tmp_path)
 
 
-def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path):
+def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path, monkeypatch):
     _, review, promoter = made
-    audit, source = [], []
+    audit, source, moved = [], [], []
+    monkeypatch.setattr(P.os, "rename", lambda *a: moved.append(a))
 
     def sink(rec):
         audit.append(rec)
@@ -233,10 +234,30 @@ def test_approval_that_changes_while_the_pending_record_is_written_promotes_noth
     p, _ = promoter(sink=sink)
     source.append(p.source)
     out = p.promote(review, LATER)
-    assert (out.status, out.code, out.reason) == ("refused", P.NO_APPROVAL, "status_rejected")
+    assert (out.status, out.code, out.reason, moved) == ("refused", P.NO_APPROVAL, "status_rejected", [])
     assert [(r["status"], r["code"], r["promoted"]) for r in audit] == [
         ("pending", None, False), ("refused", P.NO_APPROVAL, False)]
     assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
+     "status_rejected"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn")])
+def test_an_approval_that_changes_after_the_last_look_and_before_the_move_takes_the_candidate_back(
+        made, tmp_path, monkeypatch, change, reason):
+    p, audit = made[2]()
+    rename, placed = P.os.rename, []
+
+    def move(a, b):
+        change(p.source)
+        rename(a, b)
+        placed.append(b.is_dir())
+    monkeypatch.setattr(P.os, "rename", move)
+    out = p.promote(made[1], LATER)
+    assert (out.status, out.code, out.reason, out.candidate_dir) == ("refused", P.NO_APPROVAL, reason, None)
+    assert placed == [True] and [(r["status"], r["promoted"]) for r in audit] == [("pending", False), ("refused", False)]
+    assert list((tmp_path / "cand").iterdir()) == [] and "leftover" not in audit[-1]
 
 
 @pytest.mark.parametrize("change", [_edit_file, _add_file, _edit_manifest])
@@ -468,6 +489,10 @@ def test_unreadable_added_folder_is_refused(made, tmp_path):
 
 def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
     assert P.person("re​́mi") == P.person("rémi") == P.person("RÉMI")
+
+
+def test_an_id_that_is_not_text_names_nobody():
+    assert [P.person(x) for x in (None, 7, ["founder-b"], b"founder-b")] == [""] * 4
 
 
 def test_an_approver_who_is_no_founder_any_more_stops_the_promotion(made, tmp_path):

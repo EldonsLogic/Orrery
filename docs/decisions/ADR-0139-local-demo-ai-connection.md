@@ -94,8 +94,13 @@ Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to
   underscores in it or "SA" in front. The word beside it has to name VAT or tax; without any such word it counts only when the chat has
   just asked for the number or the plan lacks it. It is not read when the word beside it names another number (phone, bank account, card,
   ID, order, invoice, licence). It waits for a yes, as before.
-- (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. However it is written, it is taken
-  out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat says so.
+- (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
+  is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
+  says so. Code finds it in Latin, Arabic, Persian and full-width digits, in one piece or with any signs or spaces between the digits.
+  With other signs than spaces, dots, dashes, slashes and underscores, or with more than three of those together, the year in it has to
+  begin with 19 or 20, so that most lists of amounts stay; a list that still reads like an ID is taken out too. Code does not find one in
+  words, with letters between its digits, or with a digit too many or too few: such a number stays in the
+  stored conversation, and what the mask of P1 leaves of it can reach the AI. (This point was written anew on 2026-12-26, #1093.)
 
 ## Alternatives rejected
 - A larger set of rules instead of a model: brittle in two languages, and each new phrase needs code.

@@ -91,14 +91,23 @@ def _clean_text(v: Any, key: str) -> str:
     return v
 
 
-# An Emirates ID: 784, the year of birth and eight more digits, in one piece or with spaces, dots, dashes, slashes or underscores between
-# them. It has as many digits as a VAT number, but it belongs to a person.
+def _digit(n: int) -> str:
+    """The digit `n` as it is typed in Latin, Arabic, Persian or full-width form."""
+    return "[" + "".join(chr(zero + n) for zero in (0x30, 0x660, 0x6F0, 0xFF10)) + "]"
+
+
+# An Emirates ID: 784, the year of birth and eight more digits. It has as many digits as a VAT number, but it belongs to a person. In one
+# piece, or with spaces, dots, dashes, slashes or underscores between its digits, 784 is enough. Any other signs, and longer gaps, may also
+# stand between amounts, so there the year has to begin with 19 or 20. What still reads like an ID is taken out, also when it is a list.
 _BETWEEN = r"[\s./_\-\u2010-\u2015]{0,3}"
-_PERSONAL = re.compile(rf"(?<!\d)[7٧۷]{_BETWEEN}[8٨۸]{_BETWEEN}[4٤۴](?:{_BETWEEN}\d){{12}}(?!\d)")
+_ANY = r"[\W_\u0640]*"  # \u0640 is the Arabic line that joins letters
+_PERSONAL = re.compile(rf"(?<!\d)(?:{_BETWEEN.join(map(_digit, (7, 8, 4)))}(?:{_BETWEEN}\d){{12}}"
+                       rf"|{_ANY.join(map(_digit, (7, 8, 4)))}{_ANY}(?:{_digit(1)}{_ANY}{_digit(9)}|{_digit(2)}{_ANY}{_digit(0)})(?:{_ANY}\d){{10}})(?!\d)")
 
 
 def without_personal(text: str, mark: str = "…") -> str:
-    """`text` with `mark` in place of each Emirates ID; the very same text when it holds none."""
+    """`text` with `mark` in place of each Emirates ID, whatever signs or spaces stand between its digits; the very same text when it
+    holds none. Not found: one in words, with letters between its digits, or with a digit too many or too few."""
     clean = strip_controls(text)[0]
     out = _PERSONAL.sub(mark, clean)
     return out if out != clean else text

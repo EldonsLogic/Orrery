@@ -1,6 +1,7 @@
 """validator/accepted.py: one build reads a document against a contract schema once, and nothing else changes."""
 import copy
 import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -148,11 +149,17 @@ def test_what_one_thread_remembers_is_no_rule_for_another(reads):
     assert reads == ["blueprint"] * 2
 
 
-def test_the_memory_never_grows_past_a_thousand_documents():
+def test_the_numbers_of_adr_0175_are_the_ones_in_the_code():
+    """At most 500 digests, and at most 8 seconds. Only the text of `online_practice.py` is read: this package does not import the studio."""
+    waits = re.search(r"^YIELDS = ([\d.]+)\b", (REPO / "services/studio/online_practice.py").read_text(encoding="utf-8"), re.M)
+    assert accepted.MOST == 500 and float(waits[1]) == 8
+
+
+def test_the_memory_never_grows_past_its_limit():
     with remembered():
         for n in range(1500):
             accepted.errors("s", {"n": n}, lambda _: [])
-    assert len(accepted._seen) == accepted.MOST <= 1000
+    assert len(accepted._seen) == 500
 
 
 def test_the_memory_is_short_and_holds_no_word_of_a_plan(monkeypatch):

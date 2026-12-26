@@ -65,13 +65,13 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:e5cca90c81ccef44f5be8471f52120ee82f27df20e197b5b3a4abe25256ac992",
-                        "sha256:0a385a5f89b1dd9a61b4e4a2cf5496c6c798bfb1c968dca8c3c169a23aa541a3"),
+    "DOCUMENT_LABELS": ("sha256:573802ec203d60a38b43004d184a7ee84fe62cff5eba18c60abccf320216e1b1",
+                        "sha256:368855a7facd9785964061aceb7394782b400309c172258f906714d8d79f8b2d"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
-# labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice
-# email labels of ERP-025).
-DOCUMENT_KEYS_HASH = "sha256:998291b097cfa6d83d2e8645b9aedd256156d83dcc440af79fdd743d56853ae7"
+# labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
+# labels of ERP-025, and its slice 8d mail_ready_print and mail_no_way_out: 136 labels).
+DOCUMENT_KEYS_HASH = "sha256:6478a6159694d7c0dd5ee5dc54af7ff87b685edea34856716c8f802a7914a1f2"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

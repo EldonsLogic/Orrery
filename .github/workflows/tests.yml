@@ -368,6 +368,7 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_erp_013_live_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -420,7 +421,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email.py apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail.py -v
 
       - name: Apply with preview and DDL plan gate tests (BPL-007)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

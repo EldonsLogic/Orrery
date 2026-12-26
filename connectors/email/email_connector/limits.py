@@ -44,8 +44,9 @@ def send_limits(store, send):
     """[(scope, window, cap)] for one recipient of ``send``; every scope starts with a kind and the tenant.
 
     Ranges are the contract's (section 10). Marketing has four limits more: the warm-up of the connection and of the
-    sender domain, and what is left of the two daily caps after the part set aside for transactional mail. Warm-up
-    and that part are never read for a transactional send, so an invoice does not wait for them.
+    sender domain, and what is left of the two daily caps after the part that is closed to it. Warm-up and that part
+    are never read for a transactional send. Only that part is sure for invoices: beyond it they and campaigns share
+    the two caps, first come, first served. The rate of one second keeps no part for them.
     """
     tenant, connection = send["tenantId"], send["connectionRef"]
     capability, budget = store.get("capabilities", (tenant, connection)), store.get("send_budgets", tenant)

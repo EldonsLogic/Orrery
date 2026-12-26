@@ -32,6 +32,14 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - The README's list has two more points for the slice that verifies sender domains.
 - 265 passed on this machine (`test_email_contracts.py` and `test_send_limits.py`); no code changed.
 
+## The partner side's review at `9f5aa5f7c` (Claude Opus 5.6; 2026-12-26)
+- #1007 taken in at `b42693d38`, with PR #1095. Clashes in the README, the store's table list and the ADR index: both sides kept.
+- M1: the contract, `limits.py`, ADR-0158 and the README say exactly what is sure for invoices: only the part closed to campaigns; beyond it both compete. The title of the ADR and its index row said more than that and are changed. The better way the review names is Q-999, open for both founders, not built.
+- L1 is in the contract, the README and Q-999. L2 and L3: two lines for the slice that verifies sender domains. L4: Q-1004, open for both founders. L5: proposed in ADR-0158 decision 9, nothing built. L6: "not in this version".
+- The contract follows #1007: a signed message ahead of our clock and an event under a lost key are 503 (ADR-0158 decision 10, proposed).
+- A test now pins the case of M1: a cap of 10, 6 invoices, 4 campaign emails, the next invoice waits.
+- 1,619 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
+
 ## Tokens or cost
 Unknown.
 

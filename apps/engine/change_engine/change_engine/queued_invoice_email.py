@@ -29,7 +29,11 @@ queue row that carries a Sales Invoice print attachment, whatever its print form
   (upstream's own place when a mail has no email record), never on the email record: whoever may read
   that record (its sender, Inbox Users and System Managers who read the invoice) may open its files.
 - When queued, a person sending from a request is checked at once, so the refusal reaches them. A row
-  made by a background job or an automated message (a notification) is refused at send instead.
+  made by a background job or an automated message (a notification) is refused at send instead. The
+  check renders the print's HTML with ``frappe.www.printview.get_html_and_style``: the same template as
+  the print view, but no access log line and no commit, so queueing never saves the caller's work (M1).
+- While the upstream code this class mirrors has changed (``upstream_gaps``), every invoice mail is
+  refused (``invoice_mail_engine_changed``) before the mail context opens; other mail goes on (L3).
 
 Open paths (ERP-025, not closed here): Auto Repeat renders before queueing, as Administrator
 (erpnext ``auto_repeat.py`` line 403); ``html`` print attachments of other DocTypes, and any other DocType's
@@ -51,6 +55,7 @@ NO_PERSON = "invoice_mail_no_sender"
 SENDER_INACTIVE = "invoice_mail_sender_not_active"
 FORMAT_NOT_SUPPORTED = "invoice_mail_format_not_supported"
 READY_PRINT = "invoice_mail_ready_print"
+ENGINE_CHANGED = "invoice_mail_engine_changed"
 CANNOT_READ = "invoice_mail_sender_cannot_read"  # notice text for the slice 8a codes
 REVIEW_EXEMPT_ENVS = ("dev", "test")  # as print_formats.document_labels (ADR-0033)
 # What send() and the mail context use of upstream; checked once at import (L4).
@@ -78,7 +83,7 @@ def _in_test() -> bool:
         os.environ.get("CHANGE_ENGINE_ENV", "").strip().lower() in REVIEW_EXEMPT_ENVS
 
 
-if upstream_gaps():  # loud in tests; in production a log line, never a stopped mail queue
+if upstream_gaps():  # loud in tests; in production a log line and invoice mail refused (check_upstream)
     if _in_test():
         raise RuntimeError(f"ERP-025: upstream Email Queue changed: {upstream_gaps()}")
     frappe.logger("change_engine").error("ERP-025: upstream Email Queue changed: %s", upstream_gaps())
@@ -104,6 +109,25 @@ def invoice_prints(attachments) -> list[int]:
     return [i for i, att in enumerate(attachments or [])
             if isinstance(att, dict) and att.get("print_format_attachment") == 1
             and att.get("doctype") == INVOICE_DOCTYPE]
+
+
+def check_upstream() -> None:
+    """Refuse invoice mail while upstream's send code no longer fits this class (review L3)."""
+    if upstream_gaps():
+        raise SenderMailRefused(ENGINE_CHANGED, "the mail queue changed and must be checked first")
+
+
+def short_fault_in(exc):
+    """A lost or busy database or a time limit along the chain of causes (see ``refusal_in``), if any."""
+    from change_engine.print_formats.bilingual_tax_invoice import _transient
+
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if _transient(frappe, exc):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
 
 
 def check_sender(user) -> None:
@@ -147,6 +171,13 @@ def print_state_kept():
          local.flags.ignore_print_permissions) = saved
 
 
+def print_format_of(att: dict) -> str:
+    """The format the print view renders: the attachment's, else the invoice's default, else Standard
+    (``printview.get_print_format_doc``), never one taken from the caller's request."""
+    meta = frappe.get_meta(INVOICE_DOCTYPE)
+    return att.get("print_format") or getattr(meta, "default_print_format", None) or "Standard"
+
+
 def _check_attachment(att: dict) -> None:
     """Refuse ready-made HTML and formats ``attach_print`` renders another way; then the sender must
     read the invoice itself (missing or unreadable: refused)."""
@@ -154,8 +185,8 @@ def _check_attachment(att: dict) -> None:
 
     if att.get("html"):
         raise SenderMailRefused(READY_PRINT, "a ready-made print cannot be mailed")
-    print_format = att.get("print_format")
-    if print_format and print_format != "Standard":
+    print_format = print_format_of(att)
+    if print_format != "Standard":
         builder, generator = frappe.get_cached_value(
             "Print Format", print_format, ["print_format_builder_beta", "pdf_generator"]) or (0, None)
         if builder or (generator or "wkhtmltopdf") != "wkhtmltopdf":
@@ -167,8 +198,12 @@ def render_as(user, attachments, positions, *, make=True) -> dict[int, dict]:
     """Each covered attachment made by ``frappe.attach_print`` with ``user``'s rights; a refusal raises.
 
     ``make=False`` (when queued) checks only: the print's HTML is made, so our template's checks run,
-    but no PDF.
+    but no PDF, no access log line and no commit (``get_html_and_style``; ``frappe.get_print`` goes
+    through the print view page, which logs the print and commits outside test mode).
     """
+    from frappe.www.printview import get_html_and_style
+
+    check_upstream()
     check_sender(user)
     made = {}
     with print_state_kept(), acting_as(user):
@@ -179,7 +214,10 @@ def render_as(user, attachments, positions, *, make=True) -> dict[int, dict]:
                 made[i] = frappe.attach_print(**att)
             else:
                 frappe.local.flags.ignore_print_permissions = True  # as attach_print: emailing needs no print right
-                frappe.get_print(INVOICE_DOCTYPE, att["name"], print_format=att.get("print_format"))
+                page = get_html_and_style(INVOICE_DOCTYPE, att["name"], print_format=print_format_of(att),
+                                          no_letterhead=False)  # get_print's letterhead: as the print view
+                if not page.get("html"):  # a missing template gives None there: refused, never passed
+                    raise SenderMailRefused(FORMAT_NOT_SUPPORTED, "this print format cannot be mailed from the queue")
     return made
 
 
@@ -240,7 +278,8 @@ class SenderRightsMailContext(getattr(upstream, "SendMailContext", object)):  # 
         return others + list(made.values())
 
     def _store_invoice_copy(self, file_name, content):
-        """Upstream ``_store_file`` (lines 477-499), kept on the queue row: read by System Managers only."""
+        """Upstream ``_store_file`` (lines 477-499), kept on the queue row: read by System Managers, and by
+        the File's owner (the sender, for a mail sent at once), never through the email record."""
         if not frappe.get_system_settings("store_attached_pdf_document"):
             return
         row = self.queue_doc
@@ -256,10 +295,17 @@ class SenderRightsMailContext(getattr(upstream, "SendMailContext", object)):  # 
 class SenderRightsEmailQueue(upstream.EmailQueue):
     _leave_out_invoice_prints = False
 
+    def _items(self) -> list:
+        return json.loads(self.attachments) if self.attachments else []
+
     @property
     def attachments_list(self):
-        items = json.loads(self.attachments) if self.attachments else []
+        """What upstream's mail context reads (its only reader). Should upstream reach it by a path that
+        skips ``send`` (a renamed method), an invoice print is refused while upstream has changed (L3)."""
+        items = self._items()
         if not self._leave_out_invoice_prints:
+            if invoice_prints(items):
+                check_upstream()
             return items
         made_by_us = set(invoice_prints(items))
         return [att for i, att in enumerate(items) if i not in made_by_us]
@@ -268,23 +314,28 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
         parent = getattr(super(), "before_insert", None)
         if parent:
             parent()
-        positions = invoice_prints(self.attachments_list)
+        positions = invoice_prints(self._items())
         if not positions or getattr(frappe.local, "job", None) or _automated(self.communication):
             return
+        log = getattr(frappe.local, "message_log", None)
+        queued = len(log) if isinstance(log, list) else 0
         try:
-            render_as(frappe.session.user, self.attachments_list, positions, make=False)
-        except Exception as exc:  # the refusal itself reaches the sender, not the engine's wrapper
-            refused = refusal_in(exc)
-            if refused is None:
+            render_as(frappe.session.user, self._items(), positions, make=False)
+        except Exception as exc:  # the refusal or short fault itself reaches the sender, not the print error
+            cause = refusal_in(exc) or short_fault_in(exc)  # whose text could carry database words (N3)
+            if cause is None:
                 raise
-            raise refused from None
+            if isinstance(log, list):
+                del log[queued:]
+            raise cause from None
 
     def send(self, smtp_server_instance=None, force_send=False):
-        if not invoice_prints(self.attachments_list):
+        if not invoice_prints(self._items()):
             return super().send(smtp_server_instance=smtp_server_instance, force_send=force_send)
         if not self.can_send_now() and not force_send:
             return
         try:
+            check_upstream()  # before the mail context: a renamed upstream method would skip render_as
             self._send_with_sender_rights(smtp_server_instance)
         except Exception as exc:
             refused = refusal_in(exc)

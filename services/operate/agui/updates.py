@@ -69,9 +69,9 @@ class UpdatesConfig:
     # one company never takes every place
     call_seconds: float = 2.0  # the longest wait for one answer of the verifier, the authorizer or the audit store
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
-    page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
-    # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`). The time a step waits in
-    # its company's line comes on top (`steps.py`)
+    page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll
+    alive_seconds: float = 10.0  # with no bytes for so long while a step waits in its company's line or for a service, a
+    # comment line goes out. The web client gives a stream up after 30 s of silence (`ssePort.ts`)
     undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
     # on when a client reconnects and ends with a decision (`tries.py`); undecided items directly behind a given-up one
     # get one poll each
@@ -409,7 +409,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
     return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep,
-                                                    lambda: cfg.executor(principal.tenant_id)))
+                                                    lambda: cfg.executor(principal.tenant_id), cfg.alive_seconds))
 
 
 def _frame(out):

@@ -55,7 +55,7 @@ def test_one_tenants_hanging_service_shows_it_nothing_and_leaves_the_others_alon
 
 @pytest.mark.parametrize("takes,ends", [(0.02, "RUN_FINISHED"), (0.4, "RUN_ERROR")])
 def test_a_slow_identity_service_fails_streams_only_beyond_the_time_limit(takes, ends):
-    cell = load.Cell("slow", service="identity", takes=takes, ends=ends)
+    cell = load.Cell("slow", slow=(("identity", takes),), ends=ends)
     _, graded = load.measure(cell, call_seconds=0.3, **TINY)
     assert graded["faults"] == []
 

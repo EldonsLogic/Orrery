@@ -194,7 +194,9 @@ def test_nobody_is_told_about_a_record_that_is_gone_or_of_a_kind_nobody_reads(to
 
 
 def test_a_long_name_is_cut_not_dropped(tools):
-    assert notice(rights_for(tools, replace(LEAVE, title="x" * 500))).params == {"name": "x" * 200}
+    rights = rights_for(tools, replace(LEAVE, title="x" * 500))
+    n = notice(rights)
+    assert n.params == {"name": "x" * 200} and rights.authorize(person("hr"), n) == {"name"}
 
 
 @pytest.mark.parametrize("wrong", [{"tenant_id": "t_other"}, {"entity": "task"}, {"id": "rec_2"}])
@@ -202,6 +204,18 @@ def test_a_reader_that_answers_with_another_record_is_a_fault_and_shows_nothing(
     rights = rights_for(tools)
     n = notice(rights)
     rights._record.by_id["rec_1"] = replace(LEAVE, **wrong)
+    with pytest.raises(ValueError):
+        rights.authorize(person("hr"), n)
+    assert type(notice(rights)).__name__ == "Unresolved"
+
+
+@pytest.mark.parametrize("company", ["t_other", None, ""])
+def test_a_plan_of_another_company_is_a_fault_and_gives_no_rights(tools, company):
+    rights = rights_for(tools)
+    n, plan = notice(rights), rights._plan
+    rights._plan = lambda tenant_id: SimpleNamespace(**{**vars(plan(tenant_id)), "tenant_id": company})
+    with pytest.raises(ValueError):
+        rights.surface_roles("t_acme")
     with pytest.raises(ValueError):
         rights.authorize(person("hr"), n)
     assert type(notice(rights)).__name__ == "Unresolved"
@@ -350,6 +364,43 @@ def test_a_role_taken_away_during_any_read_of_the_record_stops_what_follows(worl
     world.deps.updates.authorize.__self__._record = taken_away
     evs, raw = collect(res)
     assert ("Layla" in raw) is (read == 4) and "live.update" not in raw and evs[-1]["code"] == "permission_denied"
+
+
+def test_one_of_two_roles_withdrawn_just_before_the_first_frame_ends_the_stream(world):
+    """The other role still opens the same screen and the same record, so only the changed roles say so."""
+    world.records.by_id.pop("rec_2")
+    token, look, reads = world.sign_in("u_3", "hr", "hr_lead"), world.records.__call__, []
+
+    def withdrawn(*a):
+        reads.append(a[2])
+        if reads.count("rec_1") == 3:  # the look-up, the decision, and now the question before the first frame
+            world.roles.held["t_acme", "u_3"] = ("hr",)
+        return look(*a)
+
+    res = world.stream(token)
+    world.deps.updates.authorize.__self__._record = withdrawn
+    evs, raw = collect(res)
+    assert notes(evs) == [] and "rec_1" not in raw and evs[-1]["code"] == "permission_denied"
+
+
+@pytest.mark.parametrize("read", [2, 3])
+def test_after_a_rename_the_old_name_is_not_sent_and_the_item_is_not_lost(world, read):
+    """The name is read when the item is looked up, and again for the decision and before the first frame."""
+    world.records.by_id.pop("rec_2")
+    look, reads = world.records.__call__, []
+
+    def renamed(*a):
+        reads.append(a[2])
+        if reads.count("rec_1") == read:
+            world.records.by_id["rec_1"] = replace(LEAVE, title="Nadia")
+        return look(*a)
+
+    world.records.asked.clear()
+    res = world.stream(world.sign_in("u_3", "hr"))
+    world.deps.updates.authorize.__self__._record = renamed
+    evs, raw = collect(res)
+    assert [n["params"] for n in notes(evs)] == [{"name": "Nadia"}] and "Layla" not in raw
+    assert evs[-1]["type"] == "RUN_FINISHED" and world.deps.updates.given_up_count == 0
 
 
 def test_a_role_taken_away_while_an_item_is_decided_shows_nothing_of_it(world):

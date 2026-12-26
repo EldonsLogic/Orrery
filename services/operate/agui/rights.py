@@ -41,22 +41,33 @@ class Record:
     deleted: bool = False  # owner and places are the last ones it had; the title is not used
 
 
+class NameChanged(Exception):
+    """The record has another name than the one this item was looked up with. Not a no: the next poll looks it up again."""
+
+
 class FeedRights:
     """The three answers `UpdatesConfig` and `OutboxNotificationFeed` need: `surface_roles`, `resolve`, `authorize`."""
 
     def __init__(self, plan: Callable[[str], Any], record: Callable[[str, str, str], Optional[Record]]):
         self._plan, self._record = plan, record
 
+    def _applied(self, tenant_id: str) -> Any:
+        """The plan every right here is read from. One that is not this company's is a fault that must be seen, not a no."""
+        plan = self._plan(tenant_id)
+        if plan.tenant_id != tenant_id:
+            raise ValueError("the plan is not this company's")
+        return plan
+
     def surface_roles(self, tenant_id: str) -> dict:
         """surface -> the roles it is open to: those that may read at least one kind of record shown there."""
-        tools, out = list(self._plan(tenant_id).tools), {s: set() for s in SURFACES}
+        tools, out = list(self._applied(tenant_id).tools), {s: set() for s in SURFACES}
         for entity, (surface, _) in ENTITIES.items():
             out[surface] |= _audience(_reading(tools, entity))
         return {surface: frozenset(roles) for surface, roles in out.items()}
 
     def resolve(self, tenant_id: str, event: dict) -> Target | None:
         """The roles an event is for and the record's name. Only a first cut: `authorize` decides per person."""
-        entity, tools = event["subject"]["entity"], list(self._plan(tenant_id).tools)
+        entity, tools = event["subject"]["entity"], list(self._applied(tenant_id).tools)
         roles = _audience(_reading(tools, entity))
         if event["type"] == APPROVAL_REQUESTED:
             roles = roles & _approvers(tools, entity)
@@ -69,7 +80,7 @@ class FeedRights:
 
     def authorize(self, principal: Principal, n: Notification) -> frozenset | None:
         """The parts of the text this person may see of this record now, or None: not this record."""
-        tools = list(self._plan(principal.tenant_id).tools)
+        tools = list(self._applied(principal.tenant_id).tools)
         tool, held = _reading(tools, n.entity), frozenset(principal.role_ids)
         scopes = {scope for role, scope in _readers(tool).items() if role in held}
         if len(scopes) != 1 or None in scopes:  # no role that reads it, a scope we cannot apply, or roles whose scopes
@@ -83,7 +94,11 @@ class FeedRights:
         if removal:
             return frozenset()
         shown = filter_result(tool, tuple(principal.role_ids), {record.title_field: record.title})
-        return frozenset({"name"} if record.title and shown.get(record.title_field) == record.title else ())
+        if not record.title or shown.get(record.title_field) != record.title:
+            return frozenset()
+        if n.params.get("name") != record.title[:MAX_PARAM_CHARS]:  # renamed since: the old name may say what this person
+            raise NameChanged  # was never to read
+        return frozenset({"name"})
 
     def _read(self, tenant_id: str, entity: str, record_id: str, removal: bool) -> Record | None:
         """The record; None if it is gone, or for a removal, if it is there (restored since) or nothing is known of it."""

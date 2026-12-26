@@ -3,8 +3,12 @@ import asyncio
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
+
+from agui.streaming import ALIVE, Pause, UpdatesStream
 
 from conftest import HOST, make  # noqa: F401  (make is a fixture)
 from test_updates import FakeFeed, _need_web_stack, cfg_for, note, updates
@@ -65,6 +69,101 @@ def test_waiting_streams_hold_no_worker_thread(make):
     workers = asyncio.run(run())
     assert len(pinged) == n and 1 <= workers <= 2
     assert cfg._open == {}  # cancelled streams give every slot back
+
+
+@pytest.mark.parametrize("waits", ["for a service", "in the line of its company"])
+def test_a_stream_says_that_it_is_alive_while_its_next_frame_takes_long(make, waits):
+    """The step goes on only after a comment line has arrived, so the line came while it still waited."""
+    deps, _ = make()
+    entered, leave = threading.Event(), threading.Event()
+
+    class Slow(FakeFeed):
+        def read(self, *a):
+            if waits == "for a service":
+                entered.set()
+                leave.wait(10)
+            return super().read(*a)
+
+    cfg = cfg_for(Slow([note(1)]), poll_seconds=0, feed_seconds=20, alive_seconds=0.01)
+    if waits == "in the line of its company":
+        entered.set()
+        for _ in range(cfg.steps.share):
+            cfg.executor("t_acme").submit(leave.wait, 10)
+    res = open_stream(deps, cfg, polls=1)
+
+    async def run():
+        got, alive = [], 0
+        async for frame in res.body.aiter():
+            if frame == ALIVE:
+                alive += entered.is_set() and not leave.is_set()
+                if alive == 2:  # and again after the same time
+                    leave.set()
+            else:
+                got.append(frame)
+        return b"".join(got), alive
+
+    raw, alive = asyncio.run(run())
+    assert alive == 2 and raw.count(b"data: ") == raw.count(b"\n\n") == 4  # started, the item's two frames, finished
+    assert b"notification.new" in raw and b"RUN_FINISHED" in raw and cfg._open == {}
+
+
+def test_the_time_to_a_comment_line_is_counted_from_the_last_bytes(monkeypatch):
+    """On a clock that only the waits and the pause move. The steps take 4, 3, 23 and 0 s; the pause takes 2 s."""
+    now, takes, timeouts, real = [0.0], [4, 3, 23, 0], [], asyncio
+
+    async def wait(steps, timeout):
+        timeouts.append(timeout)
+        assert len(timeouts) < 20, "it never stops asking"
+        spent = min(timeout, takes[0])
+        now[0], takes[0] = now[0] + spent, takes[0] - spent
+        if takes[0]:
+            return set(), steps
+        takes.pop(0)
+        return await real.wait(steps)
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    def loop():
+        return SimpleNamespace(time=lambda: now[0], run_in_executor=real.get_running_loop().run_in_executor)
+
+    monkeypatch.setattr("agui.streaming.asyncio", SimpleNamespace(wait=wait, sleep=sleep, get_running_loop=loop))
+
+    async def run(stream):
+        return [(now[0], frame) async for frame in stream.aiter()]
+
+    with ThreadPoolExecutor(1) as pool:
+        steps = (item for item in (b"one", Pause(2), b"two"))
+        got = real.run(run(UpdatesStream(steps, lambda: None, None, lambda: pool, 10)))
+    assert got == [(4, b"one"), (14, ALIVE), (24, ALIVE), (32, b"two")]
+    assert timeouts == [10, 10, 5, 10, 10, 10]  # the third step began 5 s after the last bytes
+
+
+def test_a_client_that_leaves_at_a_comment_line_gives_the_slot_back_once_the_step_ends(make):
+    deps, _ = make()
+    entered, leave = threading.Event(), threading.Event()
+
+    class Slow(FakeFeed):
+        def read(self, *a):
+            entered.set()
+            leave.wait(10)
+            return []
+
+    cfg = cfg_for(Slow(), poll_seconds=0, feed_seconds=20, alive_seconds=0.01)
+    res = open_stream(deps, cfg)
+
+    async def run():
+        frames = res.body.aiter()
+        async for frame in frames:
+            if frame == ALIVE and entered.is_set():
+                break
+        await frames.aclose()
+        held = dict(cfg._open)
+        leave.set()
+        await until(lambda: not cfg._open)
+        return held
+
+    assert asyncio.run(run()) == {KEY_U1: 1} and cfg._open == {}
 
 
 def test_cancel_while_a_step_is_running_releases_once_the_step_ends(make):

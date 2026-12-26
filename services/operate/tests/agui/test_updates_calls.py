@@ -323,12 +323,14 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
     assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-connect"]
 
 
-def test_the_default_limits_together_stay_under_the_silence_the_web_client_accepts():
-    """The longest way from one frame to the next: the pause, the screen map, the identity check, the feed, a full page,
-    and the last item of it (identity and record check, twice, the audit of a refusal and a minute's count of checks).
-    A stream that waits in the line of its own company can be silent for longer (ADR-0097 item 9)."""
+def test_the_default_limits_stay_under_the_silence_the_web_client_accepts():
+    """A comment line comes `alive_seconds` after the last bytes, or right after a pause that has begun by then, whatever
+    the services and the line of the company take. A stream that is not in a line has its next frame in that time too: the
+    pause, the screen map, the identity check, the feed, a full page, and the last item of it (identity and record check,
+    twice, the audit of a refusal and a minute's count of checks)."""
     cfg = cfg_for(FakeFeed())
-    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
+    assert 0 < cfg.alive_seconds and cfg.alive_seconds + cfg.poll_seconds < 30 / 2  # ssePort.ts, idleTimeoutMs; one may get lost
+    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30
 
 
 def test_three_tenants_whose_services_hang_leave_threads_for_another_one(hang):

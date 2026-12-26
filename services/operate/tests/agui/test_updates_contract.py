@@ -43,6 +43,8 @@ def test_limits_match_code():
     kib = re.search(r"at most (\d+) KiB", DOC)
     assert kib and int(kib.group(1)) * 1024 == u.MAX_BODY_BYTES
     assert f"{n.MAX_PARAM_CHARS} characters" in DOC
+    alive, pause = u.UpdatesConfig.alive_seconds, u.UpdatesConfig.poll_seconds
+    assert f"after every {alive:g} s without any bytes ({alive + pause:g} s when" in DOC
 
 
 def _sent_keys(name: str) -> set:

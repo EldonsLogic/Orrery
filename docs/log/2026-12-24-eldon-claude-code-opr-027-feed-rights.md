@@ -137,6 +137,38 @@ Worse than before, and the price of the share: the streams of a company with a s
 - Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK. The branch merges cleanly with main at e6cd9d90 and with #1011.
 - The change for one rule is prepared and not made: `rights.py` does not import `toolapi.authorize`, since #1011 is not on main.
 
+## Two reads of c176b90e (2026-12-26, Claude Sonnet 5.6 on Eldon's side, Claude Sonnet 5.5 on the partner's side), worked in by Claude Opus 5.6
+Both passed, with these points to close. M1, L1 and L3 were shown first by a test or a cell that failed.
+- M1, `rights.py`: a plan of another company, or without one, was used. Every right is read through `_applied` now, which refuses a plan whose `tenant_id` is not the one that was asked for. It is a fault and not a no: a screen does not open or ends as failed, and an item is undecided.
+- L1, `streaming.py`: nothing was sent while a step waited or ran. With an identity service at 1.9 s and record reads at 0.9 s a stream was silent for 33.1 s, over the 30 s of the web client. Now a comment line goes out when 10 s have passed without bytes and a step still waits or runs (`alive_seconds`). The combination is a cell of the load run. ADR-0097 item 9, `contracts/updates-stream.md` and the comment in `web/app/src/updates/ssePort.ts` say what comes when, and that the wait itself is as long as before.
+- L2, `updates.py`: the check that the roles are unchanged before a frame had no test. New: one of two roles is withdrawn just before the first frame. The check held; without it the test is red.
+- L3, `rights.py`: after a rename the old name could go out for one poll. Closed in code: the item is undecided then, and the next poll looks it up again and sends the new name. To leave the name out instead would have dropped the item when the rename falls between the decision and the frame. Price: the alert `authorize_failed` fires for it, with `NameChanged` in the log line.
+- L4: the question of ADR-0097 item 11 is Q-1006 now, open on both sides, and stands in item 8 and on the plan row.
+- For the change to one rule for places (above): `plan = self._plan(principal.tenant_id)` in step 2 is `plan = self._applied(principal.tenant_id)` now. The rest is as written. It stays prepared and is not made.
+
+Load, all cells again on this code, one run each on the same laptop. Every cell passes. "Silence" is the time without any byte, which is what the web client counts; "wait" is the time a screen waited for a frame.
+
+| Cell | Event to screen, 95 of 100 | Longest silence | Longest wait for a frame | Failed streams of ten |
+|---|---|---|---|---|
+| healthy | 2.32 s | 2.3 s | 2.3 s | - |
+| services four times slower | 3.22 s | 2.9 s | 2.9 s | - |
+| one company's record reads hang | 2.32 s | 3.1 s | 3.1 s | 0 |
+| one company's identity checks hang | 2.32 s | 4.0 s | 4.0 s | 10 |
+| one company's record reads fail for 5 s | 2.29 s | 2.3 s | 2.3 s | 0 |
+| one company's identity 1.9 s and record reads 0.9 s (new) | 2.32 s | 10.0 s (33.1 s before) | 33.1 s (33.1 s before) | 0 |
+| one company's identity 0.7 s | 2.31 s | 8.7 s | 8.7 s | 0 |
+| one company's identity 1.5 s | 2.31 s | 10.0 s | 15.9 s | 0 |
+| one company's identity 1.9 s | 2.32 s | 10.0 s | 19.5 s | 0 |
+| one company's identity 2 s (the time limit) | 2.31 s | 8.1 s | 8.1 s | 10 |
+
+The first column is what the other companies get. The slow company's screens are as late as before; only their connection is no longer given up. The stand-ins leave two things out: the identity service is asked once per check where the real one is asked for the person and for the roles, and no numbers of repeated checks are written. Both look-ups of the real one share the one limit of 2 s, so a time in the table stands for the two together. The script says what is left out.
+
+Checks:
+- agui: 530 passed, 2 skipped (one is `test_updates_places.py`, which waits for #1011). `services/operate/tests` complete: 5,125 passed, 2 skipped; its memory tests: 174 passed. Contract tests: 1,362 passed. Identity tests: 731 passed. Web, `app/src/updates`: 115 passed, one of them new (a comment line keeps the stream open and is no frame).
+- 14 lines of this round taken out or changed once each: 9 turned a test red at once. For four no test did: the time to a comment line is counted from the last bytes (three places in `streaming.py`), and a name that was cut to its length is still the same name. Each has a test now and is red. The last one, the empty line after the comment, makes no difference to a client.
+- Merged tree with #1011 at 7fe87ea6 again: with the prepared change for one place rule all tests of `services/operate` pass (5,319 passed, 1 skipped); without it the same five are red as before.
+- Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK. Merges cleanly with main at e6cd9d90.
+
 ## Tokens or cost
 Unknown.
 

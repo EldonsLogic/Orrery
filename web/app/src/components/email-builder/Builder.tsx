@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Icon, Select, TextField, VisuallyHidden } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { cx } from '../../ui/cx';
 import control from '../../ui/control.module.css';
 import { Field } from '../../ui/Field';
@@ -50,6 +51,7 @@ export function Builder({
   initial, userName, roleIds, initialStep = 'design',
 }: { initial: Template; userName: string; roleIds: ReadonlyArray<string>; initialStep?: 'design' | 'send' }) {
   const t = useTranslations('emailBuilder');
+  const tg = useTranslations('shell.group');
   const locale = useLocale() as Lang;
   const [template, setTemplate] = useState<Template>(initial);
   // Follows the screen until a person picks: the page is prerendered in Arabic and may switch to English after it loads.
@@ -428,7 +430,7 @@ export function Builder({
               </ul>
               {waiting ? (
                 <>
-                  <Alert tone="success">{t('send.requested')}</Alert>
+                  {onlineDemo() ? <Alert tone="info">{tg('notSaved')}</Alert> : <Alert tone="success">{t('send.requested')}</Alert>}
                   <Button variant="secondary" onClick={() => setApproval('none')}>{t('send.cancel')}</Button>
                 </>
               ) : (

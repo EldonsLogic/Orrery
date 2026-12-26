@@ -89,13 +89,15 @@
 }
 
 .stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  /* A card is never narrower than its total: a long one moves the next card down, so no figure is cut before approval. */
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0;
 }
 
 .stat {
+  flex: 1 1 calc(var(--space-8) * 3);
   display: grid;
   gap: var(--space-0_5);
   padding: var(--space-2);
@@ -155,6 +157,19 @@
 
 .confirm {
   margin: 0;
+}
+
+/* The cards start-align their content; the reason takes a whole sentence. */
+.reason {
+  justify-self: stretch;
+  max-inline-size: var(--measure);
+}
+
+.emptyLine {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  color: var(--color-text-muted);
+  text-align: center;
 }
 
 .actions {
@@ -228,6 +243,10 @@
   border-block-end: var(--hairline);
 }
 
+.slipTitle {
+  font-weight: var(--text-strong-weight);
+}
+
 .draft {
   align-self: start;
   padding: var(--space-0_5) var(--space-1);
@@ -265,7 +284,7 @@
 .slipTable td {
   padding-block: var(--space-1);
   border-block-end: var(--hairline);
-  font-weight: 400;
+  font-weight: var(--text-body-weight);
 }
 
 .slipTable th {
@@ -295,4 +314,86 @@
 .netPay strong {
   font-family: var(--font-heading);
   font-size: var(--text-h2-size);
+}
+
+/* A table narrower than this shows each person's amounts and payslip under the name, with nothing to scroll sideways. */
+.lines {
+  container-type: inline-size;
+}
+
+/* The link beside the approval buttons lands here, clear of the top bar. */
+.people {
+  min-inline-size: 0;
+  scroll-margin-block-start: var(--shell-bar-offset, 0rem);
+}
+
+.phoneOnly {
+  display: none;
+}
+
+.pay {
+  margin: 0;
+}
+
+.payRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-1);
+}
+
+.payRow dd {
+  margin: 0;
+}
+
+.payRow:last-child {
+  font-size: var(--text-body-size);
+  font-weight: var(--text-strong-weight);
+}
+
+@container (width < 36rem) {
+  .wide {
+    display: none;
+  }
+
+  .phoneOnly {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-0_5);
+    padding-block: var(--space-0_5);
+  }
+
+  .phoneOnly dl {
+    justify-self: stretch;
+  }
+}
+
+/* Phones: the three totals stand close together, so the warnings and the decision come sooner. */
+@media screen and (width < 37.5rem) {
+  .stats {
+    gap: var(--space-1);
+  }
+
+  .stat {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-block: var(--space-1);
+  }
+}
+
+/* Names, job titles and the typed reason may come without a space: they break inside their place. Amounts never do. */
+.page tbody th,
+.person,
+.issue > span,
+.confirm,
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.issue > span,
+.facts > div {
+  min-inline-size: 0;
 }

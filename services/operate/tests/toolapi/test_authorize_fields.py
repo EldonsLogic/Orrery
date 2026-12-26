@@ -66,7 +66,7 @@ def test_a_hidden_field_of_a_row_is_never_shown(bp, tmp_path, how):
             w.call("rep", "sales_order.list", {})["result"]["rows"][0],
             w.call("rep", "sales_order.update", order(w, "sales_order.update"))["result"]]
     for record in seen:
-        assert len(record["lines"]) == 2 and all(set(x) == {"item", "quantity", "line_total", "description"} for x in record["lines"])
+        assert len(record["lines"]) == 2 and all(set(x) == {"item", "quantity", "description"} for x in record["lines"])
     assert w.call("boss", "sales_order.get", {"id": "SO"})["result"]["lines"][1]["unit_price"] == PRICE
 
 

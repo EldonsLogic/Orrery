@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from .gen_util import is_transition_tool
+from .made_of import UNKNOWN, rows_of
 from .result import SET_VERSION, canonical
 
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")
@@ -77,9 +78,26 @@ def _field_list(v) -> bool:
             and all(len(x.split(".")) <= 2 and all(_ID.match(i) for i in x.split(".")) for x in v))
 
 
+def _marks(fields: dict, add, p) -> None:
+    """Every field that is no table of rows says what it is made of (`made_of.py`): `*` or fields beside it, sorted."""
+    for name, s in fields.items():
+        if isinstance(s, dict) and rows_of(s) is None:
+            made = s.get("x-made-of")
+            if not (isinstance(made, list) and all(isinstance(x, str) and (x == UNKNOWN or x in fields) for x in made)
+                    and made == sorted(set(made))):
+                add("TAPI-SHAPE-005", f"{p}/{name}/x-made-of", "must list what the field is made of")
+
+
 def _row_tables(t, props: dict, add, p) -> None:
     """Each table of rows inside the record says which entity its rows are made of (0.3.0): who may see a field depends on
-    it. The `rows` of a list are the records themselves."""
+    it, and on what the field itself is made of. The `rows` of a list are the records themselves."""
+    decides = str(t.get("name")).endswith(".get")  # the answer of `get` is what `authorize.py` reads the marks from
+    if decides and isinstance(props, dict):
+        _marks(props, add, p)
+        for name, s in props.items():
+            rows = rows_of(s) if isinstance(s, dict) else None
+            if isinstance(rows, dict):
+                _marks(rows, add, f"{p}/{name}/items/properties")
     if str(t.get("name")).endswith(".list"):
         rows = props.get("rows")
         record = rows.get("items") if isinstance(rows, dict) else None
@@ -154,13 +172,15 @@ def _requires(t, add, p) -> list:
     return roles
 
 
-def _field_access(fa, roles, add, p) -> None:
+def _field_access(fa, roles, add, p, any_role=False) -> None:
+    """`any_role`: the hide rules of `get` also name roles that may not read the record."""
     if not _keys(fa, FIELD_ACCESS_KEYS, add, p, "field_access"):
         return
     for k in sorted(FIELD_ACCESS_KEYS):
         m = fa[k]
-        if not (isinstance(m, dict) and set(m) <= set(roles)
-                and all(_field_list(v) for v in m.values())):
+        ours = isinstance(m, dict) and (set(m) <= set(roles) or any_role and k == "hidden_by_role"
+                                        and all(isinstance(r, str) and _ID.match(r) for r in m))
+        if not (ours and all(_field_list(v) for v in m.values())):
             add("TAPI-SHAPE-005", f"{p}/{k}", "must map the tool's roles to sorted lists of distinct field ids")
 
 
@@ -218,6 +238,6 @@ def check_tool_shape(t: dict, add, p: str) -> None:
         return
     _approval(t.get("approval"), add, p + "/approval",
               frozenset({"per_transition"}) if "transitions" in want else frozenset())
-    _field_access(t.get("field_access"), roles, add, p + "/field_access")
+    _field_access(t.get("field_access"), roles, add, p + "/field_access", str(t.get("name")).endswith(".get"))
     if "transitions" in want:
         _transitions(t, roles, add, p)

@@ -16,6 +16,8 @@ ROW = {"type": "object", "additionalProperties": False, "properties": {
     "id": {"type": "string"}, "employee_name": {"type": "string"}, "department": {"type": "string"},
     "mobile": {"type": "string"}, "basic_salary": {"type": "number"}, "iqama_number": {"type": "string"},
     "bank_account_no": {"type": "string"}, "private_note": {"type": "string"}}}
+for _field in ROW["properties"].values():
+    _field["x-made-of"] = []  # typed by a person, as a generated tool says
 EMPLOYEE_GET = {"name": "employee.get", "entity": "employee", "output_schema": ROW, "risk_class": "R0",
                 "agent_creatable": True, "requires": {"roles": ["hr", "manager"]}, "description": "employee",
                 "input_schema": {"type": "object"},
@@ -39,8 +41,9 @@ def test_hidden_by_any_caller_role_is_dropped():
 
 
 def test_a_hidden_field_of_a_row_is_dropped_from_the_rows_only():
-    row = {"type": "object", "properties": {"note": {"type": "string"}, "city": {"type": "string"}}}
-    schema = {"type": "object", "properties": {**ROW["properties"], "note": {"type": "string"}, "trips": {"type": "array", "items": row}}}
+    typed = {"type": "string", "x-made-of": []}
+    row = {"type": "object", "properties": {"note": typed, "city": typed}}
+    schema = {"type": "object", "properties": {**ROW["properties"], "note": typed, "trips": {"type": "array", "items": row}}}
     get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}}}
     rows = {**get, "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": schema}}}}
     record = {"id": "EMP-7", "note": "shown", "trips": [{"note": "CANARY", "city": "Jeddah"}]}

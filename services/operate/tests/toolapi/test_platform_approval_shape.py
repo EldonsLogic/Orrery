@@ -152,11 +152,20 @@ def test_unknown_nested_key_refused(defs, key):
     {"hidden_by_role": {"owner": [1]}, "read_only_by_role": {}},
     {"hidden_by_role": {"owner": ["amount", "amount"]}, "read_only_by_role": {}},
     {"hidden_by_role": {"owner": []}, "read_only_by_role": {}},
-    {"hidden_by_role": {"nobody_has_this_role": ["amount"]}, "read_only_by_role": {}},
+    {"hidden_by_role": {}, "read_only_by_role": {"nobody_has_this_role": ["amount"]}},
+    {"hidden_by_role": {"No role id": ["amount"]}, "read_only_by_role": {}},
 ])
 def test_field_access_shape(defs, bad):
     entity_tool(defs, "get")["field_access"] = bad
     assert rechecked(defs) & {"TAPI-SHAPE-004", "TAPI-SHAPE-005"}
+
+
+def test_only_get_names_the_rule_of_a_role_that_may_not_read(defs):
+    rule = {"hidden_by_role": {"another_role": ["amount"]}, "read_only_by_role": {}}
+    entity_tool(defs, "get")["field_access"] = rule
+    assert not rechecked(defs) & {"TAPI-SHAPE-004", "TAPI-SHAPE-005"}
+    entity_tool(defs, "list")["field_access"] = rule
+    assert "TAPI-SHAPE-005" in rechecked(defs)
 
 
 @pytest.mark.parametrize("bad", [None, "x", {}, {"type": "array"}, {"type": "object", "properties": []}])

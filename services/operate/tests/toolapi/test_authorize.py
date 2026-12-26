@@ -296,24 +296,30 @@ def test_every_place_of_a_record_has_to_fit(bp, tmp_path):
 
 
 def own_place_rules(services):
-    """The product modules under `services` that decide about the places of a record without the rule of the tool calls:
-    in `operate` they keep places in a form of their own, or they read them, or anywhere they hold the live feed's rights
-    (`FeedRights`), and do not call `reads` of `toolapi.authorize`. Found by what is in the file, so a move changes nothing."""
-    out = []
+    """The product modules under `services` that decide about the places of a record without the rule of the tool calls.
+    A module that holds the live feed's rights (`FeedRights`) calls `reads` of `toolapi.authorize` and does nothing else
+    with places: it hands them over (`RecordFacts(places=...)`). In `operate` nobody else reads or keeps places at all,
+    also not by name in a text (`getattr`, a key of a dict). Found by what is in the file, so a move changes nothing."""
+    out, kinds = [], {"branch", "warehouse", "department", "parent"}
     for path in sorted(services.rglob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        inside = path.relative_to(services).parts
+        text, inside = path.read_text(encoding="utf-8"), path.relative_to(services).parts
         if "tests" in inside or inside[-2:] == ("toolapi", "authorize.py") or not re.search(r"\bplaces\b|FeedRights", text):
             continue
         nodes = list(ast.walk(ast.parse(text)))
+        feed = any(isinstance(n, ast.ClassDef) and n.name == "FeedRights" for n in nodes)
+        if not feed and inside[0] != "operate":  # `places` elsewhere are the digits after a decimal point
+            continue
         shared = {a.asname or a.name for n in nodes if isinstance(n, ast.ImportFrom) and n.module == "toolapi.authorize"
-                  for a in n.names if a.name == "reads"}
-        asks = any(isinstance(n, ast.Call) and getattr(n.func, "id", None) in shared for n in nodes)
-        here = inside[0] == "operate"  # `places` elsewhere are the digits after a decimal point
-        keeps = here and any(isinstance(n, ast.AnnAssign) and getattr(n.target, "id", None) == "places" for n in nodes)
-        judges = any(here and isinstance(n, ast.Attribute) and n.attr == "places"
-                     or isinstance(n, ast.ClassDef) and n.name == "FeedRights" for n in nodes)
-        if keeps or judges and not asks:
+                  for a in n.names if a.name in ("reads", "RecordFacts")}
+        calls = [n for n in nodes if isinstance(n, ast.Call) and getattr(n.func, "id", None) in shared]
+        handed = {id(k.value) for n in calls for k in n.keywords if k.arg == "places"}
+        asks = any(n.func.id not in ("RecordFacts",) for n in calls)
+        touches = any(isinstance(n, ast.Attribute) and n.attr == "places" and id(n) not in handed
+                      or isinstance(n, ast.AnnAssign) and getattr(n.target, "id", None) == "places"
+                      or isinstance(n, ast.Constant) and n.value == "places" for n in nodes)
+        decides = feed and any(isinstance(n, ast.Constant) and n.value in kinds or isinstance(n, (ast.Name, ast.alias))
+                               and "LOCATION" in (getattr(n, "id", None) or getattr(n, "name", "")).upper() for n in nodes)
+        if touches or decides or feed and not asks:
             out.append("/".join(inside))
     return out
 
@@ -325,6 +331,10 @@ def test_the_live_feed_has_no_place_rule_of_its_own():
     assert own_place_rules(OPERATE.parent) == []
 
 
+ASKS = ("from toolapi.authorize import RecordFacts, reads\n\nclass FeedRights:\n"
+        "    def authorize(self, plan, r, scope, person):\n")
+
+
 @pytest.mark.parametrize("name", ["agui/rights.py", "agui/feed/who.py"])
 @pytest.mark.parametrize("text,own", [
     ("class Record:\n    places: tuple = ()\n\nclass FeedRights:\n    pass", True),
@@ -332,7 +342,13 @@ def test_the_live_feed_has_no_place_rule_of_its_own():
     ("from toolapi.authorize import AppliedPlan\n\nclass FeedRights:\n    pass", True),
     ("from toolapi.authorize import reads\n\nclass FeedRights:\n    pass", True),  # imported and not asked
     ("from toolapi.authorize import RecordFacts, reads\n\nclass Record(RecordFacts):\n    title: str = ''\n\nclass FeedRights:\n"
-     "    def authorize(self, plan, r, scope, person):\n        return reads(plan, RecordFacts(places=r.places), scope, person)", False)])
+     "    def authorize(self, plan, r, scope, person):\n        return reads(plan, RecordFacts(places=r.places), scope, person)", False),
+    # asks the shared rule and decides by itself too, or reads the places in another way
+    (ASKS + "        return r.places == () or reads(plan, RecordFacts(places=r.places), scope, person)", True),
+    (ASKS + "        return scope.type == 'branch' or reads(plan, RecordFacts(places=r.places), scope, person)", True),
+    (ASKS + "        return scope.type in _LOCATION_SCOPES or reads(plan, RecordFacts(places=r.places), scope, person)", True),
+    (ASKS + "        return reads(plan, RecordFacts(places=()), scope, person) or bool(getattr(r, 'places'))", True),
+    ("def inside(scope, record):\n    return set(record['places']) <= set(scope.values)", True)])
 def test_a_place_rule_beside_this_one_is_found_wherever_it_sits(tmp_path, name, text, own):
     path = tmp_path / "operate" / name
     path.parent.mkdir(parents=True)
@@ -470,7 +486,10 @@ def test_an_export_leaves_only_with_the_whole_company_and_no_hidden_field(bp, tm
     args = args_for(world.tool("item.export"))
     assert code(world.call("branch", "sales_order.export", args)) == "permission_denied"
     assert code(world.call("books", "item.export", args)) == "permission_denied"
-    assert code(world.call("books", "customer.export", args)) == code(world.call("boss", "item.export", args)) == "ok"
+    assert code(world.call("books", "sales_order.export", args)) == code(world.call("boss", "item.export", args)) == "ok"
+    # the plan does not say what a customer's code is made of, so it is hidden from whom anything is hidden (item 14)
+    assert code(world.call("books", "customer.export", args)) == "permission_denied"
+    assert code(world.call("boss", "customer.export", args)) == "ok"
     # a report could show the hidden price
     report = next(r["id"] for r in bp["reports"] if "accountant" in r["visibleToRoles"])
     assert code(world.call("books", "report.run", {"report_id": report})) == "permission_denied"

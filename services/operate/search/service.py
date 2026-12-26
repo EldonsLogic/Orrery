@@ -159,7 +159,7 @@ class SearchService:
         roles = _caller_roles(tool, role_ids)
         if not roles:
             return None
-        hidden = _hidden(tool, role_ids)
+        hidden = _hidden(tool, role_ids, self.defs.values())
         if hidden is None:
             raise SearchError("definition_invalid")  # malformed hidden-field metadata: refuse, never search without it
         props = _record_props(tool)
@@ -211,7 +211,7 @@ class SearchService:
             kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows
                     if r.get("status") == "pending"]  # decided approvals and nested payloads dropped
         else:
-            out = filter_result(plan.tool, role_ids, {"rows": rows})
+            out = filter_result(plan.tool, role_ids, {"rows": rows}, self.defs.values())
             kept = [] if out == WITHHELD or not isinstance(out, dict) else out.get("rows") or []
         hits = []
         for r in kept:

@@ -83,6 +83,33 @@ def rules(bp, role, entity, key, rows=True):
     return out
 
 
+def with_made(bp, role, entity, hide):
+    """`hide`, and what the plan's words make out of it, read from the Blueprint: a field that is only read or computed is
+    made of its inputs and, on a record with rows, of the rows. Without inputs, or as a number made of texts only, it may
+    be made of anything the plan hides from this role."""
+    kinds = {e["id"]: {f["id"]: f for f in e.get("fields") or []} for e in bp["entities"]}
+    tables, hide = rows_of(bp, entity), set(hide)
+    anything = any(rules(bp, role, e, "hiddenFields") for e in kinds if may_read(bp, role, e))
+    parts = [("", kinds[entity], tables)] + [(f"{r}.", kinds[t], {}) for r, t in tables.items()]
+    for _ in range(sum(len(fields) for _, fields, _ in parts)):
+        for at, fields, rows in parts:
+            for f, s in fields.items():
+                inputs = s.get("computed", {}).get("inputs", []) if s.get("computed") or s.get("readOnly") else None
+                if inputs is None or f == "total_stock":  # ADR-0153 item 11
+                    continue
+                number = s["type"] in ("money", "decimal", "percent", "integer")
+                dark = not inputs or number and all(fields[i]["type"] in ("string", "text", "select", "boolean") for i in inputs)
+                if dark and (anything or hide) or any(at + i in hide for i in inputs) \
+                        or any(h == r or h.startswith(f"{r}.") for r in rows for h in hide):
+                    hide.add(at + f)
+    return hide
+
+
+def may_read(bp, role, entity):
+    return any(p["entity"] == entity and "read" in p["actions"]
+               for p in next(x for x in bp["roles"] if x["id"] == role)["permissions"])
+
+
 def names(record):
     """`customer`, `lines`, `lines.unit_price`: every field name in arguments or in a record."""
     rows = {k: v for k, v in record.items() if isinstance(v, list)}
@@ -260,6 +287,7 @@ def test_field_rules_on_records_and_their_rows(tmp_path, name, how):
                 continue
             world.data.put(eid, "IN", owner=user, assignees=(user,), places=inside[:1])  # also where the plan has no place
             hide, lock = rules(bp, rid, eid, "hiddenFields"), rules(bp, rid, eid, "readOnlyFields")
+            hide = with_made(bp, rid, eid, hide)
             full = {**fill(get["output_schema"]), "id": "IN", "version": 1}
             for tool, args, answer in ((f"{eid}.get", {"id": "IN"}, full), (f"{eid}.list", {}, {"rows": [full]})):
                 world.data.result = answer

@@ -2,7 +2,8 @@
 
 Source of truth is the generated Tool API definition (toolapi/generate.py `field_access`, from the Blueprint's
 `hiddenFields` and `visibleToRoles`), not a second reading of the Blueprint. A field hidden from any of the caller's
-roles is dropped (the union of the roles' hidden fields: the strictest reading). Salary, identity and bank fields
+roles is dropped (the union of the roles' hidden fields: the strictest reading), and so is what code makes out of it
+(`toolapi/made_of.py`). Salary, identity and bank fields
 are dropped for everyone (words that are ordinary outside HR, such as `deduction` or `visa`, only on HR
 entities), and a whole payroll or identity document is withheld. Keys the tool's output schema does not declare are
 dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, no caller role in
@@ -11,6 +12,7 @@ This is defence in depth: the Tool API's own field stripping (OPR-004) stays the
 from __future__ import annotations
 
 from toolapi.classify import schema_sensitivity, tokens
+from toolapi.made_of import rows_of, with_made
 
 from . import policy as P
 from .mask import mask
@@ -49,21 +51,53 @@ def field_class(name, schema=None, entity=None) -> str | None:
         schema_sensitivity(name, schema or {})
 
 
-def _hidden(tool_def: dict, role_ids) -> frozenset | None:
-    fa = tool_def.get("field_access")
+def _ruled(tool_def: dict, role_ids) -> set | None:
+    """What a rule of one of these roles hides in this tool; None when the rules cannot be read."""
+    fa, out = tool_def.get("field_access"), set()
     by_role = fa.get("hidden_by_role") if isinstance(fa, dict) else None
-    req = tool_def.get("requires").get("roles") if isinstance(tool_def.get("requires"), dict) else None
-    if not isinstance(by_role, dict) or not isinstance(role_ids, (list, tuple)) or not role_ids \
-            or not all(isinstance(r, str) and r for r in role_ids) or not isinstance(req, list) \
-            or not all(isinstance(r, str) for r in req) or not set(role_ids) & set(req):
-        return None  # no roles, a malformed one, or none the tool grants (`requires.roles`): nothing is shown
-    out = set()
+    if not isinstance(by_role, dict):
+        return None
     for rid in role_ids:
         v = by_role.get(rid, [])
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             return None
         out.update(v)
-    return frozenset(out)
+    return out
+
+
+def _hidden(tool_def: dict, role_ids, tools=None) -> frozenset | None:
+    """The fields to keep from a caller with these roles: by a rule, or made of something hidden. `tools` are all
+    definitions of the plan; with them the rules on other records count too, as in a tool call (ADR-0153 item 14)."""
+    req = tool_def.get("requires").get("roles") if isinstance(tool_def.get("requires"), dict) else None
+    if not isinstance(role_ids, (list, tuple)) or not role_ids \
+            or not all(isinstance(r, str) and r for r in role_ids) or not isinstance(req, list) \
+            or not all(isinstance(r, str) for r in req) or not set(role_ids) & set(req):
+        return None  # no roles, a malformed one, or none the tool grants (`requires.roles`): nothing is shown
+    out, entity, telling = _ruled(tool_def, role_ids), tool_def.get("entity"), set()
+    if out is None:
+        return None
+    anything = bool(out)
+    try:
+        for t in tools or ():
+            if not isinstance(t.get("entity"), str) or t.get("name") != f"{t['entity']}.get":
+                continue
+            rules = _ruled(t, role_ids)  # `get` holds every rule there is on a record
+            if rules is None:
+                return None
+            unread = not set(role_ids) & set(t["requires"]["roles"])
+            if rules or unread and any(t["field_access"]["hidden_by_role"].values()):
+                telling.add(t["entity"])
+            anything = anything or bool(rules)
+            out |= rules if t["entity"] == entity else set()
+        if not anything and not telling:
+            return frozenset()
+        shown = tool_def["output_schema"]
+        listed = shown["properties"].get("rows") if "id" not in shown["properties"] else None
+        record = listed["items"] if listed and rows_of(listed) is not None else shown
+        return frozenset(with_made(record, out, entity, anything=anything,
+                                   hides=lambda other: tools is None or other in telling))
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def _keep(value, schema, hidden: frozenset, depth: int, entity=None, inside: str = ""):
@@ -161,10 +195,11 @@ def _walk_keys(value, depth: int, seen: dict, in_columns: bool, header: bool):
     raise ValueError("not JSON")
 
 
-def filter_result(tool_def, role_ids, result):
+def filter_result(tool_def, role_ids, result, tools=None):
     """The part of a tool result this caller's AI context or search may hold. The reviewed tools with no entity
     (policy.ENTITYLESS_TOOLS, `entity` present and None) get the key-only filter; their text is still masked before a
-    model call. Anything else without an entity, and anything malformed, is withheld."""
+    model call. Anything else without an entity, and anything malformed, is withheld. `tools`: all definitions of the plan,
+    from a caller that holds them (`_hidden`)."""
     if not isinstance(tool_def, dict) or "entity" not in tool_def:
         return dict(WITHHELD)
     entity = tool_def["entity"]
@@ -176,7 +211,7 @@ def filter_result(tool_def, role_ids, result):
             return _keys_only(result, 0)
         except (ValueError, RecursionError):
             return dict(WITHHELD)
-    hidden = _hidden(tool_def, role_ids)
+    hidden = _hidden(tool_def, role_ids, tools)
     if not isinstance(entity, str) or entity_class(entity) is not None or hidden is None:
         return dict(WITHHELD)
     kept = _keep(result, tool_def.get("output_schema"), hidden, 0, entity)

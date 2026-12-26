@@ -17,6 +17,8 @@ ROW = {"type": "object", "properties": {
     "id": {"type": "string"}, "version": {"type": "integer"}, "employee_name": {"type": "string"},
     "department": {"type": "string"}, "basic_salary": {"type": "number"}, "salary_band": {"type": "string"},
     "iqama_number": {"type": "string"}, "bank_account_no": {"type": "string"}, "private_note": {"type": "string"}}}
+for _field in ROW["properties"].values():
+    _field["x-made-of"] = []  # typed by a person, as a generated tool says
 EMPLOYEE_LIST = {
     "name": "employee.list", "kind": "read", "entity": "employee",
     "requires": {"roles": ["hr", "manager", "rep"], "scopes_by_role": {
@@ -109,6 +111,19 @@ def test_hidden_from_any_caller_role_is_not_searched():
     assert [h.id for h in _svc().search(P(), "sales")] == ["EMP-7"]
 
 
+def test_a_value_that_may_be_made_of_what_another_record_hides_is_not_searched_or_shown():
+    """The plan does not say what the department is made of, and hides the amount of a budget from this role."""
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d["field_access"]["hidden_by_role"] = {}
+    d["output_schema"]["properties"]["rows"]["items"]["properties"]["department"]["x-made-of"] = ["*"]
+    other = {"name": "budget.get", "kind": "read", "entity": "budget", "requires": {"roles": ["hr"]},
+             "field_access": {"hidden_by_role": {"hr": ["amount"]}, "read_only_by_role": {}}}
+    rec = Recording(_backend(), lie=True)
+    assert _svc(rec, defs=(d, other)).search(P(), "sales") == [] and "department" not in rec.queries[0].fields
+    assert all("department" not in h.fields for h in _svc(defs=(d, other)).search(P(), "omar"))
+    assert [h.fields["department"] for h in _svc(defs=(d,)).search(P(), "omar")] == ["Ops"]
+
+
 def test_roles_with_differing_scopes_on_one_tool_leave_the_entity_out():
     rec = Recording(_backend(), lie=True)  # RM-015: a union of differing scopes would fail open
     assert [h.source for h in _svc(rec).search(P(role_ids=("hr", "rep")), "omar")] == []
@@ -186,7 +201,7 @@ def test_access_fields_are_never_searched_or_returned():
 
 def test_the_service_drops_sensitive_fields_even_if_the_filter_lets_them_through(monkeypatch):
     import search.service as svc_mod
-    monkeypatch.setattr(svc_mod, "filter_result", lambda tool, roles, result: result)  # a filter that keeps all
+    monkeypatch.setattr(svc_mod, "filter_result", lambda tool, roles, result, tools: result)  # a filter that keeps all
     b = _backend()
     b.put("t1", "employee", {**SARA, "id": "EMP-9", "api_key": "sk_live_abc", "password": "hunter22"}, Meta())
     hits = _svc(b, defs=(EMPLOYEE_LIST,)).search(P(), "ساره")

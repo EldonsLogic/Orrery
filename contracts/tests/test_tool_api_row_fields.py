@@ -23,13 +23,25 @@ def test_field_access_names_the_fields_of_rows():
 
 def test_sets_in_an_older_format_are_refused():
     row = _line("The stored set is ")
-    assert "`0.3.0` since `field_access` names the fields of rows and `x-rows-of` what they are made of" in row and "`TAPI-SHAPE-003`" in row
+    assert "`0.3.0` since `field_access` names the fields of rows and `x-rows-of` what they are made of, and `x-made-of` says it for each field" in row and "`TAPI-SHAPE-003`" in row
 
 
 def test_each_table_of_rows_says_what_its_rows_are_made_of():
     row = _line("| `x-rows-of` in `output_schema` |")
     assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row
     assert "one of the caller's roles hides on `<entity>.get`" in row and "whichever role gives the document" in row
+
+
+def test_each_field_says_what_it_is_made_of():
+    row = _line("| `x-made-of` in `output_schema` |")
+    assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row and "`computed.inputs`" in row
+    assert "A value made of something hidden from the caller" in row and "A field without it counts as `*`" in row
+
+
+def test_a_rule_counts_also_of_a_role_that_may_not_read_the_entity():
+    assert "roles that may not read the entity" in _line("| `field_access` |")
+    step = _line("5. Check field-level")
+    assert "whether or not that role may read the entity, and so is every value made of it (`x-made-of`)" in step
 
 
 def test_a_hidden_field_is_refused_like_one_that_does_not_exist():

@@ -63,3 +63,11 @@ Tool and model: claude-code / claude-opus-5-6.
 - N3 and N5 are said in ADR-0153: with a required hidden field the document cannot be made either; a value of the wrong form for a hidden field tells that the field exists.
 - N4: questions 1 to 4 of ADR-0153 are Q-992 to Q-995, open for both founders.
 - The test for #1013 finds a second place rule by what is in the file, wherever it sits, and asks for a call of `toolapi.authorize.reads`, the function that #1013 has written out for the PR that merges second.
+
+## 2026-12-26: the partner side's check of 7fe87ea60 (one Medium) and two Lows
+Tool and model: claude-code / claude-opus-5-6. One test per kind of value was written first; 18 of 23 cases failed on 7fe87ea60, and the other five say what must stay as it is.
+- Medium: a value that code makes of something hidden (totals, tax, a line's amount, a margin, a text with a total, a value through a link, a sum over other records) is hidden too. The generator writes `x-made-of` on every field from the plan (`services/operate/toolapi/made_of.py`), the authorizer follows it in any number of steps, a missing mark hides and a stored set without it is refused. The filter for chat, search and the feed's title follows it too; search hands it all definitions, so rules on other records count there. ADR-0153 item 14 names what the roles of the sample plans no longer see, and the limits.
+- Q-1007 (ADR-0153 question 6) is open for both founders.
+- Low: the `hiddenFields` of a role count also when that role may not read the record; the contract, ADR-0153 and the code say the same.
+- Low: the test for a second place rule in the live feed also finds one that asks the shared rule and decides by itself too, or reads the places by name in a text.
+- Found while testing and closed: a value read through a link to a record that the person may not read at all.

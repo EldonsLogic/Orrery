@@ -28,18 +28,66 @@ MESSAGES = {
                            "cancel or delete them in the books first.",
                            "لدى هذه الشركة أرصدة افتتاحية أُدخلت يدويًا (قيد افتتاحي أو فواتير افتتاحية أو مخزون "
                            "افتتاحي، بما في ذلك المسودات). لا يغيّرها الاستيراد ولا يحذفها: ألغها أو احذفها في الدفاتر أولًا."),
-    # ERP-013 B2 item 1 (#967 L2): a revaluation row for these items and warehouses is queued, running or failed;
-    # the engine would change stock values after the commit. True for an old row too, so it says only that.
-    "IMP-STOCK-LATER": ("A stock revaluation for these rows is waiting, running or has failed in the books. Posting "
-                        "the opening now could change stock values afterwards, so nothing was posted.",
-                        "إعادة تقييم المخزون لهذه الأسطر منتظرة أو جارية أو فشلت في الدفاتر. ترحيل الأرصدة "
-                        "الافتتاحية الآن قد يغيّر قيم المخزون لاحقًا، لذلك لم يُرحَّل شيء."),
+    # ERP-013 B2 item 1 (#967 L2, Eldon M3): either these items moved in the books after the opening date (the
+    # revaluation our posting would start was rolled back with it), or an older revaluation waits or failed.
+    "IMP-STOCK-LATER": ("These items moved in the books after the opening date, or an older stock revaluation for "
+                        "them is still waiting or has failed. Nothing was posted. Cancel those movements in the "
+                        "books, or let the revaluation finish in the books, then send the file again.",
+                        "تحرّكت هذه الأصناف في الدفاتر بعد تاريخ الأرصدة الافتتاحية، أو أن إعادة تقييم أقدم لمخزونها "
+                        "ما زالت منتظرة أو فشلت. لم يُرحَّل شيء. ألغِ تلك الحركات في الدفاتر، أو اترك إعادة التقييم "
+                        "تكتمل في الدفاتر، ثم أرسل الملف مرة أخرى."),
+    # #967 Eldon M3: quantity and value are right, but the warehouse already held this item before the opening.
+    "IMP-STOCK-HELD": ("This warehouse already holds stock of this item in the books, so the opening would not add "
+                       "up. Nothing was posted. Cancel that stock movement in the books, or take this line out and "
+                       "correct the stock in the trial balance to match, then send the file again.",
+                       "يحتوي هذا المستودع في الدفاتر على مخزون من هذا الصنف بالفعل، فلن تتطابق الأرصدة الافتتاحية. "
+                       "لم يُرحَّل شيء. ألغِ حركة المخزون تلك في الدفاتر، أو احذف هذا السطر وصحّح المخزون في ميزان "
+                       "المراجعة ليتطابق، ثم أرسل الملف مرة أخرى."),
+    # #967 Eldon M5: a stock line with a quantity and the value 0.00 (the books refuse it); refused until decided.
+    "IMP-STOCK-ZERO": ("A stock line with a quantity needs a value above zero. Nothing was posted.",
+                       "سطر المخزون الذي له كمية يحتاج إلى قيمة أكبر من صفر. لم يُرحَّل شيء."),
+    # #967 Eldon Low 2: the company needs exactly one temporary opening account for the offsets.
+    "IMP-TEMPORARY-ACCOUNT": ("This company needs exactly one temporary opening account in the books. Nothing was "
+                              "posted.",
+                              "تحتاج هذه الشركة إلى حساب افتتاحي مؤقت واحد فقط في الدفاتر. لم يُرحَّل شيء."),
+    # #1024 Eldon L2: a trial balance line on the temporary opening account would leave that account off zero.
+    "IMP-TEMPORARY-LINE": ("This trial balance line is on the temporary opening account. The import uses that "
+                           "account only for its own offsets, and it must end at zero. Nothing was posted. Put this "
+                           "balance on its real account.",
+                           "سطر ميزان المراجعة هذا على الحساب الافتتاحي المؤقت. يستخدم الاستيراد هذا الحساب لموازناته "
+                           "فقط، ويجب أن ينتهي رصيده بصفر. لم يُرحَّل شيء. ضع هذا الرصيد على حسابه الحقيقي."),
+    # #1024 Eldon M1: the record an earlier import made is no longer the same document in the books.
+    "IMP-RECORD-CHANGED": ("A record that an earlier import made is no longer the same record in the books: it was "
+                           "renamed, deleted or replaced by another record with the same name. Nothing was posted. "
+                           "If it was renamed, give it back its earlier name in the books; otherwise ask us before "
+                           "going on.",
+                           "سجل أنشأه استيراد سابق لم يعد السجل نفسه في الدفاتر: فقد أُعيدت تسميته أو حُذف أو حلّ محله "
+                           "سجل آخر بالاسم نفسه. لم يُرحَّل شيء. إن أُعيدت تسميته فأعد إليه اسمه السابق في الدفاتر، "
+                           "وإلا فاسألنا قبل المتابعة."),
+    # #967 Eldon Low 5: somebody else was saving in the books at the same moment.
+    "IMP-BUSY": ("Somebody else was saving in the books at the same moment. Nothing was posted. Try again.",
+                 "كان شخص آخر يحفظ في الدفاتر في اللحظة نفسها. لم يُرحَّل شيء. حاول مرة أخرى."),
     # #967 M1: the books hold a value set by hand since the last import, and this file changes the same field.
     "IMP-HAND-CHANGED": ("This field was changed by hand in the books since the last import, and this file changes "
                          "it too. Nothing was posted. Put the same value in the books and in the file, then send the "
                          "file again.",
                          "تغيّر هذا الحقل يدويًا في الدفاتر منذ آخر استيراد، وهذا الملف يغيّره أيضًا. لم يُرحَّل شيء. "
                          "ضع القيمة نفسها في الدفاتر وفي الملف، ثم أرسل الملف مرة أخرى."),
+    # #952 Low 4 (and the rename check): the books would keep a name or code otherwise than the file wrote it.
+    "IMP-STORED-DIFFERENT": ("The books would store this field differently from the file (for example without text "
+                             "in angle brackets, or without spaces at the start or end). Nothing was posted. Change "
+                             "the value in the file so that it is stored as written, then send the file again.",
+                             "ستحفظ الدفاتر هذا الحقل بشكل مختلف عمّا في الملف (مثلًا من دون نص بين علامتي < >، أو من "
+                             "دون مسافات في البداية أو النهاية). لم يُرحَّل شيء. غيّر القيمة في الملف لتُحفظ كما كُتبت، ثم "
+                             "أرسل الملف مرة أخرى."),
+    # #952 M2: the books refuse income and expense accounts in an opening (until the accountant's rule).
+    # #1024 Eldon L1: the next step is to ask us; "الميزانية العمومية", since "الميزانية" alone can mean a budget.
+    "IMP-OPENING-PNL": ("These trial balance lines are on income or expense accounts. For now an opening can hold only "
+                        "balance sheet accounts (assets, liabilities and equity): the rule for a company that starts "
+                        "in the middle of its year is not decided yet. Nothing was posted. Ask us before going on.",
+                        "هذه الأسطر من ميزان المراجعة على حسابات إيرادات أو مصروفات. لا تقبل الأرصدة الافتتاحية حاليًا "
+                        "إلا حسابات الميزانية العمومية (الأصول والخصوم وحقوق الملكية): لم تُحدَّد بعد القاعدة لشركة تبدأ "
+                        "في منتصف سنتها. لم يُرحَّل شيء. اسألنا قبل المتابعة."),
     "IMP-REFERENCE": ("Unknown or inconsistent master reference.", "مرجع البيانات الأساسية غير معروف أو غير متسق."),
     "IMP-WRITE": ("Import failed; its transaction was rolled back.", "فشل الاستيراد وتم التراجع عن معاملته."),
     "IMP-RECOVERY": ("Import outcome requires operator recovery before retry.", "تتطلب نتيجة الاستيراد معالجة المشغل قبل إعادة المحاولة."),
@@ -55,6 +103,14 @@ STOCK_PRICE_MESSAGES = ("For this stock line the price per piece, worked out fro
                         "the value back. Check the quantity, or use a bigger unit.",
                         "في سطر المخزون هذا، سعر القطعة المحسوب من القيمة والكمية لا يعيد القيمة نفسها. "
                         "راجع الكمية، أو استخدم وحدة أكبر.")
+
+# #1024 Eldon L1: IMP-NUMBER on a stock quantity, and IMP-LIMIT on the batch number, say the rule (validation.py
+# QTY_PLACES, MAX_BATCH_ID; a test pins both numbers). The books may keep fewer quantity decimals (live_post.py).
+QTY_MESSAGES = ("Write the quantity as a number above zero with at most 2 decimal places (fewer where the books "
+                "keep fewer).",
+                "اكتب الكمية رقمًا أكبر من صفر بمنزلتين عشريتين على الأكثر (أو أقل إذا كانت الدفاتر تحفظ أقل).")
+BATCH_ID_MESSAGES = ("The batch number is too long: use at most 140 characters.",
+                     "رقم الدفعة طويل جدًا: استخدم 140 حرفًا على الأكثر.")
 
 # Eldon D13: a cell refused for a sign that does not show (a hidden direction or joining mark, another
 # format or control sign, or a blank-looking symbol) says so; the sign itself is never echoed.
@@ -104,6 +160,11 @@ class ImportFailure(Exception):
         if (self.code == "IMP-PRECISION" and self.where is not None
                 and self.where.get("list") == "Stock" and self.where.get("field") == "qty"):
             en, ar = STOCK_PRICE_MESSAGES  # quantity never has currency decimals: only the price check says qty
+        field = (self.where or {}).get("field")
+        if self.code == "IMP-NUMBER" and field == "qty":
+            en, ar = QTY_MESSAGES
+        if self.code == "IMP-LIMIT" and field == "batch_id":
+            en, ar = BATCH_ID_MESSAGES
         if self.where is not None and self.where.get("invisible") is True:
             en, ar = INVISIBLE_MESSAGES
         not_named = NOT_NAMED_MESSAGES.get(tuple((self.where or {}).get("not_named") or ()))

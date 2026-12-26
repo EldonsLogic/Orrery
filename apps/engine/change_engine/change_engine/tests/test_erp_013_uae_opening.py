@@ -54,6 +54,8 @@ class InstallDB:
 
     def sql(self, query, *args, **kwargs):
         self.log.append(("sql", " ".join(query.split())))
+        if query.startswith("SHOW COLUMNS"):  # #1024 item 10: a table made now has the layout-2 column
+            return [("engine_json",)]
 
     def commit(self):
         self.log.append(("commit",))
@@ -164,7 +166,7 @@ def _engine(monkeypatch, country):
         raise EngineRefusal(message)
 
     def get_doc(values):
-        doc = FactsDoc(engine=f, **values)
+        doc = FactsDoc(engine=f, flags=SimpleNamespace(), **values)
         f.made.append(doc)
         return doc
 

@@ -5,6 +5,7 @@ behaviour (that is test_erp_013_live_bench.py on a real bench). Synthetic data o
 """
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ import pytest
 from change_engine import hooks
 from change_engine.importer import ImportFailure, live, live_post, live_store
 from change_engine.importer.live import FrappeImportBackend
-from change_engine.importer.live_schema import ensure_tables
+from change_engine.importer.live_schema import STORE_VERSIONS, ensure_tables
 from change_engine.importer.live_store import LiveStateStore
 
 
@@ -38,12 +39,18 @@ class Callbacks:
         self._functions.clear()
 
 
+STAMP = "2026-01-01 09:00:00.000001"  # #1024 M1: the `creation` of the engine document our record names
+KEPT = json.dumps({"_creation": STAMP})  # engine_json of a record of ours that holds only that
+
+
 class FakeDB:
     """commit and rollback in the order of the pinned database.py:1188-1216."""
 
     def __init__(self):
-        self.log, self.answers = [], {"FROM `ce_import_meta`": [{"name": "schema", "value": "1"},
-                                                                {"name": "key_rules", "value": "1"}]}
+        self.log, self.answers = [], {"FROM `ce_import_meta`": [{"name": k, "value": v}
+                                                                for k, v in STORE_VERSIONS.items()],
+                                      "FROM `ce_import_lock`": [{"name": "importer"}],
+                                      "SELECT creation FROM `tab": [(STAMP,)]}  # #1024 M1: one engine document
         self.before_commit, self.after_commit = Callbacks(), Callbacks()
         self.before_rollback, self.after_rollback = Callbacks(), Callbacks()
         self.transaction_writes, self.auto_commit_on_many_writes = 0, False
@@ -275,7 +282,7 @@ def test_an_engine_refusal_names_list_and_row_never_engine_text(backend, error, 
 @pytest.mark.parametrize("entity,field", [("Item", "item_code"), ("Customer", "customer_name"),
                                           ("Supplier", "supplier_name")])
 def test_a_site_wide_master_the_importer_did_not_make_for_this_company_is_refused(backend, entity, field):
-    backend.frappe.db.exists = lambda doctype, filters: doctype == entity and filters == {field: "Delta"}
+    backend.frappe.db.answers[f"SELECT name, creation FROM `tab{entity}` WHERE `{field}`=%s"] = [("Delta", STAMP)]
     backend._master_values = lambda *a, **k: {}
     with pytest.raises(ImportFailure) as exc:
         backend._write_master("t_erp013a", "Co", entity, "k", {field: "Delta"}, {"list": entity, "rows": [1]})
@@ -551,8 +558,16 @@ class PostingDB(FakeDB):
         self.warehouse_account = "1300 - Stock"
         self.ple, self.item_reposts = [], []  # B2: payment ledger rows; item-and-warehouse repost rows
         self.sle = []  # #967 M3: stock ledger rows of submitted stock reconciliations
+        self.float_precision = None  # #952 M1: unset, as on our sites (Q-514 b)
+        self.report_types = {}  # #952 M2: account -> report type; every other account is a balance sheet one
 
     def sql(self, query, values=(), as_dict=False):
+        if "FROM `tabAccount` WHERE company=%s" in query and "report_type" in query:
+            self.log.append("REPORT TYPE READ")  # #952 M2: filters the query leaves out are not applied
+            company, *names = values
+            wanted = "Balance Sheet" if "report_type='Balance Sheet'" in query else None
+            return [{"name": n} for n in names if company == "Co"
+                    and self.report_types.get(n, "Balance Sheet") == wanted]
         if "FROM `tabPayment Ledger Entry`" in query:
             self.log.append("PLE READ")
             rest = list(values)
@@ -588,8 +603,10 @@ class PostingDB(FakeDB):
             else:  # by number only
                 pairs = {(row["voucher_type"], row["voucher_no"]) for row in self.gl if row["voucher_no"] in values}
             net = {}
+            live_only = "is_cancelled=0" in query  # #952 Low 9: applied only when the query says so
             for row in self.gl:
-                if company in (None, row["company"]) and (row["voucher_type"], row["voucher_no"]) in pairs:
+                if (company in (None, row["company"]) and (row["voucher_type"], row["voucher_no"]) in pairs
+                        and not (live_only and row.get("is_cancelled"))):
                     net[row["account"]] = net.get(row["account"], Decimal(0)) + row["debit"] - row["credit"]
             return [{"account": a, "net": str(n.quantize(Decimal("0.000000001")))} for a, n in net.items()]
         for doctype, names in self.queued.items():
@@ -601,6 +618,10 @@ class PostingDB(FakeDB):
 
     def get_single_value(self, *args):
         return "Nos"
+
+    def get_default(self, key):
+        assert key == "float_precision"
+        return self.float_precision
 
 
 class Doc(SimpleNamespace):
@@ -669,7 +690,7 @@ def posting_engine(qty_places=3):
     f.sle_edit = lambda rows: rows  # #967 M3: change, add or drop the stock ledger rows a submit makes
 
     def get_doc(values):
-        doc = Doc(engine=f, **values)
+        doc = Doc(engine=f, flags=SimpleNamespace(), **values)
         f.made.append(doc)
         return doc
 
@@ -771,11 +792,17 @@ def test_stock_on_a_warehouse_booked_to_another_account_is_refused_before_it_pos
     assert "Stock Reconciliation" not in f.submitted
 
 
-@pytest.mark.parametrize("qty,places,refused", [("1.2345", 3, True), ("1.2340", 3, False), ("2", 3, False),
-                                                ("1.23456", 5, False), ("1.5", 0, True), ("1", None, True)])
-def test_a_quantity_finer_than_the_engine_keeps_is_refused_with_its_row(monkeypatch, qty, places, refused):
-    """L4: the engine rounds a quantity to the field's precision (stock_reconciliation.py:979)."""
+@pytest.mark.parametrize("qty,places,site,refused", [
+    ("1.2345", 3, "3", True), ("1.2340", 3, "3", False), ("2", 3, None, False), ("1.23456", 5, "5", False),
+    ("1.5", 0, "3", True), ("1", None, "3", True),
+    # #952 M1: the stock ledger keeps `cint(float_precision) or 2` (stock_ledger.py:792): unset on our sites
+    ("12.345", 3, None, True), ("12.345", 3, "", True), ("12.345", 3, "0", True), ("12.34", 3, None, False),
+    ("12.345", 3, "3", False), ("12.345", 5, "2", True), ("1.5", 3, "not a number", True), ("1.5", 3, "-1", True)])
+def test_a_quantity_finer_than_the_engine_keeps_is_refused_with_its_row(monkeypatch, qty, places, site, refused):
+    """L4: the engine rounds a quantity to the field's precision (stock_reconciliation.py:979); #952 M1: the
+    smaller of that and the stock ledger's precision counts."""
     f = posting_engine(qty_places=places)
+    f.db.float_precision = site
     backend = posting_backend(monkeypatch, f)
     amount = str((Decimal(qty) * 10).quantize(Decimal("0.01")))
     if refused:

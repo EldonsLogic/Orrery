@@ -164,6 +164,29 @@ describe.each([['en', 'ar'], ['ar', 'en']] as const)('from %s to %s', (first, th
     if (calls === 2) expect(card()!.textContent).toContain(`[${then}]`);
     else expect([card(), box().value]).toEqual([null, 'What is still open on INV-0003?']);
   });
+  it.each(['on its way', 'on the page'])('an answer %s that goes with its language leaves no title for a screen reader', async (when) => {
+    serve(fixture.chosen);
+    const real = globalThis.fetch;
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const res = await real(path, init); await held; return res; });
+    const line = () => host.querySelector('[role="status"]')!.textContent;
+    const elsewhere = document.body.appendChild(document.createElement('button'));
+    await show(first);
+    await ask('How did we do?');
+    elsewhere.focus();
+    if (when === 'on its way') await show(then);
+    await act(async () => go());
+    await settle();
+    if (when === 'on the page') {
+      expect(line()).toContain(`[${first}]`);
+      await show(then);
+    }
+    expect(card()).toBeNull();
+    expect(line()).toBe(messages[then].practiceAsk.otherLanguage);
+    await show(first);
+    expect(line()).toBe('');
+  });
 });
 
 it('leaves the reading place at the language switch', async () => {

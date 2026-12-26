@@ -92,3 +92,4 @@ Every commit after `49b68547` is by claude-opus-5-6, also `2b3f464f`, whose mess
 
 ## The Low of the second read at bcf41ccd (claude-opus-5-6)
 - `AskPanel.tsx`: the line that an answer went with its language is cleared on the next change of language, so after a switch back it no longer names the wrong one. A test in `askLanguage.test.tsx`, from English and from Arabic, seen red without the fix.
+- The next Low, of the second read at 8565bb2a: the title kept for a screen reader goes together with its answer, so a switch back does not bring it up. Tests for an answer on its way and one on the page, both seen red without the fix.

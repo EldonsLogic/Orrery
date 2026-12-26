@@ -87,6 +87,7 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
     if ('question' in request || ('by' in data && data.by === 'code')) return void ask(request, asked, true);
     setShown(null);
     setTaken(true);
+    setHeard(''); // its title went with it
     setText((now) => (plainText(now).trim() ? now : (asked ?? '')));
   }, [locale, shown]);
   const submit = (e: FormEvent) => {

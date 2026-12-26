@@ -325,7 +325,8 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
 
 def test_the_default_limits_together_stay_under_the_silence_the_web_client_accepts():
     """The longest way from one frame to the next: the pause, the screen map, the identity check, the feed, a full page,
-    and the last item of it (identity and record check, twice, the audit of a refusal and a minute's count of checks)."""
+    and the last item of it (identity and record check, twice, the audit of a refusal and a minute's count of checks).
+    A stream that waits in the line of its own company can be silent for longer (ADR-0097 item 9)."""
     cfg = cfg_for(FakeFeed())
     assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
 

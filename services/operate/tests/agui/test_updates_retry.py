@@ -317,6 +317,14 @@ def test_a_person_who_keeps_reconnecting_waits_no_longer_than_one_round(make, fa
     assert list(office.cfg._own_tries._companies) == [("t_acme", "u_2")]  # a person's id may be in several companies
 
 
+def test_an_answer_that_did_not_decide_the_item_does_not_end_the_count_of_the_company(make):
+    """An answer first, and none just before the frame: nobody got the item. Two people use up one round together."""
+    office = Office(make, lambda who, nth: nth % 2 == 0, tries=6)
+    for person, given_up in (("ben", 0), ("ann", 0), ("ben", 1)):
+        assert office.connect(person, 2) == [] and office.cfg.given_up_count == given_up
+        office.now += 5
+
+
 def test_a_persons_own_tries_end_with_the_item_and_only_questions_that_were_put_count(make):
     office = Office(make, lambda who, nth: nth in (1, 2, 3, 4, 5, 9), tries=6)
 

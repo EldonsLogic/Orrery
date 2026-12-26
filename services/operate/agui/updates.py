@@ -70,9 +70,10 @@ class UpdatesConfig:
     call_seconds: float = 2.0  # the longest wait for one answer of the verifier, the authorizer or the audit store
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
-    # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`)
+    # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`). The time a step waits in
+    # its company's line comes on top (`steps.py`)
     undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
-    # on when a client reconnects and ends with an answer (`tries.py`); undecided items directly behind a given-up one
+    # on when a client reconnects and ends with a decision (`tries.py`); undecided items directly behind a given-up one
     # get one poll each
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids. It
     # runs on a thread of its own and is limited in number (`alerts.py`)
@@ -521,7 +522,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
                 before, seq = seq, nseq  # past dropped items too (no stall); the heartbeat signs this, so no resume retries them
                 fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
-                asked = getattr(n, "asked", True)
+                asked, told = getattr(n, "asked", True), False
                 try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
                     reason, value = ("undecided", None) if isinstance(n, Unresolved) else check(n, p.tenant_id, allowed)
                     if reason == "ok" and not _audience_ok(n, fresh):
@@ -531,8 +532,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                         if fields is UNDECIDED or fields is NOT_ASKED:
                             reason, asked = "undecided", fields is UNDECIDED
                         else:
-                            in_run = False  # an answer: the next item without one gets all its tries
-                            cfg._tries.answered(p.tenant_id, nseq)
+                            in_run, told = False, True  # an answer: the next item without one gets all its tries
                             if fields is None:
                                 reason = "record_not_authorized"
                             else:
@@ -578,8 +578,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     if given_up <= MAX_UNDECIDED_AUDITS:
                         deps.auditor.denied(p.tenant_id, reason)
                     break
+                # decided for this person. For the company too when the authorizer said so, or when the item waited here
                 cfg._own_tries.answered(person, nseq)
-                if nseq == held_item:  # it waited here and is decided now, maybe without a question to the authorizer
+                if told or nseq == held_item:
                     cfg._tries.answered(p.tenant_id, nseq)
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids
                     denied.add(reason)

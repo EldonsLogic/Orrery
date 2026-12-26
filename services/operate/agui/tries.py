@@ -8,8 +8,8 @@ A second count of the same kind (`UpdatesConfig._own_tries`) is kept for each pe
 ends when the item is decided for that person. So nobody waits longer than one round of tries, also when a colleague
 gets an answer in between and the client reconnects all the time.
 
-The count is over as soon as anybody of the company gets an answer about the item, yes or no, and when nobody added to
-it for `keep` seconds. So a fault that is over costs nobody a later try. A colleague whose own question still fails goes
+The count is over as soon as the item is decided for anybody of the company, shown or not, and when nobody added to it
+for `keep` seconds. So a fault that is over costs nobody a later try. A colleague whose own question still fails goes
 on with the own count; for the company that person's next question is the first again.
 
 The count never decides about an item. A stream passes one over only when its own question came back without an answer.

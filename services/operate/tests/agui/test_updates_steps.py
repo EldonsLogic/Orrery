@@ -108,6 +108,27 @@ def test_an_error_and_a_step_nobody_wants_any_more_give_the_place_on():
     assert ran == ["third"] and not steps._running and not steps._lines
 
 
+def test_a_step_whose_thread_cannot_start_never_runs_and_gives_its_place_back_once(monkeypatch):
+    """The pool puts a step into its own line before it starts a thread for it. When that fails, a thread that is there
+    already finds the step later, although whoever asked for it was told that it failed."""
+    steps, gate, ran = Steps(1, 3), threading.Event(), []
+
+    def fails(thread):
+        raise RuntimeError("can't start new thread")
+
+    first, waits = steps.submit("a", gate.wait, 20), steps.submit("a", ran.append, "a, from the line")
+    assert soon(first.running)
+    with monkeypatch.context() as no_more:
+        no_more.setattr(threading.Thread, "start", fails)
+        with pytest.raises(RuntimeError):
+            steps.submit("b", ran.append, "b")
+        gate.set()
+        with pytest.raises(RuntimeError):
+            waits.result(5)
+    assert steps.submit("c", lambda: "ok").result(5) == "ok"  # it came after both, so they have been passed by now
+    assert ran == [] and soon(lambda: not steps._running) and not steps._lines
+
+
 def test_when_the_process_stops_whoever_waits_is_told():
     steps, gate = Steps(1, 2), threading.Event()
     first, second = steps.submit("a", gate.wait, 20), steps.submit("a", lambda: "never")

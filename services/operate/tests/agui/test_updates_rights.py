@@ -76,7 +76,10 @@ LEAVE = Record("t_acme", "leave_request", "rec_1", owner="u_1", places=("riyadh"
                title_field="employee_name", title="Layla")
 
 
-def rights_for(tools, *records, locations=()):
+BRANCHES = [{"id": "riyadh", "kind": "branch"}, {"id": "jeddah", "kind": "branch"}]
+
+
+def rights_for(tools, *records, locations=BRANCHES):
     def plan(tenant_id):
         return SimpleNamespace(tenant_id=tenant_id, tools=tools if tenant_id == "t_acme" else [], locations=locations)
 

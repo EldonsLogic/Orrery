@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden } from '../../../ui';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
+import { shownFooter } from '../../../settings/documents/footer';
 import { createHttpDocumentTemplatesPort } from '../../../settings/documents/httpPort';
 import {
   FOOTER_LOCALES,
@@ -24,7 +25,6 @@ import {
   type TemplateKind,
 } from '../../../settings/documents/port';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
-import { plainText } from '../../../factory/text';
 import { identityOf, liveDataEnabled } from '../../../lib/liveData';
 import { callerOf, type SessionClaims } from '../../../lib/session';
 import { useSession } from '../../shell/SessionProvider';
@@ -75,7 +75,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
   const filled = FOOTER_LOCALES.filter((l) => cur.footerText[l] !== '').length;
   const footerMixed = filled === 1;
   const regions = LOCKED_REGIONS[kind];
-  const tenantFooter = plainText(cur.footerText[locale === 'ar' ? 'ar' : 'en'], FOOTER_MAX);
+  const tenantFooter = shownFooter(cur.footerText[locale === 'ar' ? 'ar' : 'en']);
 
   return (
     <section aria-labelledby="documents-title" className={styles.page}>

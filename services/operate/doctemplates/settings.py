@@ -21,7 +21,14 @@ LOGO_MAX_BYTES = 2 * 1024 * 1024
 LOGO_PX = range(64, 4097)
 ASSET_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
-_HIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})  # control, direction, private use and the like
+# What hides or turns text: control, direction, private use and the like, and the letters and marks that Unicode draws as
+# nothing (Default_Ignorable_Code_Point outside those categories; the standard library has no such list).
+_HIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+# Two of them are part of ordinary text: the sign that draws a symbol as emoji or as text, directly behind a symbol, and
+# the joiner that keeps two Arabic vowel marks in order. web/app/src/settings/documents/footer.ts has the same rule.
+_STYLE = "\ufe0e\ufe0f"
+_MARKS_JOINED = re.compile("(?<=[\u064b-\u065f\u0670])\u034f(?=[\u064b-\u065f\u0670])")
 
 
 class SettingsRefused(Exception):
@@ -34,8 +41,11 @@ class SettingsRefused(Exception):
 
 def _line_ok(text: Any) -> bool:
     """One line of plain text that a person can see: no hidden character, not blank, not too long."""
-    return (isinstance(text, str) and text.strip() != "" and len(text) <= FOOTER_MAX
-            and not any(unicodedata.category(ch) in _HIDDEN for ch in text))
+    if not isinstance(text, str) or text.strip() == "" or len(text) > FOOTER_MAX:
+        return False
+    rest = "".join(ch for before, ch in zip(" " + text, _MARKS_JOINED.sub(" ", text))
+                   if not (ch in _STYLE and unicodedata.category(before) == "So"))
+    return not _UNSEEN.search(rest) and not any(unicodedata.category(ch) in _HIDDEN for ch in rest)
 
 
 def check_header(raw: Any) -> dict:

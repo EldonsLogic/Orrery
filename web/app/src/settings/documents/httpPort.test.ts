@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CHECK_PATH, CODES, SETTINGS_PATH, createHttpDocumentTemplatesPort } from './httpPort';
+import { shownFooter } from './footer';
 import { DEFAULT_TEMPLATES, FOOTER_MAX, LoadRefused, VERDICTS, footerLocaleOk, fromStored, isPrintable } from './port';
 
 type Json = Record<string, unknown>;
@@ -101,6 +102,20 @@ describe('the check before printing over HTTP', () => {
     const fetch = ((_: string, init: RequestInit) => new Promise((_r, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted'))))) as unknown as typeof globalThis.fetch;
     expect(await createHttpDocumentTemplatesPort({ fetch, timeoutMs: 5 }).checkBuyerVat('INV-1')).toBe('unavailable');
   });
+});
+
+describe('a footer line passes or is refused as on the server, by the cases of the contract', () => {
+  const { allowed, refused } = read('document-templates-conformance.json').footer as Record<'allowed' | 'refused', Record<string, string>>;
+  it('has cases of both kinds', () => {
+    expect(Object.keys(allowed).length).toBeGreaterThanOrEqual(12);
+    expect(Object.keys(refused).length).toBeGreaterThanOrEqual(39);
+  });
+  it.each(Object.entries(allowed))('%s passes, and the preview shows it as typed', (_name, line) => {
+    expect(footerLocaleOk(line)).toBe(true);
+    expect(shownFooter(line)).toBe(line);
+  });
+  it.each(Object.entries(refused))('%s is refused', (_name, line) => expect(footerLocaleOk(line)).toBe(false));
+  it('the preview marks what turns the text', () => expect(shownFooter('a\u202eb')).toBe('a<U+202E>b'));
 });
 
 it('a footer is one visible line, counted in characters as the contract and the server do', () => {

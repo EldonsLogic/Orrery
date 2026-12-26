@@ -65,6 +65,13 @@ describe('document templates screen', () => {
     expect(out).toContain(messages.en.documents.footer.invalid);
     expect(out).toMatch(/<button[^>]*disabled/);
   });
+  it('an ordinary footer with a sign drawn as emoji is shown as typed, without an error', () => {
+    const line = '\u2764\uFE0F Thank you, \u260E\uFE0F 011 000 0000';
+    const out = view('en', 'quote', { ...DEFAULT_TEMPLATES, footerText: { ar: 'شكرا لتعاملكم', en: line } });
+    expect(out.slice(out.lastIndexOf('data-locked-region="footer"'))).toContain(`>${line}</span>`);
+    expect(out).not.toContain('U+FE0F');
+    expect(out).not.toContain(messages.en.documents.footer.invalid);
+  });
   it('a footer filled in one language only is flagged and cannot be saved', () => {
     const out = view('en', 'quote', { ...DEFAULT_TEMPLATES, footerText: { ar: '', en: 'Hello' } });
     expect(out).toContain(messages.en.documents.footer.both);

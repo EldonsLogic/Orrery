@@ -164,6 +164,24 @@ def test_a_footer_that_cannot_be_printed_as_typed_is_refused(deps, footer):
     assert d.store.current("t_acme") is None and events(d) == []
 
 
+def test_a_footer_line_passes_or_is_refused_as_on_the_screen(deps):
+    """The cases are the contract's; web/app/src/settings/documents/httpPort.test.ts runs the same ones."""
+    cases = json.loads((REPO / "contracts/document-templates-conformance.json").read_text(encoding="utf-8"))["footer"]
+    assert len(cases["allowed"]) >= 12 and len(cases["refused"]) >= 39
+    for name, line in cases["allowed"].items():
+        d, footer = deps(), {"ar": line, "en": line}
+        before = d.store.current("t_acme")
+        status, body = save(d, expected=before.version if before else 0, header={**HEADER, "footerText": footer})
+        assert status == 200 and body["settings"]["documentHeader"]["footerText"] == footer, name
+    d = deps()
+    kept = d.store.current("t_acme")
+    for name, line in cases["refused"].items():
+        for footer in ({"ar": line, "en": "Hello"}, {"ar": "نص", "en": line}):
+            d = deps()
+            assert save(d, expected=kept.version, header={**HEADER, "footerText": footer}) == (422, {"code": "DTP-003"}), name
+    assert d.store.current("t_acme") == kept
+
+
 def test_a_footer_is_counted_in_characters_as_the_screen_counts_it(deps):
     """200 emoji are 200 characters (JavaScript's `length` says 400): web/app/src/settings/documents/footer.ts."""
     d, footer = deps(), {"ar": "\U0001f600" * 200, "en": "\U0001f9fe" * 200}

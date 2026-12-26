@@ -20,6 +20,13 @@ The store has its own pages from the catalogue to the cart, in Arabic and Englis
 - `web/storefront/README.md`, `docs/PLAN.md`: what is built and what is left.
 - Tests: `web/storefront/src/{pages,brand,service}.test.mjs`.
 
+## Findings of the partner side's review (2026-12-26, Claude Sonnet 5.5: 1 Medium, 3 Low)
+- Medium: an item named in one language shows that name on the other language's pages, marked with its own language and direction; an item without a name is left out, cannot be bought, and its id is in the log. One such item no longer stops the store.
+- Low, an old page and an unreadable price: closed one pull request up, in #1078, where the service refuses such an item; #1078 has the test. Here the README says what the service does today.
+- Low, 0 for an item that is not in the cart: refused at the field by `POST /v1/cart`; Remove uses another route and still works.
+- Low, comments in the served styles: a browser gets the styles without comments, so also the shared fonts and tokens files need no change.
+- Merged #1057's new head: `STOREFRONT_MODE=local` starts the pages.
+
 ## Decisions
 - The pages ask the HTTP surface with the browser's own host, `Origin`, cookie and address. No rule about stores, limits, prices or carts is written twice.
 - Two pull requests: catalogue to cart here, checkout next.

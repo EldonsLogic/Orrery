@@ -22,8 +22,8 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 
 | Route | Does |
 |---|---|
-| `GET /v1/catalogue` | items and published prices, for display |
-| `POST /v1/cart` `{itemRef, quantity}`, `GET /v1/cart` | start a cart with its first item (or set that line in the browser's own cart); show cart, order and state |
+| `GET /v1/catalogue` | items and published prices, for display; a name that is there in the other language only comes with `nameLang`, and an item without a name is left out |
+| `POST /v1/cart` `{itemRef, quantity}`, `GET /v1/cart` | start a cart with its first item (or set that line in the browser's own cart, where 0 is taken only for an item that is in it); show cart, order and state |
 | `PUT /v1/cart/lines` `{itemRef, quantity}` | set one line; 0 removes it |
 | `GET /v1/delivery-options?country=EG`, `PUT /v1/cart/delivery` `{country, connectionRef}` | couriers, and the choice |
 | `POST /v1/order` `{check}` | place the order: holds the stock; `check` is the bot check's token |
@@ -42,21 +42,23 @@ Arabic from right to left, or English with `?lang=en`; every link and form keeps
 
 - **One place decides.** A page asks the HTTP surface with the browser's own host, `Origin`, cookie and address, and turns the answer into HTML. The store, limits, origin check, prices and refusals are the surface's. A page costs one read, two when the browser has a cart, so the visitor limit allows 60 to 120 pages a minute from one address.
 - **Forms.** Plain HTML, no scripts. A form is read only when the surface reads it, inside its limits and its time. A change that worked answers with a redirect to the cart. A refused quantity stays on the page with what was typed and the reason at its field. When the line has left the cart in another tab, or its item is off sale, the page says that instead.
-- **Figures.** Published prices only, written from the minor units. There is no sum on these pages: the total comes from the books side at the order. A price that is not a whole number of minor units, or whose currency or unit has no text under `pages.currency` or `pages.per`, is never printed: the item is "not available for now", no page sells it, and the log says `price_unreadable`. All four listed currencies have two decimals.
+- **Figures.** Published prices only, written from the minor units. There is no sum on these pages: the total comes from the books side at the order. A price that is not a whole number of minor units, or whose currency or unit has no text under `pages.currency` or `pages.per`, is never printed: the item is "not available for now", its page has no form to buy it, and the log says `price_unreadable`. A page that was open before still can put it in the cart: the service does not look at the price yet. All four listed currencies have two decimals.
+- **Names.** An item named in one language only shows that name on the other language's pages too, marked with its own language and direction. An item without any name is on no page and cannot be bought; the log names it.
 - **Log.** The surface logs its requests; the pages add their own refusals and failures, unreadable prices and refused colours. No entry holds an address, a cookie or anything the shopper wrote.
-- **Look.** Tokens and fonts are the brand's own files (`docs/brand/tokens`, `web/app/public/fonts`), read at the start, so they must ship with the service. A store's colours are its `branding.light` and `.dark`, made from `primaryColour` with `docs/brand/tools/derive_tenant_theme.py`. All names in `src/brand.mjs` must be there with plain colour values, and words and buttons must be readable in both themes (4.5 to 1 for words, 3 to 1 for the edge of a button); else the store gets the platform's look and the log says `colours_refused` at the start.
+- **Look.** Tokens and fonts are the brand's own files (`docs/brand/tokens`, `web/app/public/fonts`), read at the start, so they must ship with the service; a browser gets the styles without their comments. A store's colours are its `branding.light` and `.dark`, made from `primaryColour` with `docs/brand/tools/derive_tenant_theme.py`. All names in `src/brand.mjs` must be there with plain colour values, and words and buttons must be readable in both themes (4.5 to 1 for words, 3 to 1 for the edge of a button); else the store gets the platform's look and the log says `colours_refused` at the start.
 
 ## Rules of the HTTP surface
 - **Store.** The host name is looked up in the `hosts` of the store table. No parameter, header or body field can name a store or a tenant. A host two stores claim stops the service at the start.
 - **Cart.** The id is random and lives only in the cookie `__Host-cart` (HttpOnly, Secure, SameSite=Lax). No route takes a cart id or an order id. A change is taken only with the `Origin` of the store's own page.
 - **Figures.** A body may hold only the fields above; a price or a total in it is refused. The cash total is shown first and stands behind a `quoteId`; if the books side's figure has changed at the confirmation, nothing is confirmed.
 - **Replay.** The same request again finds the same order. A confirmation is bound to one order through its quote.
-- **Bot check.** Asked before a new order holds stock. The port is `verify({ store, action, token }) -> { human: true }`; its adapter must also check that the token was made for this store and action and is used once. No answer, a fault or anything else refuses.
-- **Outside `mode: 'local'`** (any other value, or none): a missing bot check refuses every order, one made-up port refuses every request, online payment is refused with `payment_closed` (AP-PAY-01, below) and so is every order of an EGP store without an `eReceiptIssuer`.
+- **Bot check.** Asked before a new order holds stock, and after the checks that cost nothing: an empty cart, no delivery chosen or no place for another order is refused without spending the shopper's token. Those checks run again when the order is saved. The port is `verify({ store, action, token }) -> { human: true }`; its adapter must also check that the token was made for this store and action and is used once. No answer, a fault or anything else refuses.
+- **Outside `mode: 'local'`** (any other value, or none): a missing bot check refuses every order, one made-up port refuses every request, and online payment is refused with `payment_closed` (AP-PAY-01, below). That leaves cash on delivery as the one way to finish an order, so an order starts, and holds stock, only for it: the store sells in EGP, names an `eReceiptIssuer` and sets `codMaxMinor`, else `store_closed`; the cart has a delivery choice, else `delivery_not_chosen`; its courier takes cash, else `cod_unavailable`; and the store has a place for another cash order, else `cod_full`. One reason shows only after the hold, because the books side prices an order that exists: a total above `codMaxMinor` (`cod_limit`). That order can only be cancelled or run out.
 - **Limits** (`LIMITS` in `src/limits.mjs`, first guesses): requests per minute, reading and acting counted apart, and requests running at once, each per visitor, per store and in total. Half of the total is split evenly between the stores and no other store can take it. In all stores together a visitor gets twice the limit of one store, so nobody takes the shared half alone. The service does not start when the total is too small for that.
 - **One visitor** is one IPv4 address or one IPv6 /64, kept only as a keyed hash. Shoppers behind one shared address share its limits. A visitor gets at most a quarter of a store's carts, holds and cash orders. At the cash limit, the visitor's or the store's, the answer is `cod_full`: contact the store.
+- **Courier connections.** `/v1/delivery-options` and the cart show a courier's `connectionRef`, our own name for the store's connection, to the shopper. It opens nothing: a choice is taken only from the list of the store's own tenant. Ids that say nothing are owed with the list the shipping contract does not have yet (last row of the gaps below).
 - **Waiting.** A port gets 10 seconds, a body and the bot check 5; then the request is refused and its place is free.
-- **Log.** Store, route, code, status and order id; never the cart id or an address.
+- **Log.** Store, route, code, status and order id, and for the catalogue the items left out because they have no name (how many, and the first five ids); never the cart id or an address.
 
 ## Rules it keeps
 - Carts never call out. Stock is held only when an order is placed (record ownership E4a), for 30 minutes.
@@ -65,13 +67,13 @@ Arabic from right to left, or English with `?lang=en`; every link and form keeps
 - Once a checkout is requested, the cart is never reset or removed: after the hold ends it answers `payment_unknown`.
 - Per store: `maxUnitsPerCart` (default 20), `maxOpenHolds` (default 20), `maxCarts` (default 1000). Carts expire after 2 hours unless they have a live hold or a checkout. A full store drops one cart to make room: the oldest of the visitor who has the most, never one with an order or with an order being placed.
 - Delivery options come from the tenant's courier connections only. Shipping contract 0.2.0 covers Egypt and EGP; any other country or store currency is refused. A `live` connection without a passed sandbox check is left out. The choice is checked again before payment.
-- A store that ships (EGP) takes no order without a delivery choice, unless `deliveryOptional` is set (shoppers may collect). Sandbox connections are offered only with `allowSandboxCouriers`. The books side gets the choice and the payment method, and returns the amount due, delivery included.
+- A store that ships (EGP) takes no order without a delivery choice, unless `deliveryOptional` is set (shoppers may collect; in local mode only, because a collected order cannot be paid in cash here). Sandbox connections are offered only with `allowSandboxCouriers`. The books side gets the choice and the payment method, and returns the amount due, delivery included.
 - Cash on delivery needs at least 10 minutes of the hold left, a courier that supports it and a store `codMaxMinor` (the most it collects, in minor units; off when unset). The courier's support is checked again at confirmation.
 - An order is paid online or in cash, never both.
 - Cancelling uses `release_stock` with one key per cancellation. Until the answer is clear the order stays closed. An order with a checkout or a confirmed cash order cannot be cancelled here.
 - While an order waits for the bot check or the courier list, the cart is locked and a cancellation answers `order_pending`: ask again.
 - A courier that is gone is found before stock is held, and the shopper chooses again. After that, cancelling the order opens the choice.
-- A confirmed cash order keeps its cart. Per store: `maxCodOrders` (default 20); at the limit, online payment stays open in local mode.
+- A confirmed cash order keeps its cart. Per store: `maxCodOrders` (default 20); at the limit, online payment stays open in local mode, and outside it no new order starts.
 - The payment session ends before the stock hold does. The redirect must be https, default port, on the store's allow-listed host.
 
 ## Test
@@ -80,8 +82,10 @@ node --test web/storefront/src/*.test.mjs
 ```
 CI runs it in `.github/workflows/web.yml`. To try it by hand, start the server and open `http://demo-trading.localhost:8787/` or `http://demo-gifts.localhost:8787/` in a browser:
 ```
-node web/storefront/src/server.mjs
+STOREFRONT_MODE=local node web/storefront/src/server.mjs
 ```
+Without `STOREFRONT_MODE=local` the server counts as production and refuses every page and every route, because its ports are made up; only the styles and fonts load.
+
 The routes under `/v1` answer beside the pages:
 ```
 curl "http://demo-trading.localhost:8787/v1/catalogue?lang=en"
@@ -95,7 +99,7 @@ A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the c
 4. Full schema validation of what the ports return.
 5. Who receives the order, and where: name, phone and address (`consigneeRef`, `deliveryAddressRef` in the shipping contract). A cash order cannot be shipped without them. They are personal data, so this needs storage (3) first.
 6. A confirmed cash order leaves this service only by hand-off (first contract gap below). Until then it counts toward `maxCodOrders` for good.
-7. Before a public host: a real bot check adapter; the gateway's flood rule, which must stand first: without it a few addresses can fill one store's minute, and many addresses with few carts each can fill the store and push out the carts of real shoppers. Shoppers behind one shared address lose theirs first, because in a full store the address with the most carts gives up its oldest, and once that address has its quarter no new cart starts behind it; a limit per item (one visitor's holds can still take all stock of an item with little of it, for 30 minutes at a time; this needs a stock figure or a store setting); limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
+7. Before a public host: a real bot check adapter; a flood rule in front of this service, which must stand first. It is owed and has no owner: no design and no plan row covers this service (WEB-055 is for the public pages), see Q-1002 in the [open questions](../../docs/open-questions.md). Without it a few addresses can fill one store's minute, and many addresses with few carts each can fill the store and push out the carts of real shoppers. Shoppers behind one shared address lose theirs first, because in a full store the address with the most carts gives up its oldest, and once that address has its quarter no new cart starts behind it; a limit per item (one visitor's holds can still take all stock of an item with little of it, for 30 minutes at a time; this needs a stock figure or a store setting); limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
 8. Egypt: stays closed until its e-receipt issuer is named (ADR-0076 item 10).
 9. Creating the shipment, label and tracking. The contract needs a signed-in human for a cash on delivery shipment (section 3), so this belongs to the merchant's side after order hand-off (WEB-049).
 

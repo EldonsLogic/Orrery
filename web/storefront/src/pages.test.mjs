@@ -217,6 +217,57 @@ test('names from the store table are text on the page, never markup', async () =
   for (const { html } of pages) assert.doesNotMatch(html, /<script|<img|<i>|onerror=y>'/);
   assert.equal(pages[1].status, 200);
   assert.ok(pages[2].html.includes('&quot;&gt;&lt;img src=x onerror=y&gt;&#39;&amp;'));
+  // Also a name that is there in the other language only.
+  const inArabic = with1({ items: { 'ITEM-A': { name: { ar: evil.ar }, unit: 'pcs', unitPriceMinor: 100 } } });
+  for (const path of ['/', '/product/ITEM-A']) {
+    const { html } = await setup({ table: inArabic }).browser().open(`${path}?lang=en`);
+    assert.ok(html.includes('<bdi lang="ar" dir="rtl">&lt;script&gt;'), path);
+    assert.doesNotMatch(html, /<script/);
+  }
+});
+
+test('an item named in one language keeps that name on the other language\'s pages; one without a name is left out', async () => {
+  const [coffee, cup] = Object.values(stores['demo-trading'].items);
+  const items = {
+    'ITEM-A': { ...coffee, name: { ar: 'قهوة محمصة' } }, 'ITEM-B': { ...cup, name: { ar: ' ', en: 'Ceramic cup' } },
+    'ITEM-C': { ...cup, name: { ar: '', en: 7 } }, 'ITEM-D': { ...cup, name: undefined }, 'ITEM-E': null,
+  };
+  const { browser } = setup({ table: with1({ items }) });
+  const coffeeInArabic = '<bdi lang="ar" dir="rtl">قهوة محمصة</bdi>';
+  const cupInEnglish = '<bdi lang="en" dir="ltr">Ceramic cup</bdi>';
+  for (const [lang, marked, plain] of [['en', coffeeInArabic, 'Ceramic cup'], ['ar', cupInEnglish, 'قهوة محمصة']]) {
+    const shopper = browser();
+    await add(shopper, 'ITEM-A', 1, lang);
+    await add(shopper, 'ITEM-B', 1, lang);
+    for (const path of ['/', '/cart', '/product/ITEM-A', '/product/ITEM-B']) {
+      const { status, html } = await shopper.open(`${path}?lang=${lang}`);
+      assert.equal(status, 200, path);
+      assert.doesNotMatch(html, /undefined|null|ITEM-[CDE]/, path);
+      if (!path.startsWith('/product')) assert.ok(html.includes(marked) && html.includes(`>${plain}<`), `${lang} ${path}`);
+    }
+    const other = lang === 'en' ? 'ITEM-A' : 'ITEM-B';
+    assert.ok((await shopper.open(`/product/${other}?lang=${lang}`)).html.includes(`<h1 id="item-0">${marked}</h1>`));
+    for (const itemRef of ['ITEM-C', 'ITEM-D', 'ITEM-E']) {
+      assert.equal((await shopper.open(`/product/${itemRef}?lang=${lang}`)).status, 404, itemRef);
+      const refused = await add(browser(), itemRef, 1, lang);
+      assert.deepEqual([refused.status, refused.headers.get('set-cookie')], [404, null], itemRef);
+    }
+  }
+});
+
+test('0 for an item that is not in the cart is refused at its field; Remove still works', async () => {
+  const shopper = setup().browser();
+  for (let i = 0; i < 2; i += 1) { // without a cart, and with one that holds another item
+    const refused = await add(shopper, 'ITEM-A', 0);
+    assert.equal(refused.status, 400);
+    assert.match(refused.html, /aria-invalid="true"/);
+    assert.match(words(refused.html), /1 or more/);
+    await add(shopper, 'ITEM-B', 2);
+  }
+  assert.equal((await add(shopper, 'ITEM-B', 0)).status, 200); // in the cart: the product page may take it out
+  await add(shopper, 'ITEM-B', 2);
+  const removed = await shopper.post('/cart/line?lang=en', { itemRef: 'ITEM-B', quantity: 0 });
+  assert.match(words(removed.html), /cart is empty/i);
 });
 
 test('an item the store stopped selling can still be taken out of a cart', async () => {

@@ -67,9 +67,15 @@ ${store}[data-theme="dark"] { ${rules(branding.dark)} }
 `;
 }
 
+// Our comments name plan rows and decisions, which are nothing for a shopper's browser.
+const served = (file, type) => {
+  const body = readFileSync(new URL(file, import.meta.url));
+  return { body: type === CSS ? body.toString('utf8').replace(/\/\*[\s\S]*?\*\//g, '') : body, type };
+};
+
 /** Answers (path, slug) with { body, type }, or null for a path that is not served. */
 export function createAssets(stores) {
-  const files = new Map(Object.entries(FILES).map(([path, [file, type]]) => [path, { body: readFileSync(new URL(file, import.meta.url)), type }]));
+  const files = new Map(Object.entries(FILES).map(([path, [file, type]]) => [path, served(file, type)]));
   const themes = new Map(Object.entries(stores).map(([slug, store]) => [slug, { body: themeCss(slug, store.branding), type: CSS }]));
   return (path, slug) => (path === '/assets/theme.css' ? themes.get(slug) ?? { body: '', type: CSS } : files.get(path) ?? null);
 }

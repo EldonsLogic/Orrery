@@ -190,12 +190,15 @@ SWAPPED = frozenset("".join(sorted(w)) for w in SAID)
 FIRST = {concept: {w[0] for w, c in SAID.items() if c == concept} for concept in LEXICON}   # the letters its words start with
 
 
+LAST = {concept: {w[-1] for w, c in SAID.items() if c == concept} for concept in LEXICON}   # and those they end with
+
+
 def _maybe_a_name(word: str, concept: Optional[str]) -> bool:
     """Whether the word, about `concept` by `_concept`, is only close to one of the lists, so that it is a name where one may stand ("Welling", «المنتصر»). It is a misspelt
-    word there too when two letters changed places ("slaes"), or when it says customer, supplier or approval, but for one letter that is not the first ("suplier", not "Kustomer")."""
+    word there too when two letters changed places ("slaes"), or when it says customer, supplier or approval, but for one letter that is neither the first nor the last ("suplier", not "Kustomer" or "Clientz")."""
     stems = _stems(word)
     return not (concept is None or any(s in SAID or (len(word) >= 5 and "".join(sorted(s)) in SWAPPED) for s in stems)
-                or (concept in ("customer", "supplier", "approve") and min(map(len, stems)) >= 7 and any(s[0] in FIRST[concept] for s in stems)))
+                or (concept in ("customer", "supplier", "approve") and min(map(len, stems)) >= 7 and word[-1] in LAST[concept] and any(s[0] in FIRST[concept] for s in stems)))
 
 
 def _sure(word: str) -> Optional[str]:
@@ -431,7 +434,7 @@ NO_NAME_HERE = re.compile("|".join((
     r"\b(?:an?|the|this|that|per|each|every|any|our|supplier|purchase) bill\b", r"\b(?:the|our|my) business\b", r"\bright now\b", r"\bfor a person\b", r"\bhigh value\b",
     r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b", r"(?<=\bطلبات )عميل معين\b")))
 # For a word that is only close to one of the lists: no name stands right behind the first ("did we purchse", "which invoises"), but at the end it does behind the others ("what about Sellars").
-BEHIND_THESE = re.compile(r"\b(we|our|an?|which|who) (\w+)")
+BEHIND_THESE = re.compile(r"\b(we|our|an?|which|who) (\w+)(?= (\w+)|$)")
 CLOSE_HERE = re.compile(r"\b(?:about|is|whos|approves?|clients?|items?|products?|عن|علي|عميل|من|هو|هي) (\w+)(?: (?:الحين|هلق|دلوقتي))?$")
 # In what an amount is asked for, or sorted by what: no part of a name. "Sales by Money" may be one.
 MEASURE = re.compile(rf"(?:\b(?:(?:ranked|sorted|listed) )?by (?:value|amount|size)|\bin (?:(?:value|money|cash) terms|value|money|amount|cash|figures|numbers|aed|sar|egp|qar|usd|dirhams?|riyals?|pounds?|dollars?))(?= this\b| {_NEXT}|$)")
@@ -469,7 +472,7 @@ def _is_plain(word: str, after: str = "", strange: bool = False) -> bool:
 def _somebody(part: str) -> bool:
     """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `part` already."""
     part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
-    part = " ".join(NO_NAME_HERE.sub(" ", BEHIND_THESE.sub(lambda said: said[1] if said[2] not in SAID and _surely(said[2]) else said[0], part)).split())
+    part = " ".join(NO_NAME_HERE.sub(" ", BEHIND_THESE.sub(lambda said: said[1] if said[2] not in SAID and (said[3] not in SAID or _concept(said[2]) == "largest") and _surely(said[2]) else said[0], part)).split())
     if any(_maybe_a_name(said[1], _concept(said[1])) for said in CLOSE_HERE.finditer(part)):
         return True
     for slot in NAME_SLOTS:
@@ -506,6 +509,10 @@ def _asked(lines: list) -> list:
     return out
 
 
+HOW_MUCH = re.compile(r"\b(?:how much|amounts?|كم|(?:ال)?مبلغ)\b")
+DUE_DAY = re.compile(r"\bdue (?:date|day)\b|\b(?:what|which) (?:date|day)\b|\b(?:ال)?موعد\b")   # not "due to date"
+
+
 def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
     """("record_state", what of its money is asked for: see `Found.money`) when the words ask about one document of ours and nothing else. (None, "") for all the rest:
     no figure of the whole company, and no other number of the document, is the answer to such words."""
@@ -524,12 +531,12 @@ def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
         return None, ""
     said = {st for w in words for st in _stems(w)}
     paid = (AN_AMOUNT.search(line) and (not said.isdisjoint(PAID_NOW) or DID_PAY.search(line)) or not said.isdisjoint(PAYMENTS)) and "unpaid" not in c and not YES_OR_NO.search(line) and not STILL_TO_COME.search(line)
-    day = "due" in c and ("when" in c or not said.isdisjoint(("date", "day", "موعد", "تاريخ")))
+    day = "due" in c and not HOW_MUCH.search(line) and ("when" in c or DUE_DAY.search(line))
     return "record_state", "" if not asks else "paid" if paid else "day" if day else "left"
 
 
 # "How many customers owe us" asks for a number of them. Which questions have it, for each word; all the others answer with an amount or count something else.
-HOW_MANY = re.compile(r"\b(?:how many(?: of)?(?: our| the)?|كم) (\w+)")
+HOW_MANY = re.compile(r"\bhow many(?: of)?(?: our| the)? (\w+)|\bكم (?:من )?(عميلا?|زبونا?|موردا?|فاتوره|طلبا?|طلبيه)\b|\bكم من (ال(?:عملا|زباين|موردين|فواتير|طلبات))\b")   # «كم العملاء عليهم لنا» is how much
 COUNTS = {"customer": (), "supplier": (), "bill": (), "invoice": ("overdue",), "order": ("customer_orders",)}
 # «من ما عليه فلوس لنا»: who does not. «ما» has other meanings elsewhere («ما عليه لنا»), and «من ما دفع» is "unpaid".
 WHO_DOES_NOT = re.compile(r"\b(?:من|مين|الذي|الذين|التي|اللي|(?:ال)?(?:عميل|زبون|عملا|زباين)) ما (?:علي(?:ه|ها|هم)|عند(?:ه|ها|هم)|[يت]دين\w*|مدين\w*|اشتر\w+|[يت]شتر\w+|[يت]?طلب\w*)\b")
@@ -538,7 +545,53 @@ WHO_DOES_NOT = re.compile(r"\b(?:من|مين|الذي|الذين|التي|الل
 def _not_asked(question: Optional[str], line: str) -> bool:
     """Whether the words ask how many there are, or who does not, and the answer to `question` says neither."""
     many = HOW_MANY.search(line)
-    return bool(WHO_DOES_NOT.search(line)) or bool(many and question not in COUNTS.get(_concept(many[1]), (question,)))
+    return bool(WHO_DOES_NOT.search(line)) or bool(many and question not in COUNTS.get(_concept(many[many.lastindex]), (question,)))
+
+
+# ----- who owes whom: no figure when the words turn it round ("what do suppliers owe us", "what do we owe customers") -----
+# The patterns read the line of `_parties`: "customer" and "supplier" for every word for one, and "to" for the Arabic «ل» written onto it.
+_ALL = r"(?:(?:the|an?|our|my|all|any|each|every|some|these|those|of|كل|جميع|احد|اي|بعض) ){0,2}"
+_AUX = r"(?:do|does|did|will|would|should|must|may|might|can|could|have|has|had|dont|doesnt|didnt|wont|havent|hasnt|hadnt)"
+_SMALL = r"(?:(?:who|that|which|still|currently|now|yet|already|not|never|also|actually|really|is|are|was|were|have|has|need|to|do|does|did|may|might|will|would|should|must|الذي|الذين|التي|اللي|لا|لم|ما|قد|كم) )"
+
+
+def _debtor(party: str) -> str:
+    """Whether the party is the one who owes or pays."""
+    return (rf"\b{party} {_SMALL}{{0,4}}(?:owes?|owing)\b|\b{party} (?:(?:who|that|still) ){{0,2}}{_AUX} (?:(?:not|still|yet|never|already|to) ){{0,2}}(?:pay|paid|settled?)\b|\b{_AUX} {_ALL}{party} {_SMALL}{{0,3}}(?:owe|pay|paid|settled?)\b|"
+            rf"\b(?:owed|due|owing|payable|unpaid|outstanding) (?:(?:to )?(?:us|me) )?by {_ALL}{party}\b|\b[يت]دين(?:ون)? (?:(?:لنا|لي) )?{_ALL}{party}\b|\b(?:علي|عند|لدي) {_ALL}{party}\b|"
+            rf"\b(?:[يت]?دفع|دفعت|سدد|سددت|[يت]سدد) (?:(?:لنا|لي) )?{_ALL}{party}\b|\b{party} (?:\w+ ){{0,3}}?(?:مدين\w*|[يت]دين\w*|عليه|عليهم|عليها|[يت]دفع\w*|دفعوا?|دفعت|[يت]سدد\w*|سددوا?)\b")
+
+
+def _creditor(party: str) -> str:
+    """Whether the party is the one who is owed or gets paid."""
+    return (rf"\b(?:owes?|pay|pays|paid|paying) {_ALL}{party}\b|\b{party} owed(?! (?:us|me)\b)|\b{party} (?:{_AUX} )?(?:(?:not|still|yet|already|never) ){{0,2}}(?:is|are|was|were|be|been|being|get|gets|got) (?:(?:not|still|yet|already|currently) ){{0,2}}(?:owed|paid)\b|"
+            rf"\b(?:is|are|was|were) {_ALL}{party} (?:still )?(?:owed|paid)\b|"
+            rf"\b[يت]ستحق\w* {_ALL}{party}\b|\b(?:ندين|ندفع|نسدد|دفعنا) {_ALL}{party}\b|\bلمن (?:\w+ )?(?:[يت]دين\w*|[يت]دفع\w*|مدين\w*) {_ALL}{party}\b")
+
+
+_US = r"(?<!tell )(?<!show )(?<!give )(?<!let )(?<!remind )(?<!help )(?<!send )(?<!get )(?<!by )(?<!from )\b(?:us|me)\b"
+_LANA = r"(?<!قل )(?<!تقول )(?<!وضح )(?<!اعرض )(?<!اظهر )(?<!اذكر )\b(?:لنا|لي)\b"
+TO_US = rf"{_US}|\b(?:are|were) we (?:\w+ )?owed\b|\bwe (?:are|were) (?:\w+ )?owed\b|{_LANA}|\bمستحقاتنا\b"
+BY_US = (rf"\b(?:we|i) {_SMALL}{{0,3}}owe\b|\b(?:by|from) (?:us|me)\b|\b(?:we|i) (?:{_AUX}|need|still|never|not) (?:(?:not|still|yet|never|already|have|need|to) ){{0,3}}(?:pay|paid)\b|\b{_AUX} (?:we|i) (?:(?:not|still|yet|ever|already|have|need|to) ){{0,3}}(?:pay|paid)\b|"
+         r"\b(?:are|were) we (?:\w+ )?(?:late|overdue)\b|\bwe (?:are|were) (?:\w+ )?(?:late|overdue)\b|\b(?:علينا|ندين|ندفع|نسدد|منا|دفعنا)\b|\bنحن (?:\w+ )?متاخر\w*")
+# "From" and "to" say who pays, but not beside an invoice, a bill or goods: "unpaid bills from suppliers", "overdue invoices to customers".
+_PAPER = {"invoice", "bill", "item", "buy", "sales", "sell", "order"}
+OWED_US = (re.compile(rf"{BY_US}|{_creditor('customer')}|\bowes? whom\b"), re.compile(rf"\bto {_ALL}customer\b"))   # not what `receivables` and the like say
+OWED_BY_US = (re.compile(rf"{TO_US}|{_debtor('supplier')}|\b(?:دين|ديون|debts? of) {_ALL}supplier\b"), re.compile(rf"^(?!.*(?:{BY_US})).*\b(?:from|من) {_ALL}supplier\b"))   # nor `payables`
+WE_BUY = (re.compile(r"\b(?:we|i) (?:\w+ )?(?:buy|bought|spend|spent|purchased?)\b|\b(?:اشترينا|شرينا|نشتري|مشترياتنا|صرفنا|انفقنا)\b|\bpurchases? (?:\w+ )?from (?:\w+ )?customer\b|\bشرا\w* من customer\b"), None)
+THEY_BUY = (re.compile(rf"\bsupplier (?:\w+ )?(?:buy|bought|buys|spend|spent|اشتر\w+|[يت]شتر\w+)\b|\b(?:اشتر\w+|[يت]شتر\w+) {_ALL}supplier\b|\bfrom us\b|\bمنا\b"), None)
+TURNED = {"receivables": OWED_US, "overdue": OWED_US, "owed_until": OWED_US, "payables": OWED_BY_US, "sales_by_customer": WE_BUY, "customer_orders": WE_BUY, "purchases_month": THEY_BUY}
+
+
+def _parties(words: list, about: dict) -> str:
+    """The words as one line, with "customer" and "supplier" for every word that is `about` one, and "to" for the Arabic «ل» written onto it."""
+    return " ".join(w if about.get(w) not in ("customer", "supplier") else f"to {about[w]}" if w[0] == "ل" else about[w] for w in words)
+
+
+def _turned(question: Optional[str], line: str, c: set) -> bool:
+    """Whether the words, as `_parties` writes them, ask for the other direction than the figure of `question` has."""
+    says, by_whom = TURNED.get(question, (None, None))
+    return bool(says and says.search(line)) or bool(by_whom and c.isdisjoint(_PAPER) and by_whom.search(line))
 
 
 def _decide(c: set, words: list, person: Optional[str]) -> tuple:
@@ -724,7 +777,13 @@ def find(text: str, month: dict) -> Found:
     unknown = _unknown(line.split(), month)
     if question is None and (papers or missing or towards):
         unknown = unknown or ("document",)
-    if other := not (papers or missing) and _not_asked(question, line):
+    whose = _parties(line.split(), about)
+    if papers:   # what is open on an invoice of ours is owed to us, on a supplier's by us
+        kinds = {kind for kind, docs in month["documents"].items() if any(d["id"] in papers for d in docs)}
+        other = bool(money) and _turned("payables" if kinds == {"purchase_invoice"} else "receivables" if kinds == {"sales_invoice"} else None, whose, c - _PAPER)
+    else:
+        other = not missing and (_not_asked(question, line) or _turned(question, whose, c))
+    if other:
         question, unknown = None, unknown or ("other",)
     if question == "who_approves":
         unknown = tuple(w for w in unknown if not (w.isdigit() or w in AMOUNT_OF_A_RULE))
@@ -749,6 +808,7 @@ def find(text: str, month: dict) -> Found:
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
     if question == "vat_month" and c.isdisjoint(("owe", "to_us", "by_us")) and c.isdisjoint(("sales", "sell")) != c.isdisjoint(("buy", "supplier", "bill")):
         money = "in" if c.isdisjoint(("sales", "sell")) else "out"
+    pickable = tuple(q for q in pickable if not _turned(q, whose, c))
     near = _nearest(c, person)
     if papers or missing:
         near = ("record_state", *(q for q in near if q != "record_state"))
@@ -759,7 +819,8 @@ def find(text: str, month: dict) -> Found:
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
     # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
-    kept = other or {"to_us", "supplier"} <= c or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    how_much = question is None and re.search(r"\bكم (\w+)", line)   # «كم للموردين عندنا»
+    kept = other or towards or {"to_us", "supplier"} <= c or (how_much and about.get(how_much[1]) in COUNTS) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
     readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
 

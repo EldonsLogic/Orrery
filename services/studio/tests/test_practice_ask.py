@@ -233,7 +233,7 @@ STRANGERS = (
     "مستحقات أفضل شراء|كم مبيعاتنا لأفضل شراء|كم بعنا للإجمالي|كم بعنا لمحمد|المبيعات لعلي|رصيد علي عندنا|مستحقات العميل علي|المستحق على علي|كم على علي|مبيعات المال|ديون الإجمالي|كم دفع علي|أكبر طلب من علي|المخزون عند الأفضل|"
     "علي مدين لنا|الإجمالي متأخر|هل على علي فلوس|هل علي أفضل عميل|من مدين لنا، علي|كم لنا عند الخيمة وأفضل شراء|مستحقات الأهم|رصيد القيمة|"
     # One letter from a word of the lists: "selling", "sellers", "customer", "balance", "warehouse"; «منتظر», «كبيرة», «موردين».
-    "receivables from Snelling|receivables from Welling|receivables from Mellers|receivables from Telling|receivables from Spelling|receivables from Kelling|receivables from Tellers|receivables from Sellars|receivables from Kustomer|"
+    "receivables from Snelling|receivables from Welling|receivables from Mellers|receivables from Telling|receivables from Spelling|receivables from Kelling|receivables from Tellers|receivables from Sellars|receivables from Kustomer|receivables from Clientz|how much does Clientz owe us|what do we owe Vendora|payables to Vendora|which Snelling invoices are late|our Snelling sales|which Clientz invoices are late|"
     "Snelling owes us|how much does Welling owe us|how much Tellers owes us|Kustomer owes us|is Sellars late|when will Mellers pay|what do we owe Telling|payables to Fendors|debts to Purchas|Sellars balance|Ballance sales|sales Snelling|Sellars's sales|"
     "sales and Snelling|who owes us, Welling|what about Sellars|tell me about Ballance|who is Purchas|who approves Snelling|largest order Warehouze|stock at Warehouze|how much Sellars bought|"
     "مبيعات المنتصر|مستحقات المنتصر|رصيد المنتظري|كم يدين لنا المنتصر|كم لنا عند المنتظري|كم علينا للمنتصر|كم بعنا للمنتصر|كم علينا للموردي|مستحقات الموردي|هل المنتصر متأخر|كم دفع المنتصر|متى يدفع المنتصر|المنتصر مدين لنا|"
@@ -599,8 +599,8 @@ def test_sales_to_such_a_name_lead_where_sales_to_any_other_unknown_name_do():
 
 MISSPELT = {
     "receivables": "how much do custmers owe us|receivables from custommers|recievables|our recevables", "payables": "how much do we owe supliers|debts to our supliers|suplier debts|what do we owe to vendorrs",
-    "purchases_month": "how much did we purchse|purchaces", "stock_on_hand": "invntory|how much invntory do we have", "bank_balance": "what is our ballance", "overdue": "which invoises are overdue|overude invoices",
-    "who_approves": "who aproves large orders", "waiting": "what is waiting for aproval|aprovals waiting", "sales_waiting": "sales waiting for aproval", "sales_month": "slaes to date|المبعات هذا الشهر", "sales_by_customer": "sales to custmers"}
+    "purchases_month": "how much did we purchse|purchaces", "stock_on_hand": "invntory|how much invntory do we have", "bank_balance": "what is our ballance", "overdue": "which invoises are overdue|which invoises are late|overude invoices",
+    "who_approves": "who aproves large orders", "waiting": "what is waiting for aproval|aprovals waiting", "sales_waiting": "sales waiting for aproval", "sales_month": "slaes to date|المبعات هذا الشهر", "largest_order": "what is our largesst order", "sales_by_customer": "sales to custmers"}
 
 
 @pytest.mark.parametrize("text,question", [(p, q) for q, ps in MISSPELT.items() for p in split(ps)])

@@ -48,6 +48,15 @@ COUNTRIES: dict[str, dict[str, Any]] = {
 }
 
 
+# The form of the VAT number in the Blueprint contract; official sources in ADR-0170. Qatar has no VAT.
+VAT_NUMBER_DIGITS = {"sa": 15, "ae": 15, "eg": 9, "qa": None}
+
+
+def vat_number_digits(country: Any) -> int | None:
+    """How many digits a VAT number has in this country. None: a country without VAT, or one we do not know."""
+    return VAT_NUMBER_DIGITS.get(str(country).lower())
+
+
 def vat_applies(country: Any) -> bool:
     """False for a country where we found no VAT: nothing in its plan is a tax invoice, whatever the owner answers."""
     return COUNTRIES.get(str(country).lower(), {}).get("vat_applicable", True)
@@ -124,11 +133,13 @@ def check_answers(answers: Any) -> dict[str, Any]:
             or any(x not in LOCALES for x in langs) or "ar" not in langs):
         raise InstantiationError("answer 'languages': a list of ar and/or en, without duplicates, containing ar")
     out["languages"] = list(langs)
-    for key, pattern, label in (("vat_number", r"[0-9]{15}", "15 digits"), ("cr_number", r"[0-9]{10}", "10 digits")):
+    for key, digits in (("vat_number", vat_number_digits(out["country"])), ("cr_number", 10)):
         if key in answers:
             v = answers[key]
-            if not isinstance(v, str) or not re.fullmatch(pattern, v.strip()):
-                raise InstantiationError(f"answer '{key}': {label}")
+            if digits is None:
+                raise InstantiationError(f"answer '{key}': a country without VAT has no VAT number")
+            if not isinstance(v, str) or not re.fullmatch(rf"[0-9]{{{digits}}}", v.strip()):
+                raise InstantiationError(f"answer '{key}': {digits} digits")
             out[key] = v.strip()
     if "vat_number" in out and not out["vat_registered"]:
         raise InstantiationError("answers contradict: vat_number given but vat_registered is false")

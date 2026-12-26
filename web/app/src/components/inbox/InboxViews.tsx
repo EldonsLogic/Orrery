@@ -5,6 +5,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
+import { onlineDemo } from '../../lib/live';
 import { Alert, Badge, Select, TextField } from '../../ui';
 import { byTime, contactNames, conversations, deliveryOf, filterConversations, threadOf, timeOf, type Channel, type Conversation, type Message } from './fixture';
 // The same page and card styles as the CRM screens.
@@ -84,7 +85,7 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
       <header className={own.header}>
         <h1 className={own.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('sampleNotice')}</p>
-        <p className={styles.muted}>{t('instagram')}</p>
+        <p className={styles.muted}>{t(onlineDemo() ? 'demoChannels' : 'instagram')}</p>
       </header>
       <div className={own.filters}>
         <TextField className={own.search} type="search" autoComplete="off" label={t('filter.search')} value={filter.query ?? ''} onChange={(e) => setFilter({ ...filter, query: e.target.value })} />
@@ -130,6 +131,8 @@ export function ConversationList({ allowed, rows, initial }: { allowed: boolean;
 
 function Bubble({ message, name }: { message: Message; name: string }) {
   const { t, when } = useText();
+  /** The name of a template of our sample; anything else reads as it is stored. */
+  const templateName = (stored: string) => (t.has(`sample.${stored}`) ? t(`sample.${stored}`) : stored);
   const inbound = message.kind === 'inbound_message';
   const delivery = inbound ? undefined : deliveryOf(message.messageId);
   return (
@@ -145,7 +148,7 @@ function Bubble({ message, name }: { message: Message; name: string }) {
         <p className={own.text} dir="auto">{message.text}</p>
       ) : (
         <p className={own.text}>
-          {t.rich('template', { name: message.templateId ?? '', d: (chunks) => <bdi dir="ltr">{chunks}</bdi> })}
+          {t.rich('template', { name: templateName(message.templateId ?? ''), d: (chunks) => <bdi>{chunks}</bdi> })}
         </p>
       )}
       <p className={`${styles.muted} ${own.badges}`}>

@@ -177,13 +177,13 @@ def test_h3_probe_status_failed_cannot_clear_an_apply_in_flight_nor_allow_a_seco
     w = World().to("cutover"); w.sign()
     seen = {}
     orig = w.engine.apply
-    def apply(t, kind, key, dg):
+    def apply(t, kind, key, dg, artifact):
         if kind == "live":
             w.engine.status_script = ["failed"]
             seen["inner"] = code(w.m.resolve_apply, "runner", **w.args())       # in flight: refused
             seen["inner_reconcile"] = code(w.m.reconcile_apply, "runner", **w.args())  # before the lease: refused
             seen["inner_live"] = code(w.live)                                    # single flight: no second apply
-        return orig(t, kind, key, dg)
+        return orig(t, kind, key, dg, artifact)
     w.engine.apply = apply
     assert w.live()["state"] == "live"                      # the in-flight apply's confirmed outcome is recorded
     assert seen == {"inner": "BS-010", "inner_reconcile": "BS-010", "inner_live": "BS-010"}
@@ -290,7 +290,7 @@ def test_labels_both_languages_and_no_engine_name():
     for p in root.rglob("*"):
         if p.is_file() and p.suffix in (".py", ".json") and p.parent.name != "tests":
             assert not re.search(r"frappe|erpnext", p.read_text(), re.I), p
-    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 19)}   # BS-018: BPL-074
+    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 24)}   # BS-019 to BS-023: OPR-021
 
 
 def test_audit_records_the_verified_actor_for_allow_and_deny():
@@ -379,10 +379,10 @@ def test_r6_interleaved_calls_log_the_right_user():
     w = World().to("team_reviewed")
     w.bps.d[(T, "bp-two")] = {"meta": {"id": "bp-two", "revision": 3}}
     orig = w.engine.apply
-    def apply(t, kind, key, dg):
+    def apply(t, kind, key, dg, artifact):
         w.m.create("author", tenant_id=T, blueprint_id="bp-two")      # another user's call inside this one
         code(w.m.approve_owner, "agent", tenant_id=T, blueprint_id="bp-two", confirmations=[], expected_digest="0" * 64, quote_digest="0" * 64)
-        return orig(t, kind, key, dg)
+        return orig(t, kind, key, dg, artifact)
     w.engine.apply = apply
     w.sandbox("runner")
     rows = [(a["action"], a["subject"], a["code"]) for a in w.audit[-3:]]

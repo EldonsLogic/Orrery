@@ -43,7 +43,14 @@
     "bs.error.BS-016": "Rollback is not allowed here.",
     "bs.error.BS-017": "The tenant does not match.",
     "bs.error.BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
-    "bs.error.BS-018.some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
+    "bs.error.BS-018.some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again.",
+    "bs.error.BS-019": "This plan cannot be used yet: the assistant {item} is set up with a tool, role or limit that it may not have. Ask your team to correct this assistant in the plan, then try again.",
+    "bs.error.BS-019.some": "This plan cannot be used yet: some assistants are set up with a tool, role or limit that they may not have. Ask your team to correct the assistants in the plan, then try again.",
+    "bs.error.BS-020": "This plan cannot be used yet: the instructions for the assistant {item} are missing or could not be checked. Ask your team to add instructions for this assistant, then try again.",
+    "bs.error.BS-020.some": "This plan cannot be used yet: the instructions for some assistants are missing or could not be checked. Ask your team to add instructions for these assistants, then try again.",
+    "bs.error.BS-021": "This plan cannot be used yet: the list of actions it allows could not be made or checked. Ask your team to check the plan, then try again.",
+    "bs.error.BS-022": "This plan cannot be used now: its stored list of actions is not the one that was checked. Ask your team to restore it, then try again.",
+    "bs.error.BS-023": "This plan cannot go live: another plan of your company is already live, or its go-live is not finished yet. A company has one live plan. Ask your team to make the changes in that plan."
   },
   "ar": {
     "bs.title": "حالة البناء",
@@ -89,6 +96,13 @@
     "bs.error.BS-016": "التراجع غير مسموح هنا.",
     "bs.error.BS-017": "المستأجر غير مطابق.",
     "bs.error.BS-018": "لا يمكن التشغيل الفعلي بعد: البند {item} غير مغطى أو لم يُفحص. اطلب من فريقك فحصه وتغطيته، ثم حاول التشغيل الفعلي مرة أخرى.",
-    "bs.error.BS-018.some": "لا يمكن التشغيل الفعلي بعد: بعض البنود غير مغطاة أو لم تُفحص. اطلب من فريقك فحصها وتغطيتها، ثم حاول التشغيل الفعلي مرة أخرى."
+    "bs.error.BS-018.some": "لا يمكن التشغيل الفعلي بعد: بعض البنود غير مغطاة أو لم تُفحص. اطلب من فريقك فحصها وتغطيتها، ثم حاول التشغيل الفعلي مرة أخرى.",
+    "bs.error.BS-019": "لا يمكن استخدام هذه الخطة بعد: أُعدّ المساعد {item} بأداة أو دور أو حد غير مسموح له به. اطلب من فريقك تصحيح هذا المساعد في الخطة، ثم حاول مرة أخرى.",
+    "bs.error.BS-019.some": "لا يمكن استخدام هذه الخطة بعد: أُعدّ بعض المساعدين بأداة أو دور أو حد غير مسموح لهم به. اطلب من فريقك تصحيح المساعدين في الخطة، ثم حاول مرة أخرى.",
+    "bs.error.BS-020": "لا يمكن استخدام هذه الخطة بعد: تعليمات المساعد {item} ناقصة أو تعذّر فحصها. اطلب من فريقك إضافة تعليمات لهذا المساعد، ثم حاول مرة أخرى.",
+    "bs.error.BS-020.some": "لا يمكن استخدام هذه الخطة بعد: تعليمات بعض المساعدين ناقصة أو تعذّر فحصها. اطلب من فريقك إضافة تعليمات لهؤلاء المساعدين، ثم حاول مرة أخرى.",
+    "bs.error.BS-021": "لا يمكن استخدام هذه الخطة بعد: تعذّر إعداد قائمة الإجراءات المسموح بها فيها أو فحصها. اطلب من فريقك مراجعة الخطة، ثم حاول مرة أخرى.",
+    "bs.error.BS-022": "لا يمكن استخدام هذه الخطة الآن: قائمة الإجراءات المحفوظة لها ليست القائمة التي فُحصت. اطلب من فريقك استعادتها، ثم حاول مرة أخرى.",
+    "bs.error.BS-023": "لا يمكن التشغيل الفعلي لهذه الخطة: لدى شركتك خطة أخرى قيد التشغيل، أو لم يكتمل تشغيلها الفعلي بعد. لكل شركة خطة واحدة قيد التشغيل. اطلب من فريقك إجراء التغييرات في تلك الخطة."
   }
 }

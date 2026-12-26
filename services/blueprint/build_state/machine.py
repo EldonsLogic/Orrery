@@ -42,6 +42,12 @@ How it stays honest (the PLT-013 and BPL-019 lessons, applied):
   only a "confirmed" answer moves the state. An exception, a timeout or any other answer is recorded as "unknown" and
   the build stays applying/unknown (no new apply, no rollback) until `resolve_apply` gets a definite answer.
 - Quarantine: the review evidence carries `hold`; any hold blocks every later promotion.
+- No apply without a checked and signed tool set (release.py): the sandbox build and the go-live publish it through the
+  `tool_sets` port after every approval was read again, and seal its release in `apply_started`; an apply that is sent
+  again checks the stored set against that sealed release first. `live_release` reads it back from the log.
+- Making the tool set takes time, so every check runs once more inside the write that starts the apply (`_ready`): a hold,
+  a rejection or other content that came meanwhile stops it.
+- One live plan per tenant: a go-live is refused (BS-023) while another plan is live or its go-live is not settled.
 """
 from __future__ import annotations
 
@@ -56,6 +62,7 @@ from .canon import DIGEST_RE, content_digest, digest as _digest, ident, id_list,
 from .errors import BuildStateError
 from .ledger import SignOffLedger
 from .ports import KINDS, OWNER, REALMS, REVIEWER, ROLE_REALM, RUNNER, Principal
+from .release import ask, check_release
 from .sealed import SealedLog
 
 _WHO = contextvars.ContextVar("build_state_who", default=None)   # per-call actor for audit, never on the instance
@@ -77,7 +84,7 @@ _DATA = {
     "owner_approved": {"digest", "confirmations", "quoteDigest"},
     "team_reviewed": {"digest", "itemId", "pinSeq", "pinHead", "reviewDigest", "approvedBy"},
     "rolled_back": {"from", "to", "reason", "digest"}, "recovery_cleared": {"kind", "key", "digest"},
-    "apply_started": {"kind", "key", "digest", "attempt", "simulationId", "reportDigest"},
+    "apply_started": {"kind", "key", "digest", "attempt", "simulationId", "reportDigest", "release"},
     "apply_outcome": {"kind", "key", "outcome"},
     "simulated": {"digest", "simulationId", "reportDigest", "revision", "verdict"},
     "cutover_started": {"digest", "simulationId", "reportDigest", "checks"},
@@ -90,9 +97,10 @@ class _B:
     tenant: str
     bp: str
     state: str = "draft"
-    pending: object = None          # {"kind", "key", "outcome", "at"}; outcome None (applying) or "unknown"
+    pending: object = None          # {"kind", "key", "outcome", "at", "release"}; outcome None (applying) or "unknown"
     rejected_reports: set = field(default_factory=set)   # report digests of a simulation a reviewer rejected (rollback)
-    recovery: object = None         # {"kind", "key"}: a live apply failed; the site may need recovery (human clears)
+    recovery: object = None         # {"kind", "key", "release"}: a live apply failed; the site may need recovery (human clears)
+    live: object = None             # the release the confirmed go-live applied (OPR-021)
     digest: str = ""
     revision: int = 0
     authors: dict = field(default_factory=dict)       # subject -> realm
@@ -116,7 +124,7 @@ def _bad(code="BS-011", why="record"):
 
 class BuildStateMachine:
     def __init__(self, *, identity, blueprints, validator, reviews, simulations, signoffs, engine, clock, owner_approvals,
-                 integrity_keys: dict | None = None, key_id: str | None = None, required_signoff_roles=("owner",), audit=None):
+                 tool_sets=None, integrity_keys: dict | None = None, key_id: str | None = None, required_signoff_roles=("owner",), audit=None):
         keys = integrity_keys if integrity_keys is not None else {}
         roles = tuple(required_signoff_roles) if type(required_signoff_roles) in (tuple, list) else ()
         if not roles or len(set(roles)) != len(roles) or any(r not in review.ROLES for r in roles) or "owner" not in roles:
@@ -129,6 +137,7 @@ class BuildStateMachine:
         self._idn, self._bps, self._validate, self._reviews, self._sims = identity, blueprints, validator, reviews, simulations
         self._ledger, self._engine, self._clock, self._audit_cb = signoffs, engine, clock, audit
         self._owner_ap = owner_approvals
+        self._tools = tool_sets  # None: every sandbox build and go-live is refused (BS-021)
         self._policy = roles
 
     # ----- host clock, audit, actor --------------------------------------------------------------------------
@@ -309,7 +318,7 @@ class BuildStateMachine:
                 n.gate_actors[OWNER].add(a["subject"])
             elif (d["simulationId"], d["reportDigest"]) != (None, None):
                 raise _bad()
-            n.pending = {"kind": kind, "key": d["key"], "outcome": None, "at": at}
+            n.pending = {"kind": kind, "key": d["key"], "outcome": None, "at": at, "release": check_release(d["release"], n.revision)}
         elif typ == "apply_outcome":
             p = n.pending or n.recovery
             if not p or d["kind"] != p["kind"] or d["key"] != p["key"] or d["outcome"] not in OUTCOMES:
@@ -320,11 +329,13 @@ class BuildStateMachine:
                 n.state = "built_in_sandbox" if p["kind"] == "sandbox" else "live"
                 if p["kind"] == "sandbox":
                     n.att["sandbox"] = {"key": p["key"]}
+                else:
+                    n.live = p["release"]
                 n.pending = n.recovery = None
             elif d["outcome"] == "failed":
                 n.pending = None
                 if p["kind"] == "live":
-                    n.recovery = {"kind": "live", "key": p["key"]}   # never treated as clean (contract, Rollback rule 4)
+                    n.recovery = {"kind": "live", "key": p["key"], "release": p["release"]}   # never treated as clean (contract, Rollback rule 4)
             else:
                 n.pending = {**p, "outcome": "unknown"}
         elif typ == "recovery_cleared":
@@ -380,7 +391,7 @@ class BuildStateMachine:
             raise BuildStateError("BS-004")
         return self._fold(t, bp, recs)
 
-    def _write(self, b, t, bp, p, role, at, typ, data, strict=True):
+    def _write(self, b, t, bp, p, role, at, typ, data, strict=True, last=None):
         body = {"type": typ, "at": at, "actor": {"subject": p.subject, "kind": p.kind, "realm": p.realm, "role": role}, "data": data}
 
         def check(existing):
@@ -389,6 +400,8 @@ class BuildStateMachine:
             if strict and seen != ((b.head_seq, b.head_seal) if b else (0, "")):
                 raise BuildStateError("BS-005", "concurrent")
             self._step(cur, body, t, bp)  # the same rules as a read-time fold
+            if last is not None:
+                last()   # what must hold at this moment; nobody else writes to the log meanwhile
         self._log.append(t, bp, body, check)
         return self._load(t, bp)
 
@@ -576,7 +589,7 @@ class BuildStateMachine:
         b = self._load(t, bp)
         pend = b.pending
         try:
-            out = self._norm(self._engine.apply(t, kind, pend["key"], dg))
+            out = self._norm(self._engine.apply(t, kind, pend["key"], dg, pend["release"]["artifactHash"]))
         except Exception:
             out = "unknown"
         target = "built_in_sandbox" if kind == "sandbox" else "live"
@@ -660,15 +673,9 @@ class BuildStateMachine:
         def go():
             t, bp = _tenant(tenant_id), ident(blueprint_id, "blueprint")
             p, role = self._actor(claims, t, (RUNNER, REVIEWER), gate=False)
-            at, b = self._now(), self._load(t, bp)
+            b = self._load(t, bp)
             self._need(b, "team_reviewed")
-            content, dg, _ = self._content(t, bp)
-            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"])
-            n = b.attempts.get("sandbox", 0) + 1
-            self._write(b, t, bp, p, role, at, "apply_started", {"kind": "sandbox", "key": idempotency_key(t, bp, "sandbox", dg, n),
-                                                                 "digest": dg, "attempt": n, "simulationId": None, "reportDigest": None})
-            self._apply(t, bp, "sandbox", p, role, dg)
-            return self.status(t, bp)
+            return self._start(t, bp, b, p, role, "sandbox")
         return self._run("build_sandbox", tenant_id, blueprint_id, claims, go)
 
     def confirm_simulated(self, claims, *, tenant_id, blueprint_id, simulation_id):
@@ -715,16 +722,33 @@ class BuildStateMachine:
         def go():
             t, bp = _tenant(tenant_id), ident(blueprint_id, "blueprint")
             p, role = self._actor(claims, t, (OWNER,), gate=True)
-            at, b = self._now(), self._load(t, bp)
-            content, dg, rev = self._content(t, bp)
-            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=True)
-            sim, rd = self._live_checks(t, bp, b, dg, rev)
-            n = b.attempts.get("live", 0) + 1
-            self._write(b, t, bp, p, role, at, "apply_started", {"kind": "live", "key": idempotency_key(t, bp, "live", dg, n), "digest": dg,
-                                                                 "attempt": n, "simulationId": sim["simulationId"], "reportDigest": rd})
-            self._apply(t, bp, "live", p, role, dg)
-            return self.status(t, bp)
+            return self._start(t, bp, self._load(t, bp), p, role, "live")
         return self._run("go_live", tenant_id, blueprint_id, claims, go)
+
+    def _start(self, t, bp, b, p, role, kind):
+        """Check, publish the tool set, check again inside the write that starts the apply, then apply. The time of the
+        record is taken after publishing: the lease (`reconcile_apply`) belongs to the apply alone."""
+        content, dg, rev, seen = self._ready(t, bp, b, kind)
+        release = ask(self._tools, t, bp, kind, content, rev)
+        n = b.attempts.get(kind, 0) + 1
+        self._write(b, t, bp, p, role, self._now(), "apply_started",
+                    {"kind": kind, "key": idempotency_key(t, bp, kind, dg, n), "digest": dg, "attempt": n, **seen, "release": release},
+                    last=lambda: self._ready(t, bp, b, kind))
+        self._apply(t, bp, kind, p, role, dg)
+        return self.status(t, bp)
+
+    def _ready(self, t, bp, b, kind):
+        """Everything an apply of `kind` needs besides the actor and the tool set, re-derived now."""
+        content, dg, rev = self._content(t, bp)
+        self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=kind == "live")
+        if kind != "live":
+            return content, dg, rev, {"simulationId": None, "reportDigest": None}
+        sim, rd = self._live_checks(t, bp, b, dg, rev)
+        for other in self._log.streams(t):   # a tool call works with the one live plan (`live_release`), so there is never a second
+            o = self._load(t, other) if other != bp else None
+            if o and (o.state == "live" or (o.pending or o.recovery or {}).get("kind") == "live"):
+                raise BuildStateError("BS-023", "other_plan")
+        return content, dg, rev, {"simulationId": sim["simulationId"], "reportDigest": rd}
 
     def _live_checks(self, t, bp, b, dg, rev):
         """Everything go-live needs besides the actor: the cutover, the report (bound to this content) and its sign-off
@@ -776,12 +800,13 @@ class BuildStateMachine:
             except Exception:
                 out = "unknown"
             if out != "confirmed" and b.pending:
-                content, dg, rev = self._content(t, bp)       # every go-live check again, then the same key
-                self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=cur["kind"] == "live")
-                if cur["kind"] == "live":
-                    self._live_checks(t, bp, b, dg, rev)
+                content, dg, rev, _ = self._ready(t, bp, b, cur["kind"])       # every check again, then the same key
+                sealed = ask(self._tools, t, bp, cur["kind"], content, rev, cur["release"])
+                self._ready(t, bp, b, cur["kind"])                             # and once more: the check of the set takes time
+                if self._load(t, bp).pending != cur:
+                    raise BuildStateError("BS-005", "concurrent")              # settled by somebody else meanwhile
                 try:
-                    out = self._norm(self._engine.apply(t, cur["kind"], cur["key"], dg))
+                    out = self._norm(self._engine.apply(t, cur["kind"], cur["key"], dg, sealed["artifactHash"]))
                 except Exception:
                     out = "unknown"
             if out != "confirmed" and not b.pending:
@@ -847,6 +872,15 @@ class BuildStateMachine:
                                                   "statusKey": f"bs.pending.{'unknown' if pend['outcome'] == 'unknown' else 'applying'}"},
                 "recovery": None if not b.recovery else {"kind": b.recovery["kind"], "needsRecovery": True}, "cutoverStarted": "cutover" in b.att, "approvals": sorted(b.att),
                 "owner": None if "owner" not in b.att else dict(b.att["owner"]), "rollbacks": b.rollbacks}
+
+    def live_release(self, tenant_id) -> dict:
+        """The release of the tenant's one live Blueprint, read from the sealed log: the live revision and tool set digest
+        that `toolapi.releases` loads against (OPR-021). BS-004 when the tenant has no live Blueprint or more than one."""
+        t = _tenant(tenant_id)
+        live = [b.live for b in (self._load(t, bp) for bp in self._log.streams(t)) if b.state == "live"]
+        if len(live) != 1:
+            raise BuildStateError("BS-004", "live")
+        return live[0]
 
     def verify_tenant(self, tenant_id) -> list:
         """(blueprint id, code) for every build of the tenant whose log fails; an unreadable manifest raises BS-011."""

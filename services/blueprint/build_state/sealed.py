@@ -7,18 +7,30 @@ the logs and written in the same step as every append: a per-stream head (seq an
 manifest (every stream with seq and head, plus a counter). Every read checks both. No key, no log (BS-012): there is
 no unsealed or sha256 fallback. Rolling back logs, heads and manifest together needs an external anchor (Q-502).
 A real store must write record, head and manifest in ONE atomic transaction with a unique key on (tenant, stream,
-seq); this in-memory store assigns all three together."""
+seq), and only if the tenant's manifest still has the `n` that was read before `check`: a check may look at the tenant's
+other streams (one live plan, BS-023). This in-memory store does it under one lock per tenant; reads take that lock too."""
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
 import hmac
 import json
+import threading
 
 from .canon import plain
 from .errors import BuildStateError
 
 _KEYS = {"schema", "tenant_id", "stream", "seq", "prev", "body", "key_id", "seal"}
+
+
+def _alone(fn):
+    """One at a time per tenant. Re-entrant, because the check of an append reads."""
+    @functools.wraps(fn)
+    def inner(self, tenant, *a, **kw):
+        with self._locks.setdefault(tenant, threading.RLock()):
+            return fn(self, tenant, *a, **kw)
+    return inner
 
 
 class SealedLog:
@@ -30,6 +42,7 @@ class SealedLog:
         if key_id not in integrity_keys:
             raise BuildStateError("BS-012")
         self._keys, self._active, self._domain = dict(integrity_keys), key_id, domain.encode()
+        self._locks: dict = {}     # tenant -> lock
         self._logs: dict = {}      # (tenant, stream) -> [record]
         self._heads: dict = {}     # (tenant, stream) -> sealed head
         self._manifests: dict = {}  # tenant -> sealed manifest
@@ -51,7 +64,7 @@ class SealedLog:
     def _manifest(self, tenant: str) -> dict:
         m = self._manifests.get(tenant)
         if m is None:
-            if any(t == tenant for t, _ in self._logs) or any(t == tenant for t, _ in self._heads):
+            if any(t == tenant for t, _ in list(self._logs) + list(self._heads)):
                 raise BuildStateError("BS-011", "manifest")  # a tenant's logs with no manifest
             return {}
         try:
@@ -71,6 +84,7 @@ class SealedLog:
             raise BuildStateError("BS-011", "manifest") from None
 
     # ----- reading: every read re-validates the log and both anchors ---------------------------------------
+    @_alone
     def streams(self, tenant: str) -> list:
         mf = self._manifest(tenant)
         for t, s in list(self._logs) + list(self._heads):
@@ -78,6 +92,7 @@ class SealedLog:
                 raise BuildStateError("BS-011", "unanchored")
         return sorted(mf)
 
+    @_alone
     def read(self, tenant: str, stream: str) -> tuple:
         """The verified records of one stream (deep copies), () when the stream does not exist."""
         mf = self._manifest(tenant)
@@ -116,6 +131,7 @@ class SealedLog:
         return (len(recs), recs[-1]["seal"]) if recs else None
 
     # ----- writing ---------------------------------------------------------------------------------------------
+    @_alone
     def append(self, tenant: str, stream: str, body: dict, check=None) -> dict:
         """Verify, run `check(existing_records)` (it raises to refuse), then seal and store record, head and
         manifest together. `body` is plain data."""

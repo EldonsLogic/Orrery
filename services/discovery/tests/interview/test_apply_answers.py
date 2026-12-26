@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from build_state.canon import content_digest
 from instantiate import DEFAULT_TEMPLATE, instantiate
 from interview import load_catalog
 from interview.apply_answers import apply_answers, usual_settings
@@ -68,6 +69,39 @@ def test_a_limit_moves_the_approval_and_every_workflow_guard_together():
     assert {g["value"] for g in guards if g["field"] == "total_amount"} == {75000}
     assert {g["value"] for g in guards if g["field"] == "discount_percent"} == {5}
     assert "75000.0" not in json.dumps(bp)
+
+
+LIMITS = {"q_sales_order_threshold": ("large_sales_order_approval", "sales_order_flow", "total_amount"),
+          "q_discount_threshold": ("discount_approval", "sales_order_flow", "discount_percent"),
+          "q_po_threshold": ("po_large_approval", "purchase_order_flow", "total_amount")}
+
+
+@pytest.mark.parametrize("qid,value,below", [("q_sales_order_threshold", 1000.5, 1000), ("q_sales_order_threshold", 0.01, 0),
+                                             ("q_po_threshold", 99999.99, 99999), ("q_discount_threshold", 7.5, 7), ("q_discount_threshold", 0.5, 0)])
+def test_a_limit_with_a_fraction_becomes_the_whole_number_below_and_a_person_adds_the_exact_one(qid, value, below):
+    """The digest of a plan refuses a float. The usual limit in its place let orders through that the owner wanted to see."""
+    out, (approval, flow, name) = run({qid: value}), LIMITS[qid]
+    assert (out.applied, out.held) == ((), (qid,)) and content_digest(out.blueprint) and validate(out.blueprint).ok
+    assert [c["value"] for c in by_id(out.blueprint["approvals"], approval)["conditions"] if c["field"] == name] == [below]
+    guards = [g for t in by_id(out.blueprint["workflows"], flow)["transitions"] for g in t.get("guards", []) if g["field"] == name]
+    assert guards and {g["value"] for g in guards} == {below}
+    assert out.blueprint == run({qid: below}).blueprint  # and nothing else in the plan moves
+
+
+def test_a_limit_with_a_fraction_stays_beside_the_answers_that_follow_it():
+    out = run({"q_sales_order_threshold": 1000.5, "q_sales_approver": "owner", "q_customer_terms": 45})
+    assert out.held == ("q_sales_order_threshold",) and out.applied == ("q_sales_approver", "q_customer_terms")
+    assert out.blueprint == run({"q_sales_order_threshold": 1000, "q_sales_approver": "owner", "q_customer_terms": 45}).blueprint
+
+
+def test_a_period_with_a_fraction_goes_to_a_person_and_leaves_the_plan_as_it_was():
+    out = run({"q_customer_terms": 30.5})
+    assert (out.applied, out.held) == ((), ("q_customer_terms",)) and out.blueprint == base()
+
+
+def test_a_whole_number_that_came_as_a_float_is_in_the_plan_as_a_whole_number():
+    bp = run({"q_sales_order_threshold": 75000.0, "q_customer_terms": 45.0}).blueprint
+    assert content_digest(bp) and type(by_id(bp["approvals"], "large_sales_order_approval")["conditions"][0]["value"]) is int
 
 
 def test_when_only_the_owner_approves_no_other_role_can_approve():

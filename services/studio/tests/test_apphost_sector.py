@@ -430,10 +430,9 @@ def test_other_and_then_the_usual_settings_keeps_both(host):  # noqa: F811
     assert W["en"]["sector_other_no_words"] in reply and draft(host)[1]["notCovered"] == {"kind": "person"}
 
 
-def test_not_sure_is_asked_again_and_an_open_answer_says_that_the_list_is_missing(plain_host):  # noqa: F811
+def test_not_sure_leaves_the_question_open_and_the_plan_says_that_the_list_is_missing(plain_host):  # noqa: F811
     to_sector(plain_host)
-    for _ in range(2):
-        assert "2/35" in say(plain_host, "I'm not sure")
+    assert "3/35" in say(plain_host, "I'm not sure")
     finish(plain_host)
     body = draft(plain_host)[1]
     assert body["notCovered"] == {"kind": "unknown"} and plain_host.deps.runtime.requests.list() == []

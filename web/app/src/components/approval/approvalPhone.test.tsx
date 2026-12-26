@@ -294,6 +294,24 @@ describe('one line per report', () => {
     expect(lines().join()).not.toContain(messages[l].ownerApproval.gap.both);
   });
 
+  it.each(LOCALES)('a tax need that is open is one line, and its module does not count as covered (%s)', (l) => {
+    const m = messages[l].ownerApproval;
+    const vat = reports.find((r) => r.ref === 'vat_summary')!;
+    const others = reports.length - 1; // covered, each with its module
+    for (const [mode, own] of [['zatca_phase2', 1], ['zatca_phase1', 1], ['uae_e_invoicing', 0]] as const) { // the plans of the other countries name no module for it
+      mount(withGaps([row('compliance', `einvoicing.${mode}`), vat, ...rest], true), l);
+      expect(lines(), mode).toHaveLength(2 + rest.length);
+      expect(lines()).toContain(plain(`${m.gap.status.uncovered} ${m.gap.item.einvoicing[mode]}`));
+      expect(lines().filter((x) => x.includes(m.gap.both))).toHaveLength(0);
+      for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, 2 + rest.length, 43 - others - 1 - own));
+      expect(text('#oa-glance')).toContain(m.gap.short.einvoicing[mode]);
+      act(() => root!.unmount());
+      host.remove();
+    }
+    mount(withGaps([row('compliance', 'einvoicing.zatca_phase2'), vat], true, 3), l); // a list that was cut short cannot show it
+    expect(text('#oa-gaps')).toContain(counts(l, 2));
+  });
+
   it.each(LOCALES)('a part that nobody has checked yet is in the count too (%s)', (l) => {
     const m = messages[l].ownerApproval;
     mount(withGaps([row('business', 'business.needs', 'not_analysed'), ...modules, ...reports]), l);

@@ -6,6 +6,7 @@ Deterministic comparison of a Blueprint draft with the component library. No mod
 from gap_analysis import analyse
 report = analyse(blueprint_dict, library)   # library: registry.Registry or a list of raw manifest dicts
 ```
+`tax_library` (optional) is what counts for the tax needs, when `library` also holds samples: the statutory kinds and the VAT report (`TAX_REPORTS`). A sample never covers one (ADR-0174). Without it `library` counts for them too.
 `environment` (default `"sandbox"`; `"production"` needs certified or regulated) decides which components are eligible.
 
 ## Requirements read from the Blueprint

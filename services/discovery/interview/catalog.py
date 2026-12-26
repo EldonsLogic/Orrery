@@ -91,6 +91,19 @@ def _clean_text(v: Any, key: str) -> str:
     return v
 
 
+# An Emirates ID: 784, the year of birth and eight more digits, in one piece or with spaces, dots, dashes, slashes or underscores between
+# them. It has as many digits as a VAT number, but it belongs to a person.
+_BETWEEN = r"[\s./_\-\u2010-\u2015]{0,3}"
+_PERSONAL = re.compile(rf"(?<!\d)[7٧۷]{_BETWEEN}[8٨۸]{_BETWEEN}[4٤۴](?:{_BETWEEN}\d){{12}}(?!\d)")
+
+
+def without_personal(text: str, mark: str = "…") -> str:
+    """`text` with `mark` in place of each Emirates ID; the very same text when it holds none."""
+    clean = strip_controls(text)[0]
+    out = _PERSONAL.sub(mark, clean)
+    return out if out != clean else text
+
+
 def validate_values(q: Question, values: Any) -> dict:
     """Return a clean {key: value} dict for the question or raise ValueRejected. Strict: keys must be
     exactly the question's answer keys; a model that returns anything else is rejected whole."""
@@ -106,6 +119,8 @@ def validate_values(q: Question, values: Any) -> dict:
                     raise ValueRejected("currency: three letters")
             elif q.id in ("q_cr_number", "q_vat_number") and not SIMPLE_CODE.match(v):
                 raise ValueRejected(f"{k}: not a registration number")
+            elif q.id in ("q_cr_number", "q_vat_number") and without_personal(v) != v:
+                raise ValueRejected(f"{k}: a personal number")
         elif q.type == "boolean":
             if not isinstance(v, bool):
                 raise ValueRejected(f"{k}: true or false required")

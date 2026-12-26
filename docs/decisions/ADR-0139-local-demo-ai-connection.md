@@ -85,6 +85,18 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
 - When the AI fails or the cap is reached, the interview goes on one question at a time.
 - No screen names the provider or the model.
 
+Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to be confirmed by both founders with that pull request:
+- The first message of a chat is read like any other, unless it is only a greeting. What is found in it waits for a yes. When there is
+  nothing about the business in it, it is answered like a greeting.
+- (P5) "I don't know" leaves a question without a usual setting open at once; the company name and the country are still asked again.
+  When the AI fails, the chat no longer calls a short answer a longer message, and a yes or a no is no company name.
+- (P7) Code also reads the VAT number inside a sentence: one single run of exactly 15 digits, also with spaces, dots, dashes, slashes or
+  underscores in it or "SA" in front. The word beside it has to name VAT or tax; without any such word it counts only when the chat has
+  just asked for the number or the plan lacks it. It is not read when the word beside it names another number (phone, bank account, card,
+  ID, order, invoice, licence). It waits for a yes, as before.
+- (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. However it is written, it is taken
+  out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat says so.
+
 ## Alternatives rejected
 - A larger set of rules instead of a model: brittle in two languages, and each new phrase needs code.
 - Letting the model run the conversation: order, completion and every number must come from code.

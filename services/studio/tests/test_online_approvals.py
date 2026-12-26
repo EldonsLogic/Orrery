@@ -401,6 +401,19 @@ def test_decisions_on_the_plan_are_paced_like_approvals_in_the_company(make):
     assert said == [409] * pace.WORK_SPACE[0] + [429]
 
 
+@pytest.mark.parametrize("who", ["this judge", "the room"])
+def test_questions_that_are_used_up_take_no_place_of_a_decision_on_the_plan(make, small, monkeypatch, who):
+    """No question is left for this judge, because they or the people beside them asked so many, and the plan is still approved."""
+    if who == "the room":
+        monkeypatch.setattr(pace, "WORK_ADDRESS", (3, 0.0))
+    app = still(make(Provider()))
+    b, press = before(app, "plan")
+    asks, most = (b, pace.WORK_SPACE[0]) if who == "this judge" else (Browser(app).sign_in(), 3)
+    asked = [asks.call("GET", "/v1/demo/reminders").status for _ in range(most)]  # there is no company yet, and each question counts
+    assert asked == [409] * most and b.call("GET", "/v1/demo/reminders").status == 429
+    assert press().status == 200
+
+
 def test_the_same_decision_sent_twice_says_that_it_was_already_made(make, small):
     app = make(Provider())
     b, press = before(app, "plan")

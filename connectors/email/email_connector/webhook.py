@@ -231,9 +231,11 @@ def _verify(store, tenant, connection, scheme, request, material, hook, config, 
             raise Unverified()
         return None
     if scheme == "sns_signature_v2":
-        env, signer, signed = sns.envelope(body, material["topicArn"], now, _limit(hook, "dedupRetentionHours"))
+        keep_hours = _limit(hook, "dedupRetentionHours")
+        env, signer, signed = sns.envelope(body, material["topicArn"], now)
         if not isinstance(env["Signature"], str) or not _call_verifier(verifiers.get(scheme), (tenant, *signer), signed, env["Signature"]):
             raise Unverified()
+        sns.check_time(env, now, keep_hours)  # only now: a time nobody signed says nothing about our clock
         return None
     if scheme == "basic_auth_ip_allowlist":
         try:
@@ -397,6 +399,7 @@ def apply_event(ctx, ev):
         raise Retry()  # the same event is being processed: let the provider retry
     try:
         _process(ctx, ev, dkey)
+        store.release("events_waiting_for_key", key)  # after the suppression, before "done": gate.suppressed reads it first
         store.put("dedup", key, {"state": "done", "at": now})
     except BaseException:
         try:
@@ -484,33 +487,48 @@ def _unrecorded_send(ctx, ev, dkey):
     the event, is that send: recipient and contactRef come from the claim, the body address is only the
     lookup key (contract 5 rule 2). A signed event with no message id also searches our recorded sends. Several contacts on one
     address: the address itself is suppressed (contactRef null), no consent is revoked, and it is alerted.
+    No match, but a send in the window is under a key that is gone: it could be that one. The event stays open:
+    alerted once, 503 each time, and nothing is sent for the tenant (gate.suppressed) until it is applied. Its
+    window counts from the first delivery, so the wait for the key does not use it up.
     No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
     """
     store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
     occurred, max_age = ev["occurred"], timedelta(hours=ctx["cap"]["webhook"]["maxEventAgeHours"])
-    claims = []
+    since = (store.get("events_waiting_for_key", (tenant, dkey)) or {"at": now})["at"]
+    claims, gone = [], set()
     # An event needs a time and, if unsigned (Postmark), a message id: a Postmark body without one is
     # alert-only. A signed event without a message id (a SendGrid delayed bounce) may also match our
     # recorded sends in the window, since it names no message we could otherwise find (review M1).
     no_id = ev["providerMessageId"] is None
     if (occurred is not None and occurred <= now + FUTURE_SKEW
             and not (no_id and ctx["scheme"] == "basic_auth_ip_allowlist")):
-        hashes = {(kid, address_hash(k, a)) for kid, k in held_keys(store, tenant).items() for a in ev["recipients"]}
+        keys = held_keys(store, tenant)
+        hashes = {(kid, address_hash(k, a)) for kid, k in keys.items() for a in ev["recipients"]}
         pool = [(k[0], c) for k, c in store.items("recipient_claims")
                 if isinstance(c, dict) and c.get("connectionRef") == connection and c.get("providerMessageId") is None]
         if no_id:
             pool += [(k[0], dict(c, connectionRef=k[1], providerMessageId=k[2]))
                      for k, c in store.items("provider_messages") if k[1] == connection]
         for owner, c in pool:
-            if owner != tenant or (c.get("addressHashKeyId"), c.get("addressHash")) not in hashes:
+            version = c.get("addressHashKeyId")
+            if owner != tenant or (version in keys and (version, c.get("addressHash")) not in hashes):
                 continue
             claimed = _parse_time(c.get("claimedAt"))
-            if claimed is not None and now - max_age <= claimed and claimed - FUTURE_SKEW <= occurred:
-                claims.append((claimed, c))
+            if claimed is not None and since - max_age <= claimed and claimed - FUTURE_SKEW <= occurred:
+                if version in keys:
+                    claims.append((claimed, c))
+                else:
+                    gone.add(version)
     claims = [c for _, c in sorted(claims, key=lambda pair: pair[0])]
     contacts = {c["contactRef"] for c in claims}
     if len(contacts) == 1:
         return claims[-1]  # the latest such send of that contact
+    if not claims and gone and ev["recipients"]:
+        store.append_once("audit", {
+            "event": "email.webhook_event", "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"],
+            "code": "optout_key_missing", "dedupKey": dkey, "addressHashKeyIds": sorted(gone, key=str), "alert": True},
+            "events_waiting_for_key", (tenant, dkey), {"at": now})
+        raise Retry()
     suffix = dkey[len("sha256:"):][:32]
     code = "EML-002"
     if claims:

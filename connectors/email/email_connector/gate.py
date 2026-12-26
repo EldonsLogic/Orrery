@@ -74,15 +74,31 @@ def recipient_set_hash(contact_refs):
     return sha256_of(canonical_json(sorted(contact_refs)))
 
 
+def usable_key(key):
+    """At least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks, zeros or one repeated byte."""
+    return isinstance(key, bytes) and len(key) >= 32 and len(set(key.strip(b"\0 \t\r\n\v\f"))) > 1
+
+
+def key_check(tenant, version, key):
+    """The check value of a key version, written once when the version is made (key_rotation.record_key_check).
+
+    It is an HMAC under the key itself, so it gives away neither key nor address: a key of 32 random bytes cannot be
+    found from it by trying, and the text under it holds no address and, with its spaces and line breaks, is never
+    one that ``single_address`` accepts, so it is nobody's address hash. Tenant and version are in the text: the
+    value of another version or company does not fit.
+    """
+    return hmac.new(key, ("address-hash key check\n%s\n%s" % (tenant, version)).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def held_keys(store, tenant):
     """{version: key} of the address-hash keys that can be used; the only reader of the table ``hash_keys``.
 
-    A key is at least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks or zeros. Anything
-    else counts as gone: a hash under a spoilt key matches nobody, and an opted-out address would look free. A wrong
-    key of the right length cannot be told apart here.
+    A key counts only if it is usable and gives the check value stored for its version. A weak, wrong or changed key,
+    or one without a check value, counts as gone: a hash under it matches nobody, and an opted-out address would
+    look free.
     """
     return {version: key for version, key in (store.get("hash_keys", tenant) or {}).items()
-            if isinstance(key, bytes) and len(key) >= 32 and key.strip(b"\0 \t\r\n\v\f")}
+            if usable_key(key) and store.get("hash_key_checks", (tenant, version)) == key_check(tenant, version, key)}
 
 
 def address_hash(key, address):
@@ -126,8 +142,12 @@ def suppressed(store, tenant, address, purpose):
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     "No" is said only when the keys that were read cover every active entry and the current version: a key change
     between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
-    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted.
+    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted. The same holds for a
+    complaint, unsubscribe or hard bounce that waits for such a key (webhook._unrecorded_send). Those are read first:
+    one that is applied meanwhile is on the list by the time the list is read.
     """
+    if any(owner == tenant for (owner, _), _ in store.items("events_waiting_for_key")):
+        raise SendRefused("unavailable", "an event waits for an address-hash key")
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
         keys = held_keys(store, tenant)

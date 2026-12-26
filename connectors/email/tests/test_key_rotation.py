@@ -11,8 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, address_hash, suppressed  # noqa: E402
-from email_connector.key_rotation import rehash_suppressions, rows_per_version  # noqa: E402
+from email_connector.gate import SendRefused, address_hash, key_check, single_address, suppressed  # noqa: E402
+from email_connector.key_rotation import record_key_check, rehash_suppressions, rows_per_version  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from email_connector.suppression import record_lift  # noqa: E402
 from test_send_gate import KEY, OTHER, T, base, confirm, refused, run  # noqa: E402
@@ -20,19 +20,22 @@ from test_unsubscribe import mailed, post  # noqa: E402
 
 NEW = b"synthetic-second-key-not-a-secret"
 WEAK = {"none": None, "empty": b"", "space": b" ", "one letter": b"x", "31 bytes": b"synthetic-31-byte-key-not-secre", "blanks": b" " * 40,
-        "zeros": bytes(40), "text": "synthetic-text-key-not-a-secret-at-all"}
+        "zeros": bytes(40), "one repeated byte": b"x" * 40, "text": "synthetic-text-key-not-a-secret-at-all",
+        "another key": b"synthetic-wrong-key-not-a-secret"}
 weak_keys = pytest.mark.parametrize("weak", WEAK.values(), ids=WEAK)
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 ADDRESS = "ct_a@inbox.example.test"
 
 
 def rotate(store, tenant=T):
-    """What the platform's key job does: a second version is held, and new hashes use it."""
+    """What the platform's key job does: a second version has its check value, is held, and new hashes use it."""
+    record_key_check(store, tenant, "key_v2", NEW)
     store.hash_keys[tenant] = dict(store.hash_keys[tenant], key_v2=NEW)
     store.hash_key_current[tenant] = "key_v2"
 
 
 def drop_old(store, tenant=T):
+    record_key_check(store, tenant, "key_v2", NEW)
     store.hash_keys[tenant] = {"key_v2": NEW}
 
 
@@ -56,12 +59,15 @@ def test_nobody_who_unsubscribed_is_mailed_before_during_or_after_the_change():
 
 def change_during(store, at):
     """Run the four steps of a key change while others read the store: step i just before read number ``at[i]``."""
+    record_key_check(store, T, "key_v2", NEW)  # before the key is held, and never changed: its reads are not counted
     steps = [lambda: store.hash_keys.update({T: dict(store.hash_keys[T], key_v2=NEW)}),
              lambda: store.hash_key_current.update({T: "key_v2"}), lambda: rehash_suppressions(store, T), lambda: drop_old(store)]
     plain, reads, todo = (store.get, store.rows), itertools.count(), list(zip(at, steps))
 
     def counted(read):
         def call(*args):
+            if args[0] == "hash_key_checks":
+                return read(*args)
             n = next(reads)
             while todo and todo[0][0] <= n:
                 watched, (store.get, store.rows) = (store.get, store.rows), plain  # the job's own reads do not count
@@ -127,6 +133,7 @@ def test_a_lost_key_is_alerted_once_for_each_company_and_key_and_not_for_each_ma
     assert s.audit == [first]
     s.suppressions += [dict(s.suppressions[0], addressHashKeyId="key_v0"), dict(s.suppressions[0], tenantId=OTHER)]
     s.hash_keys[OTHER] = {"key_v2": NEW}
+    record_key_check(s, OTHER, "key_v2", NEW)
     for tenant in (T, OTHER, T, OTHER):
         with pytest.raises(SendRefused):
             suppressed(s, tenant, ADDRESS, "marketing")
@@ -179,6 +186,50 @@ def test_the_only_key_lost_is_alerted_once_and_nothing_is_sent(held, opted_out):
     assert suppressed(s, T, "ct_b@inbox.example.test", "marketing") is False and s.audit == [alert]
 
 
+@pytest.mark.parametrize("stored", ["none", "of another version", "of another company", "of another key", "not text"])
+def test_a_key_without_its_own_check_value_stops_every_send(stored):
+    s, token = mailed()
+    post(s, token)
+    s.consents = [c for c in s.consents if c["status"] == "granted"]
+    s.audit.clear()
+    wrong = {"of another version": key_check(T, "key_v2", KEY), "of another company": key_check(OTHER, "key_v1", KEY),
+             "of another key": key_check(T, "key_v1", NEW), "not text": b"x"}
+    s.hash_key_checks.pop((T, "key_v1"))
+    if stored in wrong:
+        s.hash_key_checks[(T, "key_v1")] = wrong[stored]
+    for n, purpose in enumerate(("marketing", "transactional")):
+        refused("unavailable", s, confirm(s, dict(base(purpose), idempotencyKey="01JF000000000000000000003%d" % n)))
+    assert [a["addressHashKeyId"] for a in key_alerts(s)] == ["key_v1"]
+    s.hash_key_checks[(T, "key_v1")] = key_check(T, "key_v1", KEY)
+    refused("EML-005", s, again(s, 1))
+
+
+@weak_keys
+def test_a_key_that_is_weak_from_the_start_gets_no_check_value_and_is_not_held_with_one(weak):
+    s, _ = mailed()
+    if weak != WEAK["another key"]:
+        with pytest.raises(ValueError):
+            record_key_check(s, T, "key_v9", weak)
+        if isinstance(weak, bytes):
+            s.hash_key_checks[(T, "key_v9")] = key_check(T, "key_v9", weak)
+        assert "key_v9" not in rows_per_version(dict_key(s, "key_v9", weak), T)
+
+
+def test_the_check_value_is_written_once_so_a_wrong_key_never_becomes_the_right_one():
+    s, token = mailed()
+    post(s, token)
+    first = s.hash_key_checks[(T, "key_v1")]
+    assert record_key_check(s, T, "key_v1", NEW) is False and s.hash_key_checks[(T, "key_v1")] == first
+    s.hash_keys[T] = {"key_v1": NEW}
+    refused("unavailable", s, again(s, 1))
+
+
+def test_the_check_value_is_nobodys_address_hash():
+    value = key_check(T, "key_v1", KEY)
+    text = "address-hash key check\n%s\nkey_v1" % T
+    assert address_hash(KEY, text) == "hmac-sha256:" + value and not single_address(text)
+
+
 @weak_keys
 def test_no_entry_is_moved_to_a_weak_key_and_no_mail_goes_under_it(weak):
     s, token = mailed()
@@ -202,7 +253,8 @@ def test_a_weak_key_beside_a_good_one_stops_the_sends_it_could_hide(weak):
     post(s, token)
     s.consents = [c for c in s.consents if c["status"] == "granted"]
     s.audit.clear()
-    s.hash_keys[T], s.hash_key_current[T] = {"key_v1": weak, "key_v2": NEW}, "key_v2"
+    rotate(s)
+    s.hash_keys[T]["key_v1"] = weak
     refused("unavailable", s, again(s, 1))
     assert rehash_suppressions(s, T) == {"moved": 0, "kept": 1}  # nothing proves whose entry it is
     refused("unavailable", s, again(s, 2))

@@ -1,8 +1,8 @@
 # ADR-0164: Risky changes merge on two model reviews and the other side's approval; seven parts stay off until an outside check
 
-Status: Proposed. Accepted once both founders have read the page and said yes to this record. The rule starts when this record is Accepted and on `main`; until then the old rule holds. Until both founders have said yes to an open question, its strict reading holds (both founders decide on each card; no open Medium at the merge; a model line that coordinated or advised a round does not review it).
+Status: Accepted
 Owner: eldon
-Approved by: the rule, by both founders. The partner, in chat, 2026-12-25, about 09:39Z: "yes to the new risky-changes rule, with the automatic test" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062538337)). Eldon, in chat, 2026-12-25, to the question "Do you accept the new review rule with Sam's automatic test?": "Yes, I accept" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062682192)). This text and the list page: Eldon's answer: open. The partner's answer: open. A model wrote them after the founders' answers, and the way back to the old rule was added by the partner's side.
+Approved by: the rule, by both founders. The partner, in chat, 2026-12-25, about 09:39Z: "yes to the new risky-changes rule, with the automatic test" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062538337)). Eldon, in chat, 2026-12-25, to the question "Do you accept the new review rule with Sam's automatic test?": "Yes, I accept" ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062682192)). This text and the list page: Eldon's answer: "Yes, it stands" (chat, 2026-12-26, 15:07Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8096143032)). The partner's answer: "A for all as recommended" (chat, 2026-12-26, 14:11Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8096959946)). A model wrote them after the founders' answers, and the way back to the old rule was added by the partner's side.
 
 ## Context
 ADR-0031 condition 2 and ADR-0035 ask a founder to read every Tier 3 change line by line. Tier 3 is the rigid zone and security: tax, e-invoicing, ledger, payroll, sign-in, separation of customers, permissions, secrets. In practice the read does not happen: on 2026-12-25 none of the seven open Tier 3 PRs of Eldon's side and none of the partner's twenty had a founder's own read on record ([proposal, PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8060846656)). A check that exists only on paper protects nobody. Nothing is deployed for real customers yet.
@@ -31,7 +31,7 @@ Each is looser than the words above or an accepted record, or not settled by the
 **Question 1. Whose decision on the card?** The accepted words say "founders" and do not say whether one is enough.
 - Strict reading until both founders have said yes to something else: both founders decide on each card.
 - Recommended, if one is to be enough: the founder of the reviewing side, who did not order the work. Both founders is the safest answer and costs two answers per card.
-- Eldon's answer: open. The partner's answer: open.
+- Eldon's answer: "Yes, one is enough" (chat, 2026-12-26, 15:13Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8096303630)). The partner's answer: "A for all as recommended" (chat, 2026-12-26, 14:11Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8095033498)).
 
 **Question 2. May a Medium be fixed one PR higher?** The accepted words say "no open Medium". The first sentence below was suggested by the partner's coordinator ([PR #981](https://github.com/EldonsLogic/Orrery/pull/981#issuecomment-8062900502)); Eldon's coordinator added the others. No founder proposed it.
 
@@ -39,7 +39,7 @@ Each is looser than the words above or an accepted record, or not settled by the
 
 - What it costs: a known Medium fault can be on `main` for the minutes between two merges, and longer if the second merge fails. Nobody can know beforehand that the second one will pass: when the lower PR is squashed, the upper one gets a new head, and its checks and approval are for the old one.
 - Strict reading until both founders have said yes: no.
-- Eldon's answer: open. The partner's answer: open.
+- Eldon's answer: "Yes, next PR" (chat, 2026-12-26, 15:13Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8096303630)). The partner's answer: "A for all as recommended" (chat, 2026-12-26, 14:11Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8095033498)).
 
 **Question 3. May a model line review a round that it only directed?** ADR-0102 (Shared definitions, the model rule) counts as authors also "the model of each coordinator that directed that work, and every advisor model that any of them consulted", and says: "A model that advised or checkpointed the change counts as an author." A yes loosens both sentences. Both coordinators run on Claude Opus, so an Opus read of a round that Sonnet wrote does not count, on either side. The two coordinators agreed on this sentence ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068243815), [answer](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8068400796)). No founder proposed it.
 
@@ -48,7 +48,7 @@ Each is looser than the words above or an accepted record, or not settled by the
 - What it costs: it loosens an accepted record, for reviews of every tier. The line that gave the direction then judges the result and can miss its own mistake.
 - Why it can be sensible: the reviewer is a separate session that wrote and directed nothing.
 - Strict reading until both founders have said yes: no, such a read does not count.
-- Eldon's answer: open. The partner's answer: open.
+- Eldon's answer: "No" (chat, 2026-12-26, 15:14Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8096303630)). The partner's answer: "A for all as recommended" (chat, 2026-12-26, 14:11Z, [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-8095033498)).
 
 ### Ours: stricter than the accepted words, or an exact meaning for them
 The two coordinators and the author wrote these, not the founders.

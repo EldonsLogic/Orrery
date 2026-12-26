@@ -725,6 +725,35 @@ def test_a_wait_that_fails_leaves_the_line_and_wakes_the_next():
     assert made == ["c"] and line._waits == [] and line._work is None
 
 
+def test_a_wait_that_fails_takes_out_its_own_entry_and_not_the_one_of_another_job_for_the_same_space():
+    line, made = online_practice.Ahead(), []
+
+    class Fails(threading.Condition):
+        def wait(self, timeout=None):
+            if threading.current_thread() is failing:
+                raise MemoryError
+            return super().wait(timeout)
+    line._moved = Fails()
+
+    def job(name):
+        with line.mine("b"):
+            made.append(name)
+
+    def fails():
+        with pytest.raises(MemoryError):
+            job("the one that fails")
+    failing = threading.Thread(target=fails, daemon=True)
+    with line.mine("a"):
+        first = start(lambda: job("the first"))
+        until(lambda: len(line._waits) == 1)
+        entry = line._waits[0]
+        failing.start()
+        all_done([failing])
+        assert len(line._waits) == 1 and line._waits[0] is entry
+    all_done(first)
+    assert made == ["the first"] and line._waits == [] and line._work is None
+
+
 def test_the_running_service_puts_the_work_in_a_thread_of_its_own():
     here, seen = threading.get_ident(), []
     done = threading.Event()

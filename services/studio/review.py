@@ -112,7 +112,7 @@ def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),
         gate=_DraftGate(content_digest(blueprint)), content_digest=content_digest, clock=lambda: now,
         # the decision log is empty and stays empty; the throwaway key only lets it be read
-        integrity_keys={"demo-read": secrets.token_bytes(32)}, ephemeral=True)
+        integrity_keys={"demo-read": secrets.token_bytes(32)}, ephemeral=True, mask_notes=True)
     view = service.review(principal, tenant_id=principal.tenant_id, blueprint_id=blueprint["meta"]["id"])
     view["canDecide"] = False
     for option in view["decisions"]:

@@ -42,7 +42,7 @@ from interview import Interviewer, load_catalog  # noqa: E402
 from interview.catalog import without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
-from interview.extract import MAX_DIGITS, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
+from interview.extract import MAX_DIGITS, NO, YES, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number, vat_number_in  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
@@ -154,6 +154,7 @@ class DiscoveryRuntime:
         words = self.labels[lang]
         text = without_personal(ctx.user_text)  # nothing after this line reads an Emirates ID, and nothing keeps one
         personal = text != ctx.user_text
+        beside_id = personal and (more_than_number(text) or not (YES | NO).isdisjoint(_plain_words(text).split()))  # it is not read
         with self._lock:
             key = (p.tenant_id, p.subject)
             session, thread = self._sessions.get(key, (None, None))
@@ -175,14 +176,15 @@ class DiscoveryRuntime:
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
             if opens and (personal or sector.greeting(text) or not (fresh or new)):
+                parts += [words["rest_unread"]] if beside_id and not sector.greeting(text) else []
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
                     self._sessions[key] = (session, ctx.thread_id)
                     return parts
             elif personal:  # what is left answers nothing: "12," is left of "12,784, 1990, ...", which may be an amount
                 self.interviewer.begin_turn(session)
-                if more_than_number(text):
-                    parts.append(words[again(self.interviewer.catalog.get(asked)) if asked and not waiting else "nothing"])
+                if beside_id:
+                    parts.append(words[again(self.interviewer.catalog.get(asked)) if asked and not waiting else "rest_unread"])
             elif opens and not self.talk:
                 if _short(text):
                     self.lists.by_code(session, text, words)

@@ -11,7 +11,6 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 from .. import datasets
 from ..datasets.plan_month import sample_month
@@ -63,6 +62,13 @@ class Line:
             self._places.release()
 
 
+class Place:
+    """One place in the line of `Ahead`. Two jobs of one space have two places, and each takes out its own."""
+
+    def __init__(self, sid: str):
+        self.sid, self.asked = sid, False
+
+
 class Ahead:
     """The companies that are made while their judges read that the plan is approved: one at a time, first for those who already asked for
     theirs, each group in the order of the approvals. So a room that opens its companies at one moment is served in turn: who is far back
@@ -80,7 +86,7 @@ class Ahead:
     def mine(self, sid: str, quiet=lambda seconds: None):
         """Around the making of one company, when its turn has come. `quiet` waits until the approvals of others are through: Python works out
         one thing at a time, and they are judges in front of a button. No company waits for them longer than YIELDS after it was put off."""
-        me, until = SimpleNamespace(sid=sid, asked=False), self._clock() + YIELDS
+        me, until = Place(sid), self._clock() + YIELDS
         with self._moved:
             self._waits.append(me)
             try:

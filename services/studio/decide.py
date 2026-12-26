@@ -155,7 +155,7 @@ class Approvals:
         self.flow = OwnerApproval(
             identity=_Identity(demo, FlowPrincipal), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap),
             holds=_Holds(), gate=self.machine, content_digest=content_digest, clock=clock,
-            integrity_keys={"demo": secrets.token_bytes(32)}, ephemeral=True)
+            integrity_keys={"demo": secrets.token_bytes(32)}, ephemeral=True, mask_notes=True)
         late.target = self.flow
         self.machine.create(_AUTHOR_CLAIMS, tenant_id=demo.tenant, blueprint_id=self.blueprint_id)
 

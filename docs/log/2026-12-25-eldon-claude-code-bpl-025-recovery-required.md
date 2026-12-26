@@ -31,6 +31,20 @@ The engine adapter contract says that `recovery_required` also covers a site who
 - One order of the checks for every operation (5.6.5, with 4.2 and 5.3 pointing to it): a `plan` with a wrong hash on a damaged site gives `recovery_required`. "Before any other work" is gone.
 - An unknown key, and an older copy without a part that became required later, are damage: the site is blocked and never read as "no site". Decided by what is safe; no founder question.
 
+## Review round 4 (2026-12-26, [the partner side's check](https://github.com/EldonsLogic/Orrery/pull/1100#pullrequestreview-6517036693) at 75b264e1 by claude-haiku-5-5: security review PASS, no Medium; words by claude-opus-5-6)
+- One order: contract 5.3 is the only place that gives the order of the artifact checks; 5.6.5 and ADR-0171 item 7 point to it.
+- A known key on a damaged copy: 5.2 and section 7 now name the exception that 5.6.5 has. The unknown key has the same limit in ADR-0171 item 2 as in 5.6.5.
+- An allowed service with a refused `onBehalfOf` on a damaged copy: `recovery_required` and no event, said in 5.6.5 and 8.2, with the reason for `provision_site` and `sync_members` too.
+- Two more examples of damage: parts that contradict each other, and the id of another tenant. The general sentence covered both before; nothing more or less is refused.
+- ADR-0171 said that the partner's review names unknown keys and older copies, and that the code of #1047 is still to change. The first was wrong, the second only partly true since 02aa7f11. Corrected with links.
+- Where the code of #1047 at 02aa7f11 differs from the text (read, not run; `apps/engine/change_engine/change_engine/adapter/`):
+  1. `engine.py:834`: the part of the `onBehalfOf` rule that needs no site is checked before the copy is read. On a damaged copy a refused caller kind gets `permission_denied` and an event; the text says `recovery_required` and none.
+  2. `engine.py:837-856`: the contract version comes before schema and integrity; 5.3 has schema, integrity, versions. Our fake has the order of the code too (`services/blueprint/adapter/fake.py:381-390`).
+  3. `engine.py:821`: an `input` that is no object is refused with the `context`, before the calling service is checked; the text has it with the schema, after the saved copy. Our fake does the same (`fake.py:373`).
+  4. `engine.py:835`: the state is read for every operation, `capabilities` included; the text names only operations that need it.
+  5. `engine.py:501-541`: when the store holds a site that is blocked, the repair overwrites its damaged copy from the store; 5.6.5 says that the damaged copy of a blocked site is not deleted, and that a person saves it first.
+  6. `frappe_backend.py:1255-1320`: no check for unknown keys, neither in the row nor in its parts; of the parts inside `config` only the names are checked, not the kind; `applied` is compared with `history`, not with `applied_ids`.
+
 ## Tokens or cost
 Unknown.
 

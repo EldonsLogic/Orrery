@@ -44,7 +44,7 @@ def make_store():
         s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
         for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
-            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "SA"}
+            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "EG"}
         s.templates[(t, "tpl_promo", 1, "en")] = {"hash": template_hash(PROMO), "category": "marketing",
                                                    "source": copy.deepcopy(PROMO)}
         s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": template_hash(INVOICE), "category": "transactional",
@@ -54,7 +54,7 @@ def make_store():
         s.segments[(t, "seg_all")] = ["ct_a", "ct_b", "ct_c", "ct_x"]
     for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
         s.consents.append({"id": "cr_%s" % c, "tenantId": T, "contactRef": c, "channel": "email",
-                           "country": "SA", "purpose": "marketing", "status": "granted",
+                           "country": "EG", "purpose": "marketing", "status": "granted",
                            "recordedAt": "2026-12-01T00:00:00Z", "capturedBy": "contact",
                            "capturedAt": "2026-12-01T00:00:00Z"})
     return s
@@ -76,7 +76,7 @@ def confirm(store, send, approver="usr_approver"):
 def base(purpose="marketing", mode="single", tenant=T):
     send = {"kind": "send_request", "tenantId": tenant, "idempotencyKey": "01JF0000000000000000000000",
             "connectionRef": "con_main", "senderDomainRef": "dom_news", "fromLocalPart": "hello",
-            "fromDomain": "news.example.test", "purpose": purpose, "mode": mode, "country": "SA",
+            "fromDomain": "news.example.test", "purpose": purpose, "mode": mode, "country": "EG",
             "language": "en", "origin": "human", "sentBy": "usr_sender", "confirmationId": "cf_1",
             "riskClass": "R3", "tracking": {"opens": False, "clicks": False}, "sandbox": True,
             "testAllowlistRef": "tal_test", "params": ["Synthetic Co"]}
@@ -174,7 +174,7 @@ def test_unverified_or_mismatched_sender_domain_refused():
 
 def test_marketing_single_needs_latest_consent_granted():
     s = make_store()
-    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-05T00:00:00Z"})
     refused("EML-004", s, confirm(s, base()))
 
@@ -207,7 +207,7 @@ def test_batch_skips_and_counts_refused_recipients():
     s.suppressions.append({"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1",
                            "state": "active", "scope": "all", "supersedes": None,
                            "addressHash": address_hash(KEY, "ct_b@inbox.example.test")})
-    s.consents.append({"id": "cr_r", "tenantId": T, "contactRef": "ct_c", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_r", "tenantId": T, "contactRef": "ct_c", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-06T00:00:00Z"})
     result, provider = run(s, confirm(s, base(mode="campaign_batch")))
     assert result == {"sent": ["ct_a"], "skipped": {"EML-005": 1, "EML-004": 1, "EML-012": 1}}
@@ -286,7 +286,7 @@ def test_duplicate_segment_member_refused():
 
 def test_consent_order_uses_parsed_time():
     s = make_store()
-    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
                        "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-01T01:00:00+02:00"})
     assert run(s, confirm(s, base()))[0]["sent"] == ["ct_a"]  # 23:00Z the day before: older than the grant
 
@@ -399,7 +399,7 @@ def test_m1_contact_address_must_be_exactly_one_address(address):
 
 
 def _consent(status, at, by="contact", cid="cr_x"):
-    rec = {"id": cid, "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+    rec = {"id": cid, "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "EG",
            "purpose": "marketing", "status": status, "recordedAt": at}
     if status == "granted":
         rec.update(capturedBy=by, capturedAt=at)
@@ -546,7 +546,7 @@ def test_l5_unsubscribe_mid_batch_is_honoured():
         def send(self, message):
             if not self.outbox:
                 s.consents.append({"id": "cr_late", "tenantId": T, "contactRef": "ct_b", "channel": "email",
-                                   "country": "SA", "purpose": "marketing", "status": "revoked",
+                                   "country": "EG", "purpose": "marketing", "status": "revoked",
                                    "recordedAt": "2026-12-09T00:00:00Z"})
             return super().send(message)
 
@@ -556,7 +556,7 @@ def test_l5_unsubscribe_mid_batch_is_honoured():
 
 def test_l6_consent_country_comes_from_contact():
     s = make_store()
-    s.contacts[(T, "ct_a")]["country"] = "AE"
+    s.contacts[(T, "ct_a")]["country"] = "QA"
     refused("EML-004", s, confirm(s, base()))
 
 
@@ -633,3 +633,69 @@ def test_only_the_exact_word_sandbox_passes(environment):
     del send["sandbox"], send["testAllowlistRef"]
     refused("EML-016", s, confirm(s, send), provider=provider)
     assert provider.outbox == [] and s.sends == {} and s.recipient_claims == {} and s.send_counts == {}
+
+
+# --- marketing by the recipient's country (ADR-0165, LEG-011) --------------------------------------------
+
+def country_store(country):
+    """ct_a's contact, consent and send all name ``country``, so only the country itself can refuse."""
+    s = make_store()
+    s.contacts[(T, "ct_a")]["country"] = country
+    for c in s.consents:
+        if c["contactRef"] == "ct_a":
+            c["country"] = country
+    return s
+
+
+def country_send(country, purpose="marketing"):
+    send = base(purpose)
+    send["country"] = country
+    return send
+
+
+NOT_ALLOWED = ["SA", "AE", None, "", "XX", "sa", "eg", " EG", "KSA", ["EG"]]
+
+
+@pytest.mark.parametrize("country", NOT_ALLOWED, ids=repr)
+def test_marketing_refused_where_consent_rule_is_not_confirmed_or_country_not_established(country):
+    s = country_store(country)
+    provider = SandboxProvider()
+    refused("EML-004", s, confirm(s, country_send(country)), provider=provider)
+    assert provider.outbox == [] and s.unsubscribe_tokens == {} and s.recipient_claims == {}
+
+
+def test_marketing_refused_when_the_contact_has_no_country_field():
+    s = country_store(None)
+    del s.contacts[(T, "ct_a")]["country"]
+    refused("EML-004", s, confirm(s, country_send(None)))
+
+
+@pytest.mark.parametrize("country", ["EG", "QA"])
+def test_marketing_sent_in_an_allowed_country(country):
+    s = country_store(country)
+    result, provider = run(s, confirm(s, country_send(country)))
+    assert result["sent"] == ["ct_a"] and len(provider.outbox) == 1
+
+
+@pytest.mark.parametrize("country", ["SA", "AE"])
+def test_marketing_country_is_the_contacts_not_the_one_the_send_names(country):
+    s = make_store()
+    s.contacts[(T, "ct_a")]["country"] = country
+    refused("EML-004", s, confirm(s, country_send("EG")))
+
+
+def test_batch_skips_and_counts_recipients_in_a_country_not_allowed():
+    s = make_store()
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    s.contacts[(T, "ct_a")]["country"] = "SA"
+    s.contacts[(T, "ct_b")]["country"] = "AE"
+    del s.contacts[(T, "ct_c")]["country"]
+    result, provider = run(s, confirm(s, base(mode="campaign_batch")))
+    assert result == {"sent": ["ct_x"], "skipped": {"EML-004": 3}} and len(provider.outbox) == 1
+
+
+@pytest.mark.parametrize("country", ["SA", "AE", "EG", "XX", None])
+def test_transactional_does_not_depend_on_the_contacts_country(country):
+    s = country_store(country)
+    result, _ = run(s, confirm(s, country_send("SA", "transactional")))
+    assert result["sent"] == ["ct_a"]

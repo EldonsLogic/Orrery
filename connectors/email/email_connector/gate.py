@@ -31,6 +31,10 @@ ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 # claim_counted results; any other answer (the clock went backwards or moved too far either way) is "unavailable"
 CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-007"}
+# Countries a recipient of marketing may be in. Every other country, and a contact with none, is refused.
+# Saudi Arabia (SA) and the UAE (AE) stay out until LEG-011 holds the consent answer for that country and
+# this connector applies it (ADR-0165, DSC-026): add a country here only together with its consent rule.
+MARKETING_COUNTRIES = ("EG", "QA")
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -490,6 +494,8 @@ def _recipient_check(store, tenant, send, contact_ref, contact, allowlist):
     if suppressed(store, tenant, contact["address"], send["purpose"]):
         return "EML-005"
     if send["purpose"] == "marketing":
+        if contact.get("country") not in MARKETING_COUNTRIES:  # whatever consent is on record
+            return "EML-004"
         if contact.get("country") != send["country"]:  # consent country from the contact (review L6)
             return "EML-004"
         consent = marketing_consent(store, tenant, contact_ref, send["country"])

@@ -46,7 +46,7 @@ def lift(of, **kw):
 
 
 def consent(cid="cr_new", contact="ct_a", status="granted", at="2026-12-08T00:00:00Z", by="contact", **kw):
-    c = {"id": cid, "tenantId": T, "contactRef": contact, "channel": "email", "country": "SA",
+    c = {"id": cid, "tenantId": T, "contactRef": contact, "channel": "email", "country": "EG",
          "purpose": "marketing", "status": status, "recordedAt": at}
     if status == "granted":
         c.update(capturedBy=by, capturedAt=at)

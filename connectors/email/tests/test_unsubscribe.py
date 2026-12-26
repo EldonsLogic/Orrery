@@ -43,7 +43,7 @@ def test_the_post_stops_marketing_at_once_and_leaves_invoices_alone():
     [entry], [event] = s.suppressions, s.delivery_events
     [revoke] = [c for c in s.consents if c["status"] == "revoked"]
     assert (entry["reason"], entry["scope"], entry["contactRef"], entry["state"]) == ("unsubscribe", "marketing", "ct_a", "active")
-    assert (revoke["contactRef"], revoke["revokedBy"], revoke["country"]) == ("ct_a", "contact_request", "SA")
+    assert (revoke["contactRef"], revoke["revokedBy"], revoke["country"]) == ("ct_a", "contact_request", "EG")
     assert (event["eventType"], event["unsubscribeSource"], event["suppressionId"], event["consentRevocationRef"],
             event["providerMessageId"]) == ("unsubscribed", "one_click_post", entry["suppressionId"], revoke["id"], "sbx_1")
     refused("EML-005", s, confirm(s, dict(base(), idempotencyKey="01JF0000000000000000000001")))

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 import secrets
 import time
@@ -40,6 +41,8 @@ from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_s
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
 from change_engine.guarded_apply.safety_guardrails import is_locked_doctype
 
+_LOGGER = logging.getLogger(__name__)
+
 ADAPTER_ID = "change_engine"
 # Q-53 / ADR-0086 (Proposed): "frappe" is the legacy target id. It is still accepted so old
 # artifacts and stored state keep working; remove it when ADR-0086 is Accepted.
@@ -56,6 +59,9 @@ ARTIFACT_INPUT_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artif
 # Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
 # allowed for no class and a class not listed here allows nothing.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+# The site states a stored site can hold: contracts/engine-adapter/common.schema.json `siteStatus.state` without "absent"
+# (a state no row holds). A saved copy naming any other state is damaged (ERP-022).
+SITE_STATES = frozenset({"provisioning", "ready", "applying", "recovery_required", "failed"})
 _DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
 VERSION_SETS = ["set-example", "set-example-2"]
 PLAN_TOKEN_TTL = 900
@@ -505,7 +511,17 @@ class ChangeEngineAdapter:
         if backend is None or not callable(loader) or tenant_id == "platform":
             return
         try:
-            seen = loader(tenant_id)
+            try:
+                seen = loader(tenant_id)
+                expect = seen.get("write_token") if seen else None
+            except Exception as exc:
+                if not hasattr(exc, "damaged_copy_token"):
+                    raise  # a failed read writes nothing
+                # ERP-022 (#1047 round 2): a damaged copy is rewritten from the store like a lagging one, as a
+                # compare-and-set on the token in its row, so it is fenced too; only when the store holds the site.
+                _LOGGER.warning("state copy of tenant %s refused (%s); rewritten from the operation store if it holds "
+                                "the site", tenant_id, getattr(exc, "code", type(exc).__name__))
+                seen, expect, rotate = None, exc.damaged_copy_token, True
             site = self.store.get_site(tenant_id)
             if site is None or site.lock is not None:
                 return
@@ -516,12 +532,11 @@ class ChangeEngineAdapter:
             if (not rotate and seen is not None
                     and self._mirror_key(seen, with_state=True) == self._mirror_key(want, with_state=True)):
                 return
-            backend.persist_site_state(
-                tenant_id,
-                self._site_snapshot(site, token=self._new_id("cp"), expect=seen.get("write_token") if seen else None),
-            )
-        except Exception:
-            pass  # retried by the next recovery sweep, replay or already_applied
+            backend.persist_site_state(tenant_id, self._site_snapshot(site, token=self._new_id("cp"), expect=expect))
+        except Exception as exc:
+            # retried by the next recovery sweep, replay or already_applied; no row content in the log
+            _LOGGER.warning("state copy repair of tenant %s failed (%s); the next sweep retries",
+                            tenant_id, getattr(exc, "code", type(exc).__name__))
 
     def _execute_as_caller(
         self,
@@ -814,6 +829,9 @@ class ChangeEngineAdapter:
             inputHash=sha(inp),
         )
         tenant = context["tenantId"]
+        # ERP-022: the caller is checked before the site's saved copy is read (the "no site" rule is implied by every
+        # class rule, so it refuses no caller the check after the read would let through), then again with the site.
+        self._authorize(op, context, None)
         site = self._get_or_hydrate_site(tenant)
         self._authorize(op, context, site)
         self._check_contract_version(context["contractVersion"])
@@ -861,6 +879,8 @@ class ChangeEngineAdapter:
             ok = kind is not None
         if ok and rule == "change" and site is None:
             ok = kind is not None
+        if ok and rule == "change" and site is not None and site.site_class not in ELIGIBLE_LEVELS:
+            ok = False  # ERP-022: a site class no rule names is refused (fail closed)
         if not ok:
             self._emit(
                 "permission.denied",

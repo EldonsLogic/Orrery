@@ -41,6 +41,7 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
+from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, ELIGIBLE_LEVELS, SITE_STATES
 from change_engine.adapter.store_api import is_production
 from change_engine.api.endpoints import FrappeDeploymentAdapter, _read_site_ids
 from change_engine.guarded_apply.property_setter_engine import (
@@ -142,6 +143,9 @@ ENGINE_ENV_VAR = "CHANGE_ENGINE_ENV"
 OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
 LOCATION_KINDS = frozenset({"branch", "warehouse", "department"})  # contracts/blueprint.schema.json location.kind
 _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of the site state
+# ERP-022: the config sections every copy has held since the first writer (storage.SiteRecord). Fixed on purpose: a
+# section added later must not join this list, or every older copy would read as damaged.
+_COPY_CONFIG_SECTIONS = ("settings", "components", "locations", "entities", "roles", "workflows", "approvals", "reports")
 
 
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
@@ -1074,7 +1078,7 @@ class FrappeRuntimeBackend:
             # that says what this run would write (a re-run on a fresh site) goes on, and then only the ERP-030 rule is
             # applied again: never the defaults, never the copy.
             rows = f.db.sql(f"SELECT * FROM `{_STATE_TABLE}` WHERE tenant_id = %s", (tenant_id,), as_dict=True)
-            if rows and not self._same_site_state(rows[0], site_state):
+            if rows and not self._same_site_state(rows[0], site_state, tenant_id):
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             self._ensure_audit_table(f)
             if rows:
@@ -1126,9 +1130,9 @@ class FrappeRuntimeBackend:
 
             self.persist_site_state(tenant_id, site_state, insert_only=True)
 
-    def _same_site_state(self, row: Any, site_state: dict[str, Any]) -> bool:
+    def _same_site_state(self, row: Any, site_state: dict[str, Any], tenant_id: str | None = None) -> bool:
         try:
-            have = self._site_state_from_row(row)
+            have = self._site_state_from_row(row, tenant_id)
         except Exception:
             return False
         keys = ("state", "site_class", "engine_target", "blueprint_id", "country_pack", "applied", "applied_ids",
@@ -1236,14 +1240,22 @@ class FrappeRuntimeBackend:
         if not rows:
             return None
         try:
-            return self._site_state_from_row(rows[0])
+            return self._site_state_from_row(rows[0], tenant_id)
         except Exception as exc:
             # a copy that cannot be read is never taken for no copy; a retry would read the same bytes, so it is not
-            # retryable: the site is blocked until a person repairs the copy (contract 6: recovery_required, "no")
-            raise FrappeBackendError("recovery_required", stage="acquire", side_effect_free=True) from exc
+            # retryable: the site is blocked until a person repairs the copy, or the recovery sweep rewrites it from an
+            # operation-store row when there is one (contract 6: recovery_required, "no")
+            err = FrappeBackendError("recovery_required", stage="acquire", side_effect_free=True)
+            # #1047 round 2: the row's own token, so the recovery sweep can rewrite it from the store as a compare-and-set
+            row = rows[0]
+            err.damaged_copy_token = row.get("write_token") if isinstance(row, dict) else (row[12] if len(row) > 12 else None)
+            raise err from exc
 
     @staticmethod
-    def _site_state_from_row(row: Any) -> dict[str, Any]:
+    def _site_state_from_row(row: Any, tenant_id: str | None = None) -> dict[str, Any]:
+        """The copy as the engine hydrates it. ERP-022: a copy that parses but holds what `persist_site_state` never writes
+        raises like one that does not parse (damaged, never hydrated). Only SQL NULL in applied_json is "nothing applied";
+        `tenant_id`, when given, must be the row's own, exactly."""
         if not isinstance(row, dict):
             keys = (
                 "tenant_id",
@@ -1261,7 +1273,7 @@ class FrappeRuntimeBackend:
                 "write_token",
             )
             row = dict(zip(keys, row))
-        return {
+        snap = {
             "tenant_id": row["tenant_id"],
             "state": row["state"],
             "site_class": row["site_class"],
@@ -1269,13 +1281,43 @@ class FrappeRuntimeBackend:
             "blueprint_id": row["blueprint_id"],
             "country_pack": row["country_pack"],
             "applied": json.loads(row["applied_json"]) if row.get("applied_json") else None,
-            "applied_ids": set(json.loads(row["applied_ids_json"])),
+            "applied_ids": json.loads(row["applied_ids_json"]),
             "history": json.loads(row["history_json"]),
-            "sync_version": int(row["sync_version"]),
+            "sync_version": row["sync_version"],
             "config": json.loads(row["config_json"]),
             "retained": json.loads(row["retained_json"]),
             "write_token": row.get("write_token"),
         }
+
+        def text(v: Any) -> bool:
+            return isinstance(v, str) and v != ""
+
+        def applied(v: Any) -> bool:  # what apply and rollback write: {"artifactId", "revision": the target revisionRef}
+            rev = v.get("revision") if isinstance(v, dict) else None
+            num = rev.get("revision") if isinstance(rev, dict) else None
+            whole = (isinstance(num, int) and not isinstance(num, bool)) or (isinstance(num, float) and num.is_integer())
+            return (isinstance(v, dict) and text(v.get("artifactId")) and isinstance(rev, dict) and text(rev.get("hash"))
+                    and whole and num >= 1)
+
+        target, version = snap["engine_target"], snap["sync_version"]
+        if not (
+            text(snap["tenant_id"]) and (tenant_id is None or snap["tenant_id"] == tenant_id)
+            and text(snap["state"]) and snap["state"] in SITE_STATES
+            and text(snap["site_class"]) and snap["site_class"] in ELIGIBLE_LEVELS
+            and isinstance(target, dict) and text(target.get("adapter")) and target["adapter"] in ACCEPTED_ADAPTER_IDS
+            and text(target.get("versionSet"))
+            and text(snap["blueprint_id"]) and text(snap["country_pack"])
+            and (row.get("applied_json") is None or applied(snap["applied"]))
+            and isinstance(snap["applied_ids"], list) and all(text(i) for i in snap["applied_ids"])
+            and isinstance(snap["history"], list) and all(applied(h) for h in snap["history"])
+            and snap["applied"] == (snap["history"][-1] if snap["history"] else None)  # apply appends, rollback pops
+            and isinstance(version, int) and not isinstance(version, bool) and version >= 0
+            and isinstance(snap["config"], dict) and all(k in snap["config"] for k in _COPY_CONFIG_SECTIONS)
+            and isinstance(snap["retained"], dict)
+        ):
+            raise ValueError("the site state copy holds a value the adapter never writes")
+        snap["applied_ids"] = set(snap["applied_ids"])
+        return snap
 
     def check_health(self, tenant_id: str, site_state_value: str | None = None) -> list[dict[str, str]]:
         if tenant_id == "platform":

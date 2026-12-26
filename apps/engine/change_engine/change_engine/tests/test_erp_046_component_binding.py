@@ -201,7 +201,16 @@ def test_an_unknown_site_class_allows_nothing(op):
     empty = copy.deepcopy(bound())
     empty["components"], empty["inverse"]["components"] = [], []
     for art in (bound(), _seal(empty), pre_binding()):
-        refused_without_effect(a, op, art, pointer="/components")
+        if op in ("apply", "rollback"):  # ERP-022: the caller check refuses a change on an unknown class first
+            before, events = snapshot(a, "t_alpha"), len(a.events())
+            r = call(a, op, art, "t_alpha")
+            assert not r["ok"], r
+            assert (r["error"]["code"], r["error"]["stage"], r["error"]["retryable"]) == (
+                "permission_denied", "authorize", False), r["error"]
+            assert snapshot(a, "t_alpha") == before, "not without effect"
+            assert [e["type"] for e in a.events()[events:]] == ["permission.denied"]
+        else:
+            refused_without_effect(a, op, art, pointer="/components")
 
 
 # ------------------------------------------------------------------ ADP-C-076: ids before any level

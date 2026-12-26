@@ -49,7 +49,7 @@ Every direct dependency in `web/package.json`, `web/app/package.json` and `web/m
 | Component | Pinned version | Licence | Where | Notes |
 |---|---|---|---|---|
 | **next** | 16.5.3 | MIT | app, marketing (runtime) | Static export only (ADR-0022). |
-| **next-intl** | 4.17.4 | MIT | app, marketing (runtime) | Every user-facing string goes through it. |
+| **next-intl** | 4.17.5 | MIT | app, marketing (runtime) | Every user-facing string goes through it. |
 | **react**, **react-dom** | 19.3.1 | MIT | app, marketing (runtime) | |
 | **lucide-react** | 1.94.0 | ISC | app, marketing (runtime) | The Lucide row in section 1b carries the same pin. Keep the Lucide and Feather (MIT) notices in the shipped bundle. |
 | **@fontsource/cairo**, **@fontsource/readex-pro** | 5.3.0 | OFL-1.1 (package metadata) | marketing (runtime) | The font files carry the SIL Open Font Licence; see section 1b-ii and docs/brand/font-licence-check.md. |
@@ -59,7 +59,7 @@ Every direct dependency in `web/package.json`, `web/app/package.json` and `web/m
 | **axe-core** | 4.14.1 | MPL-2.0 (package metadata, read 2026-12-17) | root (dev) | QA-014 automated accessibility test (`web/app/src/ui/axe.test.tsx`). Build and test time only; unmodified, not bundled, not shipped, so the MPL file-level copyleft is not triggered. Needs the founders' acknowledgement of the weak-copyleft licence in the PR review. |
 | **@types/node**, **@types/react**, **@types/react-dom** | 20.19.43, 19.3.4, 19.3.0 | MIT | app, marketing (dev) | Type declarations; not shipped. |
 
-Transitive packages that came with next 16.5.3 and next-intl 4.17.4 (INF-006, registry metadata and the installed package read 2026-12-24): `@eloqnt/*` (MIT, the next-intl repository) and `@next/safe-image-optimization` with its platform builds (MIT, `github.com/vercel-labs/next-safe-image-optimization`). The platform builds are a compiled image worker with other code built in; the `THIRD-PARTY-NOTICES.txt` of each of the eleven 0.0.5 builds (read 2026-12-24) lists the same nine licences: MIT, BSD-2-Clause, BSD-3-Clause, 0BSD, MPL-2.0 (`avif-parse`), IJG (`mozjpeg`), Zlib, Unicode-3.0 and CC0-1.0. IJG, Zlib, Unicode-3.0 and CC0-1.0 are outside the 1d allow-list, which checks each package's declared licence and does not read this file; all four are permissive. Both web sites are static exports and use no `next/image`, so the worker is not shipped. Needs the founders' acknowledgement in the PR review.
+Transitive packages that came with next 16.5.3 and next-intl 4.17.4 and 4.17.5 (INF-006, registry metadata and the installed package read 2026-12-24): `@eloqnt/*` (MIT, the next-intl repository) and `@next/safe-image-optimization` with its platform builds (MIT, `github.com/vercel-labs/next-safe-image-optimization`). The platform builds are a compiled image worker with other code built in; the `THIRD-PARTY-NOTICES.txt` of each of the eleven 0.0.5 builds (read 2026-12-24) lists the same nine licences: MIT, BSD-2-Clause, BSD-3-Clause, 0BSD, MPL-2.0 (`avif-parse`), IJG (`mozjpeg`), Zlib, Unicode-3.0 and CC0-1.0. IJG, Zlib, Unicode-3.0 and CC0-1.0 are outside the 1d allow-list, which checks each package's declared licence and does not read this file; all four are permissive. Both web sites are static exports and use no `next/image`, so the worker is not shipped. Needs the founders' acknowledgement in the PR review.
 
 ### 1c. Planned libraries (not installed)
 

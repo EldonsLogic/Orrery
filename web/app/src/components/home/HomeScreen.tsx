@@ -10,7 +10,8 @@ import button from '../../ui/Button.module.css';
 import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { onlineDemo } from '../../lib/live';
 import { PracticeState } from '../../home/PracticeState';
-import { WaitingCall } from '../practice/WaitingCall';
+import { BrokenPart, GoTo, PracticeNotice } from '../practice/PracticeParts';
+import type { Cash } from '../../home/practiceParts';
 import { figureText, periodText } from '../../reports/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
@@ -26,6 +27,7 @@ const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
 const FIRST = 5; // of what waits in the practice company; the approvals page lists all of it
+const GO = [['/approvals/', 'approvals'], ['/notifications/', 'notifications'], ['/records/customer/', 'records'], ['/ask/', 'ask']] as const;
 
 /** The exact amount: text as given, a number with the decimals its currency has. */
 const exact = ({ amount, currency }: Money) =>
@@ -94,14 +96,45 @@ function KpiTile({ kpi, locale, ns, label, entered = false }: { kpi: Kpi; locale
             <span className={styles.caption}>{t('vsLast')}</span>
           </>
         ) : null}
-        {kpi.overdue ? (
+        {kpi.overdue && kpi.overdue !== 'broken' ? (
           <Badge tone="warning" icon={<Icon name="warning" />}>
             {t('overdue', { count: formatNumber(locale, kpi.overdue, ns) })}
           </Badge>
         ) : null}
         {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays, n: formatNumber(locale, kpi.oldestDays, ns) })}</span> : null}
       </div>
+      {kpi.overdue === 'broken' ? <BrokenPart /> : null}
     </li>
+  );
+}
+
+/** WEB-062: the money of the practice company: bank and cash together and apart, and what payments that wait would move. */
+function CashCard({ cash, locale, ns }: { cash: Cash; locale: Locale; ns: NumberingSystem }) {
+  const t = useTranslations('practiceHome');
+  const lines = [['total', cash.value], ['bank', cash.bank], ['cash', cash.cash], ['in', cash.waiting?.in], ['out', cash.waiting?.out]] as const;
+  return (
+    <Card as="section" aria-labelledby="cash-title" className={styles.panel}>
+      <h2 id="cash-title" className={styles.sectionTitle}>
+        {t('cash.title')}
+      </h2>
+      <dl className={styles.facts}>
+        {lines.map(([k, value]) =>
+          value ? (
+            <div key={k} className={styles.fact}>
+              <dt>
+                <span>
+                  {k === 'in' || k === 'out' ? <Icon name="statusWaiting" /> : null} {t(`cash.${k}`)}
+                </span>
+              </dt>
+              <dd>
+                <Amount value={value} locale={locale} ns={ns} />
+              </dd>
+            </div>
+          ) : null,
+        )}
+      </dl>
+      {cash.madeUp ? <p className={styles.caption}>{t('cashMadeUp')}</p> : null}
+    </Card>
   );
 }
 
@@ -271,7 +304,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
       {practice && practice.state !== 'ready' ? (
         <PracticeState state={practice.state === 'refused' ? { kind: 'refused', message: practice.message, again: practice.again } : { kind: practice.state }} retry={() => window.location.reload()} />
       ) : null}
-      {mine ? <WaitingCall count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
+      {mine ? <PracticeNotice count={mine.waiting} sales={data?.kpis.find((k) => k.id === 'sales_month')?.waiting} vat={mine.vat} /> : null}
 
       {data && !live && !practice ? (
         <Card as="section" aria-labelledby="journey-title" className={styles.journey}>
@@ -294,13 +327,18 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             </h2>
             {data.simulated && !mine ? <span className={styles.caption}>{t('kpis.simulated')}</span> : null}
           </div>
-          <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
+          {/* The practice company's three stand under each other on a phone, so nothing scrolls and nothing takes the keyboard. */}
+          <ul role="list" className={cx(styles.tiles, mine && styles.stacked)} tabIndex={mine ? undefined : 0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
               <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} label={practiceLabel(k.id)} entered={!!mine && mine.waiting > 0} />
             ))}
           </ul>
         </section>
       ) : null}
+
+      {data?.cash === 'broken' ? <BrokenPart /> : data?.cash ? <CashCard cash={data.cash} locale={locale} ns={ns} /> : null}
+
+      {mine && data && data.kpis.length > 0 ? <GoTo to={GO} /> : null}
 
       {data && (data.kpis.length > 0 || data.activity.length > 0) ? (
         <div className={styles.columns}>

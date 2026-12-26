@@ -388,6 +388,10 @@ class RestoreTests(Base):
             (d / "site.json").write_text("{not json")
             (d / "manifest.json").write_text(json.dumps(resign(d, "site.json")))
 
+        def a_text(d):
+            (d / "site.json").write_text(json.dumps("dummy-value"))
+            (d / "manifest.json").write_text(json.dumps(resign(d, "site.json")))
+
         def bad_apps(d):
             data = resign(d, None)
             data["apps"] = {"frappe": "15.0.0"}
@@ -401,7 +405,7 @@ class RestoreTests(Base):
             os.chmod(d, 0o755)
 
         for change, words in ((password, "settings"), (no_tables, "lists no tables"), (extra_key, "disable_render"),
-                              (not_json, "site.json cannot be read"), (bad_apps, "cannot be read"),
+                              (not_json, "site.json cannot be read"), (a_text, r"settings\): str$"), (bad_apps, "cannot be read"),
                               (archive, "archives differ"), (open_folder, "group or others")):
             broken = self.tampered(change)
             with self.subTest(change=change.__name__), self.assertRaisesRegex(f.Failure, words):
@@ -524,6 +528,14 @@ class PartsTests(Base):
                 info.type = kind
                 archive.addfile(info, io.BytesIO(b""))
             with self.subTest(name=name), self.assertRaisesRegex(f.Failure, "not allowed"):
+                fb.tar_files(path, "public")
+
+    def test_an_archive_that_is_not_a_tar_is_refused_plainly(self):
+        path = self.tmp / "bad.tar"
+        good = a_tar({"x": b"data" * 1000})
+        for name, data in (("text", b"not a tar" * 200), ("empty", b""), ("cut inside a file", good[:3000])):
+            path.write_bytes(data)
+            with self.subTest(name), self.assertRaisesRegex(f.Failure, "bad.tar is not a complete tar archive"):
                 fb.tar_files(path, "public")
 
     def test_pipe_fails_on_an_error_or_a_timeout_and_keeps_only_the_tail_of_its_errors(self):

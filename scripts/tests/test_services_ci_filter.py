@@ -74,14 +74,20 @@ class ServiceFilterTests(unittest.TestCase):
         cases = (('new test, not wired', {'infra/new_suite/tests/test_new.py': 'NEW = 1\n'}, 1),
                  ('moved, wiring follows', {wired: None, moved: 'OLD = 1\n' * 20, wiring: f'run: {moved}\n'}, 0),
                  ('moved, wiring forgotten', {wired: None, moved: 'OLD = 1\n' * 20}, 1),
-                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0))
+                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0),
+                 ('link to nothing, not wired', {'infra/new_suite/tests/test_link.py': Path('nowhere')}, 1))
         for name, change, code in cases:
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
                 def commit(files):
                     for path, text in files.items():
                         file = Path(temp, path)
                         file.parent.mkdir(parents=True, exist_ok=True)
-                        file.unlink() if text is None else file.write_text(text)
+                        if text is None:
+                            file.unlink()
+                        elif isinstance(text, Path):
+                            file.symlink_to(text)
+                        else:
+                            file.write_text(text)
                     for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'x']):
                         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=temp, check=True)
                     return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=temp, text=True, capture_output=True, check=True).stdout.strip()

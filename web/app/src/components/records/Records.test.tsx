@@ -101,3 +101,18 @@ describe('record screens content', () => {
     expect(all).not.toMatch(new RegExp(['frap','pe|erp','next'].join(''), 'i'));
   });
 });
+
+// WEB-062: an item or customer of the practice company has no history, and then its page has no place for one.
+describe.each(['en', 'ar'] as const)('a record with no history (%s)', (l) => {
+  const title = messages[l].records.form.activity;
+  it.each([['customer', 'CUST-001'], ['item', 'ITM-001']])('%s: has no activity block', (entityId, recordId) => {
+    const page = (change: object) =>
+      render(l, <RecordForm data={{ ...D, rows: { ...D.rows, [entityId]: D.rows[entityId]!.map((r) => ({ ...r, ...change })) } }} entityId={entityId} caller={owner} recordId={recordId} />);
+    for (const history of [[], undefined]) {
+      expect(page({ history })).toContain(recordId);
+      expect(page({ history })).not.toContain(title);
+      expect(page({ history })).not.toContain('record-activity');
+    }
+    expect(page({ history: [{ at: '2026-10-02', by: 'Sara', event: 'created' }] })).toContain(title);
+  });
+});

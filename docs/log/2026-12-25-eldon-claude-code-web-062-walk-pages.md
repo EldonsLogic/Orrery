@@ -89,3 +89,6 @@ Every commit after `49b68547` is by claude-opus-5-6, also `2b3f464f`, whose mess
 - L5: the test of the old OA-015 sentence was corrected in `6278f7f4`.
 - The six breakages nobody noticed have a test each: the customer of a button, a choice or an unsure answer after a change of language, changing back, the list of people of the audit trail, the comma of the plan page and of the team's roles.
 - L1 needs the service of #1093. L4, whether invoice numbers may start again each year without the year in the number, is an accountant's question.
+
+## The Low of the second read at bcf41ccd (claude-opus-5-6)
+- `AskPanel.tsx`: the line that an answer went with its language is cleared on the next change of language, so after a switch back it no longer names the wrong one. A test in `askLanguage.test.tsx`, from English and from Arabic, seen red without the fix.

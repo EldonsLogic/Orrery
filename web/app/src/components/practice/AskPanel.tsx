@@ -76,6 +76,8 @@ export function AskPanel({ heading: Heading = 'h1' }: { heading?: 'h1' | 'h2' })
       if (asked) setText((now) => (plainText(now).trim() === asked ? '' : now)); // what was typed meanwhile stays
     } else setShown({ kind: 'refusal', answer });
   };
+  // The line that an answer went names the language before this one, so the next change drops it. It runs before the effect that sets it.
+  useEffect(() => setTaken(false), [locale]);
   // An answer is written in the language it was asked in. In another one the same request goes out again if code alone reads it, so the
   // question and its figure stay. What an AI has read, or may have read, is not asked a second time: the answer goes, the words come back.
   // An answer that was on its way when the language changed meets the same rule when it arrives.

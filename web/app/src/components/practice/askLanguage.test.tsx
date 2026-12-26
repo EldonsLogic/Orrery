@@ -122,6 +122,18 @@ describe.each([['en', 'ar'], ['ar', 'en']] as const)('from %s to %s', (first, th
     expect(bodies[1]).toEqual({ text: 'How did we do?', lang: then });
     expect(host.textContent).not.toContain(messages[then].practiceAsk.otherLanguage);
   });
+  it('the line that an answer went goes with the next change of language, and the words stay', async () => {
+    serve(fixture.chosen);
+    await show(first);
+    await ask('How did we do?');
+    await show(then);
+    const line = () => host.querySelector('[role="status"]')!.textContent;
+    expect(line()).toBe(messages[then].practiceAsk.otherLanguage);
+    await show(first);
+    expect(line()).toBe('');
+    expect(box().value).toBe('How did we do?');
+    expect(bodies).toHaveLength(1);
+  });
   it('what the visitor is typing stays when an answer goes', async () => {
     serve(fixture.chosen);
     await show(first);

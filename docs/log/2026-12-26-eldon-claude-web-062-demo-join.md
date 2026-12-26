@@ -48,3 +48,13 @@ Four more merges, one commit each: #1036 at d1ac86bb, #1093 at adcbc0d6, #1087 a
 - Tests: `services/studio/tests` 6,553; `services/discovery` 3,224 (5 expected failures) and 494; web unit 3,853, types and the build of the online demo passed. The other suites were not run again; they are above, and GitHub runs them on the pushed head.
 - What a visitor can load (893 files of the built demo, no source maps, plus the four fixtures of real answers) holds "frappe" and "erpnext" 0 times.
 - `pnpm lint` was not run on the version of typescript-eslint that main brings (8.77.0): it is not on this Mac.
+
+## Third join, on 746ebae5
+Four merges, one commit each: #1036 at cfa5f99c, #1093 at 42eb8c70, #1087 at 325054ec, #1036 at a458f59b. #1083 (42e1cdf6), #1091 (d537d37b) and main (e6cd9d90) had not moved.
+- One conflict, `docs/open-questions.md`: Q-987 is the row of #1087, all other rows are as before.
+- Compared by script: apart from this log no line comes from outside the parts, main and 746ebae5, and no file of a part is missing. Fixtures written again: all four byte for byte the same.
+- Asked one by one, of this code and of 746ebae5: the names one letter from a list word, who owes whom, the note of a decision with an Emirates ID, a phone number and a long number, the first message beside an Emirates ID, and the waiting line when a wait fails. All fixes are in force. The table of who owes whom (1,146 sentences): 0 figures of the wrong direction, 258 before.
+- `test_host.py` and `test_notify.py` leave no thread behind.
+- What a judge sees differently: such names, and questions in a direction that no figure answers, get the three buttons and no company figure; "VAT on purchases" and "VAT on sales" have their own figures; "when is INV-0003 due" gives the day; beside an Emirates ID the chat says that it did not read the rest. In the right direction «الموردان» (the two suppliers) no longer gets its figure, in 16 sentences of the table, and «كم عميل عليهم لنا» neither: the three buttons.
+- Tests: `services/studio/tests` 6,981 (6 min 12 s, four workers); `services/discovery` 3,736 (5 expected failures); the rehearsal of `evals` and `build_state` of `services/blueprint` 280; web unit 3,853, types and the build of the online demo passed, although `web/` is the same as at 746ebae5. "frappe" and "erpnext": 0 times in the 893 files of the build.
+- Not run: the image and the ten judges, a browser. The day as the figure of an invoice was read in the page's code, not seen on screen.

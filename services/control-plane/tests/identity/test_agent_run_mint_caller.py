@@ -128,7 +128,7 @@ def test_missing_or_garbage_caller_refused(bad):
 def test_revoked_or_deactivated_runtime_refused():
     w, grants = _world()
     tok = _service_token(w)
-    w.idn.revoke_staff_sessions("svc-runtime")
+    w.repo.bump_staff_session("svc-runtime")
     assert _code(lambda: _mint(w, grants, tok)) == "IDN-009"
     tok = _service_token(w)
     row = w.repo.get_staff("svc-runtime")
@@ -157,7 +157,7 @@ def test_runtime_still_bound_by_grant_and_session_version():
     w.runs.start(_run(w, run_id="run_2", grant_version=2))
     assert _code(lambda: _mint(w, grants, tok, run_id="run_2", grant_version=2)) == "IDN-077"
     sv = w.repo.get_membership("p-owner", "t-a").session_version
-    w.idn.revoke_sessions("p-owner", "t-a", "logout")
+    w.idn.revoke_sessions(w.claims("p-owner"), "p-owner", "t-a", "logout")
     assert _code(lambda: _mint(w, grants, tok, obo_session_version=sv)) == "IDN-009"
     assert _last_mint_event(w).decision == "deny"
 

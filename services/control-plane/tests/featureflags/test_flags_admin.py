@@ -153,7 +153,7 @@ def test_agent_looking_staff_subject_refused(w):
 
 def test_revoked_inactive_expired_staff_refused(w):
     s = w.staff()
-    w.idn.revoke_staff_sessions("s-1")
+    w.repo.bump_staff_session("s-1")
     assert code(lambda: w.admin.set_global(s, K, True, "go ahead")) == "FLG-010"
     s2 = w.staff("s-2")
     w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED, expected=w.repo.get_staff("s-2"))

@@ -148,7 +148,7 @@ def staff_row(w, sid, **kw):
 
 LOST = {"role": (lambda w, sid: w.roles.held.discard((sid, "platform_admin")), "FLG-013", None),
         "account": (lambda w, sid: staff_row(w, sid, active=False), "FLG-010", None),
-        "sessions": (lambda w, sid: w.idn.revoke_staff_sessions(sid), "FLG-010", None),
+        "sessions": (lambda w, sid: w.repo.bump_staff_session(sid), "FLG-010", None),
         "token": (lambda w, sid: w.clock.advance(600), "FLG-010", "IDN-004")}
 
 

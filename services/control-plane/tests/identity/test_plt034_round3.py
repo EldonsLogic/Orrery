@@ -29,7 +29,7 @@ def _swap_repo(w, cls):
 def test_stale_row_cannot_undo_a_revocation(w):
     staff(w, "s-2")
     stale = w.repo.get_staff("s-2")
-    w.idn.revoke_staff_sessions("s-2")
+    w.repo.bump_staff_session("s-2")
     assert w.repo.get_staff("s-2").session_version == stale.session_version + 1
     assert code(lambda: w.repo.put_staff(dataclasses.replace(stale, display_name="x"))) == "IDN-071"
     assert code(lambda: w.repo.put_staff_audited(dataclasses.replace(stale, founder=True), AUDITED)) == "IDN-071"
@@ -97,7 +97,7 @@ def test_revocation_racing_another_revocation_counts_both(w):
     racing = _swap_repo(w, RevokeDuringApply)
     before = racing.get_staff("s-2").session_version
     racing.target, racing.armed = "s-2", True
-    w.idn.revoke_staff_sessions("s-2")
+    w.repo.bump_staff_session("s-2")
     assert racing.fired and racing.get_staff("s-2").session_version == before + 2
 
 

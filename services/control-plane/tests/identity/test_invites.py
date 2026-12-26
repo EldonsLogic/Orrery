@@ -68,7 +68,7 @@ def test_existing_member_cannot_reuse_invite(w):
 
 def test_revoked_caller_cannot_invite(w):
     owner = w.claims("p-owner")
-    w.idn.revoke_sessions("p-owner", "t-a", "compromise")
+    w.idn.revoke_sessions(owner, "p-owner", "t-a", "compromise")
     assert code(lambda: w.invites.create(owner, "t-a", NEW)) == "IDN-009"
 
 

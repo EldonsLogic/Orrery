@@ -143,7 +143,7 @@ def test_needs_fresh_step_up_and_live_staff(w):
     stale = w.claims("s-rev1", auth_age=301)
     assert code(lambda: w.q.claim(stale, tenant_id="t-a", item_id=iid)) == "RQ-003"
     fresh = w.claims("s-rev1")
-    w.idn.revoke_staff_sessions("s-rev1")
+    w.repo.bump_staff_session("s-rev1")
     assert code(lambda: w.q.claim(fresh, tenant_id="t-a", item_id=iid)) == "RQ-003"
     live = w.claims("s-rev2")
     from identity.repository import AUDITED

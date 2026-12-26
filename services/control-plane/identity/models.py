@@ -133,6 +133,28 @@ class TenantState:
     tenant_id: str
     status: TenantStatus = TenantStatus.ACTIVE
     mfa_for_all: bool = False
+    suspended_from: Optional[TenantStatus] = None  # the status a lift goes back to
+    suspension_seq: int = 0  # one up per suspension and per lift, so an older request cannot apply
+
+
+TENANT_CHANGE_LOGS = ("platform", "tenant")
+
+
+@dataclass(frozen=True)
+class TenantChange:
+    """A suspension (`suspend`) or the lift of one, waiting for a second staff admin (ADR-0118)."""
+    change_id: str
+    tenant_id: str
+    suspend: bool
+    seq: int  # the tenant's `suspension_seq` when it was asked for
+    requested_by: str
+    requested_at: int
+    expires_at: int
+    requester_session: int  # the asker's session version when they asked
+    status: StaffChangeStatus = StaffChangeStatus.PENDING  # then APPLIED; never APPLYING
+    approved_by: Optional[str] = None
+    apply_id: Optional[str] = None  # random per try, so a store call knows its own write again
+    unlogged: tuple = ()  # result records not known to be written: of `TENANT_CHANGE_LOGS`
 
 
 @dataclass(frozen=True)

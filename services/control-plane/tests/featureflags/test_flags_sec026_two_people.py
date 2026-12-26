@@ -343,7 +343,7 @@ def role_store_down(w):
 
 
 FIRST = [(lambda w: staff_row(w, "s-1", active=False), "proposer_inactive"),
-         (lambda w: w.idn.revoke_staff_sessions("s-1"), "proposer_sessions"),
+         (lambda w: w.repo.bump_staff_session("s-1"), "proposer_sessions"),
          (lambda w: w.roles.held.discard(("s-1", "platform_admin")), "proposer_role"),
          (role_store_down, "proposer_role")]
 
@@ -360,7 +360,7 @@ def test_the_first_person_must_still_have_the_right(w, change, why, when):
 
 
 @pytest.mark.parametrize("change, code", [
-    (lambda w: staff_row(w, "s-2", active=False), "FLG-010"), (lambda w: w.idn.revoke_staff_sessions("s-2"), "FLG-010"),
+    (lambda w: staff_row(w, "s-2", active=False), "FLG-010"), (lambda w: w.repo.bump_staff_session("s-2"), "FLG-010"),
     (lambda w: w.roles.held.discard(("s-2", "platform_admin")), "FLG-013")], ids=["account", "sessions", "role"])
 @pytest.mark.parametrize("when", ["before", "while identity answered"])
 def test_the_second_person_must_still_have_the_right(w, change, code, when):

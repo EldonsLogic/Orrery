@@ -47,6 +47,15 @@ MESSAGES = {
     "IDN-077": "agent grant unknown, inactive, changed or for another agent",
     "IDN-078": "agent run check could not read the grant, run or principal",
     "IDN-079": "agent run unknown, ended or not started as asked",
+    "IDN-080": "only an owner or admin of this tenant may act on another member",
+    "IDN-081": "only an owner may act on an owner",
+    "IDN-082": "the last owner of a tenant who can sign in cannot be suspended or removed",
+    "IDN-083": "person is not a member of this tenant",
+    "IDN-084": "tenant status does not allow this suspension or lift",
+    "IDN-085": "tenant suspension request unknown, expired or already decided",
+    "IDN-086": "the second approver must be another person",
+    "IDN-087": "tenant suspension outcome not fully recorded",
+    "IDN-088": "tenant suspension request already applied",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -68,11 +77,43 @@ PUBLIC_TEXT = {
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
+    "IDN-080": "Only an owner or an admin of this company can do this for someone else. Ask one of them.",
+    "IDN-081": "This person is an owner. Only another owner can sign them out, pause or remove them.",
+    "IDN-082": "This is the last owner who can sign in, and a company needs one. First make another "
+               "person an owner who has an authenticator app set up, then try again.",
+    "IDN-083": "This person is not a member of this company any more. Reload the list of members.",
+    "IDN-084": "This company cannot be suspended or reopened now. Check its status: it may already "
+               "be suspended, reopened or closed.",
+    "IDN-085": "This request is no longer open. Check the status of the company, then ask a "
+               "platform admin to send a new request.",
+    "IDN-086": "A second person has to approve this. Ask another platform admin; a second account "
+               "of the same person does not count.",
+    "IDN-087": "We could not confirm that this was saved and logged. Wait a minute, check the "
+               "status of the company, then approve the same request again to finish it.",
+    "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
+               "of the company shows how it stands now.",
+}
+# The same in Arabic, for the codes a member or a staff admin gets from ADR-0118. The older
+# codes above have no Arabic text yet; `public_text` answers those with the general line.
+PUBLIC_TEXT_AR = {
+    "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
+    "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو أحد مشرفيها. اطلب ذلك من أحدهم.",
+    "IDN-081": "هذا الشخص من ملاك الشركة. لا يستطيع إنهاء جلساته أو إيقافه أو إزالته إلا مالك آخر.",
+    "IDN-082": "هذا آخر مالك يستطيع تسجيل الدخول، ولا بد للشركة من مالك. عيّن أولًا مالكًا آخر أعدّ تطبيق المصادقة، ثم أعد المحاولة.",
+    "IDN-083": "لم يعد هذا الشخص عضوًا في هذه الشركة. أعد تحميل قائمة الأعضاء.",
+    "IDN-084": "لا يمكن إيقاف هذه الشركة أو إعادة فتحها الآن. راجع حالتها، فقد تكون موقوفة أو أُعيد فتحها أو أُغلقت.",
+    "IDN-085": "لم يعد هذا الطلب مفتوحًا. راجع حالة الشركة ثم اطلب من أحد مشرفي المنصة إرسال طلب جديد.",
+    "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
+    "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
+    "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
+GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."
 
 
-def public_text(code: str) -> str:
+def public_text(code: str, lang: str = "en") -> str:
+    if lang == "ar":
+        return PUBLIC_TEXT_AR.get(code, GENERIC_PUBLIC_TEXT_AR)
     return PUBLIC_TEXT.get(code, GENERIC_PUBLIC_TEXT)
 
 

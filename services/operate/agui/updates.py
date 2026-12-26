@@ -91,6 +91,7 @@ class UpdatesConfig:
         self._calls, self._connecting = BoundedCalls(self.step_workers), BoundedCalls(self.max_connects_per_tenant)
         self.connects = Connects(self.max_connects_per_tenant, self.max_connects_total)
         self.steps, self._tries = Steps(self.max_steps_per_tenant, self.step_workers), Tries()
+        self._own_tries = Tries(companies=1024)  # the same count for one person of a company, over the own connections
 
     def acquire(self, key) -> bool:
         """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
@@ -420,7 +421,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     deps.auditor.run_event(p, run_id, "started")
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
-    requested = frozenset(surfaces)
+    requested, person = frozenset(surfaces), (p.tenant_id, p.subject)
     checks = _Checks(cfg, deps.verifier, p, requested)
     held_item, tries, in_run, given_up = None, None, False, 0  # the item this stream waits at and the polls that asked
     # about it in vain; whether the item before was given up; how many were
@@ -433,7 +434,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         nonlocal held_item, tries
         if item != held_item:  # in a run the tries are used up but for one, else a long run would hold for hours
             held_item, tries = item, cfg.undecided_tries - 1 if in_run else None
-        tries = cfg._tries.add(p.tenant_id, item, tries, asked, clock(), cfg.poll_seconds)
+        tries = max(counts.add(who, item, tries, asked, clock(), cfg.poll_seconds)
+                    for counts, who in ((cfg._tries, p.tenant_id), (cfg._own_tries, person)))
         return not asked or tries < cfg.undecided_tries  # never given up on a question that was not put
 
     def current():
@@ -576,6 +578,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     if given_up <= MAX_UNDECIDED_AUDITS:
                         deps.auditor.denied(p.tenant_id, reason)
                     break
+                cfg._own_tries.answered(person, nseq)
                 if nseq == held_item:  # it waited here and is decided now, maybe without a question to the authorizer
                     cfg._tries.answered(p.tenant_id, nseq)
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids

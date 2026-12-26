@@ -302,6 +302,36 @@ def test_after_an_answer_a_colleague_who_keeps_reconnecting_still_gets_past_the_
     assert office.cfg.given_up_count >= 1
 
 
+@pytest.mark.parametrize("fails,colleague", [
+    (lambda who, nth: who == "u_2", True),  # each time a colleague gets an answer in between
+    (lambda who, nth: nth % 2 == 0, False)])  # an answer first, and none just before the frame
+def test_a_person_who_keeps_reconnecting_waits_no_longer_than_one_round(make, fails, colleague):
+    office, connects = Office(make, fails, tries=6), 0
+    while not office.cfg.given_up_count and connects < 20:
+        connects += 1
+        assert office.connect("ben", 2) == []
+        if colleague:
+            assert office.connect("ann", 1) == ["thr_1"]
+        office.now += 5
+    assert connects == 3 and office.cfg.given_up_count == 1  # two questions a connection, six tries
+    assert list(office.cfg._own_tries._companies) == [("t_acme", "u_2")]  # a person's id may be in several companies
+
+
+def test_a_persons_own_tries_end_with_the_item_and_only_questions_that_were_put_count(make):
+    office = Office(make, lambda who, nth: nth in (1, 2, 3, 4, 5, 9), tries=6)
+
+    def not_put(principal, n):
+        raise NotAsked("too many calls of others are stuck")
+
+    put, office.cfg.authorize = office.cfg.authorize, not_put
+    assert office.connect("ben", 5) == []
+    office.cfg.authorize = put
+    for polls, shown in ((5, []), (1, ["thr_1"]), (2, ["thr_1"])):  # five in vain; shown; a new screen after one fault
+        office.now += 5
+        assert office.connect("ben", polls) == shown
+    assert office.cfg.given_up_count == 0
+
+
 def test_a_question_that_was_not_put_in_a_run_is_no_try_for_anybody_else(make):
     """Behind a given-up item one poll is enough, on that connection. It says nothing about a screen that opens now."""
     deps, _ = make()

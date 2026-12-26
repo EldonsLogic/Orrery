@@ -4,9 +4,13 @@ A stream counts its own polls. This counts for the company, so that a client tha
 not start again. It counts questions that were really put and found no answer, one per item and poll interval: ten open
 screens use up the tries no faster than one.
 
+A second count of the same kind (`UpdatesConfig._own_tries`) is kept for each person, over the own connections only, and
+ends when the item is decided for that person. So nobody waits longer than one round of tries, also when a colleague
+gets an answer in between and the client reconnects all the time.
+
 The count is over as soon as anybody of the company gets an answer about the item, yes or no, and when nobody added to
 it for `keep` seconds. So a fault that is over costs nobody a later try. A colleague whose own question still fails goes
-on with the count of the own connection; for the company that person's next question is the first again.
+on with the own count; for the company that person's next question is the first again.
 
 The count never decides about an item. A stream passes one over only when its own question came back without an answer.
 Bounded: the newest items of a company, and the companies used last. What falls out is counted from the start again."""

@@ -28,6 +28,8 @@ Each was first shown on the code of `576e437c0`: a wrong key let an opted-out pe
 - A complaint, unsubscribe or hard bounce whose claim is under a lost key stays open: 503, one alert, and no mail of that company until it is applied. The stop was added because otherwise the person who complained could be mailed while the event waits.
 - Country refusal: a batch test in which contacts, consents and the campaign all name Saudi Arabia, the UAE or no country.
 - One deadline for the whole certificate call, name lookup and TLS handshake included.
+- Checks: 1,466 passed on this machine with `cryptography` 51.0.1. 18 one-line breakages of the new code, one at a time in a copy: all turn a test red. The cut of a slow answer did not at first; its test showed that `http.client` had let go of the socket, so nothing was cut. Repaired.
+- PR #1095 (`d801e05da`) is merged into the branch; both sides' rows are kept.
 - `EML-004` for the country refusal: README words only, as a new code is a contract change by both founders.
 - Old key versions never reach zero rows: in the README and as Q-998, open for both founders.
 

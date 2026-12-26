@@ -34,10 +34,11 @@ FETCHES, FETCHES_EACH = 16, 2  # at the same time, in all and for one tenant: fo
 KEEP, KEPT = timedelta(hours=24), 16  # how long, and how many, trusted certificates are remembered
 
 
-def _fetch(conn, path, end, bodies):
-    """Put the body of a usable answer into ``bodies``, or nothing."""
+def _fetch(conn, path, end, opened, bodies):
+    """Put the body of a usable answer into ``bodies``, or nothing; the connection into ``opened``."""
     try:
         conn.connect()
+        opened.append(conn.sock)  # http.client forgets it as soon as an answer says "close"
         if time.monotonic() >= end:  # https_get has given up already and had no connection to cut
             return
         conn.request("GET", path)
@@ -58,15 +59,16 @@ def https_get(host, path):
     the call runs in a thread of its own: one that is late is cut off if it is connected, and else ends by itself.
     """
     conn = http.client.HTTPSConnection(host, timeout=STEP_SECONDS, context=ssl.create_default_context())
-    end, bodies = time.monotonic() + TOTAL_SECONDS, []
-    worker = threading.Thread(target=_fetch, args=(conn, path, end, bodies), daemon=True)
+    end, opened, bodies = time.monotonic() + TOTAL_SECONDS, [], []
+    worker = threading.Thread(target=_fetch, args=(conn, path, end, opened, bodies), daemon=True)
     try:
         worker.start()
         worker.join(max(0, end - time.monotonic()))
         if bodies:
             return bodies[0]
-        conn.sock.shutdown(socket.SHUT_RDWR)
-    except (OSError, AttributeError, RuntimeError):  # not connected, closed already, or no thread to be had
+        for sock in opened:
+            sock.shutdown(socket.SHUT_RDWR)
+    except (OSError, RuntimeError):  # closed already, or no thread to be had
         pass
     raise VerificationUnavailable("no usable answer")
 

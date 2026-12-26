@@ -7,7 +7,7 @@ import threading
 
 import pytest
 from desk_support import ACC, ACC2, D, FDR, OTHER, DeskWorld
-from pp_support import EVIDENCE
+from pp_support import EDITS, EVIDENCE, bundle
 
 from packpublish import PublishError
 from packpublish.canon import canonical
@@ -26,6 +26,13 @@ def code(fn, *a, **k):
     with pytest.raises(PublishError) as e:
         fn(*a, **k)
     return e.value.code
+
+
+def base_with(**kw):
+    """The files of the base version with other values at the top of pack.json."""
+    files = bundle()
+    files["pack.json"] = canonical({**json.loads(files["pack.json"]), **kw}) + b"\n"
+    return files
 
 
 def publish_call(w, sid=FDR):
@@ -219,6 +226,84 @@ def test_two_signers_publishing_at_once_publish_once(w):
     assert len(w.index()["published"]) == 1 and len(w.store.records) == 1
 
 
+# --- two drafts with one content --------------------------------------------------------------------------------------
+URGENT = {"change_kind": "urgent", "review_ref": "review:sa:01"}
+OTHER_EVIDENCE = [{"id": "evidence:sa:0.2.0:02", "sha256": "sha256:" + "cd" * 32}]
+TWINS = {  # (the draft that is published, the one that is not): one version and one content
+    "changes": ({}, {"base_files": base_with(tax={"roundingRule": "half_even", "codes": ["S", "Z"]}), "edits": EDITS[:1]}),
+    "kind": ({}, URGENT), "kind, the other way": (URGENT, {}), "review": (URGENT, {**URGENT, "review_ref": "review:sa:02"}),
+    "evidence": ({}, {"evidence_refs": OTHER_EVIDENCE, "notes": {OTHER_EVIDENCE[0]["id"]: "Fictional notice B"}}),
+    "evidence file": ({}, {"evidence_refs": [{**EVIDENCE[0], "sha256": "sha256:" + "cd" * 32}]}),
+}
+
+
+def two_drafts(what):
+    w = DeskWorld()
+    ours, theirs = TWINS[what]
+    w.save(**ours)
+    twin = w.second_row(**theirs)
+    assert w.row(twin).draft.content_digest == w.row().draft.content_digest
+    w.both_sign()
+    w.both_sign(twin)
+    return w, twin
+
+
+@pytest.mark.parametrize("what", sorted(TWINS))
+def test_a_draft_is_not_called_published_when_another_one_with_its_content_went_out(what):
+    w, twin = two_drafts(what)
+    first = w.publish_as(FDR)
+    shown = w.view(FDR, twin)
+    assert (shown["status"], shown["publishedAt"], w.view(FDR)["status"]) == ("draft", None, "published")
+    c, b = w.claims(FDR), publish_binding(w.row(twin), w.row(twin).sign_offs)
+    ticket = w.ticket(c, b)
+    w.refused.clear()
+    assert code(w.desk.publish, c, twin, b[2], ticket) == "PP-024" and w.refused[0]["stepUpSpent"] is False
+    assert code(w.sign_as, FDR, "founder", twin) == "PP-024"
+    assert w.publish_as(ACC) == {**first, "replayed": True}  # the one that went out still hears so
+    once(w, first["publishId"])
+
+
+def test_a_draft_whose_twin_lands_first_at_the_last_step_is_not_called_published():
+    w, twin = two_drafts("kind")
+    commit = w.store.commit_publish
+
+    def the_other_one_lands_first(*a):
+        w.store.commit_publish = commit
+        w.publish_as(ACC)
+        commit(*a)
+    w.store.commit_publish = the_other_one_lands_first
+    assert code(w.publish_as, FDR, twin) == "PP-024"
+    assert w.index()["followUpOpen"] == [] and len(w.store.records) == 1
+
+
+@pytest.mark.parametrize("field, value", [
+    ("changeKind", "urgent"), ("followUp", {"required": True, "reviewRef": "review:sa:01"}), ("evidenceRefs", []), ("diffDigest", "sha256:" + "0" * 64)])
+def test_a_draft_is_called_published_only_by_a_record_that_names_it(w, field, value):
+    w.both_sign()
+    w.store.records[w.publish_as(FDR)["publishId"]][field] = value
+    assert w.view(FDR)["status"] == "draft" and code(w.publish_as, FDR) == "PP-024"
+
+
+@pytest.mark.parametrize("record", [None, {}])
+def test_a_published_version_without_a_readable_record_is_not_called_published(w, record):
+    w.both_sign()
+    w.publish_as(FDR)
+    w.store.get_record = lambda _id: record
+    for act in (lambda: w.view(FDR), lambda: w.publish_as(FDR)):
+        assert code(act) == "PP-031"
+
+
+@pytest.mark.parametrize("kw", [{}, URGENT], ids=["the same", "another kind"])
+def test_a_second_draft_with_the_same_content_is_not_saved(w, kw):
+    assert code(w.save, draft_id="x-1", **kw) == "PP-001" and w.row("x-1") is None
+    w.save(draft_id="x-1", edits=[])
+    assert code(w.save, draft_id="x-1", seq=1, **kw) == "PP-001" and w.row("x-1").seq == 1  # not by an edit either
+    w.save(seq=1, **kw)  # the draft itself is replaced as before
+    w.both_sign()
+    w.publish_as(FDR)
+    assert code(w.save, draft_id="x-2", **kw) == "PP-024" and w.row("x-2") is None
+
+
 # --- the audit entry comes first ------------------------------------------------------------------------------------------
 def test_without_an_audit_entry_nothing_is_signed_or_published(w):
     w.audit.fail = True
@@ -372,11 +457,27 @@ def test_a_part_that_does_not_answer_refuses(w, break_it, want):
     assert w.store.indexes == {}
 
 
+@pytest.mark.parametrize("act", ["list", "sign_off", "publish"])
+def test_an_error_nobody_expected_refuses_as_an_unknown_outcome(w, act):
+    """An index that is not JSON raises where no code is planned. The person gets PP-041 and the log one note."""
+    w.both_sign()
+    c, b = w.claims(FDR), publish_binding(w.row(), w.row().sign_offs)
+    call = {"list": lambda: w.desk.list_drafts(c), "publish": lambda: w.desk.publish(c, D, b[2], "x"),
+            "sign_off": lambda: w.desk.sign_off(c, D, sign_off_binding(w.row(), "founder")[2], "x")}[act]
+    w.store.indexes["SA"] = b"not JSON"
+    w.refused.clear()
+    tried = w.actions()
+    assert code(call) == "PP-041"
+    assert [(n["action"], n["code"], n["subject"], n["stepUpSpent"]) for n in w.refused] == [(act, "PP-041", FDR, False)]
+    assert w.actions() == tried and w.store.records == {}
+
+
 # --- drafts --------------------------------------------------------------------------------------------------------------------------------
 def test_a_published_draft_is_closed(w):
     w.both_sign()
     w.publish_as(FDR)
-    assert code(w.save, seq=w.row().seq) == "PP-024"
+    for kw in ({}, {"edits": []}):  # neither the same content nor another one is written over it
+        assert code(w.save, seq=w.row().seq, **kw) == "PP-024"
     v = w.view(FDR)
     assert (v["status"], v["publishedAt"] is not None, len(v["signOffs"])) == ("published", True, 2)
     w.set_staff(ACC, active=False)
@@ -400,14 +501,26 @@ def test_a_withdrawn_version_is_shown_as_withdrawn_and_not_published_again(w):
     dict(notes={EVIDENCE[0]["id"]: "x" * 201}), dict(notes={EVIDENCE[0]["id"]: "a\u202eb"}), dict(draft_id="new", seq=-1),
 ])
 def test_a_draft_needs_a_plain_id_and_one_note_per_evidence_item(w, kw):
-    assert code(w.save, **{"draft_id": "x-1", **kw}) == "PP-001"
+    assert code(w.save, **{"draft_id": "x-1", "new_version": "0.3.0", **kw}) == "PP-001"
+    assert w.refused[-1]["draftId"] in ("x-1", "new", None)  # what is no draft id is not copied into the log
+
+
+@pytest.mark.parametrize("kw", [
+    dict(base_files=base_with(countryCode="XX")), dict(base_files=base_with(packId="SA pack")),
+    dict(base_files=base_with(packId="sa\n")), dict(base_files=base_with(packId="")),
+    dict(new_version="0.1234567890.0"), dict(base_files=base_with(version="0.1234567890.0"), new_version="1.0.0"),
+], ids=["country", "pack id", "pack id, line break", "no pack id", "version", "base version"])
+def test_a_draft_the_screen_would_refuse_is_not_saved(w, kw):
+    """A founder signs for every country, so only the check itself stops a country that does not exist."""
+    assert code(w.save, draft_id="x-1", **kw) == "PP-001" and w.row("x-1") is None
+    w.save(draft_id="x-1", new_version="0.123456789.0")
 
 
 def test_a_draft_stays_inside_the_limits_the_screen_reads(w):
     e = [{"id": f"evidence:sa:{i:03}", "sha256": "sha256:" + "ab" * 32} for i in range(101)]
     n = {x["id"]: "\U0001F4C4" * 200 for x in e}
-    assert code(w.save, draft_id="x-1", evidence_refs=e, notes=n) == "PP-001"
-    w.save(draft_id="x-1", evidence_refs=e[:100], notes={x["id"]: n[x["id"]] for x in e[:100]})
+    assert code(w.save, draft_id="x-1", new_version="0.3.0", evidence_refs=e, notes=n) == "PP-001"
+    w.save(draft_id="x-1", new_version="0.3.0", evidence_refs=e[:100], notes={x["id"]: n[x["id"]] for x in e[:100]})
     many = [{"file": "pack.json", "path": f"k{i}", "op": "set", "value": "v"} for i in range(10_001)]
     assert code(w.save, draft_id="x-2", edits=many) == "PP-001"
 

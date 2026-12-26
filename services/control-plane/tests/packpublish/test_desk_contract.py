@@ -45,6 +45,14 @@ def test_the_contract_names_the_limits_of_the_desk():
     assert limits == {"noteCharacters": desk.MAX_NOTE, "evidence": desk.MAX_EVIDENCE, "changes": desk.MAX_CHANGES}
 
 
+def test_the_contract_names_the_formats_of_the_desk():
+    formats = json.loads(FILE.read_text(encoding="utf-8"))["formats"]
+    assert formats == {name: rule.pattern for name, rule in desk.FORMATS.items()}
+    common = json.loads((FILE.parent / "country-pack-common.schema.json").read_text(encoding="utf-8"))["$defs"]
+    assert common["packId"]["pattern"] == formats["packId"][:-1] + "(?![\\s\\S])"  # the record's own rule
+    assert common["countryCode"]["enum"] == list(desk.COUNTRIES)
+
+
 def test_the_contract_lists_every_code_the_routes_can_answer():
     doc = json.loads(FILE.read_text(encoding="utf-8"))
     listed = {c: int(status) for status, codes in doc["refusals"].items() for c in codes}

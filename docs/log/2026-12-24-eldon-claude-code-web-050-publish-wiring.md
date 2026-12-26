@@ -15,7 +15,7 @@ The pack publishing screen now has a real server side in our lane (the staff des
 - services/control-plane/packpublish/workflow.py, errors.py, ports.py, fakes.py, README.md of the service: `check_publish`, `PP-041` for a commit without a clear answer, six new codes, ports for the draft store and the step-up.
 - services/control-plane/tests/packpublish/test_desk.py, test_desk_failures.py, test_desk_contract.py, desk_support.py.
 - web/app/src/packpublish/httpPort.ts and its test; types, model, port, fixture; the two screen files; `packs.view` in console/access.ts and the menu; texts in English and Arabic; one more screen in the accessibility run.
-- docs/PLAN.md (WEB-050 row), docs/open-questions.md (Q-470).
+- docs/PLAN.md (WEB-050 row), docs/open-questions.md (Q-990).
 
 ## Found by the checks
 - CI failed now and then: a token id that begins with `-` or `_` was refused as a `ref` (PP-001), about one session in 32. The desk now writes `jti:` plus the id. `rollback_pin` and the scheduler in `packupgrade/` have the same check and need the same form before CMP-054 connects them (ADR-0150, known limits).
@@ -28,6 +28,15 @@ The pack publishing screen now has a real server side in our lane (the staff des
 - The read log for `platform_admin` is built; the setting stays empty until the partner's yes.
 - Checks: 484 `packpublish` and `packupgrade` tests passed; 23 new or changed guards taken out one at a time, each turns a test red.
 
+## Partner's side read #1014 at 1ac18944a (2026-12-26, claude-sonnet-5-5: PASS, 1 Medium, 7 Low); answered 2026-12-26 by claude-opus-5-6
+- M1: before the desk shows or answers "published" it compares the stored record with the draft: kind of change, review, evidence and list of changes. Another draft with the same version and content stays a draft on the screen and each act on it gets `PP-024`. A missing or unreadable record refuses (`PP-031`). `save_draft` refuses a second draft with the same version and content. The tests failed first (18 red before the change).
+- L1: a test pins `PP-041` for an error nobody planned, with an index that is not JSON. A roster that raises a plain error, as the review proposed, gives `PP-032` and was already tested.
+- L2: the draft id is on the screen, in both languages. L3: each logged read has a key of its own (random, because a counter starts again with each process); one record read per published draft is noted at the port for CMP-054.
+- L4: country, draft id, pack id and version have one form in the contract file; desk and browser are tested against it. L5: the README and `workflow.py` name the two calls whose `PP-031` can hide a write that landed.
+- L6: `factory/text.ts` now goes by Unicode's list of characters drawn as nothing. It missed the soft hyphen, the Arabic letter mark, the Hangul fillers and the variation selectors, among others. Side effect: the footer check of the document templates uses the same list and refuses those too, also the invisible part of some emoji, until #1066 gives it a rule of its own.
+- L7: Q-990 for the `platform_admin` question, Q-470 is as on main again; the ADR and the row name both reviewed heads; `routes.py` names item 8.
+- Checks: 510 `packpublish` and `packupgrade` tests passed; 23 guards of the desk and 13 of the web files taken out one at a time, each turns a test red (three had no test at first and got one).
+
 ## Decisions
 - ADR-0150 (Proposed). `packs.view` as its own permission is Eldon's decision of 2026-12-04.
 - Who besides the signers may read drafts: `platform_admin`, read only. Eldon's side: yes (general word, not point by point); partner: pending. Until then the code lets only signers read.
@@ -36,4 +45,4 @@ The pack publishing screen now has a real server side in our lane (the staff des
 Unknown.
 
 ## Next step
-Re-check of this push by the same reviewer, Eldon's line-by-line read and the partner's yes. Then the partner's routes (ADR-0150 item 8) and CMP-054.
+A look at the commits after 1ac18944a, Eldon's line-by-line read and the partner's yes. Then the partner's routes (ADR-0150 item 8) and CMP-054.

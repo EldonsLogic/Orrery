@@ -16,10 +16,15 @@ const PACKS = '/v1/staff/packs';
 const STEP_UP = '/v1/staff/step-up';
 export const CODES = ['PP-001', 'PP-002', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-016', 'PP-017', 'PP-020', 'PP-021', 'PP-022', 'PP-024', 'PP-025', 'PP-030', 'PP-031', 'PP-032', 'PP-041', 'PP-063'];
 
-const DRAFT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** The contract's `formats`: the desk saves nothing else, and one draft that does not fit refuses the whole list. */
+export const FORMATS = {
+  country: /^(SA|AE|EG|QA)$/,
+  draftId: /^[A-Za-z0-9_-]{1,64}$/,
+  packId: /^[a-z]{2}(_[a-z0-9]+)?$/,
+  version: /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/,
+};
 const REF = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const MAX_VALUE = 1_100_000; // a pack file is at most 1 MiB
 /** The contract's `limits`: the desk saves nothing beyond them. A note is counted in characters, not in UTF-16 units. */
@@ -36,8 +41,8 @@ const isChange = (c: unknown): c is Record<string, string> =>
 /** One draft of the server's answer, or null when any part of it is not what was agreed. */
 function draftOf(v: unknown): PackDraft | null {
   if (!isObject(v)) return null;
-  const ok = isMatch(v.id, DRAFT_ID) && isOneOf(v.country, ['SA', 'AE', 'EG', 'QA']) && isMatch(v.packId, REF) && isMatch(v.version, VERSION) &&
-    isMatch(v.baseVersion, VERSION) && isMatch(v.baseDigest, DIGEST) && typeof v.basePublished === 'boolean' && isMatch(v.statementDigest, DIGEST) &&
+  const ok = isMatch(v.id, FORMATS.draftId) && isMatch(v.country, FORMATS.country) && isMatch(v.packId, FORMATS.packId) && isMatch(v.version, FORMATS.version) &&
+    isMatch(v.baseVersion, FORMATS.version) && isMatch(v.baseDigest, DIGEST) && typeof v.basePublished === 'boolean' && isMatch(v.statementDigest, DIGEST) &&
     (v.changeKind === 'urgent' ? isMatch(v.reviewRef, REF) : v.changeKind === 'scheduled' && v.reviewRef === null) &&
     isOneOf(v.status, ['draft', 'published', 'withdrawn']) && (v.publishedAt === null || isMatch(v.publishedAt, TIME)) &&
     (v.myRole === null || isOneOf(v.myRole, SIGN_ROLES)) && listOf(v.evidence, isEvidence, LIMITS.evidence) && listOf(v.signOffs, isSignOff, 2) && listOf(v.changes, isChange, LIMITS.changes);

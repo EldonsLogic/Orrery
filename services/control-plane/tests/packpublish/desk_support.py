@@ -14,6 +14,7 @@ from pp_support import ACC, EDITS, EVIDENCE, FDR, FDR2, World, bundle
 
 from packpublish.desk import PackDesk
 from packpublish.fakes import FakeDraftStore
+from packpublish.ports import DraftRow
 from packpublish.routes import PackRoutes
 from packpublish.stepup import IdentityStepUp, publish_binding, sign_off_binding
 
@@ -98,6 +99,12 @@ class DeskWorld(World):
 
     def save(self, sid=FDR, draft_id=D, seq=0, notes=None, **kw):
         return self.desk.save_draft(self.claims(sid), draft_id, expected_seq=seq, notes=notes or NOTES, **self.proposal(**kw))
+
+    def second_row(self, draft_id="sa-020b", notes=None, **kw):
+        """A second row with the version and content of the first, as two saves at the same moment could leave it:
+        `save_draft` itself refuses it."""
+        self.drafts.put(0, DraftRow(draft_id, 1, self.pub.draft(**self.proposal(**kw)), tuple(sorted((notes or NOTES).items())), ()))
+        return draft_id
 
     def row(self, draft_id=D):
         return self.drafts.get(draft_id)

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import contract from '../../../../contracts/pack-publish-routes.json';
 import { messages } from '../i18n';
-import { CODES, createHttpPort, LIMITS, packsLive, publishBinding, signOffBinding } from './httpPort';
+import { CODES, createHttpPort, FORMATS, LIMITS, packsLive, publishBinding, signOffBinding } from './httpPort';
 import { outcomeMessageKey } from './model';
 import type { PackDraft } from './types';
 
@@ -57,10 +57,19 @@ describe('the list', () => {
     ['a change without its new value', changed({ changes: [{ ...list.drafts[0].changes[1], after: null }] })],
     ['a third sign-off', changed({ signOffs: [...list.drafts[0].signOffs, list.drafts[0].signOffs[0]] })],
     ['an urgent change without a review', changed({ reviewRef: null })],
+    ['a country we do not serve', changed({ country: 'XX' })],
+    ['a pack id the desk would not save', changed({ packId: 'SA pack' })],
+    ['a version with a part longer than nine digits', changed({ version: '0.1234567890.0' })],
+    ['a version with a leading zero', changed({ version: '0.02.0' })],
+    ['a base version that is not one', changed({ baseVersion: '0.1' })],
     ['no person', { drafts: [] }],
     ['no list', { me: list.me }],
   ])('refuses the whole list for %s', async (_, body) => {
     expect(await server({ body }).port.list()).toEqual({ ok: false, code: 'unavailable' });
+  });
+  it('has the formats of the contract', async () => {
+    expect(Object.fromEntries(Object.entries(FORMATS).map(([name, rule]) => [name, rule.source]))).toEqual(contract.formats);
+    expect((await load(changed({ version: '999999999.0.10', packId: 'sa_food2' }))).drafts).toHaveLength(1);
   });
   it('has the limits of the contract, and counts a note in characters', async () => {
     expect(LIMITS).toEqual(contract.limits);

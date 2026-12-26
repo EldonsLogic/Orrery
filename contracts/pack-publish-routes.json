@@ -91,6 +91,12 @@
     "evidence": 100,
     "changes": 10000
   },
+  "formats": {
+    "country": "^(SA|AE|EG|QA)$",
+    "draftId": "^[A-Za-z0-9_-]{1,64}$",
+    "packId": "^[a-z]{2}(_[a-z0-9]+)?$",
+    "version": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+  },
   "digest": "Lowercase hex SHA-256 over the UTF-8 bytes of a compact JSON array, written in services/control-plane/packpublish/stepup.py. bindings are [action, target, digest]. The sign-off digests are the ones before anyone signed; sign-offs do not change them.",
   "example": {
     "list": {

@@ -297,6 +297,10 @@ def test_each_read_by_the_viewer_role_is_logged_first():
     w.view(OTHER)
     w.view(OTHER)
     assert [(e["actor"]["subject"], e["drafts"]) for e in reads()] == [(OTHER, [{"draftId": D, "seq": 1}])] * 2
+    c = w.claims(OTHER)
+    for _ in range(3):
+        w.desk.list_drafts(c)  # one session, one second, the same drafts: three reads are three entries
+    assert len(reads()) == 5
     w.audit.fail = True
     assert code(w.desk.list_drafts, w.claims(OTHER)) == "PP-030" and w.view(FDR)["id"] == D
 

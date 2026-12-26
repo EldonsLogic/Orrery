@@ -1757,7 +1757,8 @@
         "kind": "Type of change",
         "publishedAt": "Published",
         "baseDigest": "Fingerprint of version {version}",
-        "statementDigest": "Fingerprint of this draft"
+        "statementDigest": "Fingerprint of this draft",
+        "id": "Draft ID"
       },
       "countries": {
         "SA": "Saudi Arabia",

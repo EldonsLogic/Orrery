@@ -112,6 +112,8 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
           {draft.changeKind === 'urgent' ? <Badge tone="danger" icon="!">{t('kind.urgent')}</Badge> : null}
         </div>
         <dl className={styles.facts}>
+          <dt>{t('detail.id')}</dt>
+          <dd><Code v={draft.id} /></dd>
           <dt>{t('detail.pack')}</dt>
           <dd><Code v={draft.packId} /></dd>
           <dt>{t('detail.from')}</dt>

@@ -1,7 +1,8 @@
 """Staff country-pack publishing workflow for one pack version (CMP-038 slice 2, Tier 3 compliance).
 
 draft -> diff -> two sign-offs -> publish (record plus next index entry), and a one-founder rollback pin request.
-Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing. The workflow
+Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing, except that a last
+write without a clear answer may have landed (`PP-041`; `PP-031` in `rollback_pin` and `apply_change`). The workflow
 moves and signs data; it never computes, converts or interprets a tax value (ADR-0031). Contract:
 contracts/country-pack-store.md."""
 from __future__ import annotations

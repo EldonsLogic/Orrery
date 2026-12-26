@@ -59,6 +59,12 @@ describe('pack publishing screen', () => {
       expect(detail('PD-sample-sa-240', l)).not.toContain(messages[l].console.packs.diff.firstVersion);
     }
   });
+  it('shows the id of the draft, which the code is bound to', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const out = detail('PD-sample-sa-240', l);
+      expect(out).toMatch(new RegExp(`${messages[l].console.packs.detail.id}</dt><dd><bdi[^>]*>PD-sample-sa-240</bdi>`));
+    }
+  });
   it('shows the fingerprints that are signed with the draft', () => {
     for (const l of ['en', 'ar'] as const) {
       const out = detail('PD-sample-sa-240', l);

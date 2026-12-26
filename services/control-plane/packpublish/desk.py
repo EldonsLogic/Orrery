@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import secrets
 import unicodedata
 from dataclasses import replace
 
@@ -24,9 +25,16 @@ from .stepup import publish_binding, shown_changes, shown_digest, sign_off_bindi
 from .workflow import Actor, PackPublisher, _check, _derive_id, _port, _stamp
 
 COUNTRIES = ("SA", "AE", "EG", "QA")
-DRAFT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # one path segment of a gateway route
-MAX_NOTE, MAX_EVIDENCE, MAX_CHANGES = 200, 100, 10_000  # contracts/pack-publish-routes.json `limits`; the screen refuses more
+# contracts/pack-publish-routes.json `formats` and `limits`: the screen refuses anything else, so it is not saved
+_PART = "(0|[1-9][0-9]{0,8})"
+FORMATS = {"country": re.compile(f"^({'|'.join(COUNTRIES)})$"), "draftId": re.compile("^[A-Za-z0-9_-]{1,64}$"),
+           "packId": re.compile("^[a-z]{2}(_[a-z0-9]+)?$"), "version": re.compile(rf"^{_PART}\.{_PART}\.{_PART}$")}
+MAX_NOTE, MAX_EVIDENCE, MAX_CHANGES = 200, 100, 10_000
 _TICKET_REFUSED = {"IDN-065": "PP-013", "IDN-064": "PP-032"}  # any other identity code: the session itself
+
+
+def _fits(name, v) -> bool:
+    return isinstance(v, str) and FORMATS[name].fullmatch(v) is not None
 
 
 def _note_ok(v) -> bool:
@@ -129,6 +137,16 @@ class PackDesk:
                     return state, e.get("publishId")
         return None
 
+    def _record(self, d, publish_id):
+        """The stored record, or None when it is of another draft: one version and content can be proposed twice, with
+        another kind of change, review, evidence or list of changes, and only one of the two went out."""
+        def read():
+            r = self.pub.store.get_record(publish_id)
+            return r, (r["changeKind"], r["followUp"].get("reviewRef"), r["evidenceRefs"], r["diffDigest"]) == (
+                d.change_kind, d.review_ref, [dict(e) for e in d.evidence_refs], d.diff_digest)
+        record, ours = _port("PP-031", read)  # no record, or one that cannot be read, is no answer
+        return record if ours else None
+
     # --- the acts ---------------------------------------------------------------------------------------------------
     def list_drafts(self, claims) -> dict:
         with self.noted("list", claims, None, None, []):
@@ -137,7 +155,7 @@ class PackDesk:
             rows = _port("PP-031", self.drafts.all)
             if reads_all:
                 read = [{"draftId": r.draft_id, "seq": r.seq} for r in rows]
-                self._audit("drafts_read", f"{claims.token_id}:{self.pub.clock()}:{read}", claims, drafts=read)
+                self._audit("drafts_read", secrets.token_hex(16), claims, drafts=read)  # each read is an entry of its own
             for row in rows:
                 country = row.draft.country
                 role = self._role(country, staff)
@@ -149,7 +167,9 @@ class PackDesk:
 
     def _view(self, row, role, index) -> dict:
         d, landed = row.draft, self._landed(row.draft, index)
-        record = _port("PP-031", self.pub.store.get_record, landed[1]) if landed and landed[1] else None
+        record = self._record(d, landed[1]) if landed and landed[0] == "published" else None
+        if landed and landed[0] == "published" and record is None:
+            landed = None  # another draft went out: this one is still a draft, and every act on it is refused (PP-024)
         base = (d.base_version, d.base_digest)
         return {"id": row.draft_id, "country": d.country, "packId": d.pack_id, "version": d.version,
                 "baseVersion": d.base_version, "baseDigest": d.base_digest, "changeKind": d.change_kind,
@@ -212,9 +232,13 @@ class PackDesk:
         return row, standing, None
 
     def _published(self, d):
-        """The publish id of exactly this content, or None. A withdrawn version has none; `check_publish` refuses it."""
+        """The publish id of exactly this draft, or None; PP-024 when its version and content went out from another
+        one. A withdrawn version has none; `check_publish` refuses it."""
         landed = self._landed(d, self._index(d.country))
-        return landed[1] if landed and landed[0] == "published" else None
+        if landed is None or landed[0] != "published":
+            return None
+        _check(self._record(d, landed[1]) is not None, "PP-024")
+        return landed[1]
 
     def publish(self, claims, draft_id, digest, ticket) -> dict:
         """Publishes the draft both people signed. One of the two asks, with a ticket of their own."""
@@ -240,28 +264,33 @@ class PackDesk:
             # the commit gave no clear answer, or the other signer was first: the index knows
             try:
                 done = self._published(row.draft)
-            except Exception:
-                raise PublishError("PP-041") from None
+            except Exception as e:  # PP-024 is a clear answer: another draft with this content went out
+                raise PublishError("PP-024" if getattr(e, "code", None) == "PP-024" else "PP-041") from None
             if done:
                 return {"status": "published", "publishId": done, "replayed": True}
             raise refused
 
     def save_draft(self, claims, draft_id, *, expected_seq: int, notes: dict, **proposal) -> int:
         """Prepares a draft or replaces the one at `expected_seq`, which drops its sign-offs. `proposal` goes to
-        `PackPublisher.draft`, so the diff people sign is always computed here. No route calls this (ADR-0150 item 8)."""
+        `PackPublisher.draft`, so the diff people sign is always computed here. No route calls this (ADR-0150 item 9)."""
         with self.noted("save_draft", claims, draft_id, None, []):
             staff = self._person(claims)
             draft = self.pub.draft(**proposal)
             _check(self._role(draft.country, staff) is not None, "PP-010")
-            _check(isinstance(draft_id, str) and DRAFT_ID.fullmatch(draft_id) and type(expected_seq) is int
-                   and expected_seq >= 0 and isinstance(notes, dict) and all(map(_note_ok, notes.values()))
+            _check(all(_fits(k, v) for k, v in (("draftId", draft_id), ("country", draft.country), ("packId", draft.pack_id),
+                                                ("version", draft.version), ("version", draft.base_version))), "PP-001")
+            _check(type(expected_seq) is int and expected_seq >= 0 and isinstance(notes, dict) and all(map(_note_ok, notes.values()))
                    and set(notes) == {e["id"] for e in draft.evidence_refs} and len(draft.evidence_refs) <= MAX_EVIDENCE
                    and len(draft.changes) <= MAX_CHANGES, "PP-001")
-            old = _port("PP-031", self.drafts.get, draft_id)
+            old, index = _port("PP-031", self.drafts.get, draft_id), self._index(draft.country)
             if old is not None:
                 _check(old.draft.country == draft.country and old.draft.pack_id == draft.pack_id, "PP-001")
-                _check(self._landed(old.draft, self._index(draft.country)) is None, "PP-024")
+                _check(self._landed(old.draft, index) is None, "PP-024")
             _check((old.seq if old else 0) == expected_seq, "PP-025")
+            # One version and content is proposed once: the index could not say which of two drafts went out.
+            _check(self._landed(draft, index) is None, "PP-024")
+            _check(not any(r.draft_id != draft_id and r.draft.content_digest == draft.content_digest
+                           for r in _port("PP-031", self.drafts.all)), "PP-001")
             row = DraftRow(draft_id, expected_seq + 1, draft, tuple(sorted(notes.items())), ())
             self._audit("draft_saved", f"{draft_id}:{row.seq}:{claims.token_id}:{shown_digest(row)}", claims, row,
                         contentDigest=draft.content_digest, statementDigest=draft.statement_digest,
@@ -308,6 +337,6 @@ class PackDesk:
             with contextlib.suppress(Exception):
                 self.refusals({"at": self.pub.clock(), "action": action, "code": err.code,
                                "subject": subject if isinstance(subject, str) and SUBJECT_RE.match(subject) else None,
-                               "draftId": draft_id if isinstance(draft_id, str) and DRAFT_ID.fullmatch(draft_id) else None,
+                               "draftId": draft_id if _fits("draftId", draft_id) else None,
                                "stepUpRef": ticket_ref(ticket), "stepUpSpent": bool(spent)})
             raise err from None

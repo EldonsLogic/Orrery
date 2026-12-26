@@ -81,8 +81,8 @@ class FakePackStore:
         cur = self.indexes.get(country)
         if (json.loads(cur)["indexSeq"] if cur else 0) != expected_seq or request_id in self.requests:
             raise RuntimeError("conflict")
+        self.records[record["publishId"]] = copy.deepcopy(record)  # before the index: reads take no lock here
         self.indexes[country] = index_bytes
-        self.records[record["publishId"]] = copy.deepcopy(record)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
     @_atomic

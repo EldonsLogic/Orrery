@@ -1757,7 +1757,8 @@
         "kind": "نوع التغيير",
         "publishedAt": "تاريخ النشر",
         "baseDigest": "بصمة النسخة {version}",
-        "statementDigest": "بصمة هذه المسودة"
+        "statementDigest": "بصمة هذه المسودة",
+        "id": "معرّف المسودة"
       },
       "countries": {
         "SA": "المملكة العربية السعودية",

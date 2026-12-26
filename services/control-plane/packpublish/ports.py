@@ -34,7 +34,8 @@ class PackStore(Protocol):
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def get_record(self, publish_id: str) -> Optional[dict]:
-        """The stored publish record, or None. Read only (the desk shows its `publishedAt`)."""
+        """The stored publish record, or None. Read only. Whoever sees a publish id in the index finds its record. The
+        desk's list asks once per published draft; the real store (CMP-054) may want to answer many at once."""
     def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def commit_publish(self, country: str, expected_seq: int, record: dict, index_bytes: bytes,
                        request_id: str, fingerprint: str, result: dict) -> None:
@@ -73,7 +74,8 @@ class DraftConflict(Exception):
 class DraftStore(Protocol):
     """Drafts waiting for their sign-offs (ADR-0150). A published draft stays; its row is not written again. The desk
     asks the index before it saves, but a publish can commit in between: the real store (CMP-054) refuses a `put` over a
-    row whose version and content the index holds, in the same transaction, with `DraftConflict`."""
+    row whose version and content the index holds, in the same transaction, with `DraftConflict`. The same for a new
+    draft whose version and content another row already has: the desk looks first, but two saves can cross."""
 
     def get(self, draft_id: str) -> Optional[DraftRow]: ...
     def all(self) -> list: ...

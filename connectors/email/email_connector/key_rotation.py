@@ -4,12 +4,15 @@ The platform's key job makes the new version, writes its check value (``record_k
 makes it current; both versions are held during the overlap, and
 every lookup checks both, so nobody who opted out is mailed. ``rehash_suppressions`` then moves the entries.
 ``rows_per_version`` tells that job which versions are still in use: only it retires and destroys a version, after it
-has also checked the backups that name it.
+has also checked the backups that name it. ``end_wait_without_key`` is a step of Seshna's own operator (README, repair).
 """
+
+import re
 
 from .gate import address_hash, current_key, held_keys, key_check, single_address, usable_key
 
 HASHED = ("suppressions", "events_waiting_for_key", "recipient_claims", "provider_messages", "unsubscribe_tokens")
+DECISION_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/#?=&-]{2,199}")  # a link or a record's name, never an address
 
 
 def record_key_check(store, tenant, version, key):
@@ -71,3 +74,23 @@ def rows_per_version(store, tenant):
             if owner == tenant:
                 used.setdefault(row["addressHashKeyId"], dict.fromkeys(HASHED, 0))[table] += 1
     return used
+
+
+def end_wait_without_key(store, tenant, waiting_key, operator, decision_ref):
+    """End the wait of one event that came while no key of ``tenant`` was held and that is not delivered again.
+
+    Such a row names no address and stops the company (webhook._keep_open). The person it is about may be mailed after
+    this, so a founder decides it in writing first; ``decision_ref`` says where that stands. ``operator`` is the
+    verified caller from the session: a person of Seshna, never a user of a company. A row that names an address does
+    not end here, and the opt-out list is not touched. The audit row comes first, so nothing ends without it.
+    """
+    if (store.get("platform_operators", operator) or {}).get("human") is not True:
+        raise ValueError("not an operator of Seshna")
+    if not isinstance(decision_ref, str) or not DECISION_REF.fullmatch(decision_ref):
+        raise ValueError("no reference to the written decision")
+    row = store.get("events_waiting_for_key", (tenant, waiting_key))
+    if row is None or row["addressHashKeyId"] is not None:
+        raise ValueError("no event without an address waits here")
+    store.append("audit", {"event": "email.wait_ended", "tenantId": tenant, "code": "ended_by_operator",
+                           "waitingKey": waiting_key, "operator": operator, "decisionRef": decision_ref})
+    store.release("events_waiting_for_key", (tenant, waiting_key))

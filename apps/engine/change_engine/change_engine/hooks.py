@@ -51,11 +51,18 @@ after_install = [
     "change_engine.patches.erp_030_net_total_discount.execute",
     "change_engine.patches.cmp_046_uae_invoice_facts.execute",
     "change_engine.importer.live_schema.ensure_tables",
+    "change_engine.outgoing_mail.enforce_settings",  # ERP-025 slice 8d: mail names no engine (ADR-0016)
 ]
 
 # ERP-013 slice B: the opening importer's state tables (CREATE TABLE IF NOT EXISTS), made at migrate time,
 # never inside an import transaction. The live importer itself stays switched off (importer/live.py).
-after_migrate = ["change_engine.importer.live_schema.ensure_tables"]
+after_migrate = ["change_engine.importer.live_schema.ensure_tables",
+                 "change_engine.outgoing_mail.enforce_settings"]  # ERP-025 slice 8d, existing sites too
+
+# ERP-025 slice 8d (ADR-0016): the engine's site header is taken off every new mail.
+make_email_body_message = ["change_engine.outgoing_mail.drop_engine_header"]
+# The welcome mail names the company or the product, never the engine (upstream reads the last app's hook).
+welcome_email = "change_engine.outgoing_mail.welcome_email"
 
 # ERP-030: `bench migrate --skip-failing` records a failed patch as skipped and goes on. These always stop it.
 # Run over all sites, the migration stops at the first site where it fails: the sites after it are not migrated.
@@ -87,6 +94,7 @@ override_doctype_class = {
     "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
     "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",
     "Email Queue": "change_engine.queued_invoice_email.SenderRightsEmailQueue",  # ERP-025 slice 8b
+    "Auto Repeat": "change_engine.outgoing_mail.NoInvoiceMailAutoRepeat",  # ERP-025 slice 8d (ADR-0147)
 }
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",
@@ -118,6 +126,10 @@ doc_events = {
         for doctype in _RECORD_DOCTYPES
     },
     "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
+    # ERP-025 slice 8d (ADR-0016): no engine footer, view link, unsubscribe link of one document or read pixel.
+    "System Settings": {"validate": "change_engine.outgoing_mail.keep_settings_neutral"},
+    "Email Account": {"validate": "change_engine.outgoing_mail.keep_account_neutral"},
+    "Print Settings": {"validate": "change_engine.outgoing_mail.keep_print_as_pdf"},
 }
 
 # CMP-046 (ADR-0142): a UAE company's draft invoice gets the suggested answers of its tax invoice

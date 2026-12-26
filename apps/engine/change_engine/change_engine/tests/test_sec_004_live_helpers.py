@@ -174,6 +174,7 @@ class RqJobSiteScopeTests(unittest.TestCase):
             "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",  # SEC-021 slice 2a
             "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",  # round 7
             "Email Queue": "change_engine.queued_invoice_email.SenderRightsEmailQueue",  # ERP-025 slice 8b
+            "Auto Repeat": "change_engine.outgoing_mail.NoInvoiceMailAutoRepeat",  # ERP-025 slice 8d
         })
         self.assertEqual(
             hooks["override_whitelisted_methods"],

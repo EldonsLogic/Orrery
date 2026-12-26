@@ -413,14 +413,14 @@ def apply_event(ctx, ev):
 def _waiting_rows(ctx, ev, dkey):
     """{(key version, address hash): row key}: where this event waits, for each address it names and each key held.
 
-    (None, None) is the row of an event that came while no key was held. The same in any delivery: a provider may
-    send an event again under a new event id.
+    The same in any delivery: a provider may send an event again under a new event id. (None, None) is the row of an
+    event that came while no key was held. It goes by the event id: without a hash, an event under another id could be
+    about another recipient of the mail.
     """
-    held = held_keys(ctx["store"], ctx["tenant"])
+    held, mail = held_keys(ctx["store"], ctx["tenant"]), ev["providerMessageId"] or dkey
     places = [(None, None)] + [(version, address_hash(key, a)) for version, key in held.items() for a in ev["recipients"]]
-    mail = ev["providerMessageId"] or dkey
-    return {place: (ctx["tenant"], sha256_of(canonical_json([ctx["connection"], mail, ev["type"], *place])))
-            for place in places}
+    return {(v, hashed): (ctx["tenant"], sha256_of(canonical_json(
+        [ctx["connection"], dkey if v is None else mail, ev["type"], v, hashed]))) for v, hashed in places}
 
 
 def _process(ctx, ev, dkey):
@@ -537,8 +537,9 @@ def _keep_open(ctx, ev, dkey, gone):
     """The event could be about one of the sends ``gone``, whose key is lost: it stays open, alerted once.
 
     Until it is applied, the gate reads the address it names like an entry of the opt-out list, by a hash under a key
-    held now. If no key is held, the row names none, and the company stays stopped until the event comes again. A hard
-    bounce counts only if somebody in ``gone`` has that address today: else it may be about a mail Seshna never sent.
+    held now. If no key is held, the row names none, and the company stays stopped until this event comes again or our
+    operator ends the wait (key_rotation.end_wait_without_key). A hard bounce counts only if somebody in ``gone`` has
+    that address today: else it may be about a mail Seshna never sent.
     """
     store, tenant, current = ctx["store"], ctx["tenant"], ctx["store"].get("hash_key_current", ctx["tenant"])
     rows = _waiting_rows(ctx, ev, dkey)
@@ -550,6 +551,7 @@ def _keep_open(ctx, ev, dkey, gone):
             store.append_once("audit", {
                 "event": "email.webhook_event", "tenantId": tenant, "connectionRef": ctx["connection"],
                 "scheme": ctx["scheme"], "code": "optout_key_missing", "dedupKey": dkey,
+                "waitingKey": key[1], "addressHashKeyId": v,
                 "addressHashKeyIds": sorted({c.get("addressHashKeyId") for c in gone}, key=str), "alert": True},
                 "events_waiting_for_key", key,
                 {"at": ctx["now"], "state": "active" if counts else "unproved", "addressHash": hashed,

@@ -50,6 +50,14 @@ Five tests showed the points on `75402c990` first; all five fail there.
 - Low, check value: `record_key_check` refuses a version that has lost its check value while rows name it.
 - 1,609 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 25 one-line breakages of the new code, one at a time in a copy: all turn a test red; three did not at first and got a test each.
 
+## Fourth read at `d9fc58760` (Claude Sonnet 5.6: 1 Medium, 3 Low; closed by Claude Opus 5.6)
+25 new test cases were red on `d9fc58760` first.
+- Medium: a founder's written decision about an event that came while no key was held can be carried out. `key_rotation.end_wait_without_key` ends that one wait: for a person in `platform_operators`, for one company, with a reference to the decision, audit row first. It refuses a row that names an address and touches no entry of the list. The table `platform_operators` is back for it. The case is point 3 of Q-1005, open for both founders.
+- Low, another recipient: the row without an address goes by the event id, so only the same event ends the stop. The same event under a new id does not end it either, as the two cannot be told apart without a key; the README says so.
+- Low, words: Q-1005 says when a hard bounce closes an address.
+- Low, a changed address: stays as point 1 of Q-1005.
+- 1,636 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 24 one-line breakages, one at a time in a copy: all turn a test red.
+
 ## Tokens or cost
 Unknown.
 

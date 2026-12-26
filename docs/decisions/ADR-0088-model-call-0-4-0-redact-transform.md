@@ -18,6 +18,14 @@ Approved by: partner accepted the redact design as the gateway contract ("i agre
    - The output is rebuilt from a fixed field list and re-checked by the same verifier; any refusal, parse failure or doubt leaves the item PD.
 5. `pd_none` after redaction means "no direct identifier found by a reviewed deterministic step". It does not mean anonymised: a combination of kept fields can still identify a person, and values split across two kept fields are scanned per field. Legal sufficiency under KSA PDPL, UAE PDPL and Egypt Law 151/2020 is UNVERIFIED.
 6. The gateway must treat a `redact` item it cannot verify as PD. The partner accepted this design as the gateway contract and adds a partner-lane plan row for the gateway's own check, including how it gets the reviewed profiles (shared file, or a copy with a parity test). Until then only the fake port in `services/operate/runtime/model_call_fake.py` enforces it.
+7. Added 2026-12-24 (contract 0.6.0, PLT-046 in plan row OPR-004; Eldon's item 12 on PR 490). This replaces "values split across two kept fields are scanned per field" (item 5) for number fields, and the known limit on money totals below.
+   - Each number field has reviewed bounds: lowest and highest value, and how many digits may follow the decimal point. The number fields of one item hold at most 7 digits together before their points.
+   - Only the digits before the decimal point are counted, so `123456.78` passes and `10000000.00` is refused. The two decimals of a total are therefore not part of the count, and digits across a total, its decimals and another field can still add up to eight or more (`55512.34` with 5 lines). To be accepted at the line-by-line review of PR #1004.
+   - An order whose total and line count need more than 7 digits together is refused and stays PD: with a line count, every total of 1,000,000 or more, and from 100,000 when the line count has two digits. The digits of an internal reference (`ord_1042`) and of a date are not counted: a usual order would never pass.
+   - `source` is scanned in the step and in its check. One value shaped like the platform's audit id (`aud_` and a version 4 UUID in hex) is left out: the real ids are random, and 78 percent of 20,000 generated ones looked like an identifier. The shape narrows accidents; it does not stop a caller that builds one on purpose.
+   - The scan works on a copy that leaves out every character that shows nothing or only marks another one: Unicode categories C and M, the letters and symbols that are blank, and the tatweel. It reads the Arabic comma, thousands and decimal signs as separators, and several separators in a row as one (`055 - 123 - 4567` passed before). The source text is never changed.
+   - `role`, `turn`, `data_class` and `flags` must be the closed types of the contract, and a flag holds no number. `parents` are not scanned, because random ids often look like a number: the caller may pass only ids the host made.
+   - An unknown refusal reason raises an error; the `assert` that checked it is dropped by `python -O`.
 
 ## Alternatives rejected
 - Edit ADR-0054 in place: it is Proposed and fits, but PLT-042 edits it in parallel; two writers on one file cause a conflict and blur which PR decided what.
@@ -27,7 +35,7 @@ Approved by: partner accepted the redact design as the gateway contract ("i agre
 
 ## Consequences
 - Callers that need to send derived data without PD use `redact` under 0.4.0 with a reviewed profile; one profile exists (`order_summary.v1`).
-- Known limit, decided by Eldon 2026-12-04 (PR 494 Low 4): numbers of 8 or more digits, including large money totals (such as `123456.78`) and epoch timestamps, are refused and the item stays PD until a reviewed money profile exists. The scan is not changed.
+- Known limit, decided by Eldon 2026-12-04 (PR 494 Low 4): numbers of 8 or more digits, including large money totals (such as `123456.78`) and epoch timestamps, are refused and the item stays PD until a reviewed money profile exists. The scan is not changed. (Replaced on 2026-12-24 by decision 7: only the digits before the decimal point count.)
 - Needed: partner row for gateway-side `redact` verification; ADR-0054 wording about `redact` ("not in 0.3.0") is superseded by this ADR for 0.4.0 and can be updated when PLT-042 lands; security review by a different model.
 
 ## Supersedes

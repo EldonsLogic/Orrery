@@ -8,8 +8,12 @@ from typing import Callable, Optional, Protocol
 from .models import ModelReply, ModelRequest, Span, ToolRequest, ToolResponse
 
 
+CHARGE_UNCONFIRMED = "meter_unavailable"  # contracts/model-call.md section 5: a cost is not confirmed as written
+
+
 class BudgetStop(Exception):
-    """A model port raises this when the gateway precheck refuses a call. `kind` is a short budget kind."""
+    """A model port raises this when the gateway precheck refuses a call. `kind` is a short budget kind, or
+    `CHARGE_UNCONFIRMED`: then no limit is used up and the loop stops with its own code (OPR-045)."""
 
     def __init__(self, kind: str = "cost"):
         super().__init__(kind)

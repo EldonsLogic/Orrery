@@ -14,7 +14,7 @@ MAX_STATE_BYTES = 16 * 1024
 MAX_MESSAGES = 100
 MAX_TEXT_CHARS = 20_000
 MAX_RESUME = 20
-_ID = re.compile(r"^[A-Za-z0-9_\-:.]{1,128}$")
+_ID = re.compile(r"[A-Za-z0-9_\-:.]{1,128}")  # with fullmatch: `$` would also accept a newline at the end
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ def parse_run_input(body: bytes) -> RunRequest:
     if not isinstance(data, dict):
         raise InputRejected(400)
     thread, run = data.get("threadId"), data.get("runId")
-    if not (isinstance(thread, str) and _ID.match(thread) and isinstance(run, str) and _ID.match(run)):
+    if not (isinstance(thread, str) and _ID.fullmatch(thread) and isinstance(run, str) and _ID.fullmatch(run)):
         raise InputRejected(400)
     # Client-side tools are not offered (ADR-0044 item 1).
     if data.get("tools") not in (None, []):
@@ -65,7 +65,7 @@ def parse_run_input(body: bytes) -> RunRequest:
         raise InputRejected(400)
     ids = []
     for r in resume:
-        if not isinstance(r, dict) or not isinstance(r.get("interruptId"), str) or not _ID.match(r["interruptId"]):
+        if not isinstance(r, dict) or not isinstance(r.get("interruptId"), str) or not _ID.fullmatch(r["interruptId"]):
             raise InputRejected(400)
         ids.append(r["interruptId"])  # status and payload are deliberately not read
     return RunRequest(thread, run, text, tuple(ids))

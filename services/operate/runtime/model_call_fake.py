@@ -213,8 +213,10 @@ class FakeModelCallPort:
                 or sorted(c["role_ids"]) != sorted(p.get("role_ids", []))):
             raise bad("caller_mismatch")
         ceiling = p.get("grant_max_data_class")                   # from the signed run token (ALP-016)
-        if ceiling and any(DATA_CLASSES.index(b["data_class"]) > DATA_CLASSES.index(ceiling) for b in r["blocks"]):
-            raise bad("data_class_above_grant")
+        if ceiling is not None or p.get("run_id") is not None or p.get("agent_id") is not None:   # a run token: PLT-045
+            if ceiling not in DATA_CLASSES or any(
+                    DATA_CLASSES.index(b["data_class"]) > DATA_CLASSES.index(ceiling) for b in r["blocks"]):
+                raise bad("data_class_above_grant")               # no readable ceiling is no permission, not "no limit"
 
     def _resolve(self, call_id, r):
         """Platform and tenant-config content and tool specs come from the registry, never from the body."""

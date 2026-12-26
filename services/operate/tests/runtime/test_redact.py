@@ -2,6 +2,10 @@
 Fixtures are synthetic. Every doubt must leave the item PD."""
 import copy
 import json
+import re
+import sys
+import unicodedata
+import uuid
 from types import MappingProxyType
 
 import pytest
@@ -9,7 +13,7 @@ import pytest
 from runtime import redact as redact_mod
 
 from runtime.model_call_fake import FakeModelCallPort, ModelCallRefused
-from runtime.redact import RedactionRefused, find_identifiers, redact_item, redact_json, verify_redacted
+from runtime.redact import Num, RedactionRefused, find_identifiers, redact_item, redact_json, verify_redacted
 from test_model_call_fake import PRINCIPAL, REQ, registry, valid
 
 P = "order_summary.v1"
@@ -93,7 +97,7 @@ def test_numbers_hiding_digits_are_refused_by_raw_token():
 
 def test_nested_profile_and_zero_width_split_are_handled(monkeypatch):
     monkeypatch.setattr(redact_mod, "PROFILES", MappingProxyType(
-        {"t.v1": MappingProxyType({"order": MappingProxyType({"total": "number", "status": frozenset({"paid"})})})}))
+        {"t.v1": MappingProxyType({"order": MappingProxyType({"total": Num(0, 9, 0), "status": frozenset({"paid"})})})}))
     assert redact_json('{"order": {"total": 1, "name": "x"}, "n": 1}', "t.v1") == '{"order":{"total":1}}'
     refuses('{"order": 1}', "untyped_value", profile="t.v1")
     refuses('{"order": {"status": "pa​id"}}', "untyped_value", profile="t.v1")   # zero-width char: not in set
@@ -118,7 +122,7 @@ def test_numeric_identifier_in_a_dropped_field_refuses():
 
 def test_float_with_exponent_in_canonical_form_refuses():
     refuses('{"total": 0.00001}', "bad_number")                       # canonical form is 1e-05
-    assert redact_json('{"total": 0.0001}', P) == '{"total":0.0001}'
+    refuses('{"total": 0.0001}', "untyped_value")                     # not money: more than two decimals
 
 
 def test_non_list_or_bad_lineage_refuses_instead_of_raising():
@@ -227,3 +231,113 @@ def VALIDATOR_ERRORS(r):
 
 def test_real_dates_pass_as_dates():
     assert redact_json('{"due_date": "2026-01-01"}', P) == '{"due_date":"2026-01-01"}'
+
+
+# -- PLT-046 (now under OPR-004): bounds of the step ------------------------------------------------------------------
+@pytest.mark.parametrize("text", ['{"line_count": 10000}', '{"line_count": -1}', '{"line_count": 1.5}',
+                                  '{"total": 10.123}', '{"total": 5512.3456}', '{"total": 9999999.9999999999}'])
+def test_a_number_outside_the_bounds_of_its_field_is_refused(text):
+    refuses(text, "untyped_value")
+
+
+@pytest.mark.parametrize("text", ['{"line_count":0}', '{"line_count":9999}', '{"total":-9999999.99}', '{"total":9999999.99}'])
+def test_the_bounds_themselves_pass(text):
+    assert redact_json(text, P) == text
+
+
+def test_only_the_digits_before_the_decimal_point_count():
+    assert redact_json('{"total": 100000.00}', P) == '{"total":100000.0}'
+    assert redact_json('{"total": 250000.5}', P) == '{"total":250000.5}'
+    assert redact_json('{"total": 123456.78}', P) == '{"total":123456.78}'
+    refuses('{"total": 55123456.0}', "bad_number")                       # eight digits before the point, kept field
+    refuses('{"status": "paid", "phone": 55123456.0}', "bad_number")     # and in a field that is dropped
+
+
+def test_an_identifier_split_across_number_fields_is_refused(monkeypatch):
+    refuses('{"total": 5512345, "line_count": 6}', "residual_identifier")
+    refuses('{"total": 1012345, "line_count": 678}', "residual_identifier")
+    assert redact_json('{"total": 551234, "line_count": 6}', P) == '{"line_count":6,"total":551234}'
+    monkeypatch.setattr(redact_mod, "PROFILES", MappingProxyType({"t.v1": MappingProxyType(
+        {"a": Num(0, 99999, 0), "sub": MappingProxyType({"b": Num(0, 99999, 0)})})}))
+    refuses('{"a": 55123, "sub": {"b": 456}}', "residual_identifier", profile="t.v1")      # also across levels
+
+
+def test_with_a_line_count_a_total_of_a_million_stays_personal_data():
+    assert redact_json('{"total": 999999.99, "line_count": 9}', P) == '{"line_count":9,"total":999999.99}'
+    assert redact_json('{"total": 1000000}', P) == '{"total":1000000}'
+    refuses('{"total": 1000000, "line_count": 1}', "residual_identifier")
+
+
+def test_the_gateway_check_applies_the_same_bounds():
+    for text in ('{"line_count":10000}', '{"total":10.123}', '{"line_count":6,"total":5512345}'):
+        assert not verify_redacted(dict(good(), text=text)), text
+
+
+AUDIT = "aud_ab123456789040008000000000000000"      # the uuid4 shape of toolapi/calls.py; often eight digits in a row
+
+
+@pytest.mark.parametrize("who", ["ali@example.com", "0551234567", "٠٥٥١٢٣٤٥٦٧", "SA0380000000608010167519",
+                                 "aud_0551234567", "aud_" + "5" * 33, "aud_" + "f" * 22 + "0551234567",
+                                 "aud_" + "f" * 9 + "ae070331234567890123456", "aud_" + "f" * 16 + "4111111111111111",
+                                 f"{AUDIT} {AUDIT}",                                # only one audit id is left out
+                                 "0551\u200b234567", "0551\u200f2345 67", "0551\u066c234\u066c567",
+                                 "0551\u060c2345\u060c67", "0551\u066b234567"])      # invisible and Arabic separators
+def test_an_identifier_in_the_source_is_refused(who):
+    with pytest.raises(RedactionRefused) as ei:
+        redact_item(item('{"status":"paid"}', source=f"tool:mail.get from:{who}"), P, "d_r")
+    assert ei.value.reason == "residual_identifier"
+    assert not verify_redacted(dict(good(), source=f"tool:mail.get from:{who} redact:{P}"))
+
+
+def test_the_platform_s_own_audit_id_in_the_source_is_not_an_identifier():
+    assert uuid.UUID(AUDIT[4:]).version == 4 and find_identifiers(AUDIT)
+    out = redact_item(item('{"status":"paid"}', source=f"tool:sales_order.get audit:{AUDIT}"), P, "d_r")
+    assert AUDIT in out["source"] and verify_redacted(out)
+
+
+def _shows_nothing(ch):
+    """By property, over all of Unicode: marks (M), controls, format, private and unassigned (C), spaces (Z), and the
+    letters and symbols that Unicode itself names a filler, a blank or a null (two of those names are visible signs)."""
+    cat, name = unicodedata.category(ch), unicodedata.name(ch, "")
+    return cat[0] in "MCZ" or (cat in ("Lo", "So") and re.search(r"\b(FILLER|BLANK|NULL)\b", name)
+                               and name not in ("SYMBOL FOR NULL", "BLANK SYMBOL"))
+
+
+def test_no_character_that_shows_nothing_can_hide_a_number():
+    hidden = [ch for ch in map(chr, range(sys.maxunicode + 1)) if _shows_nothing(ch)]
+    single = [ch for ch in hidden if unicodedata.category(ch) not in ("Cn", "Co", "Cs")]
+    assert len(single) > 2000 and not [ascii(ch) for ch in single if not find_identifiers(f"0551{ch}234567")]
+    rest = [ch for ch in hidden if unicodedata.category(ch) in ("Cn", "Co", "Cs")]      # 900,000: in runs of 1,000
+    assert all(find_identifiers("0551" + "".join(rest[i:i + 1000]) + "234567") for i in range(0, len(rest), 1000))
+    assert find_identifiers("0551x234567") == []                         # a letter that shows still separates
+
+
+@pytest.mark.parametrize("who", ["055 - 123 - 4567", "0551  234567", "0551 (234) 567", "0551\u0640234567",
+                                 "0\ufe0f\u20e35\ufe0f\u20e35\ufe0f\u20e31234567"])
+def test_several_separators_in_a_row_and_the_tatweel_do_not_hide_a_number(who):
+    assert find_identifiers(who) == ["digits"]
+    assert not verify_redacted(dict(good(), source=f"tool:mail.get from:{who} redact:{P}"))
+
+
+@pytest.mark.parametrize("name", ["connector:\u0645\u064f\u062d\u064e\u0627\u0633\u064e\u0628\u064e\u0629",
+                                  "tool:\u0641\u0627\u062a\u0640\u0640\u0648\u0631\u0629 12", "tool:cafe\u0301.list"])
+def test_text_with_marks_and_no_long_number_passes_unchanged(name):
+    out = redact_item(item('{"status":"paid"}', source=name), P, "d_r")
+    assert out["source"] == f"{name} redact:{P}" and verify_redacted(out)
+
+
+@pytest.mark.parametrize("label", [{"role": "0501234567"}, {"turn": 501234567}, {"turn": True}, {"turn": "1"},
+                                   {"data_class": "0501234567"}, {"flags": ["pd", "0501234567"]},
+                                   {"flags": ["pd", "p0501234567"]}, {"flags": ["pd", "Sara Ali"]}])
+def test_a_label_outside_the_contract_or_with_a_number_in_it_is_refused(label):
+    with pytest.raises(RedactionRefused) as ei:
+        redact_item(item('{"status":"paid"}', **label), P, "d_r")
+    assert ei.value.reason == "bad_item"
+    forged = {**good(), **label}
+    forged["flags"] = [f for f in forged["flags"] if f != "pd"] + ["pd_none"]
+    assert not verify_redacted(forged)
+
+
+def test_an_unknown_refusal_reason_is_an_error_even_without_asserts():
+    with pytest.raises(ValueError):
+        RedactionRefused("free text with a name")

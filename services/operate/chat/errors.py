@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 import uuid
 
+from agui.errors import STOPS, RunStopped
+
 log = logging.getLogger("chat")
 
 # code -> (retryable, en, ar). Arabic is UNREVIEWED.
@@ -30,6 +32,7 @@ TABLE = {
     "permission_denied": (False, "You do not have access to this.", "ليس لديك صلاحية الوصول إلى هذا."),
     "internal_error": (True, "Something went wrong on our side. Please try again.",
                        "حدث خطأ من جانبنا. يرجى المحاولة مرة أخرى."),
+    **STOPS,
 }
 ARABIC_REVIEW = "unreviewed"
 
@@ -58,6 +61,8 @@ def render(code: str, locale: str = "en", params: dict | None = None) -> dict:
 
 def firewall(exc: BaseException, locale: str = "en") -> dict:
     """Any exception to a safe error dict. Only the exception type is logged, against a correlation id."""
+    if isinstance(exc, RunStopped):
+        return render(exc.code, locale)
     if isinstance(exc, ChatFailure):
         return render(exc.code, locale, exc.params)
     status = getattr(exc, "status", None)

@@ -9,18 +9,27 @@ import { practiceOn, type Figures } from '../../home/practice';
 import practiceStyles from '../../home/Practice.module.css';
 import { PracticeLabels } from '../../home/PracticeLabels';
 import { PracticeState, usePracticeFigures } from '../../home/PracticeState';
+import { tablesOf, waitingOf } from '../../home/practiceParts';
 import { onlineDemo } from '../../lib/live';
 import { identityOf, liveDataEnabled, useListDenied } from '../../lib/liveData';
 import type { SessionClaims } from '../../lib/session';
 import { fixtureData } from '../../records/fixture/rows';
-import type { DepartmentId } from '../../departments/types';
+import type { DepartmentHome, DepartmentId, HomeFigure } from '../../departments/types';
 import { Alert } from '../../ui';
-import { WaitingCall } from '../practice/WaitingCall';
+import { BrokenPart, Beside, GoTo, MadeUp, PracticeNotice, PracticeTables } from '../practice/PracticeParts';
 import { useSession } from '../shell/SessionProvider';
 import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
 import styles from './Departments.module.css';
 
 const linkable = fixtureData.entities.map((e) => e.id);
+
+/** WEB-062: where each department of the practice company leads. */
+const GO: Record<DepartmentId, ReadonlyArray<readonly [string, string]>> = {
+  sales: [['/records/customer/', 'customers'], ['/records/sales_invoice/', 'salesInvoices'], ['/reminders/', 'reminders']],
+  purchasing: [['/records/supplier/', 'suppliers'], ['/records/purchase_invoice/', 'purchaseInvoices']],
+  inventory: [['/reports/', 'reports']],
+  accounting: [['/reports/', 'reports'], ['/reminders/', 'reminders']],
+};
 
 // WEB-025: sample data unless the live flag is set. The view is rebuilt for every tenant, role set and session.
 export function DepartmentPage({ dept }: { dept: DepartmentId }) {
@@ -72,10 +81,35 @@ function PracticeHome({ data, dept }: { data: Figures; dept: DepartmentId }) {
       </section>
     );
   }
-  // No links to lists: what needs attention here waits for a decision, and the line above leads to the approvals.
+  // Stock that is not counted (an older answer) has no figures: the page then says so and claims nothing else.
+  const uncounted = dept === 'inventory' && !(data.departments.homes.inventory as { figures?: unknown[] } | undefined)?.figures?.length;
+  const beside = (home: DepartmentHome, f: HomeFigure) => {
+    const found = waitingOf(fresh.departments.waiting, home.id);
+    return (
+      <>
+        <MadeUp metric={f.metric_id} vat={fresh.vatRegistered} />
+        {found && found !== 'broken' ? <Beside amount={found[f.metric_id]} currency={f.currency} /> : null}
+      </>
+    );
+  };
+  const after = (home: DepartmentHome) => (
+    <>
+      {waitingOf(fresh.departments.waiting, home.id) === 'broken' ? <BrokenPart /> : null}
+      <PracticeTables found={tablesOf(fresh.departments.tables, home.id, fresh.names)} currency={fresh.currency} vat={fresh.vatRegistered} asOf={fresh.period.as_of} />
+      <GoTo to={GO[home.id]} />
+    </>
+  );
+  // No links in the queues: what needs attention here waits for a decision, and the line above leads to the approvals.
   return (
-    <div className={dept === 'inventory' ? practiceStyles.stock : practiceStyles.departments}>
-      <DepartmentsView port={port} department={dept} notice={dept === 'inventory' ? `${tp('line')} ${tp('stock')}` : <WaitingCall count={fresh.waiting} />} />
+    <div className={uncounted ? practiceStyles.stock : dept === 'inventory' ? practiceStyles.counted : practiceStyles.departments}>
+      <DepartmentsView
+        port={port}
+        department={dept}
+        beside={beside}
+        after={after}
+        // Inventory too: a purchase order that waits is why an item is low, and its approval changes that.
+        notice={uncounted ? `${tp('line')} ${tp('stock')}` : <PracticeNotice count={fresh.waiting} />}
+      />
     </div>
   );
 }

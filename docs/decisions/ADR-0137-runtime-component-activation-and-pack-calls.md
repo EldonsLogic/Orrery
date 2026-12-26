@@ -1,8 +1,8 @@
 # ADR-0137: Runtime activation of components, and pack calls
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending. The founder answers quoted under "Founder answers" settle only what they say. This text needs both founders, Eldon's line-by-line record (Tier 3, ADR-0031) and a RULES 42 security review by a different model or founder
+Approved by: both founders, on the text at `82d9f3727`. Partner: "A" (accept), 2026-12-23, [PR #883 comment](https://github.com/EldonsLogic/Orrery/pull/883#issuecomment-8006420638). Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Line-by-line record of the same head: [review on #883](https://github.com/EldonsLogic/Orrery/pull/883#pullrequestreview-6485864140). RULES 42 security review: PASS, [review on #883](https://github.com/EldonsLogic/Orrery/pull/883#pullrequestreview-6485579382). The word is recorded in the session log `docs/log/` (slug `answers-on-general-word`).
 
 Plan ID: ERP-028 (slice S2). Internal document; it may name the engine (ADR-0016).
 

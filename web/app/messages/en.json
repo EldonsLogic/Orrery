@@ -13,7 +13,9 @@
     },
     "market": {
       "qa": "Qatar",
-      "eg": "Egypt"
+      "eg": "Egypt",
+      "sa": "Saudi Arabia",
+      "ae": "United Arab Emirates"
     },
     "status": {
       "draft": "Draft",
@@ -38,10 +40,16 @@
       "heading": "{market}, {period}",
       "payDate": "Pay date {date}",
       "lines": "People in this run",
-      "linesIn": "People in this run, amounts in {currency}",
-      "empty": "No payroll runs yet."
+      "linesIn": "People, amounts in {currency}",
+      "empty": "No payroll runs yet.",
+      "noPay": "No pay calculated",
+      "noPeople": "No people in this run."
     },
     "issues": {
+      "noPeople": "This run has no people in the list, so there is nothing to approve.",
+      "headcount": "People stated for the run: {stated}. People in the list: {listed}. They must match.",
+      "noTotals": "This run has no totals to check the list against.",
+      "totals": "{field}: the total {total} does not match the people in the list.",
       "title": "Check before approving",
       "blocking": "Must fix",
       "check": "Check",
@@ -50,6 +58,8 @@
       "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
     },
     "approval": {
+      "more": "and {n} more (see the list)",
+      "unknown": "Person not found ({id})",
       "title": "Approval",
       "preparedBy": "Prepared by {name}",
       "approvedBy": "Approved by {name}",
@@ -57,11 +67,14 @@
       "ownerOnly": "Only the workspace owner can approve this run.",
       "blocked": "Fix the items marked \"Must fix\" before approving.",
       "approve": "Approve run",
-      "confirm": "Approve the {period} run? Check the totals and the items above first.",
+      "confirm": "Approve the {period} run {count, plural, =0 {with nobody in it} one {with {n} person} other {with {n} people}}? Check the totals and the items above first.",
+      "people": "{count, plural, =0 {This run has <list>nobody in it</list>.} one {This run has {n} person. Their pay is <list>listed below</list>.} other {This run has {n} people. Their pay is <list>listed below</list>.}}",
+      "noPay": "{count, plural, one {{n} of them has pay that is missing, zero or below zero:} other {{n} of them have pay that is missing, zero or below zero:}}",
       "confirmApprove": "Yes, approve",
       "cancel": "Cancel",
       "sendBack": "Send back",
       "reason": "What needs to change?",
+      "required": "(required)",
       "approvedNow": "Approved on this screen. Sample data: nothing was posted or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
@@ -104,12 +117,11 @@
     "exports": {
       "title": "Salary files and forms",
       "subtitle": "Built from approved payroll runs.",
-      "later": "Coming later",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
       "preview": "Preview, amounts in {currency}",
-      "notConnected": "Downloading is not available on sample data.",
+      "notConnected": "The file is not made yet.",
       "fields": {
         "qid": "QID",
         "account": "Bank account",
@@ -124,7 +136,7 @@
       "qatarWps": {
         "title": "Qatar WPS salary file",
         "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
-        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "layout": "The file layout is not confirmed yet, and this preview is not the full file. Check with your bank before the first upload.",
         "download": "Download salary file"
       },
       "egyptForms": {
@@ -138,11 +150,15 @@
       },
       "saudiMudad": {
         "title": "Saudi Mudad wage file",
-        "body": "Wage file for Saudi employers."
+        "body": "Wage file for Saudi employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download wage file"
       },
       "uaeWps": {
         "title": "UAE WPS salary file",
-        "body": "Salary file for UAE employers."
+        "body": "Salary file for UAE employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download salary file"
       }
     }
   },
@@ -462,7 +478,6 @@
       "totals": "Totals",
       "linesEmpty": "No lines yet.",
       "activity": "Activity",
-      "activityEmpty": "No activity yet.",
       "event": {
         "created": "{name} created this record",
         "updated": "{name} changed this record",
@@ -630,6 +645,7 @@
       "visit": "What you add or change here stays in this browser tab, for this visit only. Nothing is sent to a server.",
       "visitTotals": "Line amounts, tax and totals stay empty on a document you add, because the system works them out.",
       "imported": "{count, plural, one {# record added} other {# records added}}",
+      "orderWaits": "The order behind this invoice, <order></order>, still waits for a person to approve it.",
       "held": {
         "title": "Waiting for a person",
         "who": "Who approves: {who}.",
@@ -2114,6 +2130,7 @@
     "quote": "You said: <q>“{words}”</q>",
     "noWords": "You told us this in the chat.",
     "assumed": "Assumed, please confirm",
+    "toConfirm": "{count, plural, one {# assumed line to confirm} other {# assumed lines to confirm}}",
     "held": "A person needs to add this. The plan does not show it yet.",
     "needsVat": "This is only for a company registered for VAT. The plan says yours is not registered.",
     "needsVatCheck": "We do not know whether you are registered for VAT. The plan keeps the tax invoice and the VAT report, but it has no VAT registration and no e-invoicing. Check this with your accountant.",
@@ -2275,8 +2292,12 @@
       "reason": "Reason",
       "reasonPick": "Choose a reason",
       "note": "Note (optional)",
+      "noteNeeded": "Note (required)",
       "noteHint": "Up to {limit} characters.",
       "confirmHeading": "Before you decide, tick all three",
+      "covers": "Your approval covers the whole plan, including details this page does not list.",
+      "notListed": "See what is not listed",
+      "addNote": "Add a note (optional)",
       "submit": "Send: {decision}",
       "done": "Your decision was recorded.",
       "blockers": "Why you cannot decide",
@@ -2292,6 +2313,7 @@
       "validUntil": "Valid until",
       "unpricedItem": "Not priced: {ref}",
       "gapCounts": "Covered {covered}, partly covered {partial}, not covered {uncovered}",
+      "gapCountsUnchecked": "Covered {covered}, partly covered {partial}, not covered {uncovered}, not checked yet {not_analysed}",
       "yes": "Yes",
       "no": "No",
       "unknownLabel": "Unavailable",
@@ -2360,6 +2382,7 @@
         }
       },
       "partly": "Our library has only a part of this yet: {name}.",
+      "both": "(the report and the module that makes it)",
       "short": {
         "business": {
           "needs": "what this kind of business needs"
@@ -3033,6 +3056,9 @@
       "remove": "Remove: {name}",
       "duplicate": "Duplicate: {name}",
       "duplicated": "{name} duplicated at position {position} of {total}",
+      "added": "{name} added at position {position} of {total}",
+      "full": "An email holds up to {max} blocks. Remove one to add another.",
+      "notDropped": "Nothing changed.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },
@@ -3096,19 +3122,27 @@
       "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
       "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "abSubjects": "The test uses these subjects in place of the one in the Design step:",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
       "requested": "Approval requested for this email and plan. Any change withdraws the request.",
       "cancel": "Withdraw request",
       "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
       "missing": {
+        "inBlock": "{language}, block {position} ({type}): fix {field}",
+        "inMessage": "{language}, message settings: fix {field}",
         "segment": "Recipients: choose a segment.",
         "date": "Date: pick the sending date.",
         "time": "Time: pick a time between {from} and {to}.",
-        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "content": "Content: some fields need fixing ({languages}).",
         "past": "Date: pick a day and time that have not passed.",
         "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
       }
+    },
+    "newBlock": {
+      "text": "New text",
+      "alt": "Describe the picture",
+      "button": "Order now"
     },
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",
@@ -3296,7 +3330,6 @@
   "practiceHome": {
     "line": "This is your practice company. Every figure here is made up.",
     "month": "Practice month: {month}",
-    "waiting": "Amounts count only what is entered. {count, plural, =0 {Nothing waits for a person.} one {# item still waits for a person.} other {# items still wait for a person.}}",
     "kpis": {
       "sales": "Sales",
       "salesNet": "Sales before VAT",
@@ -3352,12 +3385,18 @@
         "receivables_outstanding_vat": "Customers owe you, with VAT",
         "payables_outstanding_vat": "You owe suppliers, with VAT",
         "receivables_total_vat": "Customers owe you in total, with VAT",
-        "payables_total_vat": "You owe suppliers in total, with VAT"
+        "payables_total_vat": "You owe suppliers in total, with VAT",
+        "cash_position": "Money in the bank and cash"
       },
       "vat": {
         "output_vat": "VAT on sales",
         "input_vat": "VAT on purchases",
         "net_payable": "VAT on sales less VAT on purchases"
+      },
+      "inventory": {
+        "stock_value": "Value of stock, at cost price",
+        "items_in_stock": "Items in stock",
+        "low_stock_items": "Items low in stock"
       }
     },
     "entities": {
@@ -3387,7 +3426,93 @@
     },
     "entered": "Entered",
     "welcome": "Welcome to your practice company",
-    "everyReport": "These are the reports this practice month has figures for. Your plan can have more, such as stock on hand. In real use, each role sees only the reports your plan gives it."
+    "everyReport": "These are the reports this practice month has figures for. Your plan can have more, such as stock on hand. In real use, each role sees only the reports your plan gives it.",
+    "partFailed": "This part could not be read",
+    "partFailedBody": "So it is not shown. Reload the page to try again.",
+    "cash": {
+      "title": "Money in the bank and cash",
+      "total": "Bank and cash box together",
+      "bank": "Bank",
+      "cash": "Cash box",
+      "in": "Coming in, waiting for a person",
+      "out": "Going out, waiting for a person"
+    },
+    "cashMadeUp": "The opening balance is made up. A payment counts once a person approves it.",
+    "stockMadeUp": "Made-up stock for the practice month.",
+    "goodsAlone": "Goods count when they are delivered or received. Your plan asks nobody to approve that.",
+    "invoiceCounts": "An invoice counts once a person approves it.",
+    "toDeliver": "\"To deliver\" is what customers ordered and have not received yet. It can be more than you have on hand: then you buy more first. An order that waits for a person is not in it.",
+    "arriving": "\"Ordered from suppliers\" is what you ordered and have not received yet. An order that waits for a person is not in it.",
+    "lowStock": "An item is low when what is left is at its reorder level or below. What is left is what you have on hand, less what customers ordered and have not received yet, plus what you ordered from suppliers and have not received yet. An order that waits for a person does not count.",
+    "lowShort": "At or below their reorder level after orders",
+    "lowMark": "Low stock",
+    "ordersAll": "In real use each sales representative sees only their own orders here. This practice company has no sales representative, so you see all of them.",
+    "beforeVat": "Amounts are before VAT.",
+    "withVat": "Amounts include VAT.",
+    "daysFrom": "Days are counted from {date}, the last day of the month.",
+    "inCurrency": "{name} ({currency})",
+    "allReports": "You see every report of your plan here. In real use, each role sees only the reports your plan gives it.",
+    "someReports": "You see {shown} of your plan's {total} reports here. This practice month has no figures for: {names}. In real use, each role sees only the reports your plan gives it.",
+    "nothingOwed": {
+      "customers": "No customer owes you money on an approved invoice. When you approve an unpaid invoice, you see here who owes what.",
+      "suppliers": "You owe no supplier money on an approved invoice. When you approve an unpaid supplier invoice, you see here whom you owe and how much."
+    },
+    "tables": {
+      "low_stock": "Items low in stock",
+      "by_warehouse": "Stock on hand by warehouse and item",
+      "by_customer": "Sales by customer",
+      "owedByCustomer": "What each customer owes",
+      "by_branch": "Sales by branch",
+      "by_supplier": "What you owe each supplier",
+      "by_invoice": "Invoices not yet paid, by due date",
+      "orders": "Sales orders of the month",
+      "money_moves": "Money in and out of the bank and cash box"
+    },
+    "columns": {
+      "warehouse": "Warehouse",
+      "item": "Item",
+      "on_hand": "On hand",
+      "to_deliver": "To deliver to customers",
+      "arriving": "Ordered from suppliers",
+      "left": "Left after orders",
+      "reorder_level": "Reorder level",
+      "value": "Value at cost price",
+      "customer": "Customer",
+      "supplier": "Supplier",
+      "branch": "Branch",
+      "sales": "Entered",
+      "waiting": "Waiting for a person",
+      "day": "Date",
+      "document": "Document",
+      "amount": "Amount",
+      "state": "Status",
+      "owed": "Owed",
+      "late": "Of this, late",
+      "due": "Due date",
+      "days_left": "Days left",
+      "days_late": "Days late",
+      "what": "What happened",
+      "party": "Who",
+      "in": "Money in",
+      "out": "Money out",
+      "balance": "Balance"
+    },
+    "go": {
+      "title": "Go to",
+      "approvals": "Approvals",
+      "notifications": "Notifications",
+      "records": "Your records",
+      "ask": "Ask",
+      "customers": "Customers",
+      "salesInvoices": "Sales invoices",
+      "suppliers": "Suppliers",
+      "purchaseInvoices": "Supplier invoices",
+      "reports": "Reports",
+      "reminders": "Payment reminders"
+    },
+    "goodsInvoiced": "Goods count once a person approves their invoice.",
+    "figureBeforeVat": "Before VAT",
+    "madeUp": "Made up"
   },
   "approvals": {
     "title": "Approvals",

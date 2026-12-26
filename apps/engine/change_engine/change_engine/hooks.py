@@ -86,6 +86,7 @@ override_doctype_class = {
     "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
     "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
     "RQ Worker": "change_engine.rq_worker_controller.SiteScopedRQWorker",
+    "Email Queue": "change_engine.queued_invoice_email.SenderRightsEmailQueue",  # ERP-025 slice 8b
 }
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",

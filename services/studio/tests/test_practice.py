@@ -301,6 +301,22 @@ def test_a_plan_that_makes_a_draft_itself_wait_is_refused(tool, monkeypatch):
     assert (e.value.code, e.value.where) == ("PRACTICE-PLAN", "run: a draft waits for a person")
 
 
+@pytest.mark.parametrize("how", ["it waits outside the plan", "no role may enter it"])
+def test_a_document_the_practice_system_does_not_take_is_refused_not_counted(how, monkeypatch):
+    """Such a payment has no draft, so nothing about it could be listed or released, and it would count as entered."""
+    if how == "it waits outside the plan":
+        real = month_mod.StandIn.execute
+        monkeypatch.setattr(month_mod.StandIn, "execute",
+                            lambda self, call: {"status": "pending_approval"} if call.tool == "payment.create" else real(self, call))
+    else:
+        make = practice.make_tools
+        monkeypatch.setattr(practice, "make_tools", lambda bp: {**make(bp), "tools": [
+            {**t, "requires": {**t["requires"], "roles": []}} if t["name"] == "payment.create" else t for t in make(bp)["tools"]]})
+    with pytest.raises(PracticeError) as e:
+        practise(plan(), small_month())
+    assert (e.value.code, e.value.where) == ("PRACTICE-MONTH", "month: a document was not taken")
+
+
 def test_releasing_nothing_is_the_same_month(done):
     out = release(plan(), small_month(), [])
     assert (out["month"], out["held"], out["released"]) == (done["month"], done["held"], [])

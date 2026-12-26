@@ -28,3 +28,13 @@ The demo branch (#950, from 3e46890a) takes in four parts, one merge commit each
 
 ## Next step
 WEB-062: push when the coordinator says so, then #1087. Its commit 836c55d8 meets this branch in one place, `docs/decisions/INDEX.md`: the rows of ADR-0174 and ADR-0175 here, the row of ADR-0176 there; all three stay.
+
+## Last step of the join
+Four more merges, one commit each: #1093 at c2f02538, #1083 at 42e1cdf6, #1087 at e4abae19, main at a93444b3 (with the payroll pages of #1094).
+- Conflicts, both times the same two tables: `docs/decisions/INDEX.md` (the rows of ADR-0165, 0174, 0175 and 0176) and `docs/open-questions.md` (the rows of Q-977 to Q-979 and Q-985 to Q-988). Every row of both sides stays, in number order. No code conflicted, no lockfile changed.
+- Fixtures: written again from the joined service with the tests' own functions; all four came out byte for byte the same.
+- Compared file by file with the head of each part. A file that is not the same differs because another part or main changed it too, and the lines a part added are here, or a later version of them from #1093, the demo branch or main. The files of the door, the pace, the store, the decision, the owner approval and the Emirates ID are the same as in #1093; everything under `services/studio/host/` is the same as in #1087.
+- Tests: `services/studio/tests` 6,404 (the host, the container and the proxy check among them); `services/discovery` 3,213 (5 expected failures) and 494; `services/blueprint/tests` 4,769; `evals/tests` 620 (22 expected failures), sets and release gate passed; `scripts/tests` 1,071; `infra/invisibility` passed. Web: 280 script tests, 3,853 unit tests in one run, theme, public and storefront tests, lint, tokens, types, the build of both apps with the bundle check, and the build of the online demo (136 pages) passed. Docs, hygiene, plan independence, lanes and task trail passed.
+- `infra/dev/docker/tests`: 242 run, none failed, 12 skipped, 49 errors. Each error is the missing `docker` program, which is off on this Mac; CI runs them. The three new tests of the demo's image pins passed.
+- Not run: the image and the ten judges against it (job `online-demo-image`), nginx and the host files on a real server, a browser.
+- Next: the runs of GitHub on this head, then the review of the head by the other side before a commit is named for the server (ADR-0176).

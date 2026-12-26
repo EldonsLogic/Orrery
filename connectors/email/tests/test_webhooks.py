@@ -5,6 +5,7 @@ verifier for them, so tests inject a fake verifier (HMAC under a test key) that 
 signed bytes; with no verifier injected the receiver refuses (default fail closed).
 """
 
+import ast
 import base64
 import hashlib
 import hmac
@@ -18,11 +19,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, address_hash, execute_send  # noqa: E402
+from email_connector.gate import SendRefused, _recipient_check, address_hash, execute_send  # noqa: E402
+from email_connector.key_rotation import end_wait_without_key, record_key_check, rows_per_version  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from email_connector.memory_store import MemoryStore, StoreUnavailable  # noqa: E402
 from email_connector.webhook import dedup_key, receive_webhook  # noqa: E402
-from test_send_gate import CONFIG as SEND_CONFIG, KEY, OTHER, T, base, confirm, make_store, run  # noqa: E402
+from test_send_gate import CONFIG as SEND_CONFIG, KEY, OTHER, ROTATED, T, base, confirm, make_store, run  # noqa: E402
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 EP = "ep_9fQ2xLm7Zt"
@@ -535,7 +537,7 @@ def test_hard_bounce_for_unrecorded_send_suppresses_the_recipient_from_our_claim
     assert resend_refused(s) == "EML-005"
 
 
-@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all"])
+@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all", b"synthetic-wrong-key-not-a-secret"])
 def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothing_itself(weak):
     scheme = "ecdsa_signed_timestamp"
     s = unrecorded(scheme)
@@ -547,8 +549,423 @@ def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothi
         [claim] = s.recipient_claims.values()
         claim.update(addressHashKeyId="key_v0", addressHash=address_hash(weak, A_ADDR))
         s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
-        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
-        assert active(s) == [] and len(s.unmatched_email_events) == 1
+        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 503
+        assert active(s) == [] and s.unmatched_email_events == []
+
+
+def lost_claim_key(scheme):
+    """ct_a's send record failed, its claim is under key_v1, and that key is gone; key_v2 is current."""
+    s = unrecorded(scheme)
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED}, "key_v2"
+    return s
+
+
+B_ADDR, C_ADDR = "ct_b@inbox.example.test", "ct_c@inbox.example.test"
+OPEN_CASES = [(scheme, *case) for scheme in SCHEMES for case in (
+    ("complained", "complaint", True), ("bounced", "hard_bounce", True), ("unsubscribed", "unsubscribe", False))
+    if (scheme, case[0]) != ("sns_signature_v2", "unsubscribed")]  # SES sends no unsubscribe
+
+
+def stopped(store, contact="ct_a", purpose="transactional", tenant=T):
+    """The answer of the send gate's own check for one person: a refusal code, or None if mail may go."""
+    contact_row = store.contacts[(tenant, contact)]
+    return _recipient_check(store, tenant, dict(base(purpose, tenant=tenant), consentRef="cr_" + contact), contact, contact_row, None)
+
+
+def lost_event(scheme, etype, to=A_ADDR, **kw):
+    return request(scheme, etype, **dict({"when": LATE, "to": to, "mid": "sbx_lost"}, **kw))
+
+
+@pytest.mark.parametrize("scheme,etype,reason,invoices", OPEN_CASES)
+def test_an_event_under_a_lost_key_stays_open_and_is_applied_once_the_key_is_back(scheme, etype, reason, invoices):
+    s = lost_claim_key(scheme)
+    s.contacts[(T, "ct_x")]["address"] = A_ADDR.upper()  # a second contact on the same address
+    assert [stopped(s, c, p) for c in ("ct_a", "ct_b", "ct_x") for p in ("transactional", "marketing")].count("EML-005") == 0
+    s.audit.clear()
+    for n in range(3):
+        assert receive(s, lost_event(scheme, etype, nonce="n%d" % n)) == 503
+    [alert] = s.audit
+    assert (alert["code"], alert["addressHashKeyIds"], alert["alert"]) == ("optout_key_missing", ["key_v1"], True)
+    assert "@" not in repr(s.audit) + repr(s.events_waiting_for_key)
+    assert list(s.events_waiting_for_key.values()) == [{
+        "at": NOW, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",
+        "scope": "all" if invoices else "marketing"}]
+    assert active(s) == [] and s.unmatched_email_events == [] and s.dedup == {}
+
+    def held():
+        for contact in ("ct_a", "ct_x"):  # what the event closes, for the people on that address, and nobody else
+            assert (stopped(s, contact, "marketing"), stopped(s, contact)) == ("EML-005", "EML-005" if invoices else None)
+        assert stopped(s, "ct_b") is None and stopped(s, "ct_b", "marketing") != "EML-005"
+    held()
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    held()  # the key is back, the event is not applied yet
+    later = NOW + timedelta(hours=167)  # the claim is out of the window by now, but not when the event first came
+    assert receive(s, lost_event(scheme, etype, signed_at=later), now=later) == 200
+    assert [e["contactRef"] for e in active(s, reason)] == ["ct_a"] and s.events_waiting_for_key == {}
+    held()
+
+
+def test_a_waiting_event_ends_when_it_is_applied_in_a_delivery_with_a_new_id():
+    s = lost_claim_key("sns_signature_v2")
+    assert receive(s, lost_event("sns_signature_v2", "complained")) == 503 and len(s.events_waiting_for_key) == 1
+    assert receive(s, lost_event("sns_signature_v2", "complained", eid="ev_again")) == 503
+    assert len(s.events_waiting_for_key) == 1 and audit_codes(s).count("optout_key_missing") == 1
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    assert receive(s, lost_event("sns_signature_v2", "complained", eid="ev_third")) == 200
+    assert len(active(s, "complaint")) == 1 and s.events_waiting_for_key == {}
+
+
+def test_a_soft_bounce_of_the_same_mail_does_not_end_a_waiting_hard_bounce():
+    s = lost_claim_key("ecdsa_signed_timestamp")
+    assert receive(s, lost_event("ecdsa_signed_timestamp", "bounced")) == 503
+    assert receive(s, lost_event("ecdsa_signed_timestamp", "bounced", eid="ev_2", bounce="blocked")) == 200
+    assert len(s.events_waiting_for_key) == 1 and stopped(s) == "EML-005"
+
+
+@pytest.mark.parametrize("to", [B_ADDR, "nobody@inbox.example.test"])
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_bounce_of_a_mail_seshna_never_sent_stops_nobody_while_a_key_is_lost(scheme, to):
+    s = lost_claim_key(scheme)  # its one open claim is for ct_a
+    assert receive(s, lost_event(scheme, "bounced", to=to)) == 503  # it cannot be told yet, so it stays open
+    everyone = [(c, p) for c in ("ct_a", "ct_b", "ct_c") for p in ("transactional", "marketing")]
+    assert "EML-005" not in [stopped(s, c, p) for c, p in everyone]
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    assert receive(s, lost_event(scheme, "bounced", to=to, nonce="n2")) == 200
+    assert audit_codes(s)[-1] == "EML-002" and len(s.unmatched_email_events) == 1 and s.events_waiting_for_key == {}
+
+
+SES = "sns_signature_v2"
+NEW_ADDR = "new@inbox.example.test"
+
+
+def both_keys(store):
+    store.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+
+
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("today", ["moved", "erased"])
+def test_the_complained_address_stays_closed_whoever_has_it(today, before):
+    """Third read: whom the event is about is not guessed. The address it names is closed, for everybody who gets it."""
+    s = lost_claim_key(SES)
+    if not before:
+        assert receive(s, lost_event(SES, "complained")) == 503
+    s.contacts[(T, "ct_a")]["address"] = NEW_ADDR if today == "moved" else None
+    if before:
+        assert receive(s, lost_event(SES, "complained")) == 503
+    s.contacts[(T, "ct_new")] = {"address": "Ct_A@inbox.example.test", "country": "EG"}
+    s.contacts[(T, "ct_b")]["address"] = A_ADDR
+    for contact in ("ct_new", "ct_b"):
+        assert (stopped(s, contact), stopped(s, contact, "marketing")) == ("EML-005", "EML-005")
+    assert stopped(s, "ct_c") is None and stopped(s, "ct_c", "marketing") != "EML-005"
+    both_keys(s)
+    assert receive(s, lost_event(SES, "complained")) == 200 and s.events_waiting_for_key == {}
+    assert stopped(s, "ct_new") == "EML-005"  # by the list now
+    if today == "moved":  # and the person themselves by their consent, on any address
+        assert [c["contactRef"] for c in s.consents if c["status"] == "revoked"] == ["ct_a"]
+        assert stopped(s, "ct_a", "marketing") == "EML-004"
+
+
+def test_a_complaint_of_a_stranger_closes_one_address_and_nobody_mailed_under_the_lost_key():
+    s = unrecorded(SES, store=unrecorded(SES), contact="ct_b", key="01JF0000000000000000000001")
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED}, "key_v2"
+    assert receive(s, lost_event(SES, "complained", to="nobody@inbox.example.test")) == 503
+    assert "EML-005" not in [stopped(s, c, p) for c in ("ct_a", "ct_b") for p in ("transactional", "marketing")]
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_about_another_recipient_of_the_same_mail_does_not_end_the_wait(etype):
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, etype)) == 503
+    waits = dict(s.events_waiting_for_key)
+    both_keys(s)
+    assert receive(s, lost_event(SES, etype, to=B_ADDR, eid="ev_2")) == 200 and audit_codes(s)[-1] == "EML-002"
+    assert s.events_waiting_for_key == waits and stopped(s) == "EML-005"
+
+
+def test_an_event_of_another_type_does_not_end_the_wait_of_a_complaint():
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, "complained")) == 503
+    waits = dict(s.events_waiting_for_key)
+    both_keys(s)
+    assert receive(s, lost_event(SES, "bounced", eid="ev_2")) == 200 and len(active(s, "hard_bounce")) == 1
+    assert s.events_waiting_for_key == waits  # a bounce can be lifted by a user of the company, a complaint cannot
+
+
+def test_an_event_of_another_connection_does_not_end_the_wait():
+    s = lost_claim_key(SES)
+    for table in (s.capabilities, s.webhook_secrets):
+        table[(T, "con_two")] = dict(table[(T, "con_main")])
+    s.endpoints["ep_two"] = {"tenantId": T, "connectionRef": "con_two"}
+    [claim] = s.recipient_claims.values()
+    s.recipient_claims[(T, "01JF0000000000000000000002", "ct_a")] = dict(claim, connectionRef="con_two")
+    assert receive(s, lost_event(SES, "complained")) == 503
+    waits = dict(s.events_waiting_for_key)
+    both_keys(s)
+    assert receive(s, lost_event(SES, "complained"), endpoint="ep_two") == 200 and len(active(s, "complaint")) == 1
+    assert s.events_waiting_for_key == waits
+
+
+def test_of_two_complaints_without_a_message_id_each_waits_for_itself():
+    s = lost_claim_key("hmac_sha256_timestamp_token")
+    for eid in ("ev_1", "ev_2"):
+        assert receive(s, mailgun_without_message_id("complained", eid=eid, nonce=eid)) == 503
+    both_keys(s)
+    assert receive(s, mailgun_without_message_id("complained", eid="ev_2", nonce="n3")) == 200
+    assert len(s.events_waiting_for_key) == 1
+
+
+def test_an_event_that_is_applied_between_two_reads_of_the_gate_is_not_missed():
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, "complained")) == 503
+    [(key, row)] = s.events_waiting_for_key.items()
+    entry = {"tenantId": T, "suppressionId": "sup_1", "supersedes": None,
+             **{k: row[k] for k in ("state", "scope", "addressHash", "addressHashKeyId")}}
+    seen = []
+
+    def then_apply(read):
+        def call(table):
+            found = read(table)
+            if table in ("events_waiting_for_key", "suppressions") and not seen:
+                seen.append(table)
+                s.suppressions.append(entry)
+                s.events_waiting_for_key.pop(key)
+            return found
+        return call
+    s.items, s.rows = then_apply(s.items), then_apply(s.rows)
+    assert stopped(s) == "EML-005" and seen
+
+
+def test_a_key_change_while_an_event_waits_leaves_no_row_behind():
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, "complained")) == 503
+    third = ROTATED[::-1]
+    record_key_check(s, T, "key_v3", third)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED, "key_v3": third}, "key_v3"
+    later = NOW + timedelta(hours=167)
+    assert receive(s, lost_event(SES, "complained", nonce="n2", signed_at=later), now=later) == 503
+    assert {r["addressHashKeyId"] for r in s.events_waiting_for_key.values()} == {"key_v2", "key_v3"}
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED, "key_v3": third}
+    assert receive(s, lost_event(SES, "complained", nonce="n3", signed_at=later), now=later) == 200
+    assert s.events_waiting_for_key == {} and len(active(s, "complaint")) == 1
+
+
+def test_the_hash_is_under_the_current_key_or_under_another_one_that_is_held():
+    for current, used in (("key_v2", "key_v2"), ("key_v0", "key_v0"), ("key_v9", "key_v0")):
+        s = lost_claim_key(SES)
+        record_key_check(s, T, "key_v0", ROTATED[::-1])
+        s.hash_keys[T], s.hash_key_current[T] = {"key_v0": ROTATED[::-1], "key_v2": ROTATED}, current
+        assert receive(s, lost_event(SES, "complained")) == 503
+        assert [r["addressHashKeyId"] for r in s.events_waiting_for_key.values()] == [used]
+
+
+def test_a_waiting_event_whose_own_key_is_lost_too_stops_the_company_like_an_entry_of_the_list():
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, "complained")) == 503
+    assert rows_per_version(s, T)["key_v2"]["events_waiting_for_key"] == 1
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v1": KEY}, "key_v1"
+    with pytest.raises(SendRefused) as refusal:
+        stopped(s, "ct_b")
+    assert refusal.value.code == "unavailable"
+
+
+def test_an_event_that_comes_while_no_key_is_held_keeps_the_company_stopped_until_it_comes_again():
+    s = unrecorded(SES)
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, "complained")) == 503
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED}, "key_v2"
+    with pytest.raises(SendRefused) as refusal:  # whose complaint it is cannot be compared with any address
+        stopped(s, "ct_b")
+    assert refusal.value.code == "unavailable" and s.audit[-1]["addressHashKeyId"] is None and s.audit[-1]["alert"]
+    assert receive(s, lost_event(SES, "complained")) == 503  # now it can
+    assert stopped(s, "ct_b") is None and stopped(s) == "EML-005" and len(s.events_waiting_for_key) == 1
+    s = unrecorded(SES)
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, "complained")) == 503
+    s.hash_keys[T] = {"key_v1": KEY}
+    assert receive(s, lost_event(SES, "complained")) == 200
+    assert s.events_waiting_for_key == {} and stopped(s, "ct_b") is None and stopped(s) == "EML-005"
+
+
+def company_stopped(store):
+    try:
+        stopped(store, "ct_c")
+    except SendRefused as refusal:
+        return refusal.code == "unavailable"
+    return False
+
+
+@pytest.mark.parametrize("back", ["key_v1", "key_v2"])
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_of_another_recipient_does_not_end_a_stop_that_names_no_address(etype, back):
+    s = unrecorded(SES, store=unrecorded(SES), contact="ct_b", key="01JF0000000000000000000001")
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, etype)) == 503
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {back: KEY if back == "key_v1" else ROTATED}, back
+    answer = 200 if back == "key_v1" else 503
+    assert receive(s, lost_event(SES, etype, to=B_ADDR, eid="ev_2")) == answer and company_stopped(s)
+    assert receive(s, lost_event(SES, etype)) == answer and not company_stopped(s)
+    assert (stopped(s), stopped(s, "ct_b")) == ("EML-005", "EML-005")
+
+
+def test_of_two_events_that_came_while_no_key_was_held_each_ends_its_own_stop():
+    s = unrecorded(SES)
+    s.hash_keys[T] = {}
+    for eid, to in (("ev_1", A_ADDR), ("ev_2", B_ADDR)):
+        for n in range(2):
+            assert receive(s, lost_event(SES, "complained", eid=eid, to=to)) == 503
+    assert len(s.events_waiting_for_key) == 2 and audit_codes(s).count("optout_key_missing") == 2
+    s.hash_keys[T] = {"key_v1": KEY}
+    assert receive(s, lost_event(SES, "complained", eid="ev_2", to=B_ADDR)) == 200 and company_stopped(s)
+    assert receive(s, lost_event(SES, "complained")) == 200 and not company_stopped(s)
+
+
+def test_the_same_event_under_a_new_id_cannot_be_told_from_another_recipients_and_the_stop_stays():
+    s = unrecorded(SES)
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, "complained")) == 503
+    s.hash_keys[T] = {"key_v1": KEY}
+    assert receive(s, lost_event(SES, "complained", eid="ev_again")) == 200 and company_stopped(s)
+
+
+def test_a_bounce_that_came_while_no_key_was_held_stops_the_company_only_if_a_mailed_contact_has_the_address():
+    for to, stops in ((A_ADDR, True), (B_ADDR, False)):
+        s = unrecorded(SES)
+        s.hash_keys[T] = {}
+        assert receive(s, lost_event(SES, "bounced", to=to)) == 503
+        s.hash_keys[T] = {"key_v1": KEY}
+        assert company_stopped(s) is stops
+
+
+OPERATOR, DECISION = "op_synthetic", "https://github.com/EldonsLogic/Orrery/pull/1#issuecomment-1"
+
+
+def stopped_for_good():
+    """(store, key of the row): a complaint came while no key was held, the key is back, and the event is not coming."""
+    s = unrecorded(SES)
+    s.platform_operators.update({OPERATOR: {"human": True}, "op_job": {"human": False}})
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, "complained")) == 503
+    s.hash_keys[T] = {"key_v1": KEY}
+    assert company_stopped(s)
+    [alert] = [a for a in s.audit if a["code"] == "optout_key_missing" and a["event"] == "email.webhook_event"]
+    assert alert["addressHashKeyId"] is None and (T, alert["waitingKey"]) in s.events_waiting_for_key
+    s.audit.clear()
+    return s, alert["waitingKey"]
+
+
+def test_our_operator_ends_one_wait_without_an_address_by_a_written_decision():
+    s, waiting = stopped_for_good()
+    s.suppressions.append({"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
+                           "addressHash": address_hash(KEY, B_ADDR), "scope": "all", "supersedes": None})
+    listed = [dict(e) for e in s.suppressions]
+    end_wait_without_key(s, T, waiting, OPERATOR, DECISION)
+    assert s.audit == [{"event": "email.wait_ended", "tenantId": T, "code": "ended_by_operator", "waitingKey": waiting,
+                        "operator": OPERATOR, "decisionRef": DECISION}]
+    assert not company_stopped(s) and s.events_waiting_for_key == {}
+    assert s.suppressions == listed and stopped(s, "ct_b") == "EML-005"  # it frees nobody on the list
+    assert receive(s, lost_event(SES, "complained")) == 200 and stopped(s) == "EML-005"  # and if it does come, it counts
+
+
+def test_the_operator_ends_no_other_row():
+    s, waiting = stopped_for_good()
+    s.hash_keys[T] = {}
+    assert receive(s, lost_event(SES, "complained", eid="ev_2", to=B_ADDR)) == 503
+    s.hash_keys[T] = {"key_v1": KEY}
+    end_wait_without_key(s, T, waiting, OPERATOR, DECISION)
+    assert company_stopped(s) and len(s.events_waiting_for_key) == 1
+    s = lost_claim_key(SES)
+    s.platform_operators[OPERATOR] = {"human": True}
+    assert receive(s, lost_event(SES, "complained")) == 503
+    [(_, with_address)] = s.events_waiting_for_key
+    with pytest.raises(ValueError):
+        end_wait_without_key(s, T, with_address, OPERATOR, DECISION)
+    assert stopped(s) == "EML-005" and "email.wait_ended" not in [a["event"] for a in s.audit]
+
+
+@pytest.mark.parametrize("change", [
+    {"decision": None}, {"decision": ""}, {"decision": "   "}, {"decision": "ct_a@inbox.example.test"}, {"decision": 1007},
+    {"decision": "x" * 201}, {"decision": "said yes on the phone"}, {"decision": DECISION + "\n"},
+    {"operator": "usr_sender"}, {"operator": "usr_approver"}, {"operator": "op_unknown"}, {"operator": "op_job"},
+    {"operator": None}, {"tenant": OTHER}, {"row": "sha256:" + "0" * 64}, {"row": None}], ids=str)
+def test_without_a_reference_an_operator_and_the_right_company_no_wait_ends(change):
+    s, waiting = stopped_for_good()
+    with pytest.raises(ValueError):
+        end_wait_without_key(s, change.get("tenant", T), change.get("row", waiting), change.get("operator", OPERATOR),
+                             change.get("decision", DECISION))
+    assert company_stopped(s) and "email.wait_ended" not in [a["event"] for a in s.audit]
+
+
+def test_no_wait_ends_without_its_audit_row():
+    s, waiting = stopped_for_good()
+    s.fail_tables = {"audit"}
+    with pytest.raises(StoreUnavailable):
+        end_wait_without_key(s, T, waiting, OPERATOR, DECISION)
+    s.fail_tables = set()
+    assert company_stopped(s)
+
+
+def test_no_route_of_a_customer_reaches_the_step():
+    """The gate, the webhooks, the unsubscribe page and the lifts are what a customer or a provider can call."""
+    for f in (Path(__file__).resolve().parents[1] / "email_connector").glob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text())):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [getattr(node, "module", None) or ""] + [alias.name for alias in node.names]
+                assert not any(name.endswith("key_rotation") for name in names), f.name
+
+
+def test_a_row_that_calls_itself_a_lift_does_not_end_a_wait():
+    s = lost_claim_key(SES)
+    assert receive(s, lost_event(SES, "complained")) == 503
+    [row] = s.events_waiting_for_key.values()
+    s.suppressions.append(dict(row, kind="suppression_entry", tenantId=T, suppressionId="sup_x", state="lifted", supersedes=None,
+                               reason="hard_bounce", liftBasis="address_reverified", liftedBy="usr_sender", providerSync="pending"))
+    assert stopped(s) == "EML-005"
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_in_the_first_ten_minutes_under_a_lost_key_already_holds(etype):
+    """Low 1 of the second read: the provider may give up before the grace for our own send record is over."""
+    when = NOW - timedelta(minutes=5)
+    s = unrecorded("sns_signature_v2", claimed=NOW - timedelta(minutes=6))
+    recent = lost_event("sns_signature_v2", etype, when=when)
+    assert receive(s, recent) == 503 and s.events_waiting_for_key == {}  # the key is held: our record may only be late
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED}, "key_v2"
+    assert receive(s, recent) == 503 and stopped(s) == "EML-005"
+
+
+def test_an_open_event_holds_back_its_own_company_only():
+    s = lost_claim_key("sns_signature_v2")
+    assert receive(s, lost_event("sns_signature_v2", "complained")) == 503
+    assert stopped(s) == "EML-005" and stopped(s, tenant=OTHER) is None
+
+
+def test_a_campaign_leaves_out_the_person_and_goes_on():
+    s = lost_claim_key("sns_signature_v2")
+    assert receive(s, lost_event("sns_signature_v2", "complained")) == 503
+    config = dict(SEND_CONFIG, clock=lambda: NOW)
+    s._clock_offset = None
+    result = execute_send(s, SandboxProvider(), confirm(s, dict(base(mode="campaign_batch"), idempotencyKey="01JF0000000000000000000009")),
+                          T, "usr_sender", config)
+    assert "ct_a" not in result["sent"] and result["sent"] and result["skipped"]["EML-005"] == 1
+
+
+@pytest.mark.parametrize("change", ["claim too old", "claim of another company", "names nobody"])
+def test_an_event_that_no_lost_key_could_match_is_not_kept_open(change):
+    scheme = "sns_signature_v2"
+    s = lost_claim_key(scheme)
+    [(key, claim)] = s.recipient_claims.items()
+    if change == "claim too old":
+        claim["claimedAt"] = iso(NOW - timedelta(hours=169))
+    if change == "claim of another company":
+        s.recipient_claims = {(OTHER, *key[1:]): claim}
+    to = "not an address" if change == "names nobody" else A_ADDR
+    assert receive(s, request(scheme, "complained", when=LATE, to=to, mid="sbx_lost")) == 200
+    assert s.events_waiting_for_key == {} and audit_codes(s)[-1] == "EML-002"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

@@ -206,6 +206,14 @@ def test_invoices_may_use_the_whole_cap_and_then_no_campaign_goes(w, name):
     assert [w.send(), w.send("transactional")] == ["EML-007", "EML-007"]
 
 
+@pytest.mark.parametrize("name", SHARED)
+def test_beyond_the_closed_part_invoices_and_campaigns_compete(w, name):
+    """What the contract says in section 10, with its numbers; Q-999 asks whether campaigns should stop earlier."""
+    w.cap(name, 10)
+    assert [w.send("transactional") for _ in range(6)] + [w.send() for _ in range(4)] == [None] * 10
+    assert w.send("transactional") == "EML-007"
+
+
 @pytest.mark.parametrize("percent,campaign", [(1, 9), (20, 8), (25, 7), (99, 0)])  # rounded in favour of invoices
 def test_the_part_set_aside_is_rounded_up(w, percent, campaign):
     w.store.send_budgets[T] = {"maxPerDay": 10, "transactionalReservePercent": percent}

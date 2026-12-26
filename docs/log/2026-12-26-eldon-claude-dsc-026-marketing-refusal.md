@@ -21,6 +21,43 @@ The send gate now refuses marketing to a contact in Saudi Arabia or the UAE, or 
 - Before the change 12 of the new test cases failed; after it the connector suite passes (1,421).
 - Adding SA and AE to the list turns two tests red. Taking out the older check (send country equals contact country) turns one red.
 
+## Findings of the partner side's review at `576e437c0` (Claude Opus 5.6)
+Each was first shown on the code of `576e437c0`: a wrong key let an opted-out person through, a message signed 301 s ahead got 401, a slow name lookup went past the time limit, and the batch test passed with the country check taken off batches.
+- Medium, wrong key: every key version has a check value, written once when it is made (`key_rotation.record_key_check`). `gate.held_keys` compares it; a missing or wrong one stops the sends. One repeated byte counts as weak. The README says why the value gives away neither key nor address.
+- SNS time: judged after the signature. Signed and more than 300 s ahead is 503 with an alert; forged stays 401 whatever its time.
+- A complaint, unsubscribe or hard bounce whose claim is under a lost key stays open: 503, one alert, and no mail of that company until it is applied. The stop was added because otherwise the person who complained could be mailed while the event waits.
+- Country refusal: a batch test in which contacts, consents and the campaign all name Saudi Arabia, the UAE or no country.
+- One deadline for the whole certificate call, name lookup and TLS handshake included.
+- Checks: 1,466 passed on this machine with `cryptography` 51.0.1. 18 one-line breakages of the new code, one at a time in a copy: all turn a test red. The cut of a slow answer did not at first; its test showed that `http.client` had let go of the socket, so nothing was cut. Repaired.
+- PR #1095 (`d801e05da`) is merged into the branch; both sides' rows are kept.
+- `EML-004` for the country refusal: README words only, as a new code is a contract change by both founders.
+- Old key versions never reach zero rows: in the README and as Q-998, open for both founders.
+
+## Second read at `b42693d38` (Claude Sonnet 5.6: 2 Medium, 2 Low; closed by Claude Opus 5.6)
+Each code point was first shown by a test on `b42693d38`: 28 new test cases fail there.
+- Medium 1: the stop of the whole company is gone. A waiting event holds only the people it could be about, for what it closes by contract section 7 (table in the README). A hard bounce of a mail Seshna never sent holds nobody. A wait ends when the event is applied in any delivery, also under a new event id, or by the audited step of our own operator (`settle.py`). The measure itself is Q-1005, open for both founders.
+- Medium 2: Q-729 and the subdomain part of Q-944 are open again for both founders, with a recommendation. A dated correction stands in the log of 2026-12-24.
+- Low 1: an event in its first ten minutes waits and holds too when a key is lost.
+- Low 2: the README and the code say what stays behind when a fetch is given up during lookup, connection or handshake.
+- 1,614 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 23 one-line breakages of the new code, one at a time in a copy: all turn a test red; two did not at first and got a test each.
+
+## Third read at `75402c990` (Claude Sonnet 5.6: 1 Medium, 3 Low; closed by Claude Opus 5.6)
+Five tests showed the points on `75402c990` first; all five fail there.
+- Medium and two Low, by one change of design: a waiting event keeps the address it names as a hash under a key held now, and `gate.suppressed` reads it like an active entry of the list. Whoever has that address, today or later, is held, and nobody else. The row's key holds connection, mail, type and address, so an event about another recipient or of another type does not end it (`webhook._waiting_rows`, `_keep_open`).
+- Taken out, as nothing needs it any more: the operator's step (`settle.py`, its tests, the table `platform_operators`), `gate.waited_for`, and the contact lists in the row.
+- This allows more than before in one case: somebody whose address changed between the mail and the complaint is no longer held for marketing at the new address until the event is applied. This and a wait that never ends are what Q-1005 now asks both founders.
+- An event that comes while no key is held at all names no address; the company stays stopped until it is delivered again.
+- Low, check value: `record_key_check` refuses a version that has lost its check value while rows name it.
+- 1,609 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 25 one-line breakages of the new code, one at a time in a copy: all turn a test red; three did not at first and got a test each.
+
+## Fourth read at `d9fc58760` (Claude Sonnet 5.6: 1 Medium, 3 Low; closed by Claude Opus 5.6)
+25 new test cases were red on `d9fc58760` first.
+- Medium: a founder's written decision about an event that came while no key was held can be carried out. `key_rotation.end_wait_without_key` ends that one wait: for a person in `platform_operators`, for one company, with a reference to the decision, audit row first. It refuses a row that names an address and touches no entry of the list. The table `platform_operators` is back for it. The case is point 3 of Q-1005, open for both founders.
+- Low, another recipient: the row without an address goes by the event id, so only the same event ends the stop. The same event under a new id does not end it either, as the two cannot be told apart without a key; the README says so.
+- Low, words: Q-1005 says when a hard bounce closes an address.
+- Low, a changed address: stays as point 1 of Q-1005.
+- 1,636 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 24 one-line breakages, one at a time in a copy: all turn a test red.
+
 ## Tokens or cost
 Unknown.
 

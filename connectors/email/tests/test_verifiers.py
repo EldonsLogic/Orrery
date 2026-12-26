@@ -6,6 +6,7 @@ themselves (vectors/PROVENANCE.md). No provider is called: the fetch talks to a 
 
 import http.server
 import json
+import socket
 import ssl
 import sys
 import threading
@@ -83,7 +84,7 @@ def receive(store, req, checks, now=NOW):
 
 def test_the_published_sns_sample_verifies_under_its_published_certificate():
     env = VECTORS["sns"]["envelope"]
-    _, _, text = sns.envelope(json.dumps(env).encode(), env["TopicArn"], sns.when(env["Timestamp"]), 192)
+    _, _, text = sns.envelope(json.dumps(env).encode(), env["TopicArn"], sns.when(env["Timestamp"]))
     from cryptography import x509
     leaf = x509.load_pem_x509_certificate("\n".join(VECTORS["sns"]["certificate"]).encode())
     assert verifiers.signed_by(leaf, text, env["Signature"]) is True
@@ -328,7 +329,7 @@ def test_a_fetch_that_fails_gives_its_place_back():
 def test_a_stored_topic_outside_the_standard_partition_cannot_be_checked():
     for topic in ("arn:aws-cn:sns:cn-north-1:000000000000:x", "arn:aws:sqs:me-south-1:000000000000:x", "", "x\n", None):
         with pytest.raises(VerificationUnavailable):
-            sns.envelope(json.dumps(dict(bounce(), TopicArn=topic, Signature="")).encode(), topic, NOW, 192)
+            sns.envelope(json.dumps(dict(bounce(), TopicArn=topic, Signature="")).encode(), topic, NOW)
 
 
 # --- SNS: line breaks, age and replay --------------------------------------------------------------------------
@@ -342,10 +343,25 @@ def test_a_line_break_in_a_signed_field_other_than_the_text_is_refused(field):
 
 
 @pytest.mark.parametrize("age,status", [(timedelta(hours=192, seconds=-300), 200), (timedelta(hours=192, seconds=-299), 401),
-                                        (timedelta(seconds=-300), 200), (timedelta(seconds=-301), 401)])
-def test_an_sns_message_older_than_the_replay_memory_or_from_the_future_is_refused(age, status):
+                                        (timedelta(seconds=-300), 200)])
+def test_an_sns_message_older_than_the_replay_memory_is_refused(age, status):
     s = wh_store(SNS)
     assert receive(s, signed(dict(bounce(), Timestamp=iso(NOW - age))), real(Aws())) == status
+
+
+def test_a_signed_sns_message_ahead_of_our_clock_is_503_with_an_alert_and_applied_once_the_clock_is_right():
+    s, checks = wh_store(SNS), real(Aws())
+    req = signed(dict(bounce(), Timestamp=iso(NOW + timedelta(seconds=301))))
+    assert receive(s, req, checks) == 503 and not s.suppressions
+    assert audit_codes(s) == ["verification_unavailable"] and s.audit[0]["alert"] is True
+    assert receive(s, req, checks, now=NOW + timedelta(seconds=1)) == 200 and len(s.suppressions) == 1
+
+
+@pytest.mark.parametrize("ahead", [timedelta(seconds=301), timedelta(days=400)])
+def test_a_forged_sns_message_ahead_of_our_clock_is_refused(ahead):
+    s, req = wh_store(SNS), signed(dict(bounce(), Timestamp=iso(NOW)))
+    env = dict(json.loads(req["body"]), Timestamp=iso(NOW + ahead))
+    assert receive(s, dict(req, body=json.dumps(env).encode()), real(Aws())) == 401 and audit_codes(s) == ["EML-001"]
 
 
 @pytest.mark.parametrize("ahead", [0, 1, 300])
@@ -502,13 +518,31 @@ def test_the_fetch_stops_a_slow_answer(server, monkeypatch, path):
     monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
     start = time.monotonic()
     assert unavailable(server[0], path) and time.monotonic() - start < 1.4
+    time.sleep(0.2)
+    assert not [t for t in threading.enumerate() if "(_fetch)" in t.name]  # cut off, not left to run on
 
 
 def test_an_answer_after_the_time_limit_is_refused_also_when_the_cut_looks_like_its_end(server, monkeypatch):
     """Whether a cut connection reads as an error or as the end differs by system, so the clock is asked as well."""
     monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
-    monkeypatch.setattr(verifiers.threading, "Timer", mock.Mock())
+    monkeypatch.setattr(verifiers.threading.Thread, "join", lambda thread, wait: time.sleep(2))
     assert unavailable(server[0], "/drip-without-length")
+
+
+def test_the_time_limit_holds_for_the_name_lookup_too(server, monkeypatch):
+    monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
+    lookup, start = socket.getaddrinfo, time.monotonic()
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: (time.sleep(1.2), lookup(*a, **k))[1])
+    assert unavailable(server[0], "/good") and time.monotonic() - start < 1.1
+    time.sleep(1)
+    assert server[1] == []  # the late connection asks for nothing
+
+
+def test_the_time_limit_holds_for_the_tls_handshake_too(monkeypatch):
+    monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # it accepts the connection and never answers
+        start = time.monotonic()
+        assert unavailable("127.0.0.1:%d" % silent.getsockname()[1], "/good") and time.monotonic() - start < 1.1
 
 
 def test_the_fetch_trusts_only_a_certificate_of_the_named_host(server, monkeypatch, tmp_path):
@@ -520,7 +554,7 @@ def test_the_fetch_trusts_only_a_certificate_of_the_named_host(server, monkeypat
 
 
 def test_a_fetch_that_cannot_start_its_clock_is_unavailable(server, monkeypatch):
-    monkeypatch.setattr(verifiers.threading, "Timer", mock.Mock(side_effect=RuntimeError("can't start new thread")))
+    monkeypatch.setattr(verifiers.threading.Thread, "start", mock.Mock(side_effect=RuntimeError("can't start new thread")))
     assert unavailable(server[0], "/good") and server[1] == []
 
 
@@ -556,4 +590,4 @@ def test_the_replaced_secret_works_for_each_scheme_and_a_broken_record_of_it_ope
 
 def test_the_helper_signs_what_the_older_tests_sign():
     env = bounce()
-    assert sns.envelope(json.dumps(env).encode(), TOPIC, NOW, 192)[2] == sns_string(env)
+    assert sns.envelope(json.dumps(env).encode(), TOPIC, NOW)[2] == sns_string(env)

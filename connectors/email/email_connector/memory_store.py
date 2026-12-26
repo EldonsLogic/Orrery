@@ -19,6 +19,7 @@ class StoreUnavailable(Exception):
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
+              "hash_key_checks", "events_waiting_for_key", "platform_operators",
               "recipient_claims", "send_budgets", "send_counts",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
               "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent", "optout_key_alerts", "domain_codes")
@@ -62,14 +63,14 @@ class MemoryStore:
         self._check(table)
         getattr(self, table).append(value)
 
-    def append_once(self, table, value, marks, key):
-        """Append ``value`` and set ``key`` in the table ``marks`` in one atomic step; nothing if the key is there."""
+    def append_once(self, table, value, marks, key, mark=True):
+        """Append ``value`` and set ``key`` to ``mark`` in the table ``marks`` in one atomic step; nothing if it is there."""
         with self._lock:
             self._check(table)
             self._check(marks)
             if key not in getattr(self, marks):
                 getattr(self, table).append(value)
-                getattr(self, marks)[key] = True
+                getattr(self, marks)[key] = mark
 
     def claim(self, table, key, value, may_take):
         """Atomically set key if absent, or if may_take(existing) is true; return whether it was taken."""

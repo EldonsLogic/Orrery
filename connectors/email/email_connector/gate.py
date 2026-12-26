@@ -74,20 +74,43 @@ def recipient_set_hash(contact_refs):
     return sha256_of(canonical_json(sorted(contact_refs)))
 
 
+def usable_key(key):
+    """At least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks, zeros or one repeated byte."""
+    return isinstance(key, bytes) and len(key) >= 32 and len(set(key.strip(b"\0 \t\r\n\v\f"))) > 1
+
+
+def key_check(tenant, version, key):
+    """The check value of a key version, written once when the version is made (key_rotation.record_key_check).
+
+    It is an HMAC under the key itself, so it gives away neither key nor address: a key of 32 random bytes cannot be
+    found from it by trying, and the text under it holds no address and, with its spaces and line breaks, is never
+    one that ``single_address`` accepts, so it is nobody's address hash. Tenant and version are in the text: the
+    value of another version or company does not fit.
+    """
+    return hmac.new(key, ("address-hash key check\n%s\n%s" % (tenant, version)).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def held_keys(store, tenant):
     """{version: key} of the address-hash keys that can be used; the only reader of the table ``hash_keys``.
 
-    A key is at least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks or zeros. Anything
-    else counts as gone: a hash under a spoilt key matches nobody, and an opted-out address would look free. A wrong
-    key of the right length cannot be told apart here.
+    A key counts only if it is usable and gives the check value stored for its version. A weak, wrong or changed key,
+    or one without a check value, counts as gone: a hash under it matches nobody, and an opted-out address would
+    look free.
     """
     return {version: key for version, key in (store.get("hash_keys", tenant) or {}).items()
-            if isinstance(key, bytes) and len(key) >= 32 and key.strip(b"\0 \t\r\n\v\f")}
+            if usable_key(key) and store.get("hash_key_checks", (tenant, version)) == key_check(tenant, version, key)}
 
 
 def address_hash(key, address):
-    normalised = address.strip().lower()
-    return "hmac-sha256:" + hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()
+    return "hmac-sha256:" + hmac.new(key, _normalised(address).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _normalised(address):
+    return address.strip().lower()
+
+
+def same_address(one, other):
+    return isinstance(one, str) and isinstance(other, str) and _normalised(one) == _normalised(other)
 
 
 def single_address(address):
@@ -123,6 +146,8 @@ def _check_fields(send):
 def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
+    A complaint, unsubscribe or hard bounce that waits for a lost key (webhook._keep_open) counts like an entry. The
+    waiting ones are read first: one that is applied meanwhile is on the list by the time the list is read.
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     "No" is said only when the keys that were read cover every active entry and the current version: a key change
     between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
@@ -131,7 +156,8 @@ def suppressed(store, tenant, address, purpose):
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
         keys = held_keys(store, tenant)
-        rows = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+        rows = [e for (owner, _), e in store.items("events_waiting_for_key") if owner == tenant]
+        rows += [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
         if active_matches(store, tenant, rows, {(k, address_hash(key, address)) for k, key in keys.items()}, purpose):
             return True
         named = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} | ({current} if current else set())
@@ -458,7 +484,7 @@ def _claim_record(store, send, contact_ref, address):
     """The recipient claim, written before the provider call: what the send record will hold, never the address.
 
     If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
-    tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
+    tied to this claim by the recipient's address hash (webhook._open_claims), never dropped.
     """
     key_id, key = current_key(store, send["tenantId"])
     return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)

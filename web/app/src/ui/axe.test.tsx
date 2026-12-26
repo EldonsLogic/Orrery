@@ -40,6 +40,7 @@ import { fixtureData as consoleData, FIXTURE_NOW, fixtureStaffClaims } from '../
 import { placeholderPort, type SupportGrantPort } from '../console/port';
 import { fixtureSession, type SessionState } from '../lib/session';
 import { moreScreens } from './axe.screens';
+import { machineWords } from './machineWords';
 
 const screens: [string, (locale: Locale) => ReactElement][] = [
   ['login', () => <LoginForm />],
@@ -290,6 +291,8 @@ describe.each(['ar', 'en'] as const)('axe on app screens in %s', (locale) => {
       if (bilingual) expect(document.documentElement.lang).toBe(locale);
       else if (locale === 'ar') expect(arabic).toBeGreaterThan(10);
       else expect(latin).toBeGreaterThan(arabic);
+      const ownFile = name === 'import mapping' ? ['customer_name', 'vat_number'] : []; // the headings of the file that was chosen
+      expect(machineWords(document.body), 'a code where a person expects a name').toEqual(ownFile);
       // The later screens also hold heading levels to no skips and leave nothing for review.
       const res = await audit(strict ? { 'heading-order': { enabled: true }, 'empty-heading': { enabled: true } } : {});
       expect(res.passes.length).toBeGreaterThan(3);

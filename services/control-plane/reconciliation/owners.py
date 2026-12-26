@@ -3,6 +3,8 @@ section 2 with its one writer and the reconciliation jobs that check its copies.
 keeps the ids and jobs here equal to it. A fact with no row has no writer and may not be written."""
 from __future__ import annotations
 
+import re
+
 UNASSIGNED = "unassigned"  # a row whose writer is not chosen yet: nobody may write it
 
 # fact id -> (writer, reconciliation jobs that check it)
@@ -27,6 +29,15 @@ FACTS: dict[str, tuple[str, frozenset[str]]] = {k: (w, frozenset(j)) for k, (w, 
 
 JOBS = frozenset({"R-PAY", "R-BANK", "R-EINV", "R-POS", "R-SHIP", "R-MSG", "R-WPS", "R-STOCK", "R-CAT", "R-MAP",
                   "R-WF", "R-POST", "R-OUTBOX", "ERP-029"})
+
+
+# A person who acts is named by the id identity gives them, in alerts, journals and the audit log: never by a name, an
+# address or free text.
+_PERSON = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+def person_ok(person_id: object) -> bool:
+    return isinstance(person_id, str) and bool(_PERSON.fullmatch(person_id))
 
 
 class NotOwner(Exception):

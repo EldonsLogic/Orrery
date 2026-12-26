@@ -352,22 +352,28 @@ class InMemoryFlagStore:
     def denials(self) -> list:
         return list(self._denials)
 
+    def _room(self, kind, proposer, now) -> None:
+        """FLG-003 when the quota for this kind and proposer is full. Under the lock."""
+        epoch = self._kill.epoch  # a kill change voids every release proposal: drop them
+        self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now
+                           and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
+        # every two-person kill release (platform, tenant, restricted flag) has its own slots
+        same = [q for q in self._proposals.values() if (q.kind in RELEASE_KINDS) is (kind in RELEASE_KINDS)]
+        top, each = ((MAX_RELEASE_PROPOSALS, MAX_RELEASE_PER_PROPOSER) if kind in RELEASE_KINDS
+                     else (MAX_PROPOSALS, MAX_PER_PROPOSER))
+        if len(same) >= top or sum(q.proposer == proposer for q in same) >= each:
+            raise FlagError("FLG-003", "quota")
+
+    def check_room(self, kind, proposer, now: int) -> None:
+        """Asked before the proposer's ticket is spent; `put_proposal` counts again."""
+        with self._lock:
+            self._check()
+            self._room(kind, proposer, now)
+
     def put_proposal(self, p: Proposal, now: int) -> None:
         with self._lock:
             self._check()
-            epoch = self._kill.epoch  # a kill change voids every release proposal: drop them
-            self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now
-                               and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
-            release = [q for q in self._proposals.values() if q.kind in RELEASE_KINDS]
-            others = [q for q in self._proposals.values() if q.kind not in RELEASE_KINDS]
-            if p.kind in RELEASE_KINDS:  # every two-person kill release: platform, tenant, restricted flag
-                full = (len(release) >= MAX_RELEASE_PROPOSALS
-                        or sum(q.proposer == p.proposer for q in release) >= MAX_RELEASE_PER_PROPOSER)
-            else:
-                full = (len(others) >= MAX_PROPOSALS
-                        or sum(q.proposer == p.proposer for q in others) >= MAX_PER_PROPOSER)
-            if full:
-                raise FlagError("FLG-003")
+            self._room(p.kind, p.proposer, now)
             self._proposals[p.proposal_id] = p
 
     def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None, pay=None):

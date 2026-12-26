@@ -423,7 +423,7 @@
         },
         {
           "id": "q_vat_number",
-          "text": {"ar": "ما الرقم الضريبي (15 رقماً)؟", "en": "What is your VAT registration number (15 digits)?"},
+          "text": {"ar": "ما الرقم الضريبي؟ (15 رقماً في السعودية والإمارات، و9 أرقام في مصر)", "en": "What is your VAT registration number? (15 digits in Saudi Arabia and the UAE, 9 in Egypt)"},
           "type": "text",
           "required": false,
           "fillsBy": "instantiate",

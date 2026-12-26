@@ -8,7 +8,7 @@ import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { LIMITS, createLimits, visitorKeys } from './limits.mjs';
-import { createStorefront, within } from './service.mjs';
+import { codAllowed, createStorefront, within } from './service.mjs';
 
 const texts = Object.fromEntries(['ar', 'en'].map((lang) => [lang, JSON.parse(readFileSync(new URL(`../messages/${lang}.json`, import.meta.url), 'utf8'))]));
 const COOKIE = '__Host-cart';
@@ -111,7 +111,10 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
   // no online payment, because the action policy (AP-PAY-01) knows no shopper without a sign-in, and
   // no order in an Egyptian store that names no e-receipt issuer (ADR-0076 item 10).
   const mayPay = local;
-  const mayOrder = (slug) => local || stores[slug].currency !== 'EGP' || Boolean(stores[slug].eReceiptIssuer);
+  // An order holds stock, so it starts only in a store where it can be finished: online, or in cash, which only an
+  // Egyptian store can take. The service asks the same of the cart (`cashOnly`).
+  const inCash = ({ currency, eReceiptIssuer, codMaxMinor }) => currency === 'EGP' && Boolean(eReceiptIssuer) && codAllowed({ codMaxMinor });
+  const mayOrder = (slug) => mayPay || inCash(stores[slug]);
 
   const named = ({ courier, ...option }, lang) => ({ ...option, courier: texts[lang].couriers[courier] });
 
@@ -156,7 +159,7 @@ export function createHandler({ stores, ports, botCheck, mode, limits = LIMITS, 
       POST: {
         kind: 'act',
         fields: ['check'],
-        run: ({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check)) : refuse('store_closed')),
+        run: ({ slug, cart, body }) => (mayOrder(slug) ? shop.placeOrder(slug, cart, () => checkPerson(slug, body.check), { cashOnly: !mayPay }) : refuse('store_closed')),
       },
       DELETE: { kind: 'act', run: ({ slug, cart }) => shop.cancelOrder(slug, cart) },
     },

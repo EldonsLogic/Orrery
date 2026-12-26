@@ -33,6 +33,9 @@ const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_versi
 // Answers to a release that prove the stock is no longer held: released before, or expired.
 const ALREADY_RELEASED = new Set(['duplicate_effect', 'not_found']);
 
+/** Cash on delivery is off until the store sets the most it will collect. */
+export const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
+
 const refuse = (code) => ({ ok: false, code });
 const copy = (confirmed) => ({ ...confirmed, amountDue: { ...confirmed.amountDue } });
 const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
@@ -165,9 +168,6 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     && ((c.environment === 'sandbox' && store.allowSandboxCouriers === true)
       || (c.environment === 'live' && c.sandboxVerified === true))
     && typeof c.codSupported === 'boolean';
-
-  // Cash on delivery is off until the store sets the most it will collect.
-  const codAllowed = (store) => Number.isSafeInteger(store.codMaxMinor) && store.codMaxMinor > 0;
 
   async function couriers(store, country) {
     if (store.currency !== SHIPPING.currency) return { error: refuse('delivery_not_offered') };
@@ -313,36 +313,46 @@ export function createStorefront({ stores, stock, figures, payments, shipping, n
     return refuse('hold_expired');
   }
 
+  // Why this cart cannot become a new order; null when it can. Asked before the person check, which costs a call and
+  // the shopper's token, and again when the order is saved. `cashOnly`: there is no other way to finish an order.
+  function stops(slug, store, cart, cashOnly) {
+    if (cart.lines.size === 0) return refuse('cart_empty');
+    if (!cart.delivery && (cashOnly || needsDelivery(store))) return refuse('delivery_not_chosen');
+    if (cashOnly && noRoom(slug, store, 'maxCodOrders', cart.visitor, (c) => c.order?.cod)) return refuse('cod_full');
+    return noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
+  }
+
   // `check` is asked before a new order only: a repeated request finds the order it already made.
-  async function placeOrder(slug, cartId, check = null) {
+  async function placeOrder(slug, cartId, check = null, { cashOnly = false } = {}) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (cart.order) return place(slug, store, cart);
+    if (cart.order) return place(slug, store, cart, cashOnly);
+    const stopped = stops(slug, store, cart, cashOnly);
+    if (stopped) return stopped;
     cart.placing += 1; // until the order is saved or refused
     try {
       const refused = check && (await check());
       if (refused) return refused;
       // A courier that is gone is found before stock is held, while another one can still be chosen.
-      const gone = cart.delivery && (await offeredChoice(store, cart.delivery)).error;
+      const { option, error: gone } = cart.delivery ? await offeredChoice(store, cart.delivery) : {};
       if (gone && !cart.order) { // a double click may have placed it meanwhile, or may still do so
         if (gone.code === 'delivery_unavailable' && cart.placing === 1) cart.delivery = null;
         return gone;
       }
-      return place(slug, store, cart);
+      if (cashOnly && !cart.order && option && !option.cashOnDelivery) return refuse('cod_unavailable');
+      return place(slug, store, cart, cashOnly);
     } finally {
       cart.placing -= 1;
     }
   }
 
   // Saves the order before anything is waited for, so what was checked just now still holds.
-  function place(slug, store, cart) {
+  function place(slug, store, cart, cashOnly) {
     const ended = closed(cart);
     if (ended) return ended;
     if (!cart.order) {
-      if (cart.lines.size === 0) return refuse('cart_empty');
-      if (!cart.delivery && needsDelivery(store)) return refuse('delivery_not_chosen');
-      const full = noRoom(slug, store, 'maxOpenHolds', cart.visitor, (c) => holdLive(c.order));
-      if (full) return full;
+      const stopped = stops(slug, store, cart, cashOnly);
+      if (stopped) return stopped;
       const id = randomUUID();
       const lines = [...cart.lines].map(([itemRef, quantity], i) => ({
         lineRef: `L${i + 1}`, itemRef, locationRef: store.locationRef,

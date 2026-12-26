@@ -8,7 +8,7 @@ import { URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
 import { createHandler } from './http.mjs';
 import { LIMITS } from './limits.mjs';
-import { serve } from './server.mjs';
+import { modeOf, serve } from './server.mjs';
 
 const stores = JSON.parse(readFileSync(new URL('../fixtures/stores.json', import.meta.url), 'utf8'));
 const TRADING = 'demo-trading.localhost';
@@ -312,14 +312,17 @@ function unmarked() {
   return { fakes, ports, botCheck: { verify: async ({ token }) => ({ human: token === 'person' }) } };
 }
 const NOT_LOCAL = ['production', undefined, 'LOCAL', 'test', true];
+// The one kind of store whose orders can be finished outside local mode: Egypt, an e-receipt issuer named, cash taken.
+const withStore = (more) => ({ ...stores, 'demo-trading': { ...stores['demo-trading'], eReceiptIssuer: 'someone', ...more } });
 
 test('outside local mode a missing bot check refuses the order', async () => {
   for (const mode of NOT_LOCAL) {
     const { fakes, ports, botCheck } = unmarked();
     const order = async (options) => {
-      const shopper = setup({ ports, mode, checked: false, ...options }).browser(GIFTS);
-      const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${GIFTS}` });
+      const shopper = setup({ ports, mode, checked: false, table: withStore(), ...options }).browser();
+      const go = (method, path, body) => shopper.send(method, path, body, { origin: `https://${TRADING}` });
       await go('POST', '/v1/cart', ITEM);
+      await go('PUT', '/v1/cart/delivery', BOSTA);
       assert.equal((await shopper.send('POST', '/v1/cart')).body.code, 'origin_refused'); // only https pages
       return go('POST', '/v1/order', { check: 'person' });
     };
@@ -343,20 +346,64 @@ test('outside local mode one made-up port refuses everything', async () => {
   }
 });
 
-test('outside local mode: no online payment, and no order in an Egyptian store without an e-receipt issuer', async () => {
+test('outside local mode an order starts only where it can be finished: no online payment, so in cash', async () => {
   const { fakes, ports, botCheck } = unmarked();
-  const origin = { origin: `https://${TRADING}` };
-  const closed = setup({ mode: 'production', ports, botCheck }).browser();
-  assert.equal((await closed.send('POST', '/v1/order', { check: 'person' }, origin)).body.code, 'store_closed');
-  const table = { ...stores, 'demo-trading': { ...stores['demo-trading'], eReceiptIssuer: 'someone' } };
-  const open = setup({ mode: 'production', ports, botCheck, table }).browser();
-  const go = (method, path, body) => open.send(method, path, body, origin);
-  await go('POST', '/v1/cart', ITEM);
-  await go('PUT', '/v1/cart/delivery', BOSTA);
-  assert.equal((await go('POST', '/v1/order', { check: 'person' })).body.ok, true);
+  const at = (host, table, others = {}) => {
+    const shopper = setup({ mode: 'production', ports: { ...ports, ...others }, botCheck, table }).browser(host);
+    return (method, path, body) => shopper.send(method, path, body, { origin: `https://${host}` });
+  };
+  const order = async (go, choice = BOSTA) => {
+    await go('POST', '/v1/cart', ITEM);
+    if (choice) await go('PUT', '/v1/cart/delivery', choice);
+    const { status, body } = await go('POST', '/v1/order', { check: 'person' });
+    return [status, body.code];
+  };
+  // No store that could: no e-receipt issuer, no cash, or a currency no courier takes.
+  assert.deepEqual(await order(at(TRADING, stores)), [409, 'store_closed']);
+  assert.deepEqual(await order(at(TRADING, withStore({ codMaxMinor: undefined }))), [409, 'store_closed']);
+  const gifts = { ...stores['demo-gifts'], eReceiptIssuer: 'someone', codMaxMinor: 500000 };
+  assert.deepEqual(await order(at(GIFTS, { ...stores, 'demo-gifts': gifts }), null), [409, 'store_closed']);
+  // A store that could, with a cart that could not: collected, or brought by a courier that takes no cash.
+  assert.deepEqual(await order(at(TRADING, withStore({ deliveryOptional: true })), null), [409, 'delivery_not_chosen']);
+  const noCash = { shipping: { capabilities: async (tenant) => (await ports.shipping.capabilities(tenant)).map((c) => ({ ...c, codSupported: false })) } };
+  assert.deepEqual(await order(at(TRADING, withStore(), noCash)), [409, 'cod_unavailable']);
+  assert.equal(fakes.calls.stock.length, 0);
+  const go = at(TRADING, withStore());
+  assert.deepEqual(await order(go), [200, undefined]);
   const refused = await go('POST', '/v1/order/payment');
   assert.deepEqual([refused.status, refused.body.code], [409, 'payment_closed']); // not "try again shortly"
   assert.equal(fakes.calls.payments.length, 0);
+  const { quoteId } = (await go('POST', '/v1/order/cash-quote')).body;
+  assert.equal((await go('POST', '/v1/order/cash', { quoteId })).body.ok, true);
+});
+
+test('an order that cannot be placed asks no person check', async () => {
+  let asked = 0;
+  const botCheck = { verify: async () => { asked += 1; return { human: true }; } };
+  const { browser } = setup({ botCheck, table: withStore({ maxOpenHolds: 1 }) });
+  const shopper = browser();
+  const place = async (who) => (await who.send('POST', '/v1/order', { check: 'x' })).body.code;
+  await shopper.send('POST', '/v1/cart', ITEM);
+  assert.equal(await place(shopper), 'delivery_not_chosen');
+  await shopper.send('PUT', '/v1/cart/lines', { ...ITEM, quantity: 0 });
+  assert.equal(await place(shopper), 'cart_empty');
+  assert.equal(asked, 0);
+  await shopper.send('PUT', '/v1/cart/lines', ITEM);
+  await shopper.send('PUT', '/v1/cart/delivery', BOSTA);
+  assert.equal(await place(shopper), undefined);
+  const second = browser();
+  await second.send('POST', '/v1/cart', ITEM);
+  await second.send('PUT', '/v1/cart/delivery', BOSTA);
+  assert.equal(await place(second), 'visitor_limit');
+  assert.equal(asked, 1);
+});
+
+test('the server is local only when it is told so', async () => {
+  for (const env of [{}, { NODE_ENV: 'development' }, { STOREFRONT_MODE: '' }, { STOREFRONT_MODE: 'LOCAL' }, { STOREFRONT_MODE: 'production' }]) {
+    const { status } = await setup({ mode: modeOf(env) }).browser().send('GET', '/v1/catalogue');
+    assert.equal(status, 503, JSON.stringify(env));
+  }
+  assert.equal((await setup({ mode: modeOf({ STOREFRONT_MODE: 'local', NODE_ENV: 'production' }) }).browser().send('GET', '/v1/catalogue')).status, 200);
 });
 
 test('one visitor reaches a limit, others and the next minute do not', async () => {

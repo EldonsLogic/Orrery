@@ -34,10 +34,11 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 - **Cart.** The id is random and lives only in the cookie `__Host-cart` (HttpOnly, Secure, SameSite=Lax). No route takes a cart id or an order id. A change is taken only with the `Origin` of the store's own page.
 - **Figures.** A body may hold only the fields above; a price or a total in it is refused. The cash total is shown first and stands behind a `quoteId`; if the books side's figure has changed at the confirmation, nothing is confirmed.
 - **Replay.** The same request again finds the same order. A confirmation is bound to one order through its quote.
-- **Bot check.** Asked before a new order holds stock. The port is `verify({ store, action, token }) -> { human: true }`; its adapter must also check that the token was made for this store and action and is used once. No answer, a fault or anything else refuses.
-- **Outside `mode: 'local'`** (any other value, or none): a missing bot check refuses every order, one made-up port refuses every request, online payment is refused with `payment_closed` (AP-PAY-01, below) and so is every order of an EGP store without an `eReceiptIssuer`.
+- **Bot check.** Asked before a new order holds stock, and after the checks that cost nothing: an empty cart, no delivery chosen or no place for another order is refused without spending the shopper's token. Those checks run again when the order is saved. The port is `verify({ store, action, token }) -> { human: true }`; its adapter must also check that the token was made for this store and action and is used once. No answer, a fault or anything else refuses.
+- **Outside `mode: 'local'`** (any other value, or none): a missing bot check refuses every order, one made-up port refuses every request, and online payment is refused with `payment_closed` (AP-PAY-01, below). That leaves cash on delivery as the one way to finish an order, so an order starts, and holds stock, only for it: the store sells in EGP, names an `eReceiptIssuer` and sets `codMaxMinor`, else `store_closed`; the cart has a delivery choice, else `delivery_not_chosen`; its courier takes cash, else `cod_unavailable`; and the store has a place for another cash order, else `cod_full`. One reason shows only after the hold, because the books side prices an order that exists: a total above `codMaxMinor` (`cod_limit`). That order can only be cancelled or run out.
 - **Limits** (`LIMITS` in `src/limits.mjs`, first guesses): requests per minute, reading and acting counted apart, and requests running at once, each per visitor, per store and in total. Half of the total is split evenly between the stores and no other store can take it. In all stores together a visitor gets twice the limit of one store, so nobody takes the shared half alone. The service does not start when the total is too small for that.
 - **One visitor** is one IPv4 address or one IPv6 /64, kept only as a keyed hash. Shoppers behind one shared address share its limits. A visitor gets at most a quarter of a store's carts, holds and cash orders. At the cash limit, the visitor's or the store's, the answer is `cod_full`: contact the store.
+- **Courier connections.** `/v1/delivery-options` and the cart show a courier's `connectionRef`, our own name for the store's connection, to the shopper. It opens nothing: a choice is taken only from the list of the store's own tenant. Ids that say nothing are owed with the list the shipping contract does not have yet (last row of the gaps below).
 - **Waiting.** A port gets 10 seconds, a body and the bot check 5; then the request is refused and its place is free.
 - **Log.** Store, route, code, status and order id; never the cart id or an address.
 
@@ -48,13 +49,13 @@ Every answer is JSON: `{ ok: true, ... }`, or `{ ok: false, code, message }` wit
 - Once a checkout is requested, the cart is never reset or removed: after the hold ends it answers `payment_unknown`.
 - Per store: `maxUnitsPerCart` (default 20), `maxOpenHolds` (default 20), `maxCarts` (default 1000). Carts expire after 2 hours unless they have a live hold or a checkout. A full store drops one cart to make room: the oldest of the visitor who has the most, never one with an order or with an order being placed.
 - Delivery options come from the tenant's courier connections only. Shipping contract 0.2.0 covers Egypt and EGP; any other country or store currency is refused. A `live` connection without a passed sandbox check is left out. The choice is checked again before payment.
-- A store that ships (EGP) takes no order without a delivery choice, unless `deliveryOptional` is set (shoppers may collect). Sandbox connections are offered only with `allowSandboxCouriers`. The books side gets the choice and the payment method, and returns the amount due, delivery included.
+- A store that ships (EGP) takes no order without a delivery choice, unless `deliveryOptional` is set (shoppers may collect; in local mode only, because a collected order cannot be paid in cash here). Sandbox connections are offered only with `allowSandboxCouriers`. The books side gets the choice and the payment method, and returns the amount due, delivery included.
 - Cash on delivery needs at least 10 minutes of the hold left, a courier that supports it and a store `codMaxMinor` (the most it collects, in minor units; off when unset). The courier's support is checked again at confirmation.
 - An order is paid online or in cash, never both.
 - Cancelling uses `release_stock` with one key per cancellation. Until the answer is clear the order stays closed. An order with a checkout or a confirmed cash order cannot be cancelled here.
 - While an order waits for the bot check or the courier list, the cart is locked and a cancellation answers `order_pending`: ask again.
 - A courier that is gone is found before stock is held, and the shopper chooses again. After that, cancelling the order opens the choice.
-- A confirmed cash order keeps its cart. Per store: `maxCodOrders` (default 20); at the limit, online payment stays open in local mode.
+- A confirmed cash order keeps its cart. Per store: `maxCodOrders` (default 20); at the limit, online payment stays open in local mode, and outside it no new order starts.
 - The payment session ends before the stock hold does. The redirect must be https, default port, on the store's allow-listed host.
 
 ## Test
@@ -63,9 +64,11 @@ node --test web/storefront/src/*.test.mjs
 ```
 CI runs it in `.github/workflows/web.yml`. To try it by hand:
 ```
-node web/storefront/src/server.mjs
+STOREFRONT_MODE=local node web/storefront/src/server.mjs
 curl "http://demo-trading.localhost:8787/v1/catalogue?lang=en"
 ```
+Without `STOREFRONT_MODE=local` the server counts as production and refuses every request, because its ports are made up.
+
 A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the cookie of `POST /v1/cart` sent back with `-H 'cookie: ...'`.
 
 ## Not built yet (WEB-046 stays open)
@@ -75,7 +78,7 @@ A change also needs `-H 'origin: http://demo-trading.localhost:8787'`, and the c
 4. Full schema validation of what the ports return.
 5. Who receives the order, and where: name, phone and address (`consigneeRef`, `deliveryAddressRef` in the shipping contract). A cash order cannot be shipped without them. They are personal data, so this needs storage (3) first.
 6. A confirmed cash order leaves this service only by hand-off (first contract gap below). Until then it counts toward `maxCodOrders` for good.
-7. Before a public host: a real bot check adapter; the gateway's flood rule, which must stand first: without it a few addresses can fill one store's minute, and many addresses with few carts each can fill the store and push out the carts of real shoppers. Shoppers behind one shared address lose theirs first, because in a full store the address with the most carts gives up its oldest, and once that address has its quarter no new cart starts behind it; a limit per item (one visitor's holds can still take all stock of an item with little of it, for 30 minutes at a time; this needs a stock figure or a store setting); limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
+7. Before a public host: a real bot check adapter; a flood rule in front of this service, which must stand first. It is owed and has no owner: no design and no plan row covers this service (WEB-055 is for the public pages), see Q-1002 in the [open questions](../../docs/open-questions.md). Without it a few addresses can fill one store's minute, and many addresses with few carts each can fill the store and push out the carts of real shoppers. Shoppers behind one shared address lose theirs first, because in a full store the address with the most carts gives up its oldest, and once that address has its quarter no new cart starts behind it; a limit per item (one visitor's holds can still take all stock of an item with little of it, for 30 minutes at a time; this needs a stock figure or a store setting); limits counted in one shared store when more than one process runs; the visitor's address from the host's own trusted header; limits measured; `LIMITS` and the `hosts` table from checked configuration.
 8. Egypt: stays closed until its e-receipt issuer is named (ADR-0076 item 10).
 9. Creating the shipment, label and tracking. The contract needs a signed-in human for a cash on delivery shipment (section 3), so this belongs to the merchant's side after order hand-off (WEB-049).
 

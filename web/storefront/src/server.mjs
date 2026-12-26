@@ -1,4 +1,4 @@
-// Local server for the storefront: this machine only, made-up data. Run: node web/storefront/src/server.mjs
+// Local server for the storefront: this machine only, made-up data. Run: STOREFRONT_MODE=local node web/storefront/src/server.mjs
 // It is not a way to host the service: createHandler refuses every request with these ports outside local mode.
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
@@ -7,6 +7,9 @@ import { Readable } from 'node:stream';
 import { fileURLToPath, URL } from 'node:url';
 import { createFakes } from './fakes.mjs';
 import { badRequest, createHandler } from './http.mjs';
+
+/** Local mode only when it is asked for by name; anything else is production. */
+export const modeOf = (env) => (env.STOREFRONT_MODE === 'local' ? 'local' : 'production');
 
 const HOST = /^[a-z0-9.-]+(:[0-9]{1,5})?$/i;
 
@@ -39,8 +42,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const stores = JSON.parse(readFileSync(new URL('../fixtures/stores.json', import.meta.url), 'utf8'));
   const { stock, figures, payments, shipping } = createFakes({ stores });
   const ports = { stock, figures, payments, shipping };
-  const mode = process.env.NODE_ENV === 'production' ? 'production' : 'local';
+  const mode = modeOf(process.env);
   const server = await serve(createHandler({ stores, ports, mode, log: (entry) => console.log(JSON.stringify(entry)) }), 8787);
+  if (mode !== 'local') console.log('Every request is refused: start with STOREFRONT_MODE=local.');
   const { port } = server.address();
   for (const store of Object.values(stores)) console.log(`http://${store.hosts[0]}:${port}/v1/catalogue?lang=en`);
 }

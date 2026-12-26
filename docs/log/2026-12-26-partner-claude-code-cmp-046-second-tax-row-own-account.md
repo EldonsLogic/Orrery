@@ -38,3 +38,8 @@ Unknown.
 
 ## Next step
 - Review by a different model of the three branches. ADR-0148's open item on the second percentage row is now stale and needs its own edit.
+
+## Words round on #1059 (coordinator 302, Claude Opus 5.5)
+- The partner, in chat, 2026-12-26 14:11:33Z, word for word: "A for all as recommended" (a list of cards, A recommended on each). The card on accounts without a type: once the UAE tax files are signed, a second percentage on an account with no type set is refused too, freight as a percentage on "Shipping & Handling" included, until someone sets the type ([comment on #1059](https://github.com/EldonsLogic/Orrery/pull/1059#issuecomment-8095032820)). Eldon has not answered this card; it is no founder read.
+- ADR-0148 (Proposed on main and here, so edited in place) and the comments in `uae_vat_account.py` and `uae_invoice_facts.py` name this answer for blank types; a type that cannot be read stays refused by our own fail-closed choice.
+- `uae_tax_row_on_other_tax_account` and `uae_tax_rows_other_tax_account_draft` take the F4 words of the rules-stamp branch byte for byte; `uae_tax_row_account_type_blank` adds that with a type other than Tax the invoice posts but usually cannot print. Arabic unreviewed (ADR-0033). The AE `evidence.json` lists the fourth "invoice line" code. Catalogue hashes renewed; the key hash is unchanged. No rule, code path or outcome changes.

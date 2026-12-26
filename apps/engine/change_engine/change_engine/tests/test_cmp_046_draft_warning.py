@@ -598,7 +598,10 @@ class TestTheLowsOfTheReadsAtB2122741(unittest.TestCase):
         self.assertEqual(engine.messages, [TYPED_WARNING])
 
     def test_the_words_say_which_type_and_new_codes_have_unreviewed_arabic(self):
-        self.assertIn("(a tax account gets the type Tax)", DOCUMENT_LABELS[UNTYPED][1])
+        self.assertIn("(a tax account gets the type Tax;", DOCUMENT_LABELS[UNTYPED][1])
+        # c302 (#1059): the same F4 words, so nobody picks a type that posts and never prints.
+        self.assertIn("with a type other than Tax the invoice posts but usually cannot print", DOCUMENT_LABELS[UNTYPED][1])
+        self.assertIn("لا يمكن طباعتها عادةً", DOCUMENT_LABELS[UNTYPED][0])
         self.assertIn("«Tax»", DOCUMENT_LABELS[UNTYPED][0])
         for code in (account.NOT_IN_FORCE, account.NOT_APPLICABLE_LINE):
             with self.subTest(code=code):

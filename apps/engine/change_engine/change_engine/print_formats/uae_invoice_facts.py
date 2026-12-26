@@ -470,8 +470,8 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
       item 3), next to a wrong rate when there is one. Beside the VAT row, a row worked out from a
       rate with an amount on another account of type Tax, or on one whose type is blank or cannot be
       read, is refused too (``uae_tax_row_on_other_tax_account``, next to a wrong rate and a typed
-      row's code when there are any): Eldon's side's second read of #1027 (High), the partner's
-      answer to card 15 (2026-12-26, A).
+      row's code when there are any): Eldon's side's second read of #1027 (High); type Tax: card 15
+      (2026-12-26, A); blank: "A for all as recommended" (2026-12-26 14:11:33Z); unreadable: fail closed.
     * Once the pin says signed, in both cases, a tax amount typed on an account whose type is blank
       or cannot be read is refused with its own code (``UNTYPED``, the partner's "OO: A").
 

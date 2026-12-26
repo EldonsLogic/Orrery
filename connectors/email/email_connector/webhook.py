@@ -399,8 +399,7 @@ def apply_event(ctx, ev):
         raise Retry()  # the same event is being processed: let the provider retry
     try:
         _process(ctx, ev, dkey)
-        waited = _waiting_key(ctx, ev, dkey)
-        if suppressing and "settledBy" not in (store.get("events_waiting_for_key", waited) or {}):
+        for waited in _waiting_rows(ctx, ev, dkey).values() if suppressing else ():
             store.release("events_waiting_for_key", waited)  # after the suppression: the gate reads this table first
         store.put("dedup", key, {"state": "done", "at": now})
     except BaseException:
@@ -411,10 +410,17 @@ def apply_event(ctx, ev):
         raise
 
 
-def _waiting_key(ctx, ev, dkey):
-    """The same event in any delivery: one mail, one type. A provider may send it again under a new event id."""
-    mid = ev["providerMessageId"]
-    return ctx["tenant"], dkey if mid is None else sha256_of(canonical_json([ctx["connection"], mid, ev["type"]]))
+def _waiting_rows(ctx, ev, dkey):
+    """{(key version, address hash): row key}: where this event waits, for each address it names and each key held.
+
+    (None, None) is the row of an event that came while no key was held. The same in any delivery: a provider may
+    send an event again under a new event id.
+    """
+    held = held_keys(ctx["store"], ctx["tenant"])
+    places = [(None, None)] + [(version, address_hash(key, a)) for version, key in held.items() for a in ev["recipients"]]
+    mail = ev["providerMessageId"] or dkey
+    return {place: (ctx["tenant"], sha256_of(canonical_json([ctx["connection"], mail, ev["type"], *place])))
+            for place in places}
 
 
 def _process(ctx, ev, dkey):
@@ -429,9 +435,9 @@ def _process(ctx, ev, dkey):
         if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
             _audit(ctx, dkey, "EML-002", alert=True)  # never retried: may be mail Seshna did not send (review M3)
             return
-        waiting = store.get("events_waiting_for_key", _waiting_key(ctx, ev, dkey)) or {}
-        claims, gone = _open_claims(ctx, ev, waiting.get("at", now))
-        if not claims and gone and ev["recipients"] and "settledBy" not in waiting:
+        waiting = [store.get("events_waiting_for_key", row) for row in _waiting_rows(ctx, ev, dkey).values()]
+        claims, gone = _open_claims(ctx, ev, min([row["at"] for row in waiting if row], default=now))
+        if not claims and gone and ev["recipients"]:
             _keep_open(ctx, ev, dkey, gone)
             raise Retry()
         if mid is not None and occurred is not None and -FUTURE_SKEW < now - occurred < UNKNOWN_MESSAGE_GRACE:
@@ -530,26 +536,26 @@ def _open_claims(ctx, ev, since):
 def _keep_open(ctx, ev, dkey, gone):
     """The event could be about one of the sends ``gone``, whose key is lost: it stays open, alerted once.
 
-    Until it is applied or settled (settle.py) the gate holds what it closes, for those it could be about only: the
-    contacts on the address it names today; and, if none of them is one we mailed, marketing for all in ``gone``, as
-    the person may have another address by now. A hard bounce closes an address, not a person: if nobody we mailed
-    has that address today, it holds nobody, as it may be about a mail Seshna never sent.
+    Until it is applied, the gate reads the address it names like an entry of the opt-out list, by a hash under a key
+    held now. If no key is held, the row names none, and the company stays stopped until the event comes again. A hard
+    bounce counts only if somebody in ``gone`` has that address today: else it may be about a mail Seshna never sent.
     """
-    store, tenant = ctx["store"], ctx["tenant"]
-    here = [ref for (owner, ref), c in store.items("contacts")
-            if owner == tenant and any(same_address(c.get("address"), a) for a in ev["recipients"])]
-    sends = {c["contactRef"]: {"sendRef": c["sendRef"], "country": c["country"]} for c in gone}
-    known, person = any(ref in sends for ref in here), ev["type"] in REVOKES
-    holds = dict.fromkeys(sends, "marketing") if person and not known else {}
-    if person or known:
-        holds.update(dict.fromkeys(here, REVOKES[ev["type"]][1] if person else "all"))
-    base = {"connectionRef": ctx["connection"], "scheme": ctx["scheme"]}
-    store.append_once("audit", dict(
-        base, event="email.webhook_event", tenantId=tenant, code="optout_key_missing", dedupKey=dkey,
-        addressHashKeyIds=sorted({c.get("addressHashKeyId") for c in gone}, key=str), alert=True),
-        "events_waiting_for_key", _waiting_key(ctx, ev, dkey),
-        dict(base, at=ctx["now"], connectorId=ctx["cap"]["connectorId"], event=dict(ev, recipients=[]), sends=sends,
-             atAddress=here, holds=holds))
+    store, tenant, current = ctx["store"], ctx["tenant"], ctx["store"].get("hash_key_current", ctx["tenant"])
+    rows = _waiting_rows(ctx, ev, dkey)
+    version = max((v for v, _ in rows), key=lambda v: (v is not None, v == current))  # the current one if it is held
+    mailed = [(store.get("contacts", (tenant, c["contactRef"])) or {}).get("address") for c in gone]
+    counts = ev["type"] in REVOKES or any(same_address(m, a) for m in mailed for a in ev["recipients"])
+    for (v, hashed), key in rows.items():
+        if v == version:
+            store.append_once("audit", {
+                "event": "email.webhook_event", "tenantId": tenant, "connectionRef": ctx["connection"],
+                "scheme": ctx["scheme"], "code": "optout_key_missing", "dedupKey": dkey,
+                "addressHashKeyIds": sorted({c.get("addressHashKeyId") for c in gone}, key=str), "alert": True},
+                "events_waiting_for_key", key,
+                {"at": ctx["now"], "state": "active" if counts else "unproved", "addressHash": hashed,
+                 "addressHashKeyId": v, "scope": REVOKES.get(ev["type"], ("hard_bounce", "all", None))[1]})
+    if version is not None:
+        store.release("events_waiting_for_key", rows[None, None])
 
 
 def _unrecorded_send(ctx, ev, dkey, claims):

@@ -41,6 +41,15 @@ Each code point was first shown by a test on `b42693d38`: 28 new test cases fail
 - Low 2: the README and the code say what stays behind when a fetch is given up during lookup, connection or handshake.
 - 1,614 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 23 one-line breakages of the new code, one at a time in a copy: all turn a test red; two did not at first and got a test each.
 
+## Third read at `75402c990` (Claude Sonnet 5.6: 1 Medium, 3 Low; closed by Claude Opus 5.6)
+Five tests showed the points on `75402c990` first; all five fail there.
+- Medium and two Low, by one change of design: a waiting event keeps the address it names as a hash under a key held now, and `gate.suppressed` reads it like an active entry of the list. Whoever has that address, today or later, is held, and nobody else. The row's key holds connection, mail, type and address, so an event about another recipient or of another type does not end it (`webhook._waiting_rows`, `_keep_open`).
+- Taken out, as nothing needs it any more: the operator's step (`settle.py`, its tests, the table `platform_operators`), `gate.waited_for`, and the contact lists in the row.
+- This allows more than before in one case: somebody whose address changed between the mail and the complaint is no longer held for marketing at the new address until the event is applied. This and a wait that never ends are what Q-1005 now asks both founders.
+- An event that comes while no key is held at all names no address; the company stays stopped until it is delivered again.
+- Low, check value: `record_key_check` refuses a version that has lost its check value while rows name it.
+- 1,609 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 25 one-line breakages of the new code, one at a time in a copy: all turn a test red; three did not at first and got a test each.
+
 ## Tokens or cost
 Unknown.
 

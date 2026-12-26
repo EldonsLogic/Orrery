@@ -224,6 +224,20 @@ def test_the_check_value_is_written_once_so_a_wrong_key_never_becomes_the_right_
     refused("unavailable", s, again(s, 1))
 
 
+def test_a_check_value_that_was_lost_is_not_made_again_while_rows_name_the_version():
+    """Third read: whatever key is held now would become the right one."""
+    s, token = mailed()
+    post(s, token)
+    was = s.hash_key_checks.pop((T, "key_v1"))
+    for key in (NEW, KEY):
+        with pytest.raises(ValueError):
+            record_key_check(s, T, "key_v1", key)
+    assert (T, "key_v1") not in s.hash_key_checks
+    s.hash_key_checks[(T, "key_v1")] = was  # from the backup
+    assert record_key_check(s, T, "key_v1", NEW) is False and s.hash_key_checks[(T, "key_v1")] == was
+    assert record_key_check(s, T, "key_v2", NEW) is True  # a version no row names
+
+
 def test_the_check_value_is_nobodys_address_hash():
     value = key_check(T, "key_v1", KEY)
     text = "address-hash key check\n%s\nkey_v1" % T
@@ -486,8 +500,8 @@ def test_a_version_counts_as_used_while_a_send_record_or_an_unsubscribe_link_nam
     s, _ = mailed()
     rotate(s)
     assert rows_per_version(s, T) == {
-        "key_v1": {"suppressions": 0, "recipient_claims": 1, "provider_messages": 1, "unsubscribe_tokens": 1},
-        "key_v2": {"suppressions": 0, "recipient_claims": 0, "provider_messages": 0, "unsubscribe_tokens": 0}}
+        "key_v1": {"suppressions": 0, "events_waiting_for_key": 0, "recipient_claims": 1, "provider_messages": 1, "unsubscribe_tokens": 1},
+        "key_v2": {"suppressions": 0, "events_waiting_for_key": 0, "recipient_claims": 0, "provider_messages": 0, "unsubscribe_tokens": 0}}
 
 
 def test_without_a_current_key_nothing_moves():

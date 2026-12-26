@@ -637,5 +637,57 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         self.assertEqual(self._refusals(self._invoice(taxes=[unreadable])), ["uae_standard_rate_unavailable"])
 
 
+class TestOnlyTheVatSitsOnATaxAccountOnceSigned(unittest.TestCase):
+    """Eldon's side's second read of #1027 (High): a second tax as a percentage, a share or an amount
+    per piece on another account of type Tax, beside a right VAT row, is refused once signed."""
+
+    _invoice = TestPostingComparesTheRateOnceTheFileIsReviewed._invoice
+    _refusals = staticmethod(TestPostingComparesTheRateOnceTheFileIsReviewed._refusals)
+
+    @staticmethod
+    def _row(head="VAT 5% - SC", kind="On Net Total", rate=7.0, amount=14.0, **fields):
+        return _record(account_head=head, charge_type=kind, rate=rate, tax_amount=amount,
+                       tax_amount_after_discount_amount=amount, **fields)
+
+    def _cases(self):
+        keyed = _item(item_tax_rate='{"VAT 5% - SC": 15}')
+        return {
+            "7 % on another Tax account": ([_item()], [_vat_row(), self._row()]),
+            "15 % beside a VAT row at 0 %": ([_item(custom_vat_category="Z")], [_vat_row(0.0, 0.0), self._row(rate=15.0)]),
+            "share of another row": ([_item()], [_vat_row(), self._row(kind="On Previous Row Amount", row_id=1)]),
+            "amount per piece": ([_item()], [_vat_row(), self._row(kind="On Item Quantity", rate=2.0, amount=4.0)]),
+            "rate only in item_tax_rate": ([keyed], [_vat_row(), self._row(rate=0.0, amount=30.0)]),
+            "account that cannot be read": ([_item()], [_vat_row(), self._row("Unknown - SC")]),
+        }
+
+    def test_refused_once_signed_and_unchanged_while_unsigned(self):
+        for name, (items, taxes) in self._cases().items():
+            with self.subTest(name=name, signed=False):
+                self.assertEqual(self._refusals(self._invoice(items=items, taxes=taxes)), [])
+        use_signed_vat_copy(self)
+        for name, (items, taxes) in self._cases().items():
+            with self.subTest(name=name, signed=True):
+                self.assertEqual(self._refusals(self._invoice(items=items, taxes=taxes)), [account.OTHER_TAX])
+        wrong = self._invoice(taxes=[_vat_row(15.0, 30.0), self._row()])
+        self.assertEqual(self._refusals(wrong), ["uae_vat_rate_not_standard", account.OTHER_TAX])
+
+    def test_other_types_a_key_without_a_row_and_the_vat_alone_still_post(self):
+        use_signed_vat_copy(self)
+        for name, (items, taxes) in {
+            "7 % freight on Chargeable": ([_item()], [_vat_row(), self._row("Freight - SC")]),
+            "key without a row": ([_item(item_tax_rate=f'{{"VAT 5% - SC": 15, "{VAT_ACCOUNT}": 5}}')], [_vat_row()]),
+            "row at 0 without an amount": ([_item()], [_vat_row(), self._row(rate=0.0, amount=0.0)]),
+            "row at 7 % whose lines say 0": ([_item(item_tax_rate=f'{{"VAT 5% - SC": 0, "{VAT_ACCOUNT}": 5}}')],
+                                             [_vat_row(), self._row(amount=0.0)]),
+            "VAT alone": ([_item()], [_vat_row()]),
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(self._refusals(self._invoice(items=items, taxes=taxes)), [])
+        arabic, english = DOCUMENT_LABELS[account.OTHER_TAX]
+        self.assertIn(account.OTHER_TAX, UNREVIEWED_ARABIC_LABELS)
+        self.assertNotIn("2210", english)
+        self.assertTrue(arabic.strip())
+
+
 if __name__ == "__main__":
     unittest.main()

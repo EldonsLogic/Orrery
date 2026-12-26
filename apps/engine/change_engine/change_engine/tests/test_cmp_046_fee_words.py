@@ -179,7 +179,8 @@ class TestTheRateKindsAreNotTyped(unittest.TestCase):
                 row = _typed(charge_type=kind, rate=1.0, tax_amount=2.0, tax_amount_after_discount_amount=2.0)
                 doc = _invoice(taxes=[_vat_row(), row])
                 self.assertFalse(account.typed_on_tax_account(doc, _engine()))
-                self.assertEqual(_refusals(doc), [])
+                # Not typed, but a second tax row on a Tax account: refused once signed (card 15, A).
+                self.assertEqual(_refusals(doc), [account.OTHER_TAX])
         self.assertTrue(account.typed_on_tax_account(_invoice(taxes=[_vat_row(), _typed()]), _engine()))
 
 

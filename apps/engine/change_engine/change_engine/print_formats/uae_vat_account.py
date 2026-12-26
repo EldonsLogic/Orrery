@@ -32,6 +32,9 @@ Eldon's question "R" (may a company name its own account, with a start date): hi
   (``typed_on_tax_account``, Eldon's item 3 on #1027). Freight and fee accounts have another type,
   or none, and are left to the totals check ("V: B"). Beside a right VAT row such a row gets its own
   code, ``TYPED_BESIDE_VAT``, and the message names it by its description (``typed_row_names``).
+* Once both files are signed, beside the VAT row only the VAT may carry tax on an account of type
+  Tax, or on one that cannot be read (``other_tax_on_tax_account``): the partner's answer to card 15,
+  2026-12-26, option A.
 
 No rate and no account is written here. Standard library and the shared adapter only; this module
 must not import the router or the facts module (both import it).
@@ -65,6 +68,7 @@ UNREADABLE = "uae_vat_rate_unreadable"
 NOT_PERCENTAGE = "uae_vat_row_not_percentage"
 # A typed amount on another tax account beside a right VAT row (rows "3, 5" of the read of #1027).
 TYPED_BESIDE_VAT = "uae_tax_row_typed_beside_vat"
+OTHER_TAX = "uae_tax_row_on_other_tax_account"  # tax beside the VAT row on another account of type Tax
 # The codes whose message names the account number to look for (Eldon's Low 7 on #982).
 NUMBERED = frozenset({NOT_IN_BOOKS, ROW_MISSING, ROWS_SEVERAL, NOT_PERCENTAGE})
 NOT_APPLICABLE = "N/A"  # the engine's mark, kept as None in a line's map
@@ -285,6 +289,20 @@ def typed_row_names(doc: Any, fm: Any) -> list[str]:
     return names
 
 
+def other_tax_on_tax_account(doc: Any, fm: Any, vat_account: Any) -> bool:
+    """True when, beside the VAT row on ``vat_account``, a row with an amount, of any kind (a
+    percentage, a share of another row, an amount per piece), is on another account of type Tax or
+    on one that cannot be read (fail closed): Eldon's side's second read of #1027 (High); the
+    partner chose "refuse it when the invoice is booked, once the files are signed" (card 15, A). A rate that stands only in a line's ``item_tax_rate`` shows as
+    the row's amount, as the engine computes amounts before this check; a row with no amount (every
+    line at 0 or "N/A" under its account) adds no tax and posts. Accounts of another type
+    ("Chargeable", "Expense Account") still post ("V: B")."""
+    company = _get_attr_or_key(doc, "company")
+    return any(_get_attr_or_key(row, "account_head") != vat_account and _has_amount(row)
+               and _account_type(fm, company, _get_attr_or_key(row, "account_head")) in (None, _TAX_TYPE)
+               for row in _get_attr_or_key(doc, "taxes") or [])
+
+
 def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
     """``(rates, None, vat_row)``: each line's VAT rate read from the company's VAT account, and the
     VAT row; otherwise ``(None, code, None)``. An invoice where no tax row and no ``item_tax_rate``
@@ -328,7 +346,8 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
     return rates, None, rows[0]
 
 
-__all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "PINNED_ACCOUNT_FILE",
-           "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "UNREADABLE", "carries_rate", "company_account",
-           "fraction", "item_tax_map", "line_rates", "named_account", "named_number", "parse_account_file",
-           "right_vat_row", "typed_on_tax_account", "typed_row_names"]
+__all__ = ["ACCOUNT_FILE", "NOT_IN_BOOKS", "NOT_NAMED", "NOT_PERCENTAGE", "NUMBERED", "OTHER_TAX",
+           "PINNED_ACCOUNT_FILE", "ROWS_SEVERAL", "ROW_MISSING", "TYPED_BESIDE_VAT", "UNREADABLE", "carries_rate",
+           "company_account", "fraction", "item_tax_map", "line_rates", "named_account", "named_number",
+           "other_tax_on_tax_account", "parse_account_file", "right_vat_row", "typed_on_tax_account",
+           "typed_row_names"]

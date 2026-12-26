@@ -13,7 +13,7 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
    - The store has to state the scope of each role (`RoleInfo.scope_type`, the `scope.type` of the Blueprint). A role for a branch, a warehouse, a department, own records or assigned records does not count, and neither does a role whose scope the store does not state. So an admin of one branch does not read the people and the invite addresses of the others.
    - One role has to be both. An admin of one branch who also holds a plain role for the whole company is refused.
    - This circle is narrower than the one that may end a member's access: ADR-0118 names the owner and the admins and says nothing about scope.
-   - It must be a live human sign-in with a second factor. Everybody else gets a refusal (`MBR-001`) and no name, address or count. Staff accounts, services and agents are refused.
+   - The caller is a person with a live sign-in and a second factor. Everybody else gets a refusal (`MBR-001`) and no name, address or count. Staff accounts, services and agents are refused.
 3. **Which company.** The one the verified token names. The route takes no company, role or person from the request.
 4. **What is shown is true, or nothing is shown.**
    - A person is `active`, `suspended`, or `closed` when their account is switched off or gone. Someone who has left has no membership row and is off the list at once.

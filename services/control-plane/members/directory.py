@@ -48,17 +48,15 @@ def _part(name):
 
 
 def _text(value, limit, mark="") -> str | None:
-    """Text a person typed, without signs that hide or reorder it and with single spaces. With `mark`, each such sign
-    and each space shows as `mark` and nothing is joined. A longer one ends in an ellipsis. None when nothing is left."""
+    """Text a person typed, without signs that hide or reorder it and with single spaces; or with `mark` in the place
+    of each such sign and each space. A longer one ends in an ellipsis. None when nothing is left."""
     _check(isinstance(value, str))
 
     def shown(c):
         if c.isspace():
             return mark or " "
         return mark if c in _INVISIBLE or unicodedata.category(c) in _HIDDEN else c
-    text = "".join(map(shown, value))
-    if not mark:
-        text = " ".join(text.split())
+    text = " ".join("".join(map(shown, value)).split())
     return (text if len(text) <= limit else text[:limit - 1].rstrip() + "…") or None
 
 

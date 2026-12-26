@@ -5,7 +5,7 @@ Keys are (tenant, user) from the verified principal only, never from a request b
 Every check fails closed: a missing identity, a kind with no valid rule, an invalid rule set, a clock value that is
 not a finite number in range, or any store error refuses. Over a limit is the Tool API code `rate_limited`
 (retryable, with `retry_after_s`); the model-call contract has no rate code. The default numbers are proposed
-defaults (accepted as starting values, Q-561; not measured). State is in process memory. A call is atomic: every rule is checked first, then each key's new window is built as a copy and all are published together under the counter lock by one `dict.update` of finished deques, so a failure while building leaves every live counter as it was and no rollback exists to fail (a refused or errored event costs nothing); a multi-instance host uses the shared cache with a per-server fallback on cache outage, every limit divided by the number of servers (Q-562, not built yet)."""
+defaults (accepted as starting values, Q-561; not measured). State is in process memory. A call is atomic: every rule is checked first, then each key's new window is built as a copy and all are published together under the counter lock by one `dict.update` of finished deques, so a failure while building leaves every live counter as it was and no rollback exists to fail (a refused or errored event costs nothing); a host with more than one server uses `sharedlimit.SharedRateLimiter` (Q-562)."""
 from __future__ import annotations
 
 import logging
@@ -126,23 +126,32 @@ class RateLimiter:
             log.warning("rate refusals repeated kind=%s tenant=%s user=%s %s", *ident,
                         " ".join(f"{k}={v}" for k, v in sorted(seen.items())))
 
-    def _admit(self, kind, tenant_id, user_id) -> None:
+    def _rules_for(self, kind, tenant_id, user_id) -> list:
         if not (isinstance(tenant_id, str) and tenant_id.strip() and isinstance(user_id, str) and user_id.strip()):
             raise RateLimited("identity_missing")
         rules = [r for r in self.rules if r.kind == kind] if self._valid and isinstance(kind, str) else []
         if not rules:
             raise RateLimited("policy_missing")
+        return rules
+
+    def _now(self) -> float:
+        """The checked clock (the caller holds the lock)."""
+        now = self.clock()
+        if not (_num(now) and 0 <= now <= MAX_CLOCK_S):
+            raise RateLimited("store_error")
+        now = float(now)
+        if now < self._last - MAX_SKEW_S:
+            self._rebase(now)
+        elif now < self._last:
+            now = self._last
+        self._last = now
+        return now
+
+    def _admit(self, kind, tenant_id, user_id) -> None:
+        rules = self._rules_for(kind, tenant_id, user_id)
         try:
             with self._lock:
-                now = self.clock()
-                if not (_num(now) and 0 <= now <= MAX_CLOCK_S):
-                    raise RateLimited("store_error")
-                now = float(now)
-                if now < self._last - MAX_SKEW_S:
-                    self._rebase(now)
-                elif now < self._last:
-                    now = self._last
-                self._last = now
+                now = self._now()
                 keyed = [(r, (kind, r.scope, float(r.window_s), tenant_id, user_id if r.scope == "user" else ""))
                          for r in rules]
                 for r, key in keyed:  # check every rule before recording any, so a refusal costs nothing

@@ -89,7 +89,7 @@ def _meter(events: list | None = None, **kw) -> GatewayMeter:
 def _regional_meter(events: list | None = None, **kw) -> GatewayMeter:
     """A meter as a regional deployment needs it: platform and tenant layers required, each with a policy."""
     kw.setdefault("default_budget", BIG)
-    meter = _meter(events, required_layers=frozenset({"platform", "tenant"}), **kw)
+    meter = _meter([] if events is None else events, required_layers=frozenset({"platform", "tenant"}), **kw)
     meter.set_platform_budget(BIG)
     return meter
 
@@ -326,6 +326,10 @@ class RouterBudgetTests(StoreHooks, unittest.TestCase):
         for missing in ("hold_ttl_s", "max_attempt_timeout_s", "alert_sink"):  # L5, M5: no silent default
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 MeteredGatewayRouter(**{k: v for k, v in ok.items() if k != missing})
+        sinkless = _regional_meter()
+        sinkless._event_sink = None
+        with self.assertRaises(ValueError):  # fix round 1 of #988: it would acknowledge events nobody sent
+            MeteredGatewayRouter(**{**ok, "meter": sinkless})
         with self.assertRaises(ValueError):
             MeteredGatewayRouter(**{**ok, "hold_ttl_s": 20, "ttl_margin_s": 0})
         with self.assertRaises(ValueError):  # M3: platform and tenant must be required layers
@@ -654,7 +658,7 @@ class FixRound1RouterTests(StoreHooks, unittest.TestCase):
         self.assertEqual(router.execute(_ctx(), code).output, "ok:t_a")  # code calls stay available
 
     def test_regional_tenant_without_a_policy_is_refused(self) -> None:
-        meter = _meter(required_layers=frozenset({"platform", "tenant"}))
+        meter = _meter([], required_layers=frozenset({"platform", "tenant"}))
         meter.set_platform_budget(BIG)
         meter.set_tenant_budget("t_a", BIG)
         calls: list = []
@@ -697,31 +701,38 @@ class FixRound1RouterTests(StoreHooks, unittest.TestCase):
             router.execute(_ctx(session_id="s_victim"), _req(5, 5))
         self.assertEqual((err.exception.reason, err.exception.scope), ("exceeded", "session"))
 
-    def test_a_failed_meter_write_latches_the_store_and_keeps_the_charge(self) -> None:
-        def sink_down(event):
-            raise ConnectionError("event sink down")
+    def test_with_the_event_path_out_every_paid_call_is_answered_and_its_event_sent_once_later(self) -> None:
+        # Fix round 1 of #988, Eldon's answer A: 20 calls, 20 paid, 20 answered, 20 owed; each sent once when the
+        # path is back; another tenant never sees or waits for them.
+        down, written = [True], []
+
+        def sink(event):
+            if down[0] and event["tenant_id"] == "t_a":  # the path of t_a's events is down
+                raise ConnectionError("event sink down")
+            written.append(event)
 
         calls: list = []
         store = self.store()
-        meter = GatewayMeter(price_book=PriceBook(tier_rates=UNIT_RATES), event_sink=sink_down,
+        meter = GatewayMeter(price_book=PriceBook(tier_rates=UNIT_RATES), event_sink=sink,
                              default_budget=BIG, required_layers=frozenset({"platform", "tenant"}))
         meter.set_platform_budget(BIG)
         router = _regional(meter, store, _transport(5, 5, calls))
-        with self.assertRaises(BudgetRefusedError) as err:
-            router.execute(_ctx(), _req(5, 5), call_id="call_m")
-        self.assertEqual((err.exception.reason, err.exception.reservation_released), ("meter_unavailable", False))
-        for _ in range(2):
-            with self.assertRaises(BudgetRefusedError):
-                router.execute(_ctx(), _req(5, 5))
-        self.assertEqual(len(calls), 1)
-        (unsettled,) = router.unsettled_charges(store, "t_a")
-        self.assertEqual((unsettled.stage, unsettled.cost_micro_usd, unsettled.call_id), ("meter", 10, "call_m"))
-        # The owed event is kept whole, so it can be sent unchanged from any process (slice B).
-        self.assertEqual((unsettled.event["type"], unsettled.event["data"]["input_tokens"],
-                          unsettled.event["data"]["cost_micro_usd"]), ("meter.ai_usage", 5, 10))
-        self.assertFalse(router.event_written(store, "t_b", unsettled))  # not another tenant's to lift
-        self.assertTrue(router.event_written(store, "t_a", unsettled))  # after the operator wrote the event once
-        self.assertEqual(router.unsettled_charges(store, "t_a"), ())
+        answers = [router.execute(_ctx(), _req(5, 5), call_id="call_m") for _ in range(20)]
+        self.assertEqual(({a.output for a in answers}, len(calls), self.totals(store, ("tenant", "t_a", "t_a"))[0]),
+                         ({"ok:t_a"}, 20, [200, 200]))
+        self.assertEqual(router.unsettled_charges(store, "t_a"), ())  # nothing latched
+        items = store.owed("t_a")  # kept whole, so any process sends them unchanged
+        self.assertEqual(len(items), 20)
+        self.assertEqual({(i.kind, i.event["type"], i.event["data"]["input_tokens"], i.event["data"]["cost_micro_usd"])
+                          for i in items}, {("event", "meter.ai_usage", 5, 10)})
+        self.assertEqual({i.event["event_id"] for i in items}, {a.metering.event_id for a in answers})
+        self.assertEqual(store.owed("t_b"), ())  # not another tenant's to see
+        self.assertEqual(router.execute(_ctx("t_b"), _req(5, 5)).output, "ok:t_b")  # nor to stop
+        down[0] = False
+        written.clear()
+        self.assertEqual(router.deliver_owed(store, "t_a"), 20)
+        self.assertEqual(sorted(e["event_id"] for e in written), sorted(i.event["event_id"] for i in items))
+        self.assertEqual((router.deliver_owed(store), store.owed("t_a"), len(written)), (0, (), 20))  # once each
 
     def test_alerts_are_never_lost_and_never_turn_a_paid_reply_into_an_error(self) -> None:
         def sink_down(alert):

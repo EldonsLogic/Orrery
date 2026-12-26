@@ -4,7 +4,7 @@
 
 Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large or broken is refused, on
 the demo's own page, or without a word when it does not name the demo. A visitor cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240
-connections, with 200 requests under way, and sends 1,200 requests at once and 60 a second after that. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right
+connections, with 40 requests under way that send something, and sends 1,200 requests at once and 60 a second after that. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right
 passcode still works. A restart of the demo clears the count. All that puts a load on the server comes last, and only when the address has shown that our demo is there.
 
     python3 services/studio/host/check_front.py https://demo.example.com closed
@@ -24,7 +24,8 @@ from urllib.parse import urlsplit
 ONCE = ("strict-transport-security", "content-security-policy", "x-frame-options", "x-content-type-options")  # the service sends them, the front door adds none
 MOST_BYTES = 300 * 1024  # client_max_body_size in nginx.conf
 MOST_LINES, TRIED = 240, 300  # connections of one address: allowed by demo-firewall, and opened here
-MOST_AT_ONCE, BEGUN = 200, 230  # requests of one address under way: allowed by nginx.conf, and begun here
+MOST_AT_ONCE = 200  # requests of one address under way, allowed by nginx.conf; only try_parts.py can hold so many
+MOST_SENDING, BEGUN = 40, 60  # those of them that announce a body: allowed by nginx.conf, and begun here
 PAUSE, WITHIN = 3, 100  # after so many seconds nginx.conf lets 180 more through, so this many over http must all be answered
 CONNECTIONS, EACH = 4, 500  # so many requests for the refused page in one go: more than the 1,200 that nginx.conf lets through at once
 ENDED, OPEN, NO_LINE = 0, "still open, the server did not end the connection", "no connection"  # what became of a connection
@@ -145,9 +146,17 @@ def broken(front: Front) -> list:
             front.ask("GET /demo/ HTTP/2.0"), front.ask("GET /refused"), front.ask("GET /demo/", plain=True), front.ask("GET /demo/", f"X-Long: {'a' * 10_000}\r\n")]
 
 
+OVER_HTTPS = [1] * 9 + [0, 1]  # which of the answers to `broken` come over https: all but the one to http on the port for https
+
+
 def own_page(answers: list, words: bytes) -> list:
     """For each answer: is it the demo's own page with these words, in both languages?"""
     return [words in body and b'<p lang="ar" dir="rtl">' in body and b"nginx" not in body.lower() for _, _, body in answers]
+
+
+def https_only(answers: list) -> list:
+    """How often each answer tells the browser to come over https only: once, and never over http."""
+    return [sum(name == ONCE[0] for name, _ in headers) for _, headers, _ in answers]
 
 
 def refuse(front: Front):
@@ -155,12 +164,12 @@ def refuse(front: Front):
     seen = [status for status, _, _ in said]
     yield ("a request that is too large is refused, one to the pages already above 1 KB, and so is one that is broken, too long, of an unknown kind, or http "
            "on the port for https"), seen == [413, 413, 400, 400, 414, 405, 501, 505, 404, 400, 400], seen
-    own = own_page(said, REFUSED)
-    yield "and each time the demo's own page says so, in both languages", all(own), own
+    own, told = own_page(said, REFUSED), https_only(said)
+    yield "and each time the demo's own page says so, in both languages, and over https that the browser comes over https only", all(own) and told == OVER_HTTPS, f"{own}, {told}"
     said = [front.ask("POST /", f"Content-Length: {MOST_BYTES + 1}\r\n", port=80), front.ask("GET /.well-known/acme-challenge/none", port=80), front.ask("TRACE /", port=80),
             front.ask("GET /", "Transfer-Encoding: unknown\r\n", port=80), front.ask("GET /", f"X-Long: {'a' * 10_000}\r\n", port=80)]
-    seen, own = [status for status, _, _ in said], own_page(said, REFUSED)
-    yield "over http the same page", seen == [413, 404, 405, 501, 400] and all(own), f"{seen}, {own}"
+    seen, own, told = [status for status, _, _ in said], own_page(said, REFUSED), https_only(said)
+    yield "over http the same page", seen == [413, 404, 405, 501, 400] and all(own) and not any(told), f"{seen}, {own}, {told}"
     # Not one byte: an answer to the oldest kind of request (without HTTP/1.1) would be a page without a status.
     other, long = b"Host: other.example\r\n", b"GET /" + b"a" * 10_000 + b" HTTP/1.1\r\n"
     seen = [front.send(said + b"\r\n", port=port, plain=True) for port in (443, 80)
@@ -172,8 +181,9 @@ def refuse(front: Front):
 
 def closed(front: Front):
     said = [front.ask("GET /demo/"), *broken(front)]
-    seen, own = [status for status, _, _ in said], own_page(said, CLOSED)
-    yield "a closed demo says that it is closed, also to a request that is refused", seen == [503] * len(said) and all(own), f"{seen}, {own}"
+    seen, own, told = [status for status, _, _ in said], own_page(said, CLOSED), https_only(said)
+    yield ("a closed demo says that it is closed, also to a request that is refused, and over https that the browser comes over https only",
+           seen == [503] * len(said) and all(own) and told == [1, *OVER_HTTPS], f"{seen}, {own}, {told}")
 
 
 def ours(front: Front):
@@ -196,7 +206,7 @@ def share(front: Front):
     yield f"one address holds at most {MOST_LINES} connections", MOST_LINES - 60 <= len(held) <= MOST_LINES, f"{len(held)} of {TRIED}"
     time.sleep(2)  # until the server knows that these are gone
     waiting, refused = front.begin(BEGUN)
-    yield f"and has at most {MOST_AT_ONCE} requests under way", MOST_AT_ONCE - 20 <= waiting <= MOST_AT_ONCE and refused, f"{waiting} of {BEGUN}, {refused} refused"
+    yield f"and has at most {MOST_SENDING} requests under way that send something", MOST_SENDING - 5 <= waiting <= MOST_SENDING and refused, f"{waiting} of {BEGUN}, {refused} refused"
 
 
 def limit(front: Front):

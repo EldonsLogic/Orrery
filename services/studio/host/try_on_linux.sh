@@ -49,7 +49,7 @@ outside() {
   ip addr add 198.51.100.1/24 dev to-google; ip addr add 203.0.113.1/24 dev to-visitors
   ip link set to-google up; ip link set to-visitors up
   ip -n google addr add 198.51.100.2/24 dev eth0; ip -n google addr add 169.254.169.254/32 dev eth0; ip -n google addr add 1.1.1.1/32 dev eth0
-  for n in 7 8 $(seq 20 39); do ip -n visitors addr add "203.0.113.$n/24" dev eth0; done
+  for n in 7 8 $(seq 20 39) $(seq 60 135); do ip -n visitors addr add "203.0.113.$n/24" dev eth0; done
   for ns in google visitors; do ip -n "$ns" link set lo up; ip -n "$ns" link set eth0 up; done
   ip route replace 169.254.169.254/32 dev to-google src 198.51.100.1  # as at Google: not on the server, one step away
   ip route replace 1.1.1.1/32 dev to-google src 198.51.100.1  # the address that check_way_out.py tries: here it is our own stand-in
@@ -148,7 +148,7 @@ printf 'https://alert.example.test/hook/%s' "$(openssl rand -hex 16)" > "$WORK/s
 printf 'a real key would stand here %s' "$(openssl rand -hex 16)" > "$WORK/secrets/ANTHROPIC_API_KEY"  # the load run must never ask for it
 for s in "$WORK"/secrets/*; do cat "$s"; echo; done > "$WORK/secret-values"
 { cat "$WORK/secret-values"; echo "$WORDS"; echo "Al Noor"; echo "a wrong one, on purpose"; echo "proxy check, not a passcode"
-  for n in 7 8 $(seq 20 39) 50 51; do echo "203.0.113.$n"; done; } > "$WORK/needles"
+  for n in 7 8 $(seq 20 39) 50 51 $(seq 60 135); do echo "203.0.113.$n"; done; } > "$WORK/needles"
 cat > /usr/local/bin/gcloud <<'STAND_IN'
 #!/bin/sh
 # Stands in for Google's program: the two calls of the demo, answered only when the metadata address can be reached, as at Google.
@@ -277,7 +277,8 @@ proof "names, https, size, an invented address, the share of one address (check_
 ulimit -n 20000
 own_page() {  # the service does not answer: the front door says so in both languages, without its own name
   systemctl stop demo; visitor curl -sS -m 10 -D "$WORK/own-headers" -w '%{http_code}\n' "https://$TRY_HOST/demo/" | tee "$WORK/own"; systemctl start demo; cat "$WORK/own-headers"; wait_up || return 1
-  grep -q "The demo is busy" "$WORK/own" && grep -q "مشغول" "$WORK/own" && grep -qx 502 "$WORK/own" && ! grep -qi nginx "$WORK/own" && grep -qi "content-security-policy: default-src 'none'" "$WORK/own-headers"
+  grep -q "The demo is busy" "$WORK/own" && grep -q "مشغول" "$WORK/own" && grep -qx 502 "$WORK/own" && ! grep -qi nginx "$WORK/own" && grep -qi "content-security-policy: default-src 'none'" "$WORK/own-headers" \
+    && [ "$(grep -ci '^strict-transport-security: max-age=31536000' "$WORK/own-headers")" = 1 ]
 }
 proof "while the service starts again a judge reads that the demo is busy, in both languages" own_page
 proof "a crowd (try_parts.py)" visitor python3 "$HERE/try_parts.py" crowd
@@ -531,6 +532,13 @@ proof "  while it is closed and no message gets out, words that are 30 days old 
 opens() { echo "2000-01 204472320000" > /var/lib/demo/sent; rm -f /run/demo/month; systemctl start demo-watch; ls /var/lib/demo; cat /var/lib/demo/sent; wait_up; }
 proof "a new month opens it again by itself" opens
 systemctl stop demo-watch.timer
+together() {  # a run by hand while the other one is under way, at the turn of a month
+  local start other said=0
+  flock /run/demo/lock sleep 5 & sleep 1; start=$SECONDS; systemctl start demo-watch || said=1; echo "waited $((SECONDS - start)) seconds"; [ $((SECONDS - start)) -ge 3 ] || said=1; wait $!
+  echo "2000-01 5" > /var/lib/demo/sent; rm -f /run/demo/month
+  /usr/local/sbin/demo-watch & other=$!; systemctl start demo-watch || said=1; wait $other || said=1; cat /var/lib/demo/sent; return $said
+}
+proof "two runs of the watch at the turn of a month: one waits for the other, and neither reports a failure" together
 disk_full() {  # the watch on a system disk without room, while the month is nearly used up
   local said=0; truncate -s 4M "$WORK/small"; mkfs.ext4 -q -F "$WORK/small" && mount "$WORK/small" /var/lib/demo && chmod 755 /var/lib/demo || return 1
   dd if=/dev/zero of=/var/lib/demo/filled bs=1k 2> /dev/null; echo x 2> /dev/null > /var/lib/demo/more && { echo "there is still room"; said=1; }
@@ -660,6 +668,12 @@ commands() {
   ! grep -naF -f "$WORK/secret-values" -e 'Al Noor' -e "$WORDS" "$WORK/ps"
 }
 proof "no secret and no word of a judge in any command line that ran" commands
+google_folder() {  # the runbook's look into the folder of Google's program (C9); gcloud is a stand-in here, so the file is ours
+  local folder=/root/.config/gcloud/logs look; look=$(grep -m1 -F 'grep -rlaF -f <(' "$HERE/RUNBOOK.md"); mkdir -p $folder; echo "Running [gcloud.secrets.versions.access]" > $folder/try.log
+  bash -c "$look" | tee "$WORK/look-1"; cat "$WORK/secrets/DEMO_ALERT_URL" >> $folder/try.log; bash -c "$look" | tee "$WORK/look-2"; rm -r /root/.config/gcloud
+  [ "$(cat "$WORK/look-1")" = "ended with 1" ] && [ "$(cat "$WORK/look-2")" = "$folder/try.log"$'\n'"ended with 0" ]
+}
+proof "the runbook's look into the folder of Google's program finds a secret there, and names the file only" google_folder
 where_secrets_lie() {
   local shown=0 s place; local -A lying=()
   docker inspect demo > "$WORK/inspect"

@@ -37,6 +37,9 @@ case ${1:-} in
       echo "OPEN."; exit 0
     fi ;;
 esac
+# One run at a time: the timer's and one by hand would take each other's files away (month.new, sent.new) and report a failure that is none.
+exec 9> /run/demo/lock
+flock -w 60 9 || { echo "demo-watch: another run does not end, so this one did nothing" >&2; exit 1; }
 set +e  # from here on each step says itself what went wrong, and the next one is done all the same
 
 healthy  # the service deletes words that are 30 days old when it is asked something, and a closed front door asks nothing
@@ -46,11 +49,12 @@ month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
 known=$(cat /run/demo/month 2> /dev/null || sed 's/ .*//' /var/lib/demo/sent 2> /dev/null)
 waits=""
 if [ "${1:-}" = open ] || [ "$known" != "$month" ]; then
-  # The new month is written down only when its count has started, in memory here and on the disk below. So a start that goes wrong is tried again each minute.
+  # The new month is written down only when its count has started, in memory here and on the disk below. So a start that goes wrong is tried again each minute,
+  # also the one of "open" within the same month: "again" is no month.
   if echo "$month" > /run/demo/month.new && nft reset quota inet demo sent > /dev/null && mv /run/demo/month.new /run/demo/month; then
     [ -s $closed ] || rm -f $closed
     rm -f /run/demo/told-traffic /run/demo/told-half
-  else waits=yes; failed "the count of the month does not start again"; fi
+  else waits=yes; echo again > /run/demo/month; failed "the count of the month does not start again"; fi
 fi
 counted=$(nft -j list quota inet demo sent | sed -n 's/.*"bytes": \([0-9]*\), "used": \([0-9]*\).*/\1 \2/p')
 if [ -n "$counted" ]; then

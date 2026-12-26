@@ -5,7 +5,7 @@ import copy
 import pytest
 from authz_world import World, args_for, code
 
-from toolapi.authorize import _paid
+from toolapi.made_of import paid
 from toolapi.check import check_tool_api
 from toolapi.generate import generate_tool_api
 
@@ -437,7 +437,7 @@ def test_the_shared_item_never_shows_what_the_company_pays(bp, tmp_path):
 def test_a_shape_that_is_not_plain_stays_out_of_a_shared_record(shape):
     """Also under a listed number's name: the value of the stock is not the stock."""
     props = {"id": {"type": "string", "pattern": "x"}, "total_stock": shape, "colour": shape, "unit": {"type": "string"}}
-    assert _paid({"properties": props}) == {"total_stock", "colour"}
+    assert paid(props) == {"total_stock", "colour"}
 
 
 def test_two_roles_with_different_scopes_share_the_item_list(bp, tmp_path):

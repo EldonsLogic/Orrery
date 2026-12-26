@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from .gen_util import is_transition_tool
-from .made_of import UNKNOWN, rows_of
+from .made_of import UNKNOWN, Hidden, rows_of
 from .result import SET_VERSION, canonical
 
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")
@@ -86,6 +86,17 @@ def _marks(fields: dict, add, p) -> None:
             if not (isinstance(made, list) and all(isinstance(x, str) and (x == UNKNOWN or x in fields) for x in made)
                     and made == sorted(set(made))):
                 add("TAPI-SHAPE-005", f"{p}/{name}/x-made-of", "must list what the field is made of")
+
+
+def check_rings(tools: list, add) -> None:
+    """A field that leads back to itself, over the whole set, must carry `*` beside the names."""
+    try:
+        plan = Hidden(t for t in tools if isinstance(t, dict))
+        for entity, name in plan.rings():
+            if UNKNOWN not in plan.marked[entity, name]:
+                add("TAPI-SHAPE-005", f"/tools/{entity}.get/{name}/x-made-of", "is made of itself and must say `*`")
+    except (KeyError, TypeError, AttributeError, ValueError):
+        add("TAPI-SHAPE-005", "/tools", "what the fields are made of cannot be read")
 
 
 def _row_tables(t, props: dict, add, p) -> None:

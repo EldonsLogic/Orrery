@@ -8,10 +8,10 @@ from authz_world import World, args_for, code
 from test_authorize_fields import HIDE, PRICE, entity, mark, order, role, why, world
 from test_authorize_table import PLANS, names, plan
 
-from privacy.fields import filter_result
-from toolapi.authorize import _paid
+from privacy.fields import WITHHELD, filter_result
 from toolapi.check import check_tool_api
 from toolapi.generate import generate_tool_api
+from toolapi.made_of import Hidden, paid
 
 TOTALS = {"subtotal", "vat_amount", "total_amount"}
 SUMS = {f: PRICE for f in TOTALS}
@@ -63,6 +63,16 @@ def test_a_hidden_price_on_a_line_hides_what_is_counted_with_it(bp, tmp_path, ho
         assert not TOTALS & set(got) and got["lines"] == [{"quantity": "2", "weight": "8"}] and got["notes"] == "n", tool
         got = seen(w, "boss", tool, "SO")
         assert TOTALS <= set(got) and got["lines"] == [line], tool
+
+
+def test_a_hidden_table_hides_what_is_counted_over_its_rows(mini, tmp_path):
+    role(mini, "accountant")["permissions"] = [{"entity": "sales_order", "actions": ["read"], "hiddenFields": ["lines"]}]
+    add(mini, "sales_order", "weight", "decimal")
+    add(mini, "sales_order", "freight", made=["weight"])  # the plan says of what, and the rows count too
+    w = World(mini, tmp_path)
+    w.member("books", "accountant")
+    w.data.put("sales_order", "SO", order_date="2030-01-15", lines=[{"item_name": "Pen", "selling_price": PRICE}], weight="8", freight=PRICE, **SUMS)
+    assert set(seen(w, "books", "sales_order.get", "SO")) == {"id", "version", "order_date", "weight"}
 
 
 def test_the_order_of_the_fields_in_the_plan_does_not_matter(bp, tmp_path):
@@ -189,7 +199,7 @@ def test_a_plan_without_hidden_fields_shows_what_it_showed(tmp_path, name):
                 continue
             w.data.put(e["id"], "IN", owner=user, assignees=(user,), places=inside[:1])
             w.data.result = {**fill(get["output_schema"]), "id": "IN", "version": 1}
-            gone = _paid(get["output_schema"]) if e["id"] == "item" and r["scope"]["type"] != "company" else set()
+            gone = paid(get["output_schema"]["properties"]) if e["id"] == "item" and r["scope"]["type"] != "company" else set()
             assert names(seen(w, user, f"{e['id']}.get", "IN")) == {
                 n for n in names(w.data.result) if n.partition(".")[0] not in gone}, (r["id"], e["id"])
             shown += 1
@@ -215,6 +225,36 @@ def test_a_field_that_does_not_say_what_it_is_made_of(mini, tmp_path, bad):
     w.service = w.make_service(w.plans["t-a"].tools)
     if bad in (None, ["ghost"]):
         assert "order_date" not in seen(w, "keeper", "sales_order.get", "SO") and "order_date" in seen(w, "boss", "sales_order.get", "SO")
+
+
+def test_a_row_and_a_table_that_do_not_say_it_are_refused_and_hidden(mini, tmp_path):
+    defs = json.loads(json.dumps(generate_tool_api(mini).definition_set()))
+    lines = next(t for t in defs["tools"] if t["name"] == "sales_order.get")["output_schema"]["properties"]["lines"]
+    del lines["items"]["properties"]["item_name"]["x-made-of"]
+    assert "TAPI-SHAPE-005" in {i.code for i in check_tool_api(defs)}
+    # a customer made of an order whose rows do not say what they are made of: they may be made of the hidden price
+    entity(mini, "customer")["fields"] += [{"id": "last_order", "type": "link", "target": "sales_order", "labels": {
+        "ar": "طلب", "en": "Last order"}}]
+    add(mini, "customer", "last_value", made=["last_order"])
+    role(mini, "warehouse_keeper")["permissions"].append({"entity": "customer", "actions": ["read"]})
+    role(mini, "warehouse_keeper")["permissions"][0]["hiddenFields"] = []
+    role(mini, "warehouse_keeper")["permissions"][1]["hiddenFields"] = ["order_date"]
+    tools = generate_tool_api(mini).tools
+    order = next(t for t in tools if t["name"] == "sales_order.get")["output_schema"]["properties"]
+    whole = Hidden(tools).of(("warehouse_keeper",))["sales_order"]
+    del order["lines"]["x-rows-of"]
+    assert "lines.item_name" not in whole and "lines.item_name" in Hidden(tools).of(("warehouse_keeper",))["sales_order"]
+
+
+def test_a_link_to_another_record_is_not_made_by_code(mini, tmp_path):
+    """A relation that is no table, single or many: a person picks it, so it stays with whom something else is hidden."""
+    entity(mini, "customer")["relations"] = [
+        {"id": rid, "target": "item", "cardinality": many, "kind": "reference", "labels": {"ar": "صنف", "en": rid}}
+        for rid, many in (("likes", "one"), ("wants", "many"))]
+    w = World(mini, tmp_path)
+    w.member("rep", "sales_rep")
+    w.data.put("customer", "C", owner="rep", customer_name="Sample", likes="PEN", wants=["PEN"], credit_limit=PRICE)
+    assert set(seen(w, "rep", "customer.get", "C")) == {"id", "version", "customer_name", "likes", "wants"}
 
 
 # ---- the second filter: chat, search and the live feed ------------------------------------------------------------------
@@ -248,6 +288,36 @@ def test_the_filter_knows_what_another_record_hides_when_it_gets_all_the_tools(b
     assert shown("sales_order.list", order, "sales_rep") == {"id": "SO"} and shown("sales_order.list", order, "owner") == order
     item = {"id": "PEN", "total_stock": "9", "selling_price": PRICE}
     assert shown("item.list", item, "warehouse_keeper") == {"id": "PEN", "total_stock": "9"}
+
+
+def test_the_filter_keeps_what_the_platform_says_of_its_own_work(mini):
+    """The file of an export is no value of the record: it stays with a person from whom a field is hidden."""
+    role(mini, "sales_rep")["permissions"][0]["actions"].append("export")
+    tools = {t["name"]: t for t in generate_tool_api(mini).tools}
+    done = {"file_id": "F-1", "row_count": 3}
+    for plan_of_all in (None, tools.values()):
+        assert filter_result(tools["customer.export"], ("sales_rep",), done, plan_of_all) == done
+
+
+def test_the_filter_follows_the_rule_of_the_tool_itself_too(mini):
+    """A rule that stands in the list and not in `get` cannot come from the generator; it still hides."""
+    tools = {t["name"]: t for t in copy.deepcopy(generate_tool_api(mini).tools)}
+    tools["customer.list"]["field_access"]["hidden_by_role"]["owner"] = ["vat_number"]
+    row = {"id": "C", "customer_name": "Sample", "vat_number": "3"}
+    shown = filter_result(tools["customer.list"], ("owner",), {"rows": [row]}, tools.values())
+    assert shown == {"rows": [{"id": "C", "customer_name": "Sample"}]}
+
+
+def test_the_filter_with_one_tool_hides_what_a_link_may_tell(mini):
+    """It does not know the rules on the other record, so a link tells something as soon as this record hides anything."""
+    add(mini, "customer", "fav_price", made=["fav_item"])
+    entity(mini, "customer")["fields"].append(
+        {"id": "fav_item", "type": "link", "target": "item", "labels": {"ar": "صنف", "en": "Item"}})
+    tools = {t["name"]: t for t in generate_tool_api(mini).tools}
+    row = {"id": "C", "customer_name": "Sample", "fav_price": PRICE}
+    assert filter_result(tools["customer.get"], ("sales_rep",), row) == {"id": "C", "customer_name": "Sample"}
+    assert filter_result(tools["customer.get"], ("owner",), row) == row
+    assert filter_result(tools["customer.get"], ("sales_rep",), row, [{"entity": "item", "name": "item.get"}]) == dict(WITHHELD)
 
 
 # ---- one truth for a role that hides a field and may not read the record ------------------------------------------------

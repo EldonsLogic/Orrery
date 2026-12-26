@@ -15,31 +15,22 @@ someone can prove the scope was applied: an export with a narrower scope than th
 
 A field rule counts on the record and on the rows inside it (`lines.unit_price`). What one of the caller's roles hides
 stays hidden, whichever role gives the tool and whether or not that role may read the record. What code makes out of
-something hidden (a total, a margin) is hidden with it, and so is what the plan does not explain (`made_of.py`). The item list is shared: whoever may read items reads all of them (`SHARED`).
-What a caller does not get of a record stays out of the rows of a document made of it too."""
+something hidden (a total, a margin) is hidden with it, and so is what the plan does not explain. `made_of.py` answers this
+once over the whole plan. The item list is shared: whoever may read items reads all of them (`SHARED`). What a caller does
+not get of a record stays out of the rows of a document made of it too."""
 from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
-from functools import partial
+from functools import cached_property, partial
 from typing import Callable, Mapping, Protocol
 
-from .classify import tokens
-from .made_of import NOT_PRICED, rows_of, with_made
+from .made_of import SHARED, Hidden, paid, rows_of, rules
 from .result import canonical
 from .transition_call import narrow_transition
 
 CODES = ("permission_denied", "not_found", "unauthenticated", "invalid_arguments")
 PLACES = ("branch", "warehouse", "department")
-# Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
-# lists stay out until a plan can say which prices are buying prices or one customer's own.
-SHARED = frozenset({"item"})
-# What a caller with a narrow scope gets of a shared record besides plain fields. The plan has no mark for a buying price,
-# so a number that is not listed here stays out, and so does a plain field whose name holds one of the words in `_PAID`.
-_KEPT = frozenset({"id", "version", "selling_price"})
-_NUMBERS = NOT_PRICED["item"]
-_PAID = frozenset({"cost", "costs", "buy", "buying", "purchase", "purchasing", "valuation", "landed", "margin", "markup",
-                   "price", "prices", "supplier", "suppliers", "vendor", "vendors"})
 
 
 class Denied(Exception):
@@ -138,15 +129,6 @@ def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
     return None if isinstance(value, (dict, list, tuple)) else value
 
 
-def _paid(record: dict) -> set:
-    """Fields of a shared record (its schema) that could tell what the company pays, or whom. Plain are text, choices,
-    dates and yes or no; money, other numbers, links, files (all with a pattern or no text at all) and rows are not."""
-    def plain(f: str, s: dict) -> bool:
-        return s.get("type") == "boolean" or s.get("type") == "string" and ("pattern" not in s or f in _NUMBERS)
-    return {f for f, s in record["properties"].items()
-            if f not in _KEPT and (not plain(f, s) or set(tokens(f)) & _PAID)}
-
-
 class ToolAuthorizer:
     def __init__(self, *, access, plans: Callable[[str], AppliedPlan], records: RecordReader):
         """`access.role_ids(req)`: the caller's live roles or `Denied`."""
@@ -189,7 +171,7 @@ class _Check:
         scope, entity = self.scope(mine, roles), mine["entity"]
         if entity is None:
             # reports, metrics and lists of the platform: their rows name no record that could be checked here
-            if scope != COMPANY or self.hides_anything():
+            if scope != COMPANY or any(self.hidden.of(self.held).values()):
                 raise Denied("scope_not_provable")
             hidden = frozenset()
         else:
@@ -238,30 +220,23 @@ class _Check:
     def shared(tool: dict) -> bool:
         return tool["entity"] in SHARED and tool["name"].rpartition(".")[2] in ("get", "list")
 
-    @staticmethod
-    def rules(tool: dict, roles: tuple, rule: str = "hidden_by_role") -> set:
-        return {f for r in roles for f in tool["field_access"][rule].get(r, [])}
-
-    def hides_anything(self) -> bool:
-        return any(self.rules(t, self.held) for t in self.plan.tools if t["entity"] is not None)
+    @cached_property
+    def hidden(self) -> Hidden:
+        return Hidden(self.plan.tools)
 
     def check_fields(self, tool: dict, roles: tuple, args: dict) -> frozenset:
         """The fields to keep from this caller. Every role of the caller counts, not only those that give this tool; a
         locked field is one that a role giving this tool may not write."""
-        reader = self.tool(f"{tool['entity']}.get")
-        ruled, fixed = self.rules(reader, self.held), self.rules(tool, roles, "read_only_by_role")
-        record = reader["output_schema"]
-        paid = _paid(record) if tool["entity"] in SHARED and COMPANY not in self.scopes(tool, roles) else set()
-        for name, table in record["properties"].items():
-            if rows_of(table) is not None:
-                made_of = table.get("x-rows-of")
-                if not isinstance(made_of, str) or not made_of:
-                    raise Denied("tool_unreadable")
-                ruled |= {f"{name}.{f}" for f in self.kept_from(made_of, tool, roles, table["items"])}
-        shown_less = with_made(record, ruled | paid, tool["entity"], anything=self.hides_anything(),
-                               hides=lambda entity: self.link_tells(entity, tool, roles))
-        # the answer to a change shows no more than `get`; what the person typed there is not refused
-        hidden = shown_less if self.shared(tool) else shown_less - (paid - ruled)
+        entity, fixed = tool["entity"], rules(tool, roles, "read_only_by_role")
+        record = self.tool(f"{entity}.get")["output_schema"]["properties"]
+        for table in record.values():
+            if rows_of(table) is not None and not (isinstance(table.get("x-rows-of"), str) and table["x-rows-of"]):
+                raise Denied("tool_unreadable")
+        narrow = self.hidden.narrow(self.held, tool, roles)
+        shown_less = hidden = self.hidden.of(self.held, narrow)[entity]
+        if entity in narrow and not self.shared(tool):
+            # the answer to a change shows no more than `get`; what the person typed there is not refused
+            hidden = shown_less - (paid(record) - self.hidden.of(self.held)[entity])
         given = list(_names(args))
         names = {n for n, _, _ in given}
         asked = {at.rpartition("/")[0] for n, at, _ in given if n in hidden}
@@ -277,27 +252,7 @@ class _Check:
                 table, _, field = name.partition(".")
                 if field and table in args and field in tool["input_schema"]["properties"][table]["items"]["properties"]:
                     raise Denied("rows_incomplete", fields=[f"/{table}"])
-        return frozenset(shown_less)
-
-    def kept_from(self, entity: str, tool: dict, roles: tuple, row: dict | None = None) -> set:
-        """What this caller does not get of another record, for rows made of it (`row`, their schema) and for values read
-        through a link to it: what any of the caller's roles hides there, and of a shared record what the company pays
-        when the scope there is narrow. Who may not read the record itself is judged by the scope on the document. The
-        rules on rows of an entity without tools are in the document's own `field_access`."""
-        own = next((self.tool(t["name"]) for t in self.plan.tools if t["name"] == f"{entity}.get"), None)
-        hidden, record = self.rules(own, self.held) if own else set(), row or (own and own["output_schema"])
-        if entity in SHARED and record:
-            readers = tuple(r for r in self.held if own and r in own["requires"]["roles"])
-            if COMPANY not in (self.scopes(own, readers) if readers else self.scopes(tool, roles)):
-                hidden |= _paid(record)
-        return hidden
-
-    def link_tells(self, entity: str, tool: dict, roles: tuple) -> bool:
-        """Could a value read through a link to this entity tell something hidden from the caller? Who may not read the
-        record at all counts as one from whom its rules hide something, whichever role they name."""
-        own = next((self.tool(t["name"]) for t in self.plan.tools if t["name"] == f"{entity}.get"), None)
-        unread = own is not None and not set(self.held) & set(own["requires"]["roles"])
-        return bool(self.kept_from(entity, tool, roles)) or unread and any(own["field_access"]["hidden_by_role"].values())
+        return shown_less
 
     def check_records(self, tool: dict, scope: _Scope, hidden: frozenset, args: dict, stored) -> None:
         entity, action = tool["entity"], tool["requires"]["permission"]["action"]

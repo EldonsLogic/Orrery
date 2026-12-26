@@ -71,3 +71,14 @@ Tool and model: claude-code / claude-opus-5-6. One test per kind of value was wr
 - Low: the `hiddenFields` of a role count also when that role may not read the record; the contract, ADR-0153 and the code say the same.
 - Low: the test for a second place rule in the live feed also finds one that asks the shared rule and decides by itself too, or reads the places by name in a text.
 - Found while testing and closed: a value read through a link to a record that the person may not read at all.
+
+## 2026-12-27: the read of f9ab70396 (one Medium, three Lows)
+Tool and model: claude-code / claude-opus-5-6. Each point first failed on f9ab70396 (26 new cases).
+- Medium: a link counted only when the linked record had a rule of its own, so a value two links away from a hidden price was shown. What a person may not see is now one answer over the whole plan (`Hidden` in `services/operate/toolapi/made_of.py`): records, rows and links are one graph, walked once. The tool calls, search and the chat ask it; the three places that followed steps by themselves are gone.
+- A slow second reading of ADR-0153 from the Blueprint (`services/operate/tests/toolapi/hidden_reference.py`) is compared with it on random plans, with rings and without, for every role and every two roles. 3,000 plans agreed in a local run; the test runs 160, and 12 through every place a value can show.
+- Low: a value that leads back to itself counts as one whose origin the plan does not say; a stored set with such a ring and no `*` is refused.
+- Low: the list of what is lost is for one role; ADR-0153 item 14 now says what a second role adds.
+- Low: tests for the guards that had none.
+- What item 11 keeps back of an item now holds in search and in the chat's filter too.
+- The answers of the four sample plans for every role and every two roles (614 shown, 270 refused) are the same as before.
+- Time, trading plan, on one laptop: one decision 0.36 ms (before 0.20), a whole call 1.6 ms (before 1.2).

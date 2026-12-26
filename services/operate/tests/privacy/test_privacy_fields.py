@@ -43,7 +43,7 @@ def test_hidden_by_any_caller_role_is_dropped():
 def test_a_hidden_field_of_a_row_is_dropped_from_the_rows_only():
     typed = {"type": "string", "x-made-of": []}
     row = {"type": "object", "properties": {"note": typed, "city": typed}}
-    schema = {"type": "object", "properties": {**ROW["properties"], "note": typed, "trips": {"type": "array", "items": row}}}
+    schema = {"type": "object", "properties": {**ROW["properties"], "note": typed, "trips": {"type": "array", "x-rows-of": "trip", "items": row}}}
     get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}}}
     rows = {**get, "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": schema}}}}
     record = {"id": "EMP-7", "note": "shown", "trips": [{"note": "CANARY", "city": "Jeddah"}]}
@@ -112,8 +112,11 @@ class Script:
 
 
 class Tools:
+    def __init__(self, record=RECORD):
+        self.record = record
+
     def call(self, req):
-        return ToolResponse("ok", dict(RECORD), audit_id="aud_1")
+        return ToolResponse("ok", dict(self.record), audit_id="aud_1")
 
 
 def _reply(text="", calls=()):
@@ -139,6 +142,24 @@ def test_canary_values_never_reach_the_model():
                     "966551234567", "me@example.com"):
         assert planted not in blob
     assert "Sara" in blob and "pd" in model.requests[1].data[0].flags
+
+
+def test_the_chat_knows_what_the_other_records_of_the_plan_hide():
+    """A perk made of a link to a grade, whose step this role may not see: both definitions are the tenant's."""
+    schema = copy.deepcopy(ROW)
+    schema["properties"].update(grade={"type": "string", "x-entity-ref": "grade", "x-made-of": []},
+                                perk={"type": "string", "x-made-of": ["grade"]})
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+    grade = {**EMPLOYEE_GET, "name": "grade.get", "entity": "grade", "output_schema": {"type": "object", "properties": {
+        "id": {"type": "string", "x-made-of": []}, "step": {"type": "string", "x-made-of": []}}}}
+    for hides, sent in (({}, True), ({"hr": ["step"]}, False)):
+        both = [get, {**grade, "field_access": {"hidden_by_role": hides, "read_only_by_role": {}}}]
+        model = Script(_reply("", [("employee.get", {"id": "EMP-7"})]), _reply("done"))
+        tools = Tools({**RECORD, "perk": "CANARY-PERK"})
+        AgentLoop(model=PrivacyModelPort(model, "SA"), tools=tools, allow=resolve_allowlist(both, ("hr",)), limits=Limits(),
+                  clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore()).run(
+            caller=Caller("t_acme", "u_1", ("hr",), "s1"), run_id="run_1", user_text="hello", instructions="SYS")
+        assert ("CANARY-PERK" in repr(model.requests)) is sent and "Sara" in repr(model.requests)
 
 
 def test_canary_egypt_run_makes_no_model_call():

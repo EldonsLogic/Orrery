@@ -117,11 +117,31 @@ def test_a_value_that_may_be_made_of_what_another_record_hides_is_not_searched_o
     d["field_access"]["hidden_by_role"] = {}
     d["output_schema"]["properties"]["rows"]["items"]["properties"]["department"]["x-made-of"] = ["*"]
     other = {"name": "budget.get", "kind": "read", "entity": "budget", "requires": {"roles": ["hr"]},
+             "output_schema": {"properties": {"amount": {"type": "number", "x-made-of": []}}},
              "field_access": {"hidden_by_role": {"hr": ["amount"]}, "read_only_by_role": {}}}
     rec = Recording(_backend(), lie=True)
     assert _svc(rec, defs=(d, other)).search(P(), "sales") == [] and "department" not in rec.queries[0].fields
     assert all("department" not in h.fields for h in _svc(defs=(d, other)).search(P(), "omar"))
     assert [h.fields["department"] for h in _svc(defs=(d,)).search(P(), "omar")] == ["Ops"]
+
+
+def test_search_follows_two_links_to_a_hidden_field():
+    """The department's name is made of its budget, and the budget of a plan whose amount this role may not see."""
+    def get(entity, **props):
+        return {"name": f"{entity}.get", "kind": "read", "entity": entity, "requires": {"roles": ["hr"]},
+                "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}, "output_schema": {"properties": props}}
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d["field_access"]["hidden_by_role"] = {}
+    link = {"type": "string", "x-made-of": []}
+    d["output_schema"]["properties"]["rows"]["items"]["properties"].update(
+        team={**link, "x-entity-ref": "team"}, department={"type": "string", "x-made-of": ["team"]})
+    team = get("team", plan={**link, "x-entity-ref": "budget"}, title={"type": "string", "x-made-of": ["plan"]})
+    budget = get("budget", amount={"type": "number", "x-made-of": []})
+    assert [h.fields["department"] for h in _svc(defs=(d, team, budget)).search(P(), "omar")] == ["Ops"]
+    budget["field_access"]["hidden_by_role"] = {"hr": ["amount"]}
+    rec = Recording(_backend(), lie=True)
+    assert _svc(rec, defs=(d, team, budget)).search(P(), "sales") == [] and "department" not in rec.queries[0].fields
+    assert all("department" not in h.fields for h in _svc(defs=(d, team, budget)).search(P(), "omar"))
 
 
 def test_roles_with_differing_scopes_on_one_tool_leave_the_entity_out():

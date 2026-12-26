@@ -320,7 +320,7 @@ class AgentLoop:
                 self._stop = _Stop("failed", "error", "internal_error")
                 yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": "internal_error"})
                 return "error: internal_error", None, None
-            shown = filter_result(self.allow.defs.get(name), self.c.role_ids, resp.result)  # OPR-026 fields
+            shown = filter_result(self.allow.defs.get(name), self.c.role_ids, resp.result, self.allow.defs.values())  # OPR-026
             shown = mask_value(shown)  # string leaves only, before truncation cuts an id; keys and numbers kept
             shown = shown if isinstance(shown, str) else canonical(shown)
             item = wrap_data(self.ids.new_id("data"), f"tool:{name}", shown, self.lim.max_result_chars)

@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import islice
 
 from privacy import policy as PP
 from privacy.fields import WITHHELD, _hidden, entity_class, field_class, filter_result
+from toolapi.made_of import Hidden
 
 from . import normalise as N
 
@@ -151,6 +153,14 @@ class SearchService:
         self.backend, self.audit = backend, audit
         self.groups = {k: tuple(v) for k, v in (sources or {}).items() if isinstance(k, str) and k != INBOX}
 
+    @cached_property
+    def _graph(self) -> Hidden:
+        """What each role may not see, over all definitions at once; they are frozen, so it is built once."""
+        try:
+            return Hidden(self.defs.values())
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise SearchError("definition_invalid") from None
+
     def _entity_plan(self, eid: str, role_ids: tuple) -> _Plan | None:
         tool = self.defs.get(f"{eid}.list")
         if eid == INBOX or not isinstance(tool, dict) or tool.get("entity") != eid or tool.get("kind") != "read" \
@@ -159,7 +169,7 @@ class SearchService:
         roles = _caller_roles(tool, role_ids)
         if not roles:
             return None
-        hidden = _hidden(tool, role_ids, self.defs.values())
+        hidden = _hidden(tool, role_ids, self._graph)
         if hidden is None:
             raise SearchError("definition_invalid")  # malformed hidden-field metadata: refuse, never search without it
         props = _record_props(tool)
@@ -211,7 +221,7 @@ class SearchService:
             kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows
                     if r.get("status") == "pending"]  # decided approvals and nested payloads dropped
         else:
-            out = filter_result(plan.tool, role_ids, {"rows": rows}, self.defs.values())
+            out = filter_result(plan.tool, role_ids, {"rows": rows}, self._graph)
             kept = [] if out == WITHHELD or not isinstance(out, dict) else out.get("rows") or []
         hits = []
         for r in kept:

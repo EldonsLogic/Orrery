@@ -5,7 +5,7 @@ import copy
 
 from . import classify as C
 from . import policy as P
-from .made_of import ours, sources
+from .made_of import mark_rings, ours, sources
 from .result import Issue, ToolApiResult, build_set
 from .gen_platform import PlatformTools
 from .gen_transitions import TransitionTools
@@ -411,6 +411,7 @@ def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None, co
     if g.errors:
         return res
     tools = sorted(g.tools, key=lambda t: t["name"])
+    mark_rings(tools)
     try:
         res.content_hash = build_set(tools, g.revision, res.registry, res.manifests)["contentHash"]
     except (ValueError, UnicodeError) as exc:  # NaN, Infinity or text that cannot be encoded: not canonical JSON

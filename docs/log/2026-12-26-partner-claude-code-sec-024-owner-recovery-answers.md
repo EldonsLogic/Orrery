@@ -26,3 +26,10 @@ Unknown.
 
 ## Next step
 A different-model fix-check of the round 5 text and Eldon's line-by-line read (Tier 3, RULES 42). Q-984 items stay refused until set; the lawyer points stay UNVERIFIED. Q-963 on main is about the same questions and needs a matching note when this branch takes main.
+
+## Round 5 fix (security review of the round 5 text, RULES 42 FAIL for High 1)
+Tool and model: claude-code / opus-5.5 (no advisor call in this round). Changed lines only, marked "round 5 fix"; Status stays Proposed.
+- High 1: a second objection is kept per objector (`second_objections`, with the objector's `memberRef`); both founders' `go_on` settles that objector for the recovery; another notified person's objection needs its own decision and never clears one already made.
+- Mediums closed in the text where failing closed is enough: `remove_wrong_owner` preconditions, a spent signature (`owner_removed`), one-hour age and notice to the removed Owner (M4); `requester_shut` also cleared by the member's removal (M5); `deprovision_tenant` refused earlier than 30 days after `deletion_started_at` (M6); residuals named for a held objection (M1), a thief's second Owner (M2) and a signup channel that is the Owner's own phone (M3).
+- Founder choices left open and refused in Q-984 items 13 to 18 (held objection, thief's second Owner, signup channel, clearing the shut login, deletion refused until the export check, a way back for a founder switched off by a stand-in).
+- Lows b to e, g, h in words; Q-963 marked answered with what stays open in Q-984. Low f (data-retention D-1 abandoned-trial period) not changed: outside this session's paths there.

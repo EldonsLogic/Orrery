@@ -130,7 +130,7 @@ The partner proposed these on #453 on 2026-12-03 and Eldon agreed the same day: 
 The partner answered five open points on #453 on 2026-12-03. Eldon agreed to all five the same day, with one condition on answer 1: this ADR states the grace period and that the owner is notified before a trial is deleted. They are decisions of both founders.
 
 - **1. Trials and dual approval: "Keep 4c, no 2nd approval".** Item 8, item 16 (Trials and the second approval bullet) and item 17. The partner set the grace period on 2026-12-03: "Trial grace: 30 days after the trial ends, with notices at trial end, 7 days before deletion and 1 day before." Item 17 holds it.
-- **2. Abandoned trials.** Item 17. The inactivity period is open.
+- **2. Abandoned trials.** Item 17. The inactivity period is 90 days without a login (a starting value, both founders, 2026-12-26).
 - **3. End of the 4a correction login.** Item 16.
 - **4. Deletion certificate and 4d retained data: "yes for now".** Item 8 step 8 and item 16.
 - **5. OTP reuse: "yes".** A used-OTP record comes back, so the same OTP cannot be reused after the onboarding lock is released. It is written in ADR-0038 item 21 (with items 4 and 14 and Alternatives rejected) and in [secrets-management.md](../security/secrets-management.md) (`Z4`, step 3, `SEC2-011`, `SEC2-T10`).

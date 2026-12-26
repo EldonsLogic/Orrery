@@ -30,6 +30,8 @@ Plan IDs: WEB-010
   - Lows 5 and 6: ADR-0159 names the route's own rate limit (a proposal) and what the invite store answers; the contract lists the response header. The two gateway routes are the partner's work and have no plan row there yet.
   - Low 7: with the real port on, everybody signed in finds the menu entry.
   - Merged the head of #1095 (d801e05d) in, because both change `docs/decisions/INDEX.md`.
+  - Tests: control plane 2156 passed (members 64), contracts 1362, web 124 in the folders of this screen and the menu, typecheck and lint. 15 of the new guards taken out on a copy: each turns a test red.
+  - Not changed: support access and ADR-0118 still go by owner or admin without a scope.
 - Still open: the partner's four answers and Q-975.
 
 ## Decisions

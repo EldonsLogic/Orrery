@@ -106,7 +106,7 @@ def _at_path(path: str, pinned: os.stat_result) -> str | None:
     """None if the file at the path is the pinned one; else `gone` or `replaced`. A `MainFileUnseen` if the path cannot
     be looked at, which ends the start without a marker, as at TX0."""
     try:
-        found = os.stat(path)
+        found = os.stat(path, follow_symlinks=False)  # #1034 item 3: a link put in its place is another file
     except FileNotFoundError:
         return "gone"
     except OSError as exc:
@@ -258,8 +258,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._hook, self._clock, self._pager = test_hook, clock, pager
         self._platform_stream = platform_stream
         self._window_start = clock()
-        self._take_lock()  # step 1
         try:
+            self._take_lock()  # step 1, guarded (#1034 item 7): a failing look at the lock file pages as any other
             self._open()  # step 2 (and creation of a fresh file)
             if self.state == STATE_STARTING:
                 self._tx0()  # step 3
@@ -283,12 +283,20 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         return self
 
     def _take_lock(self) -> None:
-        fd = os.open(self.path + LOCK_SUFFIX, os.O_RDWR | os.O_CREAT, 0o600)
+        """Only `BlockingIOError` is another writer. Any other error (a read-only, full or gone disk, no rights,
+        ENOLCK) is a failing look: one page, no marker, nothing served, and the next start looks again (#1034 item 7)."""
+        try:
+            fd = os.open(self.path + LOCK_SUFFIX, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            raise MainFileUnseen.of("the lock file", exc) from exc
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except BlockingIOError:
             os.close(fd)
-            raise SpoolLocked(f"{self.path} is locked by another writer")
+            raise SpoolLocked(f"{self.path} is locked by another writer") from None
+        except OSError as exc:
+            os.close(fd)
+            raise MainFileUnseen.of("the lock file", exc) from exc
         self._lock_fd = fd
 
     def _open(self) -> None:
@@ -359,14 +367,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._create(active_key_id)
                 self._created = True
             (self._page_bytes,) = conn.execute("PRAGMA page_size").fetchone()
-            try:  # a page field of 0 in the header passes `_under_one_page`, and SQLite reads page 1 from the log (N1)
-                cut = os.stat(self.path).st_size < self._page_bytes
-            except FileNotFoundError:  # gone: `_find_main_file` raises as before
-                cut = False
-            if cut:
-                self._stop_writer(STATE_CORRUPT, "file_under_one_page")
+            try:  # one look that never follows a link (#1034 L3, L4)
+                found = os.stat(self.path, follow_symlinks=False)
+            except FileNotFoundError:
+                self._main_file_lost("gone")
+            if _identity(found) != self._main_file_id:  # another file, a link too: as the compare above, returned
+                self._stop_for_start("replaced")
                 return
-            self._main_file_size = self._find_main_file().st_size
+            if found.st_size < self._page_bytes:  # a page field of 0 passes `_under_one_page`, and SQLite reads
+                self._stop_writer(STATE_CORRUPT, "file_under_one_page")  # page 1 from the log (N1)
+                return
+            self._main_file_size = found.st_size
             self._check_opened()
             try:  # `quick_check` has read the file, so the connection holds its `-wal`
                 found = os.stat(self.path + "-wal")
@@ -956,7 +967,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         (probed: deleted, or a copy or garbage renamed over it, changes nothing here), and a start rebuilds it from the
         `-wal`."""
         try:
-            found = os.stat(self.path)
+            found = os.stat(self.path, follow_symlinks=False)  # #1034 item 3: a link in its place is `replaced`
         except FileNotFoundError:
             return "gone"
         except OSError as exc:

@@ -54,6 +54,14 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - #1007 at `b3453d892`. Contract section 5 item 2 and ADR-0158 decision 10 say when a hard bounce closes an address, and how the stop of an event that came while no key was held ends: the same event again, or an audited step with a written decision. Q-1005 has a third point. All still proposed or open. The same three clashes as before, both sides kept.
 - 1,679 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
 
+## Check of the partner's side at `3bf558dd4` (Claude Haiku 5.5: RULES 42 passed, 4 Low; closed in words by Claude Opus 5.6; 2026-12-26)
+- N1: the step that ends a wait checks the form of the reference only, not that a founder decided. Q-1005 (with #1007), contract section 5 and ADR-0158 decision 10 say so.
+- N2: a part for invoices that is raised during a day gives nothing back, like a cap that is lowered: contract section 10, README, ADR-0158 decision 4, Q-999.
+- N3: Q-999 calls 20 percent a size that is open, as Q-942 does.
+- N4: Q-939 and Q-944 say that the table `domain_warmups` is gone since ADR-0158 and where the number stands now.
+- #1007 is taken in at `4c05dd80c`: a waiting event keeps the time of its first delivery, its state and its address when the keys change. Contract section 5 and ADR-0158 decision 10 follow. One clash, in the question rows; both sides kept.
+- 1,588 connector tests and 1,373 contract tests passed on this machine, with `cryptography` 51.0.1.
+
 ## Tokens or cost
 Unknown.
 

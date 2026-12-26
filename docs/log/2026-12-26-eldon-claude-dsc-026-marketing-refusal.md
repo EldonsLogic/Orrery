@@ -58,6 +58,16 @@ Five tests showed the points on `75402c990` first; all five fail there.
 - Low, a changed address: stays as point 1 of Q-1005.
 - 1,636 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 24 one-line breakages, one at a time in a copy: all turn a test red.
 
+## Check of the partner's side at `b3453d892` (Claude Haiku 5.5: RULES 42 passed, 1 Medium, Lows; closed by Claude Opus 5.6)
+- Medium, a waiting event lost the time of its first delivery when the keys changed. Every way a waiting row changes was tried, nine of them, each for a complaint and a hard bounce, with the deliveries 100 hours apart and the person's address changed in between. Six lost something. The worst: once the old row's own key was gone, or the event came under a new id, the next delivery was dropped as `EML-002`. Each row names the mail now (`mail`, a hash of connection and message id), so the first time is found without any address key; the row for a new key takes it over, and what the same event closes already.
+- A stop of the service in the middle of a change loses nothing: tested with the store failing before and after the new row is written.
+- Low, a hard bounce kept the state of its first write: it closes the address from the first delivery at which a mailed contact has it.
+- Low, repair step 6: find the person, take them out, decide, in that order. The alert and the row hold no address; the event is found at the provider by its id, which gives the alert's `dedupKey`. Whether each provider still shows it is UNVERIFIED and part of Q-1005 (3).
+- Low, the reference to the decision: only its form is checked; README, code and Q-1005 say so.
+- Left as it is: a row whose own key is lost stays after the event was applied, so the company is stopped until that key is back.
+- 1,666 passed on this machine (connector suite 1,556, email contract tests 110), with `cryptography` 51.0.1. 20 of the new test cases fail on b3453d892. 13 one-line breakages, one at a time in a copy, from a green start: all turn a test red (two needed a new test, two showed a condition that changed nothing, taken out).
+- Not checked: a real provider, a durable store.
+
 ## Tokens or cost
 Unknown.
 

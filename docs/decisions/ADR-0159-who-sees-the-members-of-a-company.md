@@ -34,21 +34,19 @@ The settings screen "Users and roles" (WEB-010, #927) runs on sample people. The
 Register the two routes of the contract. For each request: match the host to the company, verify the session's token with `IdentityService.verify_customer_token(token, company)`, pass the claims to `MemberRoutes`, and return its status and body unchanged with the contract's `responseHeaders` (`Cache-Control: no-store`), which a test checks when the routes are registered. Browser header checks as for the other read routes (ADR-0126 item 4). Rate limits by the same limiter (ADR-0126 item 7) and lower, because one read asks the role store once per member. Proposed for each of the two routes: 10 calls per person and 60 per company in a minute. No plan row in the partner's lane carries this work yet.
 
 ## What the stores must do
-- The identity store answers the open invites of one company (`invites`): not used, not ended, and at most 1001 of them, so that a list over the limit is refused and an old company's ended invites are not loaded on each read. The directory applies the rule of item 4 again. `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
+- The identity store answers the open invites of one company (`invites`): not used, not ended, and at most 1001 of them, so that an old company's ended invites are not loaded on each read. An answer of 1001 is refused, also when one of them has ended a moment ago: the store may hold more, and a list is never cut. The directory applies the rule of item 4 again. `Repository` has no such method yet; it belongs there once the open changes to that file (#1002, #1020, #1046) are merged.
 - The applied Blueprint of one company (`blueprint`), the same reader the other read routes need (ADR-0126 item 2).
 - A real role store (SEC-024). It has to state the scope of each role (item 2), or nobody sees the list. It should answer the roles of all members in one read.
 
-## Founder answers
-On each of these four points: Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it. Recorded 2026-12-25, when the points came up. Partner: pending.
-1. Only owners and admins read the list (item 2).
-2. They see the whole address of an open invite (item 4).
-3. A role change takes two people (ADR-0060 item 6). The details are settled in SEC-024 (Q-975).
-4. Withdrawing an invite is there before any real invite is sent (SEC-026).
-
-The limit to roles for the whole company (item 2) came later, from the partner side's review of 2026-12-26 on PR #1056. No founder has answered on it yet.
+## Open questions for both founders
+No founder has answered these points; they came up on 2026-12-25. Each has a recommended option. The code follows it until both have answered; no gateway serves the route today.
+1. **Who reads the list?** Recommended: only owners and admins, by a role that holds for the whole company (item 2; the limit to the whole company came from the partner side's review of 2026-12-26 on PR #1056). Other option: more roles, or admins of one branch too.
+2. **Do they see the whole address of an open invite?** Recommended: yes, so that they notice an invite sent to a wrong one (item 4). Other option: a part of it only.
+3. **Does a role change take one person or two?** Recommended: two, as ADR-0060 item 6 says (Q-975). Other option: one owner or admin with a step-up. Nobody can change a role today (item 7).
+4. **Can an open invite be withdrawn before any real invite is sent?** Recommended: yes, built in SEC-026. Other option: real invites start without it, and an invite ends by itself.
 
 ## Open: a company with one owner and no admin
-With two people needed, such a company can change no role at all, not even to name its first admin. Nothing is decided here. Recommended for SEC-024 to weigh, one of these:
+With two people needed (ADR-0060 item 6), such a company can change no role at all, not even to name its first admin. Nothing is decided here. Recommended for SEC-024 to weigh, one of these:
 - the owner alone, with the second factor and a waiting time;
 - a second person at our support.
 
@@ -62,7 +60,7 @@ Both would change rules that are settled today: a sole owner never approves thei
 
 ## Consequences
 - A company whose owner and admin roles are all limited to a branch or a department has nobody who sees the list. No Blueprint rule asks for one such role for the whole company today.
-- An open invite cannot be withdrawn: identity has no method for it. The screen makes this visible. It needs one in SEC-026 before invites are sent for real.
+- An open invite cannot be withdrawn: identity has no method for it. The screen makes this visible. Recommended: one in SEC-026 before invites are sent for real (open question 4).
 - What each role may see and do is not on the real screen yet. It needs the applied Blueprint and its tools in the browser.
 - Two reads a moment apart can differ: the parts are read one after the other, not in one snapshot.
 

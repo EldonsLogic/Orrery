@@ -69,8 +69,8 @@ def _labels(labels) -> dict:
 class MemberDirectory:
     def __init__(self, *, identity, invites, blueprint):
         """`identity` is the IdentityService, whose `roles` is the company's role store. `invites(tenant_id)` answers
-        the open `Invite`s of that tenant, at most MAX_INVITES + 1 of them, so that a longer list is still refused
-        (ADR-0159, "What the stores must do"); `blueprint(tenant_id)` the Blueprint that is applied there now."""
+        the open `Invite`s of that tenant, at most MAX_INVITES + 1 of them (ADR-0159, "What the stores must do"): that
+        one more says that the list is too long; `blueprint(tenant_id)` the Blueprint that is applied there now."""
         self.idn, self.invites, self.blueprint = identity, invites, blueprint
 
     def read(self, claims) -> dict:
@@ -157,18 +157,18 @@ class MemberDirectory:
     def _open_invites(self, tenant, refs) -> list:
         """Invites that still let someone in: not used and not ended, by the rule of `InviteService.accept`."""
         now, out = self.idn.now(), []
-        for i in self._all(self.invites, tenant, None):
+        # counted before the ended ones go: a full answer of the store may be cut, so it is refused
+        for i in self._all(self.invites, tenant, MAX_INVITES):
             _check(isinstance(i, Invite) and i.channel.kind in CHANNEL_KINDS)
             if i.used_at is None and i.expires_at > now:
                 # a hidden sign or a space makes it another address, so it is shown as U+FFFD and not left out
                 out.append({"kind": i.channel.kind, "address": _text(i.channel.address, MAX_ADDRESS, "\ufffd"),
                             "expiresAt": i.expires_at, "invitedBy": refs.get(i.created_by)})
-        _check(len(out) <= MAX_INVITES)
         return sorted(out, key=lambda i: (i["expiresAt"], i["address"] or ""))
 
     def _all(self, ask, tenant, limit) -> tuple:
         rows = tuple(ask(tenant))
-        _check((limit is None or len(rows) <= limit) and all(r.tenant_id == tenant for r in rows))
+        _check(len(rows) <= limit and all(r.tenant_id == tenant for r in rows))
         return rows
 
     def _roles(self, tenant) -> list:

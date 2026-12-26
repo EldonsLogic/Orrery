@@ -36,6 +36,11 @@ Plan IDs: WEB-010
 
 ## Decisions
 - [ADR-0159](../decisions/ADR-0159-who-sees-the-members-of-a-company.md) (Proposed), with four answers on Eldon's side (general word); partner pending
+- Correction, 2026-12-26: the four points and Q-975 are not answered by either founder. The line above, and until today ADR-0159, Q-975 and the text of the pull request, took a general word of 2026-12-24 for an answer. The points came up on 2026-12-25, and the record of that word (`2026-12-24-eldon-claude-code-answers-on-general-word.md`) names none of them. They stand as open for both founders now, each with its recommended option; the SEC-026 row says "recommended".
+
+## Review round 3 (2026-12-26, second read at `87f260ce` by claude-sonnet-5-6: PASS; fixes by claude-opus-5-6)
+- Low closed, test first: when the invite store gives a full answer (1001) and one of them has just ended, the list is refused. Before, it could show 1000 of 1005 open invites without saying so.
+- The record above corrected.
 
 ## Tokens or cost
 Unknown.

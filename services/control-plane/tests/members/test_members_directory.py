@@ -233,8 +233,7 @@ def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
     assert len(w.read()["members"]) == directory.MAX_MEMBERS
     w.invite()
     still_open = w.invites_of(A)[0]
-    ended = (dataclasses.replace(still_open, expires_at=w.t),)
-    w.directory.invites = lambda t: (still_open,) * directory.MAX_INVITES + ended  # ended ones do not count
+    w.directory.invites = lambda t: (still_open,) * directory.MAX_INVITES
     assert len(w.read()["invites"]) == directory.MAX_INVITES
     w.directory.invites = lambda t: (still_open,) * (directory.MAX_INVITES + 1)
     assert code(w.read) == "MBR-002"
@@ -242,6 +241,17 @@ def test_the_limits_refuse_a_list_that_is_too_long_and_never_cut_it(w):
     w.held[(A, "p-sales")] = (SALES,) * directory.MAX_HELD
     w.plans[A] = with_role(scope={"type": "branch", "values": ["riyadh"] * directory.MAX_PLACES})
     assert len(w.read()["roles"][0]["scope"]["places"]) == directory.MAX_PLACES
+
+
+def test_a_full_answer_of_the_invite_store_is_refused_also_when_one_of_them_has_just_ended(w):
+    w.invite()
+    still_open = w.invites_of(A)[0]
+    just_ended = dataclasses.replace(still_open, expires_at=w.t)
+    stored = (just_ended,) + (still_open,) * (directory.MAX_INVITES + 5)
+    w.directory.invites = lambda t: stored[:directory.MAX_INVITES + 1]  # the store stops there, so more may be open
+    assert code(w.read) == "MBR-002"
+    w.directory.invites = lambda t: stored[:directory.MAX_INVITES]  # not full, so it is all there is
+    assert len(w.read()["invites"]) == directory.MAX_INVITES - 1
 
 
 # --- the log ----------------------------------------------------------------------------------------------------

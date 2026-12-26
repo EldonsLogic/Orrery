@@ -1,0 +1,13 @@
+[Unit]
+Description=Watches the disks and the traffic of the judges' demo
+After=demo-firewall.service
+Wants=demo-firewall.service
+OnFailure=demo-watch-failed.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/demo-watch
+TimeoutStartSec=90
+# No line in the log for each minute; what the watch itself says when something goes wrong is still written.
+LogLevelMax=notice
+SyslogLevel=notice

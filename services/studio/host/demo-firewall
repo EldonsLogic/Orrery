@@ -1,0 +1,58 @@
+#!/bin/sh
+# The firewall inside the judges' demo server (WEB-062, RUNBOOK.md, B7). Safe to run again: a rule that stands is not added twice.
+#   demo-firewall           sets what is missing
+#   demo-firewall replace   also loads the table below anew, for new rules or another count (RUNBOOK.md, C7 and D)
+# 169.254.169.254 is where any program on a Google server can fetch the server's own rights, and with them the secrets.
+set -eu
+replace=""
+if [ "${1:-}" = replace ]; then replace=yes; shift; fi
+add() { iptables -w -C "$@" 2>/dev/null || iptables -w -I "$@"; }
+# The front door never needs that address, except as a name server (port 53): at Google it is one.
+add OUTPUT -d 169.254.169.254/32 -p tcp ! --dport 53 -m owner --uid-owner www-data -j REJECT --reject-with tcp-reset
+# Connections to the front door: 240 from one address. All of them together are bounded by nginx.conf, which only sees visitors who are really there.
+# A connection that nobody finishes is forgotten after 10 seconds and not after 60, so that it does not hold a place of that address for long.
+add INPUT -p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 240 --connlimit-mask 32 -j REJECT --reject-with tcp-reset
+sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_syn_recv=10
+# Any container that is ever started here: it may look up names there (port 53) and nothing else. For the demo's own, demo0 below closes that too.
+add DOCKER-USER -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT --reject-with tcp-reset
+# The rest in one piece, counted in the kernel.
+# sent: what the server may send in one month, 200,000 MB: to visitors (ports 80 and 443) and for the container (www-data, nginx.conf's stream).
+#   demo-watch keeps the number on the disk and closes the site shortly before. The month begins at 9:00 UTC on the 1st, after Google's own (Pacific time).
+# visitors: what one address may get in 24 hours, 400 MB, so that one visitor cannot use up the month. In memory only.
+#   Only somebody whose computer has answered comes onto the list (assured), so that forged addresses cannot fill it. Were it full, the month's cap would hold.
+# from_container, onward, redirected: the container (demo0) reaches one port of this server, where nginx lets two names through, and nothing else, here or outside.
+# A changed number holds after a restart of the server, or after "replace".
+# nft takes all of it or nothing: the old table goes and the new one comes in one step, and after an error the old one stands as before.
+[ -z "$replace" ] && nft list quota inet demo sent >/dev/null 2>&1 || nft -f - <<RULES
+add table inet demo
+delete table inet demo
+table inet demo {
+  quota sent { over 200000 mbytes used $(sed -n "s/^$(TZ=UTC+9 date +%Y-%m) //p" /var/lib/demo/sent 2>/dev/null | grep . || echo 0) bytes }
+  counter refused { }
+  set visitors { type ipv4_addr; size 65535; flags dynamic, timeout; timeout 1d; }
+  chain monthly { quota name "sent" drop; }
+  chain leaving {
+    type filter hook output priority 0; policy accept;
+    oifname { "lo", "demo0" } accept
+    tcp sport { 80, 443 } ct status assured add @visitors { ip daddr quota over 400 mbytes } counter name "refused" drop
+    tcp sport { 80, 443 } goto monthly
+    meta skuid "www-data" goto monthly
+  }
+  chain from_container {
+    type filter hook input priority 0; policy accept;
+    iifname "demo0" ct state established,related accept
+    iifname "demo0" tcp dport 4443 accept
+    iifname "demo0" reject
+  }
+  chain onward {
+    type filter hook forward priority 0; policy accept;
+    iifname "demo0" oifname != "demo0" reject
+  }
+  chain redirected {
+    type nat hook prerouting priority dstnat; policy accept;
+    iifname "demo0" tcp dport 443 redirect to :4443
+  }
+}
+RULES
+# And how fast, so that one minute without the count costs little. The try names another line than the server's own.
+tc qdisc replace dev "${1:-$(ip -o route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)}" root tbf rate 100mbit burst 256kb latency 400ms

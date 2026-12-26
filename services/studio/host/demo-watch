@@ -1,0 +1,76 @@
+#!/bin/sh
+# Every minute (WEB-062, RUNBOOK.md, D): closes the site when this month's traffic is used up. Tells the owner once about that, about half of it, about an
+# address that has had its share of the day, and about a disk that is more than 80 % full. A step that goes wrong keeps no later one from being done; the
+# watch then ends with an error, and demo-watch-failed.service tells the owner that too. By hand:
+#   demo-watch close   "Stop now": nobody gets in and the container stops
+#   demo-watch open    opens again; the demo starts with the newest secrets. After a month that was used up it starts the count again instead
+#   demo-watch test    sends a test message
+set -eu
+closed=/var/lib/demo/closed  # nginx.conf looks at this. When something stands in it, it was closed by hand, and only "open" takes it away
+bad=""
+failed() { bad=yes; echo "demo-watch: $1" >&2; }
+(umask 077; mkdir -p /run/demo)
+tell() {  # tell WHAT "text": one message, until /run/demo/told-WHAT is gone. One that does not get out is tried again a minute later
+  [ ! -e "/run/demo/told-$1" ] || return 0
+  # The address is a secret: curl reads it from its input, so it stands in no list of running commands.
+  if sed -n 's/^DEMO_ALERT_URL=\(.*\)$/url = "\1"/p' /run/demo/env \
+    | curl -fsS -m 10 -o /dev/null -K - -H 'Content-Type: application/json' -d "{\"text\": \"Judge demo: $2\"}"; then touch "/run/demo/told-$1"
+  else failed "the message \"$1\" did not get out"; return 1; fi
+}
+healthy() { curl -fs -m 10 -o /dev/null http://127.0.0.1:8080/healthz; }
+started() { systemctl restart demo && for _ in $(seq 90); do ! healthy || return 0; sleep 2; done; return 1; }
+
+case ${1:-} in
+  test) rm -f /run/demo/told-test; tell test "this is a test of the warning."; exit 0 ;;
+  failed)  # from demo-watch-failed.service; one message an hour
+    find /run/demo -name told-watch -mmin +60 -delete
+    tell watch "the watch of the server does not work as it should. The reason: journalctl -u demo-watch. See the runbook, part D."; exit 0 ;;
+  close)
+    echo "by hand" > $closed
+    systemctl stop demo
+    echo "CLOSED. Nobody gets in and the AI is not asked. Nothing is lost."; exit 0 ;;
+  open)
+    [ -e $closed ] || { echo "It is open already."; exit 0; }
+    if [ -s $closed ]; then
+      started || { echo "STILL CLOSED: the demo does not start. The reason: journalctl -u demo -o cat | tail" >&2; exit 1; }
+      rm $closed
+      echo "OPEN."; exit 0
+    fi ;;
+esac
+set +e  # from here on each step says itself what went wrong, and the next one is done all the same
+
+healthy  # the service deletes words that are 30 days old when it is asked something, and a closed front door asks nothing
+
+# Which month is counted stands in memory too: with a full disk each minute would else be a new month.
+month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
+known=$(cat /run/demo/month 2> /dev/null || sed 's/ .*//' /var/lib/demo/sent 2> /dev/null)
+waits=""
+if [ "${1:-}" = open ] || [ "$known" != "$month" ]; then
+  # The new month is written down only when its count has started, in memory here and on the disk below. So a start that goes wrong is tried again each minute.
+  if echo "$month" > /run/demo/month.new && nft reset quota inet demo sent > /dev/null && mv /run/demo/month.new /run/demo/month; then
+    [ -s $closed ] || rm -f $closed
+    rm -f /run/demo/told-traffic /run/demo/told-half
+  else waits=yes; failed "the count of the month does not start again"; fi
+fi
+counted=$(nft -j list quota inet demo sent | sed -n 's/.*"bytes": \([0-9]*\), "used": \([0-9]*\).*/\1 \2/p')
+if [ -n "$counted" ]; then
+  most=${counted% *} used=${counted#* } late=0
+  if [ "$used" -ge $((most / 40 * 39)) ]; then  # the last 5,000 MB are for saying so
+    late=1; touch $closed || failed "the site does not close"  # before anything is written: an empty file needs no room on a full disk
+  fi
+  [ -n "$waits" ] || { echo "$month $used" > /var/lib/demo/sent.new && mv /var/lib/demo/sent.new /var/lib/demo/sent; } || failed "the count does not get onto the disk"
+  if [ $late = 1 ]; then tell traffic "this month's traffic is used up, so the site says that it is closed. See the runbook, part D."
+  elif [ "$used" -ge $((most / 2)) ]; then tell half "half of this month's traffic is used. When all of it is, the site closes. See the runbook, part D."; fi
+else failed "nobody counts the traffic"; fi
+
+find /run/demo -name told-share -mmin +1440 -delete
+refused=$(nft -j reset counter inet demo refused | sed -n 's/.*"packets": \([0-9]*\).*/\1/p')
+[ "${refused:-0}" = 0 ] || touch /run/demo/refused  # until the message is out, because the counter starts again each time it is read
+if [ -e /run/demo/refused ] && tell share "one address has had its 400 MB of today and gets no page for now. If judges sit there, see the runbook, part D."; then rm /run/demo/refused; fi
+
+full=$(df -P / /data | awk 'NR > 1 { sub("%", "", $5); if ($5 + 0 > most) most = $5 + 0 } END { print most }')
+if [ -z "$full" ]; then failed "the disks cannot be read"
+elif [ "$full" -le 80 ]; then rm -f /run/demo/told-disk
+else tell disk "a disk of the server is $full % full. See the runbook, part D."; fi
+
+[ -z "$bad" ]

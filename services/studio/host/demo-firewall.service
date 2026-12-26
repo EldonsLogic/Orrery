@@ -1,0 +1,16 @@
+[Unit]
+Description=The firewall of the judges' demo
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+Before=nginx.service demo.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/demo-firewall
+# The line that the speed limit goes on may come up late.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

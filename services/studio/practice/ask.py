@@ -382,7 +382,7 @@ NO_FIRM = frozenset("the our this that my your a an practice whole entire total 
 
 # A name may stand in more places: after "from", "to", "by" or "for", on either side of "balance" or "sales", before "'s", after «رصيد», «مبيعات» or «لـ». There every word
 # has to be plain: a word of the lists above that nobody is called. Not plain are "best" and "largest" (see `_is_plain`), and these:
-CALLED_SO = frozenset(_plain("may total together money business right value important view bill buy please thanks مال اجمالي قيمه اهم"))
+CALLED_SO = frozenset(_plain("may total together money business right value important view bill buy please thanks hello مال اجمالي قيمه اهم معين معينه مرحبا اعمار"))
 _MONEY = r"balances?|receivables?|payables?|sales|sold|sell|revenues?|turnover|debts?|purchases|invoices?|bills|payments?|orders?|stock|inventory|vat|outstanding|overdue|unpaid|late|waiting|pending"
 _MONEY_AR = "مستحق مستحقه مستحقات مستحقاتنا رصيد رصيدنا مبيعات مبيعاتنا بعنا ايراد ايرادات ايراداتنا ديون ديوننا مشتريات مشترياتنا اشترينا فواتير متاخرات ضريبه مخزون طلبات حساب اشتري اشترت دفع دفعت سدد سداد يدين تدين يدفع".replace(" ", "|")
 _NEXT = r"(?:from|to|by|for|of|with|at|on|in|against|than|is|are|was|were|do|does|did|has|have|had|can|could|should|must|that|which|who|when|how|what|or|if|until)\b"
@@ -403,13 +403,13 @@ NAME_PLACES = tuple((re.compile(place), strange, frozenset(beside.split())) for 
     (r"\b(?!(?:لنا|لي|لدي|لدينا|لمن|لكل|لماذا|لم|لا|لازم)\b)(ل\w+(?: .+)?)$", True, ""),
     (r"^(?:من |هل |عند )?(.+?) (?:كم|مدين|مدينه|متاخر|متاخره|عليه|عليها|فلوس)\b", False, "اجمالي قيمه"),
     (r"^هل (.+?) (?:افضل|اكبر|اهم)\b", False, "")))
-# Words that are no name where they stand: "may I", "how much money", "total sales", "the bill", "value added tax" in Arabic.
+# Words that are no name where they stand: "may I", "how much money", "total sales", "the bill", "value added tax" and "orders of a certain customer" in Arabic.
 NO_NAME_HERE = re.compile("|".join((
     r"(?<!\bis )(?<!\bare )\b(?:may|will)(?= (?:i|we|you|they|it|he|she|the|our|be|have|not|approve|customers?|clients?|suppliers?|(?:invoices?|payments?) be)\b)",
     r"(?:(?<=\bmuch )|(?<=\bamount of ))money\b", r"^money(?= (?:overdue|outstanding)\b)", r"\b(?:money|the total)(?= due\b)",
     r"\b(?:money|total|amounts?)(?= (?:(?:we|i|they|customers?|suppliers?|is|are) )?ow(?:e|ed|ing)\b)", rf"(?<!^is )\b(?:total|business)(?= (?:{_MONEY}|owed|paid|amounts?|value)\b)",
     r"\b(?:an?|the|this|that|per|each|every|any|our|supplier|purchase) bill\b", r"\b(?:the|our|my) business\b", r"\bright now\b", r"\bfor a person\b", r"\bhigh value\b",
-    r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b")))
+    r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b", r"(?<=\bطلبات )عميل معين\b")))
 # In what an amount is asked for, or sorted by what: no part of a name. "Sales by Money" may be one.
 MEASURE = re.compile(rf"(?:\b(?:(?:ranked|sorted|listed) )?by (?:value|amount|size)|\bin (?:(?:value|money|cash) terms|value|money|amount|cash|figures|numbers|aed|sar|egp|qar|usd|dirhams?|riyals?|pounds?|dollars?))(?= this\b| {_NEXT}|$)")
 ON = frozenset(("sales", "buy"))   # «علي» before one of these is "on", and a name before anything else
@@ -615,8 +615,8 @@ def _without_vat(words: list) -> tuple:
     return line, vat
 
 
-def _bare(part: str, sign: str, after: str) -> str:
-    """The part of a question without the greeting, the "please" or the "can you tell me" at its start and its end. `sign` ends it, `after` are the plain words behind that."""
+def _bare(part: str, sign: str, after: list, month: dict) -> str:
+    """The part of a question without the greeting, the "please" or the "can you tell me" at its start and its end. `sign` ends it, `after` are the parts behind that, in plain words."""
     words, tokens = _plain(part), [(m.start(), m.end(), len(_plain(m[0]))) for m in re.finditer(r"\S+", part)]
     start, end = 0, len(words)
     while start < end:
@@ -625,13 +625,13 @@ def _bare(part: str, sign: str, after: str) -> str:
             sure = manners.GREETING.match(line)
             said = sure or manners.STARTER.match(line)
             rest = line[said.end():].strip() if said else ""
-            asks = any(shape.match(rest or after) for shape in (manners.QUESTION, manners.STARTER, manners.GREETING))
+            asks = any(shape.match(rest or after[0] if rest or after else "") for shape in (manners.QUESTION, manners.STARTER, manners.GREETING)) and not manners.about_one(" ".join(_take_names(" ".join([rest, *after]).split(), month)[0]))
             if not said or not (asks or (sure and not rest and after and manners.SOFT_SIGN.match(sign))):
                 break
         start += len(said[0].split())
     while start < end and (said := manners.END.search(" ".join(words[start:end]))):
         end -= len(said[0].split())
-        if start < end and words[end - 1] in manners.BEFORE_A_NAME:
+        if start < end and (words[end - 1] in manners.BEFORE_A_NAME or (said[0] in manners.MAY_BE_A_NAME and any(f(" ".join(words[start:end])) for f in (manners.WHOSE.search, manners.about_one)))):
             end += len(said[0].split())
             break
     kept, at = [], 0
@@ -644,13 +644,13 @@ def _bare(part: str, sign: str, after: str) -> str:
     return " ".join(kept) if len(kept) < len(tokens) else part
 
 
-def _without_manners(text: str) -> str:
+def _without_manners(text: str, month: dict) -> str:
     """The text without the words that ask for nothing (see `manners`)."""
-    text = unicodedata.normalize("NFKC", text)
+    text = manners.SURELY_PLEASE.sub("please", unicodedata.normalize("NFKC", text))
     ends = [*MARKS.finditer(text)]
     parts = [text[a:b] for a, b in zip([0, *(m.end() for m in ends)], [*(m.start() for m in ends), len(text)])]
     signs, plain = [*(m[0] for m in ends), ""], [" ".join(_plain(part)) for part in parts]
-    bare = [_bare(part, sign, next(filter(None, plain[i:]), "")) for i, (part, sign) in enumerate(zip(parts, signs), 1)]
+    bare = [_bare(part, sign, [*filter(None, plain[i:])], month) for i, (part, sign) in enumerate(zip(parts, signs), 1)]
     return "".join(part + sign for part, sign in zip(bare, signs))
 
 
@@ -658,7 +658,7 @@ def find(text: str, month: dict) -> Found:
     """Which question the words ask, by code alone. `month` is a sample month: its names and numbers are matched exactly."""
     if not isinstance(text, str) or len(text) > MAX_TEXT or not 0 < len(_plain(text)) <= MAX_WORDS:
         return Found(None, near=_nearest(set(), None))
-    asked = _without_manners(text)
+    asked = _without_manners(text, month)
     typed = _plain(asked)
     words, people, papers, missing = _take_names(typed, month)
     (line, vat), c = _without_vat(words), set()

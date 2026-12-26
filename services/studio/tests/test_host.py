@@ -266,6 +266,25 @@ def test_the_firewall_adds_each_rule_once_and_closes_the_metadata_address(server
     assert server.called("sysctl") == ["sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_syn_recv=10"] * 2  # each start, also after a restart of the server
 
 
+def test_new_rules_take_the_place_of_the_old_ones_in_one_step(server):
+    (server.root / "lib/sent").write_text("")
+    assert server.run("demo-firewall", "replace").returncode == 0  # also when there is no table yet
+    assert server.run("demo-firewall").returncode == 0 and server.called("nft").count("nft -f -") == 1  # a table that stands is left alone
+    server.calls.write_text("")
+    assert server.run("demo-firewall", "replace", "to-visitors").returncode == 0
+    assert server.called("nft") == ["nft -f -"]  # one call: nft takes all of it or nothing
+    assert server.called("tc")[0].startswith("tc qdisc replace dev to-visitors ")
+    rules = (server.root / "rules").read_text()
+    assert rules.startswith("add table inet demo\ndelete table inet demo\ntable inet demo {\n") and rules.count("delete ") == 1
+    assert all(f"chain {x} {{" in rules for x in ("monthly", "leaving", "from_container", "onward", "redirected"))
+    server.calls.write_text("")
+    server.program("nft", "exit 1")  # the new rules cannot be loaded
+    assert server.run("demo-firewall", "replace").returncode != 0 and not [x for x in server.called("nft") if "delete" in x or "flush" in x]
+    for name in ("RUNBOOK.md", "demo-firewall", "demo-prepare", "demo-watch", "install.sh"):
+        assert not re.search(r"nft (delete|flush) (table|chain|ruleset)", read(name)), name
+    assert re.search(r"^sudo demo-firewall replace && sudo systemctl restart demo$", read("RUNBOOK.md"), re.M)
+
+
 def watched(server) -> None:
     (server.root / "run/demo").mkdir()
     server.env.write_text("DEMO_PASSCODE=x\nDEMO_ALERT_URL=https://alert.example.com/secret-part\n")
@@ -332,6 +351,19 @@ def test_the_months_traffic_has_a_cap_that_a_restart_does_not_forget(server):
     server.month(f"2000-01 {most}\n")
     assert look(most) == (0, False, 3)  # a new month
     assert "ExecStartPre=/usr/sbin/nft list quota inet demo sent" in read("nginx-restart.conf")  # no front door that nobody counts
+
+
+def test_the_runbook_tries_the_message_of_the_watch_without_touching_the_firewall(server):
+    watched(server)
+    (server.root / "lib/sent").write_text("")
+    assert server.run("demo-firewall").returncode == 0
+    line = re.search(r"^mkdir /var/lib/demo/sent\.new; systemctl start demo-watch; rmdir /var/lib/demo/sent\.new$", read("RUNBOOK.md"), re.M)[0]
+    before, there = (server.root / "rules").read_text(), server.root / "lib/sent.new"
+    there.mkdir()
+    ran = server.run("demo-watch")
+    assert ran.returncode != 0 and "the count does not get onto the disk" in ran.stderr and "nft" not in line
+    there.rmdir()
+    assert server.run("demo-watch").returncode == 0 and (server.root / "rules").read_text() == before
 
 
 def test_an_address_that_had_its_share_of_the_day_is_told_once(server):
@@ -435,13 +467,17 @@ def test_stop_now_closes_at_once_and_only_a_person_opens_again(server):
 def test_a_closed_site_says_so_in_both_languages():
     assert "if (-f /var/lib/demo/closed) { return 503; }" in FRONT and "error_page 503 @closed;" in FRONT and "error_page 429 500 502 504 @busy;" in FRONT
     own = {name: (re.findall(r'add_header (\S+) .* always;', body), said) for name, body, said in re.findall(r"location (@\w+) \{(.*?)return \d+ '(.*?)';\s+\}", FRONT, re.S)}
-    assert set(own) == {"@closed", "@busy"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
+    assert set(own) == {"@closed", "@busy", "@refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
     said = own["@closed"][1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
     busy = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["busy"]
     assert re.findall(r"<p (.*?)>(.*?)</p>", own["@busy"][1]) == [('lang="en"', busy["en"]), ('lang="ar" dir="rtl"', busy["ar"])]
     assert re.findall(r"<p (.*?)>(.*?)</p>", said) == [('lang="en"', "This demo is closed for now. Write to hello@seshna.com."),
                                                       ('lang="ar" dir="rtl"', "هذا العرض التجريبي مغلق الآن. راسلنا على hello@seshna.com.")]
+    assert "error_page 400 413 @refused;" in FRONT and "error_page 494 497 =400 @refused;" in FRONT
+    assert re.findall(r"<p (.*?)>(.*?)</p>", own["@refused"][1]) == [('lang="en"', "The demo cannot take this request. It may be too long. Go back, shorten your text, then try again."),
+                                                                     ('lang="ar" dir="rtl"', "لا يمكن للعرض التجريبي قبول هذا الطلب، وقد يكون أطول من المسموح. ارجع واختصر النص، ثم حاول مرة أخرى.")]
+    assert not any(re.search(r"nginx|frappe|erpnext|style|color|#[0-9a-f]{3}", text, re.I) for _, text in own.values())
     said = re.findall(r">([^<]+)</p>", said)
     assert 'default_type "text/html; charset=utf-8";' in FRONT
     assert all(x.split(". ")[1] in ended[lang] for x, lang in zip(said, ("en", "ar")))  # the same address and words as on the day the demo ends
@@ -629,6 +665,41 @@ def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connect
     monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
     front = Pretending(**answers)
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good
+
+
+@pytest.mark.parametrize("wrong, statuses, good", [(None, [413, 413, 400], [True, True]), ("nginx", [413, 413, 400], [True, False]), (None, [413, 200, 400], [False, True])])
+def test_the_check_wants_the_demos_own_page_for_a_refused_request(monkeypatch, wrong, statuses, good):
+    page = re.search(r"location @refused \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
+    front, left = Pretending(), iter(statuses)
+    monkeypatch.setattr(front, "ask", lambda *_, **__: (next(left), [], b"<center>nginx</center>" if wrong else page))
+    assert [holds for _, holds, _ in check_front.refuse(front)] == good
+    assert check_front.refuse in check_front.check.__defaults__[1]
+
+
+@pytest.mark.parametrize("named, packed", [("tip", True), ("before", False), ("short", False), ("bare", False)])
+def test_the_package_is_made_from_the_named_commit_only(tmp_path, named, packed):
+    """The lines of B6 on a small repo: only the newest commit of the demo branch, named in full, and only with this folder in it."""
+    away, here, home = (tmp_path / x for x in ("away", "here", "home"))
+    (home / "Desktop").mkdir(parents=True)
+    old = home / "Desktop/demo-src.tgz"
+    old.write_text("the package of last time")
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", **{f"GIT_{w}_{x}": "a@example.com" for w in ("AUTHOR", "COMMITTER") for x in ("NAME", "EMAIL")}}
+    (tmp_path / "shasum").write_text("#!/bin/sh\necho sum\n")
+    (tmp_path / "shasum").chmod(0o755)
+    git = lambda *words: subprocess.run(["git", "-C", str(away), *words], env=env, check=True, capture_output=True, text=True).stdout.strip()
+    away.mkdir()
+    git("init", "-q", "-b", "web-062-online-service")
+    for folder in ("contracts", "services/studio" if named == "bare" else "services/studio/host", "components/compliance", "docs/brand", "web"):
+        (away / folder).mkdir(parents=True)
+        (away / folder / "install.sh").write_text("x")
+    git("add", "."), git("commit", "-qm", "one")
+    before = git("rev-parse", "HEAD")
+    git("commit", "-qm", "two", "--allow-empty")
+    tip = git("rev-parse", "HEAD")
+    subprocess.run(["git", "clone", "-q", str(away), str(here)], env=env, check=True)
+    block = re.search(r"```bash\n(COMMIT=.*?)```", read("RUNBOOK.md"), re.S)[1]
+    ran = subprocess.run(["bash"], input=block.replace("FULL_NAMED_COMMIT", {"before": before, "short": tip[:12]}.get(named, tip)), cwd=here, env=env, capture_output=True, text=True)
+    assert old.exists() is packed and ("PACKED: the named commit" in ran.stdout, "STOP: " in ran.stdout) == (packed, not packed), ran.stderr
 
 
 # ----- the check of the way out, which runs inside the container ------------------------------------------------------

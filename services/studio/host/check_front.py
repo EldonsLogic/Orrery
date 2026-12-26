@@ -2,10 +2,10 @@
 
     python3 services/studio/host/check_front.py https://demo.example.com
 
-Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large is refused. A visitor
-cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240 connections, with 200 requests under
-way. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right passcode still works. A restart of the
-demo clears the count.
+Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large or broken is refused, on
+the demo's own page. A visitor cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240
+connections, with 200 requests under way. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right
+passcode still works. A restart of the demo clears the count.
 Standard library only; it changes nothing."""
 from __future__ import annotations
 
@@ -117,8 +117,15 @@ def door(front: Front):
     except OSError:
         shut = True
     yield "the service has no way in of its own (port 8080)", shut, "closed" if shut else "OPEN"
-    seen = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n")[0], front.ask("POST /demo/", "Content-Length: 1025\r\n")[0]]
-    yield "a request that is too large is refused, one to the pages already above 1 KB", seen == [413, 413], seen
+
+
+def refuse(front: Front):
+    said = [front.ask("POST /v1/demo/sign-in", f"Content-Length: {MOST_BYTES + 1}\r\n"), front.ask("POST /demo/", "Content-Length: 1025\r\n"),
+            front.ask("GET /demo/", host="no/name")]  # over a handshake with the right name
+    seen = [status for status, _, _ in said]
+    yield "a request that is too large is refused, one to the pages already above 1 KB, and so is a broken one", seen == [413, 413, 400], seen
+    own = [b'<p lang="en">The demo cannot take this request.' in body and b'<p lang="ar" dir="rtl">' in body and b"nginx" not in body.lower() for _, _, body in said]
+    yield "and each time the demo's own page says so, in both languages", all(own), own
 
 
 def pretend(front: Front):
@@ -146,7 +153,7 @@ def tell(checks, say=print) -> bool:
     return good
 
 
-def check(url: str, say=print, parts=(door, pretend, share)) -> bool:
+def check(url: str, say=print, parts=(door, refuse, pretend, share)) -> bool:
     front = Front(url)
     good = all([tell(part(front), say) for part in parts])  # all of them run, also after a failure
     say("PASS" if good else "FAIL: do not open the demo at this address.")

@@ -41,7 +41,12 @@ It takes up to three minutes, starts the demo with the newest values of Secret M
 
 Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.md) (item 10: one small container in Frankfurt). Internal. The host is Google Cloud in Frankfurt (Eldon, 2026-12-25). What the service itself needs stands in [the README of the studio](../README.md), "Online judge demo".
 
-**Do not start before** the security review of the demo's code has passed. The code is on `main`, or, if `main` does not hold all parts in time, on the demo branch `web-062-online-service` (#950; Eldon, 2026-12-25). Put the demo online only on Eldon's word on the day (ADR-0141).
+**Do not start before** there is one named commit. The demo is installed from one commit of the demo branch `web-062-online-service` and from nothing else ([ADR-0176](../../../docs/decisions/ADR-0176-the-judges-demo-starts-from-one-named-commit.md), which counts once both founders have accepted it):
+1. **#1087 is merged into the demo branch first.** Without that merge the branch does not hold this folder, so B6 stops and B7 has nothing to copy.
+2. **Then the commit is named** on #950, with all 40 characters. A commit from before that merge does not work.
+3. **Both sides have read exactly that commit** for security, and no Blocker or High is open. Until then nothing of it goes on the server.
+
+**Judges come only after** the partner's side has read all 17 parts of the demo with no Blocker or High open, the cap on the traffic is tested (C7), and Eldon has said the word on the day (ADR-0141). Until then the server is for our own tests.
 
 **What is tried and what is not.** [`try_on_linux.sh`](try_on_linux.sh) runs the files of this folder on a real Debian 13 machine on GitHub: marked **[tried]** here. Every command that needs Google runs for the first time when you do it: marked **[first time]**. The last part says what only the real server can show. Web pages named here were read on 2026-12-25.
 
@@ -128,7 +133,7 @@ python3 -c 'import secrets; w=[x.strip() for x in open("/usr/share/dict/words") 
 
 It prints four words with dashes. Run it again until you like the words. Save them in your password manager. Put them into `DEMO_PASSCODE` as in A6. Then ask for step C10. About one in 300 is refused by the service as too easy to guess; the log says so, and you make another.
 
-**A9. The word.** Only after every line of part C has its tick, open `https://` + the demo's address + `/healthz`. It must show `{"ok": true}` and nothing else. Then say in the chat that the demo may open.
+**A9. The word.** Only after every line of part C has its tick, and the partner's side has read all 17 parts with no Blocker or High open, open `https://` + the demo's address + `/healthz`. It must show `{"ok": true}` and nothing else. Then say in the chat that the demo may open.
 
 ---
 
@@ -142,7 +147,7 @@ B1 to B6 run in the browser: Google console > the `>_` sign at the top right (**
 cat > ~/demo.env <<'END'
 PROJECT=PROJECT_ID
 HOST=DEMO_HOSTNAME
-COMMIT=FULL_COMMIT_ON_MAIN
+COMMIT=FULL_NAMED_COMMIT
 MACHINE=t2d-standard-1
 DISK=pd-balanced
 # MACHINE=c4d-standard-2
@@ -246,17 +251,17 @@ Neither value is shown or lands in the list of past commands. The passcode is on
 On the Mac, from the repo, by whoever coordinates. This makes a package of exactly the committed files; no secret is in it, and no Docker runs:
 
 ```bash
-COMMIT=FULL_COMMIT_ON_MAIN
-git fetch origin main && git merge-base --is-ancestor "$COMMIT" origin/main && echo "is on main"
-git archive --format=tar.gz -o ~/Desktop/demo-src.tgz "$COMMIT" contracts services components/compliance docs/brand web
-shasum -a 256 ~/Desktop/demo-src.tgz
+COMMIT=FULL_NAMED_COMMIT
+rm -f ~/Desktop/demo-src.tgz
+git fetch origin web-062-online-service &&
+  [ "$(git rev-parse FETCH_HEAD)" = "$COMMIT" ] &&
+  git cat-file -e "$COMMIT:services/studio/host/install.sh" &&
+  git archive --format=tar.gz -o ~/Desktop/demo-src.tgz "$COMMIT" contracts services components/compliance docs/brand web &&
+  shasum -a 256 ~/Desktop/demo-src.tgz &&
+  echo "PACKED: the named commit" || echo "STOP: no package was made"
 ```
 
-It must say `is on main`. When the demo starts from the demo branch, the second line is this one, and `COMMIT` is the commit whose security review has passed:
-
-```bash
-git fetch origin web-062-online-service && git merge-base --is-ancestor "$COMMIT" FETCH_HEAD && echo "is on the demo branch"
-```
+`COMMIT` is the commit named on #950, copied from there and not from the branch. It must end with `PACKED`. `STOP` means that the newest commit of the demo branch is another one than the named one, or that #1087 is not merged into it yet. Then nobody has read what would be installed: both sides read the new commit and name it, and only then B6 goes on. So nothing is merged into the demo branch between the naming and the package. Keep the package on the Mac until part E is done.
 
 In Cloud Shell: three dots > **Upload** > `demo-src.tgz`. Then:
 
@@ -430,18 +435,19 @@ demo-watch test
 docker exec demo python -c "import os; from services.studio.notify import webhook; webhook(os.environ['DEMO_ALERT_URL'])('a test from inside the demo')"
 ```
 
-Then a third one, that the watch does not work as it should. The first two commands take its count away and let it look, so an error in this window is right; the third gives the count back:
+Then a third one, that the watch does not work as it should. The first command puts a folder in the place where the watch writes its count, and the second lets it look, so an error in this window is right; the third takes the folder away. The rules of the firewall are not touched:
 
 ```bash
-nft delete table inet demo; systemctl start demo-watch; systemctl restart demo-firewall
+mkdir /var/lib/demo/sent.new; systemctl start demo-watch; rmdir /var/lib/demo/sent.new
 ```
 
 Then steps 1 and 3 of "Stop now", exactly as they stand there, by everybody who may have to close the demo one day, each with their own sign-in. Then let the server believe that the month is nearly used up:
 
 ```bash
-echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent
-nft delete table inet demo; systemctl restart demo-firewall
+echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent && demo-firewall replace
 ```
+
+`demo-firewall replace` puts new rules in the place of the old ones in one step. There is no moment without them, and when the new ones cannot be loaded, it ends with an error and the old ones go on.
 
 Within about a minute the page says that the demo is closed, and the channel shows a message. `demo-watch open`: the page is back.
 
@@ -496,16 +502,15 @@ For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes),
 
 Do planned work when no judge is there. **Any restart** means up to three minutes in which the page cannot be reached. Judges stay signed in, answers and approvals stay, a message on its way must be sent again.
 
-**New version.** Never two at once: the old one stops, then the new one starts. Do B6 and the copying of B7 with the new commit, then on the server:
+**New version.** Never two at once: the old one stops, then the new one starts. Name the new commit as at the start of this runbook, write it into `~/demo.env` too, do B6 and the copying of B7 with it, then on the server:
 
 ```bash
 sudo cp /etc/demo/image /etc/demo/image.before
 sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
-sudo nft delete table inet demo; sudo systemctl restart demo-firewall
-sudo systemctl restart demo
+sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
-The third line brings in new rules of `demo-firewall`: those that stand already are left as they are. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
+The third line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones go on and so does the old version: find the reason first. A new number for connections (`connlimit`) comes in with a restart of the server. Then C1, C2 and one walk through the pages.
 
 **Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950).
 
@@ -586,7 +591,7 @@ mount /data && systemctl start demo
 
 Then C1 and C2. Delete the broken disk within the 7 days: `gcloud compute disks delete demo-data --project="${PROJECT:?}" --zone="$ZONE"`. A backup is as the disk was at that second, as after a power cut; the database repairs itself from its own journal, which lies on the same disk (https://www.sqlite.org/howtocorrupt.html).
 
-**A faster machine (before judges come).** Only after the partner has agreed its price. If the account is still on the free trial and its quotas are too low (P2), the upgrade comes first. In Cloud Shell: `sh ~/demo-src/services/studio/host/end.sh server`, then the same with `backups` (part E, steps 3 and 4), take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8. Right after that, so that it is not written over: `nft delete table inet demo; systemctl restart demo-firewall`, and `cat /var/lib/demo/sent` two minutes later must show at least that number.
+**A faster machine (before judges come).** Only after the partner has agreed its price. If the account is still on the free trial and its quotas are too low (P2), the upgrade comes first. In Cloud Shell: `sh ~/demo-src/services/studio/host/end.sh server`, then the same with `backups` (part E, steps 3 and 4), take the four `#` out of `~/demo.env`, and run B4 (without its first command) and B7 to B9 again. A new server counts the month's traffic from zero: note the number in `/var/lib/demo/sent` before you delete the old one, and write the same line into that file on the new one between B7 and B8. Right after that, so that it is not written over: `demo-firewall replace`, and `cat /var/lib/demo/sent` two minutes later must show at least that number.
 
 ---
 
@@ -614,7 +619,7 @@ sh ~/demo-src/services/studio/host/end.sh backups
 sh ~/demo-src/services/studio/host/end.sh rest
 ```
 
-Each of the three shows the project and what is in it, and deletes only after you have typed the project's ID. It stops with `STOP`, and nothing is deleted, when `~/demo.env` names no project or one that is not the demo's: only the demo's project has the server's helper of B2. Each must end with `DONE`. After `NOT DONE`, or when it ends in the middle, send the same line again. Is `~/demo.env` or `~/demo-src` no longer in Cloud Shell, make them again as in B1 and B6 first. [the script: tried against stand-ins for Google's answers]
+Each of the three shows the project and what is in it, and deletes only after you have typed the project's ID. It stops with `STOP`, and nothing is deleted, when `~/demo.env` names no project or one that is not the demo's: only the demo's project has the server's helper of B2. Each must end with `DONE`. After `NOT DONE`, or when it ends in the middle, send the same line again. Is `~/demo.env` or `~/demo-src` no longer in Cloud Shell, make `~/demo.env` again as in B1, and `~/demo-src` from the package on the Mac: upload it as in B6, then the first line of B7. [the script: tried against stand-ins for Google's answers]
 
 **Why not only the last command:** a deleted project can be brought back for 30 days (https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects), with the judges' words in it. After steps 3 and 4 nothing of theirs is in it. Google itself says that traces in its own systems are gone after about 180 days at the latest (https://docs.cloud.google.com/docs/security/deletion).
 
@@ -633,5 +638,7 @@ Each of the three shows the project and what is in it, and deletes only after yo
 **The logs** stay 14 days, on the server only: event names and counts. Neither our service nor our front door writes down a visitor's address. The kernel holds it in memory for up to 24 hours, beside what that address has got (part D, "One visitor"). Google keeps for 400 days who of us changed what in the project.
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
+
+**Not tried on Debian yet:** `demo-firewall replace`, and the front door's own page for a request that is too large or broken. Both came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

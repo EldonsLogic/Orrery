@@ -42,6 +42,7 @@ def allow_all(principal, n):
 
 def cfg_for(feed, **kw):
     kw.setdefault("authorize", allow_all)
+    kw.setdefault("product_domain", "example.test")
     return UpdatesConfig(feed=feed, surface_roles=ROLES, cursor_key=KEY, **kw)
 
 
@@ -223,7 +224,7 @@ def test_not_configured_fails_closed(make):
     args = dict(method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                 body=json.dumps({"surfaces": ["inbox"]}).encode())
     assert handle_updates_request(deps, **args).status == 404  # no config at all
-    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"")
+    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"", product_domain="example.test")
     assert handle_updates_request(deps, **args).status == 404  # no cursor key
 
 
@@ -544,7 +545,7 @@ def test_cursor_expires_and_future_cursor_is_refused(make):
 
 def test_short_cursor_key_is_off(make):
     deps, _ = make()
-    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"short")
+    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"short", product_domain="example.test")
     assert updates(deps, cfg=cfg).status == 404
 
 
@@ -610,7 +611,8 @@ def test_field_authorization_removes_fields_the_caller_may_not_see(make):
     assert notes(evs)[0]["params"] == {"name": "Layla"} and "Salary" not in raw
 
 
-def test_authorizer_failure_or_bad_answer_denies_closed(make):
+def test_authorizer_failure_or_bad_answer_shows_nothing(make):
+    """An error leaves the item undecided (tried again, then given up); an answer that is no field set is a denial."""
     deps, store = make()
 
     def boom(p, n):
@@ -618,13 +620,13 @@ def test_authorizer_failure_or_bad_answer_denies_closed(make):
             raise RuntimeError("down")
         return ["name"] if n.seq == 2 else frozenset({"name"})  # a list is not a field set: denied
 
-    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom)))
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom, undecided_tries=2)))
     assert [n["refId"] for n in notes(evs)] == ["thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
 
 
 def test_stream_is_off_without_an_authorizer(make):
     deps, _ = make()
-    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=ROLES, cursor_key=KEY)
+    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=ROLES, cursor_key=KEY, product_domain="example.test")
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                                  body=b'{"surfaces":["inbox"]}')
     assert res.status == 404
@@ -832,9 +834,11 @@ def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second)
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
     assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
     assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
-    assert _ping_cursors(evs) == ["1"]  # past the refused item, as within the connection; it is not replayed
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
-    assert reasons == ["record_not_authorized"]
+    if isinstance(second, Exception):  # no answer is not a no: the position stays before the item, to ask again
+        assert _ping_cursors(evs) == ["0"] and reasons == []
+    else:  # past the refused item, as within the connection; it is not replayed
+        assert _ping_cursors(evs) == ["1"] and reasons == ["record_not_authorized"]
 
 
 def test_full_drain_batch_with_no_valid_sequence_is_audited_before_the_fault(make):

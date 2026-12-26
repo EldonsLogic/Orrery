@@ -1,8 +1,22 @@
-"""OPR-027: foreign-tenant items and authorizer failures are counted for an alert, with no foreign ids."""
+"""OPR-027: foreign-tenant items and authorizer failures are counted for an alert, with no foreign ids. The alert hook
+never holds up a stream and is called a limited number of times (ADR-0097 item 9)."""
+import threading
+import time
+
 import pytest
+
+from agui.alerts import Alerts
 
 from conftest import make  # noqa: F401  (make is a fixture)
 from test_updates import FakeFeed, cfg_for, collect, note, notes, updates
+
+
+def soon(condition, seconds=5):
+    """The hook runs on a thread of its own: wait for what it does."""
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        time.sleep(0.005)
+    return condition()
 
 
 def foreign(seq):
@@ -15,7 +29,8 @@ def test_every_foreign_item_is_counted_not_once_per_stream(make):
     cfg = cfg_for(FakeFeed([foreign(1), note(2), foreign(3), foreign(4)]), on_alert=lambda *a: seen.append(a))
     evs, raw = collect(updates(deps, cfg=cfg, polls=2))
     assert cfg.tenant_mismatch_count == 3
-    assert seen == [("tenant_mismatch", "t_acme")] * 3  # the caller's own tenant only
+    assert soon(lambda: seen) and seen == [("tenant_mismatch", "t_acme")]  # once a minute, the caller's own tenant only
+    assert cfg._alerts.held_back == 2
     assert [n["refId"] for n in notes(evs)] == ["thr_2"] and "SECRET" not in raw
     denied = [e for e in store.read("t_acme") if e["type"] == "permission.denied"]
     assert len(denied) == 1  # the audit stays once per reason per stream
@@ -58,9 +73,8 @@ def test_an_authorizer_that_raises_is_counted_alerted_and_still_denies(make, cap
     evs, raw = collect(updates(deps, cfg=cfg, polls=1))
     assert notes(evs) == [] and evs[-1]["type"] == "RUN_FINISHED"
     assert cfg.authorize_failed_count == 1
-    assert seen == [("authorize_failed", "t_acme")]  # the caller's own tenant only
-    assert [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"] \
-        == ["record_not_authorized"]
+    assert soon(lambda: seen) and seen == [("authorize_failed", "t_acme")]  # the caller's own tenant only
+    assert [e for e in store.read("t_acme") if e["type"] == "permission.denied"] == []  # undecided is not denied
     assert "authorize_failed" in caplog.text and "RuntimeError" in caplog.text
     assert "SECRET" not in caplog.text and "SECRET" not in raw  # the error text may name a record
 
@@ -113,4 +127,79 @@ def test_a_failing_alert_hook_does_not_log_the_authorizer_error_text(make, caplo
     cfg = cfg_for(FakeFeed([note(1)]), authorize=down, on_alert=hook)
     evs, _ = collect(updates(deps, cfg=cfg, polls=1))
     assert evs[-1]["type"] == "RUN_FINISHED" and notes(evs) == []
-    assert "SECRET" not in caplog.text and "ValueError" in caplog.text
+    assert soon(lambda: "ValueError" in caplog.text) and "SECRET" not in caplog.text
+
+
+def test_an_item_given_up_is_alerted(make):
+    deps, _ = make()
+    seen = []
+
+    def down(principal, n):
+        raise RuntimeError("down")
+
+    cfg = cfg_for(FakeFeed([note(1)]), authorize=down, on_alert=lambda *a: seen.append(a), undecided_tries=2)
+    collect(updates(deps, cfg=cfg, polls=3))
+    assert soon(lambda: len(seen) == 2)
+    assert sorted(seen) == [("authorize_failed", "t_acme"), ("item_given_up", "t_acme")]
+
+
+def test_a_hanging_alert_hook_does_not_hold_the_stream(make):
+    deps, _ = make()
+    entered, over = threading.Event(), threading.Event()
+
+    def hangs(name, tenant_id):
+        entered.set()
+        over.wait(20)
+
+    cfg = cfg_for(FakeFeed([foreign(1), note(2)]), on_alert=hangs)
+    evs, _ = collect(updates(deps, cfg=cfg))  # would block for 20 s with the hook inline
+    assert entered.wait(5) and not over.is_set()
+    over.set()
+    assert [n["refId"] for n in notes(evs)] == ["thr_2"] and evs[-1]["type"] == "RUN_FINISHED"
+
+
+# -- the limits of the hook ------------------------------------------------------------------------------------------
+class Clock:
+    now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_one_call_per_name_and_tenant_a_minute_then_again():
+    seen, clock = [], Clock()
+    alerts = Alerts(lambda *a: seen.append(a), clock=clock)
+    for _ in range(100):
+        alerts.send("a", "t_1")
+    alerts.send("b", "t_1")
+    alerts.send("a", "t_2")
+    assert soon(lambda: len(seen) == 3) and seen == [("a", "t_1"), ("b", "t_1"), ("a", "t_2")]
+    assert alerts.held_back == 99
+    clock.now = 59.0
+    alerts.send("a", "t_1")
+    clock.now = 60.0
+    alerts.send("a", "t_1")
+    assert soon(lambda: len(seen) == 4) and alerts.held_back == 100
+
+
+def test_the_total_a_minute_is_limited_and_a_tenant_held_back_comes_through_later():
+    seen, clock = [], Clock()
+    alerts = Alerts(lambda *a: seen.append(a), per_minute=3, clock=clock)
+    for i in range(10):
+        alerts.send("a", f"t_{i}")
+    assert soon(lambda: len(seen) == 3)
+    clock.now = 60.0
+    alerts.send("a", "t_9")
+    assert soon(lambda: len(seen) == 4) and seen[-1] == ("a", "t_9") and alerts.held_back == 7
+
+
+def test_a_hook_that_hangs_costs_one_thread_and_a_bounded_queue(caplog):
+    entered, over = threading.Event(), threading.Event()
+    alerts = Alerts(lambda *a: (entered.set(), over.wait(20)), waiting=2, per_minute=100)
+    alerts.send("a", "t_0")
+    assert entered.wait(5)
+    before = threading.active_count()
+    for i in range(1, 50):
+        alerts.send("a", f"t_{i}")
+    assert threading.active_count() == before and alerts.held_back == 47 and "not keeping up" in caplog.text
+    over.set()

@@ -17,7 +17,7 @@ class StoreUnavailable(Exception):
 
 
 class MemoryStore:
-    TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
+    TABLES = ("capabilities", "domains", "warmup_moves", "contacts", "allowlists", "segments", "templates",
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
               "hash_key_checks", "events_waiting_for_key", "platform_operators",
               "recipient_claims", "send_budgets", "send_counts",
@@ -94,18 +94,20 @@ class MemoryStore:
         that still misses the code when the wait is over takes them; an answer that has the code ends the wait.
         "new_code": the company would push out a holder, with a code from before that holder's proof. An old zone can
         still hold it, so it proves nothing about today: the company gets a new code, the holder stays.
-        "written": the record is kept. A company new at the registered domain pushes out at once the holders there
+        "written": the record is kept (None, an answer that is still open: only the waits of ``seen`` end). A company new at the registered domain pushes out at once the holders there
         whose code is missing. Who is pushed out loses all its names there and its code is replaced, so an old zone
         cannot bring it back.
         """
         with self._lock:
-            for table in ("domains", "domain_codes", "audit", "send_counts"):
+            for table in ("domains", "domain_codes", "audit", "warmup_moves"):
                 self._check(table)
             codes, tenant = self.domain_codes, key[0]
             if self.domains.get(key) != old or proof and codes[(tenant, proof["at"])]["code"] != proof["code"]:
                 return "changed"
             for owner in proof["seen"] if proof else ():
                 self._end_wait(owner, proof["at"], row)
+            if record is None:
+                return "written"
             if record["state"] == "verified":
                 at, seen = record["warmupDomain"], proof["seen"]
                 held = {k: r for k, r in self.domains.items() if r["state"] == "verified"}
@@ -133,17 +135,12 @@ class MemoryStore:
                     self.domains[k].pop("failingSince", None)
                     codes[(k[0], at)] = proof["fresh"]()
                     self._tell(k, row, "domain_moved", True)
-            self._carry_count(tenant, (old or {}).get("warmupDomain"), record.get("warmupDomain"))
+            places = {(old or record).get("warmupDomain"), record.get("warmupDomain")} - {None}
+            if len(places) == 2:  # a newer list moved the registered domain (limits._domain_warmup)
+                self.warmup_moves.update({(tenant, at): row["at"] for at in places})
             self.domains[key] = record
             self.audit.append(row)
             return "written"
-
-    def _carry_count(self, tenant, was, at):
-        """A newer list moved the registered domain of a name: the campaign mails counted there count here too."""
-        old, new = (("warmup_domain", tenant, domain) for domain in (was, at))
-        if old in self.send_counts:  # a mail counted at both places counts once
-            (last, hits), (other, here) = self.send_counts[old], self.send_counts.get(new, (0, []))
-            self.send_counts[new] = (max(last, other), here + [hit for hit in hits if hit not in here])
 
     def _names(self, owners, at, domain):
         """The verified names of ``owners`` that rest on the registered domain ``at``, and ``domain`` itself."""

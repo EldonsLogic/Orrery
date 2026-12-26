@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from email_connector import registered_domain as R  # noqa: E402
 from email_connector import sender_domain as S  # noqa: E402
 from email_connector.gate import SendRefused, execute_send  # noqa: E402
+from email_connector.limits import send_limits  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from test_send_gate import CONFIG, KEY, OTHER, ROTATED, T, base, confirm, make_store  # noqa: E402
 from test_webhooks import SES, active, lost_claim_key, lost_event, receive, stopped, unrecorded  # noqa: E402
@@ -619,6 +620,40 @@ def test_a_record_that_was_only_away_for_one_answer_ends_the_warning_and_the_wai
     assert w.state(TOP) == "verified"
 
 
+@pytest.mark.parametrize("job", [False, True])
+@pytest.mark.parametrize("change", [{"dkim": "fail"}, {"spf": "fail"}, {"record": "missing"}])
+def test_a_warning_from_another_companys_check_does_not_turn_one_failure_into_a_stop(neighbour, change, job):
+    w = neighbour
+    assert w.check(w.refs[OTHER], OTHER) == ("EML-019", "taken_wait") and w.store.domains[(T, w.refs[T])]["failingSince"]
+    w.zone(T, OTHER, typed=TOP)  # the record is back, and nobody looks for 30 hours
+    w.dns.checks[TOP] = broken(change)
+    first = NOW + timedelta(hours=30)
+    assert w.check(w.refs[T], now=first, job=job) == ("verified", "mail_checks") and w.last["notice"] == "stops_soon"
+    assert w.last["record"]["failingSince"] == S._time(first)  # a failure of its own, seen for the first time
+    assert (w.store.audit[-1]["code"], w.store.audit[-1]["alert"]) == ("failing", True) and send(w, domain=TOP) is None
+    assert "failingSince" not in w.store.domains[(T, w.refs["shop"])]
+    assert w.check(w.refs[T], now=first + DAY, job=job) == ("failed", "mail_checks")  # this one lasted
+
+
+def test_an_answer_whose_mail_checks_are_still_open_ends_the_wait_too(neighbour):
+    w = neighbour
+    assert w.check(w.refs[OTHER], OTHER) == ("EML-019", "taken_wait")
+    w.zone(T, OTHER, typed=TOP)
+    w.dns.checks[TOP] = broken({"dkim": "pending"})
+    assert w.check(w.refs[T]) == ("unavailable", "try_again")
+    assert not any("failingSince" in w.store.domains[(T, w.refs[k])] for k in (T, "shop"))
+    w.dns.checks.clear()
+    w.zone(OTHER, typed=TOP)
+    assert w.check(w.refs[OTHER], OTHER, now=NOW + 2 * DAY) == ("EML-019", "taken_wait") and w.state(TOP) == "verified"
+
+
+def test_a_company_that_checks_again_and_again_gets_no_name_from_two_short_gaps(neighbour):
+    w = neighbour
+    for hour in range(72):
+        w.zone(*((OTHER,) if hour in (0, 30, 60) else (T, OTHER)), typed=TOP)
+        assert w.check(w.refs[OTHER], OTHER, now=NOW + timedelta(hours=hour))[0] == "EML-019" and w.state(TOP) == "verified"
+
+
 def test_a_failure_of_another_kind_does_not_shorten_the_wait(neighbour):
     w = neighbour
     w.zone(T, OTHER, typed=TOP)
@@ -801,12 +836,23 @@ def test_only_a_verified_domain_sends(w):
     assert send(w) == "EML-003"
 
 
-def campaign(w, provider, key="01JF0000000000000000000009"):
-    """(refusal code or None, mails that went out) of a campaign to the synthetic segment from the domain NEWS."""
-    message = dict(base(mode="campaign_batch"), senderDomainRef=w.ref(), fromDomain=NEWS, idempotencyKey=key)
+KEYS = ("01JF000000000000000000%04d" % n for n in range(100, 9999))
+
+
+def from_domain(w, message, domain):
+    """The message sent from ``domain``, found in the store: a newer list may refuse to take the name again."""
+    ref = next(ref for (owner, ref), r in w.store.domains.items() if (owner, r["domain"]) == (message["tenantId"], domain))
+    return dict(message, senderDomainRef=ref, fromDomain=domain)
+
+
+def campaign(w, provider, typed=NEWS, later=timedelta(0)):
+    """(refusal code or None, mails that went out) of a campaign to the synthetic segment, which has three people."""
+    message = dict(from_domain(w, base(mode="campaign_batch"), typed), idempotencyKey=next(KEYS))
     before, code = len(provider.outbox), None
+    w.store._clock_offset = None
     try:
-        execute_send(w.store, provider, confirm(w.store, message), T, "usr_sender", CONFIG)
+        execute_send(w.store, provider, confirm(w.store, message), T, "usr_sender",
+                     dict(CONFIG, clock=lambda: CONFIG["clock"]() + later))
     except SendRefused as exc:
         code = exc.code
     return code, len(provider.outbox) - before
@@ -824,31 +870,59 @@ def test_a_campaign_stops_when_its_domain_is_lost_while_it_runs(w):
     assert campaign(w, SoldMeanwhile()) == ("EML-003", 1)
 
 
-def test_a_newer_list_that_moves_the_registered_domain_gives_no_second_campaign_allowance(w, renewed):
-    w.verified()["warmup"]["marketingDailyCap"] = 1
+def cap(w, typed, number):
+    w.store.domains[(T, w.ref(typed))]["warmup"]["marketingDailyCap"] = number
+
+
+@pytest.mark.parametrize("change,old,new,sibling", [
+    ({"add": ["example.com.sa"]}, "example.com.sa", NEWS, "shop.example.com.sa"),
+    ({"drop": ["sa.com"]}, "one.sa.com", "sa.com", "two.sa.com")], ids=["down", "up"])
+def test_a_newer_list_that_moves_the_registered_domain_gives_no_second_allowance(w, renewed, change, old, new, sibling):
+    name = NEWS if old == TOP else old
+    assert w.verified(name)["warmupDomain"] == old
+    cap(w, name, 4)
     provider = SandboxProvider()
-    assert campaign(w, provider) == ("EML-007", 1)
+    assert campaign(w, provider, name) == (None, 3)
+    renewed(**change)
+    w.publish(name)
+    assert w.check(w.ref(name)) == ("verified", "verified") and w.last["record"]["warmupDomain"] == new
+    w.verified(sibling)  # a name that joins after the move has no count of its own yet
+    wait = timedelta(hours=22)  # the clock of the send is an hour ahead of the check
+    assert [campaign(w, provider, n, later) for n in (name, sibling) for later in (timedelta(0), wait)] == [("EML-007", 0)] * 4
+    assert send(w, domain=name) is None and send(w, domain=sibling, idempotencyKey=next(KEYS)) is None  # invoices go on
+    assert campaign(w, provider, name, DAY) == (None, 3)
+
+
+@pytest.mark.parametrize("other", ["b.example.com.sa", TOP])
+def test_two_names_of_which_only_one_was_checked_again_share_no_second_allowance(w, renewed, other):
+    w.verified("a.example.com.sa"), w.verified(other)
+    cap(w, "a.example.com.sa", 4), cap(w, other, 4)
+    provider = SandboxProvider()
+    assert campaign(w, provider, "a.example.com.sa") == (None, 3)
     renewed(add=["example.com.sa"])
-    assert w.check() == ("verified", "move_code")
+    w.publish("a.example.com.sa")
+    assert w.check(w.ref("a.example.com.sa")) == ("verified", "verified")
+    assert [campaign(w, provider, n) for n in ("a.example.com.sa", other)] == [("EML-007", 0)] * 2
+
+
+def test_a_move_holds_back_no_other_name_and_no_other_company(w, renewed):
+    w.verified(), w.verified("a.example.com.eg"), w.verified("shop.example.com.sa", OTHER)
+    renewed(add=["example.com.sa"])
     w.publish()
-    assert w.check() == ("verified", "verified") and w.last["record"]["warmupDomain"] == NEWS
-    assert campaign(w, provider, "01JF0000000000000000000010") == ("EML-007", 0)
-    assert w.check() == ("verified", "verified") and campaign(w, provider, "01JF0000000000000000000011") == ("EML-007", 0)
+    assert w.check() == ("verified", "verified")
+    provider = SandboxProvider()
+    assert campaign(w, provider, "a.example.com.eg") == (None, 3) and campaign(w, provider) == ("EML-007", 0)
+    others = from_domain(w, base(mode="campaign_batch", tenant=OTHER), "shop.example.com.sa")
+    assert send_limits(w.store, others, CONFIG["clock"]())[-1] == (("warmup_domain", OTHER, TOP), 86400, 50)
 
 
-@pytest.mark.parametrize("first,second", [(10, 20), (20, 10)])
-def test_the_counts_of_both_places_are_added_and_a_mail_counts_once(w, renewed, first, second):
+def test_a_move_that_cannot_be_noted_or_read_gives_no_allowance(w, renewed):
     w.verified()
-    old, new = (("warmup_domain", T, domain) for domain in ("example.com.sa", NEWS))
-    w.store.send_counts.update({old: (first, [(1, "a"), (first, "b")]), new: (second, [(1, "a"), (second, "c")])})
     renewed(add=["example.com.sa"])
     w.publish()
-    w.store.fail_tables = {"send_counts"}
-    assert w.check() == ("unavailable", "try_again")  # no move without its counts
-    w.store.fail_tables = set()
-    assert w.check() == ("verified", "verified") and w.check() == ("verified", "verified")
-    last, hits = w.store.send_counts[new]
-    assert last == 20 and sorted(hits) == sorted([(1, "a"), (first, "b"), (second, "c")])
+    w.store.fail_tables = {"warmup_moves"}
+    assert w.check() == ("unavailable", "try_again") and w.store.domains[(T, w.ref())]["warmupDomain"] == "example.com.sa"
+    assert campaign(w, SandboxProvider()) == ("unavailable", 0) and send(w) is None
 
 
 # While an event waits for a key, or no key is held (contract section 5) ---------------------------------------------

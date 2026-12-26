@@ -409,7 +409,7 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
         claim = _claim_record(store, send, contact_ref, contact["address"]) if code is None else None
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
-            limits = send_limits(store, send)
+            limits = send_limits(store, send, _now(config))
             claim["countedIn"] = [list(scope) for scope in refundable(limits)]  # lost counts are rebuilt from the claims
             code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
                                    "unavailable")

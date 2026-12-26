@@ -196,7 +196,7 @@ def repeat_check(store, dns, tenant, ref, now):
 
 def _own(store, tenant, ref):
     row = store.get("domains", (tenant, ref))
-    if row is None or row["tenantId"] != tenant:
+    if row is None:
         raise DomainRefused("EML-014", "unknown_domain")
     return row
 
@@ -211,7 +211,7 @@ def _check(store, dns, tenant, user, ref, old, now):
     that step. A company that has a name there gets the holder's name when the code is still missing ``FAIL_AFTER``
     later (``settle_domain``).
     """
-    was = old["state"]
+    was, since = old["state"], old.get("failingSince")
     record = {field: value for field, value in old.items() if field != "failingSince"}
     try:
         name, registered = clean_name(old["domain"])
@@ -229,6 +229,8 @@ def _check(store, dns, tenant, user, ref, old, now):
             # a newer list moved the registered domain; the old place counts until another company proves the name
             place, code = before, _code(store, tenant, before)
             seen = {tenant} if CODE_VALUE % code in _read(dns, name, before)[0] else set()
+        if tenant in seen and since == codes[tenant].get("missedSince"):
+            since = None  # the warning came from another company's check, for a code that is there again
         found, mail = tenant in seen, _mail(checks)
         proof = {"at": place, "code": code, "seen": seen, "before": _time(now - FAIL_AFTER), "fresh": _new_code}
         reason = ("no_code" if not found else "mail_checks" if mail != "pass"
@@ -237,14 +239,15 @@ def _check(store, dns, tenant, user, ref, old, now):
             record.update(state="verified", checks=checks, checkedAt=_time(now), warmupDomain=place,
                           warmup=_warmup(store, (tenant, ref), place))
         elif was == "verified" and found and mail == "pending":
+            store.settle_domain((tenant, ref), old, None, _row(tenant, user, ref, was, now), proof)
             raise DomainRefused("unavailable", "try_again")
-        elif was == "verified" and not _lasted(old, now):
-            record = dict(old, failingSince=old.get("failingSince", _time(now)))
+        elif was == "verified" and not _lasted(since, now):
+            record = dict(old, failingSince=since or _time(now))
         else:
             record.update(state="pending" if was == "pending" else "failed", checks=checks, checkedAt=_time(now))
     notice = _notice(record)
     news = "failing" if notice == "stops_soon" else record["state"]
-    alert = notice == "stops_soon" and "failingSince" not in old or notice == "stopped" and was != "failed"
+    alert = notice == "stops_soon" and since is None or notice == "stopped" and was != "failed"
     done = store.settle_domain((tenant, ref), old, record, _row(tenant, user, ref, news, now, alert), proof)
     if done in ("taken", "taken_wait"):
         raise DomainRefused("EML-019", done)
@@ -261,7 +264,6 @@ def _notice(record):
     return "stopped" if record["state"] == "failed" else "stops_soon" if "failingSince" in record else None
 
 
-def _lasted(old, now):
+def _lasted(since, now):
     """Whether the failure an earlier check saw is ``FAIL_AFTER`` old by now."""
-    since = old.get("failingSince")
     return since is not None and now - datetime.strptime(since, TIME).replace(tzinfo=timezone.utc) >= FAIL_AFTER

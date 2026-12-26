@@ -52,6 +52,17 @@ All reproduced first (11 red tests), none refused:
 - 1,934 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1. 12 one-line breakages, one at a time in a copy, from a green start: all turn a test red; four did not at first and got a test, and one more showed a condition that was not needed.
 - Not checked: real DNS, a durable store, the Arabic texts by a native reader.
 
+## Review round 3 (claude-sonnet-5-6 at `6d01a759c`: 1 Medium, 1 Low, one guard; closed by claude-opus-5-6, 2026-12-26)
+All reproduced first (12 red tests).
+- **Medium, one failure stopped a company after another company's check had warned it.** The warning of such a check is about the code only. It is over when an answer has the code; another failure in that answer warns, and starts its own 24 hours.
+- Found beside it: an answer with the code whose mail checks were still open left that warning standing. It ends it now.
+- A company that checks again and again gains nothing by it: every check that finds the holder's code ends the wait. Two gaps at least 24 hours apart, with no check in between, still move the name; the repeating job, not built, closes that.
+- **Low, a move of the registered domain gave a second allowance** to a name that joined afterwards, and to two names of which one was checked again. The counts are no longer carried over. Campaigns from all names of the company at the old and the new place wait 24 hours after a move (`warmup_moves`), invoices go on.
+- The second check of the company in `_own` is taken out: the store's key names the company already.
+- #1051 is taken in at `195988e8a`, with #1007 at `4c05dd80c`. Two text clashes, in the README and the question rows, joined by hand.
+- 1,850 connector tests and 1,377 contract tests passed on this machine, with `cryptography` 51.0.1. 20 one-line breakages of this round and the 13 of #1007, one at a time in a copy, from a green start: all turn a test red; two did not at first and got a test.
+- Not checked: real DNS, a durable store, the Arabic texts by a native reader.
+
 ## Tokens or cost
 Unknown.
 

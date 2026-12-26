@@ -5,6 +5,8 @@ counts a message against all of them in the same atomic step as its recipient cl
 (``MemoryStore.claim_counted``). Windows are rolling, so no burst across a second or midnight passes a cap.
 """
 
+from datetime import timedelta, timezone
+
 SECOND, DAY = 1, 86400  # window lengths in seconds
 
 
@@ -24,23 +26,30 @@ def _marketing_cap(warmup):
     return _whole(warmup["marketingDailyCap"], 1)
 
 
-def _domain_warmup(store, send):
+def _domain_warmup(store, send, now):
     """(shared domain, daily cap): the subdomains of one parent share one count (ADR-0158).
 
     The parent is ``warmupDomain``, written by the platform when it verifies the domain. The lowest number of the
     tenant's records with that parent holds, so neither a second record nor a second subdomain raises it.
+
+    When a newer public suffix list has moved that parent for one name (``warmup_moves``), the tenant's names at the
+    old and at the new place send no campaign for a day: by then every mail counted before the move is a day old.
     """
     tenant, name = send["tenantId"], send["fromDomain"].lower()
     own = store.get("domains", (tenant, send["senderDomainRef"]))
     shared = own["warmupDomain"]
     if name != shared and not name.endswith("." + shared):
         raise LimitsUnreadable()
+    a_day_ago = (now - timedelta(seconds=DAY)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if any(owner == tenant and moved >= a_day_ago and (name == place or name.endswith("." + place))
+           for (owner, place), moved in store.items("warmup_moves")):
+        return shared, 0
     siblings = [record for (owner, _), record in store.items("domains")
                 if owner == tenant and record.get("warmupDomain") == shared and "warmup" in record]
     return shared, min(_marketing_cap(record["warmup"]) for record in [own] + siblings)
 
 
-def send_limits(store, send):
+def send_limits(store, send, now):
     """[(scope, window, cap)] for one recipient of ``send``; every scope starts with a kind and the tenant.
 
     Ranges are the contract's (section 10). Marketing has four limits more: the warm-up of the connection and of the
@@ -59,7 +68,7 @@ def send_limits(store, send):
                   (("budget", tenant), DAY, tenant_day)]
         if send["purpose"] != "transactional":
             open_part = 100 - _whole(budget["transactionalReservePercent"], 1, 99)
-            shared, domain_cap = _domain_warmup(store, send)
+            shared, domain_cap = _domain_warmup(store, send, now)
             limits += [(("marketing_day", tenant, connection), DAY, per_day * open_part // 100),
                        (("marketing_budget", tenant), DAY, tenant_day * open_part // 100),
                        (("warmup_connection", tenant, connection), DAY, _marketing_cap(capability["warmup"])),

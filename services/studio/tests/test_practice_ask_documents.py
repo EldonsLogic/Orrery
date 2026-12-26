@@ -25,7 +25,7 @@ TOTAL, OPEN = ({i: r[field]["value"] for i, r in RECORD.items()} for field in ("
 MONEY = {
     "INV-0003": "How much is left to pay on INV-0003|how much is still open on INV-0003|what remains on INV-0003|how much remains to be paid on INV-0003|what is the remaining amount of INV-0003|"
                 "balance of INV-0003|INV-0003 balance|is INV-0003 paid|has INV-0003 been paid|was invoice 3 paid|is INV-0003 fully paid|is INV-0003 settled|INV-0003 unpaid|"
-                "how much of INV-0003 is outstanding|how much do they still owe us on INV-0003|what is owed on INV-0003|how much is due on INV-0003|"
+                "how much of INV-0003 is outstanding|how much do they still owe us on INV-0003|what is owed on INV-0003|how much is due on INV-0003|how much is due on INV-0003 to date|how much is due on INV-0003 and when|what is due on INV-0003 to date|amount due by date on INV-0003|"
                 "how much money is left on INV-0003|payment status of INV-0003|did Al Sahab pay INV-0003|how much does Al Sahab owe us on INV-0003|"
                 "has the customer paid invoice 3|how much is left on INV-0003 including VAT|did they pay INV-0003 in full|how much is left on invoice number 3|is sales invoice no. 3 paid|"
                 "كم المتبقي على INV-0003|كم باقي على الفاتورة 3|كم بقي من INV-0003|هل دفعت INV-0003|هل تم دفع INV-0003|هل الفاتورة INV-0003 مدفوعة|هل سددت INV-0003|كم المبلغ المستحق على INV-0003|"

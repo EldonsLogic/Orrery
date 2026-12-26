@@ -56,14 +56,19 @@ MESSAGES = {
                            "balance on its real account.",
                            "سطر ميزان المراجعة هذا على الحساب الافتتاحي المؤقت. يستخدم الاستيراد هذا الحساب لموازناته "
                            "فقط، ويجب أن ينتهي رصيده بصفر. لم يُرحَّل شيء. ضع هذا الرصيد على حسابه الحقيقي."),
-    # #1024 Eldon M1: the record an earlier import made is no longer the same document in the books.
-    "IMP-RECORD-CHANGED": ("A record that an earlier import made is no longer the same record in the books: it was "
-                           "renamed, deleted or replaced by another record with the same name. Nothing was posted. "
-                           "If it was renamed, give it back its earlier name in the books; otherwise ask us before "
-                           "going on.",
-                           "سجل أنشأه استيراد سابق لم يعد السجل نفسه في الدفاتر: فقد أُعيدت تسميته أو حُذف أو حلّ محله "
-                           "سجل آخر بالاسم نفسه. لم يُرحَّل شيء. إن أُعيدت تسميته فأعد إليه اسمه السابق في الدفاتر، "
-                           "وإلا فاسألنا قبل المتابعة."),
+    # #1024 Eldon M1: the record an earlier import made is no longer the same document in the books (or was kept by an
+    # older version without what tells it apart). #1024 N2: the way out an owner has for a deleted record is named.
+    "IMP-RECORD-CHANGED": ("A record that an earlier import made can no longer be matched to the same record in the "
+                           "books: it was renamed, deleted or replaced by another record with the same name, or it was "
+                           "kept by an older version of the import. Nothing was posted. If it was renamed, give it back "
+                           "its earlier name in the books, written exactly as before, capitals included. If it was "
+                           "deleted, give it a new code in the file (a warehouse: a new name), in every list that names "
+                           "it, and send the file again. Otherwise ask us before going on.",
+                           "لم يعد ممكنًا مطابقة سجل أنشأه استيراد سابق مع السجل نفسه في الدفاتر: فقد أُعيدت تسميته أو "
+                           "حُذف أو حلّ محله سجل آخر بالاسم نفسه، أو حفظته نسخة أقدم من الاستيراد. لم يُرحَّل شيء. إن "
+                           "أُعيدت تسميته فأعد إليه اسمه السابق في الدفاتر مكتوبًا كما كان تمامًا، بما في ذلك الأحرف "
+                           "الكبيرة. وإن حُذف فأعطه رمزًا جديدًا في الملف (للمستودع: اسمًا جديدًا) في كل قائمة تذكره، "
+                           "ثم أرسل الملف مرة أخرى. وإلا فاسألنا قبل المتابعة."),
     # #967 Eldon Low 5: somebody else was saving in the books at the same moment.
     "IMP-BUSY": ("Somebody else was saving in the books at the same moment. Nothing was posted. Try again.",
                  "كان شخص آخر يحفظ في الدفاتر في اللحظة نفسها. لم يُرحَّل شيء. حاول مرة أخرى."),

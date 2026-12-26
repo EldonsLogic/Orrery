@@ -41,6 +41,7 @@ class Callbacks:
 
 STAMP = "2026-01-01 09:00:00.000001"  # #1024 M1: the `creation` of the engine document our record names
 KEPT = json.dumps({"_creation": STAMP})  # engine_json of a record of ours that holds only that
+CREATION_READ = "SELECT creation, name FROM `tab"  # #1024 N1: an answer of (creation,) gets the asked name added
 
 
 class FakeDB:
@@ -50,7 +51,7 @@ class FakeDB:
         self.log, self.answers = [], {"FROM `ce_import_meta`": [{"name": k, "value": v}
                                                                 for k, v in STORE_VERSIONS.items()],
                                       "FROM `ce_import_lock`": [{"name": "importer"}],
-                                      "SELECT creation FROM `tab": [(STAMP,)]}  # #1024 M1: one engine document
+                                      CREATION_READ: [(STAMP,)]}  # #1024 M1: one engine document
         self.before_commit, self.after_commit = Callbacks(), Callbacks()
         self.before_rollback, self.after_rollback = Callbacks(), Callbacks()
         self.transaction_writes, self.auto_commit_on_many_writes = 0, False
@@ -62,7 +63,8 @@ class FakeDB:
         self.log.append(" ".join(query.split()))
         for marker, answer in self.answers.items():
             if marker in query:
-                return answer() if callable(answer) else answer
+                found = answer() if callable(answer) else answer
+                return [(*r, values[0]) if len(r) == 1 else r for r in found] if marker == CREATION_READ else found
         return []
 
     def commit(self):

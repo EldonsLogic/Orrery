@@ -187,11 +187,14 @@ class FrappeImportBackend(LiveStateStore):
 
     def _creation_now(self, entity, docname):
         """The `creation` of the engine document named `docname`, read with a lock in our transaction (a plain read
-        would use the snapshot and miss a replacement made meanwhile); None when there is no such document."""
+        would use the snapshot and miss a replacement made meanwhile); None when there is no such document, or when
+        the one found is written otherwise (#1024 N1: the books match names regardless of capitals, and a rename
+        that changes only capitals is allowed, so the name read back must equal ours exactly)."""
         if (entity, docname) not in self._creations:
-            rows = self.frappe.db.sql(f"SELECT creation FROM `tab{DOCTYPES[entity]}` WHERE name=%s"
+            rows = self.frappe.db.sql(f"SELECT creation, name FROM `tab{DOCTYPES[entity]}` WHERE name=%s"
                                       + (" FOR UPDATE" if self._depth else ""), (docname,))
-            self._creations[(entity, docname)] = _stamp(rows[0][0]) if len(rows) == 1 else None
+            exact = len(rows) == 1 and rows[0][1] == docname
+            self._creations[(entity, docname)] = _stamp(rows[0][0]) if exact else None
         return self._creations[(entity, docname)]
 
     def _same_document(self, entity, record, where):
@@ -225,24 +228,33 @@ class FrappeImportBackend(LiveStateStore):
             raise ImportFailure("IMP-WRITE", where=where) from None
 
     def record_failure(self, tenant_id, batch_id, plan_hash, code, *, user_id):
-        """#1024 (Eldon's addition to IMP-BUSY): a failure row that waited for the lock is lost; the operator log says so."""
+        """#1024 (Eldon's addition to IMP-BUSY): a failure row that waited for the lock is lost; the operator log says so.
+        #1024 N3: after IMP-BUSY no failure row is tried (it would wait for the same lock again); the line goes to the
+        operator log instead."""
+        if code == "IMP-BUSY":  # #1045 L3: the line names who tried (the user id only), as the row would have
+            self._tell_operator({}, ImportFailure(code), batch=batch_id, said="busy: failure row not tried",
+                                user=user_id)
+            return
         try:
             super().record_failure(tenant_id, batch_id, plan_hash, code, user_id=user_id)
         except ImportFailure as exc:
             if exc.code == "IMP-BUSY":
-                self._tell_operator({}, exc, batch=batch_id, said=f"failure row not written ({code})")
+                self._tell_operator({}, exc, batch=batch_id, said=f"failure row not written ({code})", user=user_id)
             raise
 
-    def _tell_operator(self, where, exc, *, batch=None, said=None):
+    def _tell_operator(self, where, exc, *, batch=None, said=None, user=None):
         """#952 M3: batch, list, rows and the engine's own error, one escaped line (no forged lines); never fails.
 
-        The error text can hold names from the file; whole rows, tokens and tax numbers are never added here."""
+        The error text can hold names from the file; whole rows, tokens and tax numbers are never added here.
+        `user` (a lost failure row only, #1045 L3): the user id the row would have held, nothing else."""
         try:
             said = said or str(exc) or " ".join(
                 str(m) for m in (getattr(self.frappe.local, "message_log", None) or [])[-3:])
-            operator_log(self.frappe).info(json.dumps(
-                {"batch": batch or self._batch_id, "list": where.get("list"), "rows": where.get("rows"),
-                 "error": type(exc).__name__, "text": said[:2000]}, ensure_ascii=True, sort_keys=True))
+            line = {"batch": batch or self._batch_id, "list": where.get("list"), "rows": where.get("rows"),
+                    "error": type(exc).__name__, "text": said[:2000]}
+            if user is not None:
+                line["user"] = str(user)
+            operator_log(self.frappe).info(json.dumps(line, ensure_ascii=True, sort_keys=True))
         except Exception:
             pass
 
@@ -354,6 +366,11 @@ class FrappeImportBackend(LiveStateStore):
         ours = {(r["docname"], c) for k in keys if (r := self._record(tenant_id, company, entity, k))
                 and (c := _kept_creation(r)) is not None}
         if key not in keys or not holders <= ours:
+            # #1045 L2: a holder with the `creation` of a record of ours and our name in other capitals is our document
+            # renamed in capitals only: the reason is the changed record, not a twin. Either way nothing is booked.
+            if any(c == mine and n != docname and n.casefold() == docname.casefold()
+                   for n, c in holders for docname, mine in ours):
+                raise ImportFailure("IMP-RECORD-CHANGED", where={**where, "field": field})
             raise ImportFailure("IMP-DUPLICATE", where={**where, "field": field})
 
     @staticmethod

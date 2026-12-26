@@ -660,6 +660,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
             confirm_distinct=None, pending_plan_hash=None):
     """Validate a complete batch and return canonical plan material plus totals."""
     meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup)
+    routes = name_routes(rows)  # #967 Eldon Low 3: before master_context fills in an account the file left out
     changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
     totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts, meta["currency_precision"])
     report, detected_groups = _upstream(source, datasets, raw_rows, meta)
@@ -703,7 +704,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                   "owner_confirmed_distinct": confirmed_ids,
                   "master_updates": len(master_update_fields),
                   "master_update_fields": master_update_fields,
-                  **({"notes": _route_notes(routes)} if (routes := name_routes(rows)) else {})}
+                  **({"notes": _route_notes(routes)} if routes else {})}
 
 
 # Q-550 (a): one opening claim in several parts. A part is a batch with `part: {"number": n, "of": N}`.
@@ -824,6 +825,7 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=Non
         fail("IMP-LIMIT")
     if not any(merged.get(entity) for entity in OPENING_FIELDS):
         fail()  # a claim in parts is an opening: masters alone go in one batch
+    routes = name_routes(merged)  # #967 Eldon Low 3: the rows as sent, before an account is filled in
     try:
         changes, references, master_update_fields, tb_keys, detail_accounts = master_context(merged, clears, lookup)
         totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts, meta0["currency_precision"])
@@ -845,4 +847,4 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=Non
                   "reconciliations": reconciliations, "plan_hash": digest,
                   "owner_confirmed_distinct": sorted(i for c in confirmed for i in c["groups"]),
                   "master_updates": len(master_update_fields), "master_update_fields": master_update_fields,
-                  **({"notes": _route_notes(routes, offsets)} if (routes := name_routes(merged)) else {})}
+                  **({"notes": _route_notes(routes, offsets)} if routes else {})}

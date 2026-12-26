@@ -36,10 +36,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_proxy  # noqa: E402
 from load_check import Judge, Stopped  # noqa: E402
 
-from check_front import MOST_AT_ONCE, Front, tell  # noqa: E402
+from check_front import MOST_AT_ONCE, MOST_SENDING, Front, tell  # noqa: E402
 
 URL = f"https://{os.environ.get('TRY_HOST', 'demo.example.test')}"
 NOISY, QUIET, OTHERS = "203.0.113.7", "203.0.113.8", [f"203.0.113.{n}" for n in range(20, 40)]
+MANY = [f"203.0.113.{n}" for n in range(60, 136)]  # with one more they are enough to hold ALL_AT_ONCE, MOST_SENDING each
 STREAMS, ALL_AT_ONCE, BODY = 16, 3000, 299_000  # requests on one connection, those of all addresses together (nginx.conf), and how large each one is
 WORDS = "a word of a judge that belongs in no log"  # also in try_on_linux.sh, which looks for it
 
@@ -189,8 +190,8 @@ class Http2:
     def frame(kind: int, flags: int, stream: int, body: bytes = b"") -> bytes:
         return len(body).to_bytes(3, "big") + bytes((kind, flags)) + stream.to_bytes(4, "big") + body
 
-    def begin(self, count: int) -> None:
-        said = {":method": "POST", ":scheme": "https", ":path": "/v1/demo/sign-in", ":authority": self.host, "content-length": str(BODY)}
+    def begin(self, count: int, announced: bool = True) -> None:
+        said = {":method": "POST", ":scheme": "https", ":path": "/v1/demo/sign-in", ":authority": self.host, **({"content-length": str(BODY)} if announced else {})}
         head = b"".join(b"\0" + bytes((len(k),)) + k.encode() + bytes((len(v),)) + v.encode() for k, v in said.items())
         self.line.sendall(b"".join(self.frame(1, 4, 2 * n + 1, head) for n in range(self.asked, self.asked + count)))
         self.asked += count
@@ -275,11 +276,11 @@ def forged(count: int, one: str = "") -> bool:
 
 
 def streams() -> bool:
-    def under_way(addresses: list, lines: int) -> tuple:
+    def under_way(addresses: list, lines: int, announced: bool = True) -> tuple:
         """(the connections, how many requests are under way on them, how many were refused)"""
         held = [Http2(Front(URL, address)) for address in addresses for _ in range(lines)]
         for x in held:
-            x.begin(STREAMS)
+            x.begin(STREAMS, announced)
         time.sleep(1)
         for x in held:
             x.look(0.01)
@@ -290,7 +291,7 @@ def streams() -> bool:
         start = time.monotonic()
         return Front(URL, address).ask()[0] == 200 and time.monotonic() - start < 2
 
-    noisy, *others = OTHERS  # crowd() has used up what NOISY may ask for in a minute
+    noisy = OTHERS[0]  # crowd() has used up what NOISY may ask for in a minute
 
     def checks():
         one = Http2(Front(URL, noisy))
@@ -300,12 +301,13 @@ def streams() -> bool:
         one.line.close()
         time.sleep(2)
         before = memory()
-        held, waiting, refused = under_way([noisy], 15)
-        yield f"one address has {MOST_AT_ONCE} requests under way at most, another one is served", waiting == MOST_AT_ONCE and served(), f"{waiting} under way, {refused} refused"
-        yield "  and gets no page itself meanwhile", not served(noisy), "429 expected"
-        more = under_way(others, 13)  # quickly: nginx gives a request up after 30 seconds without a byte
+        held, waiting, refused = under_way([noisy], 3)
+        yield f"one address has {MOST_SENDING} requests under way at most that send something, another one is served", waiting == MOST_SENDING and served(), f"{waiting} under way, {refused} refused"
+        yield "  and it still gets pages itself", served(noisy), "200 expected"
+        more = under_way(MANY, 3)  # quickly: nginx gives a request up after 30 seconds without a byte
         held, waiting, refused = held + more[0], waiting + more[1], refused + more[2]
-        yield f"with 19 more addresses {ALL_AT_ONCE} in all", waiting == ALL_AT_ONCE, f"{waiting} under way, {refused} refused"
+        yield f"with {len(MANY)} more addresses {ALL_AT_ONCE} in all", waiting == ALL_AT_ONCE, f"{waiting} under way, {refused} refused"
+        yield "  then nobody else is served, as the runbook says (D)", not served(), "429 expected"
         with ThreadPoolExecutor(40) as pool:
             list(pool.map(lambda x: x.fill(), held))
         time.sleep(2)
@@ -314,6 +316,13 @@ def streams() -> bool:
             x.line.close()
         time.sleep(3)
         yield "when they are gone everybody is served", served() and served(noisy), "200 expected"
+        held, waiting, refused = under_way([noisy], 15, announced=False)
+        yield (f"of requests that do not announce what they send one address has {MOST_AT_ONCE} under way, gets no page itself, and another one is served",
+               waiting == MOST_AT_ONCE and served() and not served(noisy), f"{waiting} under way, {refused} refused")
+        for x in held:
+            x.line.close()
+        time.sleep(3)
+        yield "  and when they are gone it gets pages again", served(noisy), "200 expected"
     return tell(checks())
 
 

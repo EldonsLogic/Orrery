@@ -1,5 +1,6 @@
 """WEB-062: checks of the files for the online demo's server (services/studio/host). No server, no Docker and no root here: the scripts run on stand-ins for the
 programs they call. The real try, on Debian, is try_on_linux.sh."""
+import contextlib
 import json
 import os
 import re
@@ -7,6 +8,7 @@ import socket
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -133,8 +135,8 @@ def test_the_server_keeps_its_files_logs_and_updates_as_written():
 def test_one_visitor_cannot_fill_the_memory():
     """Each request under way may need 300 KB of nginx. HTTP/2 puts many on one connection, so connections alone would bound nothing."""
     at_once = {zone: int(most) for zone, most in re.findall(r"limit_conn (\w+) (\d+);", FRONT)}
-    assert at_once == {"at_once": check_front.MOST_AT_ONCE, "at_once_in_all": 3000} and re.findall(r"limit_conn_status (\d+);", FRONT) == ["429", "444"]
-    assert re.findall(r"limit_conn_zone (\S+) zone=(\w+):", FRONT) == [("$binary_remote_addr", "at_once"), ("$server_name", "at_once_in_all")]
+    assert at_once == {"at_once": check_front.MOST_AT_ONCE, "at_once_in_all": 3000, "sending": check_front.MOST_SENDING} and re.findall(r"limit_conn_status (\d+);", FRONT) == ["429", "444"]
+    assert re.findall(r"limit_conn_zone (\S+) zone=(\w+):", FRONT) == [("$binary_remote_addr", "at_once"), ("$server_name", "at_once_in_all"), ("$sender", "sending")]
     streams = int(re.search(r"http2_max_concurrent_streams (\d+);", FRONT)[1])
     assert 10 * streams < at_once["at_once"] > check_proxy.VISITORS  # ten judges behind one address, and check_proxy.py's slow visitors
     assert at_once["at_once_in_all"] * 300 / 1024 + 2048 < 3000  # MB, beside the container's 2 GB, on a server with 4 GB
@@ -171,10 +173,11 @@ class Server:
             self.program(name)
         # nft: loads what it is given, keeps the count in a file
         self.program("nft", f'''case "$*" in "-f -") cat > "{root}/rules"; sed -n 's/.* used \\([0-9]*\\) bytes.*/\\1/p' "{root}/rules" > "{root}/count" ;;
-"list quota inet demo sent") [ -e "{root}/rules" ] ;; "reset quota inet demo sent") echo 0 > "{root}/count" ;;
+"list quota inet demo sent") [ -e "{root}/rules" ] ;; "reset quota inet demo sent") [ ! -e "{root}/no-reset" ] && echo 0 > "{root}/count" ;;
 "-j reset counter inet demo refused") echo "{{\\"nftables\\": [{{\\"counter\\": {{\\"name\\": \\"refused\\", \\"packets\\": $(cat "{root}/refused" 2>/dev/null || echo 0), \\"bytes\\": 0}}}}]}}"; rm -f "{root}/refused" ;;
 "-j list quota inet demo sent") echo "{{\\"nftables\\": [{{\\"quota\\": {{\\"name\\": \\"sent\\", \\"bytes\\": 209715200000, \\"used\\": $(cat "{root}/count"), \\"inv\\": true}}}}]}}" ;; esac''')
         self.program("tc")
+        self.program("flock", f"exec {sys.executable} -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'")  # a real lock; a Mac has no program for it
         self.program("ip", 'echo "default via 10.10.0.1 dev ens4 proto dhcp src 10.10.0.2 metric 100"')
         self.program("df", 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/a 9 9 9 20%% /\\n"')
         self.program("gcloud", 'for x in "$@"; do case "$x" in --secret=DEMO_ALERT_URL) echo "https://alert.example.com/secret-part" ;; --secret=*) echo "value of ${x#--secret=}" ;; esac; done')
@@ -421,6 +424,74 @@ def test_a_full_system_disk_does_not_keep_the_site_open_and_makes_no_new_month(s
     assert "traffic is used up" in sent(server)[-1]
 
 
+def test_two_runs_at_the_turn_of_a_month_wait_for_each_other(server):
+    """The timer's and one by hand. Both write the same two files."""
+    watched(server)
+    server.program("date", "echo 2027-02")
+    (server.root / "count").write_text("7000"), (server.root / "lib/sent").write_text("2027-01 7000\n")
+    (server.bin / "nft").rename(server.bin / "nft-itself")
+    server.program("nft", f'case "$*" in "reset quota"*) /bin/sleep 1 ;; esac; exec "{server.bin}/nft-itself" "$@"')
+    with ThreadPoolExecutor(2) as pool:
+        ran = list(pool.map(lambda _: server.run("demo-watch"), range(2)))
+    assert [(x.returncode, x.stderr) for x in ran] == [(0, "")] * 2 and server.called("flock") == ["flock -w 60 9"] * 2
+    assert server.called("nft").count("nft reset quota inet demo sent") == 2 and (server.root / "lib/sent").read_text() == "2027-02 0\n"  # once, written down by both programs
+
+
+def test_a_run_that_cannot_get_its_turn_says_so_and_touches_nothing(server):
+    watched(server)
+    server.program("flock", "exit 1")
+    (server.root / "lib/closed").touch()
+    for words in ([], ["open"]):
+        ran = server.run("demo-watch", *words)
+        assert ran.returncode != 0 and "demo-watch: another run does not end, so this one did nothing" in ran.stderr
+    assert not server.called("nft") and (server.root / "lib/closed").exists()
+    assert "`another run does not end`" in read("RUNBOOK.md")
+
+
+def test_opening_by_hand_in_the_same_month_is_tried_again_too(server):
+    """The traffic is used up, a founder opens the site, and the kernel refuses to start the count again."""
+    watched(server)
+    server.program("date", "echo 2027-02")
+    most, closed, refuses = 200_000 * 1024 ** 2, server.root / "lib/closed", server.root / "no-reset"
+    (server.root / "count").write_text(str(most)), server.month(f"2027-02 {most}\n"), closed.touch(), refuses.touch()
+    for words in (["open"], []):
+        ran = server.run("demo-watch", *words)
+        assert ran.returncode != 0 and "the count of the month does not start again" in ran.stderr and closed.exists()
+    refuses.unlink()
+    assert server.run("demo-watch").returncode == 0 and not closed.exists() and (server.root / "lib/sent").read_text() == "2027-02 0\n"
+    assert "it is tried again every minute, also after `demo-watch open`" in read("RUNBOOK.md")
+
+
+@pytest.mark.parametrize("between", ["nothing", "a restart of the server", "a full disk", "both"])
+def test_a_month_that_does_not_start_is_tried_again_until_it_does(server, between):
+    """Last month was used up, and at the turn of the month the kernel refuses to start the count again."""
+    watched(server)
+    server.program("date", "echo 2027-02")
+    most, count, kept, closed, refuses = 200_000 * 1024 ** 2, server.root / "count", server.root / "lib/sent", server.root / "lib/closed", server.root / "no-reset"
+    count.write_text(str(most)), kept.write_text(f"2027-01 {most}\n"), (server.root / "run/demo/month").write_text("2027-01\n"), closed.touch(), refuses.touch()
+
+    def still_waits():
+        ran = server.run("demo-watch")
+        assert ran.returncode != 0 and "demo-watch: the count of the month does not start again" in ran.stderr and closed.exists()  # the error is what sends the message
+        assert kept.read_text().startswith("2027-01 ")  # the disk names the new month only when its count has started
+    still_waits(), still_waits()
+    if between in ("a full disk", "both"):
+        (server.root / "lib/sent.new").mkdir()
+    if between in ("a restart of the server", "both"):
+        for file in (server.root / "run/demo").glob("[!e]*"):  # all but the settings, which each start writes anew
+            file.unlink()
+        assert server.run("demo-firewall").returncode == 0
+    still_waits()
+    refuses.unlink()
+    asked = server.called("nft").count("nft reset quota inet demo sent")
+    full = between in ("a full disk", "both")
+    assert (server.run("demo-watch").returncode == 0) is not full and not closed.exists() and int(count.read_text()) == 0
+    count.write_text("7000")
+    server.run("demo-watch")
+    assert server.called("nft").count("nft reset quota inet demo sent") == asked + 1 == 4 and count.read_text() == "7000"  # once it has started it goes on
+    assert kept.read_text().startswith("2027-01 ") if full else kept.read_text() == "2027-02 7000\n"
+
+
 @pytest.mark.parametrize("name, does, says", [("nft", "exit 1", "nobody counts the traffic"), ("df", "exit 1", "the disks cannot be read"), ("curl", 'case "$*" in *healthz*) ;; *) exit 7 ;; esac', "did not get out")])
 def test_the_watch_does_not_fail_in_silence(server, name, does, says):
     watched(server)
@@ -470,7 +541,7 @@ def test_a_closed_site_says_so_in_both_languages():
     assert "if (-f /var/lib/demo/closed) { return 503; }" in FRONT and "error_page 503 @closed;" in FRONT and "error_page 429 500 502 504 @busy;" in FRONT
     own = {name: (re.findall(r'add_header (\S+) .* always;', body), said or PAGE)
            for name, body, said in re.findall(r"location (@\w+) \{(.*?)return \d+ (?:'(.*?)'|\$refused_page);\s+\}", FRONT, re.S)}
-    assert set(own) == {"@closed", "@busy", "@refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options"] for x in own.values())
+    assert set(own) == {"@closed", "@busy", "@refused"} and all(x[0] == ["Content-Security-Policy", "X-Content-Type-Options", "Strict-Transport-Security"] for x in own.values())
     said = own["@closed"][1]
     ended = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["ended"]
     busy = json.loads((HOST.parent / "online_labels.json").read_text(encoding="utf-8"))["refused"]["busy"]
@@ -499,6 +570,31 @@ def test_every_refusal_of_the_front_door_leads_to_the_demos_own_page():
         assert leads(server) == dict.fromkeys(broken | {"497"}, "/none") and server.count("return 444;") == 1 and "location" not in server and "__HOST__" not in server
 
 
+def test_waiting_bodies_of_a_few_addresses_do_not_take_every_place():
+    """nginx waits for a body as long as a byte comes now and then, and each request that waits holds a place of those for everybody."""
+    keys = re.search(r"map \$http_content_length\$http_transfer_encoding \$sender \{\s*(.*?)\s*\}", FRONT, re.S)[1]
+    assert re.sub(r"\s+", " ", keys) == '"" ""; default $binary_remote_addr;'  # who announces a body is counted, by the address; everybody else is not
+    https = SERVERS[3]
+    assert re.search(r"^    limit_conn sending 40;", https, re.M) and "limit_conn" not in "".join(re.findall(r"^    location .*?^    \}", https, re.M | re.S))  # a location with one of its own would lose all three
+    in_all = int(re.search(r"limit_conn at_once_in_all (\d+);", https)[1])
+    assert in_all / check_front.MOST_SENDING == 75 and check_front.MOST_SENDING == 10 * 4
+    text = read("RUNBOOK.md")
+    assert "so that takes 75 addresses. Before this limit it took 15, and it still takes 15 for somebody who writes a program" in text and in_all / check_front.MOST_AT_ONCE == 15
+    many = re.search(r"^MANY = .*range\((\d+), (\d+)\)", read("try_parts.py"), re.M)  # the try needs so many visitors, and looks for their addresses in the logs
+    first, end = int(many[1]), int(many[2])
+    assert (end - first + 1) * check_front.MOST_SENDING >= in_all and read("try_on_linux.sh").count(f"$(seq {first} {end - 1}); do") == 2
+
+
+def test_the_front_doors_own_pages_keep_a_browser_on_https():
+    service = re.search(r'\("Strict-Transport-Security", "([^"]+)"\)', ONLINE)[1]
+    assert re.findall(r"map \$https \$https_only \{ on \"([^\"]+)\"; \}", FRONT) == [service]  # nothing on a line without https
+    http, https = SERVERS[2:]
+    line, inside = "add_header Strict-Transport-Security $https_only always;", re.findall(r"^    location (\S+) \{\n(.*?)^    \}", https, re.M | re.S)
+    assert {name for name, body in inside if line in body} == {"@closed", "@busy", "@refused"} and FRONT.count("Strict-Transport-Security") == 3 and line not in http
+    assert {name for name, body in inside if "proxy_pass" in body and "add_header" not in body} == {"/", "/v1/"}  # the service's answers have it already
+    assert not re.search(r"^    add_header", https, re.M)  # it would come a second time there
+
+
 def test_the_refused_page_has_the_limits_of_every_other_page():
     """nginx answers a `return` before it counts the request, and try_files after that."""
     http, https = SERVERS[2:]
@@ -517,6 +613,14 @@ def test_the_old_firewall_goes_back_as_the_runbook_says(tmp_path):
     part = text[text.index("**New version.**"):text.index("**Before a changed file of this folder")]
     keep, new, back, start = re.findall(r"```bash\n(.*?)```", part, re.S)
     assert "host/install.sh" in new and start == "sudo systemctl restart demo-firewall nginx demo\n"
+    for name, does, ran in (("sh", "exit 1", ["sh"]), ("demo-firewall", "exit 1", ["sh", "demo-firewall"]), ("nothing", "true", ["sh", "demo-firewall", "systemctl"])):  # pasted: each line runs by itself
+        stand_in = 'sudo() { echo "$1"; [ "$1" != "%s" ] || (%s); }\n' % (name, does)
+        assert subprocess.run(["bash"], input=stand_in + new, capture_output=True, text=True).stdout.split() == ran
+    before, after = part.split(back)
+    assert "ends with `STOP` or an error" in before and "every address starts its 400 MB" in before
+    stays = re.search(r"^Everything else .* stays new: (.*)$", after, re.M)[1]
+    others = {x for x in re.findall(r"^put \d+ (\S+)", read("install.sh"), re.M) if x not in ("demo-firewall", '"$unit"')}
+    assert len(others) == 6 and all(f"`{x}`" in stays for x in (*others, "/etc/nginx/nginx.conf", "/etc/demo/settings")) and "the units" in stays
     (tmp_path / "etc").mkdir()
     (tmp_path / "sbin").mkdir()
     rules, image = tmp_path / "sbin/demo-firewall", tmp_path / "etc/image"
@@ -526,6 +630,20 @@ def test_the_old_firewall_goes_back_as_the_runbook_says(tmp_path):
     rules.write_text("new"), image.write_text("new")
     run(back)
     assert (rules.read_text(), image.read_text(), rules.stat().st_mode & 0o777) == ("old", "old", 0o700)
+
+
+@pytest.mark.parametrize("opens, good", [("nothing", True), ("https://", False), ("http://", False)])
+def test_the_try_fails_when_a_page_opens_without_rules(tmp_path, opens, good):
+    """The runbook says that no page can be reached then. This is the step of try_on_linux.sh that proves it, on stand-ins."""
+    step = re.search(r"^old_rules_back\(\) \{.*?^\}$", read("try_on_linux.sh"), re.M | re.S)[0].replace("/etc/demo", str(tmp_path)).replace("/usr/local/sbin", str(tmp_path))
+    (tmp_path / "demo-firewall").write_text(read("demo-firewall"))
+    stand_ins = f"""HERE={HOST} TRY_HOST=demo.example.com
+sudo() {{ "$@"; }}; systemctl() {{ echo "$*" >> {tmp_path}/units; }}; nft() {{ [ "$1" != list ]; }}; visitor() {{ [[ "$*" == *" {opens}"* ]]; }}
+sleep() {{ :; }}; wait_up() {{ :; }}; metadata_shut() {{ :; }}; way_out() {{ :; }}
+"""
+    ran = subprocess.run(["bash"], input=stand_ins + step + "\nold_rules_back", capture_output=True, text=True, timeout=30)
+    assert (ran.returncode == 0) is good, ran
+    assert (tmp_path / "units").read_text().splitlines() == ["stop demo nginx demo-firewall", "start --no-block demo-firewall nginx demo", "restart demo-firewall nginx demo"]
 
 
 @pytest.mark.parametrize("words", [(), ("https://demo.example.com", "2027-02-01", "x@sha256:" + "a" * 64), ("demo.example.com", "soon", "x@sha256:" + "a" * 64),
@@ -582,6 +700,36 @@ def test_the_runbook_names_files_that_are_here_and_its_commands_can_be_read():
     pinned = re.search(r"^gunicorn==(\S+)", (STUDIO / "requirements-online.txt").read_text(encoding="utf-8"), re.M)[1]
     assert f"`gunicorn {pinned}`" in text
     assert not re.search(r"AIza|sk-ant|hooks\.slack\.com/services/|@(gmail|seshna)", text.replace("hello@seshna.com", ""))  # the public address
+
+
+def test_the_builder_that_makes_the_image_is_pinned():
+    text = read("RUNBOOK.md")
+    build = re.search(r"cat > ~/build.yaml <<END\n(.*?)\nEND", text, re.S)[1]
+    names = re.findall(r"^- name: (\S+)\n(?:  env: .*\n)?  args: \['buildx', '(\w+)'", build, re.M)
+    assert [what for _, what in names] == ["version", "build"] and len({name for name, _ in names}) == 1 and build.count("- name:") == 2
+    assert re.fullmatch(r"gcr\.io/cloud-builders/docker@sha256:[0-9a-f]{64}", names[0][0]) and "it must say `v0.23.0`" in text
+    assert "manifests/latest | grep -i '^docker-content-digest'" in text
+
+
+@pytest.mark.parametrize("lies_there", [False, True])
+def test_the_look_into_the_folder_of_googles_program_names_a_file_and_no_value(server, lies_there):
+    """The runbook's two lines (C9), as they stand there."""
+    assert server.run("demo-prepare").returncode == 0
+    lines = "\n".join(re.findall(r"^grep -(?:cE|rlaF) .*/run/demo/env.*$", read("RUNBOOK.md"), re.M))
+    logs = server.root / "gcloud/logs/2027.01.01"
+    logs.mkdir(parents=True)
+    (logs / "one.log").write_text("Running [gcloud.secrets.versions.access] with --secret: DEMO_PASSCODE\n" + ("value of ANTHROPIC_API_KEY\n" if lies_there else ""))
+    ran = subprocess.run(["bash", "-c", lines.replace("/run/demo", f"{server.root}/run/demo").replace("/root/.config/gcloud", f"{server.root}/gcloud")], capture_output=True, text=True)
+    assert ran.stdout.split() == ["4", "1", *([str(logs / "one.log"), "ended", "with", "0"] if lies_there else ["ended", "with", "1"])] and not ran.stderr
+    assert "`ended with 1`" in read("RUNBOOK.md")
+
+
+def test_the_runbook_asks_for_a_green_try_and_names_the_limit_of_the_count():
+    text = read("RUNBOOK.md")
+    before = text[text.index("**Do not start before**"):text.index("**Judges come only after**")]
+    assert "The whole try is green at exactly that commit" in before and "`try_on_linux.sh`" in before and 'echo "ALL PASSED"' in read("try_on_linux.sh") and "`ALL PASSED` both times" in before
+    assert "each of the two starts the new month's count at zero, and up to another 200,000 MB can leave each time" in text
+    assert "DNS only" in text and "`dig +short demo.seshna.com A`" in text
 
 
 def test_no_command_of_the_runbook_works_in_another_project_or_waits_for_an_answer():
@@ -688,7 +836,7 @@ class Pretending(check_front.Front):
 
     def __init__(self, **answers):
         super().__init__("https://demo.example.com")
-        self.tries, self.told = 0, {"trusts": "", "holds": 240, "at_once": 200, "refuses": True, **answers}
+        self.tries, self.told = 0, {"trusts": "", "holds": 240, "sending": 40, "refuses": True, **answers}
 
     def try_passcode(self, more=""):
         if self.told["trusts"] and self.told["trusts"] in more:
@@ -700,15 +848,20 @@ class Pretending(check_front.Front):
         return [socket.socket() for _ in range(min(count, self.told["holds"]))]
 
     def begin(self, count):
-        return min(count, self.told["at_once"]), max(count - self.told["at_once"], 0) if self.told["refuses"] else 0
+        return min(count, self.told["sending"]), max(count - self.told["sending"], 0) if self.told["refuses"] else 0
 
 
-@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"at_once": 230}, False), ({"at_once": 3}, False),
-                                           ({"at_once": 210}, False), ({"refuses": False}, False)])
+@pytest.mark.parametrize("answers, good", [({}, True), ({"trusts": "X-Forwarded-For:"}, False), ({"holds": 300}, False), ({"holds": 3}, False), ({"sending": 60}, False), ({"sending": 3}, False),
+                                           ({"sending": 45}, False), ({"refuses": False}, False)])
 def test_the_check_fails_when_an_invented_address_counts_or_nothing_caps_connections(monkeypatch, answers, good):
     monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
     front = Pretending(**answers)
     assert all([check_front.tell(part(front), lambda _: None) for part in (check_front.pretend, check_front.share)]) is good
+
+
+def told(said: dict, times: int = 1) -> list:
+    """The header that keeps a browser on https, on an answer that came over https."""
+    return [] if said.get("plain") or said.get("port") == 80 else [("strict-transport-security", " max-age=31536000")] * times
 
 
 REFUSED, HTTP = [413, 413, 400, 400, 414, 405, 501, 505, 404, 400, 400], [413, 404, 405, 501, 400]
@@ -720,10 +873,22 @@ REFUSED, HTTP = [413, 413, 400, 400, 414, 405, 501, 505, 404, 400, 400], [413, 4
     (None, REFUSED + HTTP, b"<center>nginx</center>", [True, True, True, False])])  # a page without a status
 def test_the_check_wants_the_demos_own_page_for_a_refused_request(monkeypatch, wrong, statuses, bytes_back, good):
     front, left = Pretending(), iter(statuses)
-    monkeypatch.setattr(front, "ask", lambda *_, **__: (next(left), [], b"<center>nginx</center>" if wrong else PAGE.encode()))
-    monkeypatch.setattr(front, "send", lambda *_, **__: bytes_back)
+    monkeypatch.setattr(front, "ask", lambda *_, **said: (next(left), told(said), b"<center>nginx</center>" if wrong else PAGE.encode()))
+    monkeypatch.setattr(front, "send", lambda *_, **__: (bytes_back, check_front.ENDED))
     assert [holds for _, holds, _ in check_front.refuse(front)] == good and next(left, None) is None
     assert {check_front.refuse, check_front.limit} < set(check_front.check.__defaults__[1])
+
+
+@pytest.mark.parametrize("headers, good", [(told, [True] * 4), (lambda said: [], [True, False, True, True]), (lambda said: told(said, 2), [True, False, True, True]),
+                                           (lambda said: told({}), [True, False, False, True])])  # as it should be, never, twice, and over http too
+def test_the_check_wants_the_word_about_https_once_and_only_over_https(monkeypatch, headers, good):
+    front, left = Pretending(), iter(REFUSED + HTTP)
+    monkeypatch.setattr(front, "ask", lambda *_, **said: (next(left), headers(said), PAGE.encode()))
+    monkeypatch.setattr(front, "send", lambda *_, **__: (b"", check_front.ENDED))
+    assert [holds for _, holds, _ in check_front.refuse(front)] == good
+    shut = re.search(r"location @closed \{.*?return 503 '(.*?)';", FRONT, re.S)[1].encode()
+    monkeypatch.setattr(front, "ask", lambda *_, **said: (503, headers(said), shut))
+    assert [holds for _, holds, _ in check_front.closed(front)] == [good[1]]
 
 
 def test_the_check_of_a_closed_demo(monkeypatch):
@@ -731,27 +896,34 @@ def test_the_check_of_a_closed_demo(monkeypatch):
     front = Pretending()
     for answers, good in ([(503, shut)], True), ([(503, shut)] * 5 + [(400, PAGE.encode())], False), ([(503, b"<center>nginx</center>")], False):
         left = iter(answers + answers[:1] * 20)
-        monkeypatch.setattr(front, "ask", lambda *_, **__: (lambda x: (x[0], [], x[1]))(next(left)))
+        monkeypatch.setattr(front, "ask", lambda *_, **said: (lambda x: (x[0], told(said), x[1]))(next(left)))
         assert [holds for _, holds, _ in check_front.closed(front)] == [good]
 
 
-@pytest.mark.parametrize("passed, over, http, good", [(1200, "busy", 60, [True, True]), (2000, "busy", 500, [False, False]), (1200, "nginx", 60, [False, True]), (1200, "twice", 60, [False, True])])
+@pytest.mark.parametrize("passed, over, http, good", [(1200, "busy", 180, [True, True]), (2000, "busy", 600, [False, False]), (1200, "nginx", 180, [False, True]), (1200, "twice", 180, [False, True]),
+                                                      (1200, "busy", 0, [True, False]), (1200, "busy", 60, [True, False])])  # over http: the first request without an answer, and a limit that is too low
 def test_the_check_wants_a_limit_on_the_refused_page(monkeypatch, passed, over, http, good):
     busy = re.search(r"location @busy \{.*?return 500 '(.*?)';", FRONT, re.S)[1].encode()
-    page, left = b"HTTP/1.1 404 Not Found\r\n\r\n" + PAGE.encode(), iter(range(2000))
+    page, left, plain = b"HTTP/1.1 404 Not Found\r\n\r\n" + PAGE.encode(), iter(range(2000)), iter(range(600))
     above = b"HTTP/1.1 429 Too Many Requests\r\n\r\n" + (b"<center>nginx</center>" if over == "nginx" else busy)
+    slept = []
 
     def send(said, port=443, **_):
         asked = said.count(b"GET ")
-        assert asked == check_front.EACH and said.count(b"Connection: close") == 1
+        assert said.count(b"Connection: close") == 1
         if port == 80:
-            return page * min(http, asked)
-        return b"".join(page if next(left) < passed else above * (2 if over == "twice" else 1) for _ in range(asked))
-    slept = []
+            assert slept == [check_front.PAUSE]  # both ports have one counter, and it is full after the requests on 443
+            served = sum(next(plain) < http for _ in range(asked))
+            if served < asked:  # the server cuts the line, and half of what was on its way is lost
+                return page * (served // 2) + b"HTTP/1.1 4", check_front.ENDED
+            return page * served, check_front.ENDED
+        assert asked == check_front.EACH
+        return b"".join(page if next(left) < passed else above * (2 if over == "twice" else 1) for _ in range(asked)), check_front.ENDED
     monkeypatch.setattr(check_front.time, "sleep", slept.append)
     front = Pretending()
     monkeypatch.setattr(front, "send", send)
-    assert [holds for _, holds, _ in check_front.limit(front)] == good and slept == [21]
+    assert [holds for _, holds, _ in check_front.limit(front)] == good and slept == [check_front.PAUSE, 21]
+    assert check_front.WITHIN < check_front.PAUSE * 60 < check_front.EACH  # so many the pause gives back
 
 
 @pytest.mark.parametrize("answer", [b"HTTP/1.1 400 Bad Request\r\nServer: nginx\r\n\r\nthe page", b"<html>a page without a status", b""])
@@ -767,9 +939,85 @@ def test_the_check_reads_a_real_plain_socket(monkeypatch, answer):
         ending.start()
         front = check_front.Front("https://demo.example.com")
         monkeypatch.setattr(front, "line", lambda port: socket.create_connection(door.getsockname(), 5))
-        assert front.send(b"GET /\r\n\r\n", plain=True) == answer
+        assert front.send(b"GET /\r\n\r\n", plain=True) == (answer, check_front.ENDED)
         assert front.ask(plain=True)[::2] == ((400, b"the page") if answer.startswith(b"HTTP") else (0, b""))
         ending.join()
+
+
+@pytest.fixture
+def anybody(monkeypatch):
+    """A program on this machine stands at the address that is checked, on every port and without https. `says` takes a request and gives the answer; None keeps the line
+    open without a word. It gives back all that was sent there."""
+    doors = []
+
+    def stand(says):
+        door, came = socket.create_server(("127.0.0.1", 0), backlog=400), []
+        doors.append(door)
+
+        def serve():
+            held = []
+            while True:
+                try:
+                    line = door.accept()[0]
+                except OSError:
+                    return
+                came.append(line.recv(65536))
+                if (answer := says(came[-1])) is None:
+                    held.append(line)
+                    continue
+                with contextlib.suppress(OSError):  # whoever only looks whether the port is open is gone by now
+                    line.sendall(answer)
+                line.close()
+        threading.Thread(target=serve, daemon=True).start()
+        send = check_front.Front.send
+        monkeypatch.setattr(check_front.Front, "line", lambda self, port, timeout=0: socket.create_connection(door.getsockname(), 0.2))
+        monkeypatch.setattr(check_front.Front, "send", lambda self, said, called="", port=443, plain=False: send(self, said, called, port, True))
+        monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
+        return came
+    yield stand
+    for door in doors:
+        door.close()
+
+
+def test_a_line_that_stays_open_is_not_a_closed_one(anybody):
+    anybody(lambda said: None)
+    front = check_front.Front("https://demo.example.com")
+    for part, name in ((check_front.door, "another name gets no answer"), (check_front.refuse, "names another site")):
+        (holds, seen), = [(holds, str(seen)) for what, holds, seen in part(front) if name in what]
+        assert not holds and "still open" in seen
+    anybody(lambda said: b"")
+    assert [holds for what, holds, _ in check_front.refuse(front) if "names another site" in what] == [True]
+
+
+def test_a_port_that_is_shut_is_no_limit(monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        nobody = door.getsockname()
+    monkeypatch.setattr(check_front.time, "sleep", lambda _: None)
+    front = check_front.Front("https://demo.example.com")
+    monkeypatch.setattr(front, "line", lambda port, timeout=20: socket.create_connection(nobody, 1))
+    *_, (_, holds, seen) = check_front.limit(front)
+    assert not holds and "no connection" in str(seen)
+    assert front.send(b"GET / HTTP/1.1\r\n\r\n", port=80) == (b"", "no connection")
+
+
+OK = b"HTTP/1.1 200 OK\r\n\r\n"
+
+
+@pytest.mark.parametrize("healthz, page, ours", [(b'{"ok": true}', b"<title>Seshna</title>", True), (b"hello", b"hello", False), (b'{"ok": true}', b"<title>Another</title>", False),
+                                                 (b"hello", b"<title>Seshna</title>", False)])
+def test_no_load_goes_to_an_address_that_is_not_the_demo(anybody, healthz, page, ours):
+    came, said = anybody(lambda said: OK + (healthz if b"/healthz" in said else page)), []
+    load = [check_front.pretend, check_front.share, check_front.limit]
+    parts = check_front.check.__defaults__[1]
+    if ours:  # the load itself is not sent here
+        ran = []
+        parts = [(lambda front, part=part: ran.append(part) or iter(())) if part in load else part for part in parts]
+    assert not check_front.check("https://demo.example.com", said.append, parts)
+    if ours:
+        assert ran == load and not any("STOP" in x for x in said)
+    else:
+        assert len(came) < 45 and not any(b"on purpose" in x for x in came) and max(x.count(b"GET ") for x in came) == 1
+        assert said[-2].startswith("STOP: ") and said[-1].startswith("FAIL")
 
 
 @pytest.mark.parametrize("named, packed", [("tip", True), ("before", False), ("short", False), ("bare", False)])
@@ -802,7 +1050,7 @@ def test_the_build_at_google_uses_the_builder_that_reads_the_ignore_file():
     """The plain `build` of Google's Docker 20.10.24 reads the order of the lines in Dockerfile.dockerignore differently, and the Dockerfile stops it."""
     steps = re.search(r"^steps:\n.*?^END$", read("RUNBOOK.md"), re.M | re.S)[0]
     args = re.findall(r"^  args: \[(.*)\]$", steps, re.M)
-    assert [re.findall(r"'([^']*)'", x) for x in args] == [["buildx", "build", "--load", "-f", "services/studio/Dockerfile", "-t", "$IMAGE", "."]]
+    assert [re.findall(r"'([^']*)'", x) for x in args] == [["buildx", "version"], ["buildx", "build", "--load", "-f", "services/studio/Dockerfile", "-t", "$IMAGE", "."]]
     assert "images: ['$IMAGE']" in steps
 
 

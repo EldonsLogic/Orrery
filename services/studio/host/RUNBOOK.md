@@ -45,6 +45,7 @@ Plan row WEB-062, [ADR-0141](../../../docs/decisions/ADR-0141-online-judge-demo.
 1. **#1087 is merged into the demo branch first.** Without that merge the branch does not hold this folder, so B6 stops and B7 has nothing to copy.
 2. **Then the commit is named** on #950, with all 40 characters. A commit from before that merge does not work.
 3. **Both sides have read exactly that commit** for security, and no Blocker or High is open. Until then nothing of it goes on the server.
+4. **The whole try is green at exactly that commit:** a run of `try_on_linux.sh` on GitHub, before and after the restart of its machine, that says `ALL PASSED` both times. The link to the run stands on #950 beside the commit. How it is started: part D, "Before a changed file".
 
 **Judges come only after** the partner's side has read all 17 parts of the demo with no Blocker or High open, the cap on the traffic is tested (C7), and Eldon has said the word on the day (ADR-0141). Until then the server is for our own tests.
 
@@ -110,7 +111,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 *Now part B, steps B1 to B5. B3 prints the server's IP number.*
 
-**A3. The address.** Where your domain is managed, add a record: type `A`, name = `demo`, because the address is `demo.seshna.com`, value = the IP number from B3. Add no `AAAA` record. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
+**A3. The address.** Where your domain is managed, add a record: type `A`, name = `demo`, because the address is `demo.seshna.com`, value = the IP number from B3. Add no `AAAA` record. At Cloudflare: **Proxy status: DNS only** (grey cloud). Behind Cloudflare's proxy nginx and the firewall would count Cloudflare's addresses instead of the visitors', and Cloudflare could read the passcode. To see that it is right, in Terminal: `dig +short demo.seshna.com A` shows the IP number from B3 and nothing else. The address becomes public knowledge as soon as the certificate is made (B8), because certificates are listed publicly. The passcode is what keeps strangers out.
 
 **A4. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
@@ -271,7 +272,9 @@ sha256sum ~/demo-src.tgz   # the same long number as on the Mac
 IMAGE="$REPO/judges:$COMMIT"
 cat > ~/build.yaml <<END
 steps:
-- name: gcr.io/cloud-builders/docker
+- name: gcr.io/cloud-builders/docker@sha256:0141d23845dcca94e67dad1edc3dab4feed7f880e55d10e5acf93545c5889fb0
+  args: ['buildx', 'version']
+- name: gcr.io/cloud-builders/docker@sha256:0141d23845dcca94e67dad1edc3dab4feed7f880e55d10e5acf93545c5889fb0
   env: ['DOCKER_BUILDKIT=1']
   args: ['buildx', 'build', '--load', '-f', 'services/studio/Dockerfile', '-t', '$IMAGE', '.']
 images: ['$IMAGE']
@@ -286,6 +289,16 @@ gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.f
 ```
 
 `buildx` has to stand in `args`. The plain `build` of Google's builder (Docker 20.10.24) reads the order of the lines in `Dockerfile.dockerignore` differently and sends test files along, so the check in the Dockerfile stops it with "Build with BuildKit"; that happened at Google on 2026-12-26. The partner's side then tried `buildx build --load` of the same builder image on a Docker 20.10.24 of its own, as far as that check: it passes, with the right files ([#1087](https://github.com/EldonsLogic/Orrery/pull/1087#issuecomment-8092755055)). **A whole build with `buildx` at Google is not proved yet.** When it fails, stop here: nothing has reached the server.
+
+**The builder is pinned,** because it makes the image that gets the AI key. The fingerprint is the one that Google's registry gave for `latest` on 2026-12-26, without a sign-in. By its own description it holds Docker 20.10.24 and was made on 2026-12-24. The first step of the build prints the version of `buildx`: it must say `v0.23.0`, the one that the partner's side tried. Another version: stop, and tell both sides.
+
+A new pin is needed when Google no longer has this image (the build says that it is not found), and it is worth a look with each new version of the demo. This line in Cloud Shell shows the fingerprint of today:
+
+```bash
+curl -fsSI -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' https://gcr.io/v2/cloud-builders/docker/manifests/latest | grep -i '^docker-content-digest'
+```
+
+Put it into both `name` lines above, with the version that its `buildx` prints. That changes this folder, so it comes as every other change: both sides read it, and a new commit is named.
 
 The last line prints the image with `@sha256:` and its fingerprint. That goes to the server: a name can be pointed at something else later, a fingerprint cannot, and `install.sh` takes nothing else. If Google refuses to build in Frankfurt for a new project, use `--region=europe-west1`: the build holds only our code, nothing of a judge.
 
@@ -357,7 +370,18 @@ It asks from inside the container: the AI and the host of the messages answer; G
 sudo runuser -u www-data -- curl -sS -m 5 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/
 ```
 
-Then `sudo systemctl restart docker`, wait two minutes, and both again. After the restart of the whole server (C8), both once more.
+That address also looks up names, on port 53, and there the front door may ask. The first line must fail or print another number than 200: no rights are given away on that port. The second must print `names: True`:
+
+```bash
+sudo runuser -u www-data -- curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -H 'Metadata-Flavor: Google' http://169.254.169.254:53/computeMetadata/v1/
+sudo runuser -u www-data -- python3 -c 'import socket; s = socket.create_connection(("169.254.169.254", 53), 5); q = b"\0\7\1\0\0\1\0\0\0\0\0\0\3api\11anthropic\3com\0\0\1\0\1"; s.sendall(len(q).to_bytes(2, "big") + q); print("names:", s.recv(512)[2:4] == b"\0\7")'
+```
+
+If the first one prints 200, do not open: whoever takes over the front door could then fetch the server's rights.
+
+The container's way to the AI goes through the same nginx and its same 8,000 places. When all of them are taken, nginx first ends connections on which nothing happens; if that is not enough, a new call to the AI fails, as when the AI cannot be reached, and the calls under way go on (from reading, not tried).
+
+Then `sudo systemctl restart docker`, wait two minutes, and the first two checks again. After the restart of the whole server (C8), both once more.
 
 **C4. Ten judges at once, three times in a row, without cost. Only this, on the real server, decides whether the machine is fast enough.** On the server:
 
@@ -415,7 +439,7 @@ After about two minutes it asks for a second network: switch the phone's Wi-Fi o
 python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, the share of one address
 ```
 
-It sends 2,500 requests in one go at the end and then waits 21 seconds, until this address is served again.
+Before the wrong passcodes and the crowd of requests it looks whether our demo is at this address. `STOP` means that it did not see it there: look at the address, and whether the demo is open, then run it again. At the end it sends 2,600 requests within a few seconds and then waits 21 seconds, until this address is served again.
 
 Then in Cloud Shell. Both must fail:
 
@@ -451,7 +475,7 @@ Then steps 1 and 3 of "Stop now", exactly as they stand there, by everybody who 
 echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent && demo-firewall replace
 ```
 
-`demo-firewall replace` puts new rules in the place of the old ones in one step. There is no moment without them, and when the new ones cannot be loaded, it ends with an error and the old ones go on.
+`demo-firewall replace` puts new rules in the place of the old ones in one step. There is no moment without them, and when the new ones cannot be loaded, it ends with an error and the old ones go on. The count of the month goes on from the disk. The 400 MB of the day start again for every address (part D, "One visitor").
 
 Within about a minute the page says that the demo is closed, and the channel shows a message. `demo-watch open`: the page is back.
 
@@ -486,6 +510,16 @@ gcloud beta compute recoverable-snapshots list --project="${PROJECT:?}" --format
 
 Look at the last answer: from the first time (the backup was made) to the second (it is gone for good) no snapshot may take more than 7 days. The plain `creationTimestamp` in that list is something else, the time of the deletion (https://docs.cloud.google.com/compute/docs/disks/manage-recycle-bin). Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
 
+Google's own program on the server writes down what it did, in `/root/.config/gcloud/logs` on the system disk. The values of the four secrets should not be among it: the command that fetches them prints with the attribute `private`, which "Disables log file output" (https://docs.cloud.google.com/sdk/gcloud/reference/topic/formats; that this command uses it, from an unofficial copy of Google's source, version 562.0.0: https://github.com/twistedpair/google-cloud-sdk, `command_lib/secrets/fmt.py`; both read on 2026-12-26). The server may have another version, so look. No value is shown, only the names of files:
+
+```bash
+# on the server, after sudo -i
+grep -cE '^(DEMO_PASSCODE|DEMO_SECRET|DEMO_ALERT_URL|ANTHROPIC_API_KEY)=.' /run/demo/env; find /root/.config/gcloud/logs -type f | wc -l
+grep -rlaF -f <(sed -nE 's/^(DEMO_PASSCODE|DEMO_SECRET|DEMO_ALERT_URL|ANTHROPIC_API_KEY)=//p' /run/demo/env) /root/.config/gcloud; echo "ended with $?"
+```
+
+It must show `4`, a number above 0, and `ended with 1`: looked, and found nothing. `ended with 2` means that it could not look. When it names a file, do not open the demo and tell both sides: `demo-prepare` then needs the line `export CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1`, and that folder is deleted.
+
 For the mail of A7: `systemctl stop demo`, wait for the mail (up to 10 minutes), `systemctl start demo`.
 
 **C10. The real passcode (after A8).** On the server: `systemctl restart demo`, then C1 again. It ends all test sessions. Eldon signs in with it once. In Secret Manager, destroy version 1 of `DEMO_PASSCODE`.
@@ -514,24 +548,28 @@ sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
 ```
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
+sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256 &&
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
-The second line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones and the old version go on, but only until something restarts: `install.sh` has already put the new image and the new files in place. So put the old image and the old rules back at once:
+The second line runs only when `install.sh` went through. It brings in new rules of `demo-firewall`, in one step (C7; every address starts its 400 MB of the day again), and then starts the new version.
+
+When `install.sh` ends with `STOP` or an error, or when the new rules cannot be loaded, the old rules and the old version go on, but only until something restarts: the new image and the new files may be in place already. So put the old image and the old rules back at once:
 
 ```bash
 sudo cp /etc/demo/image.before /etc/demo/image
 sudo install -m 700 /etc/demo/demo-firewall.before /usr/local/sbin/demo-firewall
 ```
 
-From then on a restart of the server brings back the old version with the old rules. When the server has restarted before you did this, no rules stand and the page cannot be reached. Then run the same two lines, and after them:
+From then on a restart of the server brings back the old version with the old rules. When the server has restarted before you did this, and the new rules cannot be loaded, the front door waits for them and no page can be reached. (For this the try stops the three units and starts them again; it does not restart the whole machine with such rules.) Then run the same two lines, and after them:
 
 ```bash
 sudo systemctl restart demo-firewall nginx demo
 ```
 
-`/etc/nginx/nginx.conf` and the units stay those of the new version. Then C1, and find the reason before the next try. A new number for connections (`connlimit`) comes in with a restart of the server.
+Everything else that `install.sh` had put in place by then stays new: `/etc/nginx/nginx.conf`, `demo-prepare`, `demo-watch`, the units with `nginx-restart.conf`, the files for logs and updates (`journald.conf`, `apt.conf`, `apt-timer.conf`), the address and the end day in `/etc/demo/settings`, and Debian's packages. When it was the front door that did not start, no page can be reached until the reason is gone: `journalctl -u nginx`.
+
+Then C1, and find the reason before the next try. A new number for connections (`connlimit`) comes in with a restart of the server.
 
 After an update that worked: C1, C2 and one walk through the pages.
 
@@ -577,6 +615,8 @@ read -rp "address: " A; iptables -D INPUT -s "$A" -j DROP
 
 These addresses are in memory only, for a day. Write them down nowhere.
 
+**Every judge reads "The demo is busy",** and on the server `curl -s http://127.0.0.1:8080/healthz` still answers at once. Then somebody may be holding all of the front door's 3,000 places with requests that never end: nginx waits for the rest of a request as long as one byte comes every 30 seconds. One address holds 40 places with requests that announce what they send, so that takes 75 addresses. Before this limit it took 15, and it still takes 15 for somebody who writes a program of their own for it: HTTP/2 allows a request that does not announce what it sends, and of those one address holds 200. It costs nothing and harms no data. The second list above shows who is connected most (without `| head` all of them). Shut those out, one by one; about 30 seconds later their places are free. Judges' own address among them: ask before you shut it out. When there are too many, close the site ("Stop now") and open it again later.
+
 **Going back.** `sudo cp /etc/demo/image.before /etc/demo/image && sudo systemctl restart demo`. The database needs no restore as long as a new version only adds columns, which the old one ignores (`online_store.py`). Check that for each new version before you update.
 
 **A backup by hand before an update** is only needed when the database changes. Make it as in C9 with the name `demo-before`, and **delete it the same day**: the schedule never deletes a snapshot made by hand.
@@ -585,7 +625,7 @@ These addresses are in memory only, for a day. Write them down nowhere.
 
 **The server restarts during the judging.** Nothing to do: everything starts by itself. Google moves or restarts the server when its hardware fails. Security updates come at 23:00 UTC (03:00 in Dubai), and a restart at 23:45 UTC only if one is needed. An update of Docker itself restarts the demo at 23:00.
 
-**"The watch of the server does not work as it should" arrives.** The kernel still stops the traffic at the cap, but the closing page, the messages or the deletion of old words may be missing. The reason: `journalctl -u demo-watch -o cat | tail`. `nobody counts the traffic`: `systemctl restart demo-firewall`. `did not get out`: the address of A5, or the service behind it. `the count does not get onto the disk`: "A disk is full" below. It comes once an hour as long as it is so. When no message gets out at all, only that log says it; that the demo itself is down, the mail of A7 says from outside.
+**"The watch of the server does not work as it should" arrives.** The kernel still stops the traffic at the cap, but the closing page, the messages or the deletion of old words may be missing. The reason: `journalctl -u demo-watch -o cat | tail`. `nobody counts the traffic`: `systemctl restart demo-firewall`. `did not get out`: the address of A5, or the service behind it. `the count of the month does not start again`: it is tried again every minute, also after `demo-watch open`, and a site that was closed for the traffic opens as soon as it works. **Do not restart the server or run `demo-firewall replace` in that time** unless you must: at the turn of a month the disk still holds the old month, so each of the two starts the new month's count at zero, and up to another 200,000 MB can leave each time. When the count starts late, the traffic of the hours before it is not in it either. The message once an hour is what tells you. `another run does not end`: look with `ps aux | grep demo-watch` which one hangs, and end it. `the count does not get onto the disk`: "A disk is full" below. It comes once an hour as long as it is so. When no message gets out at all, only that log says it; that the demo itself is down, the mail of A7 says from outside.
 
 **"The demo is down" arrives.** On the server: `systemctl status demo nginx`, `journalctl -u demo -o cat | tail -30`. Then `systemctl restart demo`. A setting that is wrong is named in the log. When Google does not answer, the start tries again every 15 seconds.
 
@@ -652,9 +692,9 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 ## What was proved, and what only the real server can show
 
-**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. So on the server nobody shows the whole answer of `docker inspect demo`, neither a person nor an AI tool: ask for one thing with `--format`, for example `docker inspect --format '{{.State.Status}}' demo`. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
+**Who can read the secrets.** Owners of the Google project, in Secret Manager. On the server the administrator alone: in `/run/demo/env` (memory), in what `docker inspect demo` prints, in Docker's own files on the system disk (`/var/lib/docker/containers`, `/var/lib/containerd`) and in a copy under `/run` (memory). Google's program keeps its own log in `/root/.config/gcloud/logs` on the same disk; C9 looks whether a secret stands there. Traces may stay on that disk after a stop, until the server is deleted; the disk is encrypted and never backed up. The try shows that no other user of the server can open any of them. So on the server nobody shows the whole answer of `docker inspect demo`, neither a person nor an AI tool: ask for one thing with `--format`, for example `docker inspect --format '{{.State.Status}}' demo`. This is the price of settings handed over as environment values; an administrator of the server could read them from Secret Manager anyway. They stand in no log, no command line, no image, no build and no backup.
 
-**What somebody could still do** from outside: keep new visitors out for a while. Requests for a connection that nobody finishes take no place in the front door, count for no other address and are forgotten after seconds. That makes such an attack harder, and it does not end it: somebody who sends them in the name of a judge's own address, or more of them than the server's line carries, keeps new connections out as long as it lasts. Judges who are connected go on in the first case. It costs nothing and harms no data. Whether Google lets such requests through at all is UNVERIFIED.
+**What somebody could still do** from outside: keep new visitors out for a while. Requests for a connection that nobody finishes take no place in the front door, count for no other address and are forgotten after seconds. That makes such an attack harder, and it does not end it: somebody who sends them in the name of a judge's own address, or more of them than the server's line carries, keeps new connections out as long as it lasts. Judges who are connected go on in the first case. It costs nothing and harms no data. Whether Google lets such requests through at all is UNVERIFIED. The other way is to hold all places of the front door with requests that never end: from 75 addresses, or from 15 with a program written for it (part D, "Every judge reads").
 
 **What somebody could still do** who got a program of theirs to run in the container: read what judges wrote and the four secrets; show judges false pages; use the AI key up to its monthly limit (A4), until it is disabled; hand data out through the front door, or through the two hosts that are open to an account of their own there; use up the month's traffic, so that the site closes. They could not reach any other host, the server's administration or its rights at Google.
 
@@ -662,6 +702,6 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
-**Not tried on Debian yet:** `demo-firewall replace`, and the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https). Both came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
+**Not tried on Debian yet:** `demo-firewall replace`, the way back to the old rules (part D), the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https), its limit of 40 requests that send something, its word to browsers to come over https only, two runs of the watch at once, and the look into the folder of Google's program, there with a file of our own. All of it came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

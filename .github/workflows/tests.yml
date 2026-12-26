@@ -396,7 +396,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_uae_tax_invoice.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_file.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_print.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_uae_tax_invoice.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_file.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_print.py apps/engine/change_engine/change_engine/tests/test_cmp_046_fee_words.py -v
 
       - name: UAE tax invoice facts and reserved field names tests (CMP-046)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

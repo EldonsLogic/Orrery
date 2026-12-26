@@ -253,7 +253,8 @@ It takes about two minutes, then asks you to change the network twice. It must e
 2. It types up to 11 wrong passcodes, each with another invented address in every header that proxies use for one. The service must
    count them all as one visitor, so it must say "too many tries" at last. For a quarter of an hour after that, only the right
    passcode is taken from this network.
-3. 160 connections of each kind stay open for 20 seconds, and `/healthz` must answer within 2 seconds every time.
+3. 160 connections of each kind are opened and held for 20 seconds, as far as the proxy's own limits allow, and `/healthz` must
+   answer within 2 seconds every time.
 4. It asks you to connect the computer to a second network (a phone without Wi-Fi shares its connection), and then to go back. One
    wrong passcode on the second network must not be counted with the others, and back on the first one the next must still be refused.
    A header that names one address for everybody can't be invented either, and then all judges would share one limit.

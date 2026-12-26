@@ -40,8 +40,15 @@ from __future__ import annotations
 
 import contextvars
 import re
+import sys
+from pathlib import Path
+
+_OPERATE = str(Path(__file__).resolve().parents[2] / "operate")
+if _OPERATE not in sys.path:
+    sys.path.append(_OPERATE)  # last, so that it shadows no module of the caller
 
 from interview.catalog import without_personal
+from privacy.mask import mask  # noqa: E402  (services/operate: the mask of the chat)
 
 from .errors import OwnerApprovalError
 from .ledger import SealedLog
@@ -86,6 +93,12 @@ def _dig(v, what):
     if type(v) is not str or not DIGEST_RE.fullmatch(v):
         raise OwnerApprovalError("OA-001", what)
     return v
+
+
+def _masked(note: str) -> str:
+    """`note` with "…", which is never longer, in place of what the mask of the chat finds: phone numbers, e-mail addresses, IBANs and other
+    long numbers."""
+    return re.sub(r"\[pd:\w+\]", "…", mask(note))
 
 
 def _void(decision, outcome, code) -> bool:
@@ -470,11 +483,12 @@ class OwnerApproval:
                 raise OwnerApprovalError("OA-001", "decision")
             if type(note) is not str or len(note) > NOTE_LIMIT * 4:
                 raise OwnerApprovalError("OA-001", "note")
-            # No Emirates ID is sealed. It is also looked for before the cleaning, which can glue a digit to it. Cleaned again after it, as
-            # `_fold` reads only a clean note; that can add a character, so the limit counts for the note as written and after each step.
-            masked = clean_note(without_personal(note))
-            text = clean_note(without_personal(masked))
-            if max(len(clean_note(note)), len(masked), len(text)) > NOTE_LIMIT:
+            # No Emirates ID is sealed. It is also looked for before the cleaning, which can glue a digit to it. Only then the mask, which would
+            # take a part of an ID for another number. Cleaned again after it, as `_fold` reads only a clean note; that can add a character, so
+            # the limit counts for the note as written and after each step.
+            cleaned = clean_note(without_personal(note))
+            text = clean_note(_masked(without_personal(cleaned)))
+            if max(len(clean_note(note)), len(cleaned), len(text)) > NOTE_LIMIT:
                 raise OwnerApprovalError("OA-001", "note")
             seen_b, seen_q = _dig(seen_blueprint_digest, "seen"), _dig(seen_quote_digest, "seen")
             if decision == "approve" and (type(confirmations) not in (list, tuple) or tuple(sorted(confirmations)) != CONFIRMATIONS):

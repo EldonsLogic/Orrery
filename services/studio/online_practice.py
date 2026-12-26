@@ -66,7 +66,8 @@ class Line:
 class Ahead:
     """The companies that are made while their judges read that the plan is approved: one at a time, first for those who already asked for
     theirs, each group in the order of the approvals. So a room that opens its companies at one moment is served in turn: who is far back
-    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else."""
+    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else.
+    Nobody looks again by themselves: whatever changes who is first, or ends the work, wakes all who wait."""
 
     def __init__(self, clock=time.monotonic):
         self._clock, self._moved, self._waits, self._here = clock, threading.Condition(), [], set()
@@ -82,8 +83,11 @@ class Ahead:
         me, until = SimpleNamespace(sid=sid, asked=False), self._clock() + YIELDS
         with self._moved:
             self._waits.append(me)
-            self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
-            self._waits.remove(me)
+            try:
+                self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
+            finally:  # also when the wait itself fails: who is first and never goes would keep all others
+                self._waits.remove(me)
+                self._moved.notify_all()
             self._work, self._began = me, self._clock()
         try:
             quiet(until - self._clock())
@@ -109,6 +113,7 @@ class Ahead:
             for p in (self._work, *self._waits):
                 if p and p.sid == sid:
                     p.asked = True
+                    self._moved.notify_all()  # another one may be first now, and it may have looked and gone back to sleep
             left = self._left(sid)
             if not left or left > soon or sid in self._here:
                 return left

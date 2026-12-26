@@ -31,6 +31,7 @@ On the own-account slice on top of #1059 (head fe4963af): merged the card 15 cha
 ## Decisions
 - None new. ADR-0148 not changed here.
 - Text round (same day, later): the #1049 text round merged in; ADR-0148 gains point 6 (card 15, checked against this head's code), its lines on an untyped percentage, a rate-0 share row, the changeover checklist, excise and "V: B" follow it, and the open item on the second percentage row is removed; `uae-tax-invoice.md` "Known limit" names card 15; no code changed. Second merge: #1027 and #1049 wording of "Known limit" and "V: B" not taken, this branch's own kept.
+- Text round, after the code review: ADR-0148 names the card 15 code and draft warning in the four-states table and the fourth invoice-line refusal; point 6 and `uae-tax-invoice.md` say that blank types go beyond the card's words and wait for the partner's own yes before the merge; the doc names the draft gap of a 0 % VAT row with no amount beside one other row (review F3).
 
 ## Tokens or cost
 Unknown.

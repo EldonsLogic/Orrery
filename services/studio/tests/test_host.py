@@ -42,6 +42,17 @@ SERVERS = re.findall(r"^  server \{\n(.*?)^  \}", FRONT[FRONT.index("http {"):],
 PAGE = re.search(r"map \$server_port \$refused_page \{\s+default '(.*?)';", FRONT, re.S)[1]
 
 
+@pytest.fixture(autouse=True)
+def every_thread_ends():
+    """A thread that a test leaves behind costs others time: test_notify.py waits up to five seconds for each one, again and again."""
+    before = set(threading.enumerate())
+    yield
+    left = set(threading.enumerate()) - before
+    for thread in left:
+        thread.join(5)
+    assert not [thread.name for thread in left if thread.is_alive()]
+
+
 def test_the_settings_of_the_host_are_those_the_service_reads():
     names = r"\b(?:DEMO|ANTHROPIC)_[A-Z_]+\b"
     start = ONLINE.split("\ndef create_app()")[1]
@@ -583,6 +594,43 @@ def test_waiting_bodies_of_a_few_addresses_do_not_take_every_place():
     many = re.search(r"^MANY = .*range\((\d+), (\d+)\)", read("try_parts.py"), re.M)  # the try needs so many visitors, and looks for their addresses in the logs
     first, end = int(many[1]), int(many[2])
     assert (end - first + 1) * check_front.MOST_SENDING >= in_all and read("try_on_linux.sh").count(f"$(seq {first} {end - 1}); do") == 2
+    assert f"lets {check_front.MOST_SENDING} of them wait for one address and refuses the other {check_proxy.VISITORS - check_front.MOST_SENDING} at once" in text  # C5
+    assert f"holds all {in_all:,} places from {end - first + 1} addresses" in text
+
+
+@pytest.mark.parametrize("comes_back, names", [(b"\0\7", True), (b"\0\1", False)])
+def test_the_runbook_asks_googles_address_on_port_53(comes_back, names):
+    """C3, as the two lines stand there: that port gives no rights away, and it looks up names."""
+    text = read("RUNBOOK.md")
+    rights, lookup = re.findall(r"^sudo runuser -u www-data -- (.*169\.254\.169\.254\W+53\b.*)$", text, re.M)
+    assert rights == r"curl -sS -m 5 -o /dev/null -w '%{http_code}\n' -H 'Metadata-Flavor: Google' http://169.254.169.254:53/computeMetadata/v1/"
+    assert "If the first one prints 200, do not open" in text
+    places = int(re.search(r"worker_connections (\d+);", FRONT)[1])
+    assert f"goes through the same nginx and its same {places:,} places. When all of them are taken" in text
+    with socket.create_server(("127.0.0.1", 0)) as door, ThreadPoolExecutor(1) as pool:
+        door.settimeout(20)
+
+        def answer() -> bytes:
+            with door.accept()[0] as line:
+                asked = line.recv(512)
+                line.sendall(b"\0\x0c" + comes_back + bytes(10))
+                return asked
+        asked = pool.submit(answer)
+        ran = subprocess.run(["bash"], input=lookup.replace('"169.254.169.254", 53', f'"127.0.0.1", {door.getsockname()[1]}'), capture_output=True, text=True, timeout=30)
+        assert ran.stdout == f"names: {names}\n", ran
+    size, question = asked.result()[:2], asked.result()[2:]
+    assert int.from_bytes(size, "big") == len(question) and question == b"\0\7\1\0\0\1\0\0\0\0\0\0\3api\x09anthropic\3com\0\0\1\0\1"
+
+
+def test_the_try_keeps_the_proofs_that_only_it_can_give():
+    """Without one of them it would still say ALL PASSED."""
+    steps = read("try_on_linux.sh")
+    for name, wants in {"own_page": ["""[ "$(grep -ci '^strict-transport-security: max-age=31536000' "$WORK/own-headers")" = 1 ]"""],
+                        "together": ["[ $((SECONDS - start)) -ge 3 ] || said=1", "systemctl start demo-watch || said=1; wait $other || said=1", "return $said"],
+                        "google_folder": ["""[ "$(cat "$WORK/look-1")" = "ended with 1" ] && [ "$(cat "$WORK/look-2")" = "$folder/try.log"$'\\n'"ended with 0" ]"""]}.items():
+        assert len(re.findall(rf'^proof ".+" {name}$', steps, re.M)) == 1, name
+        body = re.search(rf"^{name}\(\) \{{.*?^\}}$", steps, re.M | re.S)[0]
+        assert all(x in body for x in wants), name
 
 
 def test_the_front_doors_own_pages_keep_a_browser_on_https():
@@ -707,7 +755,7 @@ def test_the_builder_that_makes_the_image_is_pinned():
     build = re.search(r"cat > ~/build.yaml <<END\n(.*?)\nEND", text, re.S)[1]
     names = re.findall(r"^- name: (\S+)\n(?:  env: .*\n)?  args: \['buildx', '(\w+)'", build, re.M)
     assert [what for _, what in names] == ["version", "build"] and len({name for name, _ in names}) == 1 and build.count("- name:") == 2
-    assert re.fullmatch(r"gcr\.io/cloud-builders/docker@sha256:[0-9a-f]{64}", names[0][0]) and "it must say `v0.23.0`" in text
+    assert re.fullmatch(r"gcr\.io/cloud-builders/docker@sha256:[0-9a-f]{64}", names[0][0]) and "it must say `v0.23.0`" in text and "stop, do not take this image to the server" in text
     assert "manifests/latest | grep -i '^docker-content-digest'" in text
 
 
@@ -976,6 +1024,8 @@ def anybody(monkeypatch):
         return came
     yield stand
     for door in doors:
+        with contextlib.suppress(OSError):  # a Mac says that nobody is connected; there close() alone ends the thread
+            door.shutdown(socket.SHUT_RDWR)  # on Linux a thread that waits in accept() stays there after close()
         door.close()
 
 

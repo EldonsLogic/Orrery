@@ -290,7 +290,7 @@ gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.f
 
 `buildx` has to stand in `args`. The plain `build` of Google's builder (Docker 20.10.24) reads the order of the lines in `Dockerfile.dockerignore` differently and sends test files along, so the check in the Dockerfile stops it with "Build with BuildKit"; that happened at Google on 2026-12-26. The partner's side then tried `buildx build --load` of the same builder image on a Docker 20.10.24 of its own, as far as that check: it passes, with the right files ([#1087](https://github.com/EldonsLogic/Orrery/pull/1087#issuecomment-8092755055)). **A whole build with `buildx` at Google is not proved yet.** When it fails, stop here: nothing has reached the server.
 
-**The builder is pinned,** because it makes the image that gets the AI key. The fingerprint is the one that Google's registry gave for `latest` on 2026-12-26, without a sign-in. By its own description it holds Docker 20.10.24 and was made on 2026-12-24. The first step of the build prints the version of `buildx`: it must say `v0.23.0`, the one that the partner's side tried. Another version: stop, and tell both sides.
+**The builder is pinned,** because it makes the image that gets the AI key. The fingerprint is the one that Google's registry gave for `latest` on 2026-12-26, without a sign-in. By its own description it holds Docker 20.10.24 and was made on 2026-12-24. The first step of the build prints the version of `buildx`: it must say `v0.23.0`, the one that the partner's side tried. Another version: stop, do not take this image to the server, and tell both sides.
 
 A new pin is needed when Google no longer has this image (the build says that it is not found), and it is worth a look with each new version of the demo. This line in Cloud Shell shows the fingerprint of today:
 
@@ -433,6 +433,8 @@ python3 services/studio/check_proxy.py https://DEMO_HOSTNAME --ip-header X-Forwa
 
 After about two minutes it asks for a second network: switch the phone's Wi-Fi off, share its connection with the Mac (Personal Hotspot), press Enter. Then it asks for the first network again. It must end with `PASS`. `FAIL` with "one address for both" means that all judges would share one limit: do not open. "can't tell": run it again.
 
+The line about 160 unfinished bodies shows less here than elsewhere: our front door lets 40 of them wait for one address and refuses the other 120 at once. The limit itself is counted in C6, and the try holds all 3,000 places from 77 addresses. **[tried]**
+
 **C6. The rest of the front door.** On the Mac. It must end with `PASS`:
 
 ```bash
@@ -510,7 +512,7 @@ gcloud beta compute recoverable-snapshots list --project="${PROJECT:?}" --format
 
 Look at the last answer: from the first time (the backup was made) to the second (it is gone for good) no snapshot may take more than 7 days. The plain `creationTimestamp` in that list is something else, the time of the deletion (https://docs.cloud.google.com/compute/docs/disks/manage-recycle-bin). Look again a week after the start, when the schedule has deleted its first ones. The recycle bin is a preview feature and may change.
 
-Google's own program on the server writes down what it did, in `/root/.config/gcloud/logs` on the system disk. The values of the four secrets should not be among it: the command that fetches them prints with the attribute `private`, which "Disables log file output" (https://docs.cloud.google.com/sdk/gcloud/reference/topic/formats; that this command uses it, from an unofficial copy of Google's source, version 562.0.0: https://github.com/twistedpair/google-cloud-sdk, `command_lib/secrets/fmt.py`; both read on 2026-12-26). The server may have another version, so look. No value is shown, only the names of files:
+Google's own program on the server writes down what it did, in `/root/.config/gcloud/logs` on the system disk. The values of the four secrets should not be among it: the command that fetches them prints with the attribute `private`, which "Disables log file output" (https://docs.cloud.google.com/sdk/gcloud/reference/topic/formats). UNVERIFIED: that this command uses it. It was read in an unofficial copy of Google's source only (version 562.0.0: https://github.com/twistedpair/google-cloud-sdk, `command_lib/secrets/fmt.py`; both read on 2026-12-26). The server may have another version, so look. No value is shown, only the names of files:
 
 ```bash
 # on the server, after sudo -i
@@ -573,7 +575,7 @@ Then C1, and find the reason before the next try. A new number for connections (
 
 After an update that worked: C1, C2 and one walk through the pages.
 
-**Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950).
+**Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950). **To start it at one named commit,** merge that commit into the branch of #1084, `web-062-demo-host-try`, and push the branch: `Demo host try` then runs among the checks of #1084. Before the push, `git diff --stat --diff-filter=a NAMED_COMMIT HEAD` must print nothing there: that branch only adds files of its own.
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.

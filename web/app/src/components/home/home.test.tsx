@@ -33,7 +33,7 @@ describe('owner home (live)', () => {
   it('renders four KPI tiles with Western digits, the currency code and a word beside every change', () => {
     const out = text(render(liveHome));
     for (const k of ['sales_month', 'receivables', 'awaiting_approval', 'cash'] as const) expect(out).toContain(messages.en.home.kpis[k]);
-    expect(out).toContain('482,350.00SAR');
+    expect(out).toContain('SAR482,350.00');
     expect(out).toContain('Up 12.4%on last month');
     expect(out).toContain('Down 3.1%on last month');
     expect(out).toContain('3 overdue');
@@ -146,9 +146,13 @@ describe('money and the approval list (WEB-062)', () => {
   it('shows the exact amount with the decimals of its currency', () => {
     expect(text(render(one('9604.68', 'AED')))).toContain('9,604.68');
     expect(text(render(one(9604.68, 'AED')))).toContain('9,604.68');
-    expect(text(render(one(12.5, 'SAR')))).toContain('12.50SAR');
+    expect(text(render(one(12.5, 'SAR')))).toContain('SAR12.50');
     expect(text(render(one(1.5, 'KWD')))).toContain('1.500');
     expect(text(render(one('12345678901234.55', 'AED')))).toContain('12,345,678,901,234.55');
+  });
+  it('sets the currency before the figure in English and after it in Arabic', () => {
+    expect(text(render(one('9604.68', 'AED')))).toContain('AED9,604.68');
+    expect(text(render(one('9604.68', 'AED'), 'ar'))).toContain('9,604.68AED');
   });
   it('shows a kind it does not know as a plain waiting item', () => {
     const odd = { ...liveHome, approvals: [{ ...liveHome.approvals[0], kind: 'something_new', ref: 'X-1' }, { ...liveHome.approvals[1], kind: 'payment_in', ref: 'PAY-1' }] };

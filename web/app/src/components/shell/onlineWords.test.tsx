@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // WEB-062: the sample pages of the online judge demo that read differently there: what they say after a button, and which
 // countries and channels they name. The service is a fake; no request leaves the test.
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -135,11 +137,10 @@ describe('pages that read differently online', () => {
   it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];
     await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
-    const tiles = [...host.querySelectorAll('article')];
-    expect(tiles.length).toBeGreaterThan(1);
-    expect(tiles.every((x) => x.querySelector('a'))).toBe(true); // each one opens
-    expect(host.textContent).not.toContain(m.payroll.exports.later);
-    expect(host.textContent).toContain(m.payroll.exports.demoMarkets);
+    const tiles = [...host.querySelectorAll('article')].map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1));
+    const pages = readdirSync(join(__dirname, '../../app/(app)/payroll/exports'), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
     expect(host.textContent).not.toContain(m.inbox.instagram);

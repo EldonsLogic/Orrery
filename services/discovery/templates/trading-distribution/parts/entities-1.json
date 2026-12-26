@@ -32,7 +32,7 @@
       {"id": "disabled", "type": "boolean", "labels": {"ar": "موقوف", "en": "Disabled"}, "default": false}
     ],
     "components": [{"component": "core.customer", "mode": "implements"}],
-    "numbering": {"prefix": "CUS-", "padding": 5, "resetPerFiscalYear": true},
+    "numbering": {"prefix": "CUS-", "padding": 5, "resetPerFiscalYear": false},
     "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
   },
   {
@@ -59,7 +59,7 @@
       {"id": "disabled", "type": "boolean", "labels": {"ar": "موقوف", "en": "Disabled"}, "default": false}
     ],
     "components": [{"component": "core.supplier", "mode": "implements"}],
-    "numbering": {"prefix": "SUP-", "padding": 5, "resetPerFiscalYear": true},
+    "numbering": {"prefix": "SUP-", "padding": 5, "resetPerFiscalYear": false},
     "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
   },
   {
@@ -100,7 +100,7 @@
       {"id": "disabled", "type": "boolean", "labels": {"ar": "موقوف", "en": "Disabled"}, "default": false}
     ],
     "components": [{"component": "core.item", "mode": "implements"}, {"component": "stock.ledger", "mode": "extends"}],
-    "numbering": {"prefix": "ITM-", "padding": 5, "resetPerFiscalYear": true},
+    "numbering": {"prefix": "ITM-", "padding": 5, "resetPerFiscalYear": false},
     "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
   },
   {

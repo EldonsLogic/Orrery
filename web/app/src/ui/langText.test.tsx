@@ -28,7 +28,9 @@ describe('record tables carry the language of their values', () => {
     expect(html(<CellView plain cell={{ columnId: 'c', kind: 'link', text: 'Sample Trading', href: '/x/' }} />)).toBe('<bdi lang="en">Sample Trading</bdi>');
   });
   it('leaves figures and dates unmarked', () => {
-    expect(html(<CellView cell={{ columnId: 'c', kind: 'date', text: '2026-01-01' }} />)).not.toContain('lang=');
+    const day = html(<NextIntlClientProvider locale="ar" messages={messages.ar}><CellView cell={{ columnId: 'c', kind: 'date', text: '2026-01-01' }} /></NextIntlClientProvider>);
+    expect(day).toContain('dateTime="2026-01-01"');
+    expect(day).not.toContain('lang=');
     expect(html(<CellView cell={{ columnId: 'c', kind: 'number', text: '12' }} />)).not.toContain('lang=');
   });
   it('export preview', () => {

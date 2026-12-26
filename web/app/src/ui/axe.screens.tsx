@@ -154,6 +154,8 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     pay('exports', 'ul li h2', { view: 'exports' }),
     pay('qatar wps', 'table tbody tr', { view: 'qatarWps' }),
     pay('egypt forms', '#eg-tax', { view: 'egyptForms' }),
+    pay('saudi mudad', 'table tbody tr', { view: 'saudiMudad' }),
+    pay('uae wps', 'table tbody tr', { view: 'uaeWps' }),
     pay('not found', alert, { view: 'run', id: 'nope' }),
     plain('payroll runs empty', 'table td[colspan]', <RunList access={{ view: true, salaries: true, approve: true }} rows={[]} />),
     denied('payroll', <PayrollScreen view="runs" />),

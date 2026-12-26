@@ -33,7 +33,7 @@ describe('records list', () => {
     expect(en).toContain('data-icon="statusStopped"');
   });
   it('groups figures, keeps them left-to-right and mutes the currency code', () => {
-    for (const out of [en, ar]) expect(out).toMatch(/<bdi dir="ltr" class="[^"]*money[^"]*"><span class="[^"]*figure[^"]*">70,380\.00<\/span> <span class="[^"]*currency[^"]*">SAR<\/span><\/bdi>/);
+    for (const out of [en, ar]) expect(out).toMatch(/<bdi dir="ltr" class="[^"]*money[^"]*"><span class="[^"]*currency[^"]*">SAR<\/span> <span class="[^"]*figure[^"]*">70,380\.00<\/span><\/bdi>/);
   });
   it('has a toolbar with a labelled search and compact filters', () => {
     expect(en).toContain('placeholder="Search by number or name"');
@@ -60,6 +60,9 @@ describe('records list', () => {
     const paged = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ pageSize: 2 }} />);
     expect(paged).toMatch(/>1–2<\/bdi> of 6/);
     expect(paged).toMatch(/<nav[^>]*aria-label="Pages"/);
+  });
+  it('marks the link a held table follows when a row is clicked', () => {
+    expect(render('en', <RecordList data={D} entityId="sales_order" caller={owner} />)).toMatch(/<a [^>]*data-row-link="true"[^>]*>SO-/);
   });
   it('has empty states with a way out', () => {
     const none = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzz' }} />);
@@ -162,7 +165,7 @@ describe('review fixes: copyable ids, encoded links, drops', () => {
     expect(form).toMatch(/<bdi dir="ltr" class="[^"]*">SO-00002<\/bdi>/);
   });
   it('layers the sticky header above in-row links, with no container-query gap at 36rem (PR 376 review M1, Low 3)', () => {
-    expect(css('../../ui/Table.module.css')).toMatch(/thead \.cell \{[^}]*z-index: 2/);
+    expect(css('../../ui/Table.module.css')).toMatch(/thead \.cell \{[^}]*z-index: 3/);
     const sheet = css('Records.module.css');
     expect(sheet).not.toMatch(/35\.99rem/);
     expect(sheet).toMatch(/@container \(width < 36rem\)/);

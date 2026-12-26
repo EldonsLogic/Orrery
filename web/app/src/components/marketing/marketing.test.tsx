@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { campaigns, consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
+import { consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, sampleFor, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
 import { CampaignList, CampaignRecord, Consent, SegmentList } from './MarketingViews';
 import { MarketingScreen } from './MarketingScreens';
 import { SessionProvider } from '../shell/SessionProvider';
@@ -95,6 +95,7 @@ describe('consent', () => {
 
 describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).marketing;
+  const { campaigns, contactNames } = sampleFor(locale);
   const screens = (allowed: boolean) => [
     <CampaignList key="l" allowed={allowed} rows={campaigns} />,
     <CampaignRecord key="r" allowed={allowed} id="cmp-1" />,
@@ -111,7 +112,7 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
       expect(out).toContain(t.denied);
       expect(out).not.toContain(campaigns[0].name);
       expect(out).not.toContain(marketing.segments[0].labels[locale]);
-      expect(out).not.toContain('Sample Buyer');
+      expect(out).not.toContain(contactNames.ct_0041);
     }
   });
   it('lists campaigns as drafts that need approval', () => {
@@ -174,6 +175,13 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
     const earlier = out.slice(out.indexOf(t.consent.earlier));
     expect(earlier).toContain(t.replaced.revoked);
     expect(earlier).not.toContain(`>${t.state.revoked}<`);
+  });
+  it('never shows a service-only consent as marketing consent', () => {
+    const service = { ...consentRecords[0]!, purpose: 'utility' as const, state: 'granted' as const };
+    const cells = new DOMParser().parseFromString(render(locale, <Consent allowed records={[service]} />), 'text/html').querySelectorAll('tbody tr > *');
+    expect(cells[4]!.textContent).toBe(t.no);
+    // The sheet's wrapping rule reaches the table only through this class.
+    expect(cells[5]!.querySelector('[class*="second"]')).not.toBeNull();
   });
   it('shows current consent apart from the records it replaced', () => {
     const out = render(locale, <Consent allowed records={consentRecords} />);

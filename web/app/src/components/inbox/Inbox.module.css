@@ -146,6 +146,17 @@
   list-style: none;
 }
 
+/* One reading column for the whole thread, so a question and its answer stay near each other on a wide screen. */
+div:has(> .thread) {
+  max-inline-size: calc(var(--space-8) * 12);
+}
+
+/* What may be sent now is the thing to act on: full text colour under the name. */
+div:has(> .thread) > header > p:last-child {
+  color: var(--color-text);
+  font-weight: var(--text-strong-weight);
+}
+
 /* The customer's side starts the line, ours ends it, in both directions. */
 .bubble {
   display: grid;
@@ -163,6 +174,7 @@
 
 .out {
   justify-self: end;
+  background: var(--state-selected);
   border-color: var(--color-primary);
 }
 

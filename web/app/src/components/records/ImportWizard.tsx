@@ -14,7 +14,7 @@ import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
 import { submitAction, type Save, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, listComma } from '../../lib/format';
 import type { Locale } from '../../i18n';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
@@ -72,7 +72,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
       <div className={`${styles.screen} ${styles.narrow}`}>
         {back}
         <header className={styles.pageHead}><h1 className={styles.title}>{heading}</h1></header>
-        <Alert tone="warning">{plan.blockedRequired.length ? t('blocked', { fields: plan.blockedRequired.join(', ') }) : t('needsApproval')}</Alert>
+        <Alert tone="warning">{plan.blockedRequired.length ? t('blocked', { fields: plan.blockedRequired.join(listComma(locale)) }) : t('needsApproval')}</Alert>
       </div>
     );
   }
@@ -252,10 +252,11 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
       ) : null}
       {step === 'confirm' && preview && !result ? (
         <ConfirmWrite actionLabel={t('actionLabel')} entityLabel={plan.title} risk={plan.action!.risk}
-          changes={[
-            { fieldId: '_rows', label: t('confirm.rows'), before: '0', after: String(preview.validCount) },
-            ...(preview.invalidCount ? [{ fieldId: '_skipped', label: t('confirm.skipped'), before: '0', after: String(preview.invalidCount) }] : []),
-          ]}
+          changes={[]}
+          summary={{
+            intro: t('confirm.intro', { entity: pick(entity?.pluralLabels, locale, plan.title) }),
+            lines: [t('confirm.will', { count: preview.validCount }), ...(preview.invalidCount ? [t('confirm.skips', { count: preview.invalidCount })] : [])],
+          }}
           sensitive={plan.action!.effects.ledger || plan.action!.effects.tax || plan.action!.effects.externalSend}
           busy={busy} onConfirm={() => void confirm()} onCancel={backToPreview} />
       ) : null}

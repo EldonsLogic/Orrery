@@ -28,13 +28,16 @@ const linkButton = (variant: 'primary' | 'secondary') => cx(button.root, button[
 function Cards({ model }: { model: ListModel }) {
   const by = (kind: string) => model.columns.find((c) => c.kind === kind);
   const status = by('status');
-  const subtitle = model.columns.find((c) => c.id.endsWith('_name') && c.id !== 'driver_name') ?? by('link') ?? by('text');
+  const named = model.columns.find((c) => c.id.endsWith('_name') && c.id !== 'driver_name');
+  const links = model.columns.filter((c) => c.kind === 'link');
   const date = by('date');
   const amount = model.columns.find((c) => c.id === 'total_amount') ?? [...model.columns].reverse().find((c) => c.kind === 'money');
   const cell = (row: ListRow, id?: string) => (id ? row.cells.find((c) => c.columnId === id) : undefined);
   return (
     <ul className={styles.cards} data-layout="cards">
       {model.rows.map((row) => {
+        // A record names one side of several: a payment to a supplier has no customer.
+        const subtitle = named ?? links.find((c) => cell(row, c.id)?.text) ?? links[0] ?? by('text');
         const body = (
           <>
             <span className={styles.cardTop}>
@@ -104,7 +107,7 @@ export function RecordList({ data, entityId, caller, initialQuery, arrange = (c)
   const secondary = new Set(amounts.slice(0, -1).filter((id) => id !== 'total_amount'));
 
   const columns: TableColumn<ListRow>[] = [
-    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href}>{r.id}</a> : r.id) },
+    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href} data-row-link>{r.id}</a> : r.id) },
     ...model.columns.map((c): TableColumn<ListRow> => {
       const dir = sortOf(c.id);
       return {

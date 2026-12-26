@@ -2,3 +2,25 @@
 .second {
   display: block;
 }
+
+/* Two marks in one cell, one line apart when they wrap. */
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* The consent tables, the only ones with a second line in a cell (WEB-029): from tablet width the six columns share the
+   room and words wrap, so the day and who recorded it are in view. Phones keep the shared sideways scroll. */
+@media screen and (width >= 48rem) {
+  table:has(.second) th,
+  table:has(.second) td {
+    min-inline-size: 0;
+    padding-inline: var(--space-1);
+    white-space: normal;
+  }
+
+  table:has(.second) time {
+    white-space: nowrap;
+  }
+}

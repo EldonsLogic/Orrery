@@ -1,5 +1,6 @@
 // Locale helpers for the viewer view-model. Names of days, months, regions and languages come from Intl,
 // so no English word is hard-coded here.
+import { listComma } from '../lib/format';
 import type { Loc } from './types';
 
 export const pick = (labels: Loc | undefined, locale: string, fallback: string): string => labels?.[locale] ?? labels?.en ?? fallback;
@@ -29,6 +30,6 @@ export const decimalText = (value: string, locale: string, system: string): stri
 
 export const numberText = (value: unknown, locale: string, system: string): string => {
   if (typeof value === 'number') return new Intl.NumberFormat(numbers(locale, system)).format(value);
-  if (Array.isArray(value)) return value.map(String).join(', ');
+  if (Array.isArray(value)) return value.map(String).join(listComma(locale));
   return String(value ?? '');
 };

@@ -52,7 +52,7 @@ export type Refusal =
   | { kind: 'signedOut' }
   | { kind: 'notApproved' }
   | { kind: 'refused'; message: Text }
-  | { kind: 'busy' }
+  | { kind: 'busy'; /** The visitor's own company is still being made. */ making?: true }
   | { kind: 'dailyLimit' }
   | { kind: 'error' };
 
@@ -99,15 +99,21 @@ const isLocal = (v: unknown): v is Text => isObject(v) && line(v.en) && line(v.a
 export async function askDemo<T>(path: string, ok: (v: unknown) => v is T, init: RequestInit = {}): Promise<{ kind: 'ready'; data: T } | Refusal> {
   const limit = new AbortController(); // AbortSignal.any is missing in browsers of 2023
   const stop = () => limit.abort();
-  const clock = setTimeout(stop, ANSWER_MS);
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  // Each try, and each wait, has the whole time (as in demo/company.ts): a company being made takes longer than one try may.
+  const arm = () => {
+    clearTimeout(clock);
+    clock = setTimeout(stop, ANSWER_MS);
+  };
+  arm();
   init.signal?.addEventListener('abort', stop, { once: true });
   try {
-    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal });
+    const res = await patientFetch(path, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal }, arm);
     const body: unknown = await res.json().catch(() => null);
     if (res.status === 200) return ok(body) ? { kind: 'ready', data: body } : { kind: 'error' };
     if (res.status === 401) return { kind: 'signedOut' };
     const error = isObject(body) && isObject(body.error) ? body.error : {};
-    if (res.status === 429) return error.code === 'daily_limit' ? { kind: 'dailyLimit' } : { kind: 'busy' };
+    if (res.status === 429) return error.code === 'daily_limit' ? { kind: 'dailyLimit' } : { kind: 'busy', ...(error.making === true ? { making: true as const } : {}) };
     if (String(error.code).startsWith('PRACTICE-') && isLocal(error.message)) return { kind: 'refused', message: { en: error.message.en, ar: error.message.ar } };
     return res.status === 409 ? { kind: 'notApproved' } : { kind: 'error' };
   } catch {

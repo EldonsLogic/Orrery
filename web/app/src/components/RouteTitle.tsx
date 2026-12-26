@@ -34,7 +34,7 @@ export function RouteTitle() {
   };
   const [first, second] = (usePathname() ?? '').split('/').filter(Boolean);
   // `/documents/` and `/settings/documents/` are two pages, and so are `/console/` and `/console/controls/`.
-  const named = first === 'settings' || (second === 'controls' && onlineDemo()) ? second : first === 'documents' ? 'sampleDocuments' : first;
+  const named = first === 'settings' || (first === 'console' && second === 'controls' && onlineDemo()) ? second : first === 'documents' ? 'sampleDocuments' : first;
   const route = ROUTES.find((r) => r === named && (onlineDemo() || !DEMO_ONLY.includes(r)));
   const page = route ? (own[route] ?? t(`pageTitle.${route}`)) : null;
   useEffect(() => {

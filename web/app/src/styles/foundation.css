@@ -119,6 +119,23 @@ body {
   font-synthesis: none;
 }
 
+/* A link that no class colours takes the theme's link colour, not the browser's blue, which can't be read on the dark page. */
+:where(a:any-link) {
+  color: var(--color-primary);
+}
+
+/* How much of a phone's screen the "Ask Seshna" bar covers (Shell.module.css): padding, button, bottom padding or safe area, edge.
+   What sticks to the foot of the screen stands above it. */
+:root {
+  --dock-height: calc(var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width));
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --dock-height: 0px;
+  }
+}
+
 /* A title, line or message that only gets the reading place is no control: no frame. What can be pressed keeps the ring (WEB-062). */
 :where([tabindex='-1']):focus-visible {
   outline: none;

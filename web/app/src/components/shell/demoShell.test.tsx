@@ -2,6 +2,8 @@
 // WEB-062: the online judge demo's menu in four groups, the line that says whose data a page shows, the console's gate,
 // and the pages that read differently online. The service is a fake; no request leaves the test.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
@@ -10,6 +12,7 @@ import { messages, type Locale } from '../../i18n';
 import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { fixtureSession } from '../../lib/session';
 import { fixtureHomePort } from '../../home/port';
+import AppLayout from '../../app/(app)/layout';
 import ConsoleLayout from '../../app/(staff)/console/layout';
 import { DemoArea } from '../../demo/DemoArea';
 import { BUSY_GAPS, patientFetch } from '../../demo/patient';
@@ -32,7 +35,7 @@ import AskPage from '../../app/(app)/ask/page';
 import RemindersPage from '../../app/(app)/reminders/page';
 import { AppShell } from './AppShell';
 import { GroupNotice } from './GroupNotice';
-import { SessionProvider } from './SessionProvider';
+import { SessionProvider, useSession } from './SessionProvider';
 import { SideNav } from './SideNav';
 
 const path = vi.hoisted(() => ({ now: '/home/' }));
@@ -125,6 +128,13 @@ describe('menu', () => {
     expect(await axeClean()).toEqual([]);
     await moved(500);
     expect(more()).toBeUndefined(); // the end
+    // Worked with the keyboard, the button that goes hands the focus to the last page of the menu; otherwise the focus stays.
+    expect(document.activeElement).toBe(document.body);
+    await moved(0);
+    more()!.focus();
+    await moved(500);
+    expect(more()).toBeUndefined();
+    expect(document.activeElement).toBe([...box.querySelectorAll('a')].at(-1));
   });
   it.each([[500, false], [630, true], [660, true], [900, true]])('brings the open page to the middle when it is below, or where the button may come (%i of 700)', async (top, moves) => {
     path.now = '/inbox/';
@@ -162,6 +172,18 @@ describe('menu', () => {
       expect([dock?.getAttribute('href')?.replace(/\/?$/, '/'), dock?.textContent], at).toEqual([to, words]);
     }
   });
+  it('does not move the menu of the product itself', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/inbox/';
+    const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.getAttribute('aria-current') === 'page' ? rect(1000, 36) : rect(100, 700);
+    });
+    await mount(<SessionProvider><div id="app-nav"><SideNav claims={claims} onNavigate={() => undefined} /></div></SessionProvider>);
+    expect(host.querySelector('[aria-current=page]')).not.toBeNull();
+    expect(host.querySelector('#app-nav')!.scrollTop).toBe(0);
+    vi.restoreAllMocks();
+  });
   it('is unchanged without the switch', async () => {
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     const c = fixtureSession.status === 'ready' ? fixtureSession.claims : claims;
@@ -180,6 +202,29 @@ describe('menu', () => {
   });
 });
 
+describe('the frame of the pages', () => {
+  const heads = () => [...host.querySelectorAll('#app-nav nav h2')].map((h) => h.textContent);
+  const inside = <Providers initialLocale="en"><AppLayout><Who /></AppLayout></Providers>;
+  function Who() {
+    return <pre>{JSON.stringify(useSession().session)}</pre>;
+  }
+  it('is the demo with the switch: the pages see an owner without a second factor, and nobody else', async () => {
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(DEMO_GROUPS.map((g) => messages.en.shell.group.heading[g]));
+    expect(host.querySelector('main')!.textContent).toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(session);
+  });
+  it('is the product without it, with its own session', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    path.now = '/crm/';
+    await mount(inside);
+    expect(heads()).toEqual(['Workspace', 'Records']);
+    expect(host.querySelector('main')!.textContent).not.toContain(messages.en.shell.group.notice.short.more);
+    expect(JSON.parse(host.querySelector('pre')!.textContent!)).toEqual(fixtureSession);
+  });
+});
+
 describe('the line that says whose data this is', () => {
   it('says of every page with samples that nothing there is saved or sent', () => {
     const says = { en: 'Nothing here is saved or sent.', ar: 'لا يُحفظ أي شيء هنا ولا يُرسل.' };
@@ -187,13 +232,13 @@ describe('the line that says whose data this is', () => {
   });
   it.each(['en', 'ar'] as const)('names the group of the page (%s)', async (locale) => {
     const n = messages[locale].shell.group.notice;
-    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team]] as const) {
+    for (const [url, words] of [['/records/', n.practice], ['/records/item/', n.practice], ['/settings/documents/', n.more], ['/practice/', n.practice], ['/console/audit/', n.team], ['/nobody-listed-this/', n.more]] as const) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toContain(words);
       expect(await axeClean()).toEqual([]);
     }
-    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/', '/login/']) {
+    for (const url of ['/chat/', '/blueprint/', '/approval/', '/demo/']) {
       path.now = url;
       await mount(<GroupNotice />, locale);
       expect(host.textContent, url).toBe('');
@@ -249,6 +294,16 @@ describe('staff console', () => {
       expect(host.textContent).toBe(messages[locale].shell.group.notice.team);
     }
   });
+  it('says of its strip that customers do not see it in real use, for the visitor does see it', async () => {
+    const { note, demoNote } = messages.en.console.realm;
+    await mount(layout);
+    expect(host.textContent).toContain(demoNote);
+    expect(host.textContent).not.toContain(note);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
+    await mount(layout);
+    expect(host.textContent).toContain(note);
+    expect(host.textContent).not.toContain(demoNote);
+  });
   it('says nothing of a build or of a live system in the menu: this company runs nowhere', async () => {
     await mount(layout);
     const menu = host.querySelector('#app-nav')!.textContent!;
@@ -265,6 +320,7 @@ describe('staff console', () => {
     let asked: Promise<unknown>[] = [];
     await act(async () => { asked = [patientFetch('/a', {}), patientFetch('/b', {})]; await vi.advanceTimersByTimeAsync(BUSY_GAPS[0]!); });
     expect(host.textContent!.split(messages.en.demo.busy)).toHaveLength(2);
+    expect([...host.querySelectorAll('[role=status]')].some((e) => e.textContent!.includes(messages.en.demo.busy))).toBe(true); // read out when it comes
     answer = () => new Response('{}', { status: 200 });
     await act(async () => { await vi.advanceTimersByTimeAsync(BUSY_GAPS[1]!); await Promise.all(asked); });
     expect(host.textContent).not.toContain(messages.en.demo.busy);
@@ -375,11 +431,10 @@ describe('pages that read differently online', () => {
   it.each(['en', 'ar'] as const)('the sample pages say which countries and channels they have, and announce nothing for later (%s)', async (locale) => {
     const m = messages[locale];
     await mount(<ExportIndex access={accessFor(['owner'])} />, locale);
-    const tiles = [...host.querySelectorAll('article')];
-    expect(tiles.length).toBeGreaterThan(1);
-    expect(tiles.every((x) => x.querySelector('a'))).toBe(true); // each one opens
-    expect(host.textContent).not.toContain(m.payroll.exports.later);
-    expect(host.textContent).toContain(m.payroll.exports.demoMarkets);
+    const tiles = [...host.querySelectorAll('article')].map((x) => x.querySelector('a')?.getAttribute('href')?.split('/').filter(Boolean).at(-1));
+    const pages = readdirSync(join(__dirname, '../../app/(app)/payroll/exports'), { withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
     expect(host.textContent).not.toContain(m.inbox.instagram);

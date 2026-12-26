@@ -56,7 +56,7 @@ Unknown.
 ERP-013: Low 9 "row numbers from 0"; #967 Low 3 (preview note when the account was filled in) and Low 4 (re-stamp an empty stamped store); bench cases for draft opening entries and held stock; founders on Low 7 and the mid-year question.
 
 ## After Eldon's side's read of #1024 (fix round 1, coordinator 263)
-Author Claude Opus 5.5 (same model as the PR). Points: Eldon M1, our Medium (item 10), our three Lows with his addition to IMP-BUSY, his L1 to L5.
+Author Claude Opus 5.5 (same model as the PR). Points: Eldon M1, our Medium (item 10), our three Lows with the addition of Eldon's side to IMP-BUSY, and L1 to L5 of the same read. That read was made by a model for Eldon's side; Eldon has not read this change line by line himself (corrected 2026-12-26, #950 comment 8101961713). "#1024 Eldon M1" and "#1024 Eldon L1" to "L5" in this change name points of that read.
 - M1: each record keeps the document's `creation` in `engine_json` (read back after the insert); compared at every use: a locking read at an update and at every opening line; equal names compare name and `creation` of every holder (a plain read). Renamed, deleted or replaced: `IMP-RECORD-CHANGED` with list, row, field. A record kept without it is refused, never filled in.
 - Item 10: `ensure_tables` brings an empty unstamped store or a store of layout 1 to layout 2 once (stamp read behind the lock row, column added, stamp and column read again behind the lock row, stamp last).
 - IMP-BUSY: lock waits mapped in `transaction()`; a failure row that waits too keeps the first answer and writes an operator-log line.

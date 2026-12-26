@@ -28,7 +28,7 @@ import bpdiff  # type: ignore  # noqa: E402
 from bpdiff.model import blueprint_hash, canonical  # type: ignore  # noqa: E402
 from registry import Registry, manifest_digest  # type: ignore  # noqa: E402
 from validator import ValidationContext, validate  # type: ignore  # noqa: E402
-from validator import semver  # type: ignore  # noqa: E402
+from validator import accepted, semver  # type: ignore  # noqa: E402
 
-__all__ = ["bpdiff", "blueprint_hash", "canonical", "Registry", "manifest_digest", "ValidationContext", "validate", "semver",
+__all__ = ["bpdiff", "blueprint_hash", "canonical", "Registry", "manifest_digest", "ValidationContext", "validate", "accepted", "semver",
            "CONTRACTS", "REPO", "BLUEPRINT_DIR"]

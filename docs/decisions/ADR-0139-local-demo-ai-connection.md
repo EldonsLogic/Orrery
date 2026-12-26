@@ -85,6 +85,29 @@ but no provider adapter and no hosted service yet, and the demo has to work on a
 - When the AI fails or the cap is reached, the interview goes on one question at a time.
 - No screen names the provider or the model.
 
+Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to be confirmed by both founders with that pull request:
+- The first message of a chat is read like any other, unless it is only a greeting. What is found in it waits for a yes. When there is
+  nothing about the business in it, it is answered like a greeting.
+- (P5) "I don't know" leaves a question without a usual setting open at once; the company name and the country are still asked again.
+  When the AI fails, the chat no longer calls a short answer a longer message, and a yes or a no is no company name.
+- (P7) Code also reads the VAT number inside a sentence: one single run of exactly 15 digits, also with spaces, dots, dashes, slashes or
+  underscores in it or "SA" in front. The word beside it has to name VAT or tax; without any such word it counts only when the chat has
+  just asked for the number or the plan lacks it. It is not read when the word beside it names another number (phone, bank account, card,
+  ID, order, invoice, licence). It waits for a yes, as before.
+- (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
+  is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
+  says so. In the note of a decision on the plan it is taken out before the decision is recorded; a note that is longer than 1,000
+  characters, as it was written or once it is cleaned and masked, is refused and nothing is recorded. A line break of any kind, or an
+  invisible character, between the ID and another digit does not hide it. Code finds it in Latin, Arabic,
+  Persian and full-width digits, in one piece or with any signs or spaces between the digits: any characters that Unicode counts neither
+  as letters nor as numbers. A number in front that begins like an ID does not hide the one behind it.
+  With other signs than spaces, dots, dashes, slashes and underscores, or with more than three of those together, the year in it has to
+  begin with 19 or 20, so that most lists of amounts stay; a list that still reads like an ID is taken out too, also when it
+  starts inside an amount ("12,784; 20,000; 15,000; 30,000"). Code does not find one in words, with letters or a raised digit between
+  its digits, with a digit too many or too few, two written in one piece (30 digits), one split over two messages, or one in the digits
+  of another script: such a number stays in the stored conversation or the note, and what the mask of P1 leaves
+  of it can reach the AI. (This point was written anew on 2026-12-26, #1093.)
+
 ## Alternatives rejected
 - A larger set of rules instead of a model: brittle in two languages, and each new phrase needs code.
 - Letting the model run the conversation: order, completion and every number must come from code.

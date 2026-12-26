@@ -28,14 +28,20 @@ CHART = {   # the page shows no accounts; the one list that exists is the Saudi 
               "ar": "لا تعرض هذه الصفحة دليل حسابات: ليس في خطتك دليل، والدليل الوحيد لدى Seshna مسودة خاصة بالسعودية. "
                     "ويجب أن يوقّع محاسب على دليل حسابات الشركة قبل أن تستخدم بيانات حقيقية."},
 }
-EINVOICING = {   # what the plan sets is not what runs: no invoice reaches a tax authority yet (CMP-004, CMP-011)
-    "zatca_phase2": {"en": "Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "
-                           "QR code, which has not been checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.",
-                     "ar": "تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
-                           "الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
-    "other": {"en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
-              "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
+EINVOICING = {   # what the plan sets is not what runs (CMP-004, CMP-011): not covered, as the approval page says (ADR-0174)
+    "zatca_phase2": {"en": "Your plan sets phase 2, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no "
+                           "invoice to a tax authority. It has only the phase 1 QR code, which has not been checked with the authority's test tools. "
+                           "“Sandbox” means the plan is set for testing, not for live invoices.",
+                     "ar": "تحدد خطتك المرحلة الثانية، لكن هذا غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة "
+                           "إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. "
+                           "و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
+    "other": {"en": "Your plan sets this, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice to a "
+                    "tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
+              "ar": "هذا ما تحدده خطتك، لكنه غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة إلى هيئة "
+                    "ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
 }
+NO_NUMBER = {"en": "E-invoicing is off, because your plan has no VAT number. To switch it on, give the number in the chat and approve the plan again.",
+             "ar": "الفوترة الإلكترونية متوقفة، لأن خطتك ليس فيها رقم ضريبي. لتشغيلها، اكتب الرقم في المحادثة واعتمد الخطة من جديد."}
 NOT_GIVEN = {"en": "Not given", "ar": "غير مذكور"}
 NOT_SAID = {"en": "Not said", "ar": "لم يُذكر"}
 VAT_OPEN = {"en": "You have not said whether you are registered for VAT. Your plan keeps the tax invoice and the VAT report, but it has "
@@ -95,7 +101,8 @@ def accountant_rows(blueprint: dict, *, approved_digest: str) -> dict:
     plan, _ = approved_plan(blueprint, approved_digest)
     try:
         mode = plan["compliance"]["eInvoicing"]["mode"]
-        texts = {**TEXTS, "e_invoicing": None if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
+        off = NO_NUMBER if plan["compliance"]["vat"]["registered"] and not plan["company"].get("vatNumber") else None
+        texts = {**TEXTS, "e_invoicing": off if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
                  "tax_vat": VAT_OPEN if _vat_open(plan) else None, "chart_of_accounts": CHART["SA" if plan["company"]["country"] == "SA" else "other"]}
         parts = {s["id"]: s for s in build_review(plan, tenant_id="practice")["sections"]}
         sections = [{"title": _say(parts[i]["labelKey"]), "text": texts.get(i), "rows": _facts(parts[i]["items"]) if "items" in parts[i] else [

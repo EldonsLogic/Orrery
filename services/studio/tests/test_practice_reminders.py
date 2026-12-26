@@ -66,6 +66,24 @@ def test_the_language_is_the_customers_and_else_the_companys():
     assert {(d["customer"], d["lang"]) for d in reminders(plan, month, ids)["drafts"]} >= {("CUST-001", "en"), ("CUST-002", "ar")}
 
 
+AR, EN = "النور للتجارة", "Al Noor Trading"
+
+
+@pytest.mark.parametrize("given,signed,first", [
+    ({"en": EN, "ar": AR}, {"en": EN, "ar": AR}, "ar"), ({"en": AR, "ar": EN}, {"en": EN, "ar": AR}, "ar"),   # typed the other way round
+    ({"en": EN, "ar": EN}, {"en": EN, "ar": EN}, "en"), ({"en": AR, "ar": AR}, {"en": AR, "ar": AR}, "ar"),   # one name: the letter that comes first is in its language
+    ({"en": "360", "ar": "360"}, {"en": "360", "ar": "360"}, "ar")])
+def test_the_signature_is_the_companys_name_in_the_language_of_the_letter(given, signed, first):
+    plan = json.loads(json.dumps(SHORT[7]))
+    plan["company"]["legalName"] = given
+    month = sample_month(plan)
+    drafts = reminders(plan, month, approved(plan, month, "sales_invoice"))["drafts"]
+    assert drafts and {d["lang"] for d in drafts} == {first}
+    for d in drafts:
+        assert {lang: d["text"][lang].split("\n")[-1] for lang in ("en", "ar")} == signed
+        assert [d["text"][lang].split("\n")[-2] for lang in ("en", "ar")] == ["Thank you,", "مع الشكر،"]
+
+
 def test_a_payment_that_waits_is_named_beside_the_draft():
     plan, month = SHORT[0], sample_month(SHORT[0])
     drafts = {d["invoice"]: d for d in reminders(plan, month, approved(plan, month, "sales_invoice"))["drafts"]}

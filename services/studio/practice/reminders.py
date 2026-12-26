@@ -11,6 +11,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
+from ..letters import in_letters_of, name_for
 from .build import STAND_IN, PracticeError, checked_output, content_digest
 from .records import company_records
 
@@ -89,7 +90,9 @@ def reminders(plan: dict, month: dict, released=(), on=None, *, approved_digest:
     rows = records["rows"].get("sales_invoice", [])
     entered = [r for r in rows if "waiting" not in r]
     unpaid = [(dates[r["id"]], r) for r in entered if r["id"] in dates and Decimal(r["outstanding_amount"]["value"]) > 0]
-    main = plan["company"].get("languages", {}).get("primary")
+    main, given = plan["company"].get("languages", {}).get("primary"), plan["company"]["legalName"]
+    signed = {lang: name_for(given, lang) for lang in ("en", "ar")}
+    ours = [lang for lang in signed if in_letters_of(signed[lang], lang)]   # one: the owner gave a single name
     unpaid.sort(key=lambda pair: (pair[0], pair[1]["id"]))
     drafts = []
     for due, row in unpaid:
@@ -97,9 +100,9 @@ def reminders(plan: dict, month: dict, released=(), on=None, *, approved_digest:
             continue
         customer, amount = customers[row["customer"]], row["outstanding_amount"]
         filled = {lang: {"customer": customer["name"][lang], "invoice": row["id"], "amount": f"{amount['currency']} {Decimal(amount['value']):,}",
-                         "due": f"{due.day} {MONTHS[lang][due.month - 1]} {due.year}", "company": plan["company"]["legalName"][lang]} for lang in ("en", "ar")}
-        # the sample customers name no language of their own: then the language the company writes in counts
-        lang = next((x for x in (customer.get("language"), main) if x in ("en", "ar")), "en")
+                         "due": f"{due.day} {MONTHS[lang][due.month - 1]} {due.year}", "company": signed[lang]} for lang in ("en", "ar")}
+        # the sample customers name no language of their own: then the one the company has its name in counts, else the one it writes in
+        lang = next((x for x in (customer.get("language"), ours[0] if len(ours) == 1 else None, main) if x in ("en", "ar")), "en")
         drafts.append({"invoice": row["id"], "customer": row["customer"], "partyName": dict(customer["name"]), "amount": amount["value"], "currency": amount["currency"],
                        "dueDate": due.isoformat(), "lang": lang, "subject": {x: SUBJECT[x].format(**filled[x]) for x in filled},
                        "text": {x: TEXT[x].format(**filled[x]) for x in filled},

@@ -10,6 +10,7 @@ from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
+VAT_NUMBER = "q_vat_number"
 # Defaults that name a rule of the template or country pack rather than a value to send to the instantiator.
 SENTINELS = {"country_pack"}
 
@@ -108,6 +109,17 @@ class Interviewer:
         return (self._val(s, "q_vat_registered", "vat_registered") is False
                 or not instantiate_module().vat_applies(self._val(s, "q_country", "country")))
 
+    def number_needed(self, s: Session) -> bool:
+        """The company is registered for VAT, its country's e-invoicing needs the VAT number, and there is none yet."""
+        return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True
+                and instantiate_module().number_first(self._val(s, "q_country", "country")))
+
+    def takes_number(self, s: Session) -> bool:
+        """A registration number still has a place: the question for one is to come, or the plan lacks the VAT number."""
+        to_come = {q for q in ("q_cr_number", VAT_NUMBER) if q not in s.answers and s.retries.get(q, 0) <= self.max_retries}
+        vat = VAT_NUMBER not in s.answers and not self._no_vat(s) and (VAT_NUMBER in to_come or self._val(s, "q_vat_registered", "vat_registered") is True)
+        return vat or "q_cr_number" in to_come
+
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
         """Process one owner message for the current question, or for `qid` (a correction). What code or a sure model reads counts
@@ -164,8 +176,8 @@ class Interviewer:
 
     def _use_default(self, s: Session, q: Question, accepted: list) -> None:
         s.flag("uncertain", q.id, "owner does not know")
-        if q.default is None:
-            s.retries[q.id] = s.retries.get(q.id, 0) + 1   # required with no default: ask again, then defer
+        if q.default is None:  # a required question is asked again, then left open; any other one is left open at once
+            s.retries[q.id] = s.retries.get(q.id, 0) + 1 if q.required else self.max_retries + 1
             return
         key, usual = q.keys[0], q.default
         if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:
@@ -175,9 +187,11 @@ class Interviewer:
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
-        """The owner takes the usual setting for every open optional question; one with no usual setting stays open."""
+        """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
+        the plan needs is asked for first: only at its own question does this reply leave it open too."""
+        ask = s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries and self.number_needed(s)
         for q in self.catalog.questions:
-            if q.id not in s.answers and not q.required:
+            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
                 self._use_default(s, q, [])
                 if q.id not in s.answers:
                     s.retries[q.id] = self.max_retries + 1
@@ -280,8 +294,14 @@ class Interviewer:
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **_said(quote, around)}
-        s.retries.pop(q.id, None)
+        self._asked_anew(s, q.id)
         return True
+
+    def _asked_anew(self, s: Session, qid: str) -> None:
+        """Earlier failed answers no longer count. A question that the owner left open stays so, also when they take back what they said
+        later: a finished plan is not opened by that."""
+        if s.retries.get(qid, 0) <= self.max_retries:
+            s.retries.pop(qid, None)
 
     def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
@@ -299,7 +319,7 @@ class Interviewer:
         if not a or a["status"] != "proposed":
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
-        s.retries.pop(qid, None)
+        self._asked_anew(s, qid)
         self._advance(s)
 
     @staticmethod

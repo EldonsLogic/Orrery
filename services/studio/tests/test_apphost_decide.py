@@ -187,6 +187,13 @@ def test_a_refusable_request_does_not_use_up_the_code(world, bad, expected):
     assert status == 200 and out["ok"] is True
 
 
+def test_the_review_shows_no_emirates_id_that_the_owner_wrote_in_the_note(world):
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), decision="request_changes", reason="unclear", note="my ID is 784-1990-1234567-1", code=fresh(idn, clock)))[0] == 200
+    status, shown = review(srv)
+    assert status == 200 and [h["note"] for h in shown["view"]["history"]] == ["my ID is …"] and "1234567" not in json.dumps(shown)
+
+
 def test_a_note_naming_the_engine_is_refused_before_anything_is_sealed(world):
     srv, idn, clock = world
     v = view(srv)
@@ -266,6 +273,39 @@ def test_a_decision_works_out_the_digest_again_and_takes_nothing_from_an_earlier
     assert decide(srv, body)[0] == 200
     digests._known.clear()
     assert view(srv)["state"]["value"] == state
+
+
+def test_the_record_is_read_once_between_two_decisions_and_a_decision_reads_it_itself(world, monkeypatch):
+    srv, idn, clock = world
+    seen, reads = view(srv), []
+    approvals, = srv.deps.runtime._worlds.values()
+    real = approvals.flow.status
+    monkeypatch.setattr(approvals.flow, "status", lambda *a: reads.append(bool(digests.deciding())) or real(*a))
+    draft_of(srv), draft_of(srv), view(srv)
+    assert len(reads) <= 1 and approvals.state() == "awaiting"
+    approvals._state = "approved"  # what is kept is wrong
+    with digests.worked_out_anew():
+        assert approvals.state() == "awaiting"
+    reads.clear()
+    assert decide(srv, body_for(seen, code="000000"))[0] != 200 and draft_of(srv).get("buildState") != "owner_approved"
+    assert decide(srv, body_for(seen, code=fresh(idn, clock)))[0] == 200
+    reads.clear()
+    assert draft_of(srv)["buildState"] == draft_of(srv)["buildState"] == "owner_approved" and reads == [False]
+
+
+@pytest.mark.parametrize("ends", ["well", "with an error"])
+def test_after_a_decision_the_record_is_read_again_however_it_ended(world, monkeypatch, ends):
+    srv, idn, clock = world
+    view(srv)
+    approvals, = srv.deps.runtime._worlds.values()
+    assert approvals.state() == "awaiting"
+    monkeypatch.setattr(approvals.flow, "decide", lambda *a, **k: {} if ends == "well" else 1 / 0)
+    try:
+        approvals.decide(StepUp(access=type("A", (), {"tenant": "t"})(), ticket=""), {})
+    except ZeroDivisionError:
+        pass
+    monkeypatch.setattr(approvals.flow, "status", lambda *a: {"state": "rejected"})
+    assert approvals.state() == "rejected"
 
 
 def test_the_plan_page_waits_for_a_decision_that_is_being_written(world):

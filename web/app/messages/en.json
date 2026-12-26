@@ -1160,10 +1160,11 @@
     },
     "einv": {
       "none": "Not used",
-      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage})",
-      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage})",
-      "uae_e_invoicing": "UAE e-invoicing ({stage})",
-      "eg_e_invoice": "Egypt e-invoicing ({stage})"
+      "waits": "Off until the plan has your VAT number",
+      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage}). Not covered yet: the part that issues e-invoices is not in our library yet.",
+      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "uae_e_invoicing": "UAE e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "eg_e_invoice": "Egypt e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet."
     },
     "env": {
       "sandbox": "test mode",
@@ -2433,6 +2434,7 @@
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
+        "waits": "Off until the plan has your VAT number",
         "zatca_phase1": "Saudi phase 1 (generation)",
         "zatca_phase2": "Saudi phase 2 (integration)",
         "uae_e_invoicing": "UAE e-invoicing",
@@ -2481,7 +2483,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
           "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
-          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet.",
+          "number": "Your VAT number is missing from the plan. Give it in the chat."
         },
         "einvoicing": {
           "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
@@ -2503,7 +2506,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia",
           "ae": "VAT in the UAE",
-          "eg": "VAT in Egypt"
+          "eg": "VAT in Egypt",
+          "number": "your VAT number"
         },
         "einvoicing": {
           "zatca_phase1": "issuing e-invoices in Saudi Arabia",
@@ -3363,7 +3367,7 @@
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
     "notApproved": {
-      "text": "Approve your plan first, and your practice company will appear here.",
+      "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
       "link": "Go to approval"
     },
     "refused": {

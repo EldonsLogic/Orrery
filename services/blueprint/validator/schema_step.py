@@ -10,6 +10,7 @@ from typing import Any, Iterator
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from . import accepted
 from .report import Report, ValidationContext, ptr
 
 # services/blueprint/validator/schema_step.py -> repo root is three levels above the package dir.
@@ -59,7 +60,9 @@ def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
         report.error("BP-SCHEMA-001", "", "Blueprint must be a JSON object")
         return
     validator = Draft202012Validator(schema, format_checker=_formats)
-    errs = sorted(validator.iter_errors(blueprint), key=lambda e: [str(p) for p in e.absolute_path])
+    contract = schema is _load(str(DEFAULT_SCHEMA_PATH))  # only what the contract itself accepted is ever remembered
+    found = accepted.errors(accepted.BLUEPRINT, blueprint, validator.iter_errors) if contract else validator.iter_errors(blueprint)
+    errs = sorted(found, key=lambda e: [str(p) for p in e.absolute_path])
     for e in errs[:MAX_SCHEMA_ERRORS]:
         msg = e.message if len(e.message) <= 160 else e.message[:157] + "..."
         report.error("BP-SCHEMA-001", ptr(*e.absolute_path), msg)

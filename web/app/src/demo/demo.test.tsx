@@ -14,6 +14,7 @@ import { createAguiPort } from '../chat/aguiPort';
 import { createFakePort } from '../chat/fake';
 import { ChatScreen } from '../components/chat/ChatScreen';
 import { ChatView } from '../components/chat/ChatView';
+import css from '../components/chat/Chat.module.css';
 import { fixtureBlueprint } from '../blueprint/fixture';
 import { LiveBlueprint } from '../components/blueprint/LiveBlueprint';
 import { SessionProvider } from '../components/shell/SessionProvider';
@@ -21,6 +22,7 @@ import { SideNav } from '../components/shell/SideNav';
 import { demoConversation, demoLeave, demoPhone, demoSession, demoSignIn, MAX_TURNS, WAIT_MS, type DemoConversation } from './api';
 import { DemoGate, DemoNotice } from './DemoArea';
 import { DemoSignIn } from './DemoSignIn';
+import { isAnswer } from './NextSteps';
 import { TestPhone } from './TestPhone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -471,6 +473,22 @@ describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {
     expect(chat.sent.map((r) => r.text)).toEqual([n.confirm, n.usualReply]);
     expect([...group().querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')!.replaceAll('/', '')])).toEqual([[n.plan, 'blueprint'], [n.approval, 'approval']]);
     expect(group().childElementCount).toBe(2);
+  });
+
+  it('shows each choice of the question as a button that sends its own words, and lets none of them stand out', async () => {
+    const n = d.chat.next;
+    const choices = ['Yes', 'Something else, in your own words', 'محل أو متجر'];
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ next: choices.map((x) => `say:${x}`) }))));
+    const chat = createFakePort(() => [], { manual: true });
+    await mount(<ChatScreen port={chat} roles={['owner']} demo={{ turns: [{ role: 'assistant', text: asked }], older: false }} />, locale);
+    const group = host.querySelector<HTMLElement>(`[role=group][aria-label="${n.label}"]`)!;
+    const buttons = [...group.querySelectorAll('button')];
+    expect(buttons.map((b) => [b.textContent, b.dir])).toEqual(choices.map((x) => [x, 'auto']));
+    expect(buttons.every((b) => b.classList.contains(css.choice!))).toBe(true);
+    await act(async () => buttons[2]!.click());
+    expect(chat.sent.map((r) => r.text)).toEqual([choices[2]]);
+    expect(document.activeElement).toBe(group);
+    expect(isAnswer('say:Yes')).toBe(true); // so it is read below its question, like every answer
   });
 
   it('offers nothing of an older message while the steps of the newest are still asked for', async () => {

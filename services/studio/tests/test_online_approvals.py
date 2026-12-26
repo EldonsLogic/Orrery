@@ -401,12 +401,40 @@ def test_decisions_on_the_plan_are_paced_like_approvals_in_the_company(make):
     assert said == [409] * pace.WORK_SPACE[0] + [429]
 
 
+@pytest.mark.parametrize("who", ["this judge", "the room"])
+def test_questions_that_are_used_up_take_no_place_of_a_decision_on_the_plan(make, small, monkeypatch, who):
+    """No question is left for this judge, because they or the people beside them asked so many, and the plan is still approved."""
+    if who == "the room":
+        monkeypatch.setattr(pace, "WORK_ADDRESS", (3, 0.0))
+    app = still(make(Provider()))
+    b, press = before(app, "plan")
+    asks, most = (b, pace.WORK_SPACE[0]) if who == "this judge" else (Browser(app).sign_in(), 3)
+    asked = [asks.call("GET", "/v1/demo/reminders").status for _ in range(most)]  # there is no company yet, and each question counts
+    assert asked == [409] * most and b.call("GET", "/v1/demo/reminders").status == 429
+    assert press().status == 200
+
+
 def test_the_same_decision_sent_twice_says_that_it_was_already_made(make, small):
     app = make(Provider())
     b, press = before(app, "plan")
     assert press().status == 200
     again = press()
     assert (again.status, again.json) == (409, {"error": {"code": "OA-007"}}) and not nothing_approved(b, "plan")
+
+
+@pytest.mark.parametrize("decision,state", [("approve", "approved"), ("reject", "rejected")])
+@pytest.mark.parametrize("restart", [False, True], ids=["at once", "after a restart"])
+def test_a_press_on_the_old_plan_hears_that_the_plan_changed_when_another_one_was_decided_on(make, small, decision, state, restart):
+    """Two tabs: this one still shows the plan from before, and the judge changed an answer and decided in the other."""
+    b, press = before(make(Provider()), "plan")
+    b.answers()["q_branches"]["values"] = {"branches": 9}
+    assert b.approve(decision=decision).status == 200
+    if restart:
+        b.app = make(Provider())  # the same database, a new process
+    old = press()
+    assert (old.status, old.json) == (409, {"error": {"code": "OA-006"}})
+    assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == state
+    assert b.approve(decision=decision).json == {"error": {"code": "OA-007"}}  # the plan that was decided on
 
 
 @pytest.mark.parametrize("what", ["plan", "invoice"])

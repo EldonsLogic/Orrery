@@ -4,8 +4,8 @@ During a start of an old file, an error that only says SQLite could not read now
 IOERR_CORRUPTFS, a full disk, a `MemoryError`) ends the start in steps 4 to 7, the usage rewrite, TX6, the read of the
 source key and before TX0's COMMIT as `StartInterrupted`: one page `start_interrupted`, no marker, and the next start
 checks the whole file again. Damage keeps what it did: CORRUPT and NOTADB `corrupt`; SHORT_READ, DATA, a failed check of
-the rows, an I/O error on COMMIT and a ROLLBACK that did not take `.failed`. Step 5 of a file the start created keeps
-`.failed` (F9).
+the rows, an I/O error on COMMIT and a ROLLBACK that did not take `.failed`. Step 5 of a file the start created ends
+the same way, on COMMIT too, once its rule (F9) is kept on disk (#1063, the partner's answer of 2026-12-26 14:11Z).
 The last test makes each statement of a start fail once and starts again.
 """
 from __future__ import annotations
@@ -27,8 +27,8 @@ import test_plt_028_audit_spool_slice2b4 as b4  # noqa: E402
 import test_plt_028_audit_spool_slice2b5 as b5  # noqa: E402
 import test_plt_028_audit_spool_slice2b6h as h  # noqa: E402
 
-from gateway.spool import SpoolFailedClosed, SpoolFile, StartInterrupted  # noqa: E402
-from gateway.spool import reconcile, store as store_module  # noqa: E402
+from gateway.spool import MainFileUnseen, SpoolFailedClosed, SpoolFile, StartInterrupted  # noqa: E402
+from gateway.spool import reconcile, stops, store as store_module  # noqa: E402
 from gateway.spool.constants import CHAIN_ZERO  # noqa: E402
 
 err, FIELDS, OK = h.err, h.FIELDS, {"status": 200}
@@ -42,6 +42,16 @@ ROTATE = SWEEP + ("SQLITE_FULL", "MemoryError")  # the five codes of the deeper 
 
 def make(code: str) -> BaseException:
     return MemoryError() if code == "MemoryError" else err(code)
+
+
+def answering(answer):
+    """A store that gives `answer` (None: no checkpoint) to every question."""
+    fake = b5.FakeAuditStore()
+    fake.answer = lambda: answer
+    return fake
+
+
+ZERO = b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO)
 
 
 class Faults:
@@ -281,12 +291,104 @@ class StepTests(Case):
         s.close()
         self.served_once_each()
 
-    def test_step5_of_a_file_this_start_created_keeps_the_marker(self) -> None:
-        """F9: step 5 of a fresh file refuses any store checkpoint (a 0/0 one too), and only this start knows the file is
-        fresh."""
-        with h.fail_sql("step5", "BEGIN IMMEDIATE", err("SQLITE_BUSY")):  # before the rule is applied
-            found = self.outcome(store=b4.FakeAuditStore(b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO)))
+    def test_step5_of_a_new_file_writes_no_failed_marker_and_any_answer_stops_first(self) -> None:
+        """#1063: a passing error in step 5 of a file this start created, on COMMIT too, leaves no `.failed`; with any
+        store answer the stop marker is on disk before the first statement, pages once and holds at the next start."""
+        answers = {"none": None, "0/0": ZERO, "above 0": b4.at(0, CHAIN_ZERO, 9, b"\x01" * 32), "malformed": "x",
+                   "another stream": b4.at(0, CHAIN_ZERO, 0, CHAIN_ZERO, stream="preauth")}
+        for label, answer in answers.items():
+            for sql in ("BEGIN IMMEDIATE", "COMMIT"):
+                for code in ("SQLITE_BUSY", "SQLITE_FULL", "MemoryError"):
+                    with self.subTest(answer=label, sql=sql, code=code):
+                        self.clear()
+                        with h.fail_sql("step5", sql, make(code)):
+                            pages, s, exc = self.start_with_pager(store=answering(answer))
+                        self.assertIsInstance(exc, StartInterrupted)
+                        self.assertIn(("start_interrupted", f"tenant: step5:{code}"), pages)
+                        self.assertFalse(os.path.exists(self.db + ".failed"))
+                        stopped = answer is not None
+                        self.assertEqual(os.path.exists(self.db + ".wt_stopped.store_mismatch"), stopped)
+                        self.assertEqual([p[0] for p in pages].count("write_through_stopped"), int(stopped))
+                        s = self.start(store=answering(answer))
+                        self.assertEqual((s.state, s.stop_reasons()), ("serving", ("store_mismatch",) * stopped))
+                        s.close()
+
+    def test_a_new_file_keeps_the_failed_marker_when_its_stop_marker_is_not_written(self) -> None:
+        real = os.open
+
+        def only_the_stop_marker_fails(path, *a):
+            if "wt_stopped" in path:
+                raise OSError(28, "No space left on device")
+            return real(path, *a)
+
+        with mock.patch.object(stops.os, "open", only_the_stop_marker_fails), \
+                h.fail_sql("step5", "BEGIN IMMEDIATE", err("SQLITE_BUSY")):
+            found = self.outcome(store=answering(ZERO))
         self.assertEqual(found, ("failed_closed", "step5:SpoolError", True))
+
+    def in_step5(self, look):
+        """Patches the look at the main file to `look(spool)` from step 5 on."""
+        real5, real_now = SpoolFile._step5, SpoolFile._main_file_now
+
+        def step5(spool):
+            spool.in5 = True
+            return real5(spool)
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(SpoolFile, "_step5", step5))
+        now = lambda spool: look(spool) if getattr(spool, "in5", False) else real_now(spool)  # noqa: E731
+        stack.enter_context(mock.patch.object(SpoolFile, "_main_file_now", now))
+        return stack
+
+    def test_a_new_file_swapped_before_step_5_gets_no_stop_marker(self) -> None:
+        with self.in_step5(lambda spool: "replaced"):
+            s = self.start(store=answering(ZERO))
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        self.assertFalse(os.path.exists(self.db + ".wt_stopped.store_mismatch"))
+
+    def test_a_failing_look_in_step_5_of_a_new_file_still_writes_the_stop_marker_first(self) -> None:
+        def look(spool):
+            raise MainFileUnseen.of("the database file", OSError(5, "Input/output error"))
+
+        with self.in_step5(look):
+            pages, s, exc = self.start_with_pager(store=answering(ZERO))
+        self.assertIsInstance(exc, MainFileUnseen)
+        kinds = ("write_through_stopped", "main_file_unseen", "failed_closed")
+        self.assertEqual([p[0] for p in pages if p[0] in kinds], ["main_file_unseen", "write_through_stopped"])
+        found = [os.path.exists(self.db + m) for m in (".wt_stopped.store_mismatch", ".failed")]
+        self.assertEqual(found, [True, False])
+        s = self.start(store=answering(ZERO))
+        self.assertEqual((s.state, s.stop_reasons()), ("serving", ("store_mismatch",)))
+
+    def test_damage_in_step_5_of_a_new_file_keeps_what_it_did(self) -> None:
+        epoch = "SELECT epoch FROM owner WHERE one = 1"
+        for answer in (None, ZERO):
+            for name, state in DAMAGE + (("SQLITE_READONLY_DBMOVED", "failed_closed"), ("rollback", "failed_closed")):
+                with self.subTest(answer=answer, code=name):
+                    self.clear()
+                    rollback = mock.patch.object(SpoolFile, "_rollback", staticmethod(lambda conn: None))
+                    with h.fail_sql("step5", epoch, err("SQLITE_BUSY" if name == "rollback" else name)), \
+                            rollback if name == "rollback" else contextlib.nullcontext():
+                        found = self.outcome(store=answering(answer))
+                    reason = {"corrupt": f"step5:{name}", "failed_closed": "step5:SpoolError"}[state]
+                    if name == "rollback":
+                        reason = "step5_rollback_failed:SQLITE_BUSY"
+                    self.assertEqual(found, (state, reason, state == "failed_closed"))
+
+    def test_a_late_answer_for_a_new_file_stops_and_pages_though_the_read_fails(self) -> None:
+        fake = answering(ZERO)
+        fake.down = True
+        s = self.start(store=fake)
+        with h.fail_sql("step5", "BEGIN IMMEDIATE", err("SQLITE_BUSY")):
+            fake.down = False
+            self.ticks.release(2)  # the failed compare, then the wait that finds the stop
+            self.get(self.ended)
+        self.assertEqual((s.state, s.stop_reasons()), ("serving", ("store_mismatch",)))
+        self.assertTrue(os.path.exists(self.db + ".wt_stopped.store_mismatch"))
+        self.assertEqual([p for p in s.pages if p[0] == "write_through_stopped"],
+                         [("write_through_stopped",
+                           "tenant: store_mismatch: fresh_file_but_the_store_has_a_checkpoint")])
+        s.close()
 
     def test_a_fresh_file_in_the_other_steps_writes_no_marker(self) -> None:
         """#1063's rule for steps 4 and 7 held for a fresh file; so does the new one for the source key."""
@@ -593,8 +695,7 @@ class DeeperSweepTests(OnTmpfs):
 
     def test_a_fresh_file(self) -> None:
         """A fault up to the COMMIT of `_create` leaves the cut-off first start (runbook, Known gaps: refused at every start,
-        no records); one in step 5 of the file this start created keeps `.failed` (F9, open for the partner); every other
-        one serves."""
+        no records); an I/O error on step 5's COMMIT keeps `.failed`; every other one serves (#1063)."""
         runs = 0
         for at, code, clean, first, marked, nxt, exc in self.sweep(
                 self.store, lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
@@ -603,13 +704,31 @@ class DeeperSweepTests(OnTmpfs):
             schema = clean.phases.index("_create") + clean.seen[clean.phases.index("_create"):].index("COMMIT") + 1
             with self.subTest(at=at, code=code, sql=clean.seen[at - 1], phase=phase):
                 self.assertNotEqual(first and first[0], "serving")
-                self.assertEqual(marked, phase == "_step5", first)
+                commit5 = phase == "_step5" and clean.seen[at - 1] == "COMMIT"
+                self.assertEqual(marked, commit5 and "IOERR" in code, first)
                 if at <= schema:
                     self.assertEqual((nxt.state, nxt.reason in ("file_under_one_page", "schema_objects")),
                                      ("corrupt", True), (first, exc))
                 elif not marked:
                     self.assertEqual((nxt.state, nxt.reason), ("serving", ""), (first, exc))
         self.assertGreaterEqual(runs, 400)
+
+    def test_a_fresh_file_with_a_store_answer(self) -> None:
+        """#1063: a fault from step 5 on keeps `store_mismatch` at every later start (`.failed` only for an I/O error on
+        its COMMIT); one before step 5 leaves a file the next start takes as old, which passes a 0/0 answer."""
+        runs = 0
+        for at, code, clean, first, marked, nxt, exc in self.sweep(
+                lambda: answering(ZERO), lambda c: [(at, code) for at in range(1, len(c.seen) + 1) for code in ROTATE]):
+            runs += 1
+            step5 = clean.phases.index("_step5") + 1
+            schema = clean.phases.index("_create") + clean.seen[clean.phases.index("_create"):].index("COMMIT") + 1
+            with self.subTest(at=at, code=code, sql=clean.seen[at - 1], phase=clean.phases[at - 1]):
+                self.assertNotEqual(first and first[0], "serving")
+                commit5 = clean.phases[at - 1] == "_step5" and clean.seen[at - 1] == "COMMIT"
+                self.assertEqual(marked, commit5 and "IOERR" in code, first)
+                if at > schema and not marked:
+                    self.assertEqual((nxt.state, nxt.stop_reasons()), ("serving", ("store_mismatch",) * (at >= step5)))
+        self.assertGreaterEqual(runs, 250)
 
     def test_a_wrong_store_answer(self) -> None:
         """The store holds more than the file: a start that serves has always stopped `write_through` for it."""

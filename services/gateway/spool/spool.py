@@ -194,6 +194,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._store: AuditStore | None = None
         self._created = False  # this run made the file
         self._compared = False  # step 5 passed; set under the mutex
+        self._fresh_kept = False  # step 5 of a file this start created: no store answer, or its stop marker written
         self._reconciled = False  # step 7 had an answer, whatever it found; set under the mutex
         self._h0 = 0  # 4.4 step 6: the head after recovery, fixed for this run
         self._missing: dict[str, str] = {}  # audit_id: tenant; changes under both locks
@@ -548,12 +549,15 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """#1034 item 19, and for step 5, TX6 and the source key the partner's answer of 2026-12-25 09:41Z (Eldon's side
         yes): during a start of an old file, an error that only says SQLite could not read now (`_passing_cause`) ends
         the start as `StartInterrupted`: one page, no marker, and the next start checks the whole file again. Never
-        later (a read or a deferred step 5 or 7 of a serving file keeps its own rule and its thread), and never in step 5
-        of a file this start created: there `.failed` keeps step 5's rule for a fresh file (F9: any store checkpoint is a
-        mismatch), which the next start, seeing an old file, would apply only to a checkpoint above 0."""
-        if self.state != STATE_STARTING or (self._created and step == "step5"):
+        later (a read or a deferred step 5 or 7 of a serving file keeps its own rule and its thread). Step 5 of a file
+        this start created (#1063, the partner's answer of 2026-12-26 14:11Z): only once `_fresh_kept` holds (the store
+        had no checkpoint, or its stop marker is written: the next start, seeing an old file, would apply F9 only to a
+        checkpoint above 0), and then on its COMMIT too: that transaction writes nothing, so a COMMIT whose ROLLBACK
+        took loses nothing."""
+        fresh5 = self._created and step == "step5"
+        if self.state != STATE_STARTING or (fresh5 and not self._fresh_kept):
             return
-        cause = _passing_cause(exc)
+        cause = _passing_cause(exc, commit=fresh5)
         if cause is not None:
             raise StartInterrupted(f"{step}:{_classify(cause)}") from exc
 
@@ -819,7 +823,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 if is_full(exc):  # #789 L22: 7.2 says rolled back, 503, keep serving; 7.4 has no FULL trigger
                     raise SpoolFull(f"{name}: COMMIT SQLITE_FULL") from exc
                 failed = SpoolError(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', type(exc).__name__)}")
-                failed.at_commit = True  # #1034 item 19: an error on COMMIT keeps its marker at start
+                failed.at_commit = True  # #1034 item 19: keeps its marker at start (not in step 5 of a new file, #1063)
                 raise failed from exc
             # Review M1: the look after COMMIT runs before the ledger settles. A change between the check and `BEGIN`
             # stops the writer and the call fails, though it committed in the file opened first: the steps after COMMIT
@@ -1106,17 +1110,20 @@ def _raise_if_unseen(exc: BaseException) -> None:
         raise exc
 
 
-def _passing_cause(exc: BaseException) -> BaseException | None:
+def _passing_cause(exc: BaseException, *, commit: bool = False) -> BaseException | None:
     """The error to name if `exc` is no proof of damage, else None. Passing: a full disk (`SpoolFull`: SQLITE_FULL or the
     volume floor, always after a ROLLBACK that took; #947), a `MemoryError` (#1063 L2; on COMMIT `_transaction` makes it
     an `at_commit` error first), a passing SQLite error (`is_passing_read`) raised directly (step 4, the reads of step 7,
     the source key) or by `_transaction` before COMMIT (its `BEGIN` and statements, rolled back). Never: an I/O error on
     COMMIT or a ROLLBACK that did not take (`_transaction` has failed the file closed already), any other error on
-    COMMIT (`at_commit`), a failed check of the rows (`_Fail`), CORRUPT, NOTADB and the codes of `_NOT_PASSING`."""
+    COMMIT (`at_commit`; with `commit`, step 5 of a new file, the same codes and a `MemoryError` there pass), a failed
+    check of the rows (`_Fail`), CORRUPT, NOTADB and the codes of `_NOT_PASSING`."""
     if isinstance(exc, (SpoolFull, MemoryError)):
         return exc.__cause__ or exc
-    if type(exc) is SpoolError and not getattr(exc, "at_commit", False) and exc.__cause__ is not None:
-        return exc.__cause__ if is_passing_read(exc.__cause__) else None
+    at_commit = getattr(exc, "at_commit", False)
+    if type(exc) is SpoolError and (commit or not at_commit) and exc.__cause__ is not None:
+        cause = exc.__cause__
+        return cause if is_passing_read(cause) or (at_commit and isinstance(cause, MemoryError)) else None
     return exc if is_passing_read(exc) else None
 
 

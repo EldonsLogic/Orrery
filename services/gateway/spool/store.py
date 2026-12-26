@@ -12,10 +12,10 @@ from typing import Any, Callable, Iterable, Protocol, Sequence
 
 from .compare import LocalSnapshot, StoreCheckpoint, compare_snapshot
 from .constants import (
-    CHAIN_BYTES, STATE_SERVING, STATE_STARTING, STORE_ALERT_SECONDS, STORE_PAGE_SECONDS, STORE_RETRY_SECONDS,
-    STORE_START_TIMEOUT_SECONDS,
+    CHAIN_BYTES, STATE_SERVING, STATE_STARTING, STOP_MARKER_INFIX, STORE_ALERT_SECONDS, STORE_PAGE_SECONDS,
+    STORE_RETRY_SECONDS, STORE_START_TIMEOUT_SECONDS,
 )
-from .errors import SpoolNotServing
+from .errors import MainFileUnseen, SpoolNotServing
 from .recovery import SEQ_LIMIT
 
 MISMATCH, INTENTS_MISSING = "store_mismatch", "intents_missing"
@@ -171,36 +171,64 @@ class StoreComparison:
     # ------------------------------------------------------------------ what
     def _compare(self, answer: Any, allow: str) -> None:
         """The read, the decision and, on a mismatch, the stop and its marker are one step under the writer lock: no
-        write is admitted between them, and `close()` waits for them."""
+        write is admitted between them, and `close()` waits for them. #1063 (the partner's answer of 2026-12-26
+        14:11Z): a file this start created with any store answer is a mismatch by the answer alone (section 1, F9), so
+        its stop and marker come first, before any read of the file that can fail. `_fresh_kept` says that nothing of
+        step 5's rule for a new file is left for a later start to know: no answer, or the stop marker written."""
         why: str | None = None
+        early = self._answer_mismatch(answer) if self._created else None
+        self._fresh_kept = answer is None
 
         def step5(conn: sqlite3.Connection) -> None:
             nonlocal why
-            why = self._mismatch(conn, answer)
-            if why is None:
+            found = self._mismatch(conn, answer)
+            if found is None:
                 def settle() -> None:
                     self._compared = True
                     self._open_question()
 
                 self._ledger.on_commit(settle)
                 return
-            self._call_hook("step5.before_marker")
-            self._hold_stop(MISMATCH)
+            if why is None:
+                why = found
+                self._call_hook("step5.before_marker")
+                self._hold_stop(MISMATCH)
 
         try:
+            if early is not None:
+                with self._writer_lock:
+                    if self.state != allow or self._conn is None:
+                        raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+                    try:  # a swapped, gone or cut file keeps today's result, and gets no stop marker
+                        self._check_main_file("step5")
+                    except MainFileUnseen:  # paged; the marker still comes first, and `_transaction` looks again
+                        pass
+                    self._call_hook("step5.before_marker")
+                    why = early
+                    self._hold_stop(MISMATCH)
+                    with self._ledger.mutex:
+                        self._fresh_kept = STOP_MARKER_INFIX + MISMATCH not in self._ledger.unwritten_markers
             self._transaction("step5", step5, allow=allow)
         finally:
             if why is not None:
                 self._page("write_through_stopped", f"{self.stream}: {MISMATCH}: {why}")
 
+    def _answer_mismatch(self, answer: Any) -> str | None:
+        """What the answer alone decides, before the file is read."""
+        if answer is None:
+            return None
+        if not _sound(answer):
+            return "store_answer_malformed"
+        if (answer.instance_id, answer.stream) != (self.instance_id, self.stream):
+            return "store_answer_for_another_instance_or_stream"
+        if self._created:  # section 1 (F9): this instance_id was used before, whatever the checkpoint says
+            return "fresh_file_but_the_store_has_a_checkpoint"
+        return None
+
     def _mismatch(self, conn: sqlite3.Connection, answer: Any) -> str | None:
-        if answer is not None:
-            if not _sound(answer):
-                return "store_answer_malformed"
-            if (answer.instance_id, answer.stream) != (self.instance_id, self.stream):
-                return "store_answer_for_another_instance_or_stream"
-            if self._created:  # section 1 (F9): this instance_id was used before, whatever the checkpoint says
-                return "fresh_file_but_the_store_has_a_checkpoint"
+        why = self._answer_mismatch(answer)
+        if why is not None:
+            return why
         seqs = (0, 0) if answer is None else (answer.wm_seq, answer.head_seq)
         ok, reason = compare_snapshot(read_snapshot(conn, seqs), answer)
         return None if ok else reason

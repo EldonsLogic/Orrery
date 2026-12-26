@@ -23,6 +23,7 @@ from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS
 
 REG, SUPPLY, SOURCE = facts.BUYER_REGISTERED_FIELD, facts.SUPPLY_DATE_FIELD, facts.SOURCE_FIELD
+STAMP = facts.STAMP_FIELD
 RC, RBB, AGENT, IS = (facts.FLAG_FIELDS[k] for k in (
     "reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply"))
 TRN = "100000000000003"
@@ -372,7 +373,8 @@ class TestPosting(unittest.TestCase):
             self.assertIn(DOCUMENT_LABELS[code][1], message)
 
     def test_a_site_without_the_fields_cannot_post_a_uae_invoice(self):
-        for installed in (facts.ALL_FIELDS[:-1], facts.ALL_FIELDS):
+        # The last one: without the rules stamp's field the stamp cannot be written (ADR-0177).
+        for installed in (facts.ALL_FIELDS[:-1], facts.ALL_FIELDS, facts.INSTALLED_FIELDS[:-1]):
             with self.subTest(installed=len(installed)):
                 self.assertEqual(self._refusal(_Invoice(installed=installed, **ANSWERED)),
                                  DOCUMENT_LABELS["uae_invoice_facts_not_installed"][1])
@@ -390,7 +392,7 @@ class TestFieldsAndInstall(unittest.TestCase):
     def test_six_answers_and_a_hidden_source_locked_after_posting_and_not_copied(self):
         rows = {row["fieldname"]: row for row in facts.field_definitions()}
         self.assertEqual(tuple(rows), facts.INSTALLED_FIELDS)
-        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE))
+        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE, STAMP))
         self.assertEqual(rows[SUPPLY]["fieldtype"], "Date")
         self.assertEqual(rows[SUPPLY]["description"], DOCUMENT_LABELS["uae_field_supply_date_help"][1])
         self.assertEqual(rows[REG]["description"], DOCUMENT_LABELS["uae_field_buyer_vat_registered_help"][1])
@@ -398,6 +400,10 @@ class TestFieldsAndInstall(unittest.TestCase):
             self.assertEqual((rows[field]["fieldtype"], rows[field]["options"]), ("Select", "\nYes\nNo"))
         self.assertEqual((rows[SOURCE]["fieldtype"], rows[SOURCE]["hidden"], rows[SOURCE]["read_only"]),
                          ("Data", 1, 1))
+        # ADR-0177: the rules stamp, hidden, read-only, not copied, locked after posting (the loop below).
+        self.assertEqual((rows[STAMP]["fieldtype"], rows[STAMP]["hidden"], rows[STAMP]["read_only"]),
+                         ("Long Text", 1, 1))
+        self.assertEqual(rows[STAMP]["label"], "Tax rules record at posting")
         for row in rows.values():
             self.assertIsNone(row["default"], "never '': it makes the engine plan a MODIFY of the column")
             self.assertEqual((row["allow_on_submit"], row["no_copy"], row["print_hide"], row["reqd"]), (0, 1, 1, 0))
@@ -467,7 +473,8 @@ class TestFieldsAndInstall(unittest.TestCase):
     def test_install_refuses_a_missing_or_different_field(self):
         for broken in ({RC: {"options": "\nNo\nYes"}}, {SUPPLY: {"allow_on_submit": 1}},
                        {REG: {"fieldtype": "Check"}}, {AGENT: {"no_copy": 0}}, {RBB: {"default": ""}},
-                       {IS: {"default": "No"}}, {SOURCE: {"hidden": 0}}):
+                       {IS: {"default": "No"}}, {SOURCE: {"hidden": 0}}, {STAMP: {"allow_on_submit": 1}},
+                       {STAMP: {"read_only": 0}}, {STAMP: {"no_copy": 0}}, {STAMP: {"fieldtype": "Data"}}):
             with self.subTest(broken=broken), mock.patch.dict(sys.modules, self._custom_field_module(mock.Mock())):
                 with self.assertRaises(facts.InvoiceFactsError):
                     facts.install_fields(self._engine_with_meta(self._held(**broken)))
@@ -534,6 +541,67 @@ class TestFieldsAndInstall(unittest.TestCase):
         for method in hooks._RECORD_HOOK_METHODS:
             self.assertEqual(events[method], "change_engine.adapter.record_events.record_document_event")
         self.assertNotIn("validate", hooks.doc_events["Delivery Note"])
+        # ADR-0177: a cancel puts back the stored stamp; nothing after posting writes it.
+        self.assertEqual(events["before_cancel"], "change_engine.print_formats.uae_invoice_facts.keep_stamp_on_cancel")
+        self.assertNotIn("before_update_after_submit", events)
+        self.assertNotIn("uae_invoice_facts", str(hooks.doc_events["*"]))
+
+    def test_existing_sites_get_the_stamp_field_and_a_migration_cannot_skip_it(self):
+        # The engine logs a patch by its whole line and runs and never skips it by its first word
+        # (patch_handler.py, execute_patch and should_never_skip, 15.131.0).
+        lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
+        again = f"{patch_module.PATCH} #rules-stamp"
+        self.assertGreater(lines.index(again), lines.index(patch_module.PATCH))
+        self.assertIn(again.split(maxsplit=1)[0], hooks.never_skip_patches)
+
+
+class TestTheStampIsOnlyTheServers(unittest.TestCase):
+    """ADR-0177: only posting writes the stamp; every other save empties or keeps it."""
+
+    FORGED = '{"rateCheck":"checked"}'
+
+    def setUp(self):
+        self.engine = _Engine()
+
+    def test_a_draft_save_empties_a_sent_stamp_for_every_invoice(self):
+        for changes in ({}, {"company": "Riyadh Co"}, {"is_return": 1}, {"is_debit_note": 1},
+                        {"amended_from": "SINV-1"}, {"installed": facts.ALL_FIELDS + (STAMP,)}):
+            with self.subTest(changes=changes):
+                doc = _Invoice(**{STAMP: self.FORGED, **changes})
+                facts.fill_defaults(doc, frappe_module=self.engine)
+                self.assertEqual(getattr(doc, STAMP), "")
+
+    def test_posting_a_note_or_another_country_empties_a_sent_stamp(self):
+        for changes in ({"company": "Riyadh Co"}, {"is_return": 1}, {"is_debit_note": 1}):
+            with self.subTest(changes=changes):
+                doc = _Invoice(docstatus=1, **{STAMP: self.FORGED, **ANSWERED, **changes})
+                facts.check_before_posting(doc, frappe_module=self.engine)
+                self.assertEqual(getattr(doc, STAMP), "")
+        facts.check_before_posting(_Invoice(company="Riyadh Co", installed=()), frappe_module=self.engine)
+
+    def test_posting_overwrites_a_sent_stamp(self):
+        doc = _Invoice(docstatus=1, **{STAMP: self.FORGED, **ANSWERED})
+        facts.check_before_posting(doc, frappe_module=self.engine)
+        self.assertNotEqual(getattr(doc, STAMP), self.FORGED)
+        self.assertEqual(json.loads(getattr(doc, STAMP))["rateCheck"], "not_checked_rate_file_unsigned")
+
+    def test_a_cancel_puts_back_the_stored_stamp(self):
+        stored = _Invoice(docstatus=1, **{STAMP: '{"stored":1}'})
+        doc = _Invoice(before=stored, docstatus=2, **{STAMP: self.FORGED})
+        facts.keep_stamp_on_cancel(doc)
+        self.assertEqual(getattr(doc, STAMP), '{"stored":1}')
+        orphan = _Invoice(docstatus=2, **{STAMP: self.FORGED})
+        facts.keep_stamp_on_cancel(orphan)
+        self.assertEqual(getattr(orphan, STAMP), "")
+        facts.keep_stamp_on_cancel(_Invoice(installed=(), docstatus=2))  # no field: nothing to do
+
+    def test_a_stamp_that_cannot_be_built_refuses_posting(self):
+        doc = _Invoice(docstatus=1, **ANSWERED)
+        with mock.patch.object(facts.rules_stamp, "build", side_effect=ValueError("x")), \
+                self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_rules_stamp_not_written"][1])
+        self.assertIsNone(getattr(doc, STAMP))
 
 
 if __name__ == "__main__":

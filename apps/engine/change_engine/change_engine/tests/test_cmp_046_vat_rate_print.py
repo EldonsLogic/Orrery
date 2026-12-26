@@ -13,6 +13,9 @@ from __future__ import annotations
 import contextlib
 from datetime import date
 from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
 from unittest import mock
 import unittest
 
@@ -21,6 +24,7 @@ from change_engine.print_formats.bilingual_tax_invoice import _line_vat_rate_and
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats import uae_vat_account as account
+from change_engine.print_formats import rules_stamp
 from change_engine.print_formats import uae_vat_rates as rates
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.tests.test_cmp_046_uae_tax_invoice import (
@@ -33,7 +37,7 @@ from change_engine.tests.test_cmp_046_uae_tax_invoice import (
     _record,
     _vat_row,
 )
-from change_engine.tests.test_cmp_046_vat_rate_file import period, use_signed_vat_copy
+from change_engine.tests.test_cmp_046_vat_rate_file import AE_PACK, period, use_signed_vat_copy
 
 
 def setUpModule():
@@ -696,6 +700,151 @@ class TestOnlyTheVatSitsOnATaxAccountOnceSigned(unittest.TestCase):
         self.assertIn(account.OTHER_TAX, UNREVIEWED_ARABIC_LABELS)
         self.assertNotIn("2210", english)
         self.assertTrue(arabic.strip())
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class TestTheRulesStamp(unittest.TestCase):
+    """CMP-046 slice 3e (ADR-0177): posting stamps what its own rate check read, and how it ended,
+    from that same read; a stamp the caller sent is overwritten."""
+
+    KEYS = {"stampVersion", "source", "packId", "version", "contentDigest", "publishId", "pinSeq",
+            "packFileSha256", "rateCheck", "rateFile", "accountFile"}
+    NOT_READ = {"state": "not_read", "version": None, "sha256": None, "signed": False}
+
+    def setUp(self):
+        routing._load_ae_pack.cache_clear()
+        self.addCleanup(routing._load_ae_pack.cache_clear)
+
+    def _invoice(self, **changes):
+        doc = _posted(docstatus=0, custom_uae_rules_stamp='{"rateCheck":"checked"}', **changes)
+        doc.meta = mock.Mock(has_field=lambda name: True)
+        return doc
+
+    def _untaxed(self):
+        return self._invoice(items=[_item(custom_vat_category="Z")], taxes=[], total_taxes_and_charges=0.0)
+
+    def _stamp(self, doc=None):
+        doc = doc or self._invoice()
+        facts.check_before_posting(doc, frappe_module=_Engine())
+        text = doc.custom_uae_rules_stamp
+        stamp = json.loads(text)
+        self.assertEqual(text, json.dumps(stamp, sort_keys=True, separators=(",", ":")))  # canonical
+        self.assertEqual(set(stamp), self.KEYS)
+        for word in ("/", "\\", "Synthetic", "TEST-ONLY", "compliance"):  # no path, name or sign-off
+            self.assertNotIn(word, text)
+        return stamp
+
+    def test_today_the_repo_pack_and_both_unsigned_files_say_not_checked(self):
+        self.assertEqual(self._stamp(), {
+            "stampVersion": 1, "source": "repo", "packId": "ae", "version": "0.1.0", "contentDigest": None,
+            "publishId": None, "pinSeq": None, "packFileSha256": _sha(AE_PACK),
+            "rateCheck": "not_checked_rate_file_unsigned",
+            "rateFile": {"version": "0.1.0", "sha256": rates.PINNED_FILES["AE"][1], "signed": False},
+            "accountFile": self.NOT_READ})
+
+    def test_both_files_signed_stamp_the_bytes_the_check_read(self):
+        vat_copy = use_signed_vat_copy(self)
+        account_copy = rates.search_roots()[0] / account.ACCOUNT_FILE
+        stamp = self._stamp()
+        self.assertEqual(stamp["rateCheck"], "checked")
+        self.assertEqual(stamp["rateFile"], {"version": json.loads(vat_copy.read_bytes())["version"],
+                                             "sha256": _sha(vat_copy), "signed": True})
+        self.assertEqual(stamp["accountFile"], {"state": "read", "version": account.PINNED_ACCOUNT_FILE[0],
+                                                "sha256": _sha(account_copy), "signed": True})
+        untaxed = self._stamp(self._untaxed())
+        self.assertEqual((untaxed["rateCheck"], untaxed["accountFile"]), ("checked_no_rate_on_invoice", self.NOT_READ))
+
+    def test_every_state_that_still_posts_has_its_own_word(self):
+        with mock.patch.object(rates, "search_roots", return_value=[Path("/nonexistent-c301")]):
+            stamp = self._stamp()  # pin unsigned, but no file at all: not "unsigned"
+        self.assertEqual((stamp["rateCheck"], stamp["rateFile"]),
+                         ("rate_file_unusable", {"version": None, "sha256": None, "signed": False}))
+        with mock.patch.object(routing, "_load_ae_pack", return_value=_pack(taxCodesRef="pending:x")):
+            self.assertEqual(self._stamp()["rateCheck"], "rate_file_unusable")  # wrongly referenced
+        vat_copy = use_signed_vat_copy(self, vat_file=False)  # only the account file signed
+        stamp = self._stamp()  # the bytes read are not the pinned file
+        self.assertEqual(stamp["rateCheck"], "rate_file_unusable")
+        self.assertEqual(stamp["rateFile"], {"version": None, "sha256": _sha(vat_copy), "signed": False})
+        use_signed_vat_copy(self)  # VAT at 0 % beside 7 % on a fee account: no VAT rate was compared
+        zero = self._invoice(items=[_item(custom_vat_category="Z")], total_taxes_and_charges=0.0,
+                             taxes=[_vat_row(0.0, 0.0), _record(account_head="Fees - SC", charge_type="On Net Total",
+                                                                rate=7.0, tax_amount=0.0,
+                                                                tax_amount_after_discount_amount=0.0)])
+        self.assertEqual(self._stamp(zero)["rateCheck"], "checked_no_rate_on_invoice")
+        use_signed_vat_copy(self, [period(start="2027-01-01")])
+        self.assertEqual(self._stamp(self._untaxed())["rateCheck"], "no_rate_in_force")
+        vat_copy = use_signed_vat_copy(self)
+        vat_copy.write_bytes(vat_copy.read_bytes() + b" ")  # changed after the sign-off
+        stamp = self._stamp(self._untaxed())
+        self.assertEqual((stamp["rateCheck"], stamp["rateFile"]),
+                         ("rate_file_unusable", {"version": None, "sha256": _sha(vat_copy), "signed": False}))
+        vat_copy.unlink()
+        stamp = self._stamp(self._untaxed())
+        self.assertEqual((stamp["rateCheck"], stamp["rateFile"]),
+                         ("rate_file_unusable", {"version": None, "sha256": None, "signed": False}))
+
+    def test_an_unreadable_pack_stamps_no_pack_and_no_rate_file(self):
+        with mock.patch.object(routing, "_load_ae_pack", side_effect=OSError("gone")):
+            stamp = self._stamp()
+        self.assertEqual((stamp["packId"], stamp["version"], stamp["packFileSha256"], stamp["rateCheck"]),
+                         (None, None, None, "pack_unreadable"))
+        self.assertEqual(stamp["rateFile"], {"version": None, "sha256": None, "signed": False})
+
+    def test_the_stamp_reads_no_file_of_its_own(self):
+        read = []
+        real = Path.read_bytes
+
+        def counted(path):
+            read.append(path.name)
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", counted):
+            self._stamp()
+            self._stamp()
+        # The pack once per process (the check's own cached read), the rate file once per posting.
+        self.assertEqual(read, ["pack.json", "vat_treatments.json", "vat_treatments.json"])
+
+    def test_a_refused_invoice_gets_no_stamp(self):
+        doc = self._invoice(custom_uae_supply_date=None)
+        with self.assertRaises(ValueError):
+            facts.check_before_posting(doc, frappe_module=_Engine())
+        self.assertEqual(doc.custom_uae_rules_stamp, '{"rateCheck":"checked"}', "the save is refused as a whole")
+
+    def test_the_builder_takes_only_known_forms(self):
+        sha = "a" * 64
+        good = {"rateCheck": [{"state": "checked"}], "pack": [{"packId": "ae", "version": "0.1.0", "sha256": sha}],
+                "accountFile": [{"state": "read", "version": "0.2.0", "sha256": sha, "signed": True}]}
+        self.assertLess(len(rules_stamp.build(good)), rules_stamp.MAX_CHARS)
+        for broken in ({"rateCheck": []}, {"rateCheck": [{"state": "checked"}] * 2},
+                       {"rateCheck": [{"state": "fine"}]},
+                       {"pack": [{"packId": "ae", "version": "1" * 10 + ".0.0", "sha256": sha}]},
+                       {"pack": [{"packId": "<b>", "version": "0.1.0", "sha256": sha}]},
+                       {"pack": [{"packId": "ae", "version": "0.1.0", "sha256": "/srv/" + sha}]},
+                       {"accountFile": [{"state": "guessed"}]}):
+            with self.subTest(broken=broken), self.assertRaises(rules_stamp.StampNotWritten):
+                rules_stamp.build({**good, **broken})
+        for reads, state in (([{"state": "not_found"}], "not_found"), ([{"state": "unreadable"}], "unreadable"),
+                             ([{"state": "read", "sha256": sha}, {"state": "read", "sha256": "b" * 64}],
+                              "changed_during_check"),
+                             ([{"state": "read", "sha256": sha}, {"state": "not_found"}], "changed_during_check")):
+            with self.subTest(state=state):
+                stamp = json.loads(rules_stamp.build({**good, "accountFile": reads}))
+                self.assertEqual(stamp["accountFile"]["state"], state)
+                self.assertIs(stamp["accountFile"]["signed"], False)
+        with mock.patch.object(rules_stamp, "MAX_CHARS", 100), self.assertRaises(rules_stamp.StampNotWritten):
+            rules_stamp.build(good)  # a very long value is refused, never cut
+
+    def test_the_account_reader_says_what_it_found(self):
+        seen = {}
+        self.assertIsNone(account.signed_accounts(roots=[Path("/nonexistent-c301")], seen=seen))
+        self.assertIsNone(account.signed_accounts(seen=seen))  # the shipped file: pinned, unsigned
+        self.assertEqual(seen["accountFile"], [
+            {"state": "not_found", "sha256": None, "version": None, "signed": False},
+            {"state": "read", "sha256": account.PINNED_ACCOUNT_FILE[1], "version": account.PINNED_ACCOUNT_FILE[0],
+             "signed": False}])
 
 
 if __name__ == "__main__":

@@ -18,6 +18,10 @@ answers code suggested. This module:
   taxed invoice while the VAT account file is not reviewed; once the pinned file is signed, also a
   taxed invoice whose rate cannot be used (``rate_refusals``, ADR-0142 point 3, ADR-0148).
 
+* writes the rules stamp at posting (``STAMP_FIELD``, ADR-0177): which rule files the rate check of
+  that same call read, and whether it checked (``rules_stamp``). Only the server writes it: a draft
+  save, a note and a company outside the UAE empty it, and a cancel puts back the stored one.
+
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
 """
@@ -30,10 +34,11 @@ import re
 from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
+from . import rules_stamp
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
-from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
+from .uae_vat_rates import NOT_IN_FORCE, UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
 BUYER_REGISTERED_FIELD = "custom_uae_buyer_vat_registered"
@@ -52,7 +57,9 @@ ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
-INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
+# Hidden too: the rules stamp, canonical JSON written by the server at posting (ADR-0177).
+STAMP_FIELD = "custom_uae_rules_stamp"
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD, STAMP_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
@@ -69,7 +76,7 @@ class InvoiceFactsError(Exception):
 
 
 def field_definitions() -> list[dict[str, Any]]:
-    """The seven Custom Field rows for Sales Invoice, labelled in English from the catalogue."""
+    """The eight Custom Field rows for Sales Invoice, labelled in English from the catalogue."""
     from .document_labels import DOCUMENT_LABELS
 
     # "default": None, never "": an empty-text default makes the engine plan a MODIFY of the column
@@ -84,6 +91,8 @@ def field_definitions() -> list[dict[str, Any]]:
             row["fieldtype"] = "Date"
         elif field == SOURCE_FIELD:
             row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        elif field == STAMP_FIELD:
+            row.update({"fieldtype": "Long Text", "read_only": 1, "hidden": 1})
         else:
             row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
         if field in HELP_KEYS:
@@ -324,6 +333,8 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus == 0:
+        _clear_stamp(doc)  # a draft carries no stamp: only posting writes one (ADR-0177)
     # The Company is read with the system's rights on purpose: an unreadable one would read as not
     # in the UAE, and the checks would then be skipped (fail open).
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
@@ -335,6 +346,25 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     if docstatus == 0:
         _warn_if_late(fm, doc)
         _warn_if_unprintable(fm, doc)
+
+
+def _has_stamp_field(doc: Any) -> bool:
+    meta = getattr(doc, "meta", None)
+    return STAMP_FIELD in doc if meta is None and isinstance(doc, dict) else bool(meta and meta.has_field(STAMP_FIELD))
+
+
+def _clear_stamp(doc: Any) -> None:
+    if _has_stamp_field(doc):
+        _set(doc, STAMP_FIELD, "")
+
+
+def keep_stamp_on_cancel(doc: Any, method: str | None = None) -> None:
+    """``before_cancel`` hook: a cancel saves the whole document without the engine's check of
+    fields locked after posting, so the stored stamp is put back; a value the cancel carries is
+    never kept. Nothing is refused here."""
+    if _has_stamp_field(doc):
+        before = _before(doc)
+        _set(doc, STAMP_FIELD, _raw(before, STAMP_FIELD) if before is not None else "")
 
 
 def _has_fields(doc: Any) -> bool:
@@ -442,35 +472,55 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     return _rate_refusals(doc, fm)[0]
 
 
-def _rate_refusals(doc: Any, fm: Any) -> tuple[list[str], tuple[Rows, Rows, Rows]]:
+def _rate_refusals(doc: Any, fm: Any, seen: dict[str, Any] | None = None) -> tuple[list[str], tuple[Rows, Rows, Rows]]:
     """``rate_refusals`` and the rows it judged, from its one ``tax_rows`` call (each row's account
     type read once, item 1 of Eldon's side's read of #1059): typed on an account of type Tax, typed on
     one of a blank or unreadable type, and the rows beside the VAT row (card 15, A), so that the
-    message names exactly the rows the check refused."""
+    message names exactly the rows the check refused. ``seen``: what the check read and did, for the
+    rules stamp (``rules_stamp``); it changes no answer."""
     from .uae_invoice_routing import _load_ae_pack  # the router imports this module
 
     supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
     if supplied is None:
-        return [], ([], [], [])
+        return [], ([], [], [])  # refused by ``posting_refusals``: never stamped
     try:
-        standard, missing = standard_rate(_load_ae_pack()["tax"].get("taxCodesRef"), supplied)
+        pack = _load_ae_pack()
+        ref = pack["tax"].get("taxCodesRef")
+    except (OSError, ValueError, KeyError, TypeError, re.error):
+        pack = None
+    if pack is not None:
+        rules_stamp.note(seen, "pack", packId=pack.get("packId"), version=pack.get("version"),
+                         sha256=getattr(pack, "sha256", None))
+    try:
+        if pack is None:
+            raise OSError("the AE pack could not be read")
+        standard, missing = standard_rate(ref, supplied, seen=seen)
     except (OSError, ValueError, KeyError, TypeError, re.error):
         standard, missing = None, UNAVAILABLE
+    if standard is None:  # the word from the read itself, never from the pin alone
+        read = ((seen or {}).get("rateFile") or [{}])[-1]
+        rules_stamp.note(seen, "rateCheck", state=rules_stamp.PACK_UNREADABLE if pack is None
+                         else rules_stamp.NO_RATE_IN_FORCE if missing == NOT_IN_FORCE
+                         else rules_stamp.NOT_CHECKED_UNSIGNED if read.get("version") and not read.get("signed")
+                         else rules_stamp.RATE_FILE_UNUSABLE)
     if standard is None and not pinned_signed():
         return [], ([], [], [])  # "EE: A": the draft is warned, posting goes on
     if standard is None:
         rows = tax_rows(doc, fm)
         # A VAT rate, or VAT typed as an amount on the VAT account or on any account of type Tax.
-        codes = [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or rows[0] else []
+        codes = [missing] if carries_rate(doc) or line_rates(doc, fm, seen)[1] or rows[0] else []
     else:
-        rates, code, vat_row = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
+        rates, code, vat_row = line_rates(doc, fm, seen)  # an unreadable line rate gives UNREADABLE here first
+        # "checked" only when a VAT rate other than 0 was compared with the file's rate.
+        rules_stamp.note(seen, "rateCheck", state=rules_stamp.CHECKED if any(r != 0 for r in rates or [])
+                         else rules_stamp.CHECKED_NO_RATE_ON_INVOICE)
         # Beside the VAT row ``line_rates`` found, read in the same pass as the typed rows (card 15, A).
         rows = tax_rows(doc, fm, shares=vat_row is not None,
                         vat_head=_get_attr_or_key(vat_row, "account_head") if vat_row is not None else None)
         wrong = ["uae_vat_rate_not_standard"] if {r for r in rates or [] if r != 0} - {standard} else []
         # A wrong rate, a typed row and a row beside the VAT row: every reason at once (Eldon's item 1
         # on #1049).
-        codes = [code] if code else wrong + ([typed_code(doc, fm)] if rows[0] else []) \
+        codes = [code] if code else wrong + ([typed_code(doc, fm, seen)] if rows[0] else []) \
             + ([OTHER_TAX] if rows[2] else [])
     return codes + ([UNTYPED] if rows[1] else []), rows
 
@@ -479,9 +529,11 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     """``before_submit`` hook: refuse posting with every reason. Nothing is filled here."""
     fm = frappe_module or _frappe()
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
+        _clear_stamp(doc)  # no check ran, so no stamp: a value the caller sent is never kept
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
-    rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
+    seen: dict[str, Any] = {}
+    rate_codes, typed = _rate_refusals(doc, fm, seen)  # one read per row: the codes and the names
     codes += rate_codes
     if codes:
         from .document_labels import DOCUMENT_LABELS
@@ -500,10 +552,22 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
             words.append(text)
         fm.throw(" ".join(words))
+    _write_stamp(fm, doc, seen)
     _warn_if_late(fm, doc)
 
 
+def _write_stamp(fm: Any, doc: Any, seen: dict[str, Any]) -> None:
+    """Overwrite the stamp with what this call's check read (ADR-0177). The one new refusal: a stamp
+    that cannot be built is refused, never left out (fail closed)."""
+    try:
+        _set(doc, STAMP_FIELD, rules_stamp.build(seen))
+    except Exception:
+        from .document_labels import DOCUMENT_LABELS
+
+        fm.throw(DOCUMENT_LABELS["uae_rules_stamp_not_written"][1])
+
+
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
-           "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
+           "STAMP_FIELD", "SUPPLY_DATE_FIELD", "check_before_posting", "keep_stamp_on_cancel", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

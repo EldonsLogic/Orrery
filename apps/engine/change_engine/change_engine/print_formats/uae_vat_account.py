@@ -69,6 +69,7 @@ from typing import Any, Iterable
 
 from .bilingual_tax_invoice import _doc_num_to_dec, _format_issue_date, _get_attr_or_key
 from . import uae_vat_rates as _rates  # its clock and search roots, read at call time
+from .rules_stamp import note
 from .uae_vat_rates import VatFileRefused, _day, _no_number, _object, _signoff, _text, _unique
 
 ACCOUNT_FILE = "apps/engine/compliance/uae/vat_output_account.json"
@@ -160,25 +161,31 @@ def parse_account_file(text: str, today: date | None = None) -> dict[str, Any]:
     return {"version": doc["version"], "reviewed": reviewed, "accounts": accounts}
 
 
-def signed_accounts(roots: Iterable[Path] | None = None) -> list[dict[str, Any]] | None:
+def signed_accounts(roots: Iterable[Path] | None = None,
+                    seen: dict[str, Any] | None = None) -> list[dict[str, Any]] | None:
     """The accounts the signed, pinned file names, by start date; None when the file is missing,
-    unreadable, unpinned or not reviewed."""
+    unreadable, unpinned or not reviewed. ``seen``: the state of this read and the identity of the
+    bytes read go there for the rules stamp (``rules_stamp``)."""
     for root in _rates.search_roots() if roots is None else roots:
         path = root / ACCOUNT_FILE
         if not path.is_file():
             continue
+        read = note(seen, "accountFile", state="unreadable", sha256=None, version=None, signed=False)
         try:
             if not path.resolve().is_relative_to(root.resolve()):
                 return None
             data = path.read_bytes()
-            if len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != PINNED_ACCOUNT_FILE[1]:
+            read.update(state="read", sha256=hashlib.sha256(data).hexdigest())
+            if len(data) > _MAX_BYTES or read["sha256"] != PINNED_ACCOUNT_FILE[1]:
                 return None
             content = parse_account_file(data.decode("utf-8"))
         except (VatFileRefused, OSError, UnicodeDecodeError):
             return None
         signed = len(PINNED_ACCOUNT_FILE) > 2 and PINNED_ACCOUNT_FILE[2] is True
-        return content["accounts"] if signed and content["reviewed"] \
-            and content["version"] == PINNED_ACCOUNT_FILE[0] else None
+        usable = signed and content["reviewed"] and content["version"] == PINNED_ACCOUNT_FILE[0]
+        read.update(version=content["version"], signed=usable)
+        return content["accounts"] if usable else None
+    note(seen, "accountFile", state="not_found", sha256=None, version=None, signed=False)
     return None
 
 
@@ -206,12 +213,12 @@ def supply_day(doc: Any) -> date | None:
         return None
 
 
-def named_account(doc: Any) -> tuple[dict[str, Any] | None, str | None]:
+def named_account(doc: Any, seen: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, str | None]:
     """``(account, None)``: the account in force on the invoice's date of supply; otherwise
     ``(None, NOT_NAMED)`` without a signed file (checked first, so nothing changes while the file is
     unsigned), or ``(None, NOT_IN_FORCE)`` when the date is blank, not a date or before the first
-    start. Never a guess."""
-    accounts = signed_accounts()
+    start. Never a guess. ``seen``: for the rules stamp (``signed_accounts``)."""
+    accounts = signed_accounts(seen=seen)
     if accounts is None:
         return None, NOT_NAMED
     entry = in_force(accounts, supply_day(doc))
@@ -426,7 +433,7 @@ def warn(fm: Any, codes: list[str]) -> None:
         return
 
 
-def typed_code(doc: Any, fm: Any) -> str:
+def typed_code(doc: Any, fm: Any, seen: dict[str, Any] | None = None) -> str:
     """The code for a tax amount typed on an account of type Tax, by the rows on the VAT account:
     ``TYPED_BESIDE_VAT`` beside exactly one row of type "On Net Total" (its rate, 0 included, is judged
     elsewhere); ``ROW_MISSING`` when the company holds the named account and no row is on it (its
@@ -435,8 +442,8 @@ def typed_code(doc: Any, fm: Any) -> str:
     No account for the date (``NOT_IN_FORCE``) never reaches here: its one caller
     (``uae_invoice_facts.rate_refusals``) asks only when ``line_rates`` gave no code, and a typed row
     has an amount, so ``line_rates`` has already given ``NOT_IN_FORCE`` (review F8 on the own-account
-    slice)."""
-    named, _ = named_account(doc)
+    slice). ``seen``: for the rules stamp (``signed_accounts``)."""
+    named, _ = named_account(doc, seen)
     account = company_account(fm, _get_attr_or_key(doc, "company"), named) if named else None
     if not account:  # the books lack the named account: say so (line 3 of the read at b2122741)
         return NOT_IN_BOOKS if named else NOT_PERCENTAGE
@@ -476,7 +483,7 @@ def typed_row_names(doc: Any, fm: Any, untyped: bool = False, rows: Rows | None 
     return names
 
 
-def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any]:
+def line_rates(doc: Any, fm: Any, seen: dict[str, Any] | None = None) -> tuple[list[Decimal] | None, str | None, Any]:
     """``(rates, None, vat_row)``: each line's VAT rate read from the company's VAT account, and the
     VAT row; otherwise ``(None, code, None)``. An invoice where no tax row and no ``item_tax_rate``
     value carries a rate other than 0 needs no account: every line at 0 and no VAT row, as before
@@ -485,10 +492,10 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
     amount) is refused there, when that account is found, and ``NOT_IN_BOOKS`` when the read of the
     account fails (item 1 of Eldon's side's read of #1059: a failed read never lets an amount
     through); at posting ``typed_rows`` also refuses such a row on any account of type Tax, and on
-    one without a type."""
+    one without a type. ``seen``: for the rules stamp (``signed_accounts``)."""
     taxes, items = _get_attr_or_key(doc, "taxes") or [], _get_attr_or_key(doc, "items") or []
     if not carries_rate(doc):
-        named, code = named_account(doc) if any(_has_amount(row) for row in taxes) else (None, None)
+        named, code = named_account(doc, seen) if any(_has_amount(row) for row in taxes) else (None, None)
         if code == NOT_IN_FORCE:  # a signed file, but no account for that date: never let it through
             return None, code, None
         try:
@@ -503,7 +510,7 @@ def line_rates(doc: Any, fm: Any) -> tuple[list[Decimal] | None, str | None, Any
         maps = [item_tax_map(_get_attr_or_key(item, "item_tax_rate")) for item in items]
     except (ValueError, TypeError, ArithmeticError, RecursionError):
         return None, UNREADABLE, None
-    named, code = named_account(doc)  # outside the reads of numbers: never turned into UNREADABLE
+    named, code = named_account(doc, seen)  # outside the reads of numbers: never turned into UNREADABLE
     if code:
         return None, code, None
     account = company_account(fm, _get_attr_or_key(doc, "company"), named)

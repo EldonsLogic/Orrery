@@ -18,7 +18,7 @@ from change_engine.adapter.frappe_backend import (
     FrappeSiteResolver,
     names_reserved_field,
 )
-from change_engine.print_formats.uae_invoice_facts import ALL_FIELDS
+from change_engine.print_formats.uae_invoice_facts import INSTALLED_FIELDS, STAMP_FIELD
 
 TENANT = "t_cmp046_reserved"
 
@@ -72,14 +72,15 @@ def _role_step(key: str, field_id: str) -> dict:
 
 class TestReservedUaeFields(unittest.TestCase):
     def test_every_installed_field_is_reserved(self):
-        for fieldname in ALL_FIELDS:
+        self.assertIn(STAMP_FIELD, INSTALLED_FIELDS)  # the rules stamp (ADR-0177) and the hidden source too
+        for fieldname in INSTALLED_FIELDS:
             with self.subTest(fieldname=fieldname):
                 self.assertTrue(fieldname.startswith("custom_uae_"))
 
     def test_execute_refuses_every_kind_before_a_session_opens(self):
         backend = _backend()
         # Each id becomes custom_uae_* once sanitised: lower case, any other character an underscore.
-        for field_id in ("uae_supply_date", "UAE-Reverse Charge", "__uae_x", "uae_anything"):
+        for field_id in ("uae_supply_date", "UAE-Reverse Charge", "__uae_x", "uae_anything", "uae_rules_stamp"):
             for step in _steps(field_id):
                 with self.subTest(field_id=field_id, kind=step["kind"]):
                     with self.assertRaises(FrappeBackendError) as caught:

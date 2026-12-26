@@ -35,6 +35,8 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
+from .rules_stamp import note
+
 # The closed list: the pack's reference, per country, and the only file it may name.
 ALLOWED_FILES = {"AE": "apps/engine/compliance/uae/vat_treatments.json"}
 # The pin: the version and the SHA-256 of the exact bytes of the file the reviewers saw. Changing the
@@ -208,9 +210,11 @@ def search_roots() -> list[Path]:
 
 
 def read_vat_file(ref: Any, country: str, roots: Iterable[Path],
-                  today: date | None = None) -> dict[str, Any]:
+                  today: date | None = None, seen: dict[str, Any] | None = None) -> dict[str, Any]:
     """Follow the pack's reference to the allowed file, compare it with its pin and parse it.
-    Raises ``VatFileRefused``."""
+    Raises ``VatFileRefused``. ``seen``: the identity of the bytes read goes there for the rules
+    stamp (``rules_stamp``): their SHA-256, and the version and signed state once they are the
+    pinned file."""
     allowed, pin = ALLOWED_FILES.get(country), PINNED_FILES.get(country)
     if allowed is None or pin is None or not isinstance(ref, str) or ref != allowed:
         raise VatFileRefused("tax.taxCodesRef: not the allowed file for this country")
@@ -220,9 +224,10 @@ def read_vat_file(ref: Any, country: str, roots: Iterable[Path],
             if not path.resolve().is_relative_to(root.resolve()):
                 raise VatFileRefused("the file leaves its folder")
             data = path.read_bytes()
+            read = note(seen, "rateFile", sha256=hashlib.sha256(data).hexdigest(), version=None, signed=False)
             if len(data) > _MAX_BYTES:
                 raise VatFileRefused("the file is too large")
-            if hashlib.sha256(data).hexdigest() != pin[1]:
+            if read["sha256"] != pin[1]:
                 raise VatFileRefused("the file is not the pinned file")
             try:
                 content = parse_vat_file(data.decode("utf-8"), country, today)
@@ -230,6 +235,7 @@ def read_vat_file(ref: Any, country: str, roots: Iterable[Path],
                 raise VatFileRefused("not UTF-8") from exc
             if content["version"] != pin[0]:
                 raise VatFileRefused("version: not the pinned version")
+            read.update(version=content["version"], signed=content["reviewed"] and pinned_signed(country))
             return content
     raise VatFileRefused("the file is not installed")
 
@@ -240,8 +246,8 @@ def pinned_signed(country: str = "AE") -> bool:
     return bool(pin and len(pin) > 2 and pin[2] is True)
 
 
-def standard_rate(ref: Any, supply: date, country: str = "AE",
-                  roots: Iterable[Path] | None = None) -> tuple[Decimal | None, str | None]:
+def standard_rate(ref: Any, supply: date, country: str = "AE", roots: Iterable[Path] | None = None,
+                  seen: dict[str, Any] | None = None) -> tuple[Decimal | None, str | None]:
     """``(rate, None)`` with the usable standard rate valid on the date of supply, otherwise
     ``(None, code)``: ``UNAVAILABLE`` when the file is missing, unreadable, draft, its pin does not
     say signed, or its rate is not verified, ``NOT_IN_FORCE`` when no rate is recorded for that
@@ -249,7 +255,7 @@ def standard_rate(ref: Any, supply: date, country: str = "AE",
     if type(supply) is not date:
         return None, UNAVAILABLE
     try:
-        content = read_vat_file(ref, country, search_roots() if roots is None else roots)
+        content = read_vat_file(ref, country, search_roots() if roots is None else roots, seen=seen)
     except (VatFileRefused, OSError):
         return None, UNAVAILABLE
     if not content["reviewed"] or not pinned_signed(country):  # Eldon's item 1 on #1027

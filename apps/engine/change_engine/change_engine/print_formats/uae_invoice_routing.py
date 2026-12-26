@@ -25,6 +25,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import functools
+import hashlib
 import html
 import json
 import os
@@ -97,9 +98,17 @@ class UaeInvoiceNotPrintable(UaeTaxInvoiceRefused):
         return self.message_en
 
 
+class _ReadPack(dict):
+    """The pack as read, with ``sha256``: the SHA-256 of the exact bytes it was read from (CMP-046
+    slice 3e, the rules stamp; a file hash, never the store's ``contentDigest``)."""
+
+    sha256: str | None = None
+
+
 @functools.lru_cache(maxsize=1)
 def _load_ae_pack() -> dict[str, Any]:
-    """The AE pack file as shipped; the pack loader's JSON Schema library is not on the bench."""
+    """The AE pack file as shipped; the pack loader's JSON Schema library is not on the bench. Read
+    once per process: the rules stamp names the bytes of this one read (``_ReadPack.sha256``)."""
     env_root = os.environ.get(_COMPONENTS_ROOT_VAR)
     env_path = Path(env_root).expanduser().resolve() if env_root else None
     # The variable may name the components folder itself, as the i18n loader also accepts.
@@ -108,7 +117,9 @@ def _load_ae_pack() -> dict[str, Any]:
     path = next((root / _AE_PACK for root in roots if (root / _AE_PACK).is_file()), None)
     if path is None:
         raise OSError("the AE country pack is not installed")
-    pack = json.loads(path.read_text(encoding="utf-8"))
+    data = path.read_bytes()
+    pack = _ReadPack(json.loads(data.decode("utf-8")))
+    pack.sha256 = hashlib.sha256(data).hexdigest()
     pattern, templates = pack["tax"]["vatNumberPattern"], pack["printFormats"]["templates"]
     if ((pack["countryCode"], pack["packId"], pack["version"]) != ("AE", "ae", _AE_PACK.parent.name)
             or not isinstance(pattern, str) or not pattern.strip()

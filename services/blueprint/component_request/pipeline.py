@@ -110,6 +110,7 @@ SHAPE = {"manifest": ["id", "version", "kind (configurable)", "name {ar,en}", "d
 _RECORD_KEYS = {"schema", "id", "request_key", "status", "need", "requirement_ids", "tenants", "flags", "requested_by", "created_at",
                 "draft", "draft_digest", "draft_attempts", "drafted_by", "submitted_by", "generalisation", "classification",
                 "refusal", "approvals", "decision", "history", "key_id", "draft_key_id", "seal"}
+_EVENT_KEYS = {"seq", "at", "actor", "actor_kind", "event", "from", "to", "code", "detail"}
 _MODEL_KEYS = {"id", "version", "kind", "name", "description", "provides", "requires", "parameters", "tests",
                "engineCompatibility", "i18n", "dataHandling"}
 
@@ -265,6 +266,8 @@ class ComponentRequests:
             bad = (set(r) != _RECORD_KEYS or r["status"] not in codes.STATUSES or r["id"] != request_id or r["schema"] != SCHEMA_VERSION
                    or not isinstance(r["history"], list) or not r["history"] or not isinstance(r["requested_by"], str)
                    or [h.get("seq") for h in r["history"]] != list(range(1, len(r["history"]) + 1))
+                   or any(set(h) != _EVENT_KEYS or not all(isinstance(h[k], str) for k in ("at", "actor", "actor_kind", "event", "to"))
+                          or not (h["from"] is None or isinstance(h["from"], str)) for h in r["history"])
                    or r["history"][-1].get("to") != r["status"] or not isinstance(r["need"], dict)
                    or r["need"].get("kind") not in KINDS or not isinstance(r["need"].get("ref"), str)
                    or not isinstance(r["tenants"], dict) or not isinstance(r["flags"], list)

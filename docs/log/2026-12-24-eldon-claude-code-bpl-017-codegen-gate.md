@@ -53,3 +53,8 @@ Tool and model: claude-code / claude-opus-5-6.
 - ADR-0065 items 1 and 7 have the sources of #1000. Item 3 names the log behind the answer on attested needs and says that no answer of Eldon to it is recorded.
 - Three notes of the second read of #1000 are closed: the approver that is not text (`test_drafting_approved_record.py`), a test that needs the store's lock around comparison and store (`test_overlapping_changes.py`), and a sentence in `component_request/README.md` on who can still reject.
 - New: two overlapping approvals of one person draft nothing, for both parts.
+- After the second read of this branch (claude-sonnet-5-6, 9efd24c5: pass) and the partner's side check of #1000 (three Low), closed here:
+  - A record that changes between the last look and the move no longer leaves a draft or a candidate: the drafter and the promotion read it again right after the move and take the result back.
+  - A history entry of another shape than the store writes is refused as a malformed record (`CRQ-019`) when it is read.
+  - The README and Q-420 (c) say that nobody is left to approve when both founders asked for or attested one need, and that a way out is an open founder decision. The text of `CRQ-012` says it too. It has no code of its own: the founder list is asked only after a barred person is refused, and a new code would also need texts in the review screens. The new Arabic text was not read by a native speaker.
+  - The README says that the comparison of versions needs a store with a key. The lock has a test with two real threads, ordered with events (`test_nobody_gets_between_the_comparison_and_the_store`).

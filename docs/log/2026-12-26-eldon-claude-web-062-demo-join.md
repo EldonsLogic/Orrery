@@ -58,3 +58,11 @@ Four merges, one commit each: #1036 at cfa5f99c, #1093 at 42eb8c70, #1087 at 325
 - What a judge sees differently: such names, and questions in a direction that no figure answers, get the three buttons and no company figure; "VAT on purchases" and "VAT on sales" have their own figures; "when is INV-0003 due" gives the day; beside an Emirates ID the chat says that it did not read the rest. In the right direction «الموردان» (the two suppliers) no longer gets its figure, in 16 sentences of the table, and «كم عميل عليهم لنا» neither: the three buttons.
 - Tests: `services/studio/tests` 6,981 (6 min 12 s, four workers); `services/discovery` 3,736 (5 expected failures); the rehearsal of `evals` and `build_state` of `services/blueprint` 280; web unit 3,853, types and the build of the online demo passed, although `web/` is the same as at 746ebae5. "frappe" and "erpnext": 0 times in the 893 files of the build.
 - Not run: the image and the ten judges, a browser. The day as the figure of an invoice was read in the page's code, not seen on screen.
+
+## The last piece: #1036 at 0192fe09
+One more merge, no conflict; no other head had moved. This is the head that is pushed. Where it differs from the section above, this one counts.
+- By script, as before: no line from outside the sources but this log, no file missing. Fixtures written again: all four byte for byte the same.
+- 54 questions through the online app (English and Arabic, a signed-in judge, everything approved, an AI that always names the other side): none gets a figure of the wrong side, 13 did on 746ebae5. "Unpaid purchase invoices" now gives what we owe.
+- The table of who owes whom (1,146 sentences): 0 of the wrong direction; 437 right figures, 417 on 746ebae5. «الموردان» has its figure again; only «كم عميل عليهم لنا» (how many customers) gets the three buttons now.
+- Tests: `services/studio/tests` 7,239 (6 min 15 s, four workers); `services/discovery` 3,736 (5 expected failures); web unit 3,853, types, the build of the online demo; docs, hygiene, plan independence, lanes, task trail. "frappe" and "erpnext": 0 times in the 893 files of the build. `evals` and `services/blueprint` were not run again: nothing they use changed.
+- Known and left: when an AI names the other side no figure is shown, but its pick is still the first button.

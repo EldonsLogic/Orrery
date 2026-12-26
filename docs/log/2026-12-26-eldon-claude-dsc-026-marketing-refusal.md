@@ -21,6 +21,16 @@ The send gate now refuses marketing to a contact in Saudi Arabia or the UAE, or 
 - Before the change 12 of the new test cases failed; after it the connector suite passes (1,421).
 - Adding SA and AE to the list turns two tests red. Taking out the older check (send country equals contact country) turns one red.
 
+## Findings of the partner side's review at `576e437c0` (Claude Opus 5.6)
+Each was first shown on the code of `576e437c0`: a wrong key let an opted-out person through, a message signed 301 s ahead got 401, a slow name lookup went past the time limit, and the batch test passed with the country check taken off batches.
+- Medium, wrong key: every key version has a check value, written once when it is made (`key_rotation.record_key_check`). `gate.held_keys` compares it; a missing or wrong one stops the sends. One repeated byte counts as weak. The README says why the value gives away neither key nor address.
+- SNS time: judged after the signature. Signed and more than 300 s ahead is 503 with an alert; forged stays 401 whatever its time.
+- A complaint, unsubscribe or hard bounce whose claim is under a lost key stays open: 503, one alert, and no mail of that company until it is applied. The stop was added because otherwise the person who complained could be mailed while the event waits.
+- Country refusal: a batch test in which contacts, consents and the campaign all name Saudi Arabia, the UAE or no country.
+- One deadline for the whole certificate call, name lookup and TLS handshake included.
+- `EML-004` for the country refusal: README words only, as a new code is a contract change by both founders.
+- Old key versions never reach zero rows: in the README and as Q-998, open for both founders.
+
 ## Tokens or cost
 Unknown.
 

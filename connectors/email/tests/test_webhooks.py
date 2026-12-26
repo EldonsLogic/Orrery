@@ -18,11 +18,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, address_hash, execute_send  # noqa: E402
+from email_connector.gate import SendRefused, address_hash, execute_send, suppressed  # noqa: E402
+from email_connector.key_rotation import record_key_check  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
 from email_connector.memory_store import MemoryStore, StoreUnavailable  # noqa: E402
 from email_connector.webhook import dedup_key, receive_webhook  # noqa: E402
-from test_send_gate import CONFIG as SEND_CONFIG, KEY, OTHER, T, base, confirm, make_store, run  # noqa: E402
+from test_send_gate import CONFIG as SEND_CONFIG, KEY, OTHER, ROTATED, T, base, confirm, make_store, run  # noqa: E402
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 EP = "ep_9fQ2xLm7Zt"
@@ -535,7 +536,7 @@ def test_hard_bounce_for_unrecorded_send_suppresses_the_recipient_from_our_claim
     assert resend_refused(s) == "EML-005"
 
 
-@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all"])
+@pytest.mark.parametrize("weak", [None, b"", b"x", "synthetic-text-key-not-a-secret-at-all", b"synthetic-wrong-key-not-a-secret"])
 def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothing_itself(weak):
     scheme = "ecdsa_signed_timestamp"
     s = unrecorded(scheme)
@@ -547,8 +548,69 @@ def test_a_weak_key_beside_the_good_one_does_not_lose_a_bounce_and_matches_nothi
         [claim] = s.recipient_claims.values()
         claim.update(addressHashKeyId="key_v0", addressHash=address_hash(weak, A_ADDR))
         s.hash_keys[T] = {"key_v0": weak, "key_v1": KEY}
-        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 200
-        assert active(s) == [] and len(s.unmatched_email_events) == 1
+        assert receive(s, request(scheme, "bounced", when=LATE, to=A_ADDR)) == 503
+        assert active(s) == [] and s.unmatched_email_events == []
+
+
+def lost_claim_key(scheme):
+    """ct_a's send record failed, its claim is under key_v1, and that key is gone; key_v2 is current."""
+    s = unrecorded(scheme)
+    record_key_check(s, T, "key_v2", ROTATED)
+    s.hash_keys[T], s.hash_key_current[T] = {"key_v2": ROTATED}, "key_v2"
+    return s
+
+
+def held_back(store, tenant=T):
+    """Whether no answer about ct_a's address is given, so that nothing is sent (the last check before the claim)."""
+    try:
+        assert suppressed(store, tenant, A_ADDR, "marketing") is False
+        return False
+    except SendRefused as exc:
+        return exc.code == "unavailable"
+
+
+@pytest.mark.parametrize("etype,reason", [("complained", "complaint"), ("bounced", "hard_bounce")])
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_an_event_whose_claim_is_under_a_lost_key_stays_open_and_is_applied_once_the_key_is_back(scheme, etype, reason):
+    s = lost_claim_key(scheme)
+    assert not held_back(s)  # nobody opted out and no event waits
+    for n in range(3):
+        assert receive(s, request(scheme, etype, when=LATE, to=A_ADDR, mid="sbx_lost", nonce="n%d" % n)) == 503
+    [alert] = s.audit
+    assert (alert["code"], alert["addressHashKeyIds"], alert["alert"]) == ("optout_key_missing", ["key_v1"], True)
+    assert A_ADDR not in repr(s.audit) + repr(s.events_waiting_for_key)
+    assert active(s) == [] and s.unmatched_email_events == [] and s.dedup == {}
+    assert held_back(s) and resend_refused(s) == "unavailable"
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    assert held_back(s)  # the key is back, the event is not applied yet
+    later = NOW + timedelta(hours=167)  # the claim is out of the window by now, but not when the event first came
+    assert receive(s, request(scheme, etype, when=LATE, to=A_ADDR, mid="sbx_lost", signed_at=later), now=later) == 200
+    assert [e["contactRef"] for e in active(s, reason)] == ["ct_a"] and s.events_waiting_for_key == {}
+    assert resend_refused(s) == "EML-005"
+
+
+def test_an_open_event_holds_back_its_own_company_only_and_ends_when_no_send_of_ours_matches():
+    scheme = "sns_signature_v2"
+    s = lost_claim_key(scheme)
+    stranger = request(scheme, "complained", when=LATE, to="nobody@inbox.example.test", mid="sbx_lost")
+    assert receive(s, stranger) == 503 and held_back(s) and not held_back(s, OTHER)
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    assert receive(s, stranger) == 200 and audit_codes(s)[-1] == "EML-002" and len(s.unmatched_email_events) == 1
+    assert s.events_waiting_for_key == {} and not held_back(s)
+
+
+@pytest.mark.parametrize("change", ["claim too old", "claim of another company", "names nobody"])
+def test_an_event_that_no_lost_key_could_match_is_not_kept_open(change):
+    scheme = "sns_signature_v2"
+    s = lost_claim_key(scheme)
+    [(key, claim)] = s.recipient_claims.items()
+    if change == "claim too old":
+        claim["claimedAt"] = iso(NOW - timedelta(hours=169))
+    if change == "claim of another company":
+        s.recipient_claims = {(OTHER, *key[1:]): claim}
+    to = "not an address" if change == "names nobody" else A_ADDR
+    assert receive(s, request(scheme, "complained", when=LATE, to=to, mid="sbx_lost")) == 200
+    assert s.events_waiting_for_key == {} and audit_codes(s)[-1] == "EML-002"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

@@ -34,27 +34,40 @@ FETCHES, FETCHES_EACH = 16, 2  # at the same time, in all and for one tenant: fo
 KEEP, KEPT = timedelta(hours=24), 16  # how long, and how many, trusted certificates are remembered
 
 
-def https_get(host, path):
-    """The body of ``https://host/path``: status 200 only, no redirect, bounded in size and time, else unavailable."""
-    conn = http.client.HTTPSConnection(host, timeout=STEP_SECONDS, context=ssl.create_default_context())
-    timer = None
+def _fetch(conn, path, end, bodies):
+    """Put the body of a usable answer into ``bodies``, or nothing."""
     try:
         conn.connect()
-        end = time.monotonic() + TOTAL_SECONDS
-        timer = threading.Timer(TOTAL_SECONDS, conn.sock.shutdown, [socket.SHUT_RDWR])
-        timer.daemon = True
-        timer.start()
+        if time.monotonic() >= end:  # https_get has given up already and had no connection to cut
+            return
         conn.request("GET", path)
         answer = conn.getresponse()  # http.client never follows a redirect
         body = answer.read(MAX_ANSWER + 1)
         if answer.status == 200 and len(body) <= MAX_ANSWER and not answer.length and time.monotonic() < end:
-            return body
-    except (OSError, ValueError, http.client.HTTPException, RuntimeError):  # the last: no thread for the timer
+            bodies.append(body)
+    except (OSError, ValueError, http.client.HTTPException):
         pass
     finally:
-        if timer is not None:
-            timer.cancel()
         conn.close()
+
+
+def https_get(host, path):
+    """The body of ``https://host/path``: status 200 only, no redirect, bounded in size and time, else unavailable.
+
+    The time holds for the whole call, name lookup and TLS handshake included. No name lookup can be cut short, so
+    the call runs in a thread of its own: one that is late is cut off if it is connected, and else ends by itself.
+    """
+    conn = http.client.HTTPSConnection(host, timeout=STEP_SECONDS, context=ssl.create_default_context())
+    end, bodies = time.monotonic() + TOTAL_SECONDS, []
+    worker = threading.Thread(target=_fetch, args=(conn, path, end, bodies), daemon=True)
+    try:
+        worker.start()
+        worker.join(max(0, end - time.monotonic()))
+        if bodies:
+            return bodies[0]
+        conn.sock.shutdown(socket.SHUT_RDWR)
+    except (OSError, AttributeError, RuntimeError):  # not connected, closed already, or no thread to be had
+        pass
     raise VerificationUnavailable("no usable answer")
 
 

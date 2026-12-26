@@ -1,14 +1,25 @@
 """Moving the suppression list to a new address-hash key (contract section 7, secrets-management S27).
 
-The platform's key job adds the new version and makes it current; both versions are held during the overlap, and
+The platform's key job makes the new version, writes its check value (``record_key_check``), then holds the key and
+makes it current; both versions are held during the overlap, and
 every lookup checks both, so nobody who opted out is mailed. ``rehash_suppressions`` then moves the entries.
 ``rows_per_version`` tells that job which versions are still in use: only it retires and destroys a version, after it
 has also checked the backups that name it.
 """
 
-from .gate import address_hash, current_key, held_keys, single_address
+from .gate import address_hash, current_key, held_keys, key_check, single_address, usable_key
 
 HASHED = ("suppressions", "recipient_claims", "provider_messages", "unsubscribe_tokens")
+
+
+def record_key_check(store, tenant, version, key):
+    """Write the check value of a key version that was just made, before the key is held. True if it was written.
+
+    Once only: a version that has one keeps it, so a wrong key put back later never becomes the right one.
+    """
+    if not usable_key(key):
+        raise ValueError("not a usable key")
+    return store.claim("hash_key_checks", (tenant, version), key_check(tenant, version, key), None)
 
 
 def _chains(rows):

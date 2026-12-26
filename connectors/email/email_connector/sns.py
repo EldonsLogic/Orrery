@@ -22,13 +22,10 @@ AHEAD = timedelta(seconds=300)
 EXPECTED_FOR = timedelta(hours=48)  # Amazon's confirmation token lives two days (API_Subscribe.html, 2026-12-24)
 
 
-def envelope(body, topic_arn, now, keep_hours):
+def envelope(body, topic_arn, now):
     """(fields, signer, signed bytes) of a message for the pinned topic, not yet verified; else Unverified.
 
     ``signer`` holds no address from the message: the region is the pinned topic's, only the file name is read.
-    The replay memory holds a message id for ``keep_hours`` from its first delivery, when the signed time could be
-    ``AHEAD`` of our clock: an older message than that allows is refused, as its id may be forgotten. Amazon
-    retries for an hour at most (sns-message-delivery-retries.html, 2026-12-24).
     """
     topic = TOPIC.fullmatch(topic_arn) if isinstance(topic_arn, str) else None
     if topic is None:
@@ -43,9 +40,23 @@ def envelope(body, topic_arn, now, keep_hours):
     if (env["SignatureVersion"] != "2" or certificate is None or certificate[1] != topic[1]
             or not hmac.compare_digest(env["TopicArn"].encode(), topic_arn.encode())):
         raise Unverified()
-    if not -AHEAD <= now - when(env["Timestamp"]) <= timedelta(hours=keep_hours) - AHEAD:
-        raise Unverified()
     return env, (topic[1], certificate[2], now), "".join("%s\n%s\n" % (n, env[n]) for n in names).encode()
+
+
+def check_time(env, now, keep_hours):
+    """The signed time of a message whose signature is right.
+
+    More than ``AHEAD`` in the future: Amazon signed it, so our own clock runs behind. That is no refusal: it is
+    answered 503 with an alert, and Amazon sends it again. The replay memory holds a message id for ``keep_hours``
+    from its first delivery, when the signed time could be ``AHEAD`` of our clock: an older message than that allows
+    is refused, as its id may be forgotten. Amazon retries for an hour at most (sns-message-delivery-retries.html,
+    2026-12-24).
+    """
+    age = now - when(env["Timestamp"])
+    if age < -AHEAD:
+        raise VerificationUnavailable("our clock is behind")
+    if age > timedelta(hours=keep_hours) - AHEAD:
+        raise Unverified()
 
 
 def expect_subscription(store, tenant, connection, now):

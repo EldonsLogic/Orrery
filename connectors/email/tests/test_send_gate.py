@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from email_connector.gate import (SendRefused, address_hash, execute_send, payload_hash,  # noqa: E402
                                   recipient_set_hash, sha256_of)
+from email_connector.key_rotation import record_key_check  # noqa: E402
 from email_connector.memory_store import MemoryStore  # noqa: E402
 from email_connector.render import template_hash  # noqa: E402
 from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  # noqa: E402
@@ -19,6 +20,7 @@ T, OTHER = "t_alpha", "t_beta"
 CONFIG = {"unsubscribe_host": "unsub.example.test",
           "clock": lambda: datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)}  # fixed send time for tests
 KEY = b"synthetic-first-key-not-a-secret"
+ROTATED = b"synthetic-rotated-key-not-a-secret"
 # Template revisions (EML-009, EML-017): typed parts, params fill labelled body slots only.
 PROMO = {"subject": "December offers", "body": [
     {"text": "Hello "}, {"slot": 0}, {"text": ", see "}, {"link": "https://shop.example.test/offers"},
@@ -40,6 +42,7 @@ def make_store():
         s.domain_warmups[(t, "news.example.test")] = {"state": "warming", "marketingDailyCap": 50}
         s.hash_keys[t] = {"key_v1": KEY}
         s.hash_key_current[t] = "key_v1"
+        record_key_check(s, t, "key_v1", KEY)
         s.users[(t, "usr_sender")] = {"human": True}
         s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
@@ -188,7 +191,8 @@ def test_consent_of_other_tenant_does_not_count():
 
 def test_suppressed_recipient_refused_under_any_held_key_and_invalid_lift_not_honoured():
     s = make_store()
-    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key-not-a-secret"}
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    record_key_check(s, T, "key_v2", ROTATED)
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
              "addressHash": address_hash(KEY, " CT_A@inbox.example.test"), "scope": "marketing", "supersedes": None}
     s.suppressions.append(entry)
@@ -591,7 +595,8 @@ def test_provider_without_usable_message_id_is_refused_and_not_resent():
 
 def test_send_record_uses_the_explicit_current_key_not_dict_order():
     s = make_store()
-    s.hash_keys[T] = {"key_v2": b"synthetic-rotated-key-not-a-secret", "key_v1": KEY}  # v1 current though listed last
+    s.hash_keys[T] = {"key_v2": ROTATED, "key_v1": KEY}  # v1 current though listed last
+    record_key_check(s, T, "key_v2", ROTATED)
     run(s, confirm(s, base("transactional")))
     [record] = s.provider_messages.values()
     assert record["addressHashKeyId"] == "key_v1"
@@ -692,6 +697,17 @@ def test_batch_skips_and_counts_recipients_in_a_country_not_allowed():
     del s.contacts[(T, "ct_c")]["country"]
     result, provider = run(s, confirm(s, base(mode="campaign_batch")))
     assert result == {"sent": ["ct_x"], "skipped": {"EML-004": 3}} and len(provider.outbox) == 1
+
+
+@pytest.mark.parametrize("country", ["SA", "AE", None])
+def test_a_batch_that_names_the_country_not_allowed_itself_mails_nobody(country):
+    """Contacts, consents and the campaign all name ``country``, so only the country itself can refuse."""
+    s = make_store()
+    for row in [s.contacts[(T, c)] for c in ("ct_a", "ct_b", "ct_c", "ct_x")] + s.consents:
+        row["country"] = country
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    result, provider = run(s, confirm(s, dict(base(mode="campaign_batch"), country=country)))
+    assert result == {"sent": [], "skipped": {"EML-004": 4}} and provider.outbox == []
 
 
 @pytest.mark.parametrize("country", ["SA", "AE", "EG", "XX", None])

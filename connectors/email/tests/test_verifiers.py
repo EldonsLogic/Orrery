@@ -518,6 +518,8 @@ def test_the_fetch_stops_a_slow_answer(server, monkeypatch, path):
     monkeypatch.setattr(verifiers, "TOTAL_SECONDS", 0.6)
     start = time.monotonic()
     assert unavailable(server[0], path) and time.monotonic() - start < 1.4
+    time.sleep(0.2)
+    assert not [t for t in threading.enumerate() if "(_fetch)" in t.name]  # cut off, not left to run on
 
 
 def test_an_answer_after_the_time_limit_is_refused_also_when_the_cut_looks_like_its_end(server, monkeypatch):

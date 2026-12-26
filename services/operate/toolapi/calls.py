@@ -295,6 +295,8 @@ class ToolCallService:
                 raise Denied("no_answer")
         except Denied as d:
             seen["denied_by"] = d.reason
+            if d.role_ids is not None:
+                seen["role_ids"] = d.role_ids
             raise
         except Exception:
             seen["denied_by"] = "check_failed"

@@ -75,7 +75,7 @@ def test_a_hidden_field_of_a_row_is_not_written_and_not_named(bp, tmp_path, how)
     mark(bp, how, "unit_price")
     w = world(bp, tmp_path)
     r = w.call("rep", "sales_order.create", order(w))
-    assert code(r) == "permission_denied" and r["error"]["details"] == {} and why(w) == "field_hidden"
+    assert code(r) == "invalid_arguments" and r["error"]["details"] == {"fields": ["/lines/0"]} and why(w) == "field_hidden"
     assert w.data.calls == [] and code(w.call("boss", "sales_order.create", order(w))) == "ok"
 
 
@@ -112,7 +112,8 @@ def test_a_computed_field_of_a_row_does_not_stop_a_change(bp, tmp_path):
 def test_all_rows_can_be_hidden_or_locked_at_once(bp, tmp_path, how):
     mark(bp, how, "lines", eid="sales_order")
     w = world(bp, tmp_path)
-    assert code(w.call("rep", "sales_order.create", order(w))) == "permission_denied" and w.data.calls == []
+    assert code(w.call("rep", "sales_order.create", order(w))) != "ok" and w.data.calls == []
+    assert why(w) == ("field_hidden" if how == "hiddenFields" else "field_read_only")
     assert ("lines" in w.call("rep", "sales_order.get", {"id": "SO"})["result"]) is (how == "readOnlyFields")
 
 
@@ -132,6 +133,121 @@ def test_the_minimal_sample_hides_the_price_on_an_order_line_from_the_keeper(min
     w.member("keeper", "warehouse_keeper")
     w.data.put("sales_order", "SO", places=("main_warehouse",), lines=[{"item_name": "Pen", "selling_price": PRICE}])
     assert w.call("keeper", "sales_order.get", {"id": "SO"})["result"]["lines"] == [{"item_name": "Pen"}]
+
+
+PAYS = {"buying_price": ("money", PRICE), "margin_rate": ("percent", "40"), "supplier_name": ("string", "Pens Ltd")}
+
+
+def bought(mini, folder):
+    """The minimal plan, whose order lines are made of the item, with what the company pays added to the item."""
+    item = entity(mini, "item")
+    item["fields"] += [{"id": f, "type": t, "labels": item["labels"]} for f, (t, _) in PAYS.items()]
+    item["relations"] = [{"id": "sources", "kind": "reference", "cardinality": "many", "target": "customer"}]
+    w = World(mini, folder)
+    for who, *held in (("rep", "sales_rep"), ("keeper", "warehouse_keeper"), ("boss", "owner"), ("books", "accountant")):
+        w.member(who, *held)
+    paid = {**{f: v for f, (_, v) in PAYS.items()}, "sources": ["X"]}
+    w.data.put("customer", "X", owner="rep")
+    w.data.put("item", "PEN", item_name="Pen", selling_price=PRICE, **paid)
+    w.data.put("sales_order", "SO", owner="rep", places=("main_warehouse",),
+               lines=[{"item_name": "Pen", "selling_price": PRICE, **paid}] * 2)
+    return w, {"item_name", "selling_price"}, {"item_name", "selling_price", *paid}
+
+
+def test_what_the_company_pays_stays_out_of_rows_made_of_the_item(mini, tmp_path):
+    """As on `item.get` and `item.list`: a narrow scope never gets it, also when the plan has no rule for it."""
+    w, plain, everything = bought(mini, tmp_path)
+
+    def lines(who, tool, args):
+        r = w.call(who, tool, args)
+        assert code(r) == "ok", (who, tool, r)
+        return [set(x) for x in (r["result"]["rows"][0] if tool.endswith("list") else r["result"])["lines"]]
+    change = args_for(w.tool("sales_order.update"), rid="SO")
+    for tool, args in (("sales_order.get", {"id": "SO"}), ("sales_order.list", {}), ("sales_order.update", change)):
+        assert lines("rep", tool, args) == [plain] * 2 and lines("boss", tool, args) == [everything] * 2, tool
+    assert lines("keeper", "sales_order.get", {"id": "SO"}) == [plain - {"selling_price"}] * 2
+    assert set(w.call("rep", "item.get", {"id": "PEN"})["result"]) == {"id", "version", *plain}
+    assert lines("books", "sales_order.get", {"id": "SO"}) == [everything] * 2
+
+
+def test_who_reads_items_with_a_narrow_scope_gets_no_buying_price_on_an_order_either(mini, tmp_path):
+    """The accountant reads orders of the whole company and no items; a second role gives the items, for one's own only."""
+    mini["roles"].append({**copy.deepcopy(role(mini, "sales_rep")), "id": "item_reader",
+                          "permissions": [{"entity": "item", "actions": ["read"]}]})
+    w, plain, everything = bought(mini, tmp_path)
+    w.member("both", "accountant", "item_reader")
+    assert not set(PAYS) & set(w.call("both", "item.get", {"id": "PEN"})["result"])
+    assert set(w.call("both", "sales_order.get", {"id": "SO"})["result"]["lines"][0]) == plain
+    assert code(w.call("both", "sales_order.export", args_for(w.tool("sales_order.export")))) == "permission_denied"
+    assert set(w.call("books", "sales_order.get", {"id": "SO"})["result"]["lines"][0]) == everything
+
+
+def test_who_may_not_read_items_is_judged_by_the_scope_on_the_order(mini, tmp_path):
+    rep = role(mini, "sales_rep")
+    rep["permissions"] = [p for p in rep["permissions"] if p["entity"] != "item"]
+    w, plain, _ = bought(mini, tmp_path)
+    assert code(w.call("rep", "item.get", {"id": "PEN"})) == "permission_denied"
+    assert set(w.call("rep", "sales_order.get", {"id": "SO"})["result"]["lines"][0]) == plain
+
+
+def test_what_the_company_pays_is_not_written_into_such_rows(mini, tmp_path):
+    w, _, _ = bought(mini, tmp_path)
+    line = {"item_code": "P", "item_name": "Pen", "unit": w.tool("sales_order.create")["input_schema"]["properties"]["lines"][
+        "items"]["properties"]["unit"]["enum"][0]}
+    args = {**args_for(w.tool("sales_order.create"), links=lambda e: "X"), "lines": [line]}
+    assert code(w.call("rep", "sales_order.create", args)) == "ok"
+    change = {**args_for(w.tool("sales_order.update"), rid="SO"), "lines": [line]}
+    w.data.calls.clear()
+    assert code(w.call("rep", "sales_order.create", {**args, "lines": [{**line, "buying_price": PRICE}]})) != "ok"
+    assert why(w) == "field_hidden" and w.data.calls == []
+    assert code(w.call("rep", "sales_order.update", change)) == "permission_denied" and why(w) == "rows_incomplete"
+    assert w.data.calls == [] and code(w.call("boss", "sales_order.update", change)) == "ok"
+
+
+def test_the_answer_to_a_change_of_ones_own_item_shows_no_more_than_reading_it(mini, tmp_path):
+    held = role(mini, "sales_rep")["permissions"]
+    next(p for p in held if p["entity"] == "item")["actions"] = ["read", "create", "update"]
+    w, _, _ = bought(mini, tmp_path)
+    w.data.put("item", "OWN", owner="rep", item_name="Pen", buying_price=PRICE, sources=["X"])
+    change = args_for(w.tool("item.update"), rid="OWN")
+    for tool, args in (("item.get", {"id": "OWN"}), ("item.update", change), ("item.update", {**change, "buying_price": PRICE})):
+        r = w.call("rep", tool, args)
+        assert code(r) == "ok" and set(r["result"]) == {"id", "version", "item_name"}, tool
+    w.data.put("item", "OWN", owner="boss", item_name="Pen", buying_price=PRICE)
+    assert "buying_price" in w.call("boss", "item.update", change)["result"]
+
+
+def test_rows_hold_no_further_rows_and_a_link_shows_only_an_id(mini):
+    """So one level is enough: the plan format has no other way to put fields of an item into a document."""
+    entity(mini, "item")["relations"] = [{"id": "offers", "kind": "child_table", "cardinality": "many", "target": "customer"}]
+    assert {i.code for i in generate_tool_api(mini).errors} == {"TAPI-REF-002"}
+    entity(mini, "item")["relations"] = []
+    entity(mini, "sales_invoice")["relations"] = [{"id": "sold", "kind": "reference", "cardinality": "many", "target": "item"}]
+    get = next(t for t in generate_tool_api(mini).tools if t["name"] == "sales_invoice.get")
+    sold = get["output_schema"]["properties"]["sold"]
+    assert sold["items"]["type"] == "string" and "properties" not in sold["items"] and "x-rows-of" not in sold
+
+
+@pytest.mark.parametrize("name", [None, "", "Item", ["item"]])
+def test_rows_that_do_not_say_what_they_are_made_of_are_refused(mini, tmp_path, name):
+    w = World(mini, tmp_path)
+    w.member("boss", "owner")
+    w.data.put("sales_order", "SO")
+    defs = generate_tool_api(mini).definition_set()
+    assert check_tool_api(defs) == []
+    for tools in (defs["tools"], w.plans["t-a"].tools):
+        for t in tools:
+            record = t["output_schema"]["properties"].get("rows", {}).get("items") or t["output_schema"]
+            if t["entity"] == "sales_order" and "lines" in record["properties"]:
+                record["properties"]["lines"]["x-rows-of"] = name
+                if name is None:
+                    del record["properties"]["lines"]["x-rows-of"]
+    assert "TAPI-SHAPE-005" in {i.code for i in check_tool_api(defs)}
+    if name == "Item":
+        return  # text that is no entity id: only the check of the stored set can tell
+    w.service = w.make_service(w.plans["t-a"].tools)
+    assert code(w.call("boss", "sales_order.get", {"id": "SO"})) == "permission_denied" and why(w) == "tool_unreadable"
+    assert w.data.calls == []
 
 
 @pytest.mark.parametrize("how", ["hiddenFields", "readOnlyFields"])
@@ -169,7 +285,7 @@ def test_a_field_one_role_hides_stays_hidden_in_every_answer(bp, tmp_path):
         assert "vat_number" in w.call("books", tool, a)["result"]
         assert "vat_number" not in w.call("both", tool, a)["result"]
     w.data.calls.clear()
-    assert code(w.call("both", "customer.update", {**args, "vat_number": "1"})) == "permission_denied" and w.data.calls == []
+    assert code(w.call("both", "customer.update", {**args, "vat_number": "1"})) == "invalid_arguments" and w.data.calls == []
     assert code(w.call("both", "customer.export", args_for(w.tool("customer.export")))) == "permission_denied"
     report = next(r["id"] for r in bp["reports"] if "accountant" in r["visibleToRoles"] and "auditor" not in r["visibleToRoles"])
     assert code(w.call("books", "report.run", {"report_id": report})) == "ok"
@@ -269,7 +385,7 @@ def test_the_shared_item_never_shows_what_the_company_pays(bp, tmp_path):
     for args in asked:
         assert code(w.call("boss", "item.list", args)) == "ok", args
         r = w.call("rep", "item.list", args)
-        assert code(r) == "permission_denied" and r["error"]["details"] == {}, args  # neither a filter nor an order tells it
+        assert code(r) == "invalid_arguments" and why(w) == "field_hidden", args  # neither a filter nor an order tells it
     assert len(w.data.calls) == len(asked) and code(w.call("rep", "item.list", {"order_by": {"field": "colour"}})) == "ok"
 
 
@@ -279,7 +395,7 @@ def test_the_shared_item_never_shows_what_the_company_pays(bp, tmp_path):
 def test_a_shape_that_is_not_plain_stays_out_of_a_shared_record(shape):
     """Also under a listed number's name: the value of the stock is not the stock."""
     props = {"id": {"type": "string", "pattern": "x"}, "total_stock": shape, "colour": shape, "unit": {"type": "string"}}
-    assert _paid({"output_schema": {"properties": props}}) == {"total_stock", "colour"}
+    assert _paid({"properties": props}) == {"total_stock", "colour"}
 
 
 def test_two_roles_with_different_scopes_share_the_item_list(bp, tmp_path):
@@ -289,3 +405,31 @@ def test_two_roles_with_different_scopes_share_the_item_list(bp, tmp_path):
     r = w.call("two", "item.get", {"id": "PEN"})
     assert code(r) == "ok" and set(r["result"]) == {"id", "version", "item_name"}  # the price is hidden from one of them
     assert code(w.call("two", "sales_order.get", {"id": "SO"})) == "permission_denied"
+
+
+# ---- a field one may not know, and a field that is not there ------------------------------------------------------------
+def test_a_hidden_field_is_refused_like_one_that_does_not_exist(bp, tmp_path):
+    mark(bp, "hiddenFields", "unit_price")
+    w = world(bp, tmp_path)
+    customer = args_for(w.tool("customer.update"), rid="X")
+    line = {"item": "X", "quantity": "1"}
+    for tool, hidden, unknown, field in (
+            ("customer.update", {**customer, "credit_limit": PRICE}, {**customer, "credit_limits": PRICE}, ""),
+            ("sales_order.create", {**order(w), "lines": [{**line, "unit_price": PRICE}]},
+             {**order(w), "lines": [{**line, "unit_prices": PRICE}]}, "/lines/0"),
+            ("item.list", {"order_by": {"field": "cost_price"}}, {"order_by": {"field": "cost_prices"}}, "/order_by/field"),
+            ("item.list", {"filter": [{"field": "cost_price", "op": "eq", "value": "1"}]},
+             {"filter": [{"field": "cost_prices", "op": "eq", "value": "1"}]}, "/filter/0/field")):
+        one, other = (w.call("rep", tool, a) for a in (hidden, unknown))
+        assert one["error"] == other["error"] and one["error"]["details"] == {"fields": [field]}, tool
+    assert w.data.calls == []
+
+
+def test_a_platform_answer_keeps_only_what_the_tool_declares(bp, tmp_path):
+    w = world(bp, tmp_path)
+    w.member("books", "accountant")
+    report = next(r["id"] for r in bp["reports"] if "accountant" in r["visibleToRoles"])
+    w.data.result = {"report_id": report, "rows": [{"total": "1"}], "engine_secret": "x", "_debug": {"sql": "select"}}
+    assert w.call("books", "report.run", {"report_id": report})["result"] == {"report_id": report, "rows": [{"total": "1"}]}
+    w.data.result = [{"total": "1"}]
+    assert code(w.call("books", "report.run", {"report_id": report})) == "permission_denied" and why(w) == "result_unreadable"

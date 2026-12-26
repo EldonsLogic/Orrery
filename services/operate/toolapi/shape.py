@@ -77,6 +77,20 @@ def _field_list(v) -> bool:
             and all(len(x.split(".")) <= 2 and all(_ID.match(i) for i in x.split(".")) for x in v))
 
 
+def _row_tables(t, props: dict, add, p) -> None:
+    """Each table of rows inside the record says which entity its rows are made of (0.3.0): who may see a field depends on
+    it. The `rows` of a list are the records themselves."""
+    if str(t.get("name")).endswith(".list"):
+        rows = props.get("rows")
+        record = rows.get("items") if isinstance(rows, dict) else None
+        props, p = record.get("properties") if isinstance(record, dict) else None, f"{p}/rows/items/properties"
+    for name, s in (props if isinstance(props, dict) else {}).items():
+        items = s.get("items") if isinstance(s, dict) else None
+        made_of = s.get("x-rows-of") if isinstance(s, dict) else None
+        if isinstance(items, dict) and "properties" in items and not (isinstance(made_of, str) and _ID.match(made_of)):
+            add("TAPI-SHAPE-005", f"{p}/{name}/x-rows-of", "must name the entity the rows are made of")
+
+
 def _keys(obj, want, add, p, what) -> bool:
     if not isinstance(obj, dict):
         add("TAPI-SHAPE-005", p, f"{what} must be an object")
@@ -195,6 +209,8 @@ def check_tool_shape(t: dict, add, p: str) -> None:
     out = t.get("output_schema")
     if not isinstance(out, dict) or out.get("type") != "object" or not isinstance(out.get("properties", {}), dict):
         add("TAPI-SCHEMA-002", p + "/output_schema", "output_schema must be an object schema")
+    elif t.get("entity") is not None:
+        _row_tables(t, out.get("properties", {}), add, p + "/output_schema/properties")
     roles = _requires(t, add, p)
     if t.get("entity") is None:
         if "requires_by_value" in want:

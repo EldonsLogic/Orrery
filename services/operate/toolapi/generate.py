@@ -189,7 +189,7 @@ class _Gen(TransitionTools, PlatformTools):
                 if rel.get("required"):
                     arr_in["minItems"] = 1
                 ip[rid] = arr_in
-                op[rid] = {"type": "array", "items": item_out}
+                op[rid] = {"type": "array", "items": item_out, "x-rows-of": rel["target"]}  # read by authorize.py
                 if rel.get("required"):
                     ir.append(rid)
             else:

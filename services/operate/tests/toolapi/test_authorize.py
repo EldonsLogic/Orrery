@@ -2,12 +2,13 @@
 
 Each guard in `authorize.py` and `controlplane.py` has a test that fails without it: here, in `test_authorize_fields.py`,
 `test_authorize_agents.py` or in the table test."""
+import ast
 import copy
 import dataclasses
 import re
 
 import pytest
-from authz_world import World, args_for, code
+from authz_world import OPERATE, World, args_for, code
 
 from identity import TenantState
 from identity.models import TenantStatus
@@ -51,11 +52,33 @@ def test_a_role_written_into_the_request_gives_nothing(w):
     r = w.call("rep", "purchase_order.list", {}, role_ids=("owner", "general_manager"))
     assert code(r) == "permission_denied" and w.data.calls == []
     rec = w.audit.records[-1]
-    assert (rec["roles_loaded"], rec["role_ids"], rec["claimed_role_ids"]) == (False, [], ["owner", "general_manager"])
+    assert (rec["roles_loaded"], rec["role_ids"], rec["claimed_role_ids"]) == (True, ["sales_rep"], ["owner", "general_manager"])
     ok = w.call("rep", "customer.get", {"id": "MINE"}, role_ids=("owner",))
     assert code(ok) == "ok" and "credit_limit" not in ok["result"]
     rec = w.audit.records[-1]
     assert (rec["roles_loaded"], rec["role_ids"], rec["claimed_role_ids"]) == (True, ["sales_rep"], ["owner"])
+
+
+def test_the_audit_record_holds_every_role_that_was_loaded(w):
+    """Also for a denial after the roles were read, and also the roles that did not give the tool (contract section 8)."""
+    def loaded():
+        return w.audit.records[-1]["roles_loaded"], w.audit.records[-1]["role_ids"], why(w)
+    w.call("rep", "purchase_order.list", {})
+    assert loaded() == (True, ["sales_rep"], "role")
+    w.call("rep", "customer.get", {"id": "HERS"})
+    assert loaded() == (True, ["sales_rep"], "record")
+    w.member("two", "auditor", "owner")
+    assert code(w.call("two", "customer.get", {"id": "MINE"})) == "ok" and loaded() == (True, ["auditor", "owner"], None)
+    w.data.down = True
+    w.call("rep", "customer.get", {"id": "MINE"})
+    assert loaded() == (True, ["sales_rep"], "check_failed")
+    w.data.down = False
+    w.member("rep")
+    w.call("rep", "customer.get", {"id": "MINE"})
+    assert loaded() == (True, [], "role")  # asked, and there are none
+    w.resolver.roles[("t-a", "rep")] = OSError("down")
+    w.call("rep", "customer.get", {"id": "MINE"})
+    assert loaded() == (False, [], "caller")
 
 
 def test_another_persons_user_id_is_refused(w):
@@ -258,6 +281,33 @@ def test_a_place_that_belongs_to_no_branch_is_outside_every_branch(bp, tmp_path)
     assert code(world.call("branch", "sales_order.create", order(world, warehouse="wh_jeddah"))) == "ok"
 
 
+def test_every_place_of_a_record_has_to_fit(bp, tmp_path):
+    """An order names a branch and a warehouse. The keeper of a warehouse sees it only with the branch above that one."""
+    next(r for r in bp["roles"] if r["id"] == "warehouse_keeper")["scope"]["values"] = ["wh_jeddah"]
+    bp["locations"].append({"id": "desk", "kind": "department", "parent": "branch_jeddah", "labels": {"ar": "قسم", "en": "Desk"}})
+    world = World(bp, tmp_path)
+    world.member("keeper", "warehouse_keeper")
+    for i, (places, answer) in enumerate((
+            (("wh_jeddah",), "ok"), (("wh_jeddah", "branch_jeddah"), "ok"), (("wh_jeddah", "hq_riyadh"), "not_found"),
+            (("wh_jeddah", "branch_jeddah", "hq_riyadh"), "not_found"), (("wh_jeddah", "desk"), "not_found"),
+            (("branch_jeddah",), "not_found"), ((), "not_found"))):
+        world.data.put("sales_order", f"SO-{i}", places=places)
+        assert code(world.call("keeper", "sales_order.get", {"id": f"SO-{i}"})) == answer, places
+
+
+def test_the_live_feed_has_no_place_rule_of_its_own():
+    """ADR-0153 item 12: one rule for places and one record reader. Red as soon as the feed's rights (#1013) and this
+    authorizer are in one tree and the feed still decides by itself: the pull request that merges second brings them
+    together, by asking `toolapi.authorize` and by reading the places from `RecordFacts`."""
+    feed = OPERATE / "agui" / "rights.py"
+    if not feed.is_file():
+        return
+    tree = list(ast.walk(ast.parse(feed.read_text(encoding="utf-8"))))
+    assert any(isinstance(n, ast.ImportFrom) and n.module == "toolapi.authorize" for n in tree), "asks no shared rule"
+    assert not [n.lineno for n in tree if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "places"], \
+        "keeps the places of a record in a form of its own"
+
+
 def test_a_transfer_needs_both_warehouses(bp, tmp_path):
     keeper = next(r for r in bp["roles"] if r["id"] == "warehouse_keeper")
     keeper["scope"]["values"] = ["wh_jeddah"]
@@ -337,7 +387,7 @@ def test_hidden_fields_are_neither_written_nor_shown(w):
     if "credit_limit" in w.tool("customer.update")["input_schema"]["properties"]:
         w.data.calls.clear()
         refused = w.call("rep", "customer.update", args)
-        assert code(refused) == "permission_denied" and refused["error"]["details"] == {} and w.data.calls == []
+        assert code(refused) == "invalid_arguments" and refused["error"]["details"] == {"fields": [""]} and w.data.calls == []
 
 
 def test_a_field_the_role_may_only_read_is_refused_by_name(bp, tmp_path):

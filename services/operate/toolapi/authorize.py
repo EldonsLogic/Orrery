@@ -14,7 +14,8 @@ someone can prove the scope was applied: an export with a narrower scope than th
 (ADR-0039 item 23), and every platform tool (reports, metrics, approval lists) for such a caller.
 
 A field rule counts on the record and on the rows inside it (`lines.unit_price`). What one of the caller's roles hides
-stays hidden, whichever role gives the tool. The item list is shared: whoever may read items reads all of them (`SHARED`)."""
+stays hidden, whichever role gives the tool. The item list is shared: whoever may read items reads all of them (`SHARED`).
+What a narrow scope does not get of a shared record, it does not get either in the rows of a document made of it."""
 from __future__ import annotations
 
 import copy
@@ -26,7 +27,7 @@ from .classify import tokens
 from .result import canonical
 from .transition_call import narrow_transition
 
-CODES = ("permission_denied", "not_found", "unauthenticated")
+CODES = ("permission_denied", "not_found", "unauthenticated", "invalid_arguments")
 PLACES = ("branch", "warehouse", "department")
 # Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
 # lists stay out until a plan can say which prices are buying prices or one customer's own.
@@ -40,17 +41,20 @@ _PAID = frozenset({"cost", "costs", "buy", "buying", "purchase", "purchasing", "
 
 
 class Denied(Exception):
-    """`code` and `fields` (pointers the caller sent) reach the caller; `reason` goes to the audit record only."""
+    """`code` and `fields` (pointers the caller sent) reach the caller; `reason` goes to the audit record only, and so do
+    `role_ids`: the roles that were loaded before the denial, None when they were not."""
 
-    def __init__(self, reason: str, code: str = "permission_denied", fields=()):
+    def __init__(self, reason: str, code: str = "permission_denied", fields=(), role_ids: tuple | None = None):
         super().__init__(reason)
+        self.role_ids = role_ids
         self.reason, self.code, self.fields = reason, code if code in CODES else "permission_denied", tuple(fields)
 
 
 @dataclass(frozen=True)
 class Allowed:
     """`tool` holds only the caller's own roles and scope: the engine port applies `requires.scopes_by_role` to every
-    read. `disclose` turns the engine's answer into what this caller may see, or raises `Denied`."""
+    read. `role_ids` are all the roles that were loaded, for the audit record. `disclose` turns the engine's answer into
+    what this caller may see, or raises `Denied`."""
     tool: dict
     role_ids: tuple
     disclose: Callable
@@ -132,12 +136,12 @@ def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
     return None if isinstance(value, (dict, list, tuple)) else value
 
 
-def _paid(tool: dict) -> set:
-    """Fields of a shared record that could tell what the company pays, or whom. Plain are text, choices, dates and yes or
-    no; money, other numbers, links, files (all with a pattern or no text at all) and rows are not."""
+def _paid(record: dict) -> set:
+    """Fields of a shared record (its schema) that could tell what the company pays, or whom. Plain are text, choices,
+    dates and yes or no; money, other numbers, links, files (all with a pattern or no text at all) and rows are not."""
     def plain(f: str, s: dict) -> bool:
         return s.get("type") == "boolean" or s.get("type") == "string" and ("pattern" not in s or f in _NUMBERS)
-    return {f for f, s in tool["output_schema"]["properties"].items()
+    return {f for f, s in record["properties"].items()
             if f not in _KEPT and (not plain(f, s) or set(tokens(f)) & _PAID)}
 
 
@@ -153,16 +157,18 @@ class ToolAuthorizer:
         return self._decide(req, tool, stored)
 
     def _decide(self, req, tool, stored) -> Allowed:
+        held = None
         try:
             held = self._access.role_ids(req)
             plan = self._plans(req.tenant_id)
             if type(plan) is not AppliedPlan or plan.tenant_id != req.tenant_id:
                 raise Denied("plan_unreadable")
             return _Check(req, plan, held, self._records).run(tool, stored)
-        except Denied:
+        except Denied as d:
+            d.role_ids = d.role_ids if held is None else held
             raise
         except Exception:
-            raise Denied("check_failed") from None  # a store that is down, a shape we cannot read, a bug
+            raise Denied("check_failed", role_ids=held) from None  # a store that is down, a shape we cannot read, a bug
 
 
 class _Check:
@@ -190,7 +196,7 @@ class _Check:
         cut, given = copy.deepcopy(mine), mine["requires"]["scopes_by_role"]
         cut["requires"]["roles"] = list(roles)
         cut["requires"]["scopes_by_role"] = {r: {"type": "company"} if self.shared(mine) else given[r] for r in roles}
-        return Allowed(cut, roles, partial(self.show, mine, scope, hidden))
+        return Allowed(cut, self.held, partial(self.show, mine, scope, hidden))
 
     def tool(self, name: str) -> dict:
         found = [t for t in self.plan.tools if t["name"] == name]
@@ -237,15 +243,21 @@ class _Check:
     def check_fields(self, tool: dict, roles: tuple, args: dict) -> frozenset:
         """The fields to keep from this caller. Every role that may read the entity counts, not only those that give
         this tool; a locked field is one that a role giving this tool may not write."""
-        hidden, fixed = self.rules(self.tool(f"{tool['entity']}.get"), self.held), self.rules(tool, roles, "read_only_by_role")
+        reader = self.tool(f"{tool['entity']}.get")
+        hidden, fixed = self.rules(reader, self.held), self.rules(tool, roles, "read_only_by_role")
+        record = reader["output_schema"]
         if self.shared(tool) and COMPANY not in self.scopes(tool, roles):
-            hidden |= _paid(self.tool(f"{tool['entity']}.get"))
+            hidden |= _paid(record)
+        for name, table in record["properties"].items():
+            if "properties" in (table.get("items") or {}) and self.narrow(table.get("x-rows-of"), tool, roles):
+                hidden |= {f"{name}.{f}" for f in _paid(table["items"])}
         given = list(_names(args))
         names = {n for n, _, _ in given}
+        asked = {at.rpartition("/")[0] for n, at, _ in given if n in hidden}
         if tool["kind"] == "read":  # a filter or an order on a field tells its value too
-            names |= {v for n, _, v in given if n in ("filter.field", "order_by.field")}
-        if hidden & names:
-            raise Denied("field_hidden")  # not named: the caller may not know the field
+            asked |= {at for n, at, v in given if n in ("filter.field", "order_by.field") and v in hidden}
+        if asked:  # the caller may not know the field: the same answer as for one the input schema does not have
+            raise Denied("field_hidden", "invalid_arguments", sorted(asked))
         if fixed & names:
             raise Denied("field_read_only", fields=[at for n, at, _ in given if n in fixed])
         if "id" in args:
@@ -254,7 +266,20 @@ class _Check:
                 table, _, field = name.partition(".")
                 if field and table in args and field in tool["input_schema"]["properties"][table]["items"]["properties"]:
                     raise Denied("rows_incomplete", fields=[f"/{table}"])
+        if tool["entity"] in SHARED and COMPANY not in self.scopes(tool, roles):
+            hidden |= _paid(record)  # the answer to a change shows no more than `get`; what the person typed is not refused
         return frozenset(hidden)
+
+    def narrow(self, made_of, tool: dict, roles: tuple) -> bool:
+        """Rows made of a shared record, for a caller who gets that record without what the company pays. Who may not read
+        the record itself is judged by the scope on the document."""
+        if not isinstance(made_of, str) or not made_of:
+            raise Denied("tool_unreadable")
+        if made_of not in SHARED:
+            return False
+        name = f"{made_of}.get"
+        readers = {r for t in self.plan.tools if t["name"] == name for r in t["requires"]["roles"]} & set(self.held)
+        return COMPANY not in (self.scopes(self.tool(name), tuple(readers)) if readers else self.scopes(tool, roles))
 
     def check_records(self, tool: dict, scope: _Scope, hidden: frozenset, args: dict, stored) -> None:
         entity, action = tool["entity"], tool["requires"]["permission"]["action"]
@@ -283,8 +308,8 @@ class _Check:
                 raise Denied("place", fields=away)
 
     def own(self, value: str, scope: _Scope, offers: set) -> bool:
-        """May a caller with this scope write this place? One with no location of the scope's kind at or above it only
-        as the branch above the caller's own, in a field that offers no location of that kind."""
+        """Does this place fit the scope? One with no location of the scope's kind at or above it only as the branch above
+        the caller's own, and for a write only in a field that offers no location of that kind."""
         near = self.near([value], scope.type)
         if near:
             return near <= set(scope.values)
@@ -328,8 +353,8 @@ class _Check:
         if scope.type == "assigned_records":
             return isinstance(facts.assignees, tuple) and self.req.user_id in facts.assignees
         if scope.type in PLACES:
-            near = self.near(facts.places, scope.type)
-            return bool(near) and near <= set(scope.values)  # a transfer between two warehouses needs both
+            # every place has to fit: a transfer between two warehouses needs both
+            return bool(self.near(facts.places, scope.type)) and all(self.own(p, scope, set()) for p in facts.places)
         return scope == COMPANY
 
     def near(self, ids, kind: str) -> set:
@@ -345,7 +370,9 @@ class _Check:
 
     def show(self, tool: dict, scope: _Scope, hidden: frozenset, result):
         if tool["entity"] is None:
-            return result
+            if not isinstance(result, dict):
+                raise Denied("result_unreadable")
+            return {k: v for k, v in result.items() if k in tool["output_schema"]["properties"]}
         named = "id" in tool["input_schema"]["properties"]
         listed = tool["kind"] == "read" and not named
         ids = [result["id"]] if named else [r["id"] for r in result["rows"]] if listed else []

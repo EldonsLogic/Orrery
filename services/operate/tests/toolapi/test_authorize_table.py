@@ -280,7 +280,8 @@ def test_field_rules_on_records_and_their_rows(tmp_path, name, how):
                     first = args_for({"input_schema": row}, inside, lambda entity: "IN")
                     args[relation] = [{**first, field: value_for(row["properties"][field], inside, lambda entity: "IN")}]
                     before = len(world.data.calls)
-                    assert code(world.call(user, t["name"], args)) == "permission_denied", (rid, t["name"], path)
+                    assert code(world.call(user, t["name"], args)) == (
+                        "invalid_arguments" if path in hide else "permission_denied"), (rid, t["name"], path)
                     assert len(world.data.calls) == before
                     seen["not written in rows"] += 1
             world.data.result = None

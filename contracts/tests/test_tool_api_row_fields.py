@@ -23,7 +23,17 @@ def test_field_access_names_the_fields_of_rows():
 
 def test_sets_in_an_older_format_are_refused():
     row = _line("The stored set is ")
-    assert "`0.3.0` since `field_access` names the fields of rows" in row and "`TAPI-SHAPE-003`" in row
+    assert "`0.3.0` since `field_access` names the fields of rows and `x-rows-of` what they are made of" in row and "`TAPI-SHAPE-003`" in row
+
+
+def test_each_table_of_rows_says_what_its_rows_are_made_of():
+    row = _line("| `x-rows-of` in `output_schema` |")
+    assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row
+
+
+def test_a_hidden_field_is_refused_like_one_that_does_not_exist():
+    assert "refused like one the input schema does not have: `invalid_arguments`" in _line("5. Check field-level")
+    assert "a hidden field answers `invalid_arguments`" in _line("| `permission_denied` | Role/scope")
 
 
 def test_step_5_covers_rows_filters_order_and_every_role():

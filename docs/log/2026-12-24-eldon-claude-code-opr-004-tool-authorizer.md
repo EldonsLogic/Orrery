@@ -44,3 +44,14 @@ Unknown.
 
 ## Next step
 OPR-004: the security review and Eldon's line-by-line read of the PR; then the record reader over live data and the engine port (duty b).
+
+## 2026-12-26: the partner side's review of 21ff81cc6 (one Medium, seven Lows)
+Tool and model: claude-code / claude-opus-5-6. Each code point was first shown by a test that failed.
+- M1: what the company pays stays out of the rows of a document made of the item. The generator names what the rows of a table are made of (`x-rows-of`, still Tool API 0.7.0 and set format 0.3.0, which are not on main yet); the authorizer hides `lines.<field>` there as on the item; a table without the name is refused. Found while testing and closed too: the answer to `item.update` showed those fields to a person with "own records" on an item of their own.
+- L1: the audit record holds every loaded role, also after a denial, a switched-off flag or a stopped agent.
+- L2: item 5 of ADR-0153 holds for a place of another kind too. The sample order names a branch and a warehouse, which fit when the branch is the one above the warehouse; item 5 now says so.
+- L3: `test_the_live_feed_has_no_place_rule_of_its_own` is red in a tree with #1013 as it is now.
+- L4: a person's call that carries an agent id is refused; tests for a missing or odd value of either word.
+- L5: a platform tool's answer keeps its declared top-level keys. A hidden field is refused like one that does not exist. Left: a value of the wrong form for a hidden field is still named by the check of the arguments, which runs before anybody's rights are read.
+- L6: the text of `controlplane.py` and item 2 speak of the session version. One session that was ended by itself is not looked up by `caller_roles`.
+- L7, a correction of this log: the general word of 2026-12-24 (docs/log/2026-12-24-eldon-claude-code-answers-on-general-word.md) names neither ADR-0153 nor its questions. The lines above that call questions 1 to 4 answered on that word do not hold: all four are open on both sides, and ADR-0153 says so.

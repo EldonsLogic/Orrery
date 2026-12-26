@@ -2,11 +2,11 @@
 import dataclasses
 
 import pytest
-from authz_world import FLAG, T0, World, code
+from authz_world import FLAG, ON, T0, World, code
 
 from featureflags import FlagDef
 from runtime.kill_switch import FakeKillSwitch, Grant
-from toolapi.authorize import ToolAuthorizer
+from toolapi.authorize import Denied, ToolAuthorizer
 from toolapi.controlplane import ControlPlaneAccess
 
 ACTIVE = Grant("t-a", "agent-1", 1, True, T0 + 60)
@@ -115,3 +115,38 @@ def test_the_agents_own_grant_is_asked_about_the_tool_and_the_move(bp, tmp_path)
     assert denied_by(world) == "agent_not_granted"
     assert set(asked) == {("t-a", "agent-1", "rep", "sales_order.get", None),
                           ("t-a", "agent-1", "rep", "sales_order.transition", "cancel_draft")}
+
+
+@pytest.mark.parametrize("agent_class,agent_id,reason", [
+    (False, "agent-1", "agent_unclear"), (False, None, "agent_unclear"), (None, "", "agent_unknown"), (None, "agent-1", None),
+    (0, "", "agent_unknown"), ("no", None, "agent_unknown"), (True, "", "agent_unknown"), (False, "", None)])
+def test_the_two_words_about_an_agent_must_agree(bp, tmp_path, agent_class, agent_id, reason):
+    """Asked directly, without the call service that makes an exact yes or no of the first word."""
+    w = World(bp, tmp_path, kill_switch=switch(), **YES)
+    w.member("boss", "owner")
+    req = w.req("boss", "customer.get", {"id": "C"}, agent_class=agent_class, agent_id=agent_id)
+    if reason is None:
+        assert w.access.role_ids(req) == ("owner",)
+        return
+    with pytest.raises(Denied) as e:
+        w.access.role_ids(req)
+    assert (e.value.reason, e.value.code) == (reason, "permission_denied")
+
+
+def test_a_person_with_an_agent_id_runs_nothing(bp, tmp_path):
+    w = World(bp, tmp_path, kill_switch=switch(), **YES)
+    w.member("boss", "owner")
+    w.data.put("customer", "C")
+    assert code(w.call("boss", "customer.get", {"id": "C"}, agent_id="agent-1")) == "permission_denied"
+    assert denied_by(w) == "agent_unclear" and w.data.calls == []
+
+
+def test_the_audit_record_keeps_the_roles_when_the_switch_or_the_agent_stops_the_call(bp, tmp_path):
+    for flag, kw, reason in ((None, {}, "switched_off"), (ON, {"agent_class": True, "agent_id": "agent-1"}, "agent_stopped")):
+        w = World(bp, tmp_path, flag=flag)
+        w.member("boss", "owner")
+        assert code(w.call("boss", "customer.get", {"id": "C"}, **kw)) == "permission_denied"
+        rec = w.audit.records[-1]
+        assert (rec["denied_by"], rec["roles_loaded"], rec["role_ids"]) == (reason, True, ["owner"])
+    assert code(w.call("boss", "customer.get", {"id": "C"}, user_id="somebody")) == "unauthenticated"
+    assert w.audit.records[-1]["role_ids"] == []  # the roles read belong to the person of the session, not to this one

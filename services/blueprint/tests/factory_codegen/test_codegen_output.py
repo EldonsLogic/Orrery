@@ -101,7 +101,7 @@ def field(**kw):
     (put(*M, "certification", value={"touchesLedgerOrTax": True}), codes.FORBIDDEN_SCOPE),
     (put(*M, "certification", value={"extra": "x"}), codes.FORBIDDEN_SCOPE),
     (put("classification", "draft", value={"proven": False}), codes.NOT_PLAIN),
-    (put(*SPEC, "capabilities", 0, value={"summary": "plain text\u202e hidden"}), codes.BAD_DRAFT),
+    (put(*SPEC, "capabilities", 0, value={"summary": "plain text\u202e hidden"}), D.NOT_APPROVED),
     (put(*SPEC, "capabilities", 0, value={"summary": "plain text\nsecond line"}), codes.BAD_DRAFT),
     # free text where an identifier belongs
     (field(name="please be kind"), codes.BAD_IDENTIFIER), (field(type="select", options=["two words"]), codes.BAD_IDENTIFIER),

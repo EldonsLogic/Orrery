@@ -570,6 +570,22 @@ def test_another_approved_version_is_another_draft_and_another_call(env, tmp_pat
     assert a.record["approved_record"]["draft_digest"] != b.record["approved_record"]["draft_digest"]
 
 
+# ---- a text that holds characters the approvers did not see ------------------------------------------------------------
+@pytest.mark.parametrize("path", [("draft", "manifest", "name", "en"), ("draft", "manifest", "name", "ar"),
+                                  ("draft", "manifest", "description"), ("draft", "spec", "capabilities", 0, "summary"),
+                                  ("draft", "generalisation", "rationale"), ("requested_by",)], ids=lambda p: p[-1])
+@pytest.mark.parametrize("c", ["\ufe0f", "\U000e0101", "\u034f", "\u3164", "\u2800", "\u200b", "\u00a0"], ids=ascii)
+def test_an_approved_text_with_a_character_nobody_sees_is_refused_and_not_changed(env, tmp_path, path, c):
+    s = store()
+    T.approve(s)
+    T.forge(s, set_in(*path, "Visit" + c + " list for every field team"))
+    before = s.get(RID)
+    e = env(source=s)
+    out = e[0].draft(RID, NOW)
+    refused(e, out, D.NOT_APPROVED, "hidden_text", tmp_path)
+    assert s.get(RID) == before and "could not see" in out.labels["en"] and out.labels["ar"] != out.labels["en"]
+
+
 # ---- two approvers, one of them a founder (Q-420) ---------------------------------------------------------------------
 def test_one_approval_is_not_enough(env, tmp_path):
     s = at_status("in_review")

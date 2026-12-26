@@ -76,3 +76,11 @@ Tool and model: claude-code / claude-opus-5-6. Read by claude-sonnet-5-6: one Me
 - **Low (d), who took part.** Who drafted or submitted a draft before a reopen may not approve the later one: in the store (`pipeline.py`, `_involved`) and so in the drafter's gate. It makes the case of Q-420 (c), nobody left to approve, a little wider; the question says so.
 - **Low (e).** The README says that a path held in a variable passes the static analysis.
 - Seen, not changed: a hidden character of the Medium can still be in the title or description of a request (`component_request/draft.py`, `drafting.check_request`), so the model would read something the approvers did not see.
+
+## 2026-12-27: characters nobody sees, in the request as well
+Tool and model: claude-code / claude-opus-5-6. The point left open on 2026-12-26 is closed. Each hole was seen in a failing test first.
+- **One function, `hidden`, now in `component_request/text.py`.** The store and the factory both use it. It reads a text, or every text and key of a record.
+- **Ways in that were open:** the model's draft for a request (variation selectors, U+034F and U+2800 passed), a draft or a need that is stored already, an approved record at the drafter and at promotion, and the licence and engine range that the host sets. **Closed already, now with a test:** `intake` (the only entrance for the gap analysis and the studio), the ids of people and the reasons. There is no way to edit or import a request.
+- **A stored request with such a text** is refused with a clear reason and never changed: `CRQ-018` for a need, `CRQ-005` for a draft at submission or approval, `FDR-017` `hidden_text` for an approved record, before the model is asked.
+- **A defect in the rule of 2026-12-26, found by the new tests:** the emoji style mark also passed after `=`, `+` or `°`, where nobody sees it. It passes now only after a symbol from U+2100 on and seven named signs.
+- Open: a stored draft that waits to be submitted and no longer validates has no way on (true before this change too). The review screen (`web/app/src/factory/text.ts`) and the note of the review queue (`reviewqueue/canon.py`, `note_text`) go by older, shorter lists.

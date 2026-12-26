@@ -28,7 +28,7 @@ from . import codes, policy
 from .policy import Principal
 from .codes import RequestError
 from .draft import DraftingPort, classify_draft, digest, validate_draft
-from .text import clean, injection, per_client, personal_data, scope_hits
+from .text import clean, hidden, injection, per_client, personal_data, scope_hits
 
 SCHEMA_VERSION = "2"      # 2: `approvals`, two approvers (Q-420). A record of format 1 is refused, never read as approved
 
@@ -208,6 +208,8 @@ class ComponentRequests:
         self._roles = frozenset(reviewer_roles)
         self._fixed = {"owner": {"github": owner_github}, "licence": {"spdx": licence_spdx}}
         self._engine, self._min_tenants, self._host_now = engine, min_tenants, host_now
+        if hidden([self._fixed, self._engine_part()]):          # every draft gets them, and the approvers read them
+            raise ValueError("the owner, licence and engine must not hold characters nobody sees")
         self._founders = founders
         # master keys by id, for rotation: the seal, the draft digest and the tenant hash each use their own derived key (R5)
         self._keys, self._active = _key_ring(integrity_key, integrity_keys, key_id)
@@ -370,6 +372,8 @@ class ComponentRequests:
     @staticmethod
     def _scope_code(kind: str, hint: str, ref: str) -> tuple[str | None, dict]:
         """None (proven plain), a refusal code, or "unproven" (a human must classify). Default is not plain."""
+        if hidden(ref):                        # a stored need: intake lets none in, and the model reads it as it stands
+            return codes.UNCLASSIFIED, {"why": "not_a_plain_id", "kind": kind}
         if kind in RIGID_KINDS or hint == "rigid":
             return codes.FORBIDDEN_SCOPE, {"why": "rigid_or_compliance", "kind": kind}
         if scope_hits(ref):
@@ -655,6 +659,8 @@ class ComponentRequests:
         d = rec["draft"]
         if not d or self._draft_digest(rec, d) != rec["draft_digest"]:
             raise RequestError(codes.DRAFT_TAMPERED, "stored draft does not match its digest")
+        if hidden(d):                                           # stored before this was checked: never cleaned, never let through
+            raise RequestError(codes.HOSTILE_DRAFT, "the stored draft holds characters nobody sees, so it stops here; in review, reject it with the reason quality and open it again")
         model = {**d, "manifest": {k: v for k, v in d["manifest"].items() if k in _MODEL_KEYS}}
         try:
             again = validate_draft(model, rec["id"], self._fixed | self._engine_part(), self._library)

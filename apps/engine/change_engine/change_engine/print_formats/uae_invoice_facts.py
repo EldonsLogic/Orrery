@@ -31,9 +31,8 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, carries_rate, item_tax_map,
-                              line_rates, named_number, other_tax_on_tax_account, right_vat_row, typed_on_tax_account,
-                              typed_row_names)
+from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
+                              item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -293,27 +292,29 @@ def print_blockers(doc: Any) -> list[str]:
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting)."""
+    posted but its UAE print would be refused for good (the fields lock after posting); and, in the
+    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
+    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
+    something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
-    if codes != [] and hasattr(fm, "msgprint"):
-        from .document_labels import DOCUMENT_LABELS
-
-        fm.msgprint(" ".join([DOCUMENT_LABELS["uae_invoice_posts_but_will_not_print"][1],
-                              *(DOCUMENT_LABELS[code][1] for code in codes or [])]))
+    try:
+        rate_codes = draft_rate_warning(doc, fm)
+    except Exception:  # never stops a save; posting decides
+        rate_codes = []
+    head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
+    warn(fm, head + rate_codes)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
     """Art. 67(1): a warning, never a refusal, when the invoice is dated more than 14 days after
-    the date of supply. Nothing is changed."""
+    the date of supply. Nothing is changed, and a failure to show it never stops a save (``warn``)."""
     supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
     posted = _as_date(_get_attr_or_key(doc, "posting_date"))
-    if supplied and posted and (posted - supplied).days > LATE_INVOICE_DAYS and hasattr(fm, "msgprint"):
-        from .document_labels import DOCUMENT_LABELS
-
-        fm.msgprint(DOCUMENT_LABELS["uae_invoice_late_after_supply"][1])
+    if supplied and posted and (posted - supplied).days > LATE_INVOICE_DAYS:
+        warn(fm, ["uae_invoice_late_after_supply"])
 
 
 def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
@@ -412,53 +413,66 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
     otherwise empty. Each line's rate is read from the account the accountant named
     (``uae_vat_account``); nothing is computed or corrected (ADR-0031).
 
-    * While the pinned VAT file is unsigned and gives no rate, posting is not refused here (the
-      partner's answer "Q: A", 2026-12-24; Eldon's side recommends "C", not built, ADR-0148): the
-      print refuses such an invoice. A file whose pin says unsigned gives no rate (Eldon's item 1 on
-      #1027), so "no rate in force" can only come from a signed pin.
+    * While the pinned VAT file is unsigned and gives no rate, posting is not refused here: the draft
+      is warned and the print refuses (the partner's "EE: A" of 2026-12-24, Eldon's "Q: C"). A file
+      whose pin says unsigned gives no rate (Eldon's item 1 on #1027), so "no rate in force" can
+      only come from a signed pin.
     * Once the pin says signed (Eldon's Medium 1 on #982), an invoice that carries a VAT rate is
       refused when the rate cannot be used: the file missing, changed or unverified, a sign-off after
       the server's clock, the AE pack unreadable (``uae_standard_rate_unavailable``), or no rate in
       force on the date of supply (``uae_standard_rate_not_in_force``). So is VAT typed as an
-      amount on an account of type Tax, or on an account that cannot be read (Eldon's item 3 on
-      #1027, ``typed_on_tax_account``).
+      amount on an account of type Tax (Eldon's item 3 on #1027, ``typed_on_tax_account``).
     * With a rate, an invoice that carries a VAT rate is refused when the account file is not signed
       (out of the order of the partner's "R. A", fail closed), when the company's books lack the
       account, no row is on it, two are, or the row is not a percentage of the net amount; and any
-      invoice with a tax amount typed on an account of type Tax, or on one that cannot be read
-      (``uae_vat_row_not_percentage``, item 3); beside a right VAT row, with its own words that name
-      the row (``uae_tax_row_typed_beside_vat``, rows "3, 5" of the read of #1027). Beside the VAT
-      row, a row with an amount on another account of type Tax, or on one that cannot be read, is
-      refused too (``uae_tax_row_on_other_tax_account``, next to a wrong rate when there is one):
-      Eldon's side's second read of #1027 (High), the partner's answer to card 15 (2026-12-26, A).
+      invoice with a tax amount typed on an account of type Tax (``typed_code``: beside a right VAT
+      row its own words that name the row, rows "3, 5" of the read of #1027; with no row on the found
+      VAT account ``uae_vat_row_missing``, Eldon's item 1 on #1049; else ``uae_vat_row_not_percentage``,
+      item 3), next to a wrong rate when there is one. Beside the VAT row, a row worked out from a
+      rate with an amount on another account of type Tax, or on one whose type is blank or cannot be
+      read, is refused too (``uae_tax_row_on_other_tax_account``, next to a wrong rate and a typed
+      row's code when there are any): Eldon's side's second read of #1027 (High), the partner's
+      answer to card 15 (2026-12-26, A).
+    * Once the pin says signed, in both cases, a tax amount typed on an account whose type is blank
+      or cannot be read is refused with its own code (``UNTYPED``, the partner's "OO: A").
 
     Only the account, the VAT row and the line rates are checked here; the line treatments, the VAT
     row's amount against the total tax and the lines against that total are checked at print only.
     No date of supply: refused by ``posting_refusals``, no rate is chosen."""
+    return _rate_refusals(doc, fm)[0]
+
+
+def _rate_refusals(doc: Any, fm: Any) -> tuple[list[str], tuple[Rows, Rows, Rows]]:
+    """``rate_refusals`` and the rows it judged, from its one ``tax_rows`` call (each row's account
+    type read once, item 1 of Eldon's side's read of #1059): typed on an account of type Tax, typed on
+    one of a blank or unreadable type, and the rows beside the VAT row (card 15, A), so that the
+    message names exactly the rows the check refused."""
     from .uae_invoice_routing import _load_ae_pack  # the router imports this module
 
     supplied = _as_date(_get_attr_or_key(doc, SUPPLY_DATE_FIELD))
     if supplied is None:
-        return []
+        return [], ([], [], [])
     try:
         standard, missing = standard_rate(_load_ae_pack()["tax"].get("taxCodesRef"), supplied)
     except (OSError, ValueError, KeyError, TypeError, re.error):
         standard, missing = None, UNAVAILABLE
+    if standard is None and not pinned_signed():
+        return [], ([], [], [])  # "EE: A": the draft is warned, posting goes on
     if standard is None:
-        if not pinned_signed():
-            return []
+        rows = tax_rows(doc, fm)
         # A VAT rate, or VAT typed as an amount on the VAT account or on any account of type Tax.
-        return [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or typed_on_tax_account(doc, fm) \
-            else []
-    rates, code, vat_row = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
-    if code:
-        return [code]
-    if typed_on_tax_account(doc, fm):  # the VAT row is right: the typed row is another one
-        return [TYPED_BESIDE_VAT if right_vat_row(doc, fm) else NOT_PERCENTAGE]
-    wrong = ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
-    # Once signed, only the VAT may be on an account of type Tax (second read of #1027, High; card 15, A).
-    vat_account = _get_attr_or_key(vat_row, "account_head") if vat_row is not None else None
-    return wrong + ([OTHER_TAX] if vat_row is not None and other_tax_on_tax_account(doc, fm, vat_account) else [])
+        codes = [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or rows[0] else []
+    else:
+        rates, code, vat_row = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
+        # Beside the VAT row ``line_rates`` found, read in the same pass as the typed rows (card 15, A).
+        rows = tax_rows(doc, fm, shares=vat_row is not None,
+                        vat_head=_get_attr_or_key(vat_row, "account_head") if vat_row is not None else None)
+        wrong = ["uae_vat_rate_not_standard"] if {r for r in rates or [] if r != 0} - {standard} else []
+        # A wrong rate, a typed row and a row beside the VAT row: every reason at once (Eldon's item 1
+        # on #1049).
+        codes = [code] if code else wrong + ([typed_code(doc, fm)] if rows[0] else []) \
+            + ([OTHER_TAX] if rows[2] else [])
+    return codes + ([UNTYPED] if rows[1] else []), rows
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
@@ -467,7 +481,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     if _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
-    codes += rate_refusals(doc, fm)
+    rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
+    codes += rate_codes
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -477,10 +492,12 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             text = DOCUMENT_LABELS[code][1]
             if code == "uae_special_cases_missing":  # name each blank field
                 text += " (" + ", ".join(DOCUMENT_LABELS[LABEL_KEYS[f]][1] for f in missing_special_cases(doc)) + ")"
-            elif code in NUMBERED and (number := named_number()):  # the account to look for
+            elif code in NUMBERED and (number := named_number(doc)):
+                # The account to look for: the number in force on the date of supply.
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
-            elif code == TYPED_BESIDE_VAT:  # which row, as the person typed it; no account number
-                text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(doc, fm))
+            elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
+                text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
+                    doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
             words.append(text)
         fm.throw(" ".join(words))
     _warn_if_late(fm, doc)

@@ -1,5 +1,6 @@
 """CMP-046: the words of a refusal for a fee, freight or rounding typed beside a right VAT row, and
-the rate kinds of the typed-amount check (rows "3, 5", 7 and 17 of Eldon's side's read of #1027).
+the rate kinds of the typed-amount check (rows "3, 5", 7 and 17 of Eldon's side's read of #1027;
+items 1 and 6 of Eldon's side's read of #1049).
 
 A tax amount typed by hand on another account of type Tax, beside a right VAT row, gets its own code
 and words that name the row as the person typed it and say to enter it as an invoice line; the old
@@ -76,13 +77,21 @@ class TestATypedRowBesideARightVatRowIsNamed(unittest.TestCase):
         zero = [_item(custom_vat_category="Z")]
         right_zero = _invoice(items=zero, taxes=[_vat_row(0.0, 0.0), _typed(description="Rounding")])
         self.assertEqual(_refusals(right_zero), [TYPED])  # a right VAT row at 0 % counts too
-        self.assertEqual(_refusals(_invoice(items=zero, taxes=[_typed()])), [OLD])  # no VAT row at all
+        # No row on the VAT account at all: its own words, which fit a fee too (Eldon's item 1 on #1049).
+        self.assertEqual(_refusals(_invoice(items=zero, taxes=[_typed()])), [account.ROW_MISSING])
         self.assertEqual(_refusals(_invoice(taxes=[_typed(VAT_ACCOUNT)])), [OLD])  # VAT typed on its account
         on_net_wrong = _invoice(taxes=[_vat_row(charge_type="On Previous Row Total"), _typed()])
         self.assertEqual(_refusals(on_net_wrong), [OLD])  # the VAT row is not right
         for rows in ([_vat_row(0.0, 0.0, charge_type="On Previous Row Total")], [_vat_row(0.0, 0.0)] * 2):
             with self.subTest(rows=rows):  # without a rate: a VAT row of another kind, or two
                 self.assertEqual(_refusals(_invoice(items=zero, taxes=[*rows, _typed()])), [OLD])
+
+    def test_a_wrong_rate_and_a_typed_row_give_both_reasons(self):  # Eldon's item 1 on #1049
+        doc = _invoice(taxes=[_vat_row(15.0), _typed(description="City fee")])
+        self.assertEqual(_refusals(doc), ["uae_vat_rate_not_standard", TYPED])
+        words = _posting_words(doc)
+        self.assertIn(DOCUMENT_LABELS["uae_vat_rate_not_standard"][1], words)
+        self.assertIn(DOCUMENT_LABELS[TYPED][1], words)
 
     def test_the_words_name_each_row_as_plain_text_and_no_account_number(self):
         doc = _invoice(taxes=[_vat_row(), _typed(CITY_FEE, description="City Fee"),
@@ -92,6 +101,10 @@ class TestATypedRowBesideARightVatRowIsNamed(unittest.TestCase):
         english = DOCUMENT_LABELS[TYPED][1]
         self.assertIn(english, words)
         self.assertIn("enter it as an invoice line", english)
+        # Eldon's item 6 on #1049: the engine refuses a negative line at posting unless a setting is on
+        # (status_updater.py lines 259-269, 15.129.2), so a rounding difference is not sent there.
+        self.assertNotIn("rounding", english)
+        self.assertNotIn("تقريب", DOCUMENT_LABELS[TYPED][0])
         self.assertIn(DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + ' "City Fee", "R&amp;D fee", #4', words)
         self.assertNotIn("<img", words)
         self.assertNotIn("2300", words)
@@ -158,8 +171,8 @@ class TestAFeeWithoutVatSaysWhatToDo(unittest.TestCase):
         arabic, english = DOCUMENT_LABELS[TYPED]
         self.assertIn("instead of a tax row. " + ACCOUNTANT[1], english)
         self.assertIn("بدلاً من سطر ضريبة. " + ACCOUNTANT[0], arabic)
-        self.assertTrue(english.endswith("If it is neither, ask whoever keeps the chart of accounts to check the row."))
-        self.assertTrue(arabic.endswith("وإن لم يكن أياً منهما، فاطلب ممن يدير دليل الحسابات مراجعة السطر."))
+        self.assertTrue(english.endswith("If it is not a fee, ask whoever keeps the chart of accounts to check the row."))
+        self.assertTrue(arabic.endswith("وإن لم يكن رسماً، فاطلب ممن يدير دليل الحسابات مراجعة السطر."))
 
     def test_the_rule_is_unchanged(self):
         use_signed_vat_copy(self)
@@ -170,11 +183,13 @@ class TestAFeeWithoutVatSaysWhatToDo(unittest.TestCase):
 
 
 class TestTheRateKindsAreNotTyped(unittest.TestCase):
-    """Row 17: "On Previous Row Amount" and "On Item Quantity" are computed from a rate, never typed."""
+    """Row 17: "On Previous Row Amount" and "On Previous Row Total" are computed as a share, never
+    typed. "On Item Quantity" left the list (Eldon's side's Medium on #1027 and #1059): an amount per
+    piece is judged as typed (``test_cmp_046_draft_warning.TestAnAmountPerPieceIsJudgedAsTyped``)."""
 
     def test_each_rate_kind_with_an_amount_on_a_tax_account_is_not_typed(self):
         use_signed_vat_copy(self)
-        for kind in ("On Previous Row Amount", "On Item Quantity", "On Previous Row Total"):
+        for kind in ("On Previous Row Amount", "On Previous Row Total"):
             with self.subTest(kind=kind):
                 row = _typed(charge_type=kind, rate=1.0, tax_amount=2.0, tax_amount_after_discount_amount=2.0)
                 doc = _invoice(taxes=[_vat_row(), row])

@@ -22,7 +22,7 @@ from .build import STAND_IN, checked_output
 from .figures import _Books, _home, _state, _stock_figures, _values
 from .month import ID, KIND_LABELS, ORDERS, _limit, check_month, minor_to_str
 from .records import company_records
-from .reminders import MONTHS, made_of, reminders
+from .reminders import MONTHS, _due_dates, made_of, reminders
 from .splits import branch_names, split_tables
 from .stock import low_table
 
@@ -67,7 +67,7 @@ VAT_SAID = (("without", rf"\b(before|without|excluding|excludes?|excl|ex|net of|
 SHAPES = (
     ("unpaid", r"\b(not|hasnt|havent|didnt|never)( \w+){0,2} (paid|pay)\b|\b(لم|ما|لا|مش) (يدفع|تدفع|دفع|سدد|يسدد|تسدد)\w*|\bغير (ال)?(مدفوع|مسدد)\w*"),
     ("late", r"\bpast (\w+ )?due\b|\bتجاوز(ت)? موعد\w*"), ("wait", r"\bon hold\b|\bnot (approved|entered)\b|\bfor a person\b|\bقرار شخص\b"), ("approve", r"\bsign(s|ed)? off\b"),
-    ("to_us", r"\bowe[sd]? (us|me)\b|\bowed to (us|me)\b|\bwho owes\b|\bwe owed\b|\bلنا (عند|علي)\b|\b(عليه|عليهم|مدين|مدينون) .*\bلنا\b"),
+    ("to_us", r"\bowe[sd]? (us|me)\b|\bowed to (us|me)\b|\bwho owes\b|\bwe owed\b|\bلنا (عند|علي)\b|\b(عليه|عليهم|مدين|مدينون) .*\bلنا\b|\b(يدين|تدين|يدينون) لنا\b"),
     ("by_us", r"\b(we|i) owe\b|\bعلينا\b|\b(must|should|have to|need to) .*\bpay .*\bsuppliers?\b"),
     ("who", r"\b(من|مين) (\w+ )?(يوافق|يعتمد|يوقع)\b"),
     ("due", r"\b(how long|how many days|until when|by when)\b|\bو?(حتي|الي) متي\b"),
@@ -129,7 +129,7 @@ class Found(NamedTuple):
     unknown: tuple = ()          # the words that no list of this module has, or what else keeps an AI's pick from being the answer
     pickable: tuple = ()         # the questions an AI's pick may answer: those a word of the visitor is about
     papers: tuple = ()           # the documents named
-    money: str = ""              # what the words ask of the document's money: "paid", or "left" for all the rest
+    money: str = ""              # what the words ask of the document's money: "paid", the "day" it is due, or "left" for all the rest; of the VAT: "out" on sales, "in" on purchases
 
 
 _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكهوي")}, ord("ء"): None, ord("ـ"): None, **{c: None for c in range(0x64B, 0x660)}, 0x670: None}
@@ -183,6 +183,31 @@ def _concept(word: str) -> Optional[str]:
         if close and len(close[min(close)]) == 1:
             return close[min(close)].pop()
     return None
+
+
+SWAPPED = frozenset("".join(sorted(w)) for w in SAID)
+FIRST = {concept: {w[0] for w, c in SAID.items() if c == concept} for concept in LEXICON}   # the letters its words start with
+
+
+def _maybe_a_name(word: str, concept: Optional[str]) -> bool:
+    """Whether the word, about `concept` by `_concept`, is only close to one of the lists, so that it is a name where one may stand ("Welling", «المنتصر»). It is a misspelt
+    word there too when two letters changed places ("slaes"), or when it says customer, supplier or approval, but for one letter that is not the first ("suplier", not "Kustomer")."""
+    stems = _stems(word)
+    return not (concept is None or any(s in SAID or (len(word) >= 5 and "".join(sorted(s)) in SWAPPED) for s in stems)
+                or (concept in ("customer", "supplier", "approve") and min(map(len, stems)) >= 7 and any(s[0] in FIRST[concept] for s in stems)))
+
+
+def _sure(word: str) -> Optional[str]:
+    """What the word is about, None for one that may be a name."""
+    concept = _concept(word)
+    return None if _maybe_a_name(word, concept) else concept
+
+
+def _surely(word: str) -> bool:
+    """Whether a word that no list has is a misspelt one where no name stands: from seven letters on, with the right first letter ("purchaces", not "Welling").
+    Any other may be somebody's name ("Clint" is one letter from "client")."""
+    concept = _concept(word)
+    return concept is not None and (not _maybe_a_name(word, concept) or (len(word) >= 7 and any(s[0] in FIRST[concept] for s in _stems(word))))
 
 
 def _phrases(records: list) -> dict:
@@ -290,12 +315,6 @@ ANYBODY = frozenset("we i us you they it that the our my your each every any any
 FROM_WHOM = re.compile(r"\b(?:from|by|for|of|with|to) (total|sum|view|display|value|figure|report|money|business|company|position|right|hand|important)$")
 
 
-def _surely(word: str) -> bool:
-    """A misspelt word is taken for one of the lists from seven letters on, or from five when two letters only changed places ("slaes");
-    any other short one may be somebody's name ("Clint" is one letter from "client")."""
-    return bool(_concept(word)) and (len(word) >= 7 or (len(word) >= 5 and any(sorted(word) == sorted(w) for w in SAID)))
-
-
 def _unknown(words: list, month: dict) -> tuple:
     """The words that may be a name, a place, a day or a condition: all that no list here has. See `_surely` for a misspelt word."""
     line, spelled = " ".join(words), set()
@@ -303,7 +322,7 @@ def _unknown(words: list, month: dict) -> tuple:
         for run in re.finditer(shape, line):
             spelled |= {w for w in run[0].split() for s in _stems(w) for t in SPELLED[shape] if s == t or (len(t) >= 3 and not t.isascii() and s.startswith(t))}
             spelled |= {w for w in run[0].split() if w.isdigit() and "\\d" in shape}
-    somebody = {w for run in WHO_DOES.finditer(line) for w in (run[1] or run[2]).split() if w not in ANYBODY and _concept(w) not in ("customer", "supplier", "branch", "item", "invoice", "order")}
+    somebody = {w for run in WHO_DOES.finditer(line) for w in (run[1] or run[2]).split() if w not in ANYBODY and _sure(w) not in ("customer", "supplier", "branch", "item", "invoice", "order")}
     somebody |= set(FROM_WHOM.findall(line))
     number = int(month["period"][0][5:7])
     own = {w for names in MONTHS.values() for w in _plain(names[number - 1])}
@@ -410,6 +429,9 @@ NO_NAME_HERE = re.compile("|".join((
     r"\b(?:money|total|amounts?)(?= (?:(?:we|i|they|customers?|suppliers?|is|are) )?ow(?:e|ed|ing)\b)", rf"(?<!^is )\b(?:total|business)(?= (?:{_MONEY}|owed|paid|amounts?|value)\b)",
     r"\b(?:an?|the|this|that|per|each|every|any|our|supplier|purchase) bill\b", r"\b(?:the|our|my) business\b", r"\bright now\b", r"\bfor a person\b", r"\bhigh value\b",
     r"(?:(?<=\bsell )|(?<=\bsells ))best\b", r"(?<=ضريبه )(?:ال)?قيمه (?:ال)?مضافه\b", r"(?<=\bطلبات )عميل معين\b")))
+# For a word that is only close to one of the lists: no name stands right behind the first ("did we purchse", "which invoises"), but at the end it does behind the others ("what about Sellars").
+BEHIND_THESE = re.compile(r"\b(we|our|an?|which|who) (\w+)")
+CLOSE_HERE = re.compile(r"\b(?:about|is|whos|approves?|clients?|items?|products?|عن|علي|عميل|من|هو|هي) (\w+)(?: (?:الحين|هلق|دلوقتي))?$")
 # In what an amount is asked for, or sorted by what: no part of a name. "Sales by Money" may be one.
 MEASURE = re.compile(rf"(?:\b(?:(?:ranked|sorted|listed) )?by (?:value|amount|size)|\bin (?:(?:value|money|cash) terms|value|money|amount|cash|figures|numbers|aed|sar|egp|qar|usd|dirhams?|riyals?|pounds?|dollars?))(?= this\b| {_NEXT}|$)")
 ON = frozenset(("sales", "buy"))   # «علي» before one of these is "on", and a name before anything else
@@ -422,7 +444,7 @@ AND = re.compile(r" (?:and|also|plus|ثم|كذلك|ايضا) ")
 
 def _behind_party(words: list) -> list:
     """The words behind the last one for a customer or a supplier: "customer May" names somebody, "our best customer" does not."""
-    return words[max((i + 1 for i, w in enumerate(words) if _concept(w) in ("customer", "supplier")), default=0):]
+    return words[max((i + 1 for i, w in enumerate(words) if _sure(w) in ("customer", "supplier")), default=0):]
 
 
 def _is_plain(word: str, after: str = "", strange: bool = False) -> bool:
@@ -436,6 +458,8 @@ def _is_plain(word: str, after: str = "", strange: bool = False) -> bool:
     if word.isdigit() or any(s in NOBODY or s in FILLER for s in stems):
         return True
     concept = _concept(word)
+    if _maybe_a_name(word, concept):
+        return False
     if concept in ("best", "largest"):   # "largest order", "top sales", "biggest debt"; not "Best Buy", "Best Value"
         return after == "purchase" or _concept(after) in ("order", "sales", "invoice") or (concept == "largest" and (after in ("value", "amount") or _concept(after) in ("owe", "to_us")))
     return concept is not None or not strange
@@ -444,7 +468,9 @@ def _is_plain(word: str, after: str = "", strange: bool = False) -> bool:
 def _somebody(part: str) -> bool:
     """Whether the words name, where a customer or a supplier stands, somebody who is neither: the records' names are out of `part` already."""
     part = re.sub(r"\b(?:total|whole|entire) company\b", "company", NAME_TAIL.sub("", part.strip()))
-    part = " ".join(NO_NAME_HERE.sub(" ", part).split())
+    part = " ".join(NO_NAME_HERE.sub(" ", BEHIND_THESE.sub(lambda said: said[1] if said[2] not in SAID and _surely(said[2]) else said[0], part)).split())
+    if any(_maybe_a_name(said[1], _concept(said[1])) for said in CLOSE_HERE.finditer(part)):
+        return True
     for slot in NAME_SLOTS:
         for said in slot.finditer(part):
             words = said[1].split()
@@ -497,7 +523,21 @@ def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
         return None, ""
     said = {st for w in words for st in _stems(w)}
     paid = (AN_AMOUNT.search(line) and (not said.isdisjoint(PAID_NOW) or DID_PAY.search(line)) or not said.isdisjoint(PAYMENTS)) and "unpaid" not in c and not YES_OR_NO.search(line) and not STILL_TO_COME.search(line)
-    return "record_state", "" if not asks else "paid" if paid else "left"
+    day = "due" in c and ("when" in c or not said.isdisjoint(("date", "day", "موعد", "تاريخ")))
+    return "record_state", "" if not asks else "paid" if paid else "day" if day else "left"
+
+
+# "How many customers owe us" asks for a number of them. Which questions have it, for each word; all the others answer with an amount or count something else.
+HOW_MANY = re.compile(r"\b(?:how many(?: of)?(?: our| the)?|كم) (\w+)")
+COUNTS = {"customer": (), "supplier": (), "bill": (), "invoice": ("overdue",), "order": ("customer_orders",)}
+# «من ما عليه فلوس لنا»: who does not. «ما» has other meanings elsewhere («ما عليه لنا»), and «من ما دفع» is "unpaid".
+WHO_DOES_NOT = re.compile(r"\b(?:من|مين|الذي|الذين|التي|اللي|(?:ال)?(?:عميل|زبون|عملا|زباين)) ما (?:علي(?:ه|ها|هم)|عند(?:ه|ها|هم)|[يت]دين\w*|مدين\w*|اشتر\w+|[يت]شتر\w+|[يت]?طلب\w*)\b")
+
+
+def _not_asked(question: Optional[str], line: str) -> bool:
+    """Whether the words ask how many there are, or who does not, and the answer to `question` says neither."""
+    many = HOW_MANY.search(line)
+    return bool(WHO_DOES_NOT.search(line)) or bool(many and question not in COUNTS.get(_concept(many[1]), (question,)))
 
 
 def _decide(c: set, words: list, person: Optional[str]) -> tuple:
@@ -592,7 +632,7 @@ def _one_record(words: list, c: set, question: Optional[str], people: list, mont
         if ids and question not in ("who_approves", "customer_orders"):
             return {"topic": topic, "page": {"id": "records", "type": entity, **({"record": ids.pop()} if len(ids) == 1 else {})}}
     stranger = TO_NAME.search(" ".join(words))
-    if not people and not (stranger and stranger[1] not in NO_NAME and stranger[1] not in COMMON and _concept(stranger[1]) is None):
+    if not people and not (stranger and stranger[1] not in NO_NAME and stranger[1] not in COMMON and _sure(stranger[1]) is None):
         return None
     if question is None:   # what the words would ask without the name
         question = _decide(c, words, None)[0] or _decide(c - {"customer"}, [w for w in words if w != "customer"], None)[0]
@@ -664,7 +704,8 @@ def find(text: str, month: dict) -> Found:
     (line, vat), c = _without_vat(words), set()
     for concept, shape in SHAPES:
         c |= {concept} if re.search(shape, line) else set()
-    c |= {concept for w in set(line.split()) if w != "document" and (concept := _concept(w))}
+    about = {w: concept for w in set(line.split()) if w != "document" and (concept := _concept(w))}
+    c |= set(about.values())
     if vat and not c:   # nothing but VAT was asked about
         c, vat = {"vat"}, ""
     if _other_month(words, month):
@@ -682,6 +723,8 @@ def find(text: str, month: dict) -> Found:
     unknown = _unknown(line.split(), month)
     if question is None and (papers or missing or towards):
         unknown = unknown or ("document",)
+    if other := not (papers or missing) and _not_asked(question, line):
+        question, unknown = None, unknown or ("other",)
     if question == "who_approves":
         unknown = tuple(w for w in unknown if not (w.isdigit() or w in AMOUNT_OF_A_RULE))
     if unknown and question and not (papers or missing):   # `_of_document` has looked at the words beside a document
@@ -703,6 +746,8 @@ def find(text: str, month: dict) -> Found:
     # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
+    if question == "vat_month" and c.isdisjoint(("owe", "to_us", "by_us")) and c.isdisjoint(("sales", "sell")) != c.isdisjoint(("buy", "supplier", "bill")):
+        money = "in" if c.isdisjoint(("sales", "sell")) else "out"
     near = _nearest(c, person)
     if papers or missing:
         near = ("record_state", *(q for q in near if q != "record_state"))
@@ -712,7 +757,9 @@ def find(text: str, month: dict) -> Found:
     masked, *_ = _take_names(_plain(re.sub(r"\[pd:\w+\]", " hidden ", mask(text))), month)
     for part, word in (("customers", "customer"), ("suppliers", "supplier"), ("items", "item")):
         masked = _without(masked, month[part], word)
-    readable = re.sub(r"\d+", "number", " ".join(masked)) if any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
+    # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
+    kept = other or {"to_us", "supplier"} <= c or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
 
 
@@ -738,7 +785,7 @@ WORDS = {
         "waiting.title": "Waiting for a person", "waiting.none": "Nothing is waiting.", "waiting.some": "None of these goes ahead until a person says yes.",
         "waiting.how": "Your plan decides this: orders its approval rules stop, and invoices and payments before they are entered.",
         "largest_order.title": "Largest sales order", "largest_order.title_vat": "Largest sales order, with VAT", "largest_order.waiting": "It waits for a person.", "largest_order.approved": "A person approved it.",
-        "largest_order.no_approval": "Your plan asks nobody to approve it.", "largest_order.how": "The sales order with the highest total of the month, as its record shows it.",
+        "largest_order.level": "More than one sales order has this total.", "largest_order.no_approval": "Your plan asks nobody to approve it.", "largest_order.how": "The sales order with the highest total of the month, as its record shows it.",
         "best_customer.title": "Best customer", "best_customer.some": "This customer bought the most, going by the entered sales invoices.",
         "best_customer.waiting": "No sales invoice is entered. Among the ones that wait for a person, this customer comes first.",
         "best_customer.level": "More than one customer shares first place.", "best_customer.how": "Sales invoices added up for each customer, before VAT. The highest come first.",
@@ -754,6 +801,7 @@ WORDS = {
         "purchases_month.how": "The entered supplier invoices of the month, added up. The Purchasing page shows the same figure.",
         "overdue.title": "Invoices past their due date", "overdue.some": "The month is over and these aren't fully paid.",
         "overdue.none_late": "No entered invoice was past its due date at the end of the month.",
+        "overdue.no_days": "Your plan's sales invoices have no due date, so it can't tell which are late.",
         "overdue.none_entered": "No sales invoice is entered, so none can be late. An invoice counts once a person says yes.",
         "overdue.how": "Entered sales invoices that aren't fully paid and were due before the last day of the month.",
         "overdue.ahead": "The payment reminders page can also look past the end of the month.",
@@ -775,6 +823,7 @@ WORDS = {
         "record_state.paid_sales": "Paid by the customer on this invoice", "record_state.paid_sales_vat": "Paid by the customer on this invoice, with VAT",
         "record_state.paid_purchase": "Paid to the supplier on this invoice", "record_state.paid_purchase_vat": "Paid to the supplier on this invoice, with VAT",
         "record_state.paid_how": "The payments entered for the invoice, added up.",
+        "record_state.day": "Due day of this invoice", "record_state.day_how": "Read from the record of this invoice.",
         "record_state.missing": "No document of the practice month has that number. Type another one, or choose one of these.",
         "state.waiting": "Waiting for a person", "state.approved": "Approved", "state.no_approval": "No approval needed", "part": "Your plan has no records of this kind.",
         "stock_on_hand.title": "Stock value at cost price", "stock_on_hand.title_count": "Items in stock",
@@ -831,7 +880,7 @@ WORDS = {
         "waiting.title": "بانتظار قرار شخص", "waiting.none": "لا شيء ينتظر.", "waiting.some": "لا يمضي أي من هذه العناصر قبل موافقة شخص.",
         "waiting.how": "خطتك تحدد ذلك: الأوامر التي توقفها قواعد الاعتماد، والفواتير والدفعات قبل تقييدها.",
         "largest_order.title": "أكبر أمر بيع", "largest_order.title_vat": "أكبر أمر بيع، بقيمة شاملة الضريبة", "largest_order.waiting": "ينتظر قرار شخص.", "largest_order.approved": "وافق عليه شخص.",
-        "largest_order.no_approval": "خطتك لا تطلب موافقة أحد عليه.", "largest_order.how": "أمر البيع صاحب أعلى إجمالي في الشهر، كما يظهر في سجله.",
+        "largest_order.level": "أكثر من أمر بيع بهذا الإجمالي.", "largest_order.no_approval": "خطتك لا تطلب موافقة أحد عليه.", "largest_order.how": "أمر البيع صاحب أعلى إجمالي في الشهر، كما يظهر في سجله.",
         "best_customer.title": "أفضل عميل", "best_customer.some": "هذا العميل هو الأكثر شراءً حسب فواتير المبيعات المقيَّدة.",
         "best_customer.waiting": "لا توجد فاتورة مبيعات مقيَّدة. وبين الفواتير التي تنتظر قرار شخص، يأتي هذا العميل أولًا.",
         "best_customer.level": "يتساوى أكثر من عميل في المركز الأول.", "best_customer.how": "مجموع فواتير المبيعات لكل عميل قبل الضريبة، والأعلى أولًا.",
@@ -847,6 +896,7 @@ WORDS = {
         "purchases_month.how": "مجموع فواتير الموردين المقيَّدة في الشهر. وتعرض صفحة المشتريات الرقم نفسه.",
         "overdue.title": "فواتير تجاوزت موعد السداد", "overdue.some": "انتهى الشهر ولم تُسدَّد هذه الفواتير بالكامل.",
         "overdue.none_late": "لا توجد فاتورة مقيَّدة تجاوزت موعد سدادها في نهاية الشهر.",
+        "overdue.no_days": "لا يوجد في فواتير المبيعات في خطتك موعد استحقاق، لذلك لا يمكن تحديد المتأخر منها.",
         "overdue.none_entered": "لا توجد فاتورة مبيعات مقيَّدة، لذلك لا توجد فاتورة متأخرة. تُحتسب الفاتورة بعد موافقة شخص.",
         "overdue.how": "فواتير المبيعات المقيَّدة التي لم تُسدَّد بالكامل وكان موعدها قبل آخر يوم في الشهر.",
         "overdue.ahead": "ويمكن لصفحة تذكيرات السداد أن تنظر إلى ما بعد نهاية الشهر أيضًا.",
@@ -868,6 +918,7 @@ WORDS = {
         "record_state.paid_sales": "ما دفعه لك العميل من هذه الفاتورة", "record_state.paid_sales_vat": "ما دفعه لك العميل من هذه الفاتورة، شاملًا الضريبة",
         "record_state.paid_purchase": "ما دفعته للمورد من هذه الفاتورة", "record_state.paid_purchase_vat": "ما دفعته للمورد من هذه الفاتورة، شاملًا الضريبة",
         "record_state.paid_how": "مجموع الدفعات المقيَّدة لهذه الفاتورة.",
+        "record_state.day": "موعد استحقاق هذه الفاتورة", "record_state.day_how": "من سجل هذه الفاتورة.",
         "record_state.missing": "لا يوجد في الشهر التجريبي مستند بهذا الرقم. اكتب رقمًا آخر أو اختر واحدًا من هذه.",
         "state.waiting": "بانتظار قرار شخص", "state.approved": "معتمد", "state.no_approval": "لا يحتاج إلى موافقة", "part": "لا توجد في خطتك سجلات من هذا النوع.",
         "then": "، ثم ", "cannot.profit": "لا يضم الشهر التجريبي كل التكاليف، مثل الإيجار والرواتب، لذلك لا يمكن حساب الربح منه.",
@@ -1031,6 +1082,10 @@ def _order_row(k, ident: str) -> dict:
 
 def _largest_order(k, _about):
     first = [max(((d["total"], i) for i, d in k.books.docs.items() if d["kind"] == kind), key=lambda pair: pair[0], default=None) for kind in ORDERS]
+    level = [i for i, d in k.books.docs.items() if first[0] and d["kind"] == "sales_order" and d["total"] == first[0][0]]
+    if level[1:]:   # a shared first place: each of them with its own state
+        return k.said("largest_order", k.money(first[0][0]), "largest_order.level", [_order_row(k, i) for i in [*level[:NEAREST], *(f[1] for f in first[1:] if f)]],
+                      page={"id": "records", "type": "sales_order"})
     if first[0] is None:
         return k.said("largest_order", None, "part", page="blueprint")
     total, ident = first[0]
@@ -1075,6 +1130,8 @@ def _purchases_month(k, _about):
 
 
 def _overdue(k, _about):
+    if not _due_dates(k.plan, k.month):
+        return k.said("overdue", None, "overdue.no_days", page="blueprint")
     made = reminders(k.plan, k.month, k.released, approved_digest=k.digest, made=k.made)
     rows = [k.row(d["invoice"], {"amount": d["amount"], "currency": d["currency"]}, due=d["dueDate"]) for d in made["drafts"]]
     reason = made["empty"]["reason"] if made["empty"] else "some"
@@ -1138,6 +1195,12 @@ def _its_money(k, ident: str, asked: str) -> Optional[dict]:
     waits = any(d["against"] == ident for _, d in k.books.of(PAID_BY[doc["kind"]], False))
     text = f"record_state.open_{'full' if not left else 'part' if left < doc['total'] else 'none'}{' record_state.open_waits' if waits else ''}"
     total, paid, still = _invoice_rows(k, ident, left)
+    if asked == "day" and left:   # a paid one has nothing due: then what is left says so
+        if not (due := total.get("due") or total.get("until")):
+            return None
+        said = k.said("record_state", {"text": f"{int(due[8:])} {MONTHS[k.lang][int(due[5:7]) - 1]} {due[:4]}"}, text + k.with_vat([total]), [total, paid, still],
+                      {"id": "records", "type": doc["kind"], "record": ident}, "day", {"id": ident, "name": ident})
+        return {**said, "how": k.words["record_state.day_how"]}
     figure, rows, name = (paid["value"], [total, still], "paid") if asked == "paid" else (still["value"], [total, paid], "open")
     said = k.said("record_state", figure, text + k.with_vat(rows), rows, {"id": "records", "type": doc["kind"], "record": ident},
                   f"{name}_{'sales' if doc['kind'] == 'sales_invoice' else 'purchase'}", {"id": ident, "name": ident})
@@ -1299,6 +1362,9 @@ def ask(text: str, plan: dict, month: dict, released, lang: str, choose=None, *,
         out = answer(found.question, plan, month, released, lang, found.about, approved_digest=approved_digest, made=made)
         if out["kind"] == "which" and found.papers:   # two documents, or one of ours and one we don't have: the visitor says which
             out = {**out, "options": [{"about": i, "label": i} for i in found.papers[:NEAREST]]}
+        if found.question == "vat_month" and found.money and out["rows"]:   # "VAT on purchases": that one, under its own name
+            row = out["rows"][found.money == "in"]
+            out = {**out, "title": row["label"], "figure": row["value"]}
         return {**out, "text": WORDS[lang]["record_state.missing"]} if found.missing and out["kind"] == "which" else _which_amount(out, found.vat, plan, lang)
     chosen: Any = None
     if choose is not None and found.words and found.pickable:

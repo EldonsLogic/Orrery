@@ -229,7 +229,13 @@ STRANGERS = (
     "payables to Right|Bill owes us|how much do we owe Bill|what is running low and May|payables to Big Money|receivables from Big Business|sales for Big Value|sales for Important Goods|balance of View|how much is owed by Together|receivables from Bill|outstanding for Good Business|sales of Right Value|payments to Buy Right|debts to Buy More|how late is Best Buy|"
     "how much do Al Khaima and Best Buy owe us|receivables from Al Khaima and May|"
     "مستحقات أفضل شراء|كم مبيعاتنا لأفضل شراء|كم بعنا للإجمالي|كم بعنا لمحمد|المبيعات لعلي|رصيد علي عندنا|مستحقات العميل علي|المستحق على علي|كم على علي|مبيعات المال|ديون الإجمالي|كم دفع علي|أكبر طلب من علي|المخزون عند الأفضل|"
-    "علي مدين لنا|الإجمالي متأخر|هل على علي فلوس|هل علي أفضل عميل|من مدين لنا، علي|كم لنا عند الخيمة وأفضل شراء|مستحقات الأهم|رصيد القيمة")
+    "علي مدين لنا|الإجمالي متأخر|هل على علي فلوس|هل علي أفضل عميل|من مدين لنا، علي|كم لنا عند الخيمة وأفضل شراء|مستحقات الأهم|رصيد القيمة|"
+    # One letter from a word of the lists: "selling", "sellers", "customer", "balance", "warehouse"; «منتظر», «كبيرة», «موردين».
+    "receivables from Snelling|receivables from Welling|receivables from Mellers|receivables from Telling|receivables from Spelling|receivables from Kelling|receivables from Tellers|receivables from Sellars|receivables from Kustomer|"
+    "Snelling owes us|how much does Welling owe us|how much Tellers owes us|Kustomer owes us|is Sellars late|when will Mellers pay|what do we owe Telling|payables to Fendors|debts to Purchas|Sellars balance|Ballance sales|sales Snelling|Sellars's sales|"
+    "sales and Snelling|who owes us, Welling|what about Sellars|tell me about Ballance|who is Purchas|who approves Snelling|largest order Warehouze|stock at Warehouze|how much Sellars bought|"
+    "مبيعات المنتصر|مستحقات المنتصر|رصيد المنتظري|كم يدين لنا المنتصر|كم لنا عند المنتظري|كم علينا للمنتصر|كم بعنا للمنتصر|كم علينا للموردي|مستحقات الموردي|هل المنتصر متأخر|كم دفع المنتصر|متى يدفع المنتصر|المنتصر مدين لنا|"
+    "مبيعات الكبيري|طلبات المنتصر|أكبر طلب من المنتصر|من يوافق على المنتصر|ماذا عن المنتصر|من هو المنتظري|المبيعات والمنتصر")
 
 
 @pytest.mark.parametrize("text", split(STRANGERS))
@@ -574,6 +580,96 @@ def test_the_quick_search_for_misspelt_words_misses_none():
         word = "".join(x)
         if not any(s in A.SAID for s in A._stems(word)) and word not in A.COMMON and len(word) <= 20:
             assert A._concept(word) == slowly(word), word
+
+
+# A name one letter from a word of the lists, where the words fit no place of a name, or fit "to": no figure, and no AI is asked.
+@pytest.mark.parametrize("text", split("sales to Welling|sales to Snelling|sales to Mellers|sales to Telling|sales to Spelling|sales to Kelling|sales to Tellers|sales to Sellars|sales to Kustomer|how much did we sell to Ballance|"
+                                       "Welling|what about Welling|how much did Sellars buy|how much did Producta buy|top item Welling|Welling this month|how is Tellers doing"))
+def test_a_name_one_letter_from_a_word_of_the_lists_gets_no_figure(text):
+    for released in ([], [h["id"] for h in release(PLAN, MONTH, [])["held"]]):
+        out = ask(text, PLAN, MONTH, released, "en", choose := Chooser("receivables"))
+        assert out["kind"] in ("unsure", "cannot") and "figure" not in out and "rows" not in out and len(out["near"]) == 3 and not choose.seen
+
+
+def test_sales_to_such_a_name_lead_where_sales_to_any_other_unknown_name_do():
+    assert heard("sales to Welling").one == heard("sales to Zebra").one == {"topic": "one_customer", "page": {"id": "reports"}}
+
+
+MISSPELT = {
+    "receivables": "how much do custmers owe us|receivables from custommers|recievables|our recevables", "payables": "how much do we owe supliers|debts to our supliers|suplier debts|what do we owe to vendorrs",
+    "purchases_month": "how much did we purchse|purchaces", "stock_on_hand": "invntory|how much invntory do we have", "bank_balance": "what is our ballance", "overdue": "which invoises are overdue|overude invoices",
+    "who_approves": "who aproves large orders", "waiting": "what is waiting for aproval|aprovals waiting", "sales_waiting": "sales waiting for aproval", "sales_month": "slaes to date|المبعات هذا الشهر", "sales_by_customer": "sales to custmers"}
+
+
+@pytest.mark.parametrize("text,question", [(p, q) for q, ps in MISSPELT.items() for p in split(ps)])
+def test_a_misspelt_word_is_heard_where_no_name_can_stand(text, question):
+    assert heard(text).question == question
+
+
+@pytest.mark.parametrize("text,first", [("unpaid invoises", "receivables"), ("what is in the warehose", "stock_on_hand"), ("receivables for Octobr invoises", "receivables"), ("What is the largestt order?", "largest_order"),
+                                        ("sales in each brranch", "sales_by_branch"), ("كم علينا للموردن", "payables"), ("ضريبة المشتيات", "vat_month")])
+def test_a_misspelt_word_that_may_be_a_name_gets_the_buttons_with_its_question_among_them(text, first):
+    out = ask(text, PLAN, MONTH, [], "en", choose := Chooser("sales_month"))
+    assert "figure" not in out and first in [n["question"] for n in out["near"]] and not choose.seen
+
+
+@pytest.mark.parametrize("text", split("كم يدين لنا مورد|كم يدين لنا الموردون|هل يدين لنا أي مورد|من يدين لنا من الموردين|كم تدين لنا الموردين|هل يدينون لنا الموردون|does a supplier owe us|"   # what suppliers owe us
+                                       "how many customers owe us|how many of our clients owe us|how many suppliers do we owe|how many invoices are unpaid|how many customers did we sell to|how many customers are late|how many orders are waiting|"
+                                       "كم عميل يدين لنا|كم عميل عليه فلوس لنا|كم زبون ما دفع|كم فاتورة غير مدفوعة|كم طلب ينتظر|"   # how many there are
+                                       "من ما عليه فلوس لنا|مين ما عليه ديون لنا|أي عميل ما عليه فلوس لنا|العميل الذي ما عليه فلوس|من ما يدين لنا|مين ما اشترى"))   # who does not
+def test_a_question_that_no_answer_fits_gets_the_buttons_and_goes_to_no_ai(text):
+    for released in ([], [h["id"] for h in release(PLAN, MONTH, [])["held"]]):
+        out = ask(text, PLAN, MONTH, released, "en", choose := Chooser("receivables"))
+        assert (out["kind"], len(out["near"])) == ("unsure", 3) and "figure" not in out and not choose.seen, text
+
+
+@pytest.mark.parametrize("text,question", [("من يدين لنا", "receivables"), ("من يدين لنا بالمال؟", "receivables"), ("كم يدين لنا العملاء", "receivables"), ("من ما زال مدين لنا", "receivables"), ("من ما دفع", "receivables"),
+                                           ("how many invoices are overdue", "overdue"), ("كم فاتورة متأخرة", "overdue"), ("how many items are low", "low_stock"), ("How many sales are on hold", "sales_waiting")])
+def test_what_the_figure_does_answer_keeps_it(text, question):
+    assert heard(text).question == question
+
+
+def test_an_egyptian_question_about_him_behind_what_may_be_his_name_gets_no_figure():
+    out = ask("سلام متى بيدفع", PLAN, MONTH, [], "ar", choose := Chooser("owed_until"))
+    assert (out["kind"], "figure" in out, bool(choose.seen)) == ("unsure", False, False)
+    assert (heard("سلام متى بيدفع العملاء").question, heard("متى بيدفع العملاء").question) == ("owed_until", "owed_until")
+
+
+@pytest.mark.parametrize("name", ["ae, registered", "ae, not registered"])
+def test_the_vat_on_sales_or_on_purchases_alone_is_the_figure_under_its_own_name(name):
+    plan = PLANS[name]
+    month = sample_month(plan)
+    held = [h["id"] for h in release(plan, month, [])["held"]]
+    for lang in ("en", "ar"):
+        net = ask("how much VAT", plan, month, held, lang)
+        for text, row in (("VAT on sales", 0), ("ضريبة المبيعات", 0), ("VAT on purchases", 1), ("الضريبة على المشتريات", 1), ("VAT on supplier invoices", 1)):
+            out = ask(text, plan, month, held, lang)
+            assert (out["question"], out["rows"]) == ("vat_month", net["rows"])
+            assert (out["figure"], out["title"]) == ((net["rows"][row]["value"], net["rows"][row]["label"]) if net["rows"] else (None, net["title"]))
+        for text in ("how much VAT do we owe on purchases", "VAT this month"):   # what is owed is the difference
+            assert ask(text, plan, month, held, lang) == net
+
+
+def test_a_tie_for_the_largest_order_is_said_and_each_of_them_is_listed():
+    k = A._Company(PLAN, MONTH, [], "en", digest_of(PLAN))
+    orders = [i for i, d in k.books.docs.items() if d["kind"] == "sales_order"]
+    top = max(k.books.docs[i]["total"] for i in orders)
+    assert A.ANSWERS["largest_order"](k, None)["page"]["record"] in orders
+    k.books.docs = {i: {**d, "total": top} if i in orders[:2] else {**d, "total": min(d["total"], top - 1)} if i in orders else d for i, d in k.books.docs.items()}
+    out = A.ANSWERS["largest_order"](k, None)
+    assert (out["text"], out["figure"], out["page"]) == (A.WORDS["en"]["largest_order.level"], k.money(top), {"id": "records", "type": "sales_order"})
+    assert [r["ref"] for r in out["rows"][:2]] == orders[:2] and len(out["rows"]) == 3
+
+
+def test_a_plan_without_due_days_does_not_say_that_none_is_late():
+    plan = json.loads(json.dumps(PLAN))
+    invoice = next(e for e in plan["entities"] if e["id"] == "sales_invoice")
+    invoice["fields"] = [f for f in invoice["fields"] if f["id"] != "due_date"]
+    for lang in ("en", "ar"):
+        k = A._Company(PLAN, MONTH, [], lang, digest_of(PLAN))
+        k.plan = plan
+        out = A.ANSWERS["overdue"](k, None)
+        assert (out["figure"], out["rows"], out["text"], out["page"]) == (None, [], A.WORDS[lang]["overdue.no_days"], {"id": "blueprint"})
 
 
 def test_random_words_never_break_the_reader():

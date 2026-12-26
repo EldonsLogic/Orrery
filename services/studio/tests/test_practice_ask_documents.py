@@ -13,6 +13,7 @@ from test_practice_ask import MONTH, PLAN, Chooser, answer, ask, plans_validated
 from test_practice_records import PLANS, company_records, sample_month
 from services.studio.practice import PracticeError
 from services.studio.practice import ask as A
+from services.studio.practice.reminders import MONTHS
 from services.studio.practice import reminders as reminders_module
 
 HELD = [h["id"] for h in release(PLAN, MONTH, [])["held"]]
@@ -25,10 +26,10 @@ MONEY = {
     "INV-0003": "How much is left to pay on INV-0003|how much is still open on INV-0003|what remains on INV-0003|how much remains to be paid on INV-0003|what is the remaining amount of INV-0003|"
                 "balance of INV-0003|INV-0003 balance|is INV-0003 paid|has INV-0003 been paid|was invoice 3 paid|is INV-0003 fully paid|is INV-0003 settled|INV-0003 unpaid|"
                 "how much of INV-0003 is outstanding|how much do they still owe us on INV-0003|what is owed on INV-0003|how much is due on INV-0003|"
-                "when is INV-0003 due|how much money is left on INV-0003|payment status of INV-0003|did Al Sahab pay INV-0003|how much does Al Sahab owe us on INV-0003|"
+                "how much money is left on INV-0003|payment status of INV-0003|did Al Sahab pay INV-0003|how much does Al Sahab owe us on INV-0003|"
                 "has the customer paid invoice 3|how much is left on INV-0003 including VAT|did they pay INV-0003 in full|how much is left on invoice number 3|is sales invoice no. 3 paid|"
                 "كم المتبقي على INV-0003|كم باقي على الفاتورة 3|كم بقي من INV-0003|هل دفعت INV-0003|هل تم دفع INV-0003|هل الفاتورة INV-0003 مدفوعة|هل سددت INV-0003|كم المبلغ المستحق على INV-0003|"
-                "كم لنا في INV-0003|رصيد INV-0003|كم المبلغ المفتوح في INV-0003|هل دفع السحاب INV-0003|متى تستحق INV-0003|كم المتبقي على الفاتورة رقم 3|هل الفاتورة 3 مسددة بالكامل|المبلغ المتبقي من INV-٠٠٠٣",
+                "كم لنا في INV-0003|رصيد INV-0003|كم المبلغ المفتوح في INV-0003|هل دفع السحاب INV-0003|كم المتبقي على الفاتورة رقم 3|هل الفاتورة 3 مسددة بالكامل|المبلغ المتبقي من INV-٠٠٠٣",
     "INV-0004": "is INV-0004 paid|how much is left to pay on INV-0004|هل الفاتورة 4 مدفوعة|كم المتبقي على INV-0004",
     "BILL-0002": "how much do we still owe on BILL-0002|have we paid bill 2|is BILL-0002 paid|what do we owe Al Mina Imports on BILL-0002|how much is open on supplier invoice 2|is purchase invoice 2 paid|كم علينا في BILL-0002|كم المتبقي على BILL-0002",
 }
@@ -140,9 +141,16 @@ def test_the_open_amount_is_the_one_of_the_records_in_every_company():
             assert out["figure"]["amount"] == r["outstanding_amount"]["value"], (name, r["id"])
 
 
-def test_the_day_it_is_due_stands_beside_it():
-    due = {d["id"]: d["due_date"] for d in MONTH["documents"]["sales_invoice"]}
-    assert ask("when is INV-0003 due", PLAN, MONTH, HELD, "en")["rows"][0]["until"] == due["INV-0003"]
+@pytest.mark.parametrize("text,ident", [("when is INV-0003 due", "INV-0003"), ("what is the due date of INV-0003", "INV-0003"), ("متى تستحق INV-0003", "INV-0003"), ("ما موعد استحقاق INV-0003", "INV-0003"),
+                                        ("when is bill 2 due", "BILL-0002")])
+def test_the_day_it_is_due_is_the_figure_and_the_amounts_stand_below(text, ident):
+    due = {d["id"]: d["due_date"] for kind in ("sales_invoice", "purchase_invoice") for d in MONTH["documents"][kind]}[ident]
+    out = ask(text, PLAN, MONTH, HELD, "en")
+    assert (out["title"], out["figure"], out["about"]["id"]) == ("Due day of this invoice", {"text": f"{int(due[8:])} {MONTHS['en'][int(due[5:7]) - 1]} {due[:4]}"}, ident)
+    assert out["rows"][0]["until"] == due and [r["value"]["amount"] for r in (out["rows"][0], out["rows"][2])] == [TOTAL[ident], OPEN[ident]]
+    assert MONTHS["ar"][int(due[5:7]) - 1] in ask(text, PLAN, MONTH, HELD, "ar")["figure"]["text"]
+    paid = ask("when is INV-0004 due", PLAN, MONTH, HELD, "en")   # nothing is due on it
+    assert paid["figure"]["amount"] == "0.00" and A.WORDS["en"]["record_state.open_full"] in paid["text"]
 
 
 # The document can't answer these, or somebody else is named: no figure, and its state is the first button.

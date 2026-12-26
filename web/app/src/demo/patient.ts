@@ -16,10 +16,12 @@ export const isBusy = (status: number, body: unknown): boolean =>
  * `fetch` to the online judge demo (WEB-062). When the service says that it is busy it has done nothing yet, so the same
  * request goes out again by itself, each time after a short wait. The last answer is final.
  */
-export async function patientFetch(path: string, init: RequestInit): Promise<Response> {
+export async function patientFetch(path: string, init: RequestInit, onStep?: () => void): Promise<Response> {
   for (let left = BUSY_TRIES; ; left--) {
+    onStep?.(); // before each try and before each wait, so that a caller's time limit counts one step, not all of them
     const res = await fetch(path, init);
     if (left === 0 || res.status !== 429 || !isBusy(429, await res.clone().json().catch(() => null))) return res;
+    onStep?.();
     await pause(BUSY_MS, init.signal);
   }
 }

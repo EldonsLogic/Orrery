@@ -470,10 +470,12 @@ class OwnerApproval:
                 raise OwnerApprovalError("OA-001", "decision")
             if type(note) is not str or len(note) > NOTE_LIMIT * 4:
                 raise OwnerApprovalError("OA-001", "note")
-            text = clean_note(note)
-            if len(text) > NOTE_LIMIT:
+            # No Emirates ID is sealed. It is also looked for before the cleaning, which can glue a digit to it. Cleaned again after it, as
+            # `_fold` reads only a clean note; that can add a character, so the limit counts for the note as written and after each step.
+            masked = clean_note(without_personal(note))
+            text = clean_note(without_personal(masked))
+            if max(len(clean_note(note)), len(masked), len(text)) > NOTE_LIMIT:
                 raise OwnerApprovalError("OA-001", "note")
-            text = clean_note(without_personal(text))  # no Emirates ID is sealed; cleaned again, as `_fold` reads only a clean note
             seen_b, seen_q = _dig(seen_blueprint_digest, "seen"), _dig(seen_quote_digest, "seen")
             if decision == "approve" and (type(confirmations) not in (list, tuple) or tuple(sorted(confirmations)) != CONFIRMATIONS):
                 raise OwnerApprovalError("OA-014")

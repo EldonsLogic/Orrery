@@ -440,7 +440,7 @@ def test_notes_are_cleaned_bounded_and_shown_as_untrusted_text():
     assert h["untrustedText"] is True and h["note"] == note and h["stale"] is False
 
 
-@pytest.mark.parametrize("number", ["784-1990-1234567-1", "784, 1990, 1234567, 1", "٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١", "784, 1990, 12345, 784, 1990, 1234567, 1", "784\u200b1990\u034f1234567\u200b1"])
+@pytest.mark.parametrize("number", ["784-1990-1234567-1", "784, 1990, 1234567, 1", "٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١", "784, 1990, 12345, 784, 1990, 1234567, 1", "784\u200b1990\u034f1234567\u200b1", "784\ue000123456789012"])
 def test_an_emirates_id_in_a_note_is_neither_sealed_nor_shown(number):
     svc, w, _ = build()
     sb, sq = seen(svc)
@@ -462,6 +462,37 @@ def test_a_note_over_the_limit_is_refused_also_when_the_mask_would_shorten_it():
     sb, sq = seen(svc)
     assert code(svc.decide, Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note="784-1990-1234567-1 " + "x" * 990,
                 seen_blueprint_digest=sb, seen_quote_digest=sq) == "OA-001"
+
+
+@pytest.mark.parametrize("apart", ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029", "\x0b", "\x0c"])
+@pytest.mark.parametrize("line,kept", [("784-1990-1234567-1", "…"), ("12 desks", "12 desks")])
+def test_a_line_break_of_any_kind_keeps_the_lines_of_a_note_apart(apart, line, kept):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"Floor 3{apart}{line}{apart}2 branches",
+               seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == f"Floor 3 {kept} 2 branches"
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == f"Floor 3 {kept} 2 branches"
+
+
+@pytest.mark.parametrize("apart", ["\u200b", "\u200f", "\u00ad", "\u0600", "\x00", "\x1f", "\ue000", "\ud800", "\uffff"])
+def test_a_character_that_cleaning_deletes_does_not_glue_a_digit_to_an_id_in_a_note(apart):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"Floor 3{apart}784-1990-1234567-1{apart}2, 1{apart}2 desks",
+               seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == "Floor 3…2, 12 desks"  # another number reads as before
+
+
+@pytest.mark.parametrize("note", ["a" * 998 + "\u01d5\u200d\u0323", "784-1990-1234567-1 " + "e\ue000\u0301" * 90 + "\u01d5\u200d\u0323" * 400])
+def test_a_note_that_cleaning_makes_too_long_is_refused_before_anything_is_sealed(note):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    base = dict(tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert code(svc.decide, Claims(), note=note, **base) == "OA-001"
+    assert svc._log._logs == {} and svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"] == []
+    svc.decide(Claims(), note="a" * 997 + "\u01d5\u200d\u0323", **base)  # one shorter: sealed, and read back at the limit
+    assert len(svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"]) == 1000
 
 
 def test_note_length_is_refused_not_silently_cut_and_types_are_strict():

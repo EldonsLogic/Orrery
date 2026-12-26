@@ -47,7 +47,7 @@ Updated by CMP-046 slice 3d (Eldon's Medium 1 and 2 and the Lows of #982; fix-ch
    | Neither | posts, rate not checked | `uae_vat_account_not_named` |
    | Account file only | posts, rate not checked | with a normally taxed VAT row, `uae_standard_rate_unavailable` (among the other print checks) once the account and its row are found, otherwise that account or row code; with the VAT row at 0 and only a fee row taxed, no rate code but `uae_vat_treatment_not_stated` and `uae_invoice_details_disagree` |
    | Rate file only | `uae_vat_account_not_named` | `uae_vat_account_not_named` |
-   | Both | the account, the VAT row and each line's rate are checked; a rate that cannot be used refuses; a typed amount on an account of type Tax refuses | the same, plus every print-only check (the line treatment, the VAT row's amount against the total tax, the totals, discounts, rounding, terms) |
+   | Both | the account, the VAT row and each line's rate are checked; a rate that cannot be used refuses; a typed amount on an account of type Tax refuses; beside the VAT row, a row with an amount on another account of type Tax or on one that cannot be read refuses (`uae_tax_row_on_other_tax_account`, card 15) | the same, plus every print-only check (the line treatment, the VAT row's amount against the total tax, the totals, discounts, rounding, terms) |
 
    - Line rates that cannot be read are refused at print in every state; at posting once the rate file gives a usable rate, or once its pin says signed.
    - No rate in force on the date of supply refuses at posting (`uae_standard_rate_not_in_force`) once the rate pin says signed: a reviewed file whose pin says unsigned gives no rate at all (Eldon's item 1 on #1027), so only a signed pin can say so.

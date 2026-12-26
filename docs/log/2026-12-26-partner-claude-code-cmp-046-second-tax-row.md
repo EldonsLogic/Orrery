@@ -24,6 +24,7 @@ On #1027 (head 11e42831): once both UAE VAT files are signed, a UAE invoice is r
 - None new; the partner's answer above. ADR-0148 not changed here.
 - Text round (same day, later): ADR-0148 now records this refusal in its excise point and in the "V: B" consequence (Tax or unreadable account refused once both files are signed; a blank type still posts), and `docs/compliance/uae-tax-invoice.md` no longer says posting checks "nothing more" than the VAT; no code changed.
 - Text round, second commit: the "V: B" consequence credits item 3 with typed amounts and card 15 with the other rows; `uae-tax-invoice.md` "Known limit" names card 15 and keeps only accounts of another or a blank type.
+- Text round, after the code review: the four-states table names `uae_tax_row_on_other_tax_account` in its "Both" row.
 
 ## Tokens or cost
 Unknown.

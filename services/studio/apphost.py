@@ -280,12 +280,16 @@ class DiscoveryRuntime:
                 needed = prompt.qid == VAT_NUMBER and self.interviewer.number_needed(session)
                 parts.append(prompt.text if finish else words["question"].format(number=prompt.index, total=prompt.total, text=prompt.text))
                 if prompt.options:
-                    parts.append(words["options"].format(options=" · ".join(label for _, label in prompt.options)))
+                    parts.append(self._options(prompt, words))
                 if needed:
                     parts.append(words["number_why"].format(reply=words["no_number_reply"]))
                 if finish and not (needed and self._only_open(session, VAT_NUMBER)):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
+
+    @staticmethod
+    def _options(prompt, words: dict) -> str:
+        return words["options"].format(options=" · ".join(label for _, label in prompt.options))
 
     def _without_vat_number(self, session) -> bool:
         """The owner told us that the company is registered for VAT, and we have no VAT number of it."""

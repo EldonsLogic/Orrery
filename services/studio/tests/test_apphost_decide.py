@@ -187,6 +187,13 @@ def test_a_refusable_request_does_not_use_up_the_code(world, bad, expected):
     assert status == 200 and out["ok"] is True
 
 
+def test_the_review_shows_no_emirates_id_that_the_owner_wrote_in_the_note(world):
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), decision="request_changes", reason="unclear", note="my ID is 784-1990-1234567-1", code=fresh(idn, clock)))[0] == 200
+    status, shown = review(srv)
+    assert status == 200 and [h["note"] for h in shown["view"]["history"]] == ["my ID is …"] and "1234567" not in json.dumps(shown)
+
+
 def test_a_note_naming_the_engine_is_refused_before_anything_is_sealed(world):
     srv, idn, clock = world
     v = view(srv)

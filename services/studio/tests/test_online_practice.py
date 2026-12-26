@@ -502,6 +502,20 @@ def test_the_first_visit_waits_for_the_company_that_is_on_its_way(jobs, monkeypa
     assert b.app._making._here == set()
 
 
+def test_a_judge_whose_company_is_on_its_way_hears_so_when_no_place_is_free_to_wait_in(jobs, monkeypatch):
+    b, ahead = jobs
+    slow = Slow(monkeypatch)
+    making = start(ahead)
+    assert slow.inside.acquire(timeout=10)
+    done = full(b.app._line)
+    said = b.call("GET", PATH)
+    done()
+    assert refused(said, 429, "busy") and said.json["error"]["making"] is True  # and nothing was begun for it a second time
+    slow.go.set()
+    all_done(making)
+    assert b.call("GET", PATH).status == 200 and slow.most == 1 and not slow.inside.acquire(blocking=False)
+
+
 def test_who_is_far_back_hears_when_to_ask_again_and_keeps_the_place(make, monkeypatch):
     app, put_off = make(Provider()), []
     app._later = put_off.append
@@ -528,6 +542,10 @@ def test_who_is_far_back_hears_when_to_ask_again_and_keeps_the_place(make, monke
     of = [app.spaces.get(sid(b)).given[-1] for b in judges]
     assert made == [of[2], of[3], of[4], of[1]]  # who asked comes before who did not; the first was at work already
     assert [b.call("GET", PATH).status for b in judges] == [200] * 5 and len(made) == 4 and slow.most == 1
+
+
+def test_the_wait_is_the_one_of_adr_0175():
+    assert online_practice.YIELDS == 8  # services/blueprint/tests/test_accepted.py reads the same line, but does not run for a change of the studio alone
 
 
 def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built, monkeypatch):

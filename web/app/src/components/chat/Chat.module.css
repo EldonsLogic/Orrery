@@ -516,7 +516,8 @@
   text-decoration: none;
 }
 
-.next .prompt:first-child {
+/* The main step stands out; of the choices of a question none does. */
+.next .prompt:first-child:not(.choice) {
   border-color: var(--color-primary);
   color: var(--color-primary);
 }

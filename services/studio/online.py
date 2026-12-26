@@ -354,20 +354,33 @@ class Space(DiscoveryRuntime):
 
     def next_steps(self) -> list:
         """What the chat offers after its latest message, in order: ids the screen knows as an answer to send or a page
-        to open (web/app/src/demo/NextSteps.tsx). A page added later is one more id here and one more row there."""
+        to open (web/app/src/demo/NextSteps.tsx). A page added later is one more id here and one more row there.
+        "say:<label>" is a choice of the question on the screen: the page shows the label and sends it as the answer."""
         with self._lock:
             session, _ = self._sessions.get((self.tenant, SUBJECT), (None, None))
             if session is None:
                 return []
             if self.talk.open(session):
                 return ["confirm"]
+            choices = self._choices(session)
             if self.talk.can_finish(session):
                 asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
-                return [*(["no_number"] if asks_number else []), "usual"]
+                return [*(["no_number"] if asks_number else []), "usual", *choices]
+            if choices:
+                return choices
         draft = self.draft(self.principal)
         if draft["status"] != "draft":
             return []
         return NEXT.get(self.decided(draft), ["plan"])
+
+    def _choices(self, session) -> list:
+        """The choices that the latest reply shows as "Options: ...", for a question that takes one of them. Code reads each label
+        as the answer (`talk._direct`), so a pressed button asks no AI."""
+        prompt = self.interviewer.prompt(session)
+        if prompt is None or not prompt.options or self.interviewer.catalog.get(prompt.qid).type == "multi_choice":
+            return []
+        shown = self.talked["turns"][-1][1] if self.talked["turns"] else ""
+        return [f"say:{label}" for _, label in prompt.options] if self._options(prompt, self.labels[prompt.language]) in shown else []
 
     def verify(self, token, tenant_id):
         if tenant_id != self.tenant or not hmac.compare_digest(token.encode(), self._token.encode()):

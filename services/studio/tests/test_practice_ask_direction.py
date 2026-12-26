@@ -48,7 +48,7 @@ def test_most_of_these_sentences_get_their_figure_in_the_right_direction(sentenc
 
 @pytest.mark.parametrize("text", split("كم يدين المورد لنا|كم يدين الموردين لنا|ما المستحق لنا من الموردين|ديون الموردين لنا|كم دين المورد لنا|مستحقاتنا عند الموردين|what are suppliers owing us|"
                                        "do suppliers owe|debts of suppliers|ديون الموردين|لمن يدين العملاء|من يدين للعملاء|who owes customers|who owes whom|are we late with payments|هل نحن متأخرون في الدفع|"
-                                       "which invoices have we not paid|payments due from us|what is Al Khaima owed|debts to Al Khaima|what is owed to Al Khaima|how much did we buy from Al Khaima|المستحق للخيمة|كم للموردين عندنا|what is due to customers"))
+                                       "payments due from us|what is Al Khaima owed|debts to Al Khaima|what is owed to Al Khaima|how much did we buy from Al Khaima|المستحق للخيمة|كم للموردين عندنا|what is due to customers"))
 def test_the_other_direction_and_what_is_unclear_get_the_buttons_and_no_ai(text):
     for lang in ("en", "ar"):
         out = ask(text, PLAN, MONTH, [], lang, choose := Chooser("receivables"))
@@ -58,7 +58,7 @@ def test_the_other_direction_and_what_is_unclear_get_the_buttons_and_no_ai(text)
 @pytest.mark.parametrize("text,question,about", [
     ("كم للموردين علينا", "payables", None), ("كم العملاء عليهم لنا", "receivables", None), ("كم العميل الخيمة مدين لنا", "receivables", "CUST-004"), ("كم الخيمة مدين لنا", "receivables", "CUST-004"),
     ("tell us what we owe suppliers", "payables", None), ("what are suppliers owed", "payables", None), ("supplier debts", "payables", None), ("مستحقات الموردين لدينا", "payables", None),
-    ("how much does Al Khaima owe us", "receivables", "CUST-004"), ("overdue invoices to customers", "overdue", None), ("unpaid bills from suppliers", "payables", None), ("لمن ندين من الموردين", "payables", None)])
+    ("which invoices have we not paid", "payables", None), ("how much does Al Khaima owe us", "receivables", "CUST-004"), ("overdue invoices to customers", "overdue", None), ("unpaid bills from suppliers", "payables", None), ("لمن ندين من الموردين", "payables", None)])
 def test_a_clear_question_keeps_its_figure(text, question, about):
     assert (heard(text).question, heard(text).about) == (question, about)
 

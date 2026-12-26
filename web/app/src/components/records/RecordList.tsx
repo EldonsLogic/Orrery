@@ -104,7 +104,7 @@ export function RecordList({ data, entityId, caller, initialQuery, arrange = (c)
   const secondary = new Set(amounts.slice(0, -1).filter((id) => id !== 'total_amount'));
 
   const columns: TableColumn<ListRow>[] = [
-    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href}>{r.id}</a> : r.id) },
+    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href} data-row-link>{r.id}</a> : r.id) },
     ...model.columns.map((c): TableColumn<ListRow> => {
       const dir = sortOf(c.id);
       return {

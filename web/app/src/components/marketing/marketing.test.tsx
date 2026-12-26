@@ -174,6 +174,13 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
     expect(earlier).toContain(t.replaced.revoked);
     expect(earlier).not.toContain(`>${t.state.revoked}<`);
   });
+  it('never shows a service-only consent as marketing consent', () => {
+    const service = { ...consentRecords[0]!, purpose: 'utility' as const, state: 'granted' as const };
+    const cells = new DOMParser().parseFromString(render(locale, <Consent allowed records={[service]} />), 'text/html').querySelectorAll('tbody tr > *');
+    expect(cells[4]!.textContent).toBe(t.no);
+    // The sheet's wrapping rule reaches the table only through this class.
+    expect(cells[5]!.querySelector('[class*="second"]')).not.toBeNull();
+  });
   it('shows current consent apart from the records it replaced', () => {
     const out = render(locale, <Consent allowed records={consentRecords} />);
     expect(out).toContain(t.consent.current);

@@ -54,7 +54,7 @@ The only part we ship to a customer's machine, so it is an **architecture item w
 
 ## 6. Safety and operations
 - **Per-market AI readiness** (item 11): on Egyptian tenant data the model gateway blocks foreign model calls until a PDPC transfer licence or an in-region route is approved. The core works with agents off.
-- **Kills, never a global OFF** (item 12): a tenant rule outranks a global OFF in PLT-016, so a pause is a kill. A pause on a `money` flag stops new charges, pay links and payouts only; callbacks, refunds and reconciliation keep running. Releasing it needs a proposer and a different approver. **This is not met today** (ADR-0076 item 12): the shipped PLT-016 flag release takes one staff subject and one step-up. GOV-089 (Tier 3) fixes it and is a go-live prerequisite of DSC-023, the payments build. Each module has a kill that leaves the core untouched, drilled before launch.
+- **Kills, never a global OFF** (item 12): a tenant rule outranks a global OFF in PLT-016, so a pause is a kill. A pause on a `money` flag stops new charges, pay links and payouts only; callbacks, refunds and reconciliation keep running. Releasing it needs a proposer and a different approver. The code does this (ADR-0076 item 12, GOV-089, #498). The launch drill that proves it is part of DSC-023, before the first real payment. Each module has a kill that leaves the core untouched, drilled before launch.
 - **Customers' own accounts** (item 23): gateway account, Meta verification, SMS sender approval, email domain, eSeal, ETA registration and bank WPS setup are the customer's go-live items. Seshna holds no merchant account and no card data.
 - **Capacity**: a G2 mixed-load benchmark including HRMS is the partner's row; INF-010 stays at G5.
 

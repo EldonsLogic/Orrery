@@ -244,6 +244,137 @@ def ledger_settings_command(site_name: str, apps: List[str]) -> List[str]:
             LEDGER_SETTINGS_PY, validate_site_name(site_name), json.dumps(wanted)]
 
 
+# ERP-022 run finding 2: the engine reads its time zone from System Settings (empty after `bench new-site`, so it falls
+# back to Asia/Kolkata), never from site_config.json. This program sets the zone and country of the site's own
+# `country_code` there, also in the global defaults the desk reads, and the language (outright on a new site, argv[3] =
+# the provisioned country; on an existing site only where empty, so an owner's choice is kept). It reads them
+# back on a new connection through the engine's own time zone function. A System Settings country other than the site
+# config's stops it. The engine stores times without a zone, in the system zone, so a new zone relabels every stored
+# time: on a site that holds records (HELD_RECORDS below, read from the database, never a cached table list) System
+# Settings and the defaults are never changed (an empty language alone never stops it); it stops, prints the change it
+# needs, writes nothing (users included), and a person decides. Every change is reported.
+# Review item 10, users: new-site saves Administrator and Guest while System Settings are empty, so each gets
+# Asia/Kolkata as its own zone (User.validate -> set_time_zone, user.py:840-842) and as its own default row (User.on_update,
+# user.py:247-248; defaults.get_defaults lays it over the global default, boot.py:51). A user's zone only converts what
+# that user sees and types (boot.py:446-450, datetime.js:19-42); it relabels no stored time. So every user whose zone is
+# empty or Asia/Kolkata (the install default; a deliberate Asia/Kolkata cannot be told from it) gets the country's zone,
+# in both places, in the same commit; a user with any other zone keeps it. On a site with records whose System Settings
+# and defaults are right, only the users are repaired (a write such a site did not get before round 2); Administrator
+# is read back on the new connection against the zone it should have.
+# HELD_RECORDS: per app, tables whose rows carry a time a person or the engine made for the company; every one that
+# exists is counted, whatever the (cached) app list says, and rows of any state in every submittable doctype count too.
+# A table missing for an installed app, or an app list without frappe, is a refusal. Left out: Error Log, Activity Log,
+# Access Log, Route History (engine and session logs, pruned, no company record), and Event, ToDo, Comment, Task, Issue
+# and other records that are not submittable: they carry times too, and a site holding only those is not refused (a
+# known gap, kept so the list stays one a new site passes without a bench measurement). Read at frappe v15.131.0: app
+# installs run with frappe.flags.in_install set, which writes no Version (Document.save_version); new-site leaves the
+# scheduler off; no install hook of frappe, erpnext, hrms or change_engine inserts a counted row or a submittable
+# document; so a new site holds none. Measured once (2026-12-24, fix round 2): two new sites, AE and EG, on an image
+# built from the pinned set held no counted row and were not refused; Administrator started on Asia/Kolkata.
+REGIONAL_SETTINGS_PY = r"""
+import json, sys, frappe
+countries = json.loads(sys.argv[2])
+FIELDS = ("time_zone", "country", "language")
+INSTALL_ZONE = "Asia/Kolkata"
+HELD_RECORDS = {"frappe": ("Communication", "Email Queue", "Version", "Scheduled Job Log"),
+                "erpnext": ("GL Entry", "Stock Ledger Entry"), "hrms": ("Employee Checkin",)}
+def stored():
+    rows = dict(frappe.db.sql("SELECT field, value FROM tabSingles WHERE doctype = 'System Settings' "
+                              "AND field IN ('time_zone', 'country', 'language')"))
+    return {f: str(rows.get(f) or "") for f in FIELDS}
+def users():
+    own = dict(frappe.db.sql("SELECT parent, defvalue FROM `tabDefaultValue` WHERE defkey = 'time_zone' ORDER BY creation"))
+    return {str(u): (str(z or ""), str(own.get(u) or "")) for u, z in frappe.db.sql("SELECT name, time_zone FROM `tabUser`")}
+def held():
+    tables, apps = set(frappe.db.get_tables(cached=False)), frappe.get_installed_apps()
+    if "frappe" not in apps:
+        raise SystemExit(f"the site reports apps {apps}; nothing was changed")
+    for app, doctypes in HELD_RECORDS.items():
+        for doctype in doctypes:
+            if app in apps and f"tab{doctype}" not in tables:
+                raise SystemExit(f"the site has {app} but no {doctype} table; nothing was changed")
+    submittable = frappe.get_all("DocType", filters={"is_submittable": 1, "istable": 0, "issingle": 0, "is_virtual": 0},
+                                 pluck="name")
+    return [d for d in dict.fromkeys([d for ds in HELD_RECORDS.values() for d in ds] + list(submittable))
+            if f"tab{d}" in tables and frappe.db.sql(f"SELECT 1 FROM `tab{d}` LIMIT 1")]
+def connect():
+    frappe.init(site=sys.argv[1], sites_path=".")
+    frappe.connect()
+try:
+    connect()
+    code = str(frappe.conf.get("country_code") or "")
+    if code not in countries or sys.argv[3] not in ("", code):
+        raise SystemExit(f"the site config country_code is {code!r}, wanted {sys.argv[3] or 'a supported one'}; "
+                         "nothing was changed")
+    before = stored()
+    language = str(frappe.conf.get("language") or countries[code]["default_language"])
+    want = {"time_zone": countries[code]["time_zone"], "country": countries[code]["name"],
+            "language": language if sys.argv[3] else (before["language"] or language)}
+    defaults_before = {f: str(frappe.db.get_default(f) or "") for f in FIELDS}
+    if before["country"] and before["country"] != want["country"]:
+        raise SystemExit(f"System Settings country is {before['country']!r}, the site config says {code}; nothing was changed")
+    changes = {f: v for f, v in want.items() if before[f] != v}
+    lagging = {f: v for f, v in want.items() if defaults_before[f] != v}
+    users_before = users()
+    # Review item 10: a user's own zone and own default row, where empty or the install default, become the country's.
+    user_zones = {u: want["time_zone"] if z in ("", INSTALL_ZONE) else z for u, (z, d) in users_before.items()
+                  if z in ("", INSTALL_ZONE) or d == INSTALL_ZONE}
+    admin_before = users_before.get("Administrator", ("", ""))[0]
+    admin_want = want["time_zone"] if admin_before in ("", INSTALL_ZONE) else admin_before
+    records = held() if changes or lagging else []
+    if records and not sys.argv[3]:
+        # Review L2: on an existing site that holds records the language alone never stops it; it is left as it is.
+        del want["language"]
+        changes = {f: v for f, v in changes.items() if f in want}
+        lagging = {f: v for f, v in lagging.items() if f in want}
+    if (changes or lagging) and records:
+        raise SystemExit(f"the site holds records ({', '.join(records)}); its regional settings were not changed, "
+                         "a person decides: " + ", ".join([f"{f}: {before[f]!r} -> {v!r}" for f, v in changes.items()]
+                         + [f"default {f}: {defaults_before[f]!r} -> {v!r}" for f, v in lagging.items()]
+                         + ([f"{len(user_zones)} user(s) with zone '' or {INSTALL_ZONE!r} -> {want['time_zone']!r}"]
+                            if user_zones else [])))
+    if changes or lagging or user_zones:
+        for field, value in changes.items():
+            frappe.db.set_single_value("System Settings", field, value)
+        for field, value in {**lagging, **changes}.items():
+            frappe.db.set_default(field, value)
+        if "language" in changes or "language" in lagging:
+            frappe.db.set_default("lang", want["language"])
+        for user, zone in user_zones.items():
+            if users_before[user][0] != zone:
+                frappe.db.set_value("User", user, "time_zone", zone, update_modified=False)
+            frappe.db.set_default("time_zone", zone, user)
+        frappe.db.commit()
+    # Review item 4: every run that is not refused clears the cache, also when nothing changed (a run that stopped
+    # between its commit and this line left old values cached), and reads back on a new connection.
+    frappe.clear_cache()
+    frappe.destroy()
+    connect()
+    after, engine, users_after = stored(), frappe.utils.get_system_timezone(), users()
+    lost = [f for f in want if after[f] != want[f] or str(frappe.db.get_default(f) or "") != want[f]]
+    admin_after = users_after.get("Administrator", ("", ""))
+    left = [u for u, (z, d) in users_after.items() if z in ("", INSTALL_ZONE) or d == INSTALL_ZONE]
+    if admin_after[0] != admin_want:  # a default row still on the install zone is caught by `left` below
+        lost.append(f"Administrator time_zone {admin_after[0]!r}, wanted {admin_want!r}")
+    if left:
+        lost.append(f"{len(left)} user(s) still with zone '' or {INSTALL_ZONE!r}")
+    if lost or engine != want["time_zone"]:
+        raise SystemExit(f"regional settings did not stick: {lost}, the engine reads {engine!r}")
+    print(json.dumps({"regional_settings": {"country_code": code, "before": before, "after": after,
+                                            "defaults_before": defaults_before, "engine_time_zone": engine,
+                                            "administrator_time_zone": {"before": admin_before, "after": admin_after[0]},
+                                            "users_changed": len(user_zones)}}))
+finally:
+    frappe.destroy()
+"""
+
+
+def regional_settings_command(site_name: str, country: str = "") -> List[str]:
+    """The in-container command that runs REGIONAL_SETTINGS_PY on one site; `country` is the code the site must have."""
+    return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2" "$3" "$4"', "provision_tenant_site",
+            REGIONAL_SETTINGS_PY, validate_site_name(site_name), json.dumps(SUPPORTED_COUNTRIES, sort_keys=True), country]
+
+
 class ProvisioningError(Exception):
     """Raised when tenant site provisioning fails."""
 
@@ -288,7 +419,7 @@ def _redact_secrets(text: str, secrets_to_mask: List[str]) -> str:
 @dataclasses.dataclass
 class TenantConfig:
     tenant_id: str
-    country: str = "SA"
+    country: Optional[str] = None
     site_name: Optional[str] = None
     currency: Optional[str] = None
     language: Optional[str] = None
@@ -312,7 +443,8 @@ class TenantConfig:
 
         # Validate country (ADR-0024)
         if not isinstance(self.country, str):
-            raise ProvisioningError("country must be a string.")
+            # Review M3: no default, so a forgotten country never stamps another country's zone on the site.
+            raise ProvisioningError("country is required (SA, AE, EG or QA).")
         self.country = self.country.strip().upper()
         if self.country not in SUPPORTED_COUNTRIES:
             supported = ", ".join(SUPPORTED_COUNTRIES.keys())
@@ -333,6 +465,10 @@ class TenantConfig:
         self.time_zone = (self.time_zone or country_meta["time_zone"]).strip()
         if not _TIMEZONE_RE.fullmatch(self.time_zone):
             raise ProvisioningError(f"Invalid time_zone '{self.time_zone}'.")
+        if self.time_zone != country_meta["time_zone"]:
+            # ERP-022 review L5: the engine is given its country's zone (step 5), so site_config must not say another.
+            raise ProvisioningError(f"time_zone '{self.time_zone}' is not the zone of {self.country} "
+                                    f"({country_meta['time_zone']}).")
 
         # Site hostname
         if self.site_name is None or self.site_name == "":
@@ -408,6 +544,11 @@ class TenantProvisioner:
             mariadb_root_password if mariadb_root_password is not None else os.environ.get("DB_ROOT_PASSWORD", "")
         )
         self.executor = executor or self._default_executor
+        # Review L4: set once `bench new-site` succeeded, so a caller keeps the credentials of a site that exists
+        # when a later step fails.
+        self.created_credentials: Optional[Dict[str, Any]] = None
+        # Review item 13: set once steps 1 to 3 passed, so only a failure of step 4 or 5 is advised the two repair modes.
+        self.reached_settings_steps = False
 
     def _run(
         self,
@@ -545,6 +686,7 @@ class TenantProvisioner:
                 "set_config": set_config_cmds,
                 "list_apps": list_apps_cmd,
                 "ledger_settings": ledger_settings_command(self.config.site_name, self.config.apps),
+                "regional_settings": regional_settings_command(self.config.site_name, self.config.country),
             },
             "site_config_overrides": self._site_config_overrides(),
         }
@@ -581,6 +723,35 @@ class TenantProvisioner:
             detail = _redact_secrets(err_led or out_led or "", secrets_to_mask)[-500:]
             raise ProvisioningError(f"Ledger settings failed (code {rc_led}): {detail}")
         return ledger_settings
+
+    def _apply_regional_settings(self, site_name: str, secrets_to_mask: List[str],
+                                 country: Optional[str] = None) -> Dict[str, Any]:
+        """Run REGIONAL_SETTINGS_PY; raise unless the engine reads the zone of the site's country (ERP-022)."""
+        rc, out, err = self._run(regional_settings_command(site_name, country or ""))
+        try:
+            report = json.loads((out or "").strip().splitlines()[-1])["regional_settings"]
+            meta = SUPPORTED_COUNTRIES[report["country_code"]]
+            right = (report["after"]["time_zone"] == report["engine_time_zone"] == meta["time_zone"]
+                     and report["after"]["country"] == meta["name"] and country in (None, report["country_code"])
+                     # Review item 10: a new site's Administrator sees the country's clock too.
+                     and (country is None or report["administrator_time_zone"]["after"] == meta["time_zone"]))
+        except (IndexError, KeyError, TypeError, ValueError):
+            report, right = None, False
+        if rc != 0 or not right:
+            detail = _redact_secrets(err or out or "", secrets_to_mask)[-500:]
+            raise ProvisioningError(f"Regional settings failed (code {rc}): {detail}")
+        return report
+
+    def apply_regional_settings_only(self, site_name: str) -> Dict[str, Any]:
+        """ERP-022: check and repair an existing site's System Settings zone and country; creates nothing."""
+        site_name = validate_site_name(site_name)
+        secrets_to_mask = [self.mariadb_root_password, os.environ.get("ADMIN_PASSWORD", "")]
+        return {
+            "status": "success",
+            "site_name": site_name,
+            "regional_settings": self._apply_regional_settings(site_name, secrets_to_mask),
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
 
     def apply_ledger_settings_only(self, site_name: str) -> Dict[str, Any]:
         """ERP-022: the ledger settings again, after company setup. Creates nothing; asks the site which apps it has."""
@@ -640,6 +811,11 @@ class TenantProvisioner:
         if rc != 0:
             detail = _redact_secrets(stderr or stdout, secrets_to_mask)
             raise ProvisioningError(f"bench new-site failed (code {rc}): {detail}")
+        self.created_credentials = {
+            "tenant_id": self.config.tenant_id, "site_name": self.config.site_name, "admin_user": "Administrator",
+            "admin_password": admin_password, "db_name": self.config.db_name, "db_user": self.config.db_name,
+            "db_password": db_password,
+        }
 
         # 1b. BPL-046: add the indexes the engine's own schema sync expects, before any apply (fail closed)
         rc_idx, out_idx, err_idx = self._run(index_sync_command(self.config.site_name))
@@ -671,7 +847,11 @@ class TenantProvisioner:
             )
 
         # 4. ERP-022: the ledger settings, before anything can post; a site that does not read them back fails closed
+        self.reached_settings_steps = True
         ledger_settings = self._apply_ledger_settings(self.config.site_name, self.config.apps, secrets_to_mask)
+
+        # 5. ERP-022: the time zone and country the engine reads (System Settings), after the site config holds country_code
+        regional_settings = self._apply_regional_settings(self.config.site_name, secrets_to_mask, self.config.country)
 
         return {
             "status": "success",
@@ -687,6 +867,7 @@ class TenantProvisioner:
             "installed_apps": installed,
             "index_sync": index_sync,
             "ledger_settings": ledger_settings,
+            "regional_settings": regional_settings,
             "developer_mode": self.config.developer_mode,
             "admin_user": "Administrator",
             "admin_password": admin_password,
@@ -736,10 +917,19 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--ledger-settings-only", metavar="SITE",
         help="Create nothing: set the ledger settings on this existing site and read them back. Run after company setup.",
     )
+    mode.add_argument(
+        "--regional-settings-only", metavar="SITE",
+        help="Create nothing: check this existing site's System Settings time zone and country against its country_code "
+             "and repair them, printing old and new values; users whose own zone is empty or Asia/Kolkata get the "
+             "country's. A site that holds records is refused, not changed, unless only users are wrong: their zone "
+             "converts only what they see and type, so they are repaired. Run it "
+             "with the site's scheduler paused and no one signed in: a record made during the check is not seen. After "
+             "company setup it usually only checks: setup leaves records, so a needed change is refused and listed.",
+    )
     parser.add_argument("--site-name", help="Tenant domain/site name (defaults to <tenant_id with _ as ->.localhost).")
     parser.add_argument(
-        "--country", default="SA", choices=list(SUPPORTED_COUNTRIES.keys()),
-        help="Tenant country code (SA, AE, EG, QA per ADR-0024)."
+        "--country", choices=list(SUPPORTED_COUNTRIES.keys()),
+        help="Tenant country code (SA, AE, EG, QA per ADR-0024); required with --tenant-id, no default (ERP-022)."
     )
     parser.add_argument("--currency", help="ISO-4217 currency code (defaults by country).")
     parser.add_argument("--language", choices=["ar", "en"], help="Default language (defaults to ar).")
@@ -769,20 +959,41 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="Print redacted execution plan without making changes.")
     parser.add_argument("--json", action="store_true", help="Output results in JSON format.")
     args = parser.parse_args(argv)
-    if args.ledger_settings_only is not None:
+    if args.tenant_id is not None and args.country is None:
+        # Review M3: a forgotten country would stamp another country's zone on the site; refused before anything is created.
+        parser.error("--country is required with --tenant-id (SA, AE, EG or QA); nothing was created")
+    only = "ledger_settings_only" if args.ledger_settings_only is not None else (
+        "regional_settings_only" if args.regional_settings_only is not None else None)
+    if only:
         # Refused rather than ignored: the apps come from the site, and no other provisioning option has a meaning here.
-        allowed = {"ledger_settings_only", "compose_project", "compose_file", "service", "json"}
+        allowed = {only, "compose_project", "compose_file", "service", "json"}
         # argparse fills in a default only where nothing is set yet, so what is still None here was not given by the caller.
         given = parser.parse_args(argv, argparse.Namespace(**dict.fromkeys(vars(args))))
         extra = [k for k, v in vars(given).items() if k not in allowed and v is not None]
         if extra:
-            parser.error("not allowed with --ledger-settings-only: " + ", ".join("--" + k.replace("_", "-") for k in extra))
+            parser.error(f"not allowed with --{only.replace('_', '-')}: " + ", ".join("--" + k.replace("_", "-") for k in extra))
     return args
 
 
 def _print_ledger_rules(result: Dict[str, Any]) -> None:
     for doctype, field, value in result["ledger_settings"]:
         print(f"Ledger rule   : {doctype}.{field} = {value}")
+
+
+def _print_regional(result: Dict[str, Any]) -> None:
+    report = result["regional_settings"]
+    for field, value in report["after"].items():
+        old = report["before"][field]
+        print(f"Regional      : {field} {old!r} -> {value!r}" if old != value else f"Regional      : {field} = {value!r}")
+        lagged = report.get("defaults_before", {}).get(field, value)
+        if lagged != value:
+            print(f"Default       : {field} {lagged!r} -> {value!r}")
+    admin = report.get("administrator_time_zone")
+    if admin:
+        zone = (f"{admin['before']!r} -> {admin['after']!r}" if admin["before"] != admin["after"]
+                else f"= {admin['after']!r}")
+        print(f"Users         : Administrator time_zone {zone}, {report.get('users_changed', 0)} user(s) given the "
+              "country's zone")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -797,6 +1008,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     creds_fd: Optional[int] = None
     creds_path: Optional[Path] = None
     try:
+        if args.regional_settings_only is not None:
+            result = TenantProvisioner(
+                config=None, compose_project=compose_project, compose_file=Path(args.compose_file), service_name=args.service,
+            ).apply_regional_settings_only(args.regional_settings_only)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"=== Regional settings [SUCCESS] on {result['site_name']} ===")
+                _print_regional(result)
+            return 0
+
         if args.ledger_settings_only is not None:
             result = TenantProvisioner(
                 config=None, compose_project=compose_project, compose_file=Path(args.compose_file), service_name=args.service,
@@ -833,7 +1055,22 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         try:
             result = provisioner.provision(dry_run=args.dry_run)
-        except Exception:
+        except Exception as failed:
+            if creds_fd is not None and creds_path is not None and provisioner.created_credentials is not None:
+                # Review L4: the site exists, so its random admin password is kept (0600) and the message says where.
+                # Review item 13: the two repair modes run no index sync, site config or app install, so they are advised
+                # only after a failure of step 4 or 5; after an earlier one the site is removed and made again.
+                advice = ("finish it with --ledger-settings-only SITE and --regional-settings-only SITE, or remove it"
+                          if provisioner.reached_settings_steps else "remove the site and start again")
+                fd, creds_fd = creds_fd, None
+                try:
+                    _write_reserved_credentials_file(fd, provisioner.created_credentials)
+                except OSError as lost:
+                    # The first failure stays the error; the lost file is named next to it.
+                    raise ProvisioningError(f"{failed} (the site exists, but its credentials could not be written to "
+                                            f"{creds_path}: {lost}; remove the site and start again)") from failed
+                raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
+                                        f"{advice})") from failed
             if creds_fd is not None:
                 try:
                     os.close(creds_fd)
@@ -888,12 +1125,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print("Set-config cmd:", " ".join(cfg_cmd))
                 print("Verify cmd    :", " ".join(result["plan"]["commands"]["list_apps"]))
                 print("Ledger rules  :", result["plan"]["commands"]["ledger_settings"][-1])
+                print("Regional      : System Settings time_zone and country from the site's country_code (ERP-022)")
             else:
                 sync = result["index_sync"]
                 print(f"Index sync    : {sync['tables']} tables, {len(sync['indexes_added'])} indexes added")
                 for stmt in sync["indexes_added"]:
                     print(f"  {stmt}")
                 _print_ledger_rules(result)
+                _print_regional(result)
                 if "credentials_file" in result:
                     print(f"Credentials   : written to {result['credentials_file']} (mode 0600)")
                 else:

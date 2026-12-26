@@ -5,8 +5,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
-if [ $# -lt 1 ]; then
-    echo "Usage: COMPOSE_PROJECT_NAME=<project> $0 <tenant-id> [country: SA|AE|EG|QA] [site-name] [extra flags...]" >&2
+if [ $# -lt 2 ] || [ -z "$2" ]; then
+    echo "Usage: COMPOSE_PROJECT_NAME=<project> $0 <tenant-id> <country: SA|AE|EG|QA> [site-name] [extra flags...]" >&2
+    echo "The country has no default: name the country the company is in." >&2
     echo "Example: COMPOSE_PROJECT_NAME=platform-local $0 acme-trading SA" >&2
     exit 1
 fi
@@ -18,7 +19,7 @@ if [ -z "${PROJECT_NAME}" ]; then
 fi
 
 TENANT_ID="$1"
-COUNTRY="${2:-SA}"
+COUNTRY="$2"
 
 echo "=== Provisioning tenant '${TENANT_ID}' (${COUNTRY}) on Compose project '${PROJECT_NAME}' ===" >&2
 

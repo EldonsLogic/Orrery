@@ -8,9 +8,10 @@ A key is a tenant and a kind of call. It has a place for every thread that may a
 makes nobody wait for somebody else's answer. Running and stuck calls both take a place. The limits are on stuck calls:
 - a key with four, or a tenant with 16 over all its kinds, is refused at once. Calls that already run when the limit is
   reached can still get stuck, so one tenant holds at most 15 and the places of one key: 31;
-- from 32 in the whole process on, only keys that have a stuck call themselves are refused, the others are served;
+- from 32 in all on, only keys that have a stuck call themselves are refused, the others are served;
 - a ceiling far above that protects the process when everything hangs.
-What is refused because of the process and not because of its own tenant says so (`NotAsked`).
+What is refused because of all and not because of its own tenant says so (`NotAsked`). "In all" is one `BoundedCalls`. A
+process has three: what open streams ask, what connects ask (`updates.py`), and the resolver of the feed (`outbox.py`).
 
 This is the second line of defence. Every real adapter also needs its own connect and read time limit: a call that
 never returns keeps its key refused until the process restarts."""
@@ -28,8 +29,8 @@ class CallRefused(Exception):
 
 
 class NotAsked(CallRefused):
-    """The call was not started, because too many others hang in this process. It says nothing about this tenant's
-    service, so nobody may give up on it."""
+    """The call was not started, because too many calls of others hang. It says nothing about this tenant's service, so
+    nobody may give up on it."""
 
 
 class _Call:
@@ -48,24 +49,25 @@ class _Worker(threading.Thread):
         self.start()
 
     def run(self):
-        while True:
+        stays = True
+        while stays:
             call = self.calls.get()
             try:
                 call.value = call.context.run(call.fn, *call.args)
             except BaseException as exc:
                 call.error = exc
-            self._owner._finished(self, call)
+            stays = self._owner._finished(self, call)
             del call  # an idle worker holds on to nobody's answer
 
 
 class BoundedCalls:
     def __init__(self, places: int = 16, stuck_key: int = 4, stuck_tenant: int = 16, stuck_total: int = 32,
-                 stuck_most: int = 256):
+                 stuck_most: int = 256, idle: int = 16):
         """`places`: calls per key, running or stuck; at least as many as threads that ask. From `stuck_key` or
         `stuck_tenant` stuck calls on, that key or tenant is refused; from `stuck_total` on, every key with one of
-        them; from `stuck_most` on, every key."""
+        them; from `stuck_most` on, every key. `idle`: threads kept for the next calls; the others end."""
         self._places, self._per_key, self._per_tenant = places, min(stuck_key, places), stuck_tenant
-        self._total, self._most = stuck_total, stuck_most
+        self._total, self._most, self._keep = stuck_total, stuck_most, idle
         self._open: Counter = Counter()  # key -> calls that hold a thread
         self._stuck: Counter = Counter()  # key -> those of them nobody waits for any more
         self._idle: list = []
@@ -99,18 +101,22 @@ class BoundedCalls:
         if stuck >= self._per_key or sum(n for k, n in self._stuck.items() if k[0] == key[0]) >= self._per_tenant:
             raise CallRefused("too many calls of this tenant are stuck")
         if total >= self._most or (stuck and total >= self._total):
-            raise NotAsked("too many calls are stuck in this process")
+            raise NotAsked("too many calls of others are stuck")
         return self._open.get(key, 0) < self._places
 
-    def _finished(self, worker, call) -> None:
+    def _finished(self, worker, call) -> bool:
+        """True: the worker is kept for the next call."""
         with self._change:
             for counted in (self._open, self._stuck) if call.stuck else (self._open,):
                 counted[call.key] -= 1
                 if not counted[call.key]:
                     del counted[call.key]
-            self._idle.append(worker)
+            kept = len(self._idle) < self._keep
+            if kept:
+                self._idle.append(worker)
             call.done.set()
             self._change.notify_all()
+            return kept
 
     def stuck(self) -> int:
         with self._change:

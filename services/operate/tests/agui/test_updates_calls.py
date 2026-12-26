@@ -292,6 +292,14 @@ def test_at_the_limit_of_the_process_only_keys_with_a_stuck_call_are_refused_and
     assert until(lambda: not calls._open and not calls._stuck)  # nothing is kept about a key that is quiet
 
 
+def test_after_a_burst_only_a_few_threads_are_kept_for_the_next_calls():
+    calls, met, threads = BoundedCalls(places=12, idle=3), threading.Barrier(12), []
+    assert together(calls, ("t", "a"), 12, lambda: (threads.append(threading.current_thread()), met.wait())[0], 5
+                    ) == [None] * 12
+    assert until(lambda: sum(t.is_alive() for t in threads) == 3 == len(calls._idle)) and len(threads) == 12
+    assert calls.run(("t", "a"), 5, threading.current_thread) in threads
+
+
 def test_the_late_answer_of_a_stuck_call_is_never_handed_to_a_later_one():
     calls, over = BoundedCalls(), threading.Event()
     with pytest.raises(CallRefused):
@@ -322,8 +330,9 @@ def test_the_default_limits_together_stay_under_the_silence_the_web_client_accep
     assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30  # ssePort.ts, idleTimeoutMs
 
 
-def test_the_streams_of_one_tenant_cannot_hold_every_thread_the_streams_share(hang):
+def test_three_tenants_whose_services_hang_leave_threads_for_another_one(hang):
     cfg = cfg_for(FakeFeed())
-    for _ in range(cfg.max_streams_per_tenant):
-        cfg.executor().submit(hang)
-    assert cfg.executor().submit(lambda: "served").result(timeout=5) == "served"
+    for tenant in ("t_1", "t_2", "t_3"):
+        for _ in range(cfg.max_streams_per_tenant):
+            cfg.executor(tenant).submit(hang)
+    assert cfg.executor("t_4").submit(lambda: "served").result(timeout=5) == "served"

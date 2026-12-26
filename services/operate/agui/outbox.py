@@ -11,7 +11,9 @@ is skipped, since asking again cannot help. Both are counted and passed to `on_a
 thread of its own and limited in number (`alerts.py`). Only the error's type is logged. Entities outside the closed
 `ENTITIES` table and every other event type are skipped.
 
-With no cursor the newest `window` events are looked at. The stream's own audit events share the store (they stay
+With no cursor the newest `window` events are looked at, newest first. If one of them cannot be looked up, or the time is
+up, the older ones have not been asked about yet. Then the read starts again at the oldest event that belongs to the
+backlog and goes forward, as with a cursor, so nothing is passed over without a look-up. The stream's own audit events share the store (they stay
 there; this is a read) and do not count against the window, so reconnecting does not push other users' notifications
 out of their first backlog. The look-back is still hard-bounded at `max_look_back` events of any kind: audit events
 beyond that bound do push older notifications out (same tenant only).
@@ -41,7 +43,6 @@ VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "up
          "submitted": ("item_updated", "updated"), "cancelled": ("item_updated", "updated"),
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
 APPROVAL_REQUESTED = "approval.requested"
-BACKLOG_UNRESOLVED = 3  # events of a first backlog with no answer, after which the rest is not asked about
 AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stamps on the stream's own events
 
 
@@ -80,7 +81,7 @@ class OutboxNotificationFeed:
         """`window`: events, the stream's own audit aside, looked at with no cursor. `max_look_back`: the most events
         of any kind read for that (default ten windows, never below one). `max_scan`: events read in one resumed call.
         `on_alert(name, caller_tenant_id)`: told of events with a fault. `resolve_seconds`: the longest wait for one
-        answer of `resolve`. `read_seconds`: a read that takes longer ends with what it has; together with one
+        answer of `resolve`. `read_seconds`: a read that takes longer ends with what it has; together with two
         `resolve_seconds` it stays below `UpdatesConfig.feed_seconds`."""
         self._store, self._resolve = store, resolve
         self._window, self._page, self._max_scan = window, page, max_scan
@@ -95,20 +96,21 @@ class OutboxNotificationFeed:
     def read_page(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> tuple:
         """Return (notifications oldest first, last sequence scanned). With no cursor: the newest `limit` of the
         first backlog (see the module docstring). With a cursor: the next `limit` after it, scanning at most
-        `max_scan` events. At an `Unresolved` a resumed read ends, with the position before it. A first backlog that
-        holds one has the position 0: it is read again as a whole."""
+        `max_scan` events. An `Unresolved` has the position before it, and nothing older is left out."""
         tenant, wanted, end = principal.tenant_id, frozenset(surfaces), self._clock() + self._read_seconds
         if cursor is None:
-            events, position = self._backlog(tenant)
-            newest, unresolved = deque(), 0
-            for event in reversed(events):  # newest first, so no more is looked up than is shown
-                n = self._notification(tenant, wanted, event)
+            left, position = self._backlog(tenant)
+            newest: deque = deque()
+            while left and len(newest) < limit:  # newest first, so no more is looked up than is shown
+                n = self._notification(tenant, wanted, left.pop())
                 if n is not None:
                     newest.appendleft(n)
-                    unresolved += isinstance(n, Unresolved)
-                if len(newest) >= limit or unresolved >= BACKLOG_UNRESOLVED or self._clock() > end:
+                if isinstance(n, Unresolved) or self._clock() > end:
                     break
-            return list(newest), 0 if unresolved else position
+            cursor = self._start(tenant, wanted, left, limit - len(newest))
+            if cursor is None:  # nothing older belongs to the backlog
+                undecided = newest and isinstance(newest[0], Unresolved)
+                return list(newest), newest[0].seq - 1 if undecided else position
         position, found, budget = int(cursor), [], self._max_scan
         while budget > 0:
             size = min(self._page, budget)
@@ -150,6 +152,21 @@ class OutboxNotificationFeed:
             high = low
         return kept, position
 
+    def _start(self, tenant: str, wanted: frozenset, events, count: int) -> int | None:
+        """The position before the newest `count` of `events` that can be a notification, or before all of them when
+        there are fewer. None: there is not one. Nobody is asked."""
+        start = None
+        for event in reversed(events):
+            if count <= 0:
+                break
+            try:
+                if event.get("tenant_id") == tenant and self._shape(wanted, event) is None:
+                    continue
+                start, count = event["sequence"] - 1, count - 1
+            except Exception as exc:  # it can never be read, so it holds nobody up, but is not silent
+                self._resolve_failed(tenant, exc)
+        return start
+
     def _notification(self, tenant: str, wanted: frozenset, event: dict) -> Notification | Unresolved | None:
         try:
             return self._build(tenant, wanted, event)
@@ -161,6 +178,23 @@ class OutboxNotificationFeed:
         if event.get("tenant_id") != tenant:  # a store fault: pass on no content, the stream drops and counts it
             return Notification(id="foreign", tenant_id=str(event.get("tenant_id")), surface="inbox",
                                 kind="item_updated", ref_type="thread", ref_id="thr_0", seq=event.get("sequence"))
+        shape = self._shape(wanted, event)
+        if shape is None:
+            return None
+        try:
+            target = self._calls.run((tenant, "resolve"), self._resolve_seconds, self._resolve, tenant, event)
+        except Exception as exc:
+            self._resolve_failed(tenant, exc)
+            return Unresolved(event["sequence"], asked=not isinstance(exc, NotAsked))
+        if target is None:
+            return None
+        return Notification(id=event["event_id"], tenant_id=event["tenant_id"], ref_id=target.ref_id,
+                            seq=event["sequence"], params=dict(target.params), **shape,
+                            audience_subjects=target.audience_subjects, audience_roles=target.audience_roles)
+
+    @staticmethod
+    def _shape(wanted: frozenset, event: dict) -> dict | None:
+        """What the event itself says of its notification, or None when it is none for these surfaces."""
         if type(event.get("sequence")) is not int:
             raise TypeError("event without a usable sequence")
         subject = event.get("subject") or {}
@@ -177,18 +211,8 @@ class OutboxNotificationFeed:
             if domain != entity or verb not in VERBS:
                 return None
             (kind, change), severity = VERBS[verb], "info"
-        try:
-            target = self._calls.run((tenant, "resolve"), self._resolve_seconds, self._resolve, tenant, event)
-        except Exception as exc:
-            self._resolve_failed(tenant, exc)
-            return Unresolved(event["sequence"], asked=not isinstance(exc, NotAsked))
-        if target is None:
-            return None
-        return Notification(id=event["event_id"], tenant_id=event["tenant_id"], surface=surface, kind=kind,
-                            ref_type=ref_type, ref_id=target.ref_id, seq=event["sequence"], change=change,
-                            severity=severity, params=dict(target.params),
-                            audience_subjects=target.audience_subjects, audience_roles=target.audience_roles,
-                            entity=entity)
+        return {"surface": surface, "ref_type": ref_type, "kind": kind, "change": change, "severity": severity,
+                "entity": entity}
 
     def _resolve_failed(self, tenant: str, error: Exception) -> None:
         with self._lock:

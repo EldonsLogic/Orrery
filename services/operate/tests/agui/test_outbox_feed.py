@@ -413,3 +413,4 @@ def test_a_nonsense_scan_position_is_ignored(make, scanned):
 
     evs, _ = collect(updates(deps, cfg=cfg_for(Odd()), polls=3))
     assert Odd.calls[-1] is None and evs[-1]["type"] == "RUN_FINISHED"
+    assert not [e for e in evs if e.get("name") == "live.ping"]  # no place, so no cursor that names one

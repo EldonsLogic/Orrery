@@ -79,6 +79,13 @@ Five tests showed the points on `75402c990` first; all five fail there.
 - 2,162 passed on this machine (connector suite 2,052, email contract tests 110), with `cryptography` 51.0.1. 134 of the 496 cases of the new file `test_waiting_lifts.py` fail on `4c05dd80c`. 25 one-line breakages, one at a time in a copy, from a green start: all turn a test red; one did not at first, and its test was made sharper.
 - Not checked: a real provider, a durable store.
 
+## The founders' answers and main (2026-12-27, Claude Opus 5.6; words only, no code changed)
+- Eldon: "Yes to all 10" and "Yes to all 8" ([first](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649), [second](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106280903)). Partner: "yes for all as recommended", as far as their posts on [PR #1007](https://github.com/EldonsLogic/Orrery/pull/1007#issuecomment-8106137393) and [PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051#issuecomment-8106136557) name a question. The words stand in each row.
+- Answered by both: Q-942, Q-944, Q-973, Q-998 (not built), Q-1005 but for one point, and that marketing to Egypt and Qatar stays off until the consent rules are clear (README). The partner's word is added to Q-939, Q-940, Q-941 and Q-943.
+- Still open: the 90-day limit in Q-729 (both), the rest of Q-729 (partner). In Q-1005 point 2 Eldon's table says that one of our people clears an address that stays blocked too long. No step built today does that for a wait that names an address.
+- main is taken in at `39976216d`. GitHub showed a clash in the question rows; plain git joined them, no number stands twice. main had changed nothing in the connector, so no tests were run here.
+- Lows of the read at `68e72f459`, for the next slice: four, in [the review on PR #1007](https://github.com/EldonsLogic/Orrery/pull/1007).
+
 ## Tokens or cost
 Unknown.
 

@@ -5,7 +5,7 @@
 Only the demo's own name gets an answer, and only over https. The service has no way in of its own. A request that is too large or broken is refused, on
 the demo's own page, or without a word when it does not name the demo. A visitor cannot pretend to come from another address, also with a list of them or two headers. One address holds at most 240
 connections, with 200 requests under way, and sends 1,200 requests at once and 60 a second after that. It types 13 wrong passcodes, so nobody on this network may mistype one for 15 minutes afterwards; the right
-passcode still works. A restart of the demo clears the count.
+passcode still works. A restart of the demo clears the count. All that puts a load on the server comes last, and only when the address has shown that our demo is there.
 
     python3 services/studio/host/check_front.py https://demo.example.com closed
 
@@ -25,7 +25,9 @@ ONCE = ("strict-transport-security", "content-security-policy", "x-frame-options
 MOST_BYTES = 300 * 1024  # client_max_body_size in nginx.conf
 MOST_LINES, TRIED = 240, 300  # connections of one address: allowed by demo-firewall, and opened here
 MOST_AT_ONCE, BEGUN = 200, 230  # requests of one address under way: allowed by nginx.conf, and begun here
+PAUSE, WITHIN = 3, 100  # after so many seconds nginx.conf lets 180 more through, so this many over http must all be answered
 CONNECTIONS, EACH = 4, 500  # so many requests for the refused page in one go: more than the 1,200 that nginx.conf lets through at once
+ENDED, OPEN, NO_LINE = 0, "still open, the server did not end the connection", "no connection"  # what became of a connection
 REFUSED = b'<p lang="en">The demo cannot take this request.'
 BUSY = b'<p lang="en">The demo is busy.'
 CLOSED = b'<p lang="en">This demo is closed for now.'
@@ -44,18 +46,19 @@ class Front:
         return socket.create_connection((self.host, port), timeout, self.source)
 
     def ask(self, first: str = "GET /healthz", more: str = "", body: bytes = b"", host: str = "", called: str = "", port: int = 443, plain: bool = False) -> tuple:
-        """(status, headers in small letters, body) of one request; status 0 when no answer came. `called`: the name in the TLS handshake.
-        `plain`: http, also on the port for https."""
-        raw = self.send(f"{first} HTTP/1.1\r\nHost: {host or self.host}\r\nConnection: close\r\n{more}\r\n".encode() + body, called, port, plain)
+        """(status, headers in small letters, body) of one request. Without an answer the status is what became of the connection: 0 when the server ended it.
+        `called`: the name in the TLS handshake. `plain`: http, also on the port for https."""
+        raw, end = self.send(f"{first} HTTP/1.1\r\nHost: {host or self.host}\r\nConnection: close\r\n{more}\r\n".encode() + body, called, port, plain)
         head, _, rest = raw.partition(b"\r\n\r\n")
         status = re.match(rb"HTTP/1\.[01] (\d{3})", head)
-        return int(status[1]) if status else 0, [x.partition(":")[::2] for x in head.decode("latin-1").lower().split("\r\n")[1:]], rest
+        return int(status[1]) if status else end, [x.partition(":")[::2] for x in head.decode("latin-1").lower().split("\r\n")[1:]], rest
 
-    def send(self, said: bytes, called: str = "", port: int = 443, plain: bool = False) -> bytes:
-        """All that comes back on one connection, exactly as it came."""
-        raw = b""
+    def send(self, said: bytes, called: str = "", port: int = 443, plain: bool = False) -> tuple:
+        """(all that comes back on one connection, exactly as it came; what became of the connection)."""
+        raw, end = b"", NO_LINE
         try:
             with self.line(port) as s:
+                end = OPEN
                 if port == 443 and not plain:
                     trust = ssl.create_default_context()
                     if called:  # not our name: nobody has a certificate for it, and only the server may be the one that refuses
@@ -65,11 +68,13 @@ class Front:
                     s.sendall(said)
                     while part := s.recv(65536):
                         raw += part
+                end = ENDED
         except ssl.SSLCertVerificationError:  # told as it is, and the check ends
             raise
-        except OSError:
-            pass  # refused or cut off: judged by what arrived
-        return raw
+        except OSError as exc:  # refused, cut off or silent: judged by what arrived
+            if end == OPEN and isinstance(exc, (ConnectionError, ssl.SSLError)):
+                end = ENDED
+        return raw, end
 
     def try_passcode(self, more: str = "") -> int:
         return self.ask("POST /v1/demo/sign-in", f"Origin: https://{self.host}\r\nContent-Type: application/json\r\nContent-Length: {len(WRONG)}\r\n"
@@ -158,16 +163,23 @@ def refuse(front: Front):
     yield "over http the same page", seen == [413, 404, 405, 501, 400] and all(own), f"{seen}, {own}"
     # Not one byte: an answer to the oldest kind of request (without HTTP/1.1) would be a page without a status.
     other, long = b"Host: other.example\r\n", b"GET /" + b"a" * 10_000 + b" HTTP/1.1\r\n"
-    seen = [len(front.send(said + b"\r\n", port=port, plain=True)) for port in (443, 80)
+    seen = [front.send(said + b"\r\n", port=port, plain=True) for port in (443, 80)
             for said in (b"GET /demo/ HTTP/1.1\r\n" + other, b"GET /demo/\r\n", long, b"GET HTTP/1.1\r\n", b"GET /demo/ HTTP/1.1\r\nTransfer-Encoding: unknown\r\n" + other)]
-    seen.append(len(front.send(b"GET /demo/ HTTP/1.1\r\n" + other + b"Transfer-Encoding: unknown\r\n\r\n")))  # behind our own handshake
-    yield "a refused request that names another site, or none that can be read, gets no answer", not any(seen), f"{seen} bytes"
+    seen.append(front.send(b"GET /demo/ HTTP/1.1\r\n" + other + b"Transfer-Encoding: unknown\r\n\r\n"))  # behind our own handshake
+    seen = [end or len(raw) for raw, end in seen]
+    yield "a refused request that names another site, or none that can be read, gets no answer, and the connection ends", not any(seen), f"{seen} bytes"
 
 
 def closed(front: Front):
     said = [front.ask("GET /demo/"), *broken(front)]
     seen, own = [status for status, _, _ in said], own_page(said, CLOSED)
     yield "a closed demo says that it is closed, also to a request that is refused", seen == [503] * len(said) and all(own), f"{seen}, {own}"
+
+
+def ours(front: Front):
+    """What comes after this puts a load on the server, and a mistyped address may be somebody else's."""
+    (alive, _, said), (there, _, page) = front.ask(), front.ask("GET /demo/")
+    yield "our demo is at this address", alive == there == 200 and b'"ok": true' in said and b"<title>Seshna</title>" in page, f"{alive}, {there}"
 
 
 def pretend(front: Front):
@@ -188,18 +200,23 @@ def share(front: Front):
 
 
 def limit(front: Front):
-    def many(port: int, path: str, count: int) -> bytes:
+    def many(port: int, path: str, count: int) -> tuple:
         one = f"GET {path} HTTP/1.1\r\nHost: {front.host}\r\n".encode()
         return front.send((one + b"\r\n") * (count - 1) + one + b"Connection: close\r\n\r\n", port=port)
     with ThreadPoolExecutor(CONNECTIONS) as pool:
-        raw = b"".join(pool.map(lambda _: many(443, "/refused", EACH), range(CONNECTIONS)))
+        raw = b"".join(raw for raw, _ in pool.map(lambda _: many(443, "/refused", EACH), range(CONNECTIONS)))
     said = [len(re.findall(rb"HTTP/1\.1 %s " % code, raw)) for code in (b"404", b"429", rb"\d{3}")]
     pages = [raw.count(REFUSED), raw.count(BUSY), raw.count(b"<center>")]
     yield ("whoever asks for the refused page itself has the same limit: above it the page says that the demo is busy, and each request gets one answer",
            said[0] >= 900 and said[1] > 0 and said[2] == sum(said[:2]) == CONNECTIONS * EACH and pages == [*said[:2], 0], f"404, 429, all: {said}; pages: {pages}")
-    raw = many(80, "/.well-known/acme-challenge/none", EACH)
-    seen = [len(re.findall(rb"HTTP/1\.1 404 ", raw)), len(re.findall(rb"HTTP/1\.1 ", raw)), raw.count(b"<center>")]
-    yield "and over http the connection ends there", seen[0] == seen[1] < EACH and not seen[2], f"404, all, other pages: {seen} of {EACH}"
+    time.sleep(PAUSE)  # both ports have one counter, and it is full now
+    seen = []
+    for count in (WITHIN, EACH):
+        raw, end = many(80, "/.well-known/acme-challenge/none", count)
+        seen.append([len(re.findall(rb"HTTP/1\.1 404 ", raw)), len(re.findall(rb"HTTP/1\.1 \d{3} ", raw)), raw.count(b"<center>"), end])
+    # Only the first ones are all counted: when the server cuts a connection, answers that are still on their way may be lost.
+    yield (f"over http {WITHIN} requests are answered, and when {EACH} more come at once the connection ends before the last one",
+           seen[0] == [WITHIN, WITHIN, 0, ENDED] and seen[1][0] == seen[1][1] < EACH and seen[1][2:] == [0, ENDED], f"404, all, other pages, the end: {seen}")
     time.sleep(21)  # 1,200 requests at 60 a second: then this address is served again
 
 
@@ -211,9 +228,14 @@ def tell(checks, say=print) -> bool:
     return good
 
 
-def check(url: str, say=print, parts=(door, refuse, pretend, share, limit)) -> bool:
-    front = Front(url)
-    good = all([tell(part(front), say) for part in parts])  # all of them run, also after a failure
+def check(url: str, say=print, parts=(door, refuse, ours, pretend, share, limit)) -> bool:
+    front, good = Front(url), True
+    for part in parts:  # all of them run, also after a failure of another one than `ours`
+        holds = tell(part(front), say)
+        good = good and holds
+        if part is ours and not holds:
+            say(f"STOP: {front.host} does not show our demo. Is the address right, and is the demo open? No passcode was tried there, and no crowd of requests was sent.")
+            break
     say("PASS" if good else "FAIL: do not open the demo at this address.")
     return good
 

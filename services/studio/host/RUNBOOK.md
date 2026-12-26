@@ -415,7 +415,7 @@ After about two minutes it asks for a second network: switch the phone's Wi-Fi o
 python3 services/studio/host/check_front.py https://DEMO_HOSTNAME   # names, https, size, the share of one address
 ```
 
-It sends 2,500 requests in one go at the end and then waits 21 seconds, until this address is served again.
+Before the wrong passcodes and the crowd of requests it looks whether our demo is at this address. `STOP` means that it did not see it there: look at the address, and whether the demo is open, then run it again. At the end it sends 2,600 requests within a few seconds and then waits 21 seconds, until this address is served again.
 
 Then in Cloud Shell. Both must fail:
 
@@ -451,7 +451,7 @@ Then steps 1 and 3 of "Stop now", exactly as they stand there, by everybody who 
 echo "$(TZ=UTC+9 date +%Y-%m) 204500000000" > /var/lib/demo/sent && demo-firewall replace
 ```
 
-`demo-firewall replace` puts new rules in the place of the old ones in one step. There is no moment without them, and when the new ones cannot be loaded, it ends with an error and the old ones go on.
+`demo-firewall replace` puts new rules in the place of the old ones in one step. There is no moment without them, and when the new ones cannot be loaded, it ends with an error and the old ones go on. The count of the month goes on from the disk. The 400 MB of the day start again for every address (part D, "One visitor").
 
 Within about a minute the page says that the demo is closed, and the channel shows a message. `demo-watch open`: the page is back.
 
@@ -514,24 +514,28 @@ sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
 ```
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256
+sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256 &&
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
-The second line brings in new rules of `demo-firewall`, in one step (C7), and then starts the new version. When the new rules cannot be loaded, the old ones and the old version go on, but only until something restarts: `install.sh` has already put the new image and the new files in place. So put the old image and the old rules back at once:
+The second line runs only when `install.sh` went through. It brings in new rules of `demo-firewall`, in one step (C7; every address starts its 400 MB of the day again), and then starts the new version.
+
+When `install.sh` ends with `STOP` or an error, or when the new rules cannot be loaded, the old rules and the old version go on, but only until something restarts: the new image and the new files may be in place already. So put the old image and the old rules back at once:
 
 ```bash
 sudo cp /etc/demo/image.before /etc/demo/image
 sudo install -m 700 /etc/demo/demo-firewall.before /usr/local/sbin/demo-firewall
 ```
 
-From then on a restart of the server brings back the old version with the old rules. When the server has restarted before you did this, no rules stand and the page cannot be reached. Then run the same two lines, and after them:
+From then on a restart of the server brings back the old version with the old rules. When the server has restarted before you did this, and the new rules cannot be loaded, the front door waits for them and no page can be reached. (For this the try stops the three units and starts them again; it does not restart the whole machine with such rules.) Then run the same two lines, and after them:
 
 ```bash
 sudo systemctl restart demo-firewall nginx demo
 ```
 
-`/etc/nginx/nginx.conf` and the units stay those of the new version. Then C1, and find the reason before the next try. A new number for connections (`connlimit`) comes in with a restart of the server.
+Everything else that `install.sh` had put in place by then stays new: `/etc/nginx/nginx.conf`, `demo-prepare`, `demo-watch`, the units with `nginx-restart.conf`, the files for logs and updates (`journald.conf`, `apt.conf`, `apt-timer.conf`), the address and the end day in `/etc/demo/settings`, and Debian's packages. When it was the front door that did not start, no page can be reached until the reason is gone: `journalctl -u nginx`.
+
+Then C1, and find the reason before the next try. A new number for connections (`connlimit`) comes in with a restart of the server.
 
 After an update that worked: C1, C2 and one walk through the pages.
 
@@ -585,7 +589,7 @@ These addresses are in memory only, for a day. Write them down nowhere.
 
 **The server restarts during the judging.** Nothing to do: everything starts by itself. Google moves or restarts the server when its hardware fails. Security updates come at 23:00 UTC (03:00 in Dubai), and a restart at 23:45 UTC only if one is needed. An update of Docker itself restarts the demo at 23:00.
 
-**"The watch of the server does not work as it should" arrives.** The kernel still stops the traffic at the cap, but the closing page, the messages or the deletion of old words may be missing. The reason: `journalctl -u demo-watch -o cat | tail`. `nobody counts the traffic`: `systemctl restart demo-firewall`. `did not get out`: the address of A5, or the service behind it. `the count does not get onto the disk`: "A disk is full" below. It comes once an hour as long as it is so. When no message gets out at all, only that log says it; that the demo itself is down, the mail of A7 says from outside.
+**"The watch of the server does not work as it should" arrives.** The kernel still stops the traffic at the cap, but the closing page, the messages or the deletion of old words may be missing. The reason: `journalctl -u demo-watch -o cat | tail`. `nobody counts the traffic`: `systemctl restart demo-firewall`. `did not get out`: the address of A5, or the service behind it. `the count of the month does not start again`: it is tried again every minute, and a site that was closed for the traffic opens as soon as it works. `the count does not get onto the disk`: "A disk is full" below. It comes once an hour as long as it is so. When no message gets out at all, only that log says it; that the demo itself is down, the mail of A7 says from outside.
 
 **"The demo is down" arrives.** On the server: `systemctl status demo nginx`, `journalctl -u demo -o cat | tail -30`. Then `systemctl restart demo`. A setting that is wrong is named in the log. When Google does not answer, the start tries again every 15 seconds.
 
@@ -662,6 +666,6 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
-**Not tried on Debian yet:** `demo-firewall replace`, and the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https). Both came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
+**Not tried on Debian yet:** `demo-firewall replace`, the way back to the old rules (part D), and the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https). All of it came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

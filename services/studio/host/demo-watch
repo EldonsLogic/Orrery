@@ -44,11 +44,13 @@ healthy  # the service deletes words that are 30 days old when it is asked somet
 # Which month is counted stands in memory too: with a full disk each minute would else be a new month.
 month=$(TZ=UTC+9 date +%Y-%m)  # as in demo-firewall
 known=$(cat /run/demo/month 2> /dev/null || sed 's/ .*//' /var/lib/demo/sent 2> /dev/null)
+waits=""
 if [ "${1:-}" = open ] || [ "$known" != "$month" ]; then
-  if echo "$month" > /run/demo/month && nft reset quota inet demo sent > /dev/null; then
+  # The new month is written down only when its count has started, in memory here and on the disk below. So a start that goes wrong is tried again each minute.
+  if echo "$month" > /run/demo/month.new && nft reset quota inet demo sent > /dev/null && mv /run/demo/month.new /run/demo/month; then
     [ -s $closed ] || rm -f $closed
     rm -f /run/demo/told-traffic /run/demo/told-half
-  else rm -f /run/demo/month; failed "the count of the month does not start again"; fi
+  else waits=yes; failed "the count of the month does not start again"; fi
 fi
 counted=$(nft -j list quota inet demo sent | sed -n 's/.*"bytes": \([0-9]*\), "used": \([0-9]*\).*/\1 \2/p')
 if [ -n "$counted" ]; then
@@ -56,7 +58,7 @@ if [ -n "$counted" ]; then
   if [ "$used" -ge $((most / 40 * 39)) ]; then  # the last 5,000 MB are for saying so
     late=1; touch $closed || failed "the site does not close"  # before anything is written: an empty file needs no room on a full disk
   fi
-  { echo "$month $used" > /var/lib/demo/sent.new && mv /var/lib/demo/sent.new /var/lib/demo/sent; } || failed "the count does not get onto the disk"
+  [ -n "$waits" ] || { echo "$month $used" > /var/lib/demo/sent.new && mv /var/lib/demo/sent.new /var/lib/demo/sent; } || failed "the count does not get onto the disk"
   if [ $late = 1 ]; then tell traffic "this month's traffic is used up, so the site says that it is closed. See the runbook, part D."
   elif [ "$used" -ge $((most / 2)) ]; then tell half "half of this month's traffic is used. When all of it is, the site closes. See the runbook, part D."; fi
 else failed "nobody counts the traffic"; fi

@@ -8,10 +8,11 @@ import json
 import re
 
 from agui.events import ENGINE_MARKERS
-from interview.agent import SENTINELS
+from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
-from interview.free_text import REGISTRATION, read_by_code, tell
+from interview.catalog import instantiate_module
+from interview.free_text import REGISTRATION, hide_registration, number_alone, read_by_code, tell, unfit_number, without_marks
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -24,9 +25,10 @@ SHORT = 8  # words: longer text is a description, never one answer (a paragraph 
 # registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
 _NO_NUMBER = re.compile(r"(?:no )?(?:none|nothing|no (?:vat )?number|not (?:yet|applicable)|n a"
                         r"|(?:we|i) (?:have (?:none|no (?:vat )?number)"
-                        r"|(?:dont|do not) have (?:one|it|any|(?:a|the) (?:vat )?number)))(?: yet)?"
+                        r"|(?:dont|do not) have (?:one|it|any|(?:a|the|my|our) (?:vat )?number))|(?:its )?not (?:here|with (?:me|us)|at hand|to hand))"
+                        r"(?: yet| right now| now| at hand| to hand| with me| with us| here)*"
                         r"|(?:لا )?(?:(?:لا يوجد|ما في|مفيش|بدون)(?: (?:لدي|لدينا|عندي|عندنا))?"
-                        r"|(?:ليس|ما|لا) (?:لدي|لدينا|عندي|عندنا))(?: رقم(?: ضريبي)?)?(?: بعد)?")
+                        r"|(?:ليس|مش|مو|ما|لا)(?: الرقم)? (?:لدي|لدينا|عندي|عندنا|معي|معنا|معايا|معانا))(?: رقم(?: ضريبي)?)?(?: (?:بعد|الان|حاليا|دلوقتي))?")
 _UNREGISTERED = re.compile(r"(?:no )?(?:were |(?:(?:we|i|it|the company|our company) )?(?:(?:are|am|is|have|has) )?)"
                            r"(?:(?:not|no longer|arent|isnt) (?:vat )?registered|de ?registered)(?: (?:for|from) vat)?(?: yet| any ?more)?"
                            r"|(?:لا )?(?:(?:(?:نحن|احنا|شركتنا|الشركه) )?"
@@ -111,6 +113,39 @@ def _direct(q, text: str) -> bool:
     if q.type in ("integer", "number") and n > 1:
         return False  # "2 branches" is not an answer about days
     return n <= 4 and parse_deterministic(q, text) is not None
+
+
+_NUMBER_NAMED = re.compile(r"\b(?:vat|tax|trn)(?: registration)? (?:number|no|id)\b|\btrn\b|(?:الرقم|رقم(?:ي|نا)?(?: التسجيل)?) (?:ال)?ضريبي|رقم الضريبه")
+
+
+def names_vat_number(text: str) -> bool:
+    """A short message about the VAT number itself, also as a question ("why do you need my VAT number?")."""
+    said = _plain_words(text)
+    return len(said.split()) <= SHORT and bool(_NUMBER_NAMED.search(said))
+
+
+# What people say about the number alone: why it is needed, that they have it or will send it. A word that is missing here costs one reading
+# by the AI; one too many would drop what the owner said, so no word of the business stands here.
+_ABOUT_NUMBER = frozenset(_plain_words(
+    "a about again an and are at can cant could did do does dont enter find for get give got hand has have havent hello here hi how i id ill im "
+    "in is it its ive later me mean my need no not now of ok okay on our please put say send should soon still tell thank thanks that the this "
+    "to today tomorrow type u us wait want we well what whats when where which why will with write yes yet you your "
+    "لماذا ليش ليه ما ماذا هو هي هل كيف متى أين وين إلى على عن من في مع هذا هذه تحتاج تحتاجون تحتاجه تحتاجونه تريد تريدون أحتاج نحتاج لازم "
+    "معي معنا معايا عندي عندنا لدي لدينا ليس لا لم لن مش مو بعد الآن حاليا دلوقتي لاحقا بعدين غدا بكرة اليوم قريبا سوف أكتب أكتبه نكتب "
+    "أرسل أرسله سأرسل سأرسله سنرسل سنرسله أعطيك سأعطيك أضع أدخل لك لكم نعم حسنا طيب شكرا فضلك يعني معنى").split())
+
+
+def more_than_number(text: str) -> bool:
+    """The message says something besides the VAT number, its name and what people say about it alone."""
+    rest = _NUMBER_NAMED.sub(" ", _plain_words(without_marks(hide_registration(text, VAT_NUMBER))))
+    return not number_alone(text) and any(w not in _ABOUT_NUMBER for w in rest.split())
+
+
+def no_number(q, text: str) -> bool:
+    """The answer to a question for a registration number is that there is none, or none at hand."""
+    return q.id in REGISTRATION and (plain_yes_no(text) is False or not_registered(text)
+                                     or q.id == VAT_NUMBER and is_unknown(text) and _direct(q, text)
+                                     or not asks(text) and bool(_NO_NUMBER.fullmatch(_plain_words(text))))
 
 
 def not_registered(text: str) -> bool:
@@ -211,11 +246,24 @@ class Talk:
                 self.iv.use_defaults(s)
             return []  # a required answer is missing: its question is asked again
         q = self.iv.catalog.get(s.current) if s.current else None
-        if not waiting and q and q.id in REGISTRATION and (plain_yes_no(text) is False or not_registered(text) or (
-                not asks(text) and _NO_NUMBER.fullmatch(_plain_words(text)))):
-            return self._no_number(s, q, text, words)
+        if not waiting and q and no_number(q, text):
+            return self.without_number(s, q, text, words)
+        if not waiting and q and q.id in REGISTRATION and unfit_number(q, text, named=q.id == VAT_NUMBER and names_vat_number(text)):
+            asked = s.retries.get(q.id, 0) <= self.iv.max_retries  # not in a finished plan; a needed VAT number says itself how to go on
+            unfit = [words["number_unfit"].format(digits=instantiate_module().DIGITS[q.keys[0]]),
+                     *([words["number_go_on"].format(reply=words["no_number_reply"])] if asked and not (q.id == VAT_NUMBER and self.iv.number_needed(s)) else [])]
+            if not more_than_number(text):
+                self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes
+                return unfit
+            return unfit + self._read(s, None, text, words, lang, hidden=False)  # the number is hidden from the AI, and no answer
         if not waiting and q and _direct(q, text):
             return self._answer(s, text, words)
+        return self._read(s, q, text, words, lang)
+
+    def _read(self, s, q, text: str, words: dict, lang: str, hidden: bool = True) -> list:
+        """What the AI reads in the message, and code in the numbers. `q`: the question that it may answer when the AI is down. `hidden`: say that
+        a number was left out."""
+        waiting = self.open(s)
         r = tell(self.iv, s, text, self.port)
         for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
@@ -236,7 +284,7 @@ class Talk:
                 lines += [words[again(q)]] if is_unknown(text) or question else self._answer(s, text, words, sure=False)
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("hidden_number", r.hidden), ("left_out", r.dropped)) if on] + kept
+                                        ("hidden_number", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
         if lines or r.understood or r.changed:
             return lines
         if q and not waiting and q.id in REGISTRATION:  # "our accountant keeps it": there is no usual setting to take
@@ -244,7 +292,7 @@ class Talk:
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
 
-    def _no_number(self, s, q, text: str, words: dict) -> list:
+    def without_number(self, s, q, text: str, words: dict) -> list:
         """The owner has no such number. Its question is left open, with a flag for a person. "Not registered" also answers
         the question about VAT registration, and waits for a yes when that is new."""
         self.iv.begin_turn(s)

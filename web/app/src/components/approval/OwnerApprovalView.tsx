@@ -223,6 +223,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const notListed = (s: SummarySection) => <p className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
   const kindName = (kind: string) => (t.has(`kinds.${kind}`) ? t(`kinds.${kind}`) : say(`oa.kind.${kind}`));
 
+  /** E-invoicing is off only until the plan has its VAT number. */
+  const waitsForNumber = (s: SummarySection) =>
+    s.compliance.eInvoicingMode === 'none' && view.sections.some((x) => x.id === 'gaps' && x.items.some((g) => g.ref === 'vat.number'));
   const summary = (s: SummarySection) => (
     <>
       <p className={styles.muted}>{say(s.introKey)}</p>
@@ -252,7 +255,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
         {s.compliance.eInvoicingMode ? (
           <p className={styles.line}>
             <span className={styles.muted}>{t('ui.eInvoicing')}</span>
-            <bdi>{t.has(`ui.mode.${s.compliance.eInvoicingMode}`) ? t(`ui.mode.${s.compliance.eInvoicingMode}`) : t('ui.unknownLabel')}</bdi>
+            <bdi>{waitsForNumber(s) ? t('ui.mode.waits') : t.has(`ui.mode.${s.compliance.eInvoicingMode}`) ? t(`ui.mode.${s.compliance.eInvoicingMode}`) : t('ui.unknownLabel')}</bdi>
           </p>
         ) : null}
       </Card>

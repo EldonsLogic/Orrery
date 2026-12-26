@@ -36,6 +36,8 @@ EINVOICING = {   # what the plan sets is not what runs: no invoice reaches a tax
     "other": {"en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
               "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."},
 }
+NO_NUMBER = {"en": "E-invoicing is off, because your plan has no VAT number. To switch it on, give the number in the chat and approve the plan again.",
+             "ar": "الفوترة الإلكترونية متوقفة، لأن خطتك ليس فيها رقم ضريبي. لتشغيلها، اكتب الرقم في المحادثة واعتمد الخطة من جديد."}
 NOT_GIVEN = {"en": "Not given", "ar": "غير مذكور"}
 NOT_SAID = {"en": "Not said", "ar": "لم يُذكر"}
 VAT_OPEN = {"en": "You have not said whether you are registered for VAT. Your plan keeps the tax invoice and the VAT report, but it has "
@@ -95,7 +97,8 @@ def accountant_rows(blueprint: dict, *, approved_digest: str) -> dict:
     plan, _ = approved_plan(blueprint, approved_digest)
     try:
         mode = plan["compliance"]["eInvoicing"]["mode"]
-        texts = {**TEXTS, "e_invoicing": None if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
+        off = NO_NUMBER if plan["compliance"]["vat"]["registered"] and not plan["company"].get("vatNumber") else None
+        texts = {**TEXTS, "e_invoicing": off if mode == "none" else EINVOICING.get(mode, EINVOICING["other"]),
                  "tax_vat": VAT_OPEN if _vat_open(plan) else None, "chart_of_accounts": CHART["SA" if plan["company"]["country"] == "SA" else "other"]}
         parts = {s["id"]: s for s in build_review(plan, tenant_id="practice")["sections"]}
         sections = [{"title": _say(parts[i]["labelKey"]), "text": texts.get(i), "rows": _facts(parts[i]["items"]) if "items" in parts[i] else [

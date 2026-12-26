@@ -17,6 +17,9 @@ PINS = MANIFEST["x-pins"]
 BASE_IMAGE = MANIFEST["services"]["engine"]["build"]["args"]["ENGINE_BASE_IMAGE"]
 IMAGES = [service["image"] for service in MANIFEST["services"].values() if "image" in service]
 WORKFLOWS = DOCKER_DIR.parents[2] / ".github" / "workflows"
+# The one other image a workflow may build (WEB-062): this file, only from this workflow, with nothing but a tag.
+DEMO_DOCKERFILE, DEMO_WORKFLOW = "services/studio/Dockerfile", "online-demo-image.yml"
+DEMO_BUILD = re.compile(rf"docker build -f {re.escape(DEMO_DOCKERFILE)}(?: --tag [\w.:-]+)? \.")
 
 
 def external_base_images(dockerfile_text):
@@ -38,6 +41,31 @@ def base_argument_has_no_default(dockerfile_text):
         return False
     before = re.split(r"^FROM ", dockerfile_text, maxsplit=1, flags=re.M)[0].split("\n")
     return [line for line in before if line.strip() and not line.startswith("#")] == ["ARG ENGINE_BASE_IMAGE"]
+
+
+def image_builds(workflow_text):
+    """Every command of a workflow in which docker builds something, from the word docker to the end of its line, wherever in the line it stands.
+    A command that goes on after a backslash is one line."""
+    text = re.sub(r"\\[ \t]*\n", " ", re.sub(r"(?m)^[ \t]*#.*$", "", workflow_text))
+    return [line.strip() for line in re.findall(r"\bdocker\b[^\n]*?(?<![\w-])(?:build|bake)(?![\w-])[^\n]*", text)]
+
+
+def dockerfiles_named(line):
+    return set(re.findall(r"\s(?:-f|--file)[ =]*(\S*)", line))
+
+
+def pinned_bases_of_its_own(dockerfile_text):
+    """Every image it takes anything from carries a sha256 digest, and none is the engine's: the bases, and what `COPY --from=` and a mount
+    (`from=`) name, unless that is a stage of the file. Docker allows blanks before FROM and joins a line that ends with a backslash. The two
+    first lines that change how Docker reads the file (`# syntax=`, `# escape=`) are refused."""
+    if re.search(r"(?im)^[ \t]*#[ \t]*(?:syntax|escape)[ \t]*=", dockerfile_text):
+        return False
+    text = re.sub(r"(?m)^[ \t]+", "", re.sub(r"\\[ \t]*\n", "", re.sub(r"(?m)^[ \t]*#.*\n?", "", dockerfile_text)))
+    stages = {name.lower() for name in re.findall(r"(?im)^FROM\s+\S+\s+AS\s+(\S+)", text)}
+    images = external_base_images(text) + [name for name in re.findall(r"(?i)\bfrom=([^\s,]+)", text) if name.lower() not in stages]
+    engine, digest = BASE_IMAGE.split(":")[0], BASE_IMAGE.split("@")[-1]
+    return bool(images) and all(re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image) and engine not in image and digest not in image
+                                for image in images)
 
 
 def pin_values():
@@ -137,11 +165,51 @@ class PinManifestTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             with self.subTest(workflow=path.name):
                 self.assertNotIn(BASE_IMAGE.split(":")[-1], text)
-                for line in re.findall(r"^\s*docker (?:buildx )?build\b.*$", text, re.M):
+                self.assertNotRegex(text, r"uses:\s*['\"]?docker/(?:build-push|bake)-action")
+                for line in image_builds(text):
+                    if DEMO_DOCKERFILE in dockerfiles_named(line):
+                        self.assertEqual(path.name, DEMO_WORKFLOW)
+                        self.assertIsNotNone(DEMO_BUILD.fullmatch(line), line)
+                        continue
+                    self.assertLessEqual(dockerfiles_named(line), {"infra/dev/docker/Dockerfile"})
+                    self.assertRegex(line, r"^docker (?:buildx )?build [^;&|]* infra/dev/docker$")  # this folder, and nothing after it
                     built.add(path.name)
                     self.assertIn('--build-arg "ENGINE_BASE_IMAGE=$base"', line)
                     self.assertIn(read, text)
         self.assertEqual(built, {"engine-image-licences.yml", "engine-image-vulnerabilities.yml"})
+
+    def test_a_build_is_found_wherever_it_stands_in_a_workflow(self):
+        for step in ("- run: docker build -f other/Dockerfile .", "  cd other && docker build .", "  docker  build .", "  docker image build .",
+                     "  docker --context x build .", "  docker buildx build .", "  docker buildx bake", "  docker compose -f other.yml build",
+                     "  docker-compose build", "  docker \\\n    build .", "  x=1; docker build . # a remark"):
+            with self.subTest(step=step):
+                self.assertEqual(len(image_builds(f"jobs:\n{step}\n")), 1)
+        self.assertEqual(image_builds("  # docker build .\n  docker image inspect x --format build-1\n  docker run --rm demo:build-2\n"), [])
+
+    def test_the_online_demos_image_stands_on_pinned_bases_of_its_own(self):
+        text = (DOCKER_DIR.parents[2] / DEMO_DOCKERFILE).read_text(encoding="utf-8")
+        self.assertTrue(pinned_bases_of_its_own(text))
+        for bad in (f"FROM {BASE_IMAGE}", f"  FROM {BASE_IMAGE} AS x", f"FROM docker.io/{BASE_IMAGE}", f"FROM other/name:1@{BASE_IMAGE.split('@')[-1]}",
+                    "FROM python:3.12-slim", "\tFROM python:3.12-slim", "FROM ${BASE}", "FROM python:3.12@sha256:12",
+                    "COPY --from=nginx:latest /a /b", "COPY --from=other /a /b", f"COPY --from={BASE_IMAGE} /a /b", "FR\\\nOM python:3.12-slim",
+                    "COPY --fr\\\nom=nginx:latest /a /b", "RUN --mount=type=bind,from=nginx:latest,target=/x true", "# syntax=other/frontend:1", "# escape=`"):
+            with self.subTest(bad=bad):
+                self.assertFalse(pinned_bases_of_its_own(f"{text}\n{bad}\n"))
+        self.assertTrue(pinned_bases_of_its_own(f"{text}\nCOPY --from=screens /a /b\nCOPY --from=other/name:1@sha256:{'1' * 64} /a /b\n"))
+        self.assertFalse(pinned_bases_of_its_own("# no base at all\n"))
+
+    def test_the_online_demos_build_line_takes_no_other_file_or_argument(self):
+        line = f"docker build -f {DEMO_DOCKERFILE}"
+        for good in (f"{line} .", f"{line} --tag online-demo:check ."):
+            self.assertIsNotNone(DEMO_BUILD.fullmatch(good), good)
+        for bad in (f"{line} -f other/Dockerfile .", f"{line} --file=other/Dockerfile .", f"{line} . && docker build -f other/Dockerfile .",
+                    f"{line} \\", f"{line} services", f"{line} --build-context python=docker-image://python:latest ."):
+            with self.subTest(bad=bad):
+                self.assertIn(DEMO_DOCKERFILE, dockerfiles_named(bad))
+                self.assertIsNone(DEMO_BUILD.fullmatch(bad))
+        for other in ("-f other/Dockerfile", "-fother/Dockerfile", "--file other/Dockerfile", "--file=other/Dockerfile"):
+            with self.subTest(other=other):
+                self.assertEqual(dockerfiles_named(f"docker build {other} ."), {"other/Dockerfile"})
 
     def test_compose_stacks_resolve_the_manifest_images(self):
         env = {**os.environ, "DB_ROOT_PASSWORD": "synthetic", "ADMIN_PASSWORD": "synthetic",

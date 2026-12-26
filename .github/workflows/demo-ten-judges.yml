@@ -1,0 +1,132 @@
+name: Demo host, ten judges
+
+# WEB-062, ADR-0141: ten judges at once in the whole setup of services/studio/host (front door, firewall, limits), with the code of #1093. Tests only:
+# this file lives on a branch that is never merged. No secret, no call to Google or to an AI provider, nothing is pushed or deployed.
+# Only an AMD EPYC 7763 counts, because the planned machine has its generation and clock. On any other processor the job says so and ends.
+on:
+  workflow_dispatch:  # its four runs are done (2026-12-25): 84 load runs on seven machines with an EPYC 7763
+
+concurrency:
+  group: demo-ten-judges-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ten-judges:
+    # Never move this job to a self-hosted runner: it runs scripts as administrator that any pull request can change.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    env:
+      DEBIAN: https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+      DEBIAN_SHA512: 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
+    steps:
+      - name: Which processor
+        id: processor
+        run: |
+          name=$(sed -n 's/^model name.*: //p' /proc/cpuinfo | head -1)
+          case $name in *"EPYC 7763"*) counts=yes ;; *) counts=no ;; esac
+          echo "PROCESSOR $name, counts: $counts" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "counts=$counts" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: A fresh Debian 13 machine with an empty second disk
+        if: steps.processor.outputs.counts == 'yes'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          mkdir "$RUNNER_TEMP/vm" && cd "$RUNNER_TEMP/vm"
+          curl -fsSL -o debian.qcow2 "$DEBIAN"
+          echo "$DEBIAN_SHA512  debian.qcow2" | sha512sum -c
+          qemu-img resize -q debian.qcow2 30G
+          qemu-img create -q -f qcow2 data.qcow2 10G
+          ssh-keygen -q -t ed25519 -N '' -f key
+          printf '#cloud-config\nusers:\n- name: try\n  sudo: ALL=(ALL) NOPASSWD:ALL\n  shell: /bin/bash\n  ssh_authorized_keys: ["%s"]\n' "$(cat key.pub)" > user-data
+          cloud-localds seed.img user-data
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 10G -display none -daemonize -serial file:serial.txt \
+            -drive file=debian.qcow2,if=virtio -drive file=data.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw,readonly=on \
+            -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22
+          cat > on <<'SH'
+          #!/bin/sh
+          exec ssh -i "$(dirname "$0")/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=20 try@127.0.0.1 "$@"
+          SH
+          chmod 700 on
+          for _ in $(seq 60); do ./on true 2>/dev/null && break; sleep 3; done
+          ./on 'sudo cloud-init status --wait > /dev/null; . /etc/os-release; echo "$PRETTY_NAME, $(uname -r), $(nproc) cores"; lsblk'
+
+      - name: The package of the runbook (B6) goes onto it
+        if: steps.processor.outputs.counts == 'yes'
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz -o "$RUNNER_TEMP/demo-src.tgz" HEAD contracts services components/compliance docs/brand web
+          ls -l "$RUNNER_TEMP/demo-src.tgz"
+          "$RUNNER_TEMP/vm/on" 'mkdir demo-src && tar -xzC demo-src' < "$RUNNER_TEMP/demo-src.tgz"
+
+      - name: Ten judges
+        if: steps.processor.outputs.counts == 'yes'
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ten.py" <<'PY'
+          """ten.py REPO URL PASSCODE_FILE ADDRESS,ADDRESS...: load_check.py with its judges at these addresses, one after the other."""
+          import http.client
+          import sys
+          from urllib.parse import urlsplit
+          sys.path.insert(0, sys.argv[1] + "/services/studio")
+          import load_check
+          places, made = sys.argv[4].split(","), []
+
+
+          class Judge(load_check.Judge):
+              def __init__(self, url, *more, **named):
+                  super().__init__(url, *more, **named)
+                  self.line = http.client.HTTPSConnection(urlsplit(url).hostname, timeout=120, source_address=(places[len(made) % len(places)], 0))
+                  made.append(self)
+
+
+          load_check.Judge = Judge
+          sys.exit(0 if load_check.run(sys.argv[2], load_check.the_passcode(sys.argv[3])) else 1)
+          PY
+          cat > "$RUNNER_TEMP/ten.sh" <<'SH'
+          # Stands in try_on_linux.sh right after the demo answers for the first time: the front door, the firewall and all limits are in place.
+          rm -f "$WORK/sampling"; sleep 1
+          /usr/local/sbin/demo-firewall to-visitors
+          tc qdisc show dev to-visitors
+          room=203.0.113.30; places=$(seq -s, -f 203.0.113.%g 20 29)
+          ten() {  # ten "WHAT" ADDRESSES [CORES OF THE JUDGES]
+            visitor taskset -c "${3:-0-3}" python3 "$REPO/ten.py" "$REPO" "https://$TRY_HOST" "$WORK/secrets/DEMO_PASSCODE" "$2" > "$WORK/ten" 2>&1
+            local said=$?; sed 's/^/        /' "$WORK/ten"
+            echo "RESULT $1 | first look, worst $(sed -n 's/.*company, first look.*worst *\([0-9.]*\).*/\1/p' "$WORK/ten") | approve the plan, worst $(sed -n 's/.*approve the plan.*worst *\([0-9.]*\).*/\1/p' "$WORK/ten") | $(grep 'came to the end' "$WORK/ten") | load_check.py ended with $said | $(docker stats --no-stream --format 'memory {{.MemUsage}}' demo)"
+            sleep 5
+          }
+          say "All 4 cores for the server, as in the runs before #1093; $(processor)"
+          for n in 1 2 3; do ten "4 cores, one address, run $n" "$room" 0-3; done
+          for n in 1 2 3; do ten "4 cores, ten addresses, run $n" "$places" 0-3; done
+          say "One core for all of the server (service, front door, stand-in for the AI, Docker), the judges on the three others; $(processor)"
+          docker update --cpuset-cpus 0 demo stand-in > /dev/null
+          for p in $(pgrep -x nginx; pgrep -f docker-proxy; pgrep -x dockerd; pgrep -x containerd; pgrep -f containerd-shim); do taskset -acp 0 "$p" > /dev/null; done
+          docker exec demo python -c "import os; print('the service may use the cores', os.sched_getaffinity(0))"
+          for p in $(pgrep -x nginx); do taskset -cp "$p"; done
+          room=203.0.113.31
+          for n in 1 2 3; do ten "1 core, one address, run $n" "$room" 1-3; done
+          for n in 1 2 3; do ten "1 core, ten addresses, run $n" "$places" 1-3; done
+          say "What the limits saw"
+          nft list set inet demo visitors | tr ',' '\n' | grep used
+          ps -C nginx -o rss= | awk '{ s += $1 } END { print "nginx, memory now:", int(s / 1024), "MB" }'
+          journalctl -u demo -o cat --no-pager | grep -oE '"event": "[a-z_]+"' | sort | uniq -c
+          exit 0
+          SH
+          on="$RUNNER_TEMP/vm/on"
+          "$on" 'cat > demo-src/ten.py' < "$RUNNER_TEMP/ten.py"; "$on" 'cat > demo-src/ten.sh' < "$RUNNER_TEMP/ten.sh"
+          "$on" "sed -i '/^proof \"it answers through the front door\" wait_up\$/,/^must\$/ s|^must\$|must; . \$REPO/ten.sh|' demo-src/services/studio/host/try_on_linux.sh; grep -cF 'REPO/ten.sh' demo-src/services/studio/host/try_on_linux.sh"
+          "$on" sudo bash demo-src/services/studio/host/try_on_linux.sh /dev/vdb 2>&1 | tee "$RUNNER_TEMP/said"
+          grep -E '^(RESULT|FAIL|STOP|==)' "$RUNNER_TEMP/said" >> "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c ^RESULT "$RUNNER_TEMP/said")" = 12

@@ -468,7 +468,10 @@ def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
     bp = PLANS[name]
     mode = bp["compliance"]["eInvoicing"]["mode"]
     said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["E-invoicing"]["text"]
-    if mode == "none":
+    if mode == "none" and bp["compliance"]["vat"]["registered"] and not bp["company"].get("vatNumber"):
+        assert said == {"en": "E-invoicing is off, because your plan has no VAT number. To switch it on, give the number in the chat and approve the plan again.",
+                        "ar": "الفوترة الإلكترونية متوقفة، لأن خطتك ليس فيها رقم ضريبي. لتشغيلها، اكتب الرقم في المحادثة واعتمد الخطة من جديد."}
+    elif mode == "none":
         assert said is None
     elif mode == "zatca_phase2":
         assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "

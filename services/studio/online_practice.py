@@ -8,8 +8,10 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from .. import datasets
 from ..datasets.plan_month import sample_month
@@ -22,6 +24,7 @@ import simulator  # noqa: E402  (practice put services/blueprint on the path)
 
 PARTS = ("practice", "records", "figures")  # one page address each: /v1/demo/<part>
 WAITING = 3  # what may wait behind the one at work, in the line of the builds and in the line of the lists: at most 8 of the 12 places of pace.py, so 4 are always left for the pages
+YIELDS = 8.0  # seconds: how long after its own approval a company that is made ahead lets the approvals of other judges go first
 MOST = 400_000  # characters of one stored answer; the largest plans of the interview need under 260,000
 MOST_IDS = 200  # of one approval: more documents than a sample month may have (practice/month.py)
 
@@ -58,6 +61,63 @@ class Line:
             yield self.turn
         finally:
             self._places.release()
+
+
+class Ahead:
+    """The companies that are made while their judges read that the plan is approved: one at a time, first for those who already asked for
+    theirs, each group in the order of the approvals. So a room that opens its companies at one moment is served in turn: who is far back
+    hears when to ask again and keeps the place. It knows the ids of the spaces and how long the last ones took, and nothing else."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._moved, self._waits, self._here = clock, threading.Condition(), [], set()
+        self._work, self._began, self._takes = None, 0.0, 2.0
+
+    def _in_turn(self) -> list:
+        return sorted(self._waits, key=lambda p: not p.asked)
+
+    @contextmanager
+    def mine(self, sid: str, quiet=lambda seconds: None):
+        """Around the making of one company, when its turn has come. `quiet` waits until the approvals of others are through: Python works out
+        one thing at a time, and they are judges in front of a button. No company waits for them longer than YIELDS after it was put off."""
+        me, until = SimpleNamespace(sid=sid, asked=False), self._clock() + YIELDS
+        with self._moved:
+            self._waits.append(me)
+            self._moved.wait_for(lambda: self._work is None and self._in_turn()[0] is me)
+            self._waits.remove(me)
+            self._work, self._began = me, self._clock()
+        try:
+            quiet(until - self._clock())
+            self._began = self._clock()
+            yield
+        finally:
+            with self._moved:
+                self._takes = (self._takes + self._clock() - self._began) / 2
+                self._work = None
+                self._moved.notify_all()
+
+    def _left(self, sid: str) -> float:
+        now = max(0.1, self._takes - (self._clock() - self._began)) if self._work else 0.0
+        if self._work and self._work.sid == sid:
+            return now
+        place = next((n for n, p in enumerate(self._in_turn(), 1) if p.sid == sid), 0)
+        return now + place * self._takes if place else 0.0
+
+    def ready(self, sid: str, soon: float) -> float:
+        """0 when no company of this space is on its way, also after waiting for it. Otherwise about how many seconds it still takes: at once
+        when that is more than `soon`, or when another request of this space waits here."""
+        with self._moved:
+            for p in (self._work, *self._waits):
+                if p and p.sid == sid:
+                    p.asked = True
+            left = self._left(sid)
+            if not left or left > soon or sid in self._here:
+                return left
+            self._here.add(sid)
+            try:
+                self._moved.wait_for(lambda: not self._left(sid), 2 * soon)  # what it takes is a guess
+            finally:
+                self._here.discard(sid)
+            return self._left(sid)
 
 
 def _company(plan: dict, month: dict, digest: str, approved, before) -> dict:

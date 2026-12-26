@@ -1,0 +1,89 @@
+name: Demo host try
+
+# WEB-062, ADR-0141: tries the server's setup of services/studio/host on a real Debian 13 machine before anybody creates a server. Tests only: this
+# file lives on a branch that is never merged. No secret, no call to Google or to an AI provider, nothing is pushed or deployed. The Debian machine
+# runs inside the runner and is gone with it.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: demo-host-try-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  demo-host-try:
+    # Never move this job to a self-hosted runner: it runs scripts as administrator that any pull request can change.
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DEBIAN: https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+      DEBIAN_SHA512: 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The scripts read well
+        run: |
+          cd services/studio/host
+          shellcheck -S warning install.sh demo-firewall demo-prepare demo-watch end.sh try_on_linux.sh
+          sed -n '/<<RULES$/,/^RULES$/p' demo-firewall | sed '1d; $d; s/used .* bytes }/used 0 bytes }/' > "$RUNNER_TEMP/rules"
+          grep -c . "$RUNNER_TEMP/rules"
+          sudo nft -c -f "$RUNNER_TEMP/rules"
+
+      - name: A fresh Debian 13 machine with an empty second disk
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          mkdir "$RUNNER_TEMP/vm" && cd "$RUNNER_TEMP/vm"
+          curl -fsSL -o debian.qcow2 "$DEBIAN"
+          echo "$DEBIAN_SHA512  debian.qcow2" | sha512sum -c
+          qemu-img resize -q debian.qcow2 30G
+          qemu-img create -q -f qcow2 data.qcow2 10G
+          ssh-keygen -q -t ed25519 -N '' -f key
+          printf '#cloud-config\nusers:\n- name: try\n  sudo: ALL=(ALL) NOPASSWD:ALL\n  shell: /bin/bash\n  ssh_authorized_keys: ["%s"]\n' "$(cat key.pub)" > user-data
+          cloud-localds seed.img user-data
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 10G -display none -daemonize -serial file:serial.txt \
+            -drive file=debian.qcow2,if=virtio -drive file=data.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw,readonly=on \
+            -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22
+          cat > on <<'SH'
+          #!/bin/sh
+          exec ssh -i "$(dirname "$0")/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=20 try@127.0.0.1 "$@"
+          SH
+          chmod 700 on
+          for _ in $(seq 60); do ./on true 2>/dev/null && break; sleep 3; done
+          ./on 'sudo cloud-init status --wait > /dev/null; . /etc/os-release; echo "$PRETTY_NAME, $(uname -r), $(nproc) cores"; lsblk'
+
+      - name: The package of the runbook (B6) goes onto it
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz -o "$RUNNER_TEMP/demo-src.tgz" HEAD contracts services components/compliance docs/brand web
+          ls -l "$RUNNER_TEMP/demo-src.tgz"
+          "$RUNNER_TEMP/vm/on" 'mkdir demo-src && tar -xzC demo-src' < "$RUNNER_TEMP/demo-src.tgz"
+
+      - name: The whole try
+        run: |
+          set -euo pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/vm/on" sudo bash demo-src/services/studio/host/try_on_linux.sh /dev/vdb 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The machine restarts, and once more
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          on="$RUNNER_TEMP/vm/on"
+          before=$("$on" cat /proc/sys/kernel/random/boot_id)
+          "$on" sudo systemctl reboot || true
+          for _ in $(seq 60); do now=$("$on" cat /proc/sys/kernel/random/boot_id 2>/dev/null || true); [ -n "$now" ] && [ "$now" != "$before" ] && break; sleep 3; done
+          [ -n "$now" ] && [ "$now" != "$before" ]
+          "$on" sudo bash demo-src/services/studio/host/try_on_linux.sh after-restart 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: What the machine itself said, when something went wrong
+        if: failure()
+        run: sudo tail -60 "$RUNNER_TEMP/vm/serial.txt" || true

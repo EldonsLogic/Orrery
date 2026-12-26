@@ -163,7 +163,8 @@ export function buildBlueprintView(bp: Blueprint, caller: Caller, locale: string
           { label: msg('settings.vatFiling'), value: msg(`filing.${v.filingPeriod ?? 'quarterly'}`) },
           { label: msg('settings.vatInclusive'), value: yesNo(v.pricesIncludeVat) },
         ] : []),
-        ...(bp.compliance.eInvoicing ? [{ label: msg('settings.einvoice'), value: msg(`einv.${bp.compliance.eInvoicing.mode}`, { stage: msg(`env.${bp.compliance.eInvoicing.environment ?? 'sandbox'}`) }) }] : []),
+        // Registered and no number yet: e-invoicing is off until the plan has it.
+        ...(bp.compliance.eInvoicing ? [{ label: msg('settings.einvoice'), value: bp.compliance.eInvoicing.mode === 'none' && v?.registered && !bp.company.vatNumber ? msg('einv.waits') : msg(`einv.${bp.compliance.eInvoicing.mode}`, { stage: msg(`env.${bp.compliance.eInvoicing.environment ?? 'sandbox'}`) }) }] : []),
         ...(l.calendar ? [
           { label: msg('settings.calendar'), value: msg(`calendar.${l.calendar.primary}`) },
           { label: msg('settings.calendarSecond'), value: msg(`calendar.${l.calendar.secondaryDisplay ?? 'none'}`) },

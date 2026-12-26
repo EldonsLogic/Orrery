@@ -58,3 +58,9 @@ Tool and model: claude-code / claude-opus-5-6. Review: RULES 42 PASS, five Low, 
 - **L3, words and a question.** Whether a reviewer may take back their own yes while the request is in review is Q-1003 (c), open for both founders.
 - **L4, words.** Both READMEs say that nothing marks a candidate whose approval was withdrawn, and that this is for the host and PLT-040 (`contracts/events.md` has no event for it).
 - **Corrected record.** The line above and ADR-0065 said that Eldon's side had taken the answer on a new component with no `origin`. It has not: the point came up after the general word of 2026-12-24, so it is open for both founders, now Q-1003 (b). The check stays on the recommended option.
+
+## 2026-12-27: the second read of e32e6d2d closed, new #1018 taken in
+Tool and model: claude-code / claude-opus-5-6. Read by claude-sonnet-5-6: pass, one Low.
+- **Low, the folder of the earlier approval.** A request that was withdrawn, opened and approved again with the same draft was refused with `draft_exists` until a person deleted the old folder. The folder name and the model call are bound to the approval now (`decided_by_event`), so the new draft gets a folder of its own. The old folder stays, and its draft cannot be promoted. Seen first in a failing test, for both parts.
+- **The clock rule** has a row of its own: Q-1008, open for both founders. The code is unchanged.
+- #1018 taken in: characters nobody sees by Unicode class, web addresses and ordinary code settled by samples, and who drafted or submitted before a reopen may not approve. The last one counts after a withdrawal as well.

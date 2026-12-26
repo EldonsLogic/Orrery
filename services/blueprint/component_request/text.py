@@ -18,7 +18,12 @@ _CLIENT_EN = re.compile(r"\b(only for|just for|exclusively|tailored to|specific 
                         r"tenant specific|one off|per client|per tenant|for one client|for our client|"
                         r"for (this|that|the) (client|customer|company|tenant|branch))\b")
 _CLIENT_AR = ("خاص بالعميل", "لعميل واحد", "مخصص لعميل", "خاص بالشركة", "لشركتنا", "لهذا العميل", "لهذه الشركة")
-_URL = re.compile(r"(?i)(https?://|www\.)\S+")
+# A web address: any `scheme://`, `www.`, `//host.end`, a host with a common ending, or with one of the shorter endings when
+# a path or a port follows (`x.app`, `x.me` alone are names in code). Other endings pass: a second line, not a proof.
+_URL = re.compile(
+    r"(?i)[a-z0-9]://\S|www\.\S|(?<![\w)\]:/])//[\w\-]+\.[\w\-]"
+    r"|[\w\-]\.(?:com|net|org|edu|gov|biz)(?![\w(\[]|\s*=)"
+    r"|[\w\-]\.(?:io|ai|co|app|dev|xyz|site|online|shop|store|cloud|info|link|me|sa|ae|eg|qa|uk|us|eu|de|fr|ru|cn|tv|cc)(?:/\w|:\d)")
 
 
 def injection(text: str) -> bool:
@@ -57,7 +62,7 @@ _CONFUSABLE = str.maketrans({
     "ι": "i", "κ": "k", "χ": "x", "υ": "u", "ε": "e", "ʏ": "y", "ꜱ": "s", "ı": "i"})
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 _CAMEL = re.compile(r"([a-z0-9])([A-Z])")
-_CAMEL2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL2 = re.compile(r"([A-Z])([A-Z][a-z])")         # one letter before is enough, and a long run stays quick
 _SPLIT = re.compile(r"[^a-z0-9ء-ي]+")
 _EN_TOKEN = re.compile(
     r"^(ledgers?|gls?|journals?|tax(es|able|ation|ed|code|codes|rate|rates|id|ids)?|vats?|zakat|zakah|zakaah|zatca|fatoora|einvoic\w*|payrolls?|"

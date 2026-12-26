@@ -56,8 +56,9 @@ def parse_files(text: str, tests: set, i18n_keys: set) -> dict:
     if not {*tests, TRANSLATIONS} <= set(out):
         raise Refused(codes.INCOMPLETE, "file_missing")
     # Translations are scanned as decoded text too: an escape (\\u202e, Arabic as \\u0636...) cannot hide a word or a mark.
-    texts = [*out, *out.values(), *_strings(_translations(out[TRANSLATIONS], i18n_keys))]
-    _no_hostile(codes.HOSTILE_OUTPUT, *texts)    # first; the engine's name and scope second
+    read = [*out, *_strings(_translations(out[TRANSLATIONS], i18n_keys))]
+    _no_hostile(codes.HOSTILE_OUTPUT, read, out.values())        # first; the engine's name and scope second
+    texts = [*read, *out.values()]
     _no_engine(*texts)
     _deny(codes.FORBIDDEN_OUTPUT, *texts)
     return out

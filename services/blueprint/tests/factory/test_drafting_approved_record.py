@@ -574,6 +574,21 @@ def test_another_approved_version_is_another_draft_and_another_call(env, tmp_pat
     assert a.record["approved_record"]["draft_digest"] != b.record["approved_record"]["draft_digest"]
 
 
+def test_the_same_draft_approved_again_after_a_withdrawal_is_drafted_next_to_the_old_folder(env, tmp_path):
+    drafter, _, sent, _ = env()
+    a, s = go(drafter), drafter.source
+    s.withdraw(RID, CR.REVIEWER, CR.T3, "mistake")
+    s.reopen(RID, CR.REVIEWER, CR.T3)
+    s.draft(RID, CR.T3, CR.AGENT)
+    s.submit_for_review(RID, CR.T3, CR.CLERK)
+    CR.approve(s, RID, CR.T3)
+    b = drafter.draft(RID, NOW)                                                 # nobody deleted anything
+    assert (a.status, b.status) == ("drafted", "drafted"), (b.code, b.reason)
+    assert a.record["approved_record"]["draft_digest"] == b.record["approved_record"]["draft_digest"]
+    assert a.draft_dir != b.draft_dir and a.draft_dir.is_dir() and sent[0]["idempotency_key"] != sent[1]["idempotency_key"]
+    assert drafter.draft(RID, NOW, attempt=2).reason == "draft_exists"          # still one draft of one approval
+
+
 # ---- two approvers, one of them a founder (Q-420) ---------------------------------------------------------------------
 def test_one_approval_is_not_enough(env, tmp_path):
     s = at_status("in_review")
@@ -637,8 +652,11 @@ def _took_part(r, event, by):
     lambda r, by: r["classification"].update(need_attested_by=by), lambda r, by: r["classification"].update(draft_attested_by=by),
     lambda r, by: r["generalisation"].update(attested_by=by),
     lambda r, by: _took_part(r, "requested", by), lambda r, by: _took_part(r, "evidence_added", by),
-    lambda r, by: _took_part(r, "attested", by), lambda r, by: _took_part(r, "attested_plain", by)],
-    ids=["requester", "drafter", "submitter", "need", "draft", "general", "asked", "evidence", "attested", "attested-plain"])
+    lambda r, by: _took_part(r, "attested", by), lambda r, by: _took_part(r, "attested_plain", by),
+    lambda r, by: _took_part(r, "drafted", by), lambda r, by: _took_part(r, "needs_classification", by),
+    lambda r, by: _took_part(r, "submitted", by)],
+    ids=["requester", "drafter", "submitter", "need", "draft", "general", "asked", "evidence", "attested", "attested-plain",
+         "drafted-before", "drafted-and-parked-before", "submitted-before"])
 @pytest.mark.parametrize("by", ["founder-b", "Reviewer-C", " Reviewer\u200b-c"], ids=["first", "second", "second-spelled-otherwise"])
 def test_an_approver_who_took_part_is_refused_here_too_even_when_the_seal_is_right(env, tmp_path, fn, by):
     s = store()

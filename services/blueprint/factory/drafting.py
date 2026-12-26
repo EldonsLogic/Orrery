@@ -153,7 +153,7 @@ def _json_fields(rel: str, content: str) -> None:
     except (ValueError, RecursionError):
         raise Refused(MALFORMED, "json_file")
     _no_engine(*_strings(doc))          # decoded, and before any hit that would quote a name from the file
-    _no_hostile(MALFORMED, *_strings(doc))
+    _no_hostile(MALFORMED, _strings(doc))
     _deny(RIGID, *_strings(doc))        # decoded: escapes (\\u007b, Arabic as \\u0636...) cannot hide a word or a mark
     stack = [doc]
     while stack:
@@ -205,9 +205,9 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
         raise Refused(MALFORMED, "too_big")
     _layout(out)
     # the manifest's `engineCompatibility` names the engine adapter by contract, with version numbers; everything else may not
-    texts = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(x for f in out for x in f)]
-    _no_engine(*texts)
-    _no_hostile(MALFORMED, *texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility"))))
+    texts, code = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(r for r, _ in out)], [c for _, c in out]
+    _no_engine(*texts, *code)
+    _no_hostile(MALFORMED, [*texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility")))], code)
     if any(posixpath.splitext(r)[1].casefold() not in FILE_TYPES for r, _ in out):   # .py and .json only here
         raise Refused(MALFORMED, "file_type")
     if m.get("provides") != expected_provides(req):    # exactly the requested need: no extra artifact or capability
@@ -276,8 +276,8 @@ class Drafter:
     A consumer trusts a draft only when the latest `factory.draft` record with its `call_id` is `drafted`: a sink that
     stores the `drafted` record and then raises leaves `drafted` followed by `refused` (the draft removed). `draft.json`
     is a copy. A folder that could not be removed is named in the `refused` record (`leftover`); one left by a process
-    that stopped after the move has only its `pending` record. In place, either stops every later call for that approved
-    version with `draft_exists` until a person deletes it; a `.tmp-` folder is removed by a call an hour later."""
+    that stopped after the move has only its `pending` record. In place, either stops every later call for that
+    approval with `draft_exists` until a person deletes it; a `.tmp-` folder is removed by a call an hour later."""
     port: object
     principal: dict
     sandbox_root: Path
@@ -287,7 +287,7 @@ class Drafter:
 
     def draft(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
         """Draft the component of the approved record `record_id`. A higher `attempt` asks the model again after a refused
-        reply (the port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
+        reply (the port replays a stored one for 24 h); one sandbox root never holds two drafts of one approval."""
         return self._run(COMPONENT, record_id, now, attempt)
 
     def draft_tests(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
@@ -318,7 +318,7 @@ class Drafter:
             rec["attempt"] = attempt
             record = approved_record(self.source, record_id)
             version, req = record_version(record), request_of(record)
-            rec.update(approved_record=version, request_sha256=_sha([part.name, req, version["draft_digest"]]),
+            rec.update(approved_record=version, request_sha256=_sha([part.name, req, version["draft_digest"], version["decided_by_event"]]),
                        request_id=_safe(req["request_id"], ID_RE), component_id=_safe(req["component_id"], CID_RE))
             check_now(now, version["approved_at"], INVALID)
             check_request(req)

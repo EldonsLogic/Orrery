@@ -34,6 +34,15 @@ Each Medium was first shown by a test on the old code.
 - Each of 29 guards of this part taken out once: every one turns a test red. One did not at first (a step whose client is gone must not run); its test looked at the wrong thing and is corrected.
 - Found in the own re-read and fixed, with its test: when others had used up the tries, an item was given up although this stream's question was never put.
 
+## After the second read (Claude Sonnet 5.6, of `dc1525d8..75dfc6ee`)
+M1 to M3 and L1 to L6 closed; one new Medium and two Lows, all right, each shown by a red test first.
+- Medium, tries.py: the count of the company stayed after the item was decided, so one short fault later cost a person the item. Now it ends with an answer about the item (yes or no), also when a stream that waited passes the item for another reason, and by itself after 120 s without a new try (the web client connects again after 60 s at most).
+- A colleague whose question still fails after somebody else's was answered goes on with the count of the own connection, so the wait stays one round; for the company the count starts again. In ADR-0097 item 4, with tests.
+- Low, tries.py: a question that was never put stored a count for the company. Now only questions that were put count there.
+- Low, ADR-0097 item 4 (c) and (d): the screen is told nothing about a given-up item.
+- Found on the way, same kind: when the resolver was down, screens the item is not for counted too, and their count stayed when it was back. Fixed with its test.
+- Checked: the agui tests 425 passed, 1 skipped; the complete services/operate suite with the memory tests 5194 passed, 1 skipped; each of 16 guards of the count taken out once, every one turns a test red (one did not at first and got its test: a colleague the item is not for must not end the count).
+
 ## Tokens or cost
 Unknown.
 

@@ -70,7 +70,8 @@ class UpdatesConfig:
     page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
     # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`)
     undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
-    # on when a client reconnects (`tries.py`); undecided items directly behind a given-up one get one poll each
+    # on when a client reconnects and ends with an answer (`tries.py`); undecided items directly behind a given-up one
+    # get one poll each
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids. It
     # runs on a thread of its own and is limited in number (`alerts.py`)
     tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
@@ -464,6 +465,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                             reason, asked = "undecided", fields is UNDECIDED
                         else:
                             in_run = False  # an answer: the next item without one gets all its tries
+                            cfg._tries.answered(p.tenant_id, nseq)
                             if fields is None:
                                 reason = "record_not_authorized"
                             else:
@@ -509,6 +511,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     if given_up <= MAX_UNDECIDED_AUDITS:
                         deps.auditor.denied(p.tenant_id, reason)
                     break
+                if nseq == held_item:  # it waited here and is decided now, maybe without a question to the authorizer
+                    cfg._tries.answered(p.tenant_id, nseq)
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids
                     denied.add(reason)
                     deps.auditor.denied(p.tenant_id, reason)

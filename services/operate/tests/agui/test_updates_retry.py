@@ -6,7 +6,7 @@ from agui import Principal
 from agui import cursor as cursors
 from agui.calls import NotAsked
 from agui.notifications import Unresolved
-from agui.outbox import OutboxNotificationFeed
+from agui.outbox import OutboxNotificationFeed, Target
 from agui.tries import Tries
 from agui.updates import MAX_UNDECIDED_AUDITS
 from evstream import MemoryStore
@@ -153,12 +153,9 @@ def test_the_tries_go_on_when_the_client_reconnects(make):
 
 
 def test_the_count_of_others_never_passes_over_an_item_that_is_decided_for_this_person(make):
-    deps, _ = make()
-    cfg = cfg_for(FakeFeed([note(1)]), authorize=Flaky(1), undecided_tries=2)
-    collect(updates(deps, cfg=cfg, polls=4))
-    assert cfg.given_up_count == 1
-    cfg.authorize = allow_all
-    assert ids(collect(updates(deps, cfg=cfg, polls=1))[0]) == ["thr_1"]
+    office = Office(make, lambda who, nth: who == "u_1", tries=2)
+    assert office.connect("ann", 4) == [] and office.cfg.given_up_count == 1
+    assert office.connect("ben", 1) == ["thr_1"]
 
 
 @pytest.mark.parametrize("already", ["others used up the tries", "behind a given-up item"])
@@ -177,9 +174,11 @@ def test_an_item_nobody_was_asked_about_is_never_given_up_whatever_was_counted_b
     cfg = cfg_for(FakeFeed([note(2)] if already.startswith("others") else [note(1), note(2)]), undecided_tries=2,
                   authorize=Flaky(2))
     if already.startswith("others"):
-        collect(updates(deps, cfg=cfg, polls=3))
+        now = [0.0]
+        collect(updates(deps, cfg=cfg, polls=3, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)))
+        assert cfg._tries._companies["t_acme"][2][0] == 2
     before, cfg.authorize = cfg.given_up_count, not_put
-    evs, _ = collect(updates(deps, cfg=cfg, polls=8))
+    evs, _ = collect(updates(deps, cfg=cfg, polls=8, clock=lambda: 5.0))
     assert ids(evs) == ["thr_2"] and crowded == [0]
     assert cfg.given_up_count - before == (0 if already.startswith("others") else 1)
 
@@ -193,6 +192,137 @@ def test_a_stream_audits_a_limited_number_of_given_up_items_and_counts_all(make)
     assert cfg.given_up_count == n and reasons(store) == ["undecided"] * MAX_UNDECIDED_AUDITS
 
 
+# -- what the company's count does after an answer, with colleagues and over time -------------------------------------
+class Office:
+    """One company, one item, a clock that only the pauses of its streams move. `fails(person, how often it was asked)`
+    says whether the authorizer gives no answer."""
+    PEOPLE = {"ann": "tok-a", "ben": "tok-u2"}
+
+    def __init__(self, make, fails, answer=allow_all, tries=15):
+        self.deps, self.store = make()
+        self.now, self.fails, self.answer, self.asked = 0.0, fails, answer, {"u_1": 0, "u_2": 0}
+        self.cfg = cfg_for(FakeFeed([note(1)]), authorize=self.authorize, undecided_tries=tries)
+
+    def authorize(self, principal, n):
+        self.asked[principal.subject] += 1
+        if self.fails(principal.subject, self.asked[principal.subject]):
+            raise RuntimeError("down")
+        return self.answer(principal, n)
+
+    def connect(self, person, polls, on_pause=None, cursor=None):
+        def sleep(seconds):
+            self.now += seconds
+            if on_pause:
+                on_pause()
+
+        evs, _ = collect(updates(self.deps, cfg=self.cfg, token=self.PEOPLE[person], polls=polls, sleep=sleep,
+                                 clock=lambda: self.now, data=dict(SURFACES, cursor=cursor)))
+        return ids(evs)
+
+
+@pytest.mark.parametrize("later", ["ann", "ben"])
+@pytest.mark.parametrize("answer,shown", [(allow_all, ["thr_1"]), (lambda p, n: None, [])])
+def test_an_answer_ends_the_count_so_one_short_fault_later_costs_nobody_the_item(make, later, answer, shown):
+    """Fourteen polls without an answer, then one: the item is decided. A new screen meets it with a single fault."""
+    office = Office(make, lambda who, nth: who == "u_1" and nth <= 14, answer)
+    assert office.connect("ann", 15) == shown and office.cfg.given_up_count == 0
+    office.answer, seen = allow_all, office.asked["u_1" if later == "ann" else "u_2"]
+    office.fails = lambda who, nth: nth == seen + 1
+    office.now += 5
+    assert office.connect(later, 2) == ["thr_1"] and office.cfg.given_up_count == 0
+
+
+def test_a_colleague_the_item_is_not_for_does_not_end_the_count(make):
+    """Ann's screen passes Ben's item, and nobody was asked. Ben's next connection goes on with his four tries."""
+    office = Office(make, lambda who, nth: True, tries=6)
+    office.cfg.feed.items = [note(1, audience_roles=(), audience_subjects=("u_2",))]
+    assert office.connect("ben", 4) == [] and office.connect("ann", 1) == []
+    assert office.asked == {"u_1": 0, "u_2": 4} and office.cfg.given_up_count == 0
+    office.now += 5
+    assert office.connect("ben", 2) == [] and office.cfg.given_up_count == 1
+
+
+def test_an_answer_of_the_resolver_ends_the_count_also_for_a_screen_the_item_is_not_for(make):
+    """While the resolver is down nobody knows whose item it is, so Ben's screen counts too. Then it turns out to be
+    Ann's: Ben's screen passes it without a question to the authorizer."""
+    office = Office(make, lambda who, nth: nth == 1)
+    store, left = MemoryStore(), [14]
+    emit(store, "thread")
+
+    def looked_up(tenant_id, event):
+        if left[0]:
+            left[0] -= 1
+            raise RuntimeError("lookup down")
+        return Target(ref_id="thr_1", audience_subjects=("u_1",))
+
+    office.cfg.feed = OutboxNotificationFeed(store, looked_up)
+    assert office.connect("ben", 15) == [] and left == [0] and office.asked["u_2"] == 0
+    assert office.connect("ann", 2) == ["thr_1"] and office.cfg.given_up_count == 0
+
+
+@pytest.mark.parametrize("pause,shown", [(60, []), (121, ["thr_1"])])
+def test_a_count_nobody_added_to_for_two_minutes_is_over(make, pause, shown):
+    """60 s is the longest pause of our web client before it connects again (`MAX_RESUME_MS`)."""
+    office = Office(make, lambda who, nth: nth <= 15)
+    assert office.connect("ann", 14) == [] and office.cfg.given_up_count == 0
+    office.now += pause
+    assert office.connect("ann", 2) == shown and office.cfg.given_up_count == (0 if shown else 1)
+
+
+def test_a_colleague_who_still_gets_no_answer_keeps_the_count_of_the_own_connection(make):
+    """Ann is answered while Ben waits. That does not let Ben wait longer than one round."""
+    office = Office(make, lambda who, nth: who == "u_2", tries=6)
+    ann = []
+    assert office.connect("ben", 6, on_pause=lambda: ann.append(office.connect("ann", 1))) == []
+    assert ann == [["thr_1"]] * 5 and office.asked["u_2"] == 6 and office.cfg.given_up_count == 1
+
+
+def test_what_a_colleague_counted_before_an_answer_costs_nobody_else_the_item(make):
+    """Ben had five of six tries when Ann was answered. The company counts from there again: his sixth is its first."""
+    office = Office(make, lambda who, nth: who == "u_2", tries=6)
+    pauses = []
+
+    def on_pause():
+        pauses.append(1)
+        if len(pauses) == 5:
+            assert office.connect("ann", 1) == ["thr_1"]
+
+    assert office.connect("ben", 6, on_pause=on_pause) == [] and office.cfg.given_up_count == 1
+    seen = office.asked["u_1"]
+    office.fails, office.now = lambda who, nth: nth == seen + 1, office.now + 5
+    assert office.connect("ann", 2) == ["thr_1"] and office.cfg.given_up_count == 1
+
+
+def test_after_an_answer_a_colleague_who_keeps_reconnecting_still_gets_past_the_item(make):
+    office = Office(make, lambda who, nth: who == "u_2", tries=6)
+    office.connect("ben", 2)
+    assert office.connect("ann", 1) == ["thr_1"]
+    for _ in range(6):
+        office.connect("ben", 2)
+    assert office.cfg.given_up_count >= 1
+
+
+def test_a_question_that_was_not_put_in_a_run_is_no_try_for_anybody_else(make):
+    """Behind a given-up item one poll is enough, on that connection. It says nothing about a screen that opens now."""
+    deps, _ = make()
+    now, second = [0.0], [NotAsked("too many calls of others are stuck")]
+
+    def authorize(principal, n):
+        if n.seq == 1 and principal.subject == "u_1":
+            raise RuntimeError("down")
+        if n.seq == 2 and second:
+            raise second.pop()
+        return allow_all(principal, n)
+
+    cfg = cfg_for(FakeFeed([note(1), note(2)]), authorize=authorize, undecided_tries=3)
+    run = dict(cfg=cfg, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    assert ids(collect(updates(deps, polls=4, **run))[0]) == [] and cfg.given_up_count == 1 and second == []
+    second.append(RuntimeError("one short fault"))
+    now[0] += 5
+    assert ids(collect(updates(deps, token="tok-u2", polls=2, **run))[0]) == ["thr_1", "thr_2"]
+    assert cfg.given_up_count == 1
+
+
 # -- the count of a company over all its streams ----------------------------------------------------------------------
 def test_streams_that_ask_at_the_same_moment_do_not_add_up():
     tries = Tries()
@@ -203,21 +333,41 @@ def test_streams_that_ask_at_the_same_moment_do_not_add_up():
     assert tries.add("t", 7, 1, True, now=14.0, every=2.0) == 3  # one that was behind goes on from the highest
 
 
-def test_a_question_that_was_not_put_is_no_try_for_the_company_either():
+def test_only_questions_that_were_put_count_for_the_company():
     tries = Tries()
-    assert [tries.add("t", 7, None, False, now=float(i), every=2.0) for i in range(9)] == [0] * 9
+    assert [tries.add("t", 7, 14, False, now=float(i), every=2.0) for i in range(9)] == [14] * 9  # in a run
+    assert tries._companies == {}
+    assert tries.add("t", 7, 14, True, now=9.0, every=2.0) == 15
+    assert tries.add("t", 7, None, True, now=11.0, every=2.0) == 2  # for anybody else: the second question
+
+
+def test_an_answer_ends_the_count_of_that_item_and_company_only():
+    tries = Tries()
+    for company, seq in (("a", 1), ("a", 2), ("b", 1)):
+        tries.add(company, seq, None, True, now=0.0, every=2.0)
+    tries.answered("a", 1)
+    tries.answered("c", 1)  # never counted
+    assert {company: list(items) for company, items in tries._companies.items()} == {"a": [2], "b": [1]}
+    tries.answered("a", 2)
+    assert list(tries._companies) == ["b"]  # nothing is kept about a company without a count
+
+
+def test_a_count_ends_by_itself_and_every_try_keeps_it():
+    tries = Tries(keep=10)
+    assert [tries.add("t", 7, None, True, now=now, every=2.0) for now in (0.0, 9.0, 19.0, 29.1, 30.0)] == [1, 2, 3, 1, 1]
 
 
 def test_the_counts_are_bounded_and_a_company_only_pushes_out_its_own():
     tries = Tries(items=3, companies=2)
     for seq in (1, 2, 3):
-        tries.add("a", seq, 4, True, now=0.0, every=2.0)
+        tries.add("a", seq, None, True, now=0.0, every=2.0)
     for seq in range(100):
         tries.add("b", seq, None, True, now=0.0, every=2.0)
-    assert [tries.add("a", seq, None, False, now=1.0, every=2.0) for seq in (1, 2, 3)] == [5, 5, 5]
-    assert {company: list(items) for company, items in tries._companies.items()} == {"b": [97, 98, 99], "a": [1, 2, 3]}
-    tries.add("c", 1, None, True, now=1.0, every=2.0)
-    assert list(tries._companies) == ["a", "c"]
+    assert [tries.add("a", seq, None, False, now=1.0, every=2.0) for seq in (1, 2, 3)] == [1, 1, 1]
+    assert {company: list(items) for company, items in tries._companies.items()} == {"a": [1, 2, 3], "b": [97, 98, 99]}
+    tries.add("a", 3, None, True, now=2.0, every=2.0)
+    tries.add("c", 1, None, True, now=2.0, every=2.0)
+    assert list(tries._companies) == ["a", "c"]  # the one that asked longest ago goes
 
 
 def test_a_denial_is_final_and_asked_about_once(make):

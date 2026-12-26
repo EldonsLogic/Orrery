@@ -52,7 +52,7 @@ export type Refusal =
   | { kind: 'signedOut' }
   | { kind: 'notApproved' }
   | { kind: 'refused'; message: Text }
-  | { kind: 'busy' }
+  | { kind: 'busy'; /** The visitor's own company is still being made. */ making?: true }
   | { kind: 'dailyLimit' }
   | { kind: 'error' };
 
@@ -113,7 +113,7 @@ export async function askDemo<T>(path: string, ok: (v: unknown) => v is T, init:
     if (res.status === 200) return ok(body) ? { kind: 'ready', data: body } : { kind: 'error' };
     if (res.status === 401) return { kind: 'signedOut' };
     const error = isObject(body) && isObject(body.error) ? body.error : {};
-    if (res.status === 429) return error.code === 'daily_limit' ? { kind: 'dailyLimit' } : { kind: 'busy' };
+    if (res.status === 429) return error.code === 'daily_limit' ? { kind: 'dailyLimit' } : { kind: 'busy', ...(error.making === true ? { making: true as const } : {}) };
     if (String(error.code).startsWith('PRACTICE-') && isLocal(error.message)) return { kind: 'refused', message: { en: error.message.en, ar: error.message.ar } };
     return res.status === 409 ? { kind: 'notApproved' } : { kind: 'error' };
   } catch {

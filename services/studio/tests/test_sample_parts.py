@@ -1,6 +1,7 @@
 """WEB-062: which parts of a plan the approval page marks as only a sample. The place of a part's manifest decides."""
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
@@ -49,6 +50,34 @@ def test_a_part_is_a_sample_until_its_manifest_stands_in_our_library(monkeypatch
     shutil.copy(P.REGISTRY_DIR / "compliance.zatca_sa.json", tmp_path / "library" / "compliance")   # its name still says "(fixture)"
     monkeypatch.setattr(rule, "LIBRARY", tmp_path / "library")
     assert rule.sample_parts(plan) == ["core.customer", "core.unheard_of"]
+
+
+def test_a_file_that_the_registry_refuses_counts_for_nothing_and_stops_nothing(monkeypatch, tmp_path):
+    """One bad file in the library may not take the approval page down for every visitor."""
+    plan = {"components": [{"id": i} for i in ("reports.vat_summary", "core.customer", "core.supplier", "core.item", "finance.payment_entry")]}
+    folder = tmp_path / "library" / "core"
+    shutil.copytree(rule.LIBRARY, tmp_path / "library")
+    folder.mkdir()
+    whole = json.loads((P.REGISTRY_DIR / "core.customer.json").read_text(encoding="utf-8"))
+    (folder / "core.customer.json").write_text(json.dumps({k: v for k, v in whole.items() if k != "id"}))                      # no id
+    (folder / "core.supplier.json").write_text("{")                                                                           # no JSON
+    (folder / "core.item.json").write_text(json.dumps({"id": "core.item"}))                                                   # an id and nothing else
+    monkeypatch.setattr(rule, "LIBRARY", tmp_path / "library")
+    assert rule.sample_parts(plan) == ["core.customer", "core.supplier", "core.item", "finance.payment_entry"]
+    shutil.copy(P.REGISTRY_DIR / "finance.payment_entry.json", folder)
+    monkeypatch.setattr(rule, "LIBRARY", shutil.copytree(tmp_path / "library", tmp_path / "again"))
+    assert rule.sample_parts(plan) == ["core.customer", "core.supplier", "core.item"]
+
+
+@pytest.mark.parametrize("left", ["nothing", "an empty library", "a library without its folders' files"])
+def test_a_host_without_the_library_says_so_and_does_not_call_every_part_a_sample(monkeypatch, tmp_path, left):
+    if left != "nothing":
+        (tmp_path / "library").mkdir()
+    if left.endswith("files"):
+        (tmp_path / "library" / "reports").mkdir()
+    monkeypatch.setattr(rule, "LIBRARY", tmp_path / "library")
+    with pytest.raises((OSError, RuntimeError)):
+        rule.sample_parts({"components": [{"id": "reports.vat_summary"}]})
 
 
 def test_only_the_demos_own_answer_says_it(host, monkeypatch):

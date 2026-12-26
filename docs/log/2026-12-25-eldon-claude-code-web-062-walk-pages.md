@@ -59,3 +59,37 @@ WEB-062: F1, F3, F8, F9, F18, F19 and F23 are not page changes of this branch.
 - The review's Low points: the two imports of `onlineWords.test.tsx` stand above the `vitest` line, as in #1068; the list of the salary files says "Previews from approved payroll runs. No file is made yet." in both languages.
 - Checks: `test_sample_parts`, `test_apphost`, `_try`, `_decide`; the web folders `components/approval`, `approval`, `components/shell` and `components/payroll`; types and ESLint. The same tests on a copy with #1069 and #1091 merged in. Nine rules broken once each on that copy, a named test red each time.
 - A browser and a native Arabic reader: not checked.
+
+## The second walk and the fourth review of #1083 (claude-opus-5-6)
+- Review, L1 to L4: a busy answer to a deletion says that this press did nothing; a decision that cannot be confirmed (OA-015, `no_effect`) says so and no longer says "nothing was approved"; `plan_not_ready` and `no_effect` have words on the page when the service sends none; `sample_parts.py` counts only manifests that the registry accepts, and a host without the library fails with a clear error. The mark on a part has a test for lines of another kind with the same id.
+- Ask: while the practice company is being prepared the page says that, not "busy". After a change of language the answer is asked for again by its id; no AI reads the question twice.
+- Audit trail: a granted access stands under the person who approved it (`approvedBy`), and names who got it.
+- A linked document is named by its own number. A rule whose reminder goes to the same person no longer repeats that person. A phone number in a form reads left to right. Lists use the comma of the language.
+- The arrow of a select no longer lies on its text: the built page loaded the shared style of a control after the select's own. The same rule for figures in text fields and in the date field.
+- One sentence for "approve your plan first" on every page of the practice company. "Sales pipeline" in the menu. Salary files, logo and platform controls say what is there.
+- Numbers (own commit): customers, suppliers and items of the trading template no longer start again from 1 each year, so two customers cannot get one number. Documents still do. Three values in `entities-1.json` and a test. The compiler fixture `services/blueprint/fixtures/trading-distribution.blueprint.json`, its snapshot and `contracts/examples/compiled-artifact-v0-4-initial-build.json` still carry the old values; they are not what a customer gets and are left for a change of their own.
+- Checks: 19 rules broken once each, a named test red each time; the new word tests red against the old words (16). Discovery suite 3,008 and the new test of the numbers, seen red against the old template; the studio files that build a plan or a practice company 654; web folders touched; types and lint.
+- A native Arabic reader: not checked.
+
+## Correction, and the second half of the second walk (claude-opus-5-6)
+- Correction to "Numbers" above: the template is part of every plan, so the new values change every plan's digest. The two recorded answers that a test compares, `Ask.fixture.json` and `ReminderCard.fixture.json`, are written again; only digests in them change. `practiceParts.fixture.json` is written again from its command as well. `components/practice/fixture.json`, `fixture-released.json` and `home/practice.fixture.json` are records of an earlier commit that nothing compares; they stay. The compiler fixture and its snapshot are files of their own, not made from the template; they stay, and `contracts/examples/` is a founders' question.
+- W11: the made-up names, notes and messages of the sales, marketing, inbox, staff and component request pages are Arabic on an Arabic page (`lib/reword.ts` and an Arabic list beside each sample). Ids, figures and times stay. The two inbox messages that show a check were put to `sanitise` of the messaging connector: it marks the Arabic ones as it marks the English ones.
+- W13: the numbering section of the plan says that the practice company's records are numbered differently. Making the two alike would mean new numbers in the data generator and in every recorded answer of the practice company.
+- W14: the currency stands before the figure in English and after it in Arabic (`docs/brand/11-v1.1-additions.md`, amount field): Home, records, price, invoice check, limits of a role.
+- W15: a day in the records reads as on the other pages, and is found by those words and by its stored form. A value with a time stays as it is stored.
+- W16, the choices of a question as buttons, needs the chat service to send them (`services/studio/apphost.py`): not in this PR.
+- W24: the projects lie in December 2026. The inbox keeps the days of the contract's examples in its file and shows them 350 days later.
+
+## The review of #1083 at 2b3f464f (claude-opus-5-6)
+Every commit after `49b68547` is by claude-opus-5-6, also `2b3f464f`, whose message names no model.
+- H1: the two recorded answers are written again, see above.
+- M1: a change of language sends the same request again when code alone reads it (typed words that code placed, and every button), so "what is still open on INV-0003" stays that question with that figure. What an AI read, or may have read ("cannot" and "which question do you mean" from typed words), is not asked twice: the answer goes, the words are in the box again and a line says why. The reading place stays at the language switch.
+- L2: an answer that was on its way when the language changed meets the same rule when it arrives. A choice of customers stays.
+- L3: the last Latin commas of Arabic lists: fields that stop an import, the choices of a requested field, a list of values in the plan.
+- L5: the test of the old OA-015 sentence was corrected in `6278f7f4`.
+- The six breakages nobody noticed have a test each: the customer of a button, a choice or an unsure answer after a change of language, changing back, the list of people of the audit trail, the comma of the plan page and of the team's roles.
+- L1 needs the service of #1093. L4, whether invoice numbers may start again each year without the year in the number, is an accountant's question.
+
+## The Low of the second read at bcf41ccd (claude-opus-5-6)
+- `AskPanel.tsx`: the line that an answer went with its language is cleared on the next change of language, so after a switch back it no longer names the wrong one. A test in `askLanguage.test.tsx`, from English and from Arabic, seen red without the fix.
+- The next Low, of the second read at 8565bb2a: the title kept for a screen reader goes together with its answer, so a switch back does not bring it up. Tests for an answer on its way and one on the page, both seen red without the fix.

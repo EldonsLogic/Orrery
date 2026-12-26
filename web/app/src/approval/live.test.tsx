@@ -521,10 +521,10 @@ describe('a decision the service answers with its own words (F1)', () => {
     expect(refused.querySelector('a')!.textContent).toBe(m.live.toChat);
   });
 
-  it.each(['en', 'ar'] as const)('says of an answer with no words that nothing was approved (%s)', (locale) => {
+  it.each(['en', 'ar'] as const)('says of an answer with no words that the decision cannot be confirmed (%s)', (locale) => {
     expect(messages[locale].ownerApproval.error['OA-015']).toBe(locale === 'en'
-      ? 'Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.'
-      : 'لم يُنفَّذ قرارك، ولم يُعتمد شيء. افتح الخطة من جديد لترى وضعها الآن.');
+      ? "We can't confirm your decision. Open the plan again to see where it stands."
+      : 'لا يمكننا تأكيد قرارك. افتح الخطة من جديد لترى وضعها الآن.');
   });
 
   it.each(['en', 'ar'] as const)('says an unchecked part in its own sentence, as an uncovered one (%s)', async (locale) => {

@@ -157,6 +157,13 @@ def test_sa_keeps_zatca_and_others_drop_it():
         assert "zatca" not in json.dumps(other).lower()
 
 
+def test_only_the_numbers_of_documents_start_again_each_year():
+    """A customer, a supplier or an item stays for years: a restart would give two of them one number."""
+    numbered = [e for e in load_template(TEMPLATE)["entities"] if "numbering" in e]
+    assert {e["kind"] for e in numbered} == {"master", "document"}
+    assert {e["id"]: e["numbering"]["resetPerFiscalYear"] for e in numbered} == {e["id"]: e["kind"] == "document" for e in numbered}
+
+
 def test_branches_add_locations_and_rebuild_selects():
     bp = instantiate(TEMPLATE, ANSWERS["sa"])
     ids = [x["id"] for x in bp["locations"]]

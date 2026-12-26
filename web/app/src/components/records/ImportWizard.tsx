@@ -14,7 +14,7 @@ import { recordHref } from '../../records/href';
 import { pick } from '../../records/labels';
 import { submitAction, type Save, type SubmitResult } from '../../records/submitAction';
 import type { Caller, RecordsData } from '../../records/types';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, listComma } from '../../lib/format';
 import type { Locale } from '../../i18n';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
@@ -72,7 +72,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
       <div className={`${styles.screen} ${styles.narrow}`}>
         {back}
         <header className={styles.pageHead}><h1 className={styles.title}>{heading}</h1></header>
-        <Alert tone="warning">{plan.blockedRequired.length ? t('blocked', { fields: plan.blockedRequired.join(', ') }) : t('needsApproval')}</Alert>
+        <Alert tone="warning">{plan.blockedRequired.length ? t('blocked', { fields: plan.blockedRequired.join(listComma(locale)) }) : t('needsApproval')}</Alert>
       </div>
     );
   }

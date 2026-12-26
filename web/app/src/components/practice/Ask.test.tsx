@@ -573,7 +573,7 @@ describe('when there is no answer', () => {
   it.each([
     [429, { error: { code: 'busy' } }, 'The demo is busy. Wait a few seconds, then try again.', true],
     [429, { error: { code: 'daily_limit' } }, "You have reached today's limit in this demo. Try again tomorrow.", false],
-    [409, { error: { code: 'not_approved' } }, 'Approve your plan first. Then you can ask about your practice company.', false],
+    [409, { error: { code: 'not_approved' } }, 'Approve your plan first, or finish the open question in the chat. Then your practice company appears here.', false],
     [409, { error: { code: 'PRACTICE-PLAN', message: { en: 'The plan has <b>no</b> currency.', ar: 'لا توجد عملة.' } } }, 'The plan has <b>no</b> currency.', false],
     [500, 'oops', 'The answer did not arrive', true],
     [400, { error: { code: 'invalid_request' } }, 'The answer did not arrive', true],

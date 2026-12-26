@@ -12,7 +12,8 @@ import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprin
 import { callerOf } from '../../lib/session';
 import { canDecideBlueprint } from '../../blueprint/access';
 import { useSession } from '../shell/SessionProvider';
-import { liveServices } from '../../lib/live';
+import { listComma } from '../../lib/format';
+import { liveServices, onlineDemo } from '../../lib/live';
 import { LiveBlueprint } from './LiveBlueprint';
 import { MoneyText } from '../records/Cells';
 import { FlowDiagram } from './FlowDiagram';
@@ -106,7 +107,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 <ul role="list" className={styles.rows}>
                   {s.locations.map((l) => (
                     <li key={l.id}>
-                      <span>{l.label}</span> <span className={styles.muted}>{[tm(l.kind), l.city].filter(Boolean).join(', ')}</span>
+                      <span>{l.label}</span> <span className={styles.muted}>{[tm(l.kind), l.city].filter(Boolean).join(listComma(locale))}</span>
                     </li>
                   ))}
                 </ul>
@@ -203,6 +204,8 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
                 </li>
               ))}
             </ul>
+            {/* The practice company counts in a way of its own; the accountant's page says the same. */}
+            {onlineDemo() ? <p className={styles.muted}>{t('numbering.practice')}</p> : null}
           </Card>
         );
       case 'assistants':

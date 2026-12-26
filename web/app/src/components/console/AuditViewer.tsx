@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Badge, Select, Table } from '../../ui';
-import { buildAuditView, distinct } from '../../console/audit';
+import { actorOf, buildAuditView, distinct } from '../../console/audit';
 import { formatUtc } from '../../console/grants';
 import type { AuditEntry } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
@@ -29,7 +29,7 @@ export function AuditViewer() {
   if (gate !== 'ok') return <AuditGate state={gate} />;
 
   const visible = buildAuditView(data.audit, session.roles, session.staffId);
-  const rows = buildAuditView(data.audit, session.roles, session.staffId, { tenant, actor, action });
+  const rows = buildAuditView(data.audit, session.roles, session.staffId, { tenant, actor, action }, data.grants);
   const opts = (vals: string[], label: (v: string) => string) =>
     vals.map((v) => (
       <option key={v} value={v}>
@@ -52,7 +52,7 @@ export function AuditViewer() {
         </Select>
         <Select label={t('actor')} value={actor} onChange={(e) => setActor(e.target.value)}>
           <option value="">{t('any')}</option>
-          {opts(distinct(visible.map((e) => e.subject)), who)}
+          {opts(distinct(visible.map((e) => actorOf(e, data.grants))), who)}
         </Select>
         <Select label={t('action')} value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="">{t('any')}</option>
@@ -68,9 +68,9 @@ export function AuditViewer() {
           empty={t('empty')}
           columns={[
             { key: 'at', header: t('col.at'), rowHeader: true, render: (e) => <bdi dir="ltr" className={styles.countdown}>{formatUtc(e.at)}</bdi> },
-            { key: 'action', header: t('col.action'), render: (e) => actionLabel(e.action) },
+            { key: 'action', header: t('col.action'), render: (e) => (e.action === 'support.granted' && e.subject ? t('actions.granted_to', { name: who(e.subject) }) : actionLabel(e.action)) },
             { key: 'decision', header: t('col.decision'), render: (e) => <Badge tone={e.decision === 'allow' ? 'success' : 'danger'}>{t(`decision.${e.decision}`)}</Badge> },
-            { key: 'actor', header: t('col.actor'), render: (e) => <bdi>{e.subject ? who(e.subject) : '-'}</bdi> },
+            { key: 'actor', header: t('col.actor'), render: (e) => <bdi>{who(actorOf(e, data.grants) ?? '-')}</bdi> },
             { key: 'tenant', header: t('col.tenant'), render: (e) => (e.tenant ? <LangText text={tenantName(e.tenant)} /> : '-') },
             { key: 'code', header: t('col.code'), render: (e) => (e.code === 'OK' || e.code === 'IDN-044' ? t(`codes.${e.code}`) : <bdi dir="ltr" className={styles.mono}>{e.code}</bdi>) },
           ]}

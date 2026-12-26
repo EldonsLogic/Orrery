@@ -76,7 +76,7 @@ class ReadCalls:
         except FileNotFoundError:
             self._main_file_lost("gone")
         except OSError as exc:
-            raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
+            raise MainFileUnseen.of("the database file", exc) from exc
         if found.st_size < self._page_bytes:
             self._main_file_lost(f"only {found.st_size} bytes long")
         self._main_file_paged = False

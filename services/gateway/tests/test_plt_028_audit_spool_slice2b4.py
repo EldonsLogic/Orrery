@@ -187,6 +187,7 @@ class ComparisonTests(Case):
                 with self.subTest(answer=answer, deferred=deferred):
                     self.clear()
                     Path(self.db).write_bytes(saved)
+                    Path(self.db + "-wal").touch()  # as a clean close leaves it; else `wal_missing_at_start` (2b-6f)
                     if deferred and why == "store_head_beyond_local_head":  # one record is appended meanwhile
                         answer = at(2, c[2], 7, OTHER)
                     fake = FakeAuditStore(*[answer] if answer else [], down=deferred)

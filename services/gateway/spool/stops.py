@@ -16,7 +16,7 @@ from .constants import (
     MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING,
     STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
 )
-from .errors import SpoolNotServing
+from .errors import MainFileUnseen, SpoolNotServing
 
 _monotonic = time.monotonic
 
@@ -134,7 +134,11 @@ class WriteStops:
     def _read_stop_markers(self) -> None:
         """4.4 step 2: the reason of each marker holds from the start; an unknown one stops write-through too."""
         prefix = os.path.basename(self.path) + STOP_MARKER_INFIX
-        found = {name[len(prefix):] for name in os.listdir(self.directory) if name.startswith(prefix)}
+        try:
+            names = os.listdir(self.directory)
+        except OSError as exc:  # item 17 of #947: ends the start with one page and no marker, as any failing look
+            raise MainFileUnseen.of("the folder", exc) from exc
+        found = {name[len(prefix):] for name in names if name.startswith(prefix)}
         if found:
             with self._ledger.mutex:
                 self._ledger.stop_reasons |= found

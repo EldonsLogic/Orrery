@@ -174,6 +174,12 @@ class TestOurReportStaysOnItsRecordType(_Memory):
         del self.adapter.reports[NAME]["ref_doctype"]
         self.assert_refused("Sales Invoice", "Sales Invoice")
 
+    def test_the_record_type_is_compared_exactly(self) -> None:
+        # #1042 fix-check Low A: other capitals or a space name another type here; refused, never read as the same
+        for doctype in ("sales invoice", "SALES INVOICE", "Sales Invoice ", " Sales Invoice"):
+            with self.subTest(doctype=doctype):
+                self.assert_refused(doctype, doctype)
+
     def test_the_same_type_still_applies(self) -> None:
         out = endpoint(self.adapter, "dep_rep_m1c", roles=("Auditor",))
         self.assertEqual(out["status"], "APPLIED", out)

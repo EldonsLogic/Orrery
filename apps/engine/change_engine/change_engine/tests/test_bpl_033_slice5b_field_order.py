@@ -508,13 +508,17 @@ def test_placement_moves_only_our_fields(engine, wanted, movable, expected):
 
 @pytest.mark.parametrize("engine,wanted,movable,attached,expected", [
     (["b", "a", "h", "c"], ["a", "b", "c"], {"a", "b", "c"}, {"h": "a"}, ["a", "h", "b", "c"]),
-    (["c", "h", "a"], ["a", "c"], {"a", "c"}, {"h": "c"}, None),
+    # #985 item 28: the field that carries a hand-made field stays and the other moves (this case was refused before;
+    # it pinned the old choice, not the promise: `h` still stands right after `c`)
+    (["c", "h", "a"], ["a", "c"], {"a", "c"}, {"h": "c"}, ["a", "c", "h"]),
+    (["c", "h", "a", "k"], ["a", "c"], {"a", "c"}, {"h": "c", "k": "a"}, None),
     (["z", "a", "x", "b", "y", "c"], ["a", "b", "n", "c"], {"a", "b", "c", "n"}, {}, ["z", "a", "x", "b", "y", "c"]),
     (["n", "z", "a", "x", "b", "y", "c"], ["a", "b", "n", "c"], {"a", "b", "c", "n"}, {"x": "a", "y": "b"},
      ["z", "a", "x", "b", "y", "n", "c"]),
     (["x", "a", "h"], ["a", "x", "h"], {"a", "x"}, {"h": "a"}, ["a", "x", "h"]),
     (["n", "a", "h1", "h2", "c"], ["a", "n", "c"], {"a", "n", "c"}, {"h1": "a", "h2": "a"}, ["a", "h1", "h2", "n", "c"]),
-], ids=["after_the_hand_field_of_its_predecessor", "never_tears_a_hand_field_off", "in_order_moves_nothing",
+], ids=["after_the_hand_field_of_its_predecessor", "the_carrier_stays_and_the_other_moves", "never_tears_a_hand_field_off",
+        "in_order_moves_nothing",
         "only_the_new_field_moves", "never_past_a_blueprint_field", "past_every_hand_field_of_the_predecessor"])
 def test_placement_moves_as_few_of_ours_as_it_can_and_keeps_hand_fields_with_theirs(engine, wanted, movable, attached, expected):
     assert placed_field_order(engine, [n for n in wanted if n in engine], movable & set(engine), attached) == expected

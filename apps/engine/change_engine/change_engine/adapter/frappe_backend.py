@@ -370,20 +370,22 @@ def with_engine_order(engine_order: list[str], wanted: list[str], native: set[st
 def placed_field_order(engine_order: list[str], wanted: list[str], movable: set[str],
                        attached: dict[str, str] | None = None) -> list[str] | None:
     """BPL-033 slice 5 B: the type's whole field order with the Blueprint's fields in `wanted` order, moving as few fields
-    as it can and only fields this adapter placed (`movable`). The longest run of `wanted` that already stands in order
-    on the engine, every fixed field in it, stays where it is; each other one of ours goes right after its Blueprint
-    predecessor (and after the hand-made fields chained to that one by `insert_after`), or right before its successor
-    when it leads. Every field not moved keeps its place relative to every other. None when the fixed fields stand in
-    another order than `wanted` asks, or when a field of ours that would move carries a hand-made field (`attached`:
-    hand-made field -> the field it is inserted after): we never move a field we did not place, nor tear one off."""
+    as it can and only fields this adapter placed (`movable`). The heaviest run of `wanted` that already stands in order
+    on the engine stays where it is: every fixed field is in it, then every field of ours that carries a hand-made field
+    (`attached`: hand-made field -> the field it is inserted after; #985 item 28: it stays and the others move around it),
+    then as many of our other fields as fit. Each other one of ours goes right after its Blueprint predecessor (and after
+    the hand-made fields chained to that one by `insert_after`), or right before its successor when it leads. Every field
+    not moved keeps its place relative to every other. None exactly when the fixed fields and the carriers stand in another
+    order among themselves than `wanted` asks: we never move a field we did not place, nor tear a hand-made one off."""
     attached = attached or {}
     fixed = [n for n in wanted if n not in movable]
     if [n for n in engine_order if n in set(fixed)] != fixed:
         return None
     pos = {n: i for i, n in enumerate(engine_order)}
     seq = [n for n in wanted if n in pos]
-    # the heaviest run in engine order; one fixed field outweighs all of ours together, so every fixed field is in it
-    weight = [len(seq) + 1 if n not in movable else 1 for n in seq]
+    # the heaviest run in engine order: one carrier outweighs all our other fields together, one fixed field all of ours
+    carriers, heavy = set(attached.values()), len(seq) + 1
+    weight = [heavy * heavy if n not in movable else heavy if n in carriers else 1 for n in seq]
     best, prev = list(weight), [-1] * len(seq)
     for i in range(len(seq)):
         for j in range(i):
@@ -1919,10 +1921,13 @@ class FrappeRuntimeBackend:
             raise self._refuse("definition_conflict")
         return values.pop(), top + 1
 
-    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any],
-                          made: set[tuple[str, str]]) -> tuple[str, list[str] | None, str | None, list[str]]:
+    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any], made: Any,
+                          projected: tuple[list[str], bool] | None = None
+                          ) -> tuple[str, list[str] | None, str | None, list[str]]:
         """(type, the whole field order to write or None when the engine already holds it, the setter value read now, the
-        engine names of `order`).
+        engine names of `order`). With `projected` (#985 item 27, the plan only): the step is judged on that field order
+        (the one earlier steps of the plan would leave), and when its flag says one of our orders is saved by then, the
+        setter is that stamp of ours, so the setter and stamp reads are not compared.
         Read-only. Raises a refusal before any write:
         - `definition_conflict` when a person changed the order: a field order setter that is not the order we wrote last
           (`_field_order_last`: a person's save, or an older order of ours set again); our stamp with no setter left (the
@@ -1946,6 +1951,7 @@ class FrappeRuntimeBackend:
             raise self._refuse("subject_missing")
         meta = f.get_meta(doctype)
         engine_order = [str(df.fieldname) for df in meta.fields]
+        order, saved = (engine_order, False) if projected is None else projected
 
         def name_of(key: str) -> str:
             custom = _sanitize_custom_fieldname(key)
@@ -1963,13 +1969,15 @@ class FrappeRuntimeBackend:
         # them: out of order it is still refused below)
         custom = {str(r.get("fieldname")) for r in f.get_all("Custom Field", filters={"dt": doctype}, fields=["fieldname"]) or []}
         native = {n for n in wanted if n in on_engine and n not in movable and n not in custom}
-        wanted = with_engine_order(engine_order, wanted, native)
+        wanted = with_engine_order(order, wanted, native)
         try:
             held = read_field_order(f, doctype)
         except FieldOrderRowConflict:
             raise self._refuse("definition_conflict") from None
         last, _ = self._field_order_last(f, tenant_id, doctype)
-        if held is not None:
+        if saved:
+            pass  # an earlier step of the plan saves an order of ours first: the setter is then that stamp
+        elif held is not None:
             if held != last:  # a person's save, or an older order of ours set again
                 raise self._refuse("definition_conflict")
         elif last is not None:
@@ -1982,19 +1990,20 @@ class FrappeRuntimeBackend:
         attached = {str(df.fieldname): str(df.insert_after) for df in meta.fields
                     if str(df.fieldname) in custom and getattr(df, "insert_after", None)
                     and not self._adapter_placed(f, tenant_id, doctype, str(df.fieldname))}
-        new = placed_field_order(engine_order, [n for n in wanted if n in on_engine], movable & on_engine, attached)
+        placed_on = set(order)
+        new = placed_field_order(order, [n for n in wanted if n in placed_on], movable & placed_on, attached)
         if new is None:
             raise self._refuse("definition_conflict")
-        writes = not movable <= on_engine or new != engine_order
-        if held is None and writes and self._adapter_owns_doctype(f, doctype):
+        writes = not movable <= placed_on or new != order
+        if held is None and not saved and writes and self._adapter_owns_doctype(f, doctype):
             # the type's own fields, made in Blueprint order (a field added later is a custom field, placed by this step).
             # No stamp proves who moved one, so every field counts here
             present = [n for n in before_all if n in on_engine and not f.db.exists("Custom Field", {"dt": doctype, "fieldname": n})]
-            if [n for n in engine_order if n in set(present)] != present:
+            if [n for n in order if n in set(present)] != present:
                 raise self._refuse("definition_conflict")
-        if not movable <= on_engine:
+        if not movable <= placed_on:
             return doctype, None, held, wanted  # at plan, before an earlier step adds a field; execute places it
-        return doctype, (None if new == engine_order else new), held, wanted
+        return doctype, (None if new == order else new), held, wanted
 
     def _write_field_order(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, step: dict[str, Any]) -> None:
         """`field.reorder` on the engine: the type's whole field order as one type-level setter, through the guarded
@@ -2038,23 +2047,59 @@ class FrappeRuntimeBackend:
         if [n for n in engine_now if n in names] != wanted:
             raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=False)
 
-    def field_order_refusals(self, tenant_id: str, steps: list[Any]) -> set[int]:
-        """The plan's read of `_field_order_plan`: the indices of the `field.reorder` steps it refuses, judged with the
-        fields earlier steps of the list add. Read-only."""
-        refused: set[int] = set()
+    def field_order_refusals(self, tenant_id: str, steps: list[Any], inverse_steps: list[Any] | None = None) -> dict[int, str]:
+        """The plan's read of `_field_order_plan`: the indices of the `field.reorder` steps it refuses, each with the plan
+        reason code of its refusal (#985 item 15: `subject_missing` for a field the engine does not hold, `protected_subject`,
+        else `definition_conflict`; field ids stay in no answer), judged with the
+        fields earlier steps of the list add, on the field order the earlier reorders leave. #985 item 27: then each
+        reorder of the stored inverse (`inverse_steps`), judged the same way on the order the whole forward leaves, so a
+        change whose undo (a rollback, or a compensation after a later step fails) could not place the fields is refused
+        before any write; it marks the forward reorder of that list, or step 0 when the forward has none (#1055 M1: the
+        undo of a refused forward reorder is not judged, so a step never gets a second reason). A field an earlier step
+        adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`. Read-only."""
+        refused: dict[int, str] = {}
         with self._site_session(tenant_id) as (f, _):
-            made: set[tuple[str, str]] = set()
-            for i, step in enumerate(steps):
-                if not isinstance(step, dict):
-                    continue
-                if step.get("kind") in ("field.add", "relation.add"):
-                    made.add(self._step_field(step))
-                if step.get("kind") == "field.reorder":
+            made: dict[tuple[str, str], None] = {}  # in step order
+            state: dict[str, tuple[list[str], bool]] = {}  # type -> the field order projected, one of ours saved by then
+            where: dict[str, int] = {}
+            for side, todo in ((0, steps), (1, inverse_steps or [])):
+                for i, step in enumerate(todo):
+                    if not isinstance(step, dict):
+                        continue
+                    if step.get("kind") in ("field.add", "relation.add"):
+                        made[self._step_field(step)] = None
+                    if step.get("kind") != "field.reorder":
+                        continue
+                    pointer = str(step.get("pointer"))
+                    if not side:
+                        where.setdefault(pointer, i)  # #1055 M1: a refused forward reorder is still the step its undo marks
+                    elif where.get(pointer) in refused:
+                        continue  # the forward reorder is refused already, with its own reason: its undo never runs
                     try:
-                        self._field_order_plan(f, tenant_id, step, made)
-                    except FrappeBackendError:
-                        refused.add(i)
+                        self._field_order_project(f, tenant_id, step, made, state)
+                    except FrappeBackendError as exc:
+                        code = exc.details.get("reasonCode")
+                        code = code if code in ("subject_missing", "protected_subject") and not side else "definition_conflict"
+                        refused.setdefault(i if not side else where.get(pointer, 0), code)
+                        if side:
+                            break  # the undo cannot run past it
         return refused
+
+    def _field_order_project(self, f: Any, tenant_id: str, step: dict[str, Any], made: dict[tuple[str, str], None],
+                             state: dict[str, tuple[list[str], bool]]) -> None:
+        """#985 item 27: judge `step` on the field order `state` projects for its type (the engine's own order, with the
+        fields `made` adds that the engine does not hold yet at the top, newest first), and project the order it leaves.
+        Raises the plan's refusal."""
+        doctype = entity_to_doctype(str(step.get("pointer") or "").split("/")[2]) if not field_order_conflict(step) else None
+        if doctype is None or not self._doctype_exists(f, doctype):
+            self._field_order_plan(f, tenant_id, step, made)  # raises its own refusal
+            return
+        order, saved = state.get(doctype) or ([str(df.fieldname) for df in f.get_meta(doctype).fields], False)
+        for dt, n in made:
+            if dt == doctype and n not in order:
+                order = [n, *order]
+        _, new, _, _ = self._field_order_plan(f, tenant_id, step, made, (order, saved))
+        state[doctype] = (order, saved) if new is None else (new, True)
 
     @staticmethod
     def _check_option_reorders(steps: list[dict[str, Any]]) -> None:

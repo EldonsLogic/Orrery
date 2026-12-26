@@ -2,7 +2,7 @@
 import copy
 
 import pytest
-from cr_support import ask, forge, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, TEN2, FakeLibrary, build, gap, good_draft
+from cr_support import approve, ask, forge, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, TEN2, FakeLibrary, build, gap, good_draft
 
 from component_request import Actor, RequestError, codes, policy, validate_draft
 from component_request.draft import classify_draft
@@ -141,7 +141,7 @@ def test_closed_records_are_not_touched_by_a_duplicate(system):
     rid = ask(s, gap(), T0, TEN)["request"]["id"]
     s.draft(rid, T1, AGENT)
     s.submit_for_review(rid, T2, CLERK)
-    s.approve(rid, REVIEWER, T3)
+    approve(s, rid, T3)
     before = s.get(rid)
     out = ask(s, gap(evidence=[{"kind": "blueprint", "id": "/x/1"}]), "2026-11-20T11:00:00Z", TEN2)
     assert out["outcome"] == "duplicate" and out["request"] == before
@@ -165,7 +165,7 @@ def test_generalisation_is_deterministic_not_the_models_word(system):
         s.approve(rid, REVIEWER, T3)
     assert e.value.code == codes.NO_GENERALISATION
     ask(s, gap(), T3, TEN2)                             # a second tenant raises the same gap
-    assert s.approve(rid, REVIEWER, "2026-11-20T10:20:00Z")["status"] == "approved"
+    assert approve(s, rid, "2026-11-20T10:20:00Z")["status"] == "approved"
 
 
 def test_human_attestation_replaces_tenant_count(system):
@@ -176,7 +176,7 @@ def test_human_attestation_replaces_tenant_count(system):
         s.attest_generalisable(rid, Actor("human", "h", ("component_reviewer",), False), T2)
     s.attest_generalisable(rid, REVIEWER, T2)
     s.submit_for_review(rid, T2, CLERK)
-    done = s.approve(rid, Actor("human", "founder-c", ("platform_admin",), True), T3)
+    done = approve(s, rid, T3, Actor("human", "founder-c", ("platform_admin",), True))
     assert done["generalisation"]["attested_by"] == "founder-b" and done["status"] == "approved"
 
 

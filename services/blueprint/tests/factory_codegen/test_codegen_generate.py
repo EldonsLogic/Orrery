@@ -90,6 +90,11 @@ def _forged(approved, edit):
     (lambda r: r["draft"]["manifest"]["dataHandling"].update(sendsDataToModels=True), codes.NOT_APPROVED),
     (lambda r: r["decision"].update(draft_digest="0" * 64), codes.NOT_APPROVED),
     (lambda r: r.update(decision=None), codes.NOT_APPROVED),
+    (lambda r: r["approvals"].pop(0), codes.NOT_APPROVED),                                      # one approver
+    (lambda r: r["approvals"].insert(0, r["approvals"][0]), codes.NOT_APPROVED),                # three
+    (lambda r: r["approvals"][0].update(by="Founder-B"), codes.NOT_APPROVED),                   # one person twice
+    (lambda r: r["approvals"][0].update(by=None), codes.NOT_APPROVED),
+    (lambda r: r["approvals"].reverse(), codes.NOT_APPROVED),                                   # the last one is the decision
     (lambda r: r["classification"]["draft"].update(proven=False, has_money_field=True), codes.NOT_PLAIN),
 ])
 def test_forbidden_domain_or_weakened_approval_is_refused_before_any_model_call(approved, port, tmp_path, edit, code):

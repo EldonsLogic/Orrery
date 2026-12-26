@@ -905,7 +905,7 @@ _ERP039_INVALID = [
 
 def _provisioning_accepts(tenant_id) -> bool:
     try:
-        _PROVISIONING.TenantConfig(tenant_id=tenant_id)
+        _PROVISIONING.TenantConfig(tenant_id=tenant_id, country="SA")
     except _PROVISIONING.ProvisioningError:
         return False
     return True
@@ -1055,7 +1055,7 @@ def test_erp_039_both_sides_load_the_rule_from_one_file():
 
 def test_erp_039_a_provisioned_tenant_id_is_written_and_published(sites):
     engine, select = sites
-    config = _PROVISIONING.TenantConfig(tenant_id="t_acme_trading")
+    config = _PROVISIONING.TenantConfig(tenant_id="t_acme_trading", country="SA")
     site_config = _PROVISIONING.TenantProvisioner(config)._site_config_overrides()
     assert config.site_name == "t-acme-trading.localhost"
     db = select(site_config["tenant_id"])

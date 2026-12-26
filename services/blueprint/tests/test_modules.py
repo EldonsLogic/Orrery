@@ -717,8 +717,8 @@ def _messaging_integration(bp):
     return next(i for i in bp["integrations"] if i["id"] == ref)
 
 
-def test_marketing_messaging_instagram_is_blocked_until_q724():
-    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors until DSC-022 Q-724 closes."""
+def test_marketing_messaging_instagram_is_blocked():
+    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors: Instagram takes replies only (ADR-0149)."""
     bp = example()
     _messaging_integration(bp)["connector"] = "msg.meta_instagram"
     assert "BP-MOD-005" in codes(bp)

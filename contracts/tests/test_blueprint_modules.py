@@ -175,12 +175,12 @@ def test_example_messaging_integration_uses_a_dsc022_connector():
 
 
 def test_messaging_connectors_equal_the_dsc022_connector_ids():
-    """#398 line-by-line items 3 and 9: the Blueprint list is exactly the connector ids DSC-022 accepts.
-    msg.meta_instagram stays out of both until Q-724 closes."""
+    """#398 line-by-line items 3 and 9: the Blueprint list is the connector ids DSC-022 accepts, without Instagram:
+    its sends are replies only (messaging contract 0.3.0, ADR-0149), so it can never carry a campaign."""
     connector = json.loads((C / "connector-messaging.schema.json").read_text(encoding="utf-8"))
     ids = connector["$defs"]["capability"]["properties"]["connectorId"]["enum"]
-    assert sorted(SCHEMA["x-messaging-connectors"]) == sorted(ids)
-    assert "msg.meta_instagram" not in ids
+    assert "msg.meta_instagram" in ids and "msg.meta_instagram" not in SCHEMA["x-messaging-connectors"]
+    assert sorted(SCHEMA["x-messaging-connectors"]) == sorted(set(ids) - {"msg.meta_instagram"})
 
 
 def test_marketing_consent_text_is_stated():
@@ -192,7 +192,7 @@ def test_marketing_consent_text_is_stated():
                    "empty `visibleToRoles` means nobody", "`visibleToRoles` is required",
                    "`crm.campaign` must be rebound to the CRM component in the same change",
                    "fails closed when the audience, relation or field does not resolve",
-                   "`msg.meta_instagram` is blocked for marketing until DSC-022 Q-724 closes"):
+                   "`msg.meta_instagram` is blocked for marketing: Instagram takes replies only"):
         assert phrase in section, phrase
 
 

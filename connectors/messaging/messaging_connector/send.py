@@ -1,4 +1,4 @@
-"""Send gate (contract sections 3, 5, 6, 7 and 12; validator rules 7 to 12, 20 to 23, 38 to 40, 43, 44, 46, 48).
+"""Send gate (contract sections 3, 5, 6, 7 and 12; validator rules 7 to 12, 20 to 23, 38 to 40, 43, 44, 46, 48, 51, 52).
 
 ``execute_send`` runs every runtime check at execution, then hands the send to the provider through the send worker.
 Any check that cannot run refuses the send (fail closed); refusals carry a code only. The caller is the authenticated
@@ -21,8 +21,9 @@ INVISIBLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u20
 SECRET = re.compile(r"(secret://|-----BEGIN|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{16,}|xox[abprs]-|gh[pousr]_[A-Za-z0-9]{20,}"
                     r"|EAA[A-Za-z0-9]{20,}|bearer\s+[A-Za-z0-9._~+/-]{20,})", re.I)
 DEFAULT_DAILY_CAP = 1000  # placeholder (Q-156)
+INSTAGRAM_MAX_CHARACTERS = 999   # and capability maxTextBytes: Meta's page states both limits (rule 52)
 _REF = re.compile(r"[a-z]{2,4}_[A-Za-z0-9_-]{1,64}")
-AUDIT_FIELDS = {"channel": re.compile("whatsapp|messenger|sms"), "mode": re.compile("session_reply|template"),
+AUDIT_FIELDS = {"channel": re.compile("whatsapp|instagram|messenger|sms"), "mode": re.compile("session_reply|template"),
                 "origin": re.compile("human|agent_draft|auto_reply"), "channelAccountRef": _REF, "contactRef": _REF,
                 "sentBy": _REF, "draftedBy": _REF, "payloadHash": re.compile("sha256:[0-9a-f]{64}")}
 
@@ -75,6 +76,11 @@ def _structural_code(send):
         return None
     if send.get("mode") == "session_reply" and send.get("channel") == "sms":
         return "MSG-003"
+    if send.get("channel") == "instagram":
+        if send.get("mode") == "template":
+            return "MSG-003"                                # no template send exists there (0.3.0)
+        if isinstance(send.get("text"), str) and len(send["text"]) > INSTAGRAM_MAX_CHARACTERS:
+            return "MSG-017"
     if send.get("mode") == "template" and "consentRef" not in send:
         return "MSG-005"
     if send.get("sandbox") is True and "testAllowlistRef" not in send:
@@ -137,6 +143,12 @@ def must_be_tainted(conn, send):
     return any(t == send["tenantId"] and m["conversationId"] in threads for (t, _), m in reg.inbound.items())
 
 
+def _too_long(cap, text):
+    """rule 52: both limits of the channel, on the exact text that is sent; bytes are not letters."""
+    return "maxTextBytes" in cap and (len(text.encode("utf-8")) > cap["maxTextBytes"]
+                                      or len(text) > INSTAGRAM_MAX_CHARACTERS)
+
+
 def auto_reply_refusal(conn, send, now, replied):
     """rule 38 checks, for the day an AP-MSG row and a floor ADR allow auto-reply; unreachable in 0.1.0 because the
     riskClass null refusal comes first. ``replied`` holds (conversationId, windowOpenUntil) already answered."""
@@ -151,6 +163,10 @@ def auto_reply_refusal(conn, send, now, replied):
         return "policy is not the account's"
     if text["intent"] != send["classifiedIntent"]:
         return "approved text is not for the intent"
+    if _too_long(reg.capability_for(t, send["channelAccountRef"]), text["text"]):
+        return "MSG-017"
+    if inbound["content"]["type"] == "withdrawn":
+        return "inbound was withdrawn"                      # rule 51
     if inbound["content"]["flags"]:
         return "inbound has flags"
     if send["confidenceThreshold"] != policy["confidenceThreshold"] or send["confidence"] < policy["confidenceThreshold"]:
@@ -224,6 +240,8 @@ def _execute(conn, send, caller, envelope, job):
     texts = [send["text"]] if "text" in send else list(send.get("template", {}).get("params", []))
     if outbound_refusal(texts):
         raise Refused("MSG-009")
+    if _too_long(cap, send.get("text", "")):
+        raise Refused("MSG-017")
     return _dispatch(conn, send, cap, computed, now)
 
 

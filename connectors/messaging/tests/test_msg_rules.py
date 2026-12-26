@@ -312,7 +312,7 @@ def test_outbound_filter_keeps_ordinary_text():
 
 
 def test_every_validator_rule_is_listed():
-    assert len(RULES) == 49
+    assert len(RULES) == 54
 
 
 # --- partner review round 1 at 4287099a (M2, M3, M4, M7, L1 to L3, L7, L8, L10) ----------------------------------

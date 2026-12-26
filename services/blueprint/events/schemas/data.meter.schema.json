@@ -178,6 +178,7 @@
         "channel": {
           "enum": [
             "whatsapp",
+            "instagram",
             "messenger",
             "sms"
           ]

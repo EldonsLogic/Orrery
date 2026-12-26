@@ -23,7 +23,8 @@ V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHEC
 VALID = sorted(C.glob("examples/connector-messaging-*.json"))
 INVALID = sorted(C.glob("examples/invalid/connector-messaging-*.json"))
 DEFS = {"capability": "capability", "conversation": "conversation", "inbound_message": "inboundMessage",
-        "send_request": "sendRequest", "delivery_status": "deliveryStatus", "consent_record": "consentRecord"}
+        "send_request": "sendRequest", "delivery_status": "deliveryStatus", "consent_record": "consentRecord",
+        "message_deletion": "messageDeletion"}
 CONTACT_REVOKE = {"contact_keyword", "contact_request", "provider_block"}
 
 # file stem (after connector-messaging-) -> (keyword, property that must appear in the error path or message, code)
@@ -72,7 +73,6 @@ EXPECTED = {
     # #394 review 3 (b872370e)
     "send-no-channel-account": ("required", "channelAccountRef", None),
     "auto-reply-no-inbound": ("required", "inboundMessageId", None),
-    "capability-instagram-blocked": ("enum", "connectorId", None),
     "capability-whatsapp-short-age": ("const", "maxEventAgeHours", None),
     "capability-whatsapp-window-168": ("const", "serviceWindowHours", None),
     "capability-one-credential": ("required", "webhookSecretRef", None),
@@ -159,6 +159,16 @@ EXPECTED = {
     "consent-granted-with-revoked-at": ("not", "revokedAt", None),
     "regrant-after-stop-in-person": ("enum", "method", None),
     "consent-keyword-stop-by-form-no-source": ("required", "sourceMessageId", None),
+    # 0.3.0 (ADR-0149): Instagram, and a person's withdrawal of a message
+    "capability-instagram-short-retry": ("const", "providerRetryHours", None),
+    "capability-instagram-long-age": ("const", "maxEventAgeHours", None),
+    "capability-instagram-no-byte-limit": ("required", "maxTextBytes", None),
+    "inbound-instagram-timestamp-string": ("type", "providerTimestampRaw", None),
+    "inbound-withdrawn-with-text": ("not", "text", None),
+    "message-deletion-with-text": ("additionalProperties", "text", None),
+    "message-deletion-unsigned": ("const", "signatureVerified", "MSG-001"),
+    "send-instagram-template": ("const", "mode", "MSG-003"),
+    "send-instagram-text-too-long": ("maxLength", "text", "MSG-017"),
 }
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy", "batch")
 

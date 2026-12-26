@@ -43,6 +43,7 @@ Home hosting follows Q-9: one major cloud's in-country regions, a local provider
 | C3 | Employee records, government IDs, personal bank accounts, payroll, payslips, wage-protection files | Engine site database and file storage, masked by default | Home | Bank or wage-protection channel (not designed) | Redacted or tokenised; never national IDs or bank accounts in clear |
 | C2 + PD | Support tickets and support session records ([data-classification.md](data-classification.md) section 6) | Support tool, not designed | Home (same file, section 7) | Not chosen | Not decided |
 | C3 until classified, then C2 or C3 (+ PD) | Our stored copy of customer messages: inbound and outbound text, template values | Message records, not built ([connector-messaging.md](../../contracts/connector-messaging.md) section 11) | Home (same section) | Meta, SMS provider (section 4) | Treated as C3 until code classifies it |
+| C2 (+ PD) | Marks of withdrawn Instagram messages: one hash and a time each, gone with the dedup keys after 193 hours or more | The connector's durable store, sandbox only ([connector-messaging.md](../../contracts/connector-messaging.md) section 13) | Home | None named | No |
 | C2 + PD | Messaging consent records and contact keyed hashes | Append-only consent records, not built ([connector-messaging.md](../../contracts/connector-messaging.md) sections 6, 11) | Home | None named | Not decided |
 | C1 (PD possible) | Website analytics | Analytics tool, not chosen | Not decided; whether it is a transfer is open ([data-protection-and-residency.md](../compliance/data-protection-and-residency.md) open item 6) | Analytics provider, to choose | Not decided |
 | Highest inside (C3) | Daily backups and tenant exports | Per tenant, encrypted | Home, same country | Backup service of the host | No |
@@ -93,7 +94,7 @@ None is on the approval list yet ([hosting-rules.md](hosting-rules.md)), so none
 | Processor | Receives | Where | Basis |
 |---|---|---|---|
 | Hosting provider (per market) | Everything in section 2 marked Home | Home; not chosen | [hosting-shortlist.md](../architecture/hosting-shortlist.md) |
-| Meta (WhatsApp, Messenger), SMS provider | Phone numbers or handles, message text and template values (C3 until classified) | Outside; cross-border basis UNVERIFIED. Production held until LEG-003 and LEG-012 | [connector-messaging.md](../../contracts/connector-messaging.md) sections 11, 13 |
+| Meta (WhatsApp, Messenger, Instagram), SMS provider | Phone numbers or handles, message text and template values (C3 until classified) | Outside; cross-border basis UNVERIFIED. Production held until LEG-003 and LEG-012 | [connector-messaging.md](../../contracts/connector-messaging.md) sections 11, 13 |
 | Email provider | Recipient address and rendered email (C2 + PD) | UNVERIFIED | [connector-email.md](../../contracts/connector-email.md) |
 | Payment gateway (the tenant's own account) | Payment and order references; the payer types card data on the gateway's page | UNVERIFIED | [connector-payments.md](../../contracts/connector-payments.md) |
 | Courier | Consignee details, parcel and cash-on-delivery amount | UNVERIFIED | [shipping-connector.md](../../contracts/shipping-connector.md) |

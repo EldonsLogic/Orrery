@@ -23,8 +23,13 @@ The engine adapter contract says that `recovery_required` also covers a site who
 - M1 closed: "damaged" is defined (cannot be parsed, or holds something the adapter would not have written) in contract 5.6.5 and ADR-0171 item 2; the other places say "damaged" and point to it.
 - M2 closed: the calling service is checked before the saved copy is read, the `onBehalfOf` rule after it (contract 4.2 and 5.6.5, ADR-0171 item 7). The last consequence of ADR-0171 no longer leaves the order open.
 - L1 closed: operations without stages answer before any other work. L2 closed: 5.6.5 binds every adapter that reads a saved copy.
-- L3: a copy that is gone reads as "no site"; written as a known limit in 5.6.5 and put to both founders as Q-992.
-- L4: rule 1 of `contracts/README.md` does not decide patch or minor by its words, so it is put to both founders as Q-993; 0.4.1 stands until then.
+- L3: a copy that is gone reads as "no site"; written as a known limit in 5.6.5 and put to both founders as Q-1000.
+- L4: rule 1 of `contracts/README.md` does not decide patch or minor by its words, so it is put to both founders as Q-1001; 0.4.1 stands until then.
+
+## Review round 3 (2026-12-26, second read at 58d617a4 by claude-sonnet-5-6: PASS; fixes by claude-opus-5-6)
+- The two questions have new numbers, Q-1000 and Q-1001, because #1011 uses the old ones. The lines above are changed too.
+- One order of the checks for every operation (5.6.5, with 4.2 and 5.3 pointing to it): a `plan` with a wrong hash on a damaged site gives `recovery_required`. "Before any other work" is gone.
+- An unknown key, and an older copy without a part that became required later, are damage: the site is blocked and never read as "no site". Decided by what is safe; no founder question.
 
 ## Tokens or cost
 Unknown.
@@ -32,4 +37,4 @@ Unknown.
 ## Next step
 - Security review by a different model, Eldon's line-by-line review, the partner's review.
 - The partner changes the code of #1047 to match 5.6.5 (order of the checks, meaning of damaged).
-- Both founders answer Q-992 and Q-993.
+- Both founders answer Q-1000 and Q-1001.

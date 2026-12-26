@@ -291,6 +291,23 @@ def test_field_rules_on_records_and_their_rows(tmp_path, name, how):
 
 
 @pytest.mark.parametrize("name", PLANS)
+def test_every_table_of_rows_names_the_entity_of_the_plan(tmp_path, name):
+    """`x-rows-of` against the Blueprint, on every tool: later only the signature of the set keeps the two together."""
+    bp, registry = plan(name)
+    checked = 0
+    for t in World(bp, tmp_path, registry).tools:
+        if t["entity"] is not None:
+            props = t["output_schema"]["properties"]
+            props = props["rows"]["items"]["properties"] if t["name"].endswith(".list") else props
+            named = {f: s["x-rows-of"] for f, s in props.items() if "x-rows-of" in s}
+            tables = rows_of(bp, t["entity"])
+            assert named == {f: e for f, e in tables.items() if f in props}, t["name"]
+            assert t["name"].rpartition(".")[2] not in ("get", "list", "create", "update") or set(named) == set(tables)
+            checked += len(named)
+    assert checked or name == "modules"
+
+
+@pytest.mark.parametrize("name", PLANS)
 def test_risk_and_approval_for_agents(tmp_path, name):
     """Agent calls on the caller's own record, clean and tainted: at most R1, never where the plan wants a person."""
     bp, registry = plan(name)

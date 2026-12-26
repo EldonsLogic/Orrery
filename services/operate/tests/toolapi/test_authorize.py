@@ -295,17 +295,49 @@ def test_every_place_of_a_record_has_to_fit(bp, tmp_path):
         assert code(world.call("keeper", "sales_order.get", {"id": f"SO-{i}"})) == answer, places
 
 
+def own_place_rules(services):
+    """The product modules under `services` that decide about the places of a record without the rule of the tool calls:
+    in `operate` they keep places in a form of their own, or they read them, or anywhere they hold the live feed's rights
+    (`FeedRights`), and do not call `reads` of `toolapi.authorize`. Found by what is in the file, so a move changes nothing."""
+    out = []
+    for path in sorted(services.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        inside = path.relative_to(services).parts
+        if "tests" in inside or inside[-2:] == ("toolapi", "authorize.py") or not re.search(r"\bplaces\b|FeedRights", text):
+            continue
+        nodes = list(ast.walk(ast.parse(text)))
+        shared = {a.asname or a.name for n in nodes if isinstance(n, ast.ImportFrom) and n.module == "toolapi.authorize"
+                  for a in n.names if a.name == "reads"}
+        asks = any(isinstance(n, ast.Call) and getattr(n.func, "id", None) in shared for n in nodes)
+        here = inside[0] == "operate"  # `places` elsewhere are the digits after a decimal point
+        keeps = here and any(isinstance(n, ast.AnnAssign) and getattr(n.target, "id", None) == "places" for n in nodes)
+        judges = any(here and isinstance(n, ast.Attribute) and n.attr == "places"
+                     or isinstance(n, ast.ClassDef) and n.name == "FeedRights" for n in nodes)
+        if keeps or judges and not asks:
+            out.append("/".join(inside))
+    return out
+
+
 def test_the_live_feed_has_no_place_rule_of_its_own():
-    """ADR-0153 item 12: one rule for places and one record reader. Red as soon as the feed's rights (#1013) and this
-    authorizer are in one tree and the feed still decides by itself: the pull request that merges second brings them
-    together, by asking `toolapi.authorize` and by reading the places from `RecordFacts`."""
-    feed = OPERATE / "agui" / "rights.py"
-    if not feed.is_file():
-        return
-    tree = list(ast.walk(ast.parse(feed.read_text(encoding="utf-8"))))
-    assert any(isinstance(n, ast.ImportFrom) and n.module == "toolapi.authorize" for n in tree), "asks no shared rule"
-    assert not [n.lineno for n in tree if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "places"], \
-        "keeps the places of a record in a form of its own"
+    """ADR-0153 item 12: one rule for places. Red as soon as the feed's rights (#1013) are in one tree with this authorizer
+    and still decide by themselves. The pull request that merges second makes them ask `toolapi.authorize.reads`; the
+    change is written out in #1013."""
+    assert own_place_rules(OPERATE.parent) == []
+
+
+@pytest.mark.parametrize("name", ["agui/rights.py", "agui/feed/who.py"])
+@pytest.mark.parametrize("text,own", [
+    ("class Record:\n    places: tuple = ()\n\nclass FeedRights:\n    pass", True),
+    ("def inside(scope, record):\n    return set(record.places) <= set(scope.values)", True),
+    ("from toolapi.authorize import AppliedPlan\n\nclass FeedRights:\n    pass", True),
+    ("from toolapi.authorize import reads\n\nclass FeedRights:\n    pass", True),  # imported and not asked
+    ("from toolapi.authorize import RecordFacts, reads\n\nclass Record(RecordFacts):\n    title: str = ''\n\nclass FeedRights:\n"
+     "    def authorize(self, plan, r, scope, person):\n        return reads(plan, RecordFacts(places=r.places), scope, person)", False)])
+def test_a_place_rule_beside_this_one_is_found_wherever_it_sits(tmp_path, name, text, own):
+    path = tmp_path / "operate" / name
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    assert own_place_rules(tmp_path) == (["operate/" + name] if own else [])
 
 
 def test_a_transfer_needs_both_warehouses(bp, tmp_path):

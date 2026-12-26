@@ -55,3 +55,11 @@ Tool and model: claude-code / claude-opus-5-6. Each code point was first shown b
 - L5: a platform tool's answer keeps its declared top-level keys. A hidden field is refused like one that does not exist. Left: a value of the wrong form for a hidden field is still named by the check of the arguments, which runs before anybody's rights are read.
 - L6: the text of `controlplane.py` and item 2 speak of the session version. One session that was ended by itself is not looked up by `caller_roles`.
 - L7, a correction of this log: the general word of 2026-12-24 (docs/log/2026-12-24-eldon-claude-code-answers-on-general-word.md) names neither ADR-0153 nor its questions. The lines above that call questions 1 to 4 answered on that word do not hold: all four are open on both sides, and ADR-0153 says so.
+
+## 2026-12-26: the partner side's check of 74dbf2c15 (one Medium N1, four Lows) and our own read (two Lows)
+Tool and model: claude-code / claude-opus-5-6.
+- N1: a field that one role hides on the item showed in the rows of an order that another role gives. Hidden there too, for rows made of any record with a `get` tool; the contract and item 11 of ADR-0153 say what the code does.
+- N2: a test compares `x-rows-of` with the plan on every sample plan; ADR-0153 says that a wrong name in a stored set is held only by its signature.
+- N3 and N5 are said in ADR-0153: with a required hidden field the document cannot be made either; a value of the wrong form for a hidden field tells that the field exists.
+- N4: questions 1 to 4 of ADR-0153 are Q-992 to Q-995, open for both founders.
+- The test for #1013 finds a second place rule by what is in the file, wherever it sits, and asks for a call of `toolapi.authorize.reads`, the function that #1013 has written out for the PR that merges second.

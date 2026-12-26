@@ -29,6 +29,7 @@ def test_sets_in_an_older_format_are_refused():
 def test_each_table_of_rows_says_what_its_rows_are_made_of():
     row = _line("| `x-rows-of` in `output_schema` |")
     assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row
+    assert "one of the caller's roles hides on `<entity>.get`" in row and "whichever role gives the document" in row
 
 
 def test_a_hidden_field_is_refused_like_one_that_does_not_exist():

@@ -15,7 +15,7 @@ someone can prove the scope was applied: an export with a narrower scope than th
 
 A field rule counts on the record and on the rows inside it (`lines.unit_price`). What one of the caller's roles hides
 stays hidden, whichever role gives the tool. The item list is shared: whoever may read items reads all of them (`SHARED`).
-What a narrow scope does not get of a shared record, it does not get either in the rows of a document made of it."""
+What a caller does not get of a record stays out of the rows of a document made of it too."""
 from __future__ import annotations
 
 import copy
@@ -249,8 +249,8 @@ class _Check:
         if self.shared(tool) and COMPANY not in self.scopes(tool, roles):
             hidden |= _paid(record)
         for name, table in record["properties"].items():
-            if "properties" in (table.get("items") or {}) and self.narrow(table.get("x-rows-of"), tool, roles):
-                hidden |= {f"{name}.{f}" for f in _paid(table["items"])}
+            if "properties" in (table.get("items") or {}):
+                hidden |= {f"{name}.{f}" for f in self.hidden_in_rows(table, tool, roles)}
         given = list(_names(args))
         names = {n for n, _, _ in given}
         asked = {at.rpartition("/")[0] for n, at, _ in given if n in hidden}
@@ -270,16 +270,20 @@ class _Check:
             hidden |= _paid(record)  # the answer to a change shows no more than `get`; what the person typed is not refused
         return frozenset(hidden)
 
-    def narrow(self, made_of, tool: dict, roles: tuple) -> bool:
-        """Rows made of a shared record, for a caller who gets that record without what the company pays. Who may not read
-        the record itself is judged by the scope on the document."""
+    def hidden_in_rows(self, table: dict, tool: dict, roles: tuple) -> set:
+        """What this caller does not get of a record does not show in rows made of it either: what any of the caller's
+        roles hides there, and of a shared record what the company pays when the scope there is narrow. Who may not read
+        the record itself is judged by the scope on the document. Rows of an entity without tools have no such record."""
+        made_of = table.get("x-rows-of")
         if not isinstance(made_of, str) or not made_of:
             raise Denied("tool_unreadable")
-        if made_of not in SHARED:
-            return False
-        name = f"{made_of}.get"
-        readers = {r for t in self.plan.tools if t["name"] == name for r in t["requires"]["roles"]} & set(self.held)
-        return COMPANY not in (self.scopes(self.tool(name), tuple(readers)) if readers else self.scopes(tool, roles))
+        own = next((self.tool(t["name"]) for t in self.plan.tools if t["name"] == f"{made_of}.get"), None)
+        hidden = self.rules(own, self.held) if own else set()
+        if made_of in SHARED:
+            readers = tuple(r for r in self.held if own and r in own["requires"]["roles"])
+            if COMPANY not in (self.scopes(own, readers) if readers else self.scopes(tool, roles)):
+                hidden |= _paid(table["items"])
+        return hidden
 
     def check_records(self, tool: dict, scope: _Scope, hidden: frozenset, args: dict, stored) -> None:
         entity, action = tool["entity"], tool["requires"]["permission"]["action"]

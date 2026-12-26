@@ -182,12 +182,54 @@ def test_who_reads_items_with_a_narrow_scope_gets_no_buying_price_on_an_order_ei
     assert set(w.call("books", "sales_order.get", {"id": "SO"})["result"]["lines"][0]) == everything
 
 
+@pytest.mark.parametrize("field", ["selling_price", "buying_price"])
+@pytest.mark.parametrize("how", HIDE)
+def test_what_a_second_role_hides_on_the_item_is_hidden_in_rows_made_of_it(mini, tmp_path, how, field):
+    """The accountant reads orders of the whole company and no items; the other role reads all items but not this field."""
+    mini["roles"].append({**copy.deepcopy(role(mini, "accountant")), "id": "item_reader",
+                          "permissions": [{"entity": "item", "actions": ["read"]}]})
+    item = entity(mini, "item")
+    item["fields"].append({"id": "buying_price", "type": "money", "labels": item["labels"]})
+    mark(mini, how, field, "item_reader", "item")
+    w = World(mini, tmp_path)
+    w.member("both", "accountant", "item_reader")
+    w.member("books", "accountant")
+    row = {"item_name": "Pen", "selling_price": PRICE, "buying_price": PRICE}
+    w.data.put("item", "PEN", **row)
+    w.data.put("sales_order", "SO", lines=[row] * 2)
+    assert set(w.call("both", "item.get", {"id": "PEN"})["result"]) == {"id", "version", *row} - {field}
+    for tool, args in (("sales_order.get", {"id": "SO"}), ("sales_order.list", {})):
+        def lines(who):
+            result = w.call(who, tool, args)["result"]
+            return [set(x) for x in (result["rows"][0] if "rows" in result else result)["lines"]]
+        assert lines("both") == [set(row) - {field}] * 2 and lines("books") == [set(row)] * 2, tool
+    export = args_for(w.tool("sales_order.export"))
+    assert code(w.call("both", "sales_order.export", export)) == "permission_denied"
+    assert code(w.call("books", "sales_order.export", export)) == "ok"
+
+
 def test_who_may_not_read_items_is_judged_by_the_scope_on_the_order(mini, tmp_path):
     rep = role(mini, "sales_rep")
     rep["permissions"] = [p for p in rep["permissions"] if p["entity"] != "item"]
     w, plain, _ = bought(mini, tmp_path)
     assert code(w.call("rep", "item.get", {"id": "PEN"})) == "permission_denied"
     assert set(w.call("rep", "sales_order.get", {"id": "SO"})["result"]["lines"][0]) == plain
+
+
+def test_a_required_buying_price_keeps_a_narrow_scope_from_making_the_document(mini, tmp_path):
+    item = entity(mini, "item")
+    item["fields"].append({"id": "buying_price", "type": "money", "labels": item["labels"], "required": True})
+    w = World(mini, tmp_path)
+    w.member("rep", "sales_rep")
+    w.member("boss", "owner")
+    w.data.put("customer", "X", owner="rep")
+    schema = w.tool("sales_order.create")["input_schema"]["properties"]["lines"]
+    line = args_for({"input_schema": schema["items"]})
+    args = {**args_for(w.tool("sales_order.create"), links=lambda e: "X"), "lines": [line]}
+    assert code(w.call("rep", "sales_order.create", args)) == "invalid_arguments" and why(w) == "field_hidden"
+    del line["buying_price"]
+    assert code(w.call("rep", "sales_order.create", args)) == "invalid_arguments" and w.data.calls == []
+    assert code(w.call("boss", "sales_order.create", {**args, "lines": [{**line, "buying_price": PRICE}]})) == "ok"
 
 
 def test_what_the_company_pays_is_not_written_into_such_rows(mini, tmp_path):

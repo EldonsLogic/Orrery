@@ -11,6 +11,8 @@ older than the floor refuses (`registry_unavailable`, fail closed). A refusal me
 write's outcome cannot be known the call raises, so the caller records it as unknown, never as a refusal.
 Refusals carry a fixed code and `permanent` (the same call can never pass: outside the published, allowed set, an
 approval or actor that is not allowed, a target below the current pin) or transient (store, audit or a lost race).
+What a version is comes from the signed pack only: `compatibilityRange` and `migrationRequired` are read from the pack
+store's bytes, and those must be exactly the content that the signed index or the tenant's pin names (ADR-0071 3.2).
 Callers: the scheduler service subjects named at construction or a founder (trusted signers); never a tenant member.
 It never computes a tax value and carries no customer data beyond the tenant id.
 """
@@ -22,28 +24,33 @@ import re
 import secrets
 from datetime import datetime, timezone
 
-from packpublish.canon import canonical, digest, semver
+from packpublish.canon import canonical, content_digest as digest_of, digest, parse_files, semver
 
-from .approval import FOUNDER_ROLLBACK, approval_refusal, move_refusal
+from .approval import FOUNDER_ROLLBACK, approval_refusal, boundary_refusal, forward_refusal, move_refusal
 from .ports import StoreConflict
 
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
 TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SEMVER_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")  # release only, as canon.semver
+RANGE_RE = re.compile(rf">=({SEMVER_RE.pattern}) <({SEMVER_RE.pattern})")  # the one form a pack may use
+PACK_ID_RE = re.compile(r"[a-z]{2}(_[a-z0-9]+)?")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 PUBLISH_RE = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 COUNTRIES = ("SA", "AE", "EG", "QA")
 SITE_CLASSES = ("sandbox", "test", "production")
 COHORTS = ("canary", "general")
-TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed",
-             "rollback_held"}
+# refusals that the same call can pass later: a store, audit or race problem, or something a person can still change
+TRANSIENT = {"registry_unavailable", "audit_failed", "pin_changed", "row_changed", "floor_changed", "rollback_held",
+             "schedule_held", "window_not_open", "pack_content_mismatch", "overrides_not_allowed", "follow_up_open", "row_missing",
+             "pin_missing", "index_missing", "no_approved_version", "repo_pack_missing", "in_open_schedule",
+             "content_stopped"}
 
 
 class _Refused(Exception):
-    def __init__(self, code):
+    def __init__(self, code, **more):
         super().__init__(code)
-        self.code = code
+        self.code, self.more = code, more  # `more`: fields of the answer beside the code
 
 
 def _need(cond, code):
@@ -84,25 +91,65 @@ def pin_origin_key(tenant_id, country) -> str:
     return digest(canonical({"op": "pin_origin", "tenantId": tenant_id, "countryCode": country}))
 
 
+def _policy_allows(pack, other) -> None:
+    """The upgrade policy of a signed pack against the other version of the move: `migrationRequired` must be exactly
+    false and `compatibilityRange`, the versions this release may be upgraded from (Q-677), must hold `other`. A
+    policy that is missing or not in the one known form allows nothing."""
+    policy = pack.get("upgradePolicy")
+    policy = policy if isinstance(policy, dict) else {}
+    _need(policy.get("migrationRequired") is False, "migration_required")
+    allowed = policy.get("compatibilityRange")
+    m = RANGE_RE.fullmatch(allowed) if isinstance(allowed, str) else None
+    low, high = allowed[2:].split(" <") if m else (other, other)
+    _need(semver(low) <= semver(other) < semver(high), "outside_compatibility_range")
+
+
 def _refusal(code) -> dict:
     return {"status": "refused", "code": code, "permanent": code not in TRANSIENT}
 
 
 class PinRegistry:
-    def __init__(self, *, store, index, audit, trusted, key_env, scheduler_subjects, clock, schedules, stepups):
+    def __init__(self, *, store, index, audit, trusted, key_env, scheduler_subjects, clock, schedules, stepups,
+                 packs, settings):
         self.store, self.index, self.audit, self.trusted = store, index, audit, trusted
         self.key_env, self.services, self.clock = key_env, frozenset(scheduler_subjects), clock
-        self.schedules, self.stepups = schedules, stepups  # read only: the stored approval of a roll-back
+        self.schedules, self.stepups = schedules, stepups  # read only: the approvals stored with a schedule
+        self.packs, self.settings = packs, settings  # read only
 
     # --- reads (the scheduler's Registry and PinMover read side) ----------------------------------------------
 
     def cohort_rows(self, country, cohort):
-        """Registry rows of one market and cohort, from the registry only (CMP39-T49). Store errors raise."""
-        return [r for r in self.store.list_rows(country) if r.get("cohort") == cohort and r.get("countryCode") == country]
+        """Registry rows of one market and cohort, from the registry only (CMP39-T49). Store errors raise, and so does
+        any row of the market that is not valid. A sandbox or test company on a repo pin is left out: the signed
+        rollout cannot move it (`pin_not_store`) and it must not hold the market."""
+        out = []
+        for r in self.store.list_rows(country):
+            if not (isinstance(r, dict) and _row_ok(r, r.get("tenantId"), country)):
+                raise ValueError("registry row not valid")
+            if r["cohort"] == cohort and not self._on_repo_pin(r):
+                out.append(r)
+        return out
+
+    def _on_repo_pin(self, row) -> bool:
+        pin = self.store.get_pin(row["tenantId"], row["countryCode"]) if row["siteClass"] != "production" else None
+        return pin is not None and pin["source"] == "repo" and "pinSeq" in row  # without: the draft was removed
+
+    def companies_on(self, country, version, content_digest) -> list:
+        """Every company of the market whose pin is exactly this signed content now, whatever put it there. Store errors
+        raise, and so does any row or pin that is not valid: a company must never be missed here."""
+        out = []
+        for r in self.store.list_rows(country):
+            if not (isinstance(r, dict) and _row_ok(r, r.get("tenantId"), country)):
+                raise ValueError("registry row not valid")
+            pin = self._pin(r)
+            if pin is not None and (pin["source"], pin["version"], pin.get("contentDigest")) == (
+                    "store", version, content_digest):
+                out.append(r["tenantId"])
+        return out
 
     def current_version(self, tenant_id, country):
-        pin = self.store.get_pin(tenant_id, country)
-        return None if pin is None else pin["version"]
+        row, pin = self.store.get_row(tenant_id, country), self.store.get_pin(tenant_id, country)
+        return None if pin is None or "pinSeq" not in row else pin["version"]
 
     # --- helpers -------------------------------------------------------------------------------------------------
 
@@ -149,6 +196,9 @@ class PinRegistry:
                   and isinstance(idx["indexSeq"], int) and idx["indexSeq"] >= floor["minIndexSeq"]
                   and (idx["indexSeq"] != floor["minIndexSeq"] or digest(raw) == floor["indexDigest"])
                   and all(isinstance(idx[k], list) for k in ("published", "withdrawn", "followUpOpen"))
+                  and all(_full(SEMVER_RE, e["version"]) for e in idx["published"] + idx["withdrawn"])
+                  and all(_full(DIGEST_RE, e["contentDigest"]) and _full(PUBLISH_RE, e["publishId"])
+                          for e in idx["published"])
                   and _full(SEMVER_RE, idx["floor"]))
         except Exception:
             ok = False
@@ -158,11 +208,37 @@ class PinRegistry:
     @staticmethod
     def _allowed(idx, version):
         """The published entry when the version is published, not withdrawn and at or above the index floor."""
-        hit = next((e for e in idx["published"] if isinstance(e, dict) and e.get("version") == version), None)
-        if hit is None or not (_full(DIGEST_RE, hit.get("contentDigest")) and _full(PUBLISH_RE, hit.get("publishId"))) or any(isinstance(w, dict) and w.get("version") == version for w in idx["withdrawn"]) \
-                or semver(version) < semver(idx["floor"]):
+        hit = next((e for e in idx["published"] if e["version"] == version), None)
+        if hit is None or any(w["version"] == version for w in idx["withdrawn"]) or semver(version) < semver(idx["floor"]):
             return None
         return hit
+
+    def _target(self, idx, row, version, content_digest, publish_id) -> dict:
+        """The entry of a forward or first version, exactly the content and publish id that were approved. While its
+        follow-up is open it goes to the canary cohort only."""
+        entry = self._allowed(idx, version)
+        _need(entry is not None and (entry["contentDigest"], entry["publishId"]) == (content_digest, publish_id),
+              "target_not_allowed")
+        _need(publish_id not in idx["followUpOpen"] or row["cohort"] == "canary", "follow_up_open")
+        return entry
+
+    def _pack(self, country, version, content_digest) -> dict:
+        """The `pack.json` of one version from the pack store's own bytes, only when all its files are exactly the
+        content that the signed index or the tenant's pin names."""
+        files = _read(self.packs.files, country, content_digest)
+        _need(files is not None, "registry_unavailable")
+        try:
+            pack = parse_files(files)["pack.json"]
+            ok = (pack["countryCode"], pack["version"]) == (country, version) and _full(PACK_ID_RE, pack["packId"]) \
+                and digest_of(country, pack["packId"], version, files) == content_digest
+        except Exception:
+            ok = False
+        _need(ok, "pack_content_mismatch")
+        return pack
+
+    def _accepts(self, tenant_id, country, pack) -> None:
+        """The company's own settings of today must still be allowed by the pack (the loader's override rules)."""
+        _need(_read(self.settings.accepted, tenant_id, country, pack) is True, "overrides_not_allowed")
 
     def _replay(self, request_id, fingerprint):
         prior = _read(self.store.get_request, request_id)
@@ -171,17 +247,36 @@ class PinRegistry:
         _need(prior[0] == fingerprint, "request_reused")
         return prior[1]
 
-    def _state(self, tenant_id, country):
+    def _row(self, tenant_id, country) -> dict:
         row = _read(self.store.get_row, tenant_id, country)
         _need(row is not None, "row_missing")
         _need(_row_ok(row, tenant_id, country), "registry_unavailable")
-        pin = _read(self.store.get_pin, tenant_id, country)
-        _need(pin is not None, "pin_missing")
+        return row
+
+    def _other_rows(self, tenant_id, country) -> list:
+        """The company's rows in the other markets, read now; one that is not valid refuses."""
+        rows = [(c, _read(self.store.get_row, tenant_id, c)) for c in COUNTRIES if c != country]
+        _need(all(r is None or _row_ok(r, tenant_id, c) for c, r in rows), "registry_unavailable")
+        return [r for _, r in rows if r is not None]
+
+    def _pin(self, row):
+        """The current pin the row names, or None when the company has none: none yet, or its draft was removed
+        (`firstpins.remove_draft`; the store keeps that pin, no row names it). Any other row and pin that do not name
+        each other refuse."""
+        pin = _read(self.store.get_pin, row["tenantId"], row["countryCode"])
+        if "pinSeq" not in row and (pin is None or isinstance(pin, dict) and pin.get("source") == "repo"):
+            return None
         _need(isinstance(pin, dict) and _int(pin.get("pinSeq")) and row.get("pinSeq") == pin["pinSeq"]
               and _full(SEMVER_RE, pin.get("version")) and isinstance(pin.get("packId"), str)
-              and pin.get("tenantId") == tenant_id and pin.get("countryCode") == country
-              and _full(REF_RE, pin.get("auditId")), "registry_unavailable")
-        _need(pin.get("source") == "store", "pin_not_store")  # a repo pin is outside upgrade and roll-back
+              and pin.get("tenantId") == row["tenantId"] and pin.get("countryCode") == row["countryCode"]
+              and pin.get("source") in ("store", "repo") and _full(REF_RE, pin.get("auditId")), "registry_unavailable")
+        return pin
+
+    def _state(self, tenant_id, country):
+        row = self._row(tenant_id, country)
+        pin = self._pin(row)
+        _need(pin is not None, "pin_missing")
+        _need(pin["source"] == "store", "pin_not_store")  # a repo pin is outside upgrade and roll-back
         return row, pin
 
     def _origin(self, pin):
@@ -190,29 +285,33 @@ class PinRegistry:
         back = _read(self.store.schedule_move, pin_origin_key(pin["tenantId"], pin["countryCode"]))
         return back.get("origin") if isinstance(back, dict) and back.get("pinSeq") == pin["pinSeq"] else pin["pinSeq"]
 
-    def _commit(self, request_id, fingerprint, tenant_id, country, row, pin, kind, changed_by, idx, entry,
-                approval, from_version, op, *, schedule_ref, approval_use=None, schedule_move=None,
-                recheck=None) -> dict:
-        """The audited intent, then the pin's one atomic write. `recheck` runs between the two: what it refuses is
-        not written, and the intent gets its `aborted` entry."""
-        seq = pin["pinSeq"] + 1
+    def _commit(self, request_id, fingerprint, row, pin, kind, changed_by, content, approval, op, *,
+                schedule_ref=None, approval_use=None, schedule_move=None, recheck=None) -> dict:
+        """The audited intent, then the pin's one atomic write. `content` holds the pin's source, pack and version
+        fields; `pin` is the current one, None for a first. The numbers go on after a removed draft. `recheck` runs between the two: what it refuses is not
+        written, and the intent gets its `aborted` entry; for a signed pin it returns the newest index, read again."""
+        tenant_id, country = row["tenantId"], row["countryCode"]
+        last = pin or _read(self.store.get_pin, tenant_id, country)
+        _need(last is None or _int(last.get("pinSeq")), "registry_unavailable")
+        seq, from_version = last["pinSeq"] + 1 if last else 1, pin["version"] if pin else None
         audit_id = self._audit_id(op, request_id, tenant_id, country, seq, secrets.token_hex(16))
-        new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "source": "store",
-                   "countryCode": country, "packId": pin["packId"], "version": entry["version"],
-                   "contentDigest": entry["contentDigest"], "publishId": entry["publishId"],
-                   "indexSeqAtPin": idx["indexSeq"], "pinSeq": seq, "changeKind": kind, "changedBy": changed_by,
+        new_pin = {"v": 1, "typ": "country_pack_pin", "tenantId": tenant_id, "countryCode": country, **content,
+                   "pinSeq": seq, "changeKind": kind, "changedBy": changed_by,
                    "approval": dict(approval), "changedAt": self._now(), "auditId": audit_id}
         new_row = {k: v for k, v in row.items() if k != "scheduleRef"}  # scheduleRef belongs to a cohort change
         new_row.update(pinSeq=seq, rowSeq=row["rowSeq"] + 1, changedBy=changed_by, changedAt=new_pin["changedAt"],
                        auditId=audit_id)
-        result = {"status": "moved", "fromVersion": from_version, "pinSeq": seq, "auditId": audit_id}
+        result = {"status": "moved", "fromVersion": from_version, "toVersion": content["version"], "pinSeq": seq,
+                  "auditId": audit_id}
         body = {"action": f"country_pack.pin.{kind}", "tenantId": tenant_id, "countryCode": country,
-                "fromVersion": from_version, "toVersion": entry["version"], "pinSeq": seq, "requestId": request_id,
-                "scheduleRef": schedule_ref, "approval": dict(approval), "actor": changed_by}
+                "source": content["source"], "fromVersion": from_version, "toVersion": content["version"],
+                "pinSeq": seq, "requestId": request_id, "scheduleRef": schedule_ref, "approval": dict(approval),
+                "actor": changed_by}
         self._audit(audit_id, {**body, "phase": "intent"})
         try:
-            if recheck is not None:
-                recheck()
+            newest = recheck() if recheck is not None else None
+            if newest is not None:
+                new_pin["indexSeqAtPin"] = newest["indexSeq"]
             self.store.commit_pin(tenant_id, country, row["rowSeq"], new_row, new_pin, request_id, fingerprint, result,
                                   approval_use, schedule_move)
         except (StoreConflict, _Refused) as e:
@@ -261,16 +360,20 @@ class PinRegistry:
     # --- moves ---------------------------------------------------------------------------------------------------
 
     def check_upgrade(self, request_id, *, tenant_id, country, target_version, content_digest, publish_id,
-                      schedule_ref, actor, approval, expected_version=None) -> dict:
-        """Forward move to a published, allowed version, only from `expected_version` when given (compare-and-set
-        in the same write). Approval: the pin's `accountantBoundary`, bound to `schedule_ref`. The move is recorded
-        for that schedule in the pin's own write (from the pin's real version, never the caller's, with the `pinSeq` it
-        writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that pin."""
+                      schedule_ref, actor, approval, expected_version) -> dict:
+        """Forward move to a published, allowed version, only from `expected_version` (compare-and-set in the same
+        write). Approval: the pin's `accountantBoundary`, and it must be the one stored for `schedule_ref`, given for
+        exactly this market, version and content, with the schedule running and naming this move, and the window of the
+        company's cohort open now (`approval.py`); read here and, with the index, again just before the write. The target's `compatibilityRange` must hold the
+        version the pin is on, it must need no migration, and the company's settings must be allowed by it. The move is
+        recorded for that schedule in the pin's own write (from the pin's real version, never the caller's, with the
+        `pinSeq` it writes): `rollback` undoes only what is recorded there, and only while the tenant stands on that
+        pin."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and _full(SEMVER_RE, target_version) and _full(DIGEST_RE, content_digest)
                   and _full(PUBLISH_RE, publish_id) and _full(REF_RE, schedule_ref)
-                  and (expected_version is None or _full(SEMVER_RE, expected_version)), "input_invalid")
+                  and _full(SEMVER_RE, expected_version), "input_invalid")
             changed_by = self._actor(actor)
             _need(isinstance(approval, dict) and set(approval) == {"kind", "ref", "scheduleRef"}
                   and approval["kind"] == "accountant_boundary" and _full(REF_RE, approval["ref"])
@@ -281,26 +384,45 @@ class PinRegistry:
             replay = self._replay(request_id, fp)
             if replay is not None:
                 return replay
+
+            def checked(row):
+                s = _read(self.schedules.get_schedule, schedule_ref)
+                code = _read(lambda: boundary_refusal(s, schedule_ref, stepups=self.stepups, trusted=self.trusted)
+                             or forward_refusal(s, approval, tenant_id=tenant_id, country=country,
+                                                target_version=target_version, content_digest=content_digest,
+                                                publish_id=publish_id, expected_version=expected_version,
+                                                cohort=row["cohort"], now=self._now()))
+                _need(code is None, code)
+                idx = self._index(country)
+                self._target(idx, row, target_version, content_digest, publish_id)
+                return idx
+
             row, pin = self._state(tenant_id, country)
-            idx = self._index(country)
-            entry = self._allowed(idx, target_version)
-            _need(entry is not None and entry.get("contentDigest") == content_digest
-                  and entry.get("publishId") == publish_id, "target_not_allowed")
-            _need(publish_id not in idx["followUpOpen"] or row.get("cohort") == "canary", "follow_up_open")
-            cur = pin["version"]
+            idx, cur = checked(row), pin["version"]
             if cur == target_version and pin.get("contentDigest") == content_digest:
                 return {"status": "current", "fromVersion": cur, "pinSeq": pin["pinSeq"], "auditId": pin["auditId"]}
-            _need(expected_version is None or cur == expected_version, "pin_changed")
+            _need(cur == expected_version, "pin_changed")
             _need(semver(target_version) >= semver(cur), "target_below_pin")
+            pack = self._pack(country, target_version, content_digest)
+            _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
+            _policy_allows(pack, cur)
+            self._accepts(tenant_id, country, pack)
             kind = "republish" if cur == target_version else "upgrade"
-            return self._commit(request_id, fp, tenant_id, country, row, pin, kind, changed_by, idx, entry,
-                                approval, cur, "upgrade", schedule_ref=schedule_ref,
+            return self._commit(request_id, fp, row, pin, kind, changed_by,
+                                self._signed(pack, content_digest, publish_id, idx), approval, "upgrade",
+                                schedule_ref=schedule_ref, recheck=lambda: checked(row),
                                 schedule_move=(schedule_move_key(schedule_ref, tenant_id, country),
-                                               {"fromVersion": cur, "toVersion": entry["version"],
+                                               {"fromVersion": cur, "toVersion": target_version,
                                                 "contentDigest": content_digest, "pinSeq": pin["pinSeq"] + 1,
                                                 "fromSeq": self._origin(pin)}))
         except _Refused as e:
             return _refusal(e.code)
+
+    @staticmethod
+    def _signed(pack, content_digest, publish_id, idx) -> dict:
+        """The pin fields that name one signed version."""
+        return {"source": "store", "packId": pack["packId"], "version": pack["version"],
+                "contentDigest": content_digest, "publishId": publish_id, "indexSeqAtPin": idx["indexSeq"]}
 
     def rollback(self, request_id, *, tenant_id, country, to_version, expected_version, schedule_ref, approval,
                  actor) -> dict:
@@ -311,7 +433,8 @@ class PinRegistry:
         market, pack content and both versions, and the registry's own record must say that it moved this tenant from
         `to_version` to `expected_version` for that schedule (the schedule store alone could be changed after the
         approval) and that the tenant still stands on that pin, not on a later move over the same versions. The use is
-        stored in the pin's own write: never used without its move, nor a move made twice.
+        stored in the pin's own write: never used without its move, nor a move made twice. The policy of the version
+        the tenant leaves decides (ADR-0071 3.2): its range must hold `to_version` and it must need no migration.
         The step-up's age is judged by the scheduler before it spends it (ADR-0093 section 6), not here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
@@ -340,6 +463,12 @@ class PinRegistry:
                 _need(code is None, code)
                 return s
 
+            def again():
+                approved()
+                newest = self._index(country)
+                _need(self._allowed(newest, to_version) == entry, "target_not_allowed")
+                return newest
+
             s = approved()
             row, pin = self._state(tenant_id, country)
             idx = self._index(country)
@@ -357,11 +486,15 @@ class PinRegistry:
             _need(isinstance(made, dict) and made == {
                 "fromVersion": to_version, "toVersion": expected_version, "contentDigest": pin.get("contentDigest"),
                 "pinSeq": self._origin(pin), "fromSeq": made.get("fromSeq")}, "approval_not_bound")
-            return self._commit(request_id, fp, tenant_id, country, row, pin, "rollback", changed_by, idx, entry,
-                                approval, cur, "rollback", schedule_ref=schedule_ref, approval_use=use,
+            _policy_allows(self._pack(country, cur, pin["contentDigest"]), to_version)  # the version it leaves decides
+            pack = self._pack(country, to_version, entry["contentDigest"])
+            _need(pack["packId"] == pin["packId"], "pack_content_mismatch")
+            self._accepts(tenant_id, country, pack)
+            return self._commit(request_id, fp, row, pin, "rollback", changed_by,
+                                self._signed(pack, entry["contentDigest"], entry["publishId"], idx), approval,
+                                "rollback", schedule_ref=schedule_ref, approval_use=use, recheck=again,
                                 schedule_move=(pin_origin_key(tenant_id, country),
-                                               {"pinSeq": pin["pinSeq"] + 1, "origin": made["fromSeq"]}),
-                                recheck=approved)
+                                               {"pinSeq": pin["pinSeq"] + 1, "origin": made["fromSeq"]}))
         except _Refused as e:
             return _refusal(e.code)
 
@@ -369,8 +502,10 @@ class PinRegistry:
 
     def set_row(self, request_id, *, tenant_id, country, site_class, cohort, actor, schedule_ref=None) -> dict:
         """Write a tenant's registry row (site class and cohort). A cohort change, or a first `canary` row, needs
-        the CMP-038 schedule ref; a production row never leaves production; moving a row to production needs a
-        current store pin. The pin itself is never set here."""
+        the CMP-038 schedule ref; a production row never leaves production; only staff change the site class; moving a
+        row to production needs a current store pin, and a company never gets a production row while it is on a draft in
+        another market. Those two refusals can pass later, so they name the market (`countryCodes`) and what helps there
+        (`ways`). The pin itself is never set here."""
         try:
             _need(_full(REF_RE, request_id) and _full(TENANT_RE, tenant_id) and country in COUNTRIES
                   and site_class in SITE_CLASSES and cohort in COHORTS
@@ -383,9 +518,16 @@ class PinRegistry:
                 _need(_row_ok(prior, tenant_id, country), "registry_unavailable")
                 _need(prior["siteClass"] != "production" or site_class == "production", "production_site_class_locked")
                 _need(cohort == prior["cohort"] or schedule_ref is not None, "cohort_change_needs_schedule")
-                if site_class == "production" and prior["siteClass"] != "production":
-                    pin = _read(self.store.get_pin, tenant_id, country) if "pinSeq" in prior else None
-                    _need(isinstance(pin, dict) and pin.get("source") == "store", "unsigned_repo_pack")
+                if site_class != prior["siteClass"]:
+                    _need(changed_by["actorKind"] == "staff", "actor_not_allowed")
+                    pin = self._pin(prior) if site_class == "production" else {"source": "store"}
+                    if pin is None or pin["source"] != "store":
+                        raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=[country], ways=["first_pin"])
+            if site_class == "production" and (prior is None or prior["siteClass"] != "production"):
+                drafts = [r["countryCode"] for r in self._other_rows(tenant_id, country) if _read(self._on_repo_pin, r)]
+                if drafts:
+                    raise _Refused("unsigned_repo_pack", permanent=False, countryCodes=drafts,
+                                   ways=["first_pin", "remove_draft"])
             row_seq = (prior["rowSeq"] + 1) if prior else 1
             audit_id = self._audit_id("row", request_id, tenant_id, country, row_seq)
             row = {"v": 1, "typ": "country_pack_registry_row", "tenantId": tenant_id, "countryCode": country,
@@ -403,7 +545,7 @@ class PinRegistry:
                              written={"status": "written", "rowSeq": row_seq, "auditId": audit_id},
                              conflict="row_changed")
         except _Refused as e:
-            return _refusal(e.code)
+            return {**_refusal(e.code), **e.more}
 
     def raise_floor(self, request_id, *, country, min_index_seq, actor) -> dict:
         """Raise the floor to the verified index at `min_index_seq`; its `indexDigest` is computed here from that

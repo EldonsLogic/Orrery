@@ -22,7 +22,6 @@ contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -31,7 +30,8 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
-from .approval import ROLL_BACK, action_statement, approval_refusal, founder_rollback
+from .approval import (ROLL_BACK, accountant_boundary, action_statement, approval_refusal, approval_statement,
+                       derive_id as _derive_id, founder_rollback, schedule_id as _schedule_id)
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -47,9 +47,9 @@ TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
-# only (ADR-0093 section 6: target not allowed; the compatibilityRange and migrationRequired codes join when the mover
-# emits them). Every other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
-ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed"})
+# only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
+# other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
+ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed", "outside_compatibility_range", "migration_required"})
 DONE = ("moved", "current")
 # at most one schedule per market is in one of these states (the store enforces it on every write)
 OPEN = ("scheduled", "held", "rolling_back")
@@ -59,18 +59,18 @@ UNREAD = object()
 @dataclass(frozen=True)
 class Actor:
     """Who acts. It must be built from verified claims (the caller's authenticated session or service credential);
-    no port here re-verifies `kind` or `token_id`."""
+    no port here re-verifies `kind` or `token_id`. The `token_id` of a session is `session_ref` of its id."""
     subject: str  # staff-realm or service subject (never an email)
     token_id: str
     kind: str = "staff"  # "staff" or "service"
 
 
-CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-
-def _derive_id(seed: str, tag: str) -> str:
-    n = int.from_bytes(hashlib.sha256(f"seshna.packupgrade.{tag}\n{seed}".encode()).digest()[:16], "big")
-    return "".join(CROCKFORD[(n >> (5 * i)) & 31] for i in reversed(range(26)))
+def session_ref(token_id: str) -> str:
+    """Identity's token id (`jti`) as the `ref` that actors, records and the contract need. Identity's ids can begin with
+    `-` or `_`, a `ref` cannot: the bare id would refuse about one session in 32. The publisher writes the same form in
+    `packpublish/workflow.py` (`Actor.token_ref`, WEB-050). Its `Actor` takes the bare id, the one here the formed one."""
+    _check(isinstance(token_id, str) and token_id != "", "PU-001")
+    return "jti:" + token_id
 
 
 def _check(cond, code):
@@ -129,14 +129,6 @@ def _refusal(r) -> tuple:
 
 def _who(a: Actor) -> dict:
     return {"kind": a.kind, "subject": a.subject, "tokenId": a.token_id}
-
-
-def approval_statement(country, target_version, content_digest, publish_id, windows, approval_ref, request_id) -> str:
-    """The digest the market accountant's step-up approves at create: the exact schedule and request. The party
-    that issues the step-up challenge computes it too, so the accountant attests to this schedule only."""
-    return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
-                             "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
-                             "approvalRef": approval_ref, "requestId": request_id}))
 
 
 class UpgradeScheduler:
@@ -309,13 +301,15 @@ class UpgradeScheduler:
                                        approval["ref"], request_id)
         _check(_port("PU-011", self.stepups.consume, approval["stepUp"]["ref"], approval["signerId"], statement) is True,
                "PU-011")
-        s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
+        s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": _schedule_id(request_id),
              "countryCode": country, "targetVersion": target_version, "contentDigest": hit["contentDigest"],
              "publishId": hit["publishId"], "indexSeqAtSchedule": idx["indexSeq"], "cohorts": windows,
              "approval": {"kind": "accountant_boundary", "ref": approval["ref"], "approvedBy": approval["signerId"],
-                          "stepUpRef": approval["stepUp"]["ref"], "statementDigest": statement},
+                          "stepUpRef": approval["stepUp"]["ref"], "requestId": request_id,
+                          "statementDigest": statement},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
-             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
+             "stoppedAt": None, "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "leftOnTarget": {}, "auditIds": [],
+             "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
                                     cohorts=copy.deepcopy(windows), approvalRef=approval["ref"])
         s["seq"] = 1
@@ -343,16 +337,21 @@ class UpgradeScheduler:
 
     @_closed
     def hold(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
-        """A founder or the market accountant stops all further moves, forward or back, until a founder releases
-        it."""
+        """A founder or the market accountant stops all further moves, forward or back, until a founder releases it.
+        It also replaces the schedule's own `tenant_unpinned` hold, because companies get first pins under that one
+        (ADR-0152)."""
         s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "hold", {"reasonRef": reason_ref},
-                                   ("scheduled", "rolling_back"), lambda s: self._founder(actor) or (
+                                   ("scheduled", "rolling_back", "held"), lambda s: self._founder(actor) or (
                                        actor.kind == "staff" and self._accountant(s["countryCode"], actor.subject)))
         if s is None:
             return fp
-        seq, held_from = s["seq"], s["state"]
-        audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff")
-        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1)
+        _check(s["state"] != "held" or s["holdReason"] == "tenant_unpinned", "PU-020")
+        seq, held_from, was = s["seq"], s["state"], {}
+        if held_from == "held":
+            held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
+        audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
+                                    **was)
+        s.update(holdReason="staff", heldFrom=held_from, stoppedAt=_stamp(self.clock()), seq=seq + 1)
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     @_closed
@@ -389,9 +388,10 @@ class UpgradeScheduler:
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
-        s.update(seq=seq + 1, rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                                        "stepUpRef": step_up["ref"], "reasonRef": reason_ref,
-                                        "requestId": request_id, "statementDigest": statement})
+        s.update(seq=seq + 1, stoppedAt=_stamp(self.clock()),
+                 rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
+                           "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
+                           "statementDigest": statement})
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------
@@ -603,8 +603,7 @@ class UpgradeScheduler:
                                          country=s["countryCode"], target_version=s["targetVersion"],
                                          content_digest=s["contentDigest"], publish_id=s["publishId"],
                                          schedule_ref=s["id"], actor=_who(actor),
-                                         approval={"kind": "accountant_boundary", "ref": s["approval"]["ref"],
-                                                   "scheduleRef": s["id"]},
+                                         approval=accountant_boundary(s),
                                          expected_version=m["fromVersion"])  # compare-and-set (CMP-047)
         except Exception:
             r = None
@@ -681,7 +680,8 @@ class UpgradeScheduler:
         something else moved it) or rollback_blocked (the earlier version is no longer allowed, or the mover refused
         permanently for a target cause, ROLLBACK_BLOCKING_CODES). Any other refusal or a lost answer holds the schedule, so a roll-back never retries without a
         person (a founder's release resumes it).
-        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any company of the market is still on
+        the target, also one that this schedule never moved, such as a first pin (`_left_on_target`).
         A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
         target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6).
         Tenants with a confirmed forward outcome come first, and a tenant that only holds (outcome unknown or pin
@@ -772,7 +772,21 @@ class UpgradeScheduler:
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):
-            blocked = any(m["status"] == "rollback_blocked" for m in s["moves"].values())
+            self._left_on_target(s, request_id, actor, ids)
+            blocked = s["leftOnTarget"] or any(m["status"] == "rollback_blocked" for m in s["moves"].values())
             end = "rollback_blocked" if blocked else "rolled_back"
             ids.append(self._transition(s, request_id, actor, end, end))
         return None
+
+    def _left_on_target(self, s, request_id, actor, ids):
+        """Names every company that is still on the target although this roll-back has nothing left to move, each with
+        its own audit entry: a company that got its first pin from this pack, or that another schedule moved. One that
+        ended `rollback_blocked` has its entry already. Without a clear answer nothing ends (`PU-031`)."""
+        on = _port("PU-031", self.registry.companies_on, s["countryCode"], s["targetVersion"], s["contentDigest"])
+        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.match(t) for t in on), "PU-031")
+        s["leftOnTarget"] = {}
+        for tenant in sorted(on):
+            if s["moves"].get(tenant, {}).get("status") != "rollback_blocked":
+                s["leftOnTarget"][tenant] = self._tenant_audit(s, request_id, actor, tenant, "tenant_left_on_target", 1,
+                                                               toVersion=s["targetVersion"])
+        ids.extend(s["leftOnTarget"].values())

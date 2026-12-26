@@ -9,6 +9,14 @@ from typing import Optional, Protocol
 
 class UpgradeStore(Protocol):
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
+    def last_completed(self, country: str, cohort: str) -> Optional[dict]:
+        """The market's newest schedule (by creation) that is `completed` now and names `cohort`, or None. One that was
+        rolled back, or whose roll-back runs, is not completed."""
+    def stopped_after(self, schedule_id: str) -> bool:
+        """True when a person stopped another schedule of the same market and `contentDigest` at or after the creation of
+        this one: its roll-back is approved, running or ended, or it is held with `staff`. The time of the stop counts
+        (`stoppedAt`, written by the scheduler with the stop), not when that schedule was created; a stop without a
+        time counts as later. This completed schedule then no longer gives that content to a new company."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -16,6 +24,9 @@ class UpgradeStore(Protocol):
     def put_schedule(self, schedule_id: str, expected_seq: int, schedule: dict,
                      request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic compare-and-set on the schedule's `seq` (0 for a new schedule); stores the request with it.
+        A real store (CMP-054) writes `rolled_back` only when, in the same transaction, no pin of the market is on the
+        schedule's content but those of tenants named in the schedule: the scheduler's own look (`companies_on`) comes
+        before the write, and a first pin can land in between.
         Raise on a conflict, a reused request id, or a write that would leave two open schedules for one market
         (checked inside the same atomic write)."""
 
@@ -29,6 +40,10 @@ class Registry(Protocol):
     def cohort_rows(self, country: str, cohort: str) -> list:
         """The tenant registry rows (`country_pack_registry_row`) of one market and cohort. Read only: the cohort
         is the registry's, never the caller's (CMP39-T49)."""
+
+    def companies_on(self, country: str, version: str, content_digest: str) -> list:
+        """The ids of every company of the market whose pin is exactly this signed content now, in any cohort and
+        whatever put it there. Raise when a row or pin cannot be read or is not valid: a roll-back ends on this."""
 
 
 class StepUpVerifier(Protocol):
@@ -51,7 +66,9 @@ class StepUpVerifier(Protocol):
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
         only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
         readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
-        refused `PU-013` for good and its market stays blocked."""
+        refused `PU-013` for good and its market stays blocked. The accountant's step-up of a completed schedule
+        must stay readable longer, until a newer schedule of the market has completed: a company's first version
+        rests on it (`firstpins.py`)."""
 
 
 class PinMover(Protocol):
@@ -63,7 +80,7 @@ class PinMover(Protocol):
 
     def check_upgrade(self, request_id: str, *, tenant_id: str, country: str, target_version: str,
                       content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict,
-                      expected_version: Optional[str] = None) -> dict:
+                      expected_version: str) -> dict:
         """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). The pin moves only when it is
         still on `expected_version` (the version the scheduler recorded, compare-and-set in the same write). Returns {"status": "moved" |
         "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
@@ -88,6 +105,32 @@ class ScheduleReader(Protocol):
     """The read side of `UpgradeStore` that `PinRegistry` gets: the committed schedule, never a cached copy."""
 
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
+    def last_completed(self, country: str, cohort: str) -> Optional[dict]: ...
+    def stopped_after(self, schedule_id: str) -> bool: ...
+    def open_schedule(self, country: str) -> Optional[str]: ...
+
+
+class PackFiles(Protocol):
+    """The published packs in the pack store (CMP-054)."""
+
+    def files(self, country: str, content_digest: str) -> Optional[dict]:
+        """The exact stored files (path -> bytes) of the version with this content, also of a withdrawn one, or None.
+        Live from the store, never a cache (Q-654). The registry computes the digest again and trusts nothing else."""
+
+
+class CompanySettings(Protocol):
+    """A company's own locale settings (`company_overrides`) against a pack."""
+
+    def accepted(self, tenant_id: str, country: str, pack: dict) -> bool:
+        """True only when the company's settings, read now, pass the loader's override rules for this `pack.json`
+        (ADR-0071 3.2: the existing merge in `components/compliance/country_pack`, the partner's lane, CMP-044).
+        False when a setting is locked or not allowed there; raise when either cannot be read."""
+
+
+class RepoPacks(Protocol):
+    def pack(self, country: str, version: str) -> Optional[dict]:
+        """The `pack.json` of exactly this version among the draft packs that ship with the code, or None
+        (`repopacks.RepoPackDir`)."""
 
 
 class IndexHistory(Protocol):
@@ -116,7 +159,15 @@ class PinStore(Protocol):
                    schedule_move: Optional[tuple] = None) -> None:
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
         replacing an earlier record of that key) and, for a roll-back, its `approval_use` in one atomic write, only
-        when the row's `rowSeq` still equals `expected_row_seq` and the request id and the approval use are new."""
+        when the row's `rowSeq` still equals `expected_row_seq` and the request id and the approval use are new.
+        The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
+        store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
+        for every signed pin, that the newest index and the floor still allow its version and content (a withdrawal or a
+        raised floor of the same moment); for a forward move and a scheduled roll-back, that the schedule is still in the
+        state the caller read (a hold or a stop of the same moment);
+        for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
+        False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
+        list."""
 
     def approval_used(self, approval_use: str) -> bool:
         """True when a committed roll-back stored this `approval_use`."""
@@ -128,7 +179,9 @@ class PinStore(Protocol):
         `commit_pin`, so nobody who can only write schedules can change it."""
 
     def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
-        """0 for a first row."""
+        """0 for a first row. For a production row a real store (CMP-054) must check in the same transaction that no
+        other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
+        keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
 
     def put_floor(self, country: str, key_env: str, expected_floor_seq: int, floor: dict) -> None:
         """0 for a first floor."""

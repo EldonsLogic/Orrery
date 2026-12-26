@@ -12,7 +12,9 @@ display name and colours). Before that, every op is checked for:
 Pure functions; no model, no I/O."""
 from __future__ import annotations
 
-from .edits import FORBIDDEN_KEYS, _deep_keys
+from reports.names import name_ok
+
+from .edits import FORBIDDEN_KEYS, _deep_keys, check_letters, name_taken
 from .errors import ChangeRefused
 
 STOCK_RISK = "R3"
@@ -193,6 +195,36 @@ def _check_new_field(sp, op) -> None:
         raise ChangeRefused("change_forbidden_path")
 
 
+def _check_report_name(path, current, target) -> None:
+    """A renamed report keeps the rules it was saved under: a name the report screens accept (another one would hide
+    the report) and that no other report has."""
+    if path[:1] != ("reports",) or path[2:3] != ("labels",):
+        return
+    old, new = ((_by_id(doc.get("reports"), path[1]) or {}).get("labels") or {} for doc in (current, target))
+    changed = {loc: v for loc, v in new.items() if v != old.get(loc)}
+    if not set(changed) <= {"ar", "en"} or not all(name_ok(v) for v in changed.values()):
+        raise ChangeRefused("change_report_name")
+    check_letters(changed)
+    if name_taken(changed, [r for r in target["reports"] if r.get("id") != path[1]]):
+        raise ChangeRefused("change_report_exists")
+
+
+REPORT_KEYS = frozenset({"id", "kind", "labels", "metrics", "visibleToRoles", "provenance"})
+
+
+def check_new_report(diff: dict, report_id: str) -> None:
+    """The one diff a report from the report builder may make: exactly that report is added, and it holds names, metric
+    references and readers only (no entity, filter, split or schedule). It changes no ledger, tax or access setup, so
+    `check_diff` does not apply; whose metrics it shows to whom is the report check's part (service)."""
+    ops = diff.get("ops") or []
+    op = ops[0] if len(ops) == 1 else {}
+    after = op.get("after")
+    if not (op.get("op") == "add" and _schema_path(op) == ("reports", "*") and op.get("path") == ["reports", report_id]
+            and isinstance(after, dict) and set(after) == REPORT_KEYS
+            and all(isinstance(m, dict) and set(m) <= {"ref", "display"} for m in after["metrics"])):
+        raise ChangeRefused("change_forbidden_path")
+
+
 def check_diff(diff: dict, current: dict, target: dict) -> str:
     """Refuse anything off the allow-list; return the entity-class risk floor (R0 or R3)."""
     risk = "R0"
@@ -219,4 +251,5 @@ def check_diff(diff: dict, current: dict, target: dict) -> str:
         _check_locked_field(path, current, target)
         _check_new_field(sp, op)
         _check_max_length(sp, op)
+        _check_report_name(path, current, target)
     return risk

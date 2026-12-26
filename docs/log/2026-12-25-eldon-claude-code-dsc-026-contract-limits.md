@@ -40,6 +40,12 @@ Contract 0.2.0 of the email connector holds the answers to Q-939 to Q-944 and th
 - A test now pins the case of M1: a cap of 10, 6 invoices, 4 campaign emails, the next invoice waits.
 - 1,619 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
 
+## Second read at `e5af8b438` (Claude Sonnet 5.6: 1 Medium, 2 Low; closed by Claude Opus 5.6; 2026-12-26)
+- **Correction, 2026-12-26:** this log says that Q-973, the 20 percent of Q-942, the shared warm-up of subdomains, the registrable domain as parent and two customers under one registrable domain (Q-944), and Q-729 were answered on Eldon's side. The [log of the answers](2026-12-24-eldon-claude-code-answers-on-general-word.md) names none of them. It names Q-939, Q-940, Q-941, Q-942 (the rule alone), Q-943 and Q-944 (one tenant for a domain). The others are open for both founders, with the recommended option, in ADR-0158, the contract, the README and `docs/open-questions.md`.
+- Low 1: the schema's rule for a message ahead of our clock says 503, as the contract and the code. Low 2: the index row of ADR-0158.
+- #1007 taken in at `75402c990`: an event under a lost key holds only the people it could be about (contract section 5, ADR-0158 decision 10, Q-1005).
+- 1,657 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1.
+
 ## Tokens or cost
 Unknown.
 

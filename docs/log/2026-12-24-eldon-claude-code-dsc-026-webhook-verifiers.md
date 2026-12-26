@@ -63,6 +63,8 @@ Amazon SNS developer guide (verifying signatures, delivery retries, preparing an
 - The empty key has the same effect on `main` today.
 - 27 new or changed test cases fail on the source of `bb7e564e5`; 1,400 passed on this machine after the fix. 12 changes that undo a part of the rule, or let one path read the keys by itself, each turned a test red.
 
+Correction, 2026-12-26: this log calls Q-729 and the subdomain part of Q-944 answered on Eldon's side. The [log of the answers](2026-12-24-eldon-claude-code-answers-on-general-word.md) names neither. Both are open for both founders, and `docs/open-questions.md` says so now.
+
 ## Tokens or cost
 Unknown.
 

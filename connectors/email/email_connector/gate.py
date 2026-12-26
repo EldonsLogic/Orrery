@@ -102,8 +102,15 @@ def held_keys(store, tenant):
 
 
 def address_hash(key, address):
-    normalised = address.strip().lower()
-    return "hmac-sha256:" + hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()
+    return "hmac-sha256:" + hmac.new(key, _normalised(address).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _normalised(address):
+    return address.strip().lower()
+
+
+def same_address(one, other):
+    return isinstance(one, str) and isinstance(other, str) and _normalised(one) == _normalised(other)
 
 
 def single_address(address):
@@ -136,18 +143,28 @@ def _check_fields(send):
         raise SendRefused("invalid_request", "params")
 
 
+def waited_for(store, tenant, contact_ref, address, purpose):
+    """Whether a complaint, unsubscribe or hard bounce that waits for a lost key closes ``purpose`` for this person.
+
+    The row says whom it could be about and what it closes for them (webhook._keep_open). A contact on the address of
+    one who is held for it is held too.
+    """
+    for (owner, _), row in store.items("events_waiting_for_key"):
+        for ref, scope in row["holds"].items() if owner == tenant else ():
+            if scope in ("all", purpose) and (ref == contact_ref or (ref in row["atAddress"] and same_address(
+                    (store.get("contacts", (tenant, ref)) or {}).get("address"), address))):
+                return True
+    return False
+
+
 def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
     "No" is said only when the keys that were read cover every active entry and the current version: a key change
     between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
-    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted. The same holds for a
-    complaint, unsubscribe or hard bounce that waits for such a key (webhook._unrecorded_send). Those are read first:
-    one that is applied meanwhile is on the list by the time the list is read.
+    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted.
     """
-    if any(owner == tenant for (owner, _), _ in store.items("events_waiting_for_key")):
-        raise SendRefused("unavailable", "an event waits for an address-hash key")
     for _ in range(3):
         current = store.get("hash_key_current", tenant)
         keys = held_keys(store, tenant)
@@ -478,7 +495,7 @@ def _claim_record(store, send, contact_ref, address):
     """The recipient claim, written before the provider call: what the send record will hold, never the address.
 
     If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
-    tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
+    tied to this claim by the recipient's address hash (webhook._open_claims), never dropped.
     """
     key_id, key = current_key(store, send["tenantId"])
     return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)
@@ -512,7 +529,9 @@ def _recipient_check(store, tenant, send, contact_ref, contact, allowlist):
         return "invalid_request"
     if allowlist is not None and contact_ref not in allowlist:
         return "EML-012"
-    if suppressed(store, tenant, contact["address"], send["purpose"]):
+    # The waiting events are read first: one that is applied meanwhile is on the list by the time the list is read.
+    if (waited_for(store, tenant, contact_ref, contact["address"], send["purpose"])
+            or suppressed(store, tenant, contact["address"], send["purpose"])):
         return "EML-005"
     if send["purpose"] == "marketing":
         if contact.get("country") not in MARKETING_COUNTRIES:  # whatever consent is on record

@@ -33,6 +33,14 @@ Each was first shown on the code of `576e437c0`: a wrong key let an opted-out pe
 - `EML-004` for the country refusal: README words only, as a new code is a contract change by both founders.
 - Old key versions never reach zero rows: in the README and as Q-998, open for both founders.
 
+## Second read at `b42693d38` (Claude Sonnet 5.6: 2 Medium, 2 Low; closed by Claude Opus 5.6)
+Each code point was first shown by a test on `b42693d38`: 28 new test cases fail there.
+- Medium 1: the stop of the whole company is gone. A waiting event holds only the people it could be about, for what it closes by contract section 7 (table in the README). A hard bounce of a mail Seshna never sent holds nobody. A wait ends when the event is applied in any delivery, also under a new event id, or by the audited step of our own operator (`settle.py`). The measure itself is Q-1005, open for both founders.
+- Medium 2: Q-729 and the subdomain part of Q-944 are open again for both founders, with a recommendation. A dated correction stands in the log of 2026-12-24.
+- Low 1: an event in its first ten minutes waits and holds too when a key is lost.
+- Low 2: the README and the code say what stays behind when a fetch is given up during lookup, connection or handshake.
+- 1,614 passed on this machine with `cryptography` 51.0.1 (connector suite and email contract tests). 23 one-line breakages of the new code, one at a time in a copy: all turn a test red; two did not at first and got a test each.
+
 ## Tokens or cost
 Unknown.
 

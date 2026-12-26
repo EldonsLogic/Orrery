@@ -99,7 +99,7 @@ class MemoryStore:
         cannot bring it back.
         """
         with self._lock:
-            for table in ("domains", "domain_codes", "audit"):
+            for table in ("domains", "domain_codes", "audit", "send_counts"):
                 self._check(table)
             codes, tenant = self.domain_codes, key[0]
             if self.domains.get(key) != old or proof and codes[(tenant, proof["at"])]["code"] != proof["code"]:
@@ -133,9 +133,17 @@ class MemoryStore:
                     self.domains[k].pop("failingSince", None)
                     codes[(k[0], at)] = proof["fresh"]()
                     self._tell(k, row, "domain_moved", True)
+            self._carry_count(tenant, (old or {}).get("warmupDomain"), record.get("warmupDomain"))
             self.domains[key] = record
             self.audit.append(row)
             return "written"
+
+    def _carry_count(self, tenant, was, at):
+        """A newer list moved the registered domain of a name: the campaign mails counted there count here too."""
+        old, new = (("warmup_domain", tenant, domain) for domain in (was, at))
+        if old in self.send_counts:  # a mail counted at both places counts once
+            (last, hits), (other, here) = self.send_counts[old], self.send_counts.get(new, (0, []))
+            self.send_counts[new] = (max(last, other), here + [hit for hit in hits if hit not in here])
 
     def _names(self, owners, at, domain):
         """The verified names of ``owners`` that rest on the registered domain ``at``, and ``domain`` itself."""

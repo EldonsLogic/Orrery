@@ -9,7 +9,7 @@ Diff: [PR #1070](https://github.com/EldonsLogic/Orrery/pull/1070), on top of [PR
 [ADR-0081](ADR-0081-email-sending-connector.md) and [ADR-0158](ADR-0158-email-contract-0-2-0-limits-and-webhook-corrections.md) (both Proposed) say that a company sends from its own domain, that one company has each sender domain (`EML-019`), and that subdomains of one registered domain share a warm-up. Three things were open:
 - **Proof.** SPF, DKIM and DMARC say that a domain is set up for mail, not whose it is. A company could name another company's domain, pass, and lock the real owner out.
 - **The registered domain.** `example.com.sa` is registered by a company, `com.sa` is not. No rule of DNS tells them apart; only a list does.
-- **Shared reputation.** Two companies may have different subdomains of one registered domain (Q-944). A mailbox provider may judge the registered domain as one (UNVERIFIED), so the mail of one could hurt the other.
+- **Shared reputation.** ADR-0158 proposes that two companies may have different subdomains of one registered domain (Q-944, this part is open). A mailbox provider may judge the registered domain as one (UNVERIFIED), so the mail of one could hurt the other.
 
 Facts, read at the source:
 - The public suffix list is kept by volunteers for Mozilla under MPL-2.0; its authors ask to take it only from publicsuffix.org ([list](https://publicsuffix.org/list/public_suffix_list.dat), version 2026-12-23, accessed 2026-12-25).
@@ -24,6 +24,7 @@ Contract 0.3.0, section 4, and the connector:
 5. **An old answer moves nothing.** A check writes only if the record and the code are still those it started from. A holder that loses a domain gets a new code, and a code from before the holder's proof is replaced instead of taking the domain, so a server that still has the old zone cannot give a sold domain back.
 6. **One failure warns, a lasting one stops.** `failed` stops invoices too. For a verified domain an open answer changes nothing; a failure sets `failingSince` and an alert; a check at least 24 hours later that still sees it sets `failed`. The 24 hours stand in one place (`FAIL_AFTER`) and are open (Q-976). A company that no longer owns a domain can therefore go on sending from it until a new owner that has no name there yet proves the domain here, which stops it at once; a new owner that has a name there already stops it 24 hours after its first check. Without a new owner it goes on until two checks that far apart have failed: one to three days with a daily job, and without that job (today) until an administrator checks twice.
 7. **DNS stays behind a port.** This slice reads no DNS. The port answers with the TXT values and the results for SPF, DKIM and DMARC, and only when all servers that answer for the domain agree; an answer that fails or has another shape changes nothing.
+8. **What a lost or moved domain does to mail on its way.** The gate reads the domain again before each mail, so a campaign in progress stops when its domain is lost. When a newer list moves the registered domain of a name, the campaign mails of the last 24 hours count at the new place too. A waiting opt-out event and the opt-out list belong to the company and the address and do not change.
 
 ## Open points (founders, Q-976)
 The code does the stricter thing until they are answered:
@@ -31,13 +32,15 @@ The code does the stricter thing until they are answered:
 - **Who may name a domain.** Recommended and built: an administrator of the company (a role with `isAdmin`).
 - **Names in other scripts** (`café.com`, Cyrillic, Persian). Recommended and built: refused in phase 1; look at it again when a customer has one.
 - **How long a failure must last** before a verified domain stops sending. Proposed and built: 24 hours. Shorter stops a former owner sooner; longer gives a company more time to mend a mistake in its records.
+- **How a verified domain becomes free again (Q-1004).** Decision 4 builds the part for a new owner as recommended there. The release when a company leaves Seshna is not built.
+- **MPL-2.0 for the list.** Needs the founders' acknowledgement, as the [licence register](../legal/licence-register.md) says.
 
 ## Alternatives rejected
 - Trusting SPF and DKIM alone as proof: a well set up domain of somebody else passes.
 - A Python package for the list or for international names: a new dependency for 30 lines, and its bundled copy of the list changes without a review.
 - Fetching the list while running: a change by a third party would change who may send without a review, and an outage would stop the check.
 - The list's default rule for unknown endings: a typing mistake (`example.con`) would look like a domain.
-- Refusing the second company under one registered domain always: Q-944 allows it, for a group with two companies.
+- Refusing the second company under one registered domain always: a group with two companies needs it, and the recommendation of Q-944 allows it. That part of Q-944 is open for both founders; if they refuse it, one check in `settle_domain` changes.
 - Failing a verified domain at the first bad answer: one server that is behind, or one mistake in a record that is put right the same day, would stop a company's invoices.
 
 ## Consequences

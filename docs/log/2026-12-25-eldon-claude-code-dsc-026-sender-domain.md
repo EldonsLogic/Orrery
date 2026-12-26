@@ -44,6 +44,14 @@ All reproduced first (11 red tests), none refused:
 - Found while building: a company whose name had failed by its own checks could take it back with an old zone, if the next holder already had another name there. Every new proof of a name now makes the older codes of others old.
 - 1,673 connector tests and 1,377 contract tests passed. 145 guards cut one at a time, 144 red; the last (comment lines of the list) changes no result.
 
+## Brought up to #1051 at `3bf558dd4`, with #1007 at `b3453d892` (2026-12-26, claude-opus-5-6)
+- Five text clashes, joined by hand: `connectors/email/README.md`, `contracts/connector-email.md`, `docs/PLAN.md`, `docs/decisions/INDEX.md`, `docs/open-questions.md`. The questions keep the state of #1051: Q-973, the 20 percent of Q-942 and the rest of Q-944 are open. The tests that add a key version came with the base; none of this branch needed a change.
+- Where the parts meet, new tests showed two faults, both fixed here. A campaign went on from a domain that was lost while it ran: the gate reads the domain before each mail now. When a newer list moved the registered domain of a name, its campaign count began at zero: `settle_domain` carries it.
+- No fault found: a waiting event, the operator's stop without a key and the opt-out list hold when a domain is proved, sold or fails, and the new owner of a domain is not stopped by the old one's events.
+- Records: ADR-0163 said that Q-944 allows two companies under one registered domain. The [log of the answers](2026-12-24-eldon-claude-code-answers-on-general-word.md) names Q-944, and #1051 counts only "one tenant for each sender domain" as answered, so this part is open and the ADR says so. Q-1004 says what is built of it.
+- 1,934 passed on this machine (connector suite and `contracts/tests/test_email_contracts.py`), with `cryptography` 51.0.1. 12 one-line breakages, one at a time in a copy, from a green start: all turn a test red; four did not at first and got a test, and one more showed a condition that was not needed.
+- Not checked: real DNS, a durable store, the Arabic texts by a native reader.
+
 ## Tokens or cost
 Unknown.
 

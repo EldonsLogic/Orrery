@@ -17,7 +17,8 @@ from email_connector import registered_domain as R  # noqa: E402
 from email_connector import sender_domain as S  # noqa: E402
 from email_connector.gate import SendRefused, execute_send  # noqa: E402
 from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
-from test_send_gate import CONFIG, OTHER, T, base, confirm, make_store  # noqa: E402
+from test_send_gate import CONFIG, KEY, OTHER, ROTATED, T, base, confirm, make_store  # noqa: E402
+from test_webhooks import SES, active, lost_claim_key, lost_event, receive, stopped, unrecorded  # noqa: E402
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
 GOOD = {"spf": "pass", "dkim": "pass", "dmarc": {"record": "present", "policy": "none", "aligned": True}}
@@ -780,9 +781,9 @@ def test_a_new_domain_starts_warm_up_and_a_second_subdomain_takes_the_lowest_num
     assert S.START_WARMUP == start
 
 
-def send(w, tenant=T, domain=NEWS):
+def send(w, tenant=T, domain=NEWS, **more):
     ref = next(ref for (owner, ref), r in w.store.domains.items() if owner == tenant and r["domain"] == domain)
-    message = dict(base("transactional"), senderDomainRef=ref, fromDomain=domain)
+    message = dict(base("transactional", tenant=tenant), senderDomainRef=ref, fromDomain=domain, **more)
     try:
         execute_send(w.store, SandboxProvider(), confirm(w.store, message), tenant, "usr_sender", CONFIG)
     except SendRefused as exc:
@@ -798,6 +799,117 @@ def test_only_a_verified_domain_sends(w):
     w.check(), w.check(now=NOW + DAY)
     w.store.sends.clear(), w.store.recipient_claims.clear()
     assert send(w) == "EML-003"
+
+
+def campaign(w, provider, key="01JF0000000000000000000009"):
+    """(refusal code or None, mails that went out) of a campaign to the synthetic segment from the domain NEWS."""
+    message = dict(base(mode="campaign_batch"), senderDomainRef=w.ref(), fromDomain=NEWS, idempotencyKey=key)
+    before, code = len(provider.outbox), None
+    try:
+        execute_send(w.store, provider, confirm(w.store, message), T, "usr_sender", CONFIG)
+    except SendRefused as exc:
+        code = exc.code
+    return code, len(provider.outbox) - before
+
+
+def test_a_campaign_stops_when_its_domain_is_lost_while_it_runs(w):
+    w.verified()
+
+    class SoldMeanwhile(SandboxProvider):
+        def send(self, message):
+            if not self.outbox:
+                w.zone(OTHER)
+                assert w.check(w.ref(tenant=OTHER), OTHER) == ("verified", "verified") and w.state() == "failed"
+            return super().send(message)
+    assert campaign(w, SoldMeanwhile()) == ("EML-003", 1)
+
+
+def test_a_newer_list_that_moves_the_registered_domain_gives_no_second_campaign_allowance(w, renewed):
+    w.verified()["warmup"]["marketingDailyCap"] = 1
+    provider = SandboxProvider()
+    assert campaign(w, provider) == ("EML-007", 1)
+    renewed(add=["example.com.sa"])
+    assert w.check() == ("verified", "move_code")
+    w.publish()
+    assert w.check() == ("verified", "verified") and w.last["record"]["warmupDomain"] == NEWS
+    assert campaign(w, provider, "01JF0000000000000000000010") == ("EML-007", 0)
+    assert w.check() == ("verified", "verified") and campaign(w, provider, "01JF0000000000000000000011") == ("EML-007", 0)
+
+
+@pytest.mark.parametrize("first,second", [(10, 20), (20, 10)])
+def test_the_counts_of_both_places_are_added_and_a_mail_counts_once(w, renewed, first, second):
+    w.verified()
+    old, new = (("warmup_domain", T, domain) for domain in ("example.com.sa", NEWS))
+    w.store.send_counts.update({old: (first, [(1, "a"), (first, "b")]), new: (second, [(1, "a"), (second, "c")])})
+    renewed(add=["example.com.sa"])
+    w.publish()
+    w.store.fail_tables = {"send_counts"}
+    assert w.check() == ("unavailable", "try_again")  # no move without its counts
+    w.store.fail_tables = set()
+    assert w.check() == ("verified", "verified") and w.check() == ("verified", "verified")
+    last, hits = w.store.send_counts[new]
+    assert last == 20 and sorted(hits) == sorted([(1, "a"), (first, "b"), (second, "c")])
+
+
+# While an event waits for a key, or no key is held (contract section 5) ---------------------------------------------
+
+def world_of(store):
+    """A World on a store in which a send of the synthetic company was not recorded."""
+    w = World()
+    w.store = store
+    for tenant in (T, OTHER):
+        store.users[(tenant, "usr_admin")] = {"human": True, "isAdmin": True}
+    return w
+
+
+def sold(w):
+    w.zone(OTHER)
+    assert w.check(w.ref(tenant=OTHER), OTHER) == ("verified", "verified") and w.state() == "failed"
+
+
+@pytest.mark.parametrize("change", ["proved", "sold", "failed"])
+def test_a_waiting_event_holds_and_is_applied_whatever_happens_to_the_domain(change):
+    w = world_of(lost_claim_key(SES))
+    if change != "proved":
+        w.verified()
+    assert receive(w.store, lost_event(SES, "complained")) == 503
+    waits = dict(w.store.events_waiting_for_key)
+    if change == "proved":
+        w.verified()
+    elif change == "sold":
+        sold(w)
+    else:
+        w.dns.txt.clear()
+        w.check(), w.check(now=NOW + DAY)
+        assert w.state() == "failed"
+    assert w.store.events_waiting_for_key == waits and stopped(w.store) == "EML-005"
+    assert stopped(w.store, tenant=OTHER) is None  # the opt-out is the first company's; the new owner has its own list
+    w.store.hash_keys[T] = {"key_v1": KEY, "key_v2": ROTATED}
+    assert receive(w.store, lost_event(SES, "complained")) == 200
+    assert w.store.events_waiting_for_key == {} and stopped(w.store) == "EML-005"
+    assert [(e["tenantId"], e["contactRef"]) for e in active(w.store, "complaint")] == [(T, "ct_a")]
+
+
+def test_a_domain_can_be_proved_and_lost_without_a_key_and_opens_no_way_around_the_stop():
+    w = world_of(unrecorded(SES, claimed=NOW + timedelta(minutes=30)))
+    w.store.documents.update({(t, "SINV-ct_b"): {"noticeType": "invoice", "party": "ct_b"} for t in (T, OTHER)})
+    keys = iter("01JF00000000000000000000%02d" % n for n in range(20, 30))
+
+    def to_ct_b(tenant=T, domain=NEWS):
+        w.store._clock_offset = None  # the send that was not recorded ran on another clock of the tests
+        return send(w, tenant, domain, contactRef="ct_b", idempotencyKey=next(keys),
+                    documentRef={"noticeType": "invoice", "id": "SINV-ct_b"})
+    w.store.hash_keys[T] = {}
+    assert receive(w.store, lost_event(SES, "complained")) == 503
+    w.verified()
+    assert to_ct_b() == "unavailable"
+    w.store.hash_keys[T] = {"key_v1": KEY}  # the key is back, the event is not: still nobody of this company
+    w.verified("two.example.com.eg")
+    assert [to_ct_b(), to_ct_b(domain="two.example.com.eg")] == ["unavailable"] * 2
+    sold(w)
+    assert to_ct_b(OTHER) is None and len(w.store.events_waiting_for_key) == 1  # it does not stop the new owner
+    assert receive(w.store, lost_event(SES, "complained")) == 200 and stopped(w.store) == "EML-005"
+    assert (to_ct_b(), to_ct_b(domain="two.example.com.eg")) == ("EML-003", None)
 
 
 # Audit ------------------------------------------------------------------------------------------------------------

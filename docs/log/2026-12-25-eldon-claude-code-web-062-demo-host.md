@@ -106,6 +106,10 @@ Run 51772568393: half used, one message; nearly used up, the site closes by itse
 - Each judge costs about 2.7 seconds of the EPYC 7763, one after the other. About half of it repeats work on content that was worked out before. What can be done about it belongs to #1093 and its own security review; nothing of it is in this change.
 - A machine at GitHub that was to rehearse a speed test never reported. It is taken out again.
 
+## The one push after both reviews (2026-12-26, another agent, claude-opus-5-6)
+- One sentence came into C4 of the runbook: the partner's older processor was too slow with #1093 too (#950). Nothing else of the setup changed.
+- `test_host.py`: 85 passed. The docs, hygiene, secret, licence and engine-import checks are OK. The whole try was not run again: since its last run (51823839638, 117 proofs, at 36abdc6e4 of #1084) only the runbook, one line of `test_host.py` and this log differ.
+
 ## Tokens or cost
 Unknown. No AI call: the try talks to the stand-in.
 

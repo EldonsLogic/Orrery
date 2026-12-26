@@ -49,11 +49,11 @@ jobs:
           CHANGED=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] \
              && MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA") \
-             && CHANGED=$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA") && [ -n "$CHANGED" ]; then
+             && CHANGED=$(git diff --no-renames --name-only "$MERGE_BASE" "$HEAD_SHA") && [ -n "$CHANGED" ]; then
             RUN=0
           elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
              && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null \
-             && CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER") && [ -n "$CHANGED" ]; then
+             && CHANGED=$(git diff --no-renames --name-only "$PUSH_BEFORE" "$PUSH_AFTER") && [ -n "$CHANGED" ]; then
             RUN=0
           fi
           if [ "$RUN" = "0" ] && grep -qE '(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|Pipfile(\.lock)?|poetry\.lock|uv\.lock|package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|Dockerfile[^/]*|[^/]*\.sh|[^/]*\.ya?ml)$|^scripts/(licence_policy\.json|check_licence_inventory\.py|check_licences\.py)$|^docs/legal/licence-register\.md$' <<< "$CHANGED"; then

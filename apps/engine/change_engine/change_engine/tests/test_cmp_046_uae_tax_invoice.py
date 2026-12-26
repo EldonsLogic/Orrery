@@ -32,6 +32,7 @@ from change_engine.print_formats import (
 from change_engine.print_formats.brand_tokens import BrandingError
 from change_engine.print_formats.bilingual_tax_invoice import (
     CompanyCountryMissing,
+    InvoiceReadRefused,
     _country_key,
     _names_uae,
 )
@@ -762,8 +763,19 @@ def _posted(**changes) -> SimpleNamespace:
         "posting_time": "10:00:00", "currency": "AED", "net_total": 200.0,
         "total_taxes_and_charges": 10.0, "grand_total": 210.0, "rounding_adjustment": 0.0,
         "remarks": "No Remarks", "terms": '<div class="editor"><p><br></p></div>',
-        "taxes": [_record(rate=5.0)], "items": [_item()], **_STATED, **changes}
+        "items": [_item()], **_STATED, **changes}
+    # The VAT row carries the invoice's whole tax unless a test gives its own rows.
+    fields.setdefault("taxes", [_vat_row(amount=fields["total_taxes_and_charges"])])
     return _record(**fields)
+
+
+# The company's VAT output account on the synthetic site, found by the number the (test-only signed)
+# account file names; its name carries the company's abbreviation, as the engine names accounts.
+VAT_ACCOUNT = "2210 - Output VAT - SC"
+
+
+def _vat_row(rate=5.0, amount=10.0, **fields) -> SimpleNamespace:
+    return _record(rate=rate, account_head=VAT_ACCOUNT, tax_amount_after_discount_amount=amount, **fields)
 
 
 def _item(**changes) -> SimpleNamespace:
@@ -787,7 +799,12 @@ class _Site:
                     raise row_rounding
                 return row_rounding
             return "Asia/Dubai"
-        self.db = _record(get_single_value=single)
+        def accounts(doctype, filters, fields):
+            return [{"name": VAT_ACCOUNT, "company": "Synthetic Co", "account_number": "2210",
+                     "account_type": "Tax", "root_type": "Liability", "is_group": 0}
+                    ] if (doctype, filters) == ("Account", {"company": "Synthetic Co",
+                                                             "account_number": "2210"}) else []
+        self.db = _record(get_single_value=single, get_all=accounts)
 
     def get_doc(self, doctype, name):
         if doctype == "Company":
@@ -916,6 +933,32 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                 self.assertEqual(self._codes(_posted(**{field: 1}, custom_uae_supply_date=None)),
                                  ("uae_tax_note_unsupported",))
 
+    def test_a_hidden_filled_field_only_the_uae_page_reads_is_refused(self):
+        """#965 review, point 1: the UAE page reads these fields itself, after the converter, so only the
+        invoice check at the print's entry point stops them for a person whose field levels hide them."""
+        class _LevelledSite(_Site):
+            session = _record(user="accounts.user@example.test")
+
+            def __init__(self, hidden):
+                super().__init__()
+                self.hidden = hidden
+
+            def get_meta(self, doctype):
+                levels = (self.hidden,) if doctype == "Sales Invoice" else ()
+                return _record(fields=[_record(fieldname=f, permlevel=1) for f in levels],
+                               get_table_fields=lambda: [])
+
+        for field, changes in (("terms", {}), ("rounding_adjustment", {}),  # 0.0 counts as filled
+                               ("custom_uae_reverse_charge", {}),
+                               (routing.SUPPLY_DATE_FIELD, {"is_return": 1})):  # a credit note
+            with self.subTest(field=field):
+                doc = _posted(**changes)
+                self.assertNotIn(getattr(doc, field), (None, ""))
+                doc.get_permlevel_access = lambda ptype: [0] if ptype == "read" else [0, 1]
+                with self.assertRaises(InvoiceReadRefused) as caught:
+                    self._print(doc, _LevelledSite(field))
+                self.assertEqual(caught.exception.code, "invoice_field_not_readable")
+
     def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
         source = Path(routing.__file__).with_name("uae_tax_invoice.py").read_text(encoding="utf-8")
         codes = set(re.findall(r'"(uae_\w+_(?:unsupported|not_in_uae))"', source))
@@ -1036,7 +1079,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                                  ("uae_row_tax_rounding_unsupported",))
 
     def test_the_rate_must_be_the_vat_files_standard_rate(self):
-        doc = _posted(taxes=[_record(rate=15.0)], total_taxes_and_charges=30.0, grand_total=230.0)
+        doc = _posted(taxes=[_vat_row(15.0, 30.0)], total_taxes_and_charges=30.0, grand_total=230.0)
         self.assertEqual(self._codes(doc), ("uae_vat_rate_not_standard",))
         # A rate written into the pack is never read: only the file the pack names (Q-945).
         self.load.return_value = _pack(standardVatRate="0.15")
@@ -1062,11 +1105,11 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                                  ("uae_vat_treatment_unsupported",))
 
     def test_prices_that_include_vat_are_refused_in_words(self):
-        doc = _posted(taxes=[_record(rate=5.0, included_in_print_rate=1)], net_total=100.0,
+        doc = _posted(taxes=[_vat_row(amount=5.0, included_in_print_rate=1)], net_total=100.0,
                       total_taxes_and_charges=5.0, grand_total=105.0,
                       items=[_item(qty=1.0, rate=105.0, price_list_rate=105.0, net_amount=100.0)])
         self.assertEqual(self._codes(doc), ("uae_tax_inclusive_prices_unsupported",))
-        self._print(_posted(taxes=[_record(rate=5.0, included_in_print_rate=0)]))
+        self._print(_posted(taxes=[_vat_row(included_in_print_rate=0)]))
 
     def test_an_unreadable_supply_date_is_refused(self):
         self.assertEqual(self._codes(_posted(custom_uae_supply_date="08/12/2026")),
@@ -1163,7 +1206,9 @@ class TestUaePrintStaysClosedUntilReleased(unittest.TestCase):
         self.assertEqual(routing._load_ae_pack(), json.loads(_AE_PACK.read_text(encoding="utf-8")))
         with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
             render_frappe_sales_invoice_html(_posted(), frappe_module=_Site())
-        self.assertEqual(caught.exception.codes, ("uae_standard_rate_unavailable",))
+        # Changed in the VAT-account slice: the VAT is read from the named account, whose file is
+        # unsigned, so no rate is read or compared.
+        self.assertEqual(caught.exception.codes, ("uae_vat_account_not_named",))
 
     def test_production_needs_the_pack_to_name_the_layout_and_the_arabic_review(self):
         for status in ("certified", "regulated"):

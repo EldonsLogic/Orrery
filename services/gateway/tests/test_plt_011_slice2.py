@@ -362,10 +362,6 @@ class FixRound1Tests(unittest.TestCase):
         return CallUsage(model_id="synthetic-mid-a", tier="mid", purpose="agent", input_tokens=tokens,
                          output_tokens=0)
 
-    def _latch_cleanup(self, store) -> None:
-        from gateway.budget_store import STORE_FAILURES
-        self.addCleanup(STORE_FAILURES.clear, store)  # the latch is process-wide, keyed by id(store)
-
     # M1: a default router still refuses what the contract calls `schema`.
     def test_a_default_router_refuses_oversized_or_surrogate_input(self) -> None:
         for payload in ("x" * (1024 * 1024 + 1), "\ud800", {"k": "\udc00"}, ["y" * (1024 * 1024)]):
@@ -448,33 +444,32 @@ class FixRound1Tests(unittest.TestCase):
         self.assertEqual(store.attribution("t_a").committed_by_agent["ag_1"].cost_micro_usd, 410)
 
     # M3: without `enforce_budget` the spend already happened, so its event is never dropped.
-    def test_unenforced_spend_on_a_latched_store_is_still_metered(self) -> None:
-        from gateway.budget_store import STORE_FAILURES, UnsettledCharge
+    def test_unenforced_spend_of_a_latched_tenant_is_still_metered(self) -> None:
+        from gateway.budget_store import UnsettledCharge
         events: list = []
         meter = _meter(events)
-        self._latch_cleanup(meter.budget_store)
-        STORE_FAILURES.latch(meter.budget_store, UnsettledCharge("commit", "t_a", None, 1, 1, None, None, None))
+        store = meter.budget_store
+        store.record_unsettled(UnsettledCharge("op_x", "t_a", None, 1, 1, charge_due=False, event_due=True))
         # M4 (b): with `enforce_budget` the latch refuses before anything is recorded.
         with self.assertRaises(BudgetRefusedError) as err:
             meter.record_call(_ctx(), self._usage(60))
         self.assertEqual(err.exception.reason, "meter_unavailable")
         self.assertEqual(events, [])
-        meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
+        meter.record_call(_ctx(), self._usage(60), enforce_budget=False)  # slice B: the store itself is fine
         self.assertEqual(len(events), 1)
-        self.assertEqual([c.tokens for c in STORE_FAILURES.unsettled(meter.budget_store)], [1, 60])
+        self.assertEqual(store.attribution("t_a").committed_by_agent["ag_1"].tokens, 60)
+        self.assertEqual([c.charge_id for c in store.settle_unsettled("t_a")], ["op_x"])
 
     def test_unenforced_spend_with_an_unresolvable_layer_is_still_metered(self) -> None:
-        from gateway.budget_store import STORE_FAILURES
         events: list = []
         meter = GatewayMeter(price_book=PriceBook(tier_rates=RATES), event_sink=events.append,
                              required_layers=frozenset({"platform", "tenant"}))  # no policies: policy_missing
-        self._latch_cleanup(meter.budget_store)
         with self.assertLogs("gateway.metering", level="WARNING") as logs:
             meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
         self.assertEqual(len(events), 1)
         self.assertIn("reason=policy_missing", logs.output[0])
-        # A configuration gap is not a store failure: the shared store is not latched for every tenant.
-        self.assertFalse(STORE_FAILURES.is_latched(meter.budget_store))
+        # A configuration gap is not a store failure: nothing is unsettled.
+        self.assertEqual(meter.budget_store.settle_unsettled("t_a"), ())
         with self.assertRaises(BudgetRefusedError):  # with `enforce_budget` it still refuses, nothing recorded
             meter.record_call(_ctx(), self._usage(60))
         self.assertEqual(len(events), 1)
@@ -482,7 +477,6 @@ class FixRound1Tests(unittest.TestCase):
     # Fix round 2 (item 2): one missing layer does not drop the charge on the layers that resolve.
     def test_unenforced_spend_charges_every_layer_that_resolves(self) -> None:
         from gateway import BudgetLayer, Spend
-        from gateway.budget_store import STORE_FAILURES
         cap = BudgetPolicy(max_cost_micro_usd=1000, max_total_tokens=1000)
         events: list = []
         meter = GatewayMeter(price_book=PriceBook(tier_rates=RATES), default_budget=cap,
@@ -490,7 +484,6 @@ class FixRound1Tests(unittest.TestCase):
                              required_layers=frozenset({"platform", "tenant", "session"}))  # no session policy
         meter.set_platform_budget(cap)
         store = meter.budget_store
-        self._latch_cleanup(store)
         ctx = _ctx(actor_kind="user", actor_id="u_1", token_id="tok_secret_sentinel", agent_id=None, run_id=None)
         with self.assertLogs("gateway.metering", level="WARNING") as logs:
             meter.record_call(ctx, self._usage(60), enforce_budget=False)
@@ -500,7 +493,7 @@ class FixRound1Tests(unittest.TestCase):
         for layer in (platform, tenant):
             with self.subTest(layer=layer.kind):
                 self.assertEqual(store.headroom("t_a", (layer,)), Spend(940, 940))
-        self.assertFalse(STORE_FAILURES.is_latched(store))
+        self.assertEqual(store.settle_unsettled("t_a"), ())
         self.assertEqual(len(logs.output), 1)
         self.assertIn("layer=session reason=policy_missing", logs.output[0])
         self.assertNotIn("tok_secret_sentinel", "".join(logs.output))
@@ -509,15 +502,13 @@ class FixRound1Tests(unittest.TestCase):
         self.assertEqual((err.exception.reason, err.exception.scope), ("policy_missing", "session"))
         self.assertEqual(len(events), 1)
 
-    # M4 (c): a failed store write after the event latches the store.
-    def test_a_failed_store_write_latches_the_store(self) -> None:
-        from gateway.budget_store import STORE_FAILURES
+    # M4 (c): a failed store write after the event latches the tenant.
+    def test_a_failed_store_write_latches_the_tenant(self) -> None:
         for enforce in (True, False):
             with self.subTest(enforce=enforce):
                 events: list = []
                 meter = _meter(events)
                 store = meter.budget_store
-                self._latch_cleanup(store)
 
                 def broken(*args, **kw):
                     raise ConnectionError("write lost")
@@ -531,8 +522,30 @@ class FixRound1Tests(unittest.TestCase):
                 else:
                     meter.record_call(_ctx(), self._usage(60), enforce_budget=False)
                 self.assertEqual(len(events), 1)
-                self.assertTrue(STORE_FAILURES.is_latched(store))
-                self.assertEqual([(c.stage, c.tokens) for c in STORE_FAILURES.unsettled(store)], [("commit", 60)])
+                # The replay fails the same way, so the charge stays due; its event is already out.
+                self.assertEqual([(c.stage, c.tokens, c.event_due) for c in store.settle_unsettled("t_a")],
+                                 [("commit", 60, False)])
+                with self.assertRaises(BudgetRefusedError) as err:
+                    meter.record_call(_ctx(), self._usage(1))
+                self.assertEqual(err.exception.reason, "meter_unavailable")
+
+    # Slice B: the meter's hold is never marked sent, so when it is gone nothing says the cost was counted.
+    def test_a_failed_meter_commit_whose_hold_is_gone_waits_for_a_person(self) -> None:
+        meter = _meter([])
+        store = meter.budget_store
+        real = store.commit
+
+        def broken(*args, **kw):
+            raise ConnectionError("write lost")
+        store.commit = broken
+        with self.assertRaises(BudgetRefusedError):
+            meter.record_call(_ctx(), self._usage(60))
+        (charge,) = store.settle_unsettled("t_a")
+        store.commit = real
+        store.release(charge.hold_id, tenant_id="t_a")  # it ends free, as an unsent hold does at its TTL
+        self.assertEqual([c.stage for c in store.settle_unsettled("t_a")], ["stuck"])
+        with self.assertRaises(BudgetRefusedError):
+            meter.record_call(_ctx(), self._usage(1))
 
     # M4 (a): the store hold is released when the meter's own check refuses.
     def test_the_store_hold_is_released_when_the_meter_check_refuses(self) -> None:

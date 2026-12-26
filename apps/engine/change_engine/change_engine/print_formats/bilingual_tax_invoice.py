@@ -13,6 +13,7 @@ Supports two explicit modes:
 from __future__ import annotations
 
 import base64
+import contextlib
 from dataclasses import dataclass
 from datetime import time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -1799,8 +1800,8 @@ def _hidden_fieldnames(fields: Any, levels: Any) -> frozenset[str]:
 
 class _ReadableRecord:
     """A record as the user may read it, without changing it: reading a field that the user's
-    field-level rights hide and that holds a value is refused; a child row follows its parent's
-    levels. Fields that are never read never matter."""
+    field-level rights hide and that holds a value is refused (0 and False are values; only None,
+    an empty text or an empty list are blank); a child row follows its parent's levels. Fields that are never read never matter."""
 
     def __init__(self, record: Any, hidden: frozenset[str],
                  tables: Mapping[str, frozenset[str]]) -> None:
@@ -1846,6 +1847,21 @@ def _as_readable(fm: Any, doctype: str, doc: Any, user: str) -> Any:
                            {name: rows for name, rows in hidden_rows.items() if rows})
 
 
+def _transient(fm: Any, exc: BaseException) -> bool:
+    """A lost or busy database or a time limit: raised again so the caller retries, never a final
+    refusal (ERP-025 slice 8b, review M2). Any other engine error stays a refusal."""
+    db = getattr(fm, "db", None)
+    kinds = [getattr(db, "OperationalError", None), getattr(db, "InternalError", None),
+             getattr(fm, "QueryTimeoutError", None), getattr(fm, "QueryDeadlockError", None)]
+    with contextlib.suppress(ImportError):
+        from pymysql.err import InterfaceError
+        kinds.append(InterfaceError)
+    with contextlib.suppress(ImportError):
+        from rq.timeouts import JobTimeoutException
+        kinds.append(JobTimeoutException)
+    return isinstance(exc, tuple(k for k in kinds if isinstance(k, type)))
+
+
 def _messages(fm: Any) -> Any:
     log = getattr(getattr(fm, "local", None), "message_log", None)
     return log if isinstance(log, list) else None
@@ -1858,13 +1874,17 @@ def _readable(fm: Any, user: str, doctype: str, doc: Any) -> Any:
     try:
         try:
             allowed = doc is not None and fm.has_permission(doctype, "read", doc=doc, throw=False)
-        except Exception:  # an engine error is a refusal, never a pass
+        except Exception as exc:  # an engine error is a refusal, never a pass
+            if _transient(fm, exc):
+                raise
             allowed = False
         if not allowed:
             raise InvoiceReadRefused(_NOT_AVAILABLE, "a record of this invoice is not available")
         try:
             return _as_readable(fm, doctype, doc, user)
-        except Exception:
+        except Exception as exc:
+            if _transient(fm, exc):
+                raise
             raise InvoiceReadRefused("invoice_field_not_readable",
                                      "a field of this invoice is hidden from you") from None
     except InvoiceReadRefused:
@@ -1886,7 +1906,9 @@ def _load_doc_safe(fm: Any, user: str, doctype: str, name: Any) -> Any:
     queued = len(log) if log is not None else 0
     try:
         doc = fm.get_doc(doctype, name)
-    except Exception:
+    except Exception as exc:
+        if _transient(fm, exc):
+            raise
         doc = None
         if log is not None:
             del log[queued:]
@@ -2244,6 +2266,25 @@ def sales_invoice_to_zatca_dict(
     return invoice_dict, resolved_mode
 
 
+def _refuse_unreadable_uae_rates(doc: Any, fm: Any) -> None:
+    """CMP-046: a UAE company's line rates that cannot be read are refused before the adapter, which
+    would stop with an error that has no code or fall back to another rate. Checked first, so the
+    Company record is read (with the user's rights, as the adapter reads it) only then; the Saudi
+    and neutral prints are unchanged. A credit or debit note keeps its own reason, as the router
+    gives it."""
+    from .uae_invoice_facts import _is_note, unreadable_line_rates  # imports this module
+
+    company = _get_attr_or_key(doc, "company")
+    if fm is None or not company or not unreadable_line_rates(doc):
+        return
+    record = _load_doc_safe(fm, _reading_user(fm), "Company", company)
+    if _country_to_iso(_get_attr_or_key(record, "country")) == "AE":
+        from .uae_invoice_routing import UaeInvoiceNotPrintable  # imports this module
+
+        code = "uae_tax_note_unsupported" if _is_note(doc) else "uae_vat_rate_not_standard"
+        raise UaeInvoiceNotPrintable([code])
+
+
 def render_frappe_sales_invoice_html(
     doc: Any,
     *,
@@ -2255,6 +2296,7 @@ def render_frappe_sales_invoice_html(
 ) -> str:
     """Jinja-callable entrypoint: convert an ERPNext Sales Invoice and render bilingual HTML."""
     doc = _readable_invoice(doc, _resolve_frappe_module(frappe_module))  # the UAE print reads it too
+    _refuse_unreadable_uae_rates(doc, _resolve_frappe_module(frappe_module))
     invoice_dict, resolved_mode = sales_invoice_to_zatca_dict(
         doc,
         frappe_module=frappe_module,

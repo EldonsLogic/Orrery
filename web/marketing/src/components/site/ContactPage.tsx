@@ -1,6 +1,6 @@
 import type { Locale } from '../../i18n';
 import { CONTACT_EMAIL } from '../../site/config';
-import type { SitePage } from '../../site/pages';
+import { pageByPath, type SitePage } from '../../site/pages';
 import { breadcrumbLd, pathFor } from '../../site/seo';
 import { getT } from '../../site/translator';
 import { Breadcrumbs } from './Breadcrumbs';
@@ -49,7 +49,7 @@ export function ContactPage({ locale, page }: { locale: Locale; page: SitePage }
             <p>{c('next')}</p>
           </Reveal>
           <Reveal delay={120}>
-            <DemoForm text={text} email={CONTACT_EMAIL} privacyHref={pathFor(locale, 'legal/privacy')} locale={locale} />
+            <DemoForm text={text} email={CONTACT_EMAIL} privacyHref={pageByPath('legal/privacy') && pathFor(locale, 'legal/privacy')} locale={locale} />
           </Reveal>
         </div>
       </section>

@@ -96,7 +96,9 @@ Changed on 2026-12-25 (WEB-062, #1091), for the second walk through the demo; to
   ID, order, invoice, licence). It waits for a yes, as before.
 - (P7, P1) A number of 15 digits that begins with 784 has the form of an Emirates ID, which is personal. When code finds one, it
   is taken out before anything reads the message: it reaches neither the AI nor the plan, the stored conversation or a log, and the chat
-  says so. In the note of a decision on the plan it is taken out before the decision is recorded. Code finds it in Latin, Arabic,
+  says so. In the note of a decision on the plan it is taken out before the decision is recorded; a note that is longer than 1,000
+  characters, as it was written or once it is cleaned and masked, is refused and nothing is recorded. A line break of any kind, or an
+  invisible character, between the ID and another digit does not hide it. Code finds it in Latin, Arabic,
   Persian and full-width digits, in one piece or with any signs or spaces between the digits: any characters that Unicode counts neither
   as letters nor as numbers. A number in front that begins like an ID does not hide the one behind it.
   With other signs than spaces, dots, dashes, slashes and underscores, or with more than three of those together, the year in it has to

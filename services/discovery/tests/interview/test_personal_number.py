@@ -93,6 +93,27 @@ def test_one_behind_a_digit_and_a_sign_is_taken_out_also_when_it_could_be_an_amo
     assert without_personal(text) == clean
 
 
+@pytest.mark.parametrize("apart", ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029", "\x0b", "\x0c", "\u200b", "\u200f", "\u00ad", "\x00", "\x1f", "\ufe0f", "\u3164"])
+def test_what_cleaning_deletes_does_not_glue_a_digit_to_one(apart):
+    text = f"Floor 3{apart}784-1990-1234567-1{apart}2, 1\u200b2 desks"
+    assert re.fullmatch(r"Floor 3\s*…\s*2, 12 desks", without_personal(text)) and left(hide_registration(text)) == "3212"
+    assert without_personal("784\u200b123456789012") == "…"  # one piece to the eye: 784 is enough
+
+
+@pytest.mark.parametrize("apart", ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029", "\x0b", "\x0c"])
+def test_a_line_break_of_any_kind_keeps_the_lines_of_a_message_apart(apart):
+    iv, port = Interviewer(load_catalog()), Port({"facts": [], "other_requests": []})
+    r = tell(iv, iv.start("s"), f"We sell food on floor 3{apart}784-1990-1234567-1{apart}2 branches", port)
+    assert port.calls[0]["untrusted_text"].split() == "We sell food on floor 3 [pd:number] 2 branches".split() and r.hidden
+
+
+@pytest.mark.parametrize("qid", REGISTRATION)
+def test_a_line_break_does_not_glue_a_digit_to_one_in_a_registration_number(qid):
+    q = load_catalog().get(qid)
+    with pytest.raises(ValueRejected):
+        validate_values(q, {q.keys[0]: "3\u0085784-1990-1234567-1"})
+
+
 @pytest.mark.parametrize("text", ["784199012345671784199112345672", "७८४-१९९०-१२३४५६७-१", "784-1990-1234567-a-1", "784-1990-1234567-²-1"])
 def test_what_the_readme_says_is_not_found(text):
     """Two in one piece, digits of another script, a letter or a raised digit in between. If code learns one, the README and ADR-0139 change too."""

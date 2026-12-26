@@ -36,5 +36,6 @@ def clean(value, cap: int = 120) -> str:
 
 
 def note(value) -> str:
-    """A note is optional text. One character over the limit survives so the caller can refuse it (never silently cut)."""
-    return clean(value, NOTE_LIMIT + 1) if type(value) is str else ""
+    """A note is optional text, and a line break of any kind becomes a space. One character over the limit survives so the caller can refuse
+    it (never silently cut)."""
+    return clean("\n".join(value.splitlines()), NOTE_LIMIT + 1) if type(value) is str else ""

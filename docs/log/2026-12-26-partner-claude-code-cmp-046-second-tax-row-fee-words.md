@@ -21,6 +21,7 @@ On #1049 (head ac8bb3e07): merged the card 15 change of #1027 (a second tax row 
 
 ## Decisions
 - None new. ADR-0148 not changed here.
+- Text round (same day, later): the #1027 text round merged in; ADR-0148 line 77 (excise) and the "V: B" consequence say what this branch does (a blank type still posts here, as in its code); no code changed.
 
 ## Tokens or cost
 Unknown.

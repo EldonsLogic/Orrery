@@ -62,12 +62,14 @@ GOOD = b"*4\r\n:1\r\n:0\r\n:1\r\n:0\r\n"  # one window: recorded, a memory of 0 
 
 
 class Stub(socketserver.ThreadingTCPServer):
-    """Accepts, says "+OK" to the sign-in when `polite`, and then `answer` to each question: at first nothing at all."""
+    """Accepts, says `hello` to the sign-in when `polite`, and then `answer` to each question: at first nothing at all.
+    With `drip` it says everything one byte at a time, that many seconds apart. One that `leaves` answers once."""
     daemon_threads = allow_reuse_address = True
 
     def __init__(self, polite=True, context=None, answer=b""):
         self.polite, self.context, self.got, self.open, self.most = polite, context, b"", {}, {}
-        self.answer, self.connections, self.lock = answer, 0, threading.Lock()
+        self.answer, self.drip, self.connections, self.lock = answer, 0.0, 0, threading.Lock()
+        self.hello, self.leaves = b"+OK\r\n", False
         super().__init__(("127.0.0.1", 0), self.Handler)
         threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True).start()
 
@@ -75,6 +77,11 @@ class Stub(socketserver.ThreadingTCPServer):
         pass
 
     class Handler(socketserver.BaseRequestHandler):
+        def say(self, sock, words):
+            for piece in [words[i:i + 1] for i in range(len(words))] if self.server.drip else [words]:
+                sock.sendall(piece)
+                time.sleep(self.server.drip)
+
         def handle(self):
             s, sock, tenant = self.server, self.request, None
             with s.lock:
@@ -85,13 +92,15 @@ class Stub(socketserver.ThreadingTCPServer):
                 while data := sock.recv(65536):
                     s.got += data
                     if b"AUTH" in data and s.polite:
-                        sock.sendall(b"+OK\r\n")
+                        self.say(sock, s.hello)
                     if m := re.search(rb"\{([0-9a-f]{32})\}", data):
                         tenant = m[1].decode()
                         with s.lock:
                             s.open[tenant] = s.open.get(tenant, 0) + 1
                             s.most[tenant] = max(s.most.get(tenant, 0), s.open[tenant])
-                        sock.sendall(s.answer)
+                        self.say(sock, s.answer)
+                        if s.leaves:
+                            return
             finally:
                 if tenant:
                     with s.lock:
@@ -146,6 +155,18 @@ def test_half_an_answer_holds_no_call_for_the_time_the_check_may_take(stub):
     assert time.monotonic() - start < 2 * WAIT + 0.5
 
 
+@pytest.mark.parametrize("what", ["sign-in", "answer"])
+def test_words_that_come_byte_by_byte_hold_no_call_beyond_its_time(stub, what):
+    server = stub(answer=GOOD)
+    store = ValkeyCounterStore(settings(server.server_address[1]))
+    if what == "answer":
+        store.take(one(), "a", (), WAIT)
+    server.hello, server.drip = b"+" + b"O" * 17 + b"\r\n", WAIT / 2  # each byte in time, all 20 in three seconds
+    start = time.monotonic()
+    assert fault(store.take, one(), "b", (), WAIT) == "timeout"
+    assert time.monotonic() - start < 2 * WAIT + 0.5 and store._idle == []
+
+
 def test_a_connection_serves_every_call_that_may_take_at_least_as_long(stub):
     server = stub(answer=GOOD)
     store = ValkeyCounterStore(settings(server.server_address[1]))
@@ -167,6 +188,14 @@ def test_a_connection_without_work_for_a_minute_is_replaced(stub, monkeypatch):
     assert made[0]._sock is None and made[1]._sock is not None
 
 
+def test_a_connection_the_server_closed_is_replaced_also_after_the_time_of_its_last_call(stub):
+    server = stub(answer=GOOD)
+    server.leaves, store = True, ValkeyCounterStore(settings(server.server_address[1]))
+    store.take(one(), "a", (), WAIT)
+    time.sleep(WAIT + 0.1)
+    assert store.take(one(), "b", (), WAIT).recorded and server.connections == 2
+
+
 def test_the_system_watches_an_open_connection(stub):
     store = ValkeyCounterStore(settings(stub(answer=GOOD).server_address[1]))
     made = opened(store)
@@ -184,6 +213,20 @@ def test_a_forked_process_has_free_slots_and_its_own_connection(stub):
     [store._slots.give(tenant) for _ in range(TENANT_WORKERS)]
     store.take(w, "c", (), 1.0)
     assert server.connections == 2  # the first process still has the one it opened
+
+
+def test_a_call_that_waits_for_a_connection_asks_nothing_after_close(stub):
+    server, w, got = stub(answer=GOOD), one(), []
+    store, tenant = ValkeyCounterStore(settings(server.server_address[1])), w[0].key.split(".")[0]
+    assert all(store._slots.take(tenant, 1.0) for _ in range(TENANT_WORKERS))
+    t = threading.Thread(target=lambda: got.append(fault(store.take, w, "a", (), 5.0)))
+    t.start()
+    while not store._slots._waiting:
+        time.sleep(0.005)
+    store.close()
+    [store._slots.give(tenant) for _ in range(TENANT_WORKERS)]
+    t.join(20)
+    assert got == ["closed"] and server.connections == 0 and store._slots._used == {}
 
 
 def test_nobody_there():

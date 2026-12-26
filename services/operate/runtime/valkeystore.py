@@ -16,6 +16,7 @@ No host uses this yet: `ValkeySettings.enabled` is off, and there is no default 
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -122,7 +123,11 @@ class ValkeyCounterStore:
                 return settings.credentials()
         # The library checks the certificate but not the name in it unless told to. No library name is sent: that
         # would be two more questions for each new connection.
-        self._make = SSLConnection if settings.tls else Connection
+        class Limited(SSLConnection if settings.tls else Connection):
+            def _connect(self):
+                self.reads = _Reads(super()._connect(), self.socket_timeout)
+                return self.reads
+        self._make = Limited
         self._given = {"host": settings.host, "port": settings.port, "credential_provider": Credentials(),
                        "lib_name": None, "lib_version": None, "socket_keepalive": True}
         if settings.tls:
@@ -148,7 +153,8 @@ class ValkeyCounterStore:
             raise StoreFault("busy")
         try:
             args = (SCRIPT, len(spans) + 1, "limits:memory", *map(_tagged, spans), call)
-            reply, fault = self._ask(args, end, timeout_s)
+            # closed: since this call began to wait for its slot
+            reply, fault = (None, "closed") if self._closed else self._ask(args, end, timeout_s)
         finally:
             self._slots.give(tenant)
         if fault:  # raised out here, so that no error with an address hangs on it
@@ -175,9 +181,11 @@ class ValkeyCounterStore:
         try:
             conn = self._connection(timeout_s)
             conn.send_command("EVAL", *args)
+            conn.reads.end = time.monotonic() + _left(end)
             if not conn.can_read(_left(end)):
                 raise TimeoutError
             reply = conn.read_response()
+            conn.reads.end = math.inf
             if reply and reply[0] in REFUSALS:
                 raise StoreFault(REFUSALS[reply[0]])
         except Exception as exc:
@@ -212,6 +220,22 @@ class ValkeyCounterStore:
             conn.disconnect()
             raise
         return conn
+
+
+class _Reads:
+    """The socket of a connection, on which no read starts after `end`: first the end of the sign-in, then that of each
+    question. The library limits every read by itself, so an answer in small pieces could go on for ever."""
+
+    def __init__(self, sock, timeout_s: float):
+        self._sock, self.end = sock, time.monotonic() + timeout_s
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+    def recv(self, size: int) -> bytes:
+        if time.monotonic() > self.end:
+            raise TimeoutError
+        return self._sock.recv(size)
 
 
 def _us(seconds: float) -> int:

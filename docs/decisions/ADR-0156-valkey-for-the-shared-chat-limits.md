@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: Eldon's side: yes (general word). Partner: yes to "SEC-009 on Valkey 9.1 with an instance of its own", reported by the partner's coordinator on 2026-12-24, 22:52Z ([#924](https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8048723027)), given in general words together with other points. The client, the other details of this ADR and the shared paths: partner: pending. A security review by a different model (RULES 42) is due before this is accepted.
+Approved by: Eldon's side: yes (general word). Partner: yes to "SEC-009 on Valkey 9.1 with an instance of its own", reported by the partner's coordinator on 2026-12-24, 22:52Z ([#924](https://github.com/EldonsLogic/Orrery/pull/924#issuecomment-8048723027)), given in general words together with other points. Partner, 2026-12-26, about 10:52Z, reported by the partner's coordinator ([#1040](https://github.com/EldonsLogic/Orrery/pull/1040#issuecomment-8091286576)): "go on, proceed with the recommendations", an answer to the list of open cards, which by that report covers the client `valkey-py`, one primary, `noeviction`, the changed shared files (licence list and test workflow) and point 6; the GitHub setting of point 6 needs both founders when the time comes. A security review by a different model (RULES 42) is due before this is accepted.
 
 > Eldon's side, 2026-12-24, on Eldon's general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
 

@@ -160,8 +160,8 @@ class ServiceFilterTests(unittest.TestCase):
         self.assertEqual(on_pull_request.strip(), '')
         job, steps = workflow.split('\n  limit-store:\n', 1)[1].split('\n    steps:\n')
         self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
-        tests, = [step for step in steps.split('\n      - ') if 'pytest services/operate/tests/runtime/test_valkeystore.py' in step]
-        self.assertNotRegex(tests, r'(?m)^        (if|continue-on-error):')
+        self.assertNotRegex(steps, r'(?m)^      [- ] (if|continue-on-error):')  # no step may be left out, or fail unseen
+        self.assertEqual(steps.count('pytest services/operate/tests/runtime/test_valkeystore.py'), 1)
         self.assertIn('echo "REQUIRE_LIMIT_STORE=1"', steps)
         name = job.split('    name: ', 1)[1].split('\n', 1)[0]
         self.assertIn(f'`{name}`', (ROOT / 'docs/decisions/ADR-0156-valkey-for-the-shared-chat-limits.md').read_text())

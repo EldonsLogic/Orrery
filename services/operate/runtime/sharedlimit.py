@@ -33,7 +33,7 @@ MAX_STORE_WAIT_S = 5.0
 SYNC_EVERY_S = 1.0             # how often owed hits are offered to the store until it has them
 STORE_WORKERS = 8              # store calls in flight per server; a store that hangs can hold no more threads
 TENANT_WORKERS = 2             # of them for one tenant, so that it leaves the others a way to the store
-REST_AFTER = 3                 # so many calls in a row without an answer, and the store is left alone
+REST_AFTER = 3                 # so many calls in a row without a usable answer, and the store is left alone
 REST_S = 1.0                   # for this long; then one call tries it (0: never left alone)
 SYNC_HITS = 1000               # about how many owed hits one call hands over
 SWEEP_KEYS = 256               # how many counters one call tidies, so that none holds the lock for all of them
@@ -204,8 +204,8 @@ class SharedRateLimiter(RateLimiter):
         self._whole_since = -math.inf      # this server's clock when the store's memory began, as last told
         self._logged = -math.inf
         self._closed, self._slots = False, _Slots()
-        self._answered = -math.inf         # when the store last answered in time (`time.monotonic`, as all waiting)
-        self._faults, self._rest_until = 0, 0.0  # calls in a row without an answer; no call before this time
+        self._answered = -math.inf         # when the last usable answer came in time (`time.monotonic`, as all waiting)
+        self._faults, self._rest_until = 0, 0.0  # calls in a row without a usable answer; none before this time
         self._start()
         _COPIED.add(self)
 
@@ -313,8 +313,12 @@ class SharedRateLimiter(RateLimiter):
             return self._no_answer("busy", began)
         try:
             asked, owed, known = ready()
+            if self._closed:  # since this call began to wait for its slot
+                self._slots.give(tenant)
+                return _Answer()
             future = Future()  # a daemon thread: a store that hangs does not keep the process from ending
-            threading.Thread(target=self._call, args=(future, tenant, windows, hit, owed), daemon=True).start()
+            threading.Thread(target=self._call, args=(future, tenant, windows, hit, owed, known, asked),
+                             daemon=True).start()
         except RateLimited:
             self._slots.give(tenant)
             raise
@@ -322,10 +326,7 @@ class SharedRateLimiter(RateLimiter):
             self._slots.give(tenant)
             return self._no_answer(type(exc).__name__, began)
         try:
-            reply = future.result(timeout=max(0.0, began + self.wait_s - time.monotonic()))
-            if self._believable(reply, windows, known, asked):
-                return _Answer(reply, asked, owed)
-            return self._no_answer("bad_answer", began)
+            return _Answer(future.result(timeout=max(0.0, began + self.wait_s - time.monotonic())), asked, owed)
         except Exception as exc:
             return self._no_answer(exc.reason if isinstance(exc, StoreFault) else type(exc).__name__, began)
 
@@ -353,10 +354,12 @@ class SharedRateLimiter(RateLimiter):
                           self.servers)
         return _Answer(busy=why == "busy")
 
-    def _call(self, future, tenant, windows, hit, owed) -> None:
+    def _call(self, future, tenant, windows, hit, owed, known, asked) -> None:
         began, reply, fault = time.monotonic(), None, None
         try:
             reply = self.store.take(windows, hit, owed, self.wait_s)
+            if not self._believable(reply, windows, known, asked):  # judged here: a lie does not end a row of faults
+                fault = StoreFault("bad_answer")
         except Exception as exc:
             fault = exc
         except BaseException as exc:  # an adapter that is cancelled or exits must not end the caller's thread
@@ -407,7 +410,7 @@ class SharedRateLimiter(RateLimiter):
 
     def sync(self) -> bool:
         """Hand the store what this server admitted alone, one call for each tenant. A tenant without an answer is
-        passed over; when the store answers nobody it rests, and the others are passed over at once. False while
+        passed over; when nobody gets a usable one the store rests, and the others are passed over at once. False while
         something is still owed. Runs by itself every `sync_every_s` until nothing is owed."""
         with self._lock:
             keys = list(self._owing)
@@ -437,7 +440,7 @@ class SharedRateLimiter(RateLimiter):
 
     def close(self) -> None:
         """For a host that stops: the store is asked nothing more, so its adapter can be closed after this. A call that
-        still comes gets this server's share."""
+        still comes, or waits for a slot, gets this server's share. A question that is on its way ends by itself."""
         with self._lock:
             self._closed = True
             if self._timer is not None:

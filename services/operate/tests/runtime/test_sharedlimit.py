@@ -509,6 +509,19 @@ def test_a_store_that_hangs_holds_up_a_few_calls_and_not_every_one(hangs):
     assert reason_after(lim, 10).reason == "user_limit"  # its share, as in every outage
 
 
+def lies(*_):
+    return StoreReply(True, DAY, ((0, 0.0),))  # "counted", and no hit is there
+
+
+def test_a_store_that_always_lies_rests_like_one_that_is_down():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), rest_s=60)
+    asked = []
+    store.mode = lambda *a: (asked.append(1), lies(*a))[1]
+    assert admitted([lim], 40) == 40  # of this server's 50
+    assert len(asked) == REST_AFTER
+    assert reason_after(lim, 10).reason == "user_limit"
+
+
 def reason_after(lim, tries):
     assert admitted([lim], tries) == tries
     return reason(lim)
@@ -616,6 +629,26 @@ def test_a_call_after_close_does_not_start_the_timer():
     lim.close()
     lim.admit("turn", "t_a", "u_1")  # its share, and a hit it would owe
     assert lim._timer is None and store.inner.calls == []
+
+
+@pytest.mark.parametrize("waits", ["call", "hand-over"])
+def test_what_waits_for_a_slot_asks_nothing_after_close(waits, caplog):
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=5.0)
+    store.mode = down
+    lim.admit("turn", "t_a", "u_1")  # one hit of its share, owed
+    store.mode = None
+    caplog.clear()
+    tenant, done = lim._key(lim.rules[0], "t_a", "u_1").split(".")[0], []
+    assert all(lim._slots.take(tenant, 1.0) for _ in range(TENANT_WORKERS))
+    t = threading.Thread(target=lambda: done.append(admitted([lim], 1) if waits == "call" else lim.sync()))
+    t.start()
+    while not lim._slots._waiting:
+        time.sleep(0.005)
+    lim.close()
+    [lim._slots.give(tenant) for _ in range(TENANT_WORKERS)]
+    t.join(20)
+    assert store.inner.calls == [] and done == [waits == "call"]  # the call has its share, the hit is still owed
+    assert lim._slots._used == {} and caplog.records == []  # a host that stops is no fault of the store
 
 
 @pytest.mark.parametrize("held", ["slots", "lock", "timer"])
@@ -745,6 +778,15 @@ def test_a_hand_over_gives_up_on_a_store_that_hangs():
     assert all(admitted([lim], 1, "turn", f"t_{i}", "u_1") for i in range(20))
     asked, lim._faults = [], 0  # as if it had answered since
     store.mode = lambda *a: (asked.append(1), keeps_its_limit(*a))
+    assert lim.sync() is False and len(asked) == REST_AFTER and len(lim._owing) == 20
+
+
+def test_a_hand_over_gives_up_on_a_store_that_always_lies():
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), rest_s=60)
+    store.mode = down
+    assert all(admitted([lim], 1, "turn", f"t_{i}", "u_1") for i in range(20))
+    asked, lim._faults = [], 0  # as if it had answered since
+    store.mode = lambda *a: (asked.append(1), lies(*a))[1]
     assert lim.sync() is False and len(asked) == REST_AFTER and len(lim._owing) == 20
 
 

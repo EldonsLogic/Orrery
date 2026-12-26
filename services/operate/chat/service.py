@@ -327,7 +327,8 @@ class ChatService:
         except Exception as exc:  # noqa: BLE001
             yield from self._text(self._refusal_text(exc, locale))
             return
-        lines = [pv.text] + [f"- {o['pointer']}: {o['before']} -> {o['after']}" for o in pv.ops]
+        plain = getattr(pv, "lines", ())  # a report is shown in words (OPR-008)
+        lines = [pv.text] + [f"- {x}" for x in plain or [f"{o['pointer']}: {o['before']} -> {o['after']}" for o in pv.ops]]
         events = self._text("\n".join(lines))
         # the output gate may drop the preview (engine markers in tenant-typed values): then it was not shown
         if any(self._scrub(e) != e for e in events):

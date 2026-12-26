@@ -22,7 +22,9 @@ REASONS = frozenset({
     "classifier_invalid", "classifier_error", "classifier_none", "classifier_rescue", "privileged_needs_rules",
     "act_unavailable", "pre_live_change_is_discovery", "needs_confirmation", "hint_raised_risk", "hint_invalid",
     "empty_input", "ambiguous_reference", "confirmation_without_pending", "input_truncated", "pending_expired",
+    "report_object",
 })
+REPORT_REQUEST = "report_object"  # a change turn that asks to save a report (OPR-008)
 
 
 def is_clock(x) -> bool:

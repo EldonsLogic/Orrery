@@ -1,6 +1,6 @@
 # Report and department read routes
 
-Version: 0.1.0
+Version: 0.2.0
 Status: draft
 Owner: eldon
 
@@ -39,7 +39,7 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 - Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `^[0-9]{4}-(0[1-9]|1[0-2])$` and `DAY` `^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$` (the adapter's patterns, ASCII digits 0-9 only), each also a real calendar value (2026-02-31 is `bad_request`) not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
 
 ## 2. `GET /v1/reports`
-200: `{"reports": [ReportDefinition, ...]}`, at most 100: only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list.
+200: `{"reports": [ReportDefinition, ...]}`, at most 100, with `"more": true` beside them when the caller may see more than that and in no other case (since 0.2.0, ADR-0154 item 6): only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list.
 `ReportDefinition`: `id` (ID), `kind` (`report` or `dashboard`), `labels` (`{"ar": text, "en": text}`, each at most 200 characters, Blueprint text rendered as plain text), `metrics` (at most 20 of `{"ref": METRIC, "display"?: "table"|"kpi"|"line"|"bar"|"pie"}`), `visibleToRoles` (list of ID, only the caller's own matching roles).
 
 ## 3. `POST /v1/reports/run`
@@ -62,7 +62,7 @@ Refusals: `RPT-001`, `RPT-004`, `RPT-005`, `RPT-007` as in the map of section 1.
 Refusals: `DEP-001`, `DEP-002`, `DEP-003` as in the map of section 1.
 
 ## 6. Reload
-No stream surface in 0.1.0: the screens fetch again on demand (ADR-0126 item 11). A `reports` surface on the async stream (OPR-027) is a later minor version.
+No stream surface yet: the screens fetch again on demand (ADR-0126 item 11). A `reports` surface on the async stream (OPR-027) is a later minor version.
 
 ## 7. Audit and limits
 Event `data.report_read` (kind `audit`, scope `tenant`, `data_class: operational`, in the reserved `data` domain), written under the session's tenant for every call with a verified session (OPR-046 adds it to [events.md](events.md) as a minor version). Data object, exactly these keys (unknown keys refused): `route` (`reports_list`, `report_run`, `departments_list`, `department_home`), `target_id` (report or department id, or null), `period` and `as_of` (run only, else null), `outcome` (`served` or `refused`), `code` (refusal code or null), `row_count` (integer), `correlation_id`. `target_id`, `period` and `as_of` are recorded only after they pass the `ID`, `MONTH` and `DAY` formats, otherwise null. Subject and session come from the envelope. Never a figure, label, title or record value.

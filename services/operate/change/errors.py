@@ -4,6 +4,27 @@ from __future__ import annotations
 TABLE = {
     "change_not_change_mode": ("This is not a change request.", "هذا ليس طلب تغيير."),
     "change_no_permission": ("You may not change the configuration from chat.", "لا يمكنك تغيير الإعدادات من المحادثة."),
+    "change_report_no_permission": (
+        "Only people who may change the setup can save a report. You can still ask me for the figures you may see.",
+        "حفظ التقارير متاح فقط لمن يحق له تغيير الإعدادات. ما زال بإمكانك أن تسألني عن الأرقام المسموح لك برؤيتها."),
+    "change_report_save_off": (
+        "Reports cannot be saved from the chat yet; that comes later. You can read the figures now: ask me to show them, "
+        "for example \"Show me the sales of this month\". Nothing in your message was done.",
+        "لا يمكن حفظ التقارير من المحادثة بعد، وستتاح هذه الإمكانية لاحقًا. يمكنك قراءة الأرقام الآن: اطلب مني عرضها، مثل "
+        "\"اعرض مبيعات هذا الشهر\". لم يُنفَّذ شيء مما في رسالتك."),
+    "change_report_exists": (
+        "There is already a report with this name. Open that one, or choose another name.",
+        "يوجد تقرير بهذا الاسم بالفعل. افتح ذلك التقرير، أو اختر اسمًا آخر."),
+    "change_report_name": (
+        "A report's name needs words, in English and in Arabic only, and cannot hold a number above 99, a percentage or "
+        "a number written out, because it would read like a result. Choose another name, for example \"Top 10 customers\".",
+        "يحتاج اسم التقرير إلى كلمات، بالعربية والإنجليزية فقط، ولا يمكن أن يتضمن رقمًا أكبر من 99 أو نسبة مئوية أو عددًا "
+        "مكتوبًا بالحروف، لأنه قد يُقرأ كنتيجة. اختر اسمًا آخر، مثل \"أفضل 10 عملاء\"."),
+    "change_report_limit": (
+        "There are already 100 reports, the most one company can have. No screen removes a report yet, so ask support to "
+        "remove one you no longer need, then ask again.",
+        "يوجد 100 تقرير بالفعل، وهو الحد الأقصى للشركة الواحدة. لا توجد حتى الآن شاشة لحذف التقارير، لذا اطلب من الدعم حذف تقرير "
+        "لم تعد تحتاجه، ثم اطلب مرة أخرى."),
     "change_draft_failed": ("I could not turn that into a change. Please say exactly what to change.",
                             "لم أستطع تحويل ذلك إلى تغيير. يرجى توضيح ما تريد تغييره بالضبط."),
     "change_draft_invalid": ("I could not turn that into a safe change. Please rephrase it.",

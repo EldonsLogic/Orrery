@@ -10,7 +10,7 @@ sys.path.insert(0, str(BP))
 sys.path.insert(0, str(BP / "tests" / "component_request"))      # cr_support: the real BPL-016 pipeline and fakes
 sys.path.append(str(BP.parent / "operate"))   # the PLT-026 fake model port; appended so blueprint packages (metrics) win
 
-from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, ask, build, gap  # noqa: E402
+from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, approve, ask, build, gap  # noqa: E402
 from runtime.model_call_fake import FakeModelCallPort  # noqa: E402
 
 from factory.codegen.brief import PROMPT_VERSION, RULES_BLOCK  # noqa: E402
@@ -44,7 +44,7 @@ def approved():
     rid = ask(s, gap(), T0)["request"]["id"]
     s.draft(rid, T1, AGENT)
     s.submit_for_review(rid, T2, CLERK)
-    s.approve(rid, REVIEWER, T3)
+    approve(s, rid, T3)
     assert s.get(rid)["status"] == "approved"
     return s, rid
 

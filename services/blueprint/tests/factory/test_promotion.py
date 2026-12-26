@@ -203,7 +203,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
     CR.ask(p.source, g, CR.T3)
     p.source.draft(rid, CR.T3, CR.AGENT)
     p.source.submit_for_review(rid, CR.T3, CR.CLERK)
-    p.source.approve(rid, CR.REVIEWER, CR.T3)
+    CR.approve(p.source, rid, CR.T3)
     other = T.D.record_version(p.source.get(rid))
     p, audit, review = says(made, tmp_path, record_id=rid, approved_record=other)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
@@ -301,7 +301,7 @@ def test_promotion_succeeds_and_is_audited(made, tmp_path):
     assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
     assert (rec["request_id"], rec["component_id"]) == (T.CRQ, "field.visit_checklist")
     approved = json.loads((d / "draft.json").read_text(encoding="utf-8"))["approved_record"]
-    assert approved["id"] == T.CR.RID and approved["approved_by"] == "founder-b"
+    assert approved["id"] == T.CR.RID and approved["approved_by"] == ["reviewer-c", "founder-b"]
     assert all((r["record_id"], r["approved_record"]) == (T.CR.RID, approved) for r in audit)      # pending and candidate
     cand = out.candidate_dir
     assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
@@ -455,4 +455,22 @@ def test_unreadable_added_folder_is_refused(made, tmp_path):
 
 
 def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
-    assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")
+    assert P.person("re​́mi") == P.person("rémi") == P.person("RÉMI")
+
+
+def test_an_approver_who_is_no_founder_any_more_stops_the_promotion(made, tmp_path):
+    d, review, promoter = made
+    p, audit = promoter()
+    p.source._founders = lambda: ["founder-a"]                                  # founder-b left after the draft was made
+    out = p.promote(review, LATER)
+    assert (out.code, out.reason) == (P.NO_APPROVAL, "founder_approval_needed") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]
+
+
+@pytest.mark.parametrize("actor", ["founder-b", "reviewer-c", "Reviewer-C ", "ｆounder-b"])
+def test_who_approved_the_request_cannot_promote_its_draft(made, tmp_path, actor):
+    """Two approvers and a third person who reviews (Q-420, Eldon 2026-12-24)."""
+    p, audit = made[2](dict(REVIEWER, actor_id=actor))
+    out = p.promote(made[1], LATER)
+    assert (out.code, out.reason) == (P.SELF_REVIEW, "reviewer_is_approver") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]

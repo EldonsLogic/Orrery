@@ -31,7 +31,9 @@
   "reason.CRQ-022": "ختم السجل غير صالح أو لا يوجد مفتاح سلامة لاعتماد الاعتماد",
   "reason.CRQ-023": "لا يجوز لمراجع بشري أن يصنّف مسودة فيها حقل مالي على أنها عادية",
   "reason.CRQ-024": "يلزم تصنيف المخاطر من مراجع بشري قبل الاعتماد",
-  "status.needs_human_classification": "بانتظار تصنيف المخاطر من مراجع بشري"
+  "status.needs_human_classification": "بانتظار تصنيف المخاطر من مراجع بشري",
+  "reason.CRQ-025": "سبق أن وافقت على هذا الطلب، ويلزم أن يوافق عليه شخص آخر أيضًا",
+  "reason.CRQ-026": "يجب أن يكون أحد الموافقَين من المؤسسين. اطلب من أحد المؤسسين الموافقة، وإن تكرر ذلك مع مؤسس فراجع قائمة المؤسسين"
  },
  "en": {
   "reason.CRQ-001": "This request touches the ledger, tax, e-invoicing, payroll maths or audit. Only an engineer builds it, by hand",
@@ -65,6 +67,8 @@
   "reason.CRQ-022": "The record seal is wrong, or no integrity key is configured to trust an approval",
   "reason.CRQ-023": "A human may not attest plain for a draft with a money field",
   "reason.CRQ-024": "A human risk-class attestation is needed before approval",
-  "status.needs_human_classification": "Waiting for a human risk classification"
+  "status.needs_human_classification": "Waiting for a human risk classification",
+  "reason.CRQ-025": "You have already approved this request. Another person must approve it as well",
+  "reason.CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve. If a founder sees this, check the list of founders"
  }
 }

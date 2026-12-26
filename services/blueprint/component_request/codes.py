@@ -37,6 +37,8 @@ TENANT_MISMATCH = "CRQ-021"       # the same caller session supplied two differe
 INTEGRITY = "CRQ-022"             # record seal missing or wrong, or no integrity key configured to trust an approval
 MONEY_FIELD = "CRQ-023"           # a human may not attest `plain` for a draft with a money-typed field
 NOT_ATTESTED = "CRQ-024"          # approval needs a human risk-class attestation first
+SAME_APPROVER = "CRQ-025"         # the second approval must come from another person than the first
+FOUNDER_NEEDED = "CRQ-026"        # neither approver is a founder, or the host gave no readable list of founders
 
 
 class RequestError(Exception):

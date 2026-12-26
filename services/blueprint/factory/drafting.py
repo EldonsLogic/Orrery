@@ -33,6 +33,7 @@ from jsonschema import Draft202012Validator
 
 from component_request import ComponentRequests, RequestError, policy
 from component_request import codes as C
+from component_request.pipeline import APPROVERS
 from component_request.text import ar_forms, fold, injection, per_client, personal_data, scope_hits, stems, tokens
 from registry.admission import admit
 from registry.store import RawManifest
@@ -114,7 +115,7 @@ class Outcome:
 
 
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
-RECORD_RE = re.compile(r"CR-[0-9a-f]{16}")
+REF_RE, RECORD_RE = re.compile(r"[a-z][a-z0-9_]{1,63}"), re.compile(r"CR-[0-9a-f]{16}")
 CLOCK_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
@@ -125,6 +126,16 @@ def _safe(v, pattern):
 
 def _raise(exc: OSError) -> None:
     raise exc
+
+
+def person(actor) -> str:
+    """One spelling for one id: NFKC, invisible (Cf) characters dropped, trimmed, casefolded, then NFKC again (dropping a
+    character can leave a sequence that composes). "" for anything that is not text."""
+    if not isinstance(actor, str):
+        return ""
+    s = unicodedata.normalize("NFKC", actor)
+    s = "".join(c for c in s if unicodedata.category(c) != "Cf").strip().casefold()
+    return unicodedata.normalize("NFKC", s)
 
 
 def check_now(now, not_before: str, code: str) -> None:
@@ -244,8 +255,21 @@ def approved_record(source, record_id) -> dict:
     if dec.get("outcome") != "approved" or not dec.get("by") or (
             last["event"], last["actor_kind"], last["actor"], last["at"]) != ("approved", "human", dec["by"], dec["at"]):
         raise Refused(NOT_APPROVED, "no_human_decision")
-    if dec.get("draft_digest") != r["draft_digest"] or dec.get("need") != r["need"]:
+    given = r["approvals"]
+    if any(x.get("draft_digest") != r["draft_digest"] or x.get("need") != r["need"] for x in (dec, *given)):
         raise Refused(NOT_APPROVED, "decision_not_for_this_draft")
+    # Q-420: two different people, each approval an event of a human in the history, and one of the two a founder
+    human = {(h["event"], h["actor"], h["at"]) for h in r["history"] if h["actor_kind"] == "human"}
+    if len(given) != APPROVERS or len({person(a.get("by")) for a in given} - {""}) != APPROVERS \
+            or (given[-1]["by"], given[-1]["at"]) != (dec["by"], dec["at"]) \
+            or not all(("approval_recorded", a["by"], a["at"]) in human for a in given[:-1]):
+        raise Refused(NOT_APPROVED, "two_approvers_needed")
+    try:
+        founders = ComponentRequests.founder_ids(source)          # today's list: a founder who left no longer counts
+    except RequestError:
+        raise Refused(NOT_APPROVED, "founder_list_unreadable")
+    if not founders & {a["by"].lower() for a in given}:
+        raise Refused(NOT_APPROVED, "founder_approval_needed")
     covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
     if covering:
         raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
@@ -255,7 +279,7 @@ def approved_record(source, record_id) -> dict:
 def record_version(r: dict) -> dict:
     """Which record, and which version of it, a draft came from. The seal covers the whole record."""
     return {"id": r["id"], "version": r["draft"]["manifest"]["version"], "draft_digest": r["draft_digest"],
-            "seal": r["seal"], "key_id": r["key_id"], "approved_by": r["decision"]["by"], "approved_at": r["decision"]["at"]}
+            "seal": r["seal"], "key_id": r["key_id"], "approved_by": [a["by"] for a in r["approvals"]], "approved_at": r["decision"]["at"]}
 
 
 def request_of(r: dict) -> dict:
@@ -268,6 +292,9 @@ def request_of(r: dict) -> dict:
 def check_request(req) -> None:
     if not isinstance(req, dict) or next(REQUEST_SCHEMA.iter_errors(req), None) is not None:
         raise Refused(INVALID, "schema")
+    cid, ref = req["component_id"], req["need"]["ref"]
+    if not (ID_RE.fullmatch(req["request_id"]) and CID_RE.fullmatch(cid) and REF_RE.fullmatch(ref)):
+        raise Refused(INVALID, "schema")                          # the schema's `$` lets a line break at the end through
     text = [req["title"], req["description"]]
     if any(injection(t) or injection(fold(t)) for t in text):
         raise Refused(INJECTION, "instruction_like_text")
@@ -275,7 +302,6 @@ def check_request(req) -> None:
         raise Refused(PER_CLIENT, "per_client_wording")
     if any(personal_data(t) for t in text):
         raise Refused(PERSONAL, "personal_data_or_secret")
-    cid, ref = req["component_id"], req["need"]["ref"]
     _no_engine(*text, cid, ref)
     _deny(RIGID, *text, cid, ref)
     if policy.identifier_hits(cid) or policy.identifier_hits(ref):

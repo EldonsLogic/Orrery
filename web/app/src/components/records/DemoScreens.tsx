@@ -120,7 +120,6 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
 function PlanScreen({ type, page }: { type?: string; page?: string }) {
   const t = useTranslations('records.plan');
   const tf = useTranslations('records.form');
-  const td = useTranslations('demo');
   const locale = useLocale();
   const router = useRouter();
   const { session } = useSession();
@@ -213,12 +212,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     e.preventDefault();
     router.push(href);
   };
-  return (
-    <div ref={box} onClick={follow}>
-      {type && data ? <p className={styles.caption}>{td('short')}</p> : null}
-      {show()}
-    </div>
-  );
+  return <div ref={box} onClick={follow}>{show()}</div>; // the frame says above every page that the data is made up
 }
 
 /** `/records/` of the online demo: the type and the record are in the address, `?type=` and `?id=` (records/href.ts). */

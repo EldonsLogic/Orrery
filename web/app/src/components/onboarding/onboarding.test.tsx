@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages, type Locale } from '../../i18n';
@@ -68,6 +68,17 @@ describe.each(['en', 'ar'] as const)('onboarding screens in %s', (locale) => {
   });
   it('middle step shows back', () => {
     expect(render(locale, 2)).toContain(m.back);
+  });
+  it('names only what the online demo has: lists on the Records page and the menu', () => {
+    const [documents, ready] = [2, onboardingSteps.length - 1];
+    expect(render(locale, documents)).toContain(m.steps.documents.points[0]);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    const [lists, last] = [render(locale, documents), render(locale, ready)];
+    vi.unstubAllEnvs();
+    for (const text of [m.demo.documentsBody, m.demo.documentsPoint, ...m.steps.documents.points.slice(1)]) expect(lists).toContain(text);
+    for (const text of [m.steps.documents.points[0]!, m.steps.documents.body]) expect(lists).not.toContain(text);
+    expect(last).toContain(m.demo.readyPoint);
+    expect(last).not.toContain(m.steps.ready.points[1]);
   });
   it('last step links to the chat and has no next', () => {
     const out = render(locale, onboardingSteps.length - 1);

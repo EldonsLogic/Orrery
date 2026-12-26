@@ -86,6 +86,7 @@ describe('crm layout rules', () => {
   });
   it('keeps the stage total under the stage name', () => {
     expect(css()).toMatch(/^\.columnHead \{[^}]*justify-items: start;/m);
+    expect(css()).toMatch(/^\.tiles \{[^}]*minmax\(min\(100%, calc\(var\(--space-8\) \* 4\)\), 1fr\)/m); // room for a six-figure amount beside the tablet menu
   });
 });
 
@@ -184,7 +185,7 @@ describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
   });
   it('wraps the leads table on a phone and hides none of its columns', () => {
     const out = render(locale, <LeadList allowed rows={leads} />);
-    expect(out).toMatch(/<div class="[^"]*_fit_[^"]*"[^>]*><table/);
+    expect(out).toMatch(/<div class="[^"]*_fit_[^"]*"[^>]*><div class="[^"]*_wrap_[^"]*"[^>]*><table/);
     expect(out.match(/<th scope="col"/g)).toHaveLength(3);
     expect(out).not.toMatch(/class="[^"]*secondary/);
   });

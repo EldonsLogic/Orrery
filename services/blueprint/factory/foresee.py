@@ -3,7 +3,7 @@
 The host gives `warnings` to the BPL-016 store (`ComponentRequests(..., warnings=foresee.warnings)`), which approves
 nothing until the approver has confirmed the list. These are the checks that `Drafter` runs on an approved record before
 it asks the model, for both parts, and every reason instead of the first. Not told here: what only the model's reply, the
-approval itself or the caller can cause. The drafter runs all of it again: a warning permits nothing."""
+approval itself or the caller can cause, and characters nobody sees: with them the store refuses the approval. The drafter runs all of it again: a warning permits nothing."""
 from __future__ import annotations
 
 from .approval import SUPERSEDED, UNREADABLE, library_problems

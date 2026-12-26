@@ -237,6 +237,12 @@ def test_promotion_refused_when_the_approval_no_longer_stands(made, tmp_path, ch
     no_approval(p, audit, made[1], reason, tmp_path)
 
 
+def test_promotion_refused_when_the_approved_text_holds_a_character_nobody_sees(made, tmp_path):
+    p, audit = made[2]()
+    T.forge(p.source, lambda r: r["draft"]["manifest"].update(description="Checklist\U000e0101 of visits."))
+    no_approval(p, audit, made[1], "hidden_text", tmp_path)
+
+
 def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path, monkeypatch):
     _, review, promoter = made
     audit, source, moved = [], [], []

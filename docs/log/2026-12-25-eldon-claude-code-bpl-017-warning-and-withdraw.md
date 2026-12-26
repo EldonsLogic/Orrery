@@ -64,3 +64,9 @@ Tool and model: claude-code / claude-opus-5-6. Read by claude-sonnet-5-6: pass, 
 - **Low, the folder of the earlier approval.** A request that was withdrawn, opened and approved again with the same draft was refused with `draft_exists` until a person deleted the old folder. The folder name and the model call are bound to the approval now (`decided_by_event`), so the new draft gets a folder of its own. The old folder stays, and its draft cannot be promoted. Seen first in a failing test, for both parts.
 - **The clock rule** has a row of its own: Q-1008, open for both founders. The code is unchanged.
 - #1018 taken in: characters nobody sees by Unicode class, web addresses and ordinary code settled by samples, and who drafted or submitted before a reopen may not approve. The last one counts after a withdrawal as well.
+
+## 2026-12-27: #1018 taken in again (characters nobody sees, in the request as well)
+Tool and model: claude-code / claude-opus-5-6.
+- No text of a request may hold a character that its approvers do not see. The rule and the ways in are in `component_request/README.md` of #1018. Here `withdraw` is one more action that brings no text (tested).
+- An approved request with such a text has a way on here: withdraw the approval, open the request again, have a new draft approved. The text a person reads (`FDR-017`, `hidden_text`) says so.
+- It is no warning before an approval, because the store refuses that approval and nobody can confirm it away.

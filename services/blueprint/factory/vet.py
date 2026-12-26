@@ -9,7 +9,7 @@ import re
 import unicodedata
 
 from component_request import policy
-from component_request.text import ar_forms, fold, injection, personal_data, scope_hits, stems, tokens
+from component_request.text import ar_forms, fold, hidden, injection, personal_data, scope_hits, stems, tokens
 
 from .approval import MALFORMED, OUTSIDE, RIGID, Refused
 
@@ -17,17 +17,6 @@ TEMPLATE_MARKS = ("eval:", "{{", "{%")
 # Common words the shared lists catch but that are not rigid-zone words on their own (L4): "due date", "total",
 # "session". Compounds (overdue, unpaid, session token, total amount) still hit through the other word.
 _COMMON = re.compile(r"(?i)(?<![a-z0-9])(totals?|due|sessions?)(?![a-z0-9])")
-# Default_Ignorable_Code_Point, Unicode 18.0.0: what a screen may leave out, with the ranges Unicode keeps for more of them.
-# Python has no such property, so this is the repo's pinned copy (contracts/tests/test_business_operations_contract.py, with
-# its source); a test compares the two.
-DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
-                     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
-                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
-                     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
-# With them: letters and symbols drawn as nothing or as an empty box. Unicode has no property for these (as identity/support.py).
-_UNSEEN = frozenset(chr(n) for lo, hi in DEFAULT_IGNORABLE for n in range(lo, hi + 1)) | set("\u2800\ufffc\U00013441\U00013442\U00016fe4\U0001d159")
-_SEEN_CTRL = frozenset("\n\t ")
-_EMOJI_STYLE = "\ufe0f"
 _DAY = r"(?:0[1-9]|[12]\d|3[01])"
 # A date as people write it, Gregorian or Hijri, not part of a longer number: its eight digits read like a phone number.
 _DATE = re.compile(rf"(?<![\d.\-])(?:(?:1[34]|19|20)\d\d-(?:0[1-9]|1[0-2])-{_DAY}|{_DAY}([-.])(?:0[1-9]|1[0-2])\1(?:1[34]|19|20)\d\d)(?!\d|[.\-]\d)")
@@ -64,21 +53,6 @@ def _strings(node):
     elif isinstance(node, list):
         for v in node:
             yield from _strings(v)
-
-
-def hidden(text: str) -> bool:
-    """True when a person would not see every character: control, format, private, unassigned or default-ignorable ones, a
-    blank glyph, or any space but the ordinary one, a tab or a line break. One emoji style mark right after a symbol is
-    seen (a red heart is two characters). Known over-refusals, by the same rule: the zero-width non-joiner of Persian, the
-    joiner in a family emoji, a number in a box, and a no-break space. Not looked at: how many spaces there are."""
-    before = ""
-    for c in text:
-        cat = unicodedata.category(c)
-        if (cat[0] in "CZ" and c not in _SEEN_CTRL or c in _UNSEEN) and not (
-                c == _EMOJI_STYLE and before and unicodedata.category(before) in ("So", "Sm")):
-            return True
-        before = c
-    return False
 
 
 def _no_hostile(code: str, texts, files=()) -> None:

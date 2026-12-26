@@ -34,8 +34,21 @@ reqs.withdraw(id, reviewer, now, "mistake")         # takes the approval back; r
 - **Whole-record seal**: an HMAC-SHA256 over the entire record (status, history, tenants, attestations, decision, draft) under the host `integrity_key`, checked on every read. With no key nothing is trusted as approved: `approve` and the read of an approved record fail closed (CRQ-022). `list()` skips a record that fails and `invalid()` reports it.
 - **Only the latest version counts.** A seal proves who wrote a copy, not that it is the newest, so the store also keeps the seal of the latest version of each record (`_latest`). An older copy that is put back, such as the approved one after a withdrawal, is refused (`CRQ-029`), and so is a record with no mark. This holds in the memory of one process today. The host keeps the marks where whoever can write the records cannot write them; someone who can change both is not noticed.
 - The model sees only `{kind, ref}` with a plain id `[a-z][a-z0-9_.]*` that passed the gate; anything else is refused and never stored or sent.
-- A draft is `{manifest, spec, generalisation}`, closed shapes, never repaired; the manifest passes registry admission; owner, licence, origin and certification are set by the pipeline; look-alike letters are hostile; tests need a blocking unit test and an rtl or arabic_text test covering every capability.
+- A draft is `{manifest, spec, generalisation}`, closed shapes, never repaired; the manifest passes registry admission; owner, licence, origin and certification are set by the pipeline; look-alike letters and characters nobody sees are hostile; tests need a blocking unit test and an rtl or arabic_text test covering every capability.
 - Clock: `now` may not precede the record's last event or run ahead of the host clock `host_now`; how long after the last event a request may still be decided is open for both founders (Q-1008), today there is no limit. Without a host clock (then nothing can be approved) it may not run more than an hour past the latest recorded event. The clock moves only on a recorded event.
+
+## Characters nobody sees
+No text of a request may hold a character that a person who approves it does not see, because the model would read it. One function says which ones (`hidden` in `text.py`; what passes is in the [factory README](../factory/README.md)). It stands where a text comes in, and once more where an approved text goes to the model:
+
+| Way in | What stops it |
+|---|---|
+| A need, from the gap analysis or the studio (`intake`, the only entrance) | Only a plain id is kept (`[a-z][a-z0-9_.]*`), evidence ids of a fixed form and hashes; everything else is refused or dropped |
+| The model's draft (`draft`) | `validate_draft` reads every text and key: `CRQ-005`, nothing is kept |
+| The owner, licence and engine that the host sets for every draft | The store does not start (`ValueError`) |
+| `submit_for_review`, the attestations, `approve`, `reject`, `withdraw`, `reopen` | They bring no text: a reason from a fixed list, a person's id of a fixed form |
+| Editing or importing a request | Does not exist |
+
+**A request that is stored already with such a text** is never cleaned or changed. A need is refused before the model is asked (`CRQ-018`). A draft is neither submitted nor approved (`CRQ-005`); one in review can be rejected with the reason `quality`, opened again and drafted anew. One that still waits to be submitted has no way on, like every stored draft that no longer validates. An approved one is refused by the factory (`FDR-017`, `hidden_text`); the way on is to withdraw the approval and open the request again.
 
 Keys: `integrity_key` (or `integrity_keys` by id plus `key_id`) is a master key; the seal, the draft digest and the tenant hash each use their own derived key, records carry `key_id` and `draft_key_id`, so a key can rotate. A key must be bytes of at least 32; a weak key, an empty key id or an empty ring stops the start. `approve` also needs `host_now`. The Principal must be the real `agui.ports.Principal`. Link targets also consult library manifests that declare ledger, stock or permission classes; words of the reviewed table never make a new name plain.
 

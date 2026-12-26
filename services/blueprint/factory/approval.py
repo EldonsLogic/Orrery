@@ -15,6 +15,7 @@ from pathlib import Path
 from component_request import ComponentRequests, RequestError
 from component_request import codes as C
 from component_request.pipeline import APPROVERS
+from component_request.text import hidden
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -165,6 +166,9 @@ def approved_record(source, record_id) -> dict:
         raise Refused(NOT_APPROVED, "founder_list_unreadable")
     if not founders & {a["by"].lower() for a in given}:
         raise Refused(NOT_APPROVED, "founder_approval_needed")
+    # every text of the record: the model reads only what the approvers could see. The store lets none in; this one is older
+    if hidden(r):
+        raise Refused(NOT_APPROVED, "hidden_text")
     for problem in library_problems(r["need"], r["draft"]["manifest"]["id"]):
         raise problem
     return r

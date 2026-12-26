@@ -35,6 +35,23 @@ jobs:
           grep -c . "$RUNNER_TEMP/rules"
           sudo nft -c -f "$RUNNER_TEMP/rules"
 
+      # The job checks out GitHub's merge ref, not the pushed commit. So the folders that the package below takes are compared here with those of the named
+      # commit: the same tree hash means every file in them is byte for byte the same.
+      - name: The files are those of e89a0aa1
+        run: |
+          echo "checked out: $(git log -1 --format='%H %s')"
+          red=
+          while read -r want folder; do
+            got=$(git rev-parse "HEAD:$folder"); echo "$folder $got, at e89a0aa1 $want"; [ "$got" = "$want" ] || red=1
+          done <<'TREES'
+          7b34412400ec325b0b1958d10edcc7a51583566b contracts
+          c8d8a5a38e7011b65761aaede76a108608f8aaf2 services
+          57a4f9bc087dbbec043249cc8c3837230ebc23ac components/compliance
+          1dfaeabecc863440a94d65c6dfd8632f41fb796b docs/brand
+          5ea74888789784540643d725db3a5dae6d47f502 web
+          TREES
+          [ -z "$red" ] && [ -z "$(git status --porcelain)" ] && echo "SAME FILES as e89a0aa1030f9a6e3d656e97b8274d8ed1b2cf6d"
+
       - name: A fresh Debian 13 machine with an empty second disk
         run: |
           set -euo pipefail

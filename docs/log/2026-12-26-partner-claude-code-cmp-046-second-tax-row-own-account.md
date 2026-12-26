@@ -21,6 +21,9 @@ On the own-account slice on top of #1059 (head fe4963af): merged the card 15 cha
 ## Tests
 - CMP-046 files: 283 OK. `test_erp_030_label_catalogue.py`: 12 OK. Six changes each turn the new tests red when made (blank or unreadable type not counted, names from a second read, the VAT row read and listed, no second-row code, no draft sentence). No bench.
 
+## Third commit: country pack versions and times take ASCII digits only
+- `components/compliance/country_pack/loader.py` (`SEMVER_RE`) and `pack.schema.json` (`$defs.semver`, `$defs.timeOfDay`): `\d` becomes `[0-9]`, so a version or a time written with other digit scripts is refused; new `tests/test_ascii_digits.py`. Red without the code change: 5 subtests fail. The country pack folder: 320 OK (CI's `discover` picks the new file up).
+
 ## Decisions
 - None new. ADR-0148 not changed here.
 

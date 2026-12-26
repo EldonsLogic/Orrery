@@ -31,8 +31,8 @@ from typing import Any
 
 from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
-from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, carries_rate, item_tax_map, line_rates, named_number,
-                              typed_on_tax_account)
+from .uae_vat_account import (NOT_PERCENTAGE, NUMBERED, OTHER_TAX, carries_rate, item_tax_map, line_rates,
+                              named_number, other_tax_on_tax_account, typed_on_tax_account)
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -425,7 +425,10 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
       (out of the order of the partner's "R. A", fail closed), when the company's books lack the
       account, no row is on it, two are, or the row is not a percentage of the net amount; and any
       invoice with a tax amount typed on an account of type Tax, or on one that cannot be read
-      (``uae_vat_row_not_percentage``, item 3), also beside a correct VAT row.
+      (``uae_vat_row_not_percentage``, item 3), also beside a correct VAT row. Beside the VAT row, a
+      row with an amount on another account of type Tax, or on one that cannot be read, is refused
+      too (``uae_tax_row_on_other_tax_account``, next to a wrong rate when there is one): Eldon's
+      side's second read of #1027 (High), the partner's answer to card 15 (2026-12-26, A).
 
     Only the account, the VAT row and the line rates are checked here; the line treatments, the VAT
     row's amount against the total tax and the lines against that total are checked at print only.
@@ -445,12 +448,15 @@ def rate_refusals(doc: Any, fm: Any = None) -> list[str]:
         # A VAT rate, or VAT typed as an amount on the VAT account or on any account of type Tax.
         return [missing] if carries_rate(doc) or line_rates(doc, fm)[1] or typed_on_tax_account(doc, fm) \
             else []
-    rates, code, _ = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
+    rates, code, vat_row = line_rates(doc, fm)  # an unreadable line rate gives UNREADABLE here first
     if code:
         return [code]
     if typed_on_tax_account(doc, fm):
         return [NOT_PERCENTAGE]
-    return ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
+    wrong = ["uae_vat_rate_not_standard"] if {r for r in rates if r != 0} - {standard} else []
+    # Once signed, only the VAT may be on an account of type Tax (second read of #1027, High; card 15, A).
+    vat_account = _get_attr_or_key(vat_row, "account_head") if vat_row is not None else None
+    return wrong + ([OTHER_TAX] if vat_row is not None and other_tax_on_tax_account(doc, fm, vat_account) else [])
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:

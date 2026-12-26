@@ -101,8 +101,8 @@ READ_LINE = re.compile(r"(?:- )?Founder read: (eldon|partner) \((the [^,()]+), (
 YES_LINE = re.compile(r"(?:- )?Founder yes: (eldon|partner) \((.+)\)\s*")
 DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 # The founders' own words in the record: `open`, or words in quotes with the place, the day, the time and a link.
-_WORDS = (r'(?:open|"[^"\n]{1,400}" \((?:chat|comment), \d{4}-\d{2}-\d{2}(?:, (?:about )?\d{2}:\d{2}Z)?'
-          r'(?:, \[PR #\d+\]\(https://github\.com/EldonsLogic/Orrery/pull/\d+#(?:issuecomment|pullrequestreview)-\d+\))?\))')
+_WORDS = (r'(?:open|"[^"\n]{1,400}" \((?:chat|comment), \d{4}-\d{2}-\d{2}, (?:about )?(?:[01]\d|2[0-3]):[0-5]\dZ'
+          r', \[PR #\d+\]\(https://github\.com/EldonsLogic/Orrery/pull/\d+#(?:issuecomment|pullrequestreview)-\d+\)\))')
 ANSWERS = re.compile(rf"Eldon's answer: {_WORDS}\. The partner's answer: {_WORDS}\.")
 
 
@@ -279,7 +279,8 @@ def test_machine_faults(code, path):
     above = {child: n for n in ast.walk(code) for child in ast.iter_child_nodes(n)}
     for n in ast.walk(code):
         up = above.get(n)
-        words = [w for _, v in ast.iter_fields(n) for w in (v if isinstance(v, list) else [v]) if isinstance(w, str)]
+        words = [w.decode("latin-1") if isinstance(w, bytes) else w for _, v in ast.iter_fields(n)
+                 for w in (v if isinstance(v, list) else [v]) if isinstance(w, (str, bytes))]
         if not any(TEST_MACHINE in w or w == ITS_NAME for w in words):
             continue
         its_definition = (isinstance(up, ast.Assign) and isinstance(up.value, ast.Constant) and up.value.value == TEST_MACHINE
@@ -292,16 +293,16 @@ def test_machine_faults(code, path):
 def unreadable_ways(code):
     """(line, what) of code that sets a server variable under a name not written out, or loads code from a tests folder."""
     def written(key):
-        return isinstance(key, ast.Constant)
+        return isinstance(key, ast.Constant) and not isinstance(key.value, bytes)
 
     def all_written(value):
         return isinstance(value, ast.Dict) and all(map(written, value.keys))
 
     bare = {a.asname or a.name for n in ast.walk(code) if isinstance(n, ast.ImportFrom) and n.module == "os"
-            for a in n.names if a.name == "environ"}
+            for a in n.names if a.name in ("environ", "environb")}
 
     def environ(n):
-        return isinstance(n, ast.Attribute) and n.attr == "environ" or isinstance(n, ast.Name) and n.id in bare
+        return isinstance(n, ast.Attribute) and n.attr in ("environ", "environb") or isinstance(n, ast.Name) and n.id in bare
 
     for n in ast.walk(code):
         fine = True
@@ -321,7 +322,7 @@ def unreadable_ways(code):
             elif name == "update" and environ(getattr(n.func, "value", None)):
                 fine = all(map(all_written, n.args)) and all(k.arg for k in n.keywords)
         if not fine:
-            yield n.lineno, "sets a server variable under a name that is not written out"
+            yield n.lineno, "sets a server variable under a name that is not written out as text"
 
 
 def switches_on(tree):
@@ -416,7 +417,7 @@ def other_ways_on(tree):
     that set up a server as a test machine."""
     bad = []
     glued = f"[[:alnum:]_]*{TEST_MACHINE}[[:alnum:]_]*"  # also `-eCHANGE_ENGINE_ENV=test`
-    for p in tree.naming([*HOMES, glued, ITS_NAME, "environ", "putenv", "tests"]):
+    for p in tree.naming([*HOMES, glued, ITS_NAME, "environ", "environb", "putenv", "tests"]):
         try:
             text = tree.text(p)
             if p.endswith(".py"):
@@ -578,11 +579,12 @@ def guarded(tree):
 
 def fingerprint(tree, first=False):
     """12 characters for the exact text of all guarded files. At the start, while main has no Accepted record, a mark takes
-    the place of the Status line and of the founders' words, in their one form: they come in after both have read."""
+    the place of the Status line and of the founders' words, in their one form and without hidden characters: they come in
+    after both have read."""
     texts = guarded(tree)
     if first and RULE in texts:
         text = re.sub(r"(?m)^Status: (?:Accepted|Proposed\..*)$", "Status: <>", tree.text(RULE), count=1)
-        texts[RULE] = hashlib.sha256(ANSWERS.sub("<>", text).encode("utf-8")).hexdigest()
+        texts[RULE] = hashlib.sha256(ANSWERS.sub(lambda m: "<>" if m[0].isprintable() else m[0], text).encode("utf-8")).hexdigest()
     return hashlib.sha256(json.dumps(sorted(texts.items())).encode("utf-8")).hexdigest()[:12]
 
 
@@ -638,7 +640,7 @@ def main():
         root = git(".", "rev-parse", "--show-toplevel").strip()
         if a.guard:
             bad = guard(Tree(root, a.base), Tree(root, a.head))
-        elif a.pr:
+        elif a.pr is not None:  # an empty one cannot be read, so it is red
             tree = joined(root, a.main, a.pr)
             bad = problems(tree, [a.main, a.pr]) + guard(Tree(root, a.main), tree)
         else:

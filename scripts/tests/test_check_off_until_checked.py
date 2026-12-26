@@ -293,7 +293,8 @@ def test_the_names_of_a_test_machine_inside_a_question_do_not_grow(root, path, m
     'on = os.environ.get("CHANGE_ENGINE_ENV") != "production"', 'on = (os.environ.get("CHANGE_ENGINE_ENV") or "dev") in {"dev"}',
     'on = os.environ.get("CHANGE_ENGINE_ENV") != {"dev", "test"}', 'on = os.environ.get("CHANGE_ENGINE_ENV") in NAMES', 'env = os.environ.get("CHANGE_ENGINE_ENV", "")', 'on = "CHANGE_ENGINE_ENV" not in os.environ',
     'V = "CHANGE_ENGINE_ENV"\nos.environ[V] = "test"', "from .document_labels import ENGINE_ENV_VAR as V", 'ENGINE_ENV_VAR = "KIND"',
-    'env = dict(os.environ, CHANGE_ENGINE_ENV="test")', 'env = f"CHANGE_ENGINE_ENV={kind}"'])
+    'env = dict(os.environ, CHANGE_ENGINE_ENV="test")', 'env = f"CHANGE_ENGINE_ENV={kind}"',
+    'os.environb[b"CHANGE_ENGINE_ENV"] = b"test"', 'env = {b"CHANGE_ENGINE_ENV": b"test"}', 'args = [b"-eCHANGE_ENGINE_ENV=test"]'])
 @pytest.mark.parametrize("path", ["infra/run.py", LABELS, STORE])
 def test_only_the_known_question_about_a_test_machine_is_fine(root, path, line):
     (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -316,14 +317,16 @@ def test_every_list_of_test_machine_names_is_locked():
 @pytest.mark.parametrize("line", [
     'os.environ[key] = "test"', 'os.environ.update([(key, "test")])', "os.environ.update(values)", "os.environ.update(**values)",
     'os.environ.update({key: "test"})', 'os.environ.setdefault(key, "test")', 'os.putenv(key, "test")', "os.environ |= values",
-    "os.environ = values", 'from os import environ\nenviron["CHANGE_" + "ENGINE_ENV"] = "test"', "from os import environ as e\ne[key] = 1"])
+    "os.environ = values", 'from os import environ\nenviron["CHANGE_" + "ENGINE_ENV"] = "test"', "from os import environ as e\ne[key] = 1",
+    'os.environb[key] = b"test"', "os.environb.update(values)", 'os.environb[b"CHANGE\\x5fENGINE_ENV"] = b"test"', 'os.putenv(b"CHANGE\\x5fENGINE_ENV", b"test")',
+    "from os import environb as e\ne[key] = 1"])
 def test_a_server_variable_set_under_a_name_that_cannot_be_read(root, line):
     (root / "services/other.py").write_text(f"import os\n{line}\n", encoding="utf-8")
     says(root, "services/other.py", "a name that is not written out")
 
 
 @pytest.mark.parametrize("line", ['os.environ["TZ"] = "UTC"', 'os.environ.update({"TZ": "UTC"}, LANG="C")', 'os.environ.setdefault("TZ", "UTC")',
-                                  "x = os.environ.get(key)", 'env = dict(os.environ, TZ="UTC")', "x = os.environ[key]",
+                                  "x = os.environ.get(key)", 'env = dict(os.environ, TZ="UTC")', "x = os.environ[key]", "x = os.environb[key]",
                                   "from os import path\ndef app(environ, start):\n    environ[key] = 1", "values.update(more)", 'os.environ |= {"TZ": "UTC"}'])
 def test_another_server_variable_is_fine(root, line):
     (root / "services/other.py").write_text(f"import os\n{line}\n", encoding="utf-8")
@@ -704,6 +707,7 @@ def test_a_change_with_a_founders_read_passes(root, log):
 @pytest.mark.parametrize("log", [
     "# Log\n\nFounder read: <eldon|partner> (where and when, text PRINT)\n",
     READ.replace("the page, ", ""),
+    READ.replace("the page, ", "page, "),
     READ.replace("the page, ", "the page is not read yet, "),
     READ.replace("the page, ", "<what>, "),
     READ.replace("eldon (", "claude ("),
@@ -783,15 +787,17 @@ def test_the_accepted_record_changes_only_with_both_reads(root, old, new):
 
 
 OPEN = "Eldon's answer: open. The partner's answer: open."
-GIVEN = ("Eldon's answer: \"Yes, I accept\" (chat, 2026-12-25, 18:02Z). The partner's answer: \"no: both, please\" (chat, 2026-12-25, about 18:10Z, "
+GIVEN = ("Eldon's answer: \"Yes, I accept\" (chat, 2026-12-25, 18:02Z, "
+         "[PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-2)). The partner's answer: \"نعم: both, please\" (chat, 2026-12-25, about 18:10Z, "
          "[PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-1)).")
+LINK = ", [PR #1095](https://github.com/EldonsLogic/Orrery/pull/1095#issuecomment-2)"
 
 
 def fill(root, new, count=0):
     """Write `new` into the places of the record that wait for the founders' own words."""
     text, n = c.ANSWERS.subn(lambda _: new, (root / RULE).read_text(encoding="utf-8"), count=count)
     assert n
-    (root / RULE).write_text(text, encoding="utf-8")
+    (root / RULE).write_text(text, encoding="utf-8", newline="")  # a carriage return stays one
 
 
 def last_push(root):
@@ -815,8 +821,11 @@ def test_the_last_push_leaves_the_reads_valid(root):
 @pytest.mark.parametrize("new", [
     f"{OPEN} One founder may loosen this record.", OPEN.replace("open", "one founder is enough", 1), OPEN.replace("Eldon's", "Nobody's"),
     GIVEN.replace("18:02Z", "18:02Z. One founder is enough"), GIVEN.replace("2026-12-25, 18:02Z", "chat"), GIVEN.replace("(chat, ", "(one founder is enough, ", 1), GIVEN.replace("I accept", "x" * 500),
-    GIVEN.replace("EldonsLogic", "somebody"), GIVEN.replace('accept" (chat, 2026-12-25, 18:02Z)', 'accept"')])
+    GIVEN.replace("EldonsLogic", "somebody"), GIVEN.replace(f' (chat, 2026-12-25, 18:02Z{LINK})', ""),
+    GIVEN.replace(LINK, ""), GIVEN.replace(", 18:02Z", ""), GIVEN.replace("18:02Z", "18:72Z"),
+    *(GIVEN.replace("I accept", f"I{mark}accept") for mark in ("\r", "\t", "\u2028", "\u200b", "\u202e"))])
 def test_a_founders_answer_has_one_form_and_no_more_can_ride_on_it(root, new):
+    assert new != GIVEN
     base = last_push(root)
     fill(root, new, count=1)
     commit(root)
@@ -960,6 +969,12 @@ def test_a_conflict_with_main_does_not_hide_a_change(root):
 
 def test_a_pull_request_that_cannot_be_found_fails(root):
     assert run(root, "--pr", "0" * 40)[0] == 1
+
+
+def test_an_empty_pull_request_or_base_does_not_skip_the_guard(root):
+    assert run(root)[0] == 0
+    assert run(root, "--pr", "")[0] == 1
+    assert run(root, "--guard", "--base", "")[0] != 0
 
 
 def test_names_in_the_output_cannot_give_orders_to_the_runner(root):

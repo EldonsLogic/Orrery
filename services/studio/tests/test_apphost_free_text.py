@@ -53,6 +53,11 @@ def host(ai):
     srv.server_close()
 
 
+def asked(srv, qid, reply):
+    """The reply ends in this question. Once the rest may be skipped, the questions are not counted, so their words are the proof."""
+    return session(srv).current == qid and srv.deps.runtime.interviewer.catalog.get(qid).text["en"] in reply
+
+
 def session(srv):
     return next(iter(srv.deps.runtime._sessions.values()))[0]
 
@@ -64,7 +69,7 @@ def test_one_story_one_yes_and_the_usual_settings_reach_a_draft(host, ai):
     assert "you said: “Customers pay in 45 days”" in reply and "75,000" in reply and "United Arab Emirates" in reply
     assert "Is that right?" in reply and draft(host)[1]["status"] == "incomplete"
     reply = say(host, "yes, that's right")
-    assert "/35." in reply and "usual settings" in reply  # only what is missing is asked
+    assert "/34" not in reply and "usual settings" in reply  # only what is missing is asked, and it may be skipped: no count
     reply = say(host, "usual settings")
     status, body = draft(host)
     assert body["status"] == "draft", reply
@@ -89,9 +94,89 @@ def test_a_correction_changes_only_that_fact(host, ai):
     say(host, "yes")
     ai.on("we opened a fourth, so 4 branches", [("q_branches", {"branches": 4}, "4 branches")])
     reply = say(host, "we opened a fourth, so 4 branches")
-    assert "You told me 3 before, and 4 now" in reply and session(host).answers["q_branches"]["values"] == {"branches": 3}
+    assert "you told me 3 before, and 4 now" in reply and session(host).answers["q_branches"]["values"] == {"branches": 3}
     say(host, "yes")
     assert session(host).answers["q_branches"]["values"] == {"branches": 4}
+
+
+@pytest.mark.parametrize("locale,usual", [("en", "usual settings"), ("ar", "الإعدادات المعتادة")])
+def test_a_change_after_the_usual_settings_shows_the_money_in_the_countrys_currency(host, ai, locale, usual):
+    say(host, "hello", locale=locale)
+    say(host, STORY, locale=locale)
+    say(host, "yes", locale=locale)
+    say(host, usual, locale=locale)  # the currency is now the country pack's, kept as a marker
+    change = "Sales orders above 60,000 need my approval"
+    ai.on(change, [("q_sales_order_threshold", {"q_sales_order_threshold": 60000}, "above 60,000")])
+    reply = say(host, change, locale=locale)
+    assert "country_pack" not in reply
+    assert "AED\u00a075,000" in reply and "AED\u00a060,000" in reply
+
+
+def test_a_waiting_change_of_the_country_leaves_the_old_amount_in_the_old_currency(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    change = "We moved to Egypt, and orders above 90,000 need my approval"
+    ai.on(change, [("q_country", {"country": "eg"}, "to Egypt"), ("q_sales_order_threshold", {"q_sales_order_threshold": 90000}, "orders above 90,000 need my approval")])
+    reply = say(host, change)
+    assert "you told me AED\u00a075,000 before, and EGP\u00a090,000 now" in reply
+    back = "Sorry, orders above 75,000 need my approval"  # the first amount again, while the country still waits
+    ai.on(back, [("q_sales_order_threshold", {"q_sales_order_threshold": 75000}, "orders above 75,000 need my approval")])
+    kept = [line for line in say(host, back).splitlines() if line.startswith("I kept your earlier answer")]
+    assert len(kept) == 1 and "AED\u00a075,000" in kept[0] and session(host).pending == {"q_country": {"country": "eg"}}
+
+
+@pytest.mark.parametrize("locale,change,country,limit,shown", [
+    ("en", "We moved to Egypt, and orders above ninety thousand need my approval", "to Egypt", "above ninety thousand", "you told me AED\u00a075,000 before, and EGP\u00a090,000 now"),
+    ("en", "We moved to Egypt, and orders above a million less a quarter can't go out without me", "to Egypt",
+     "above a million less a quarter", "you told me AED\u00a075,000 before, and EGP\u00a0750,000 now"),
+    ("ar", "انتقلنا إلى مصر، والطلبات فوق تسعين ألف تحتاج موافقتي", "إلى مصر", "فوق تسعين ألف", None)])
+def test_a_limit_in_words_beside_a_waiting_change_of_the_country(host, ai, locale, change, country, limit, shown):
+    say(host, "hello", locale=locale)
+    say(host, STORY, locale=locale)
+    say(host, "yes", locale=locale)
+    new = 750_000 if "million" in limit else 90_000
+    ai.on(change, [("q_country", {"country": "eg"}, country), ("q_sales_order_threshold", {"q_sales_order_threshold": new}, limit)])
+    reply = say(host, change, locale=locale)
+    assert session(host).pending == {"q_country": {"country": "eg"}, "q_sales_order_threshold": {"q_sales_order_threshold": new}}
+    line = next(x for x in reply.splitlines() if "75,000" in x)
+    assert shown in line if shown else line.index("AED\u00a075,000") < line.index("EGP\u00a090,000")
+
+
+@pytest.mark.parametrize("locale,text,limit,days", [
+    ("en", "Orders above fifty thousand can't go out without me, and customers pay in thirty days", "above fifty thousand", "pay in thirty days"),
+    ("en", "Nobody ships orders above 50 thousand 2 managers approve them, and customers pay in 30 days", "above 50 thousand", "pay in 30 days"),
+    ("ar", "الطلبات فوق خمسين ألف لا تخرج من غير موافقتي، والعملاء يدفعون خلال ثلاثين يوم", "فوق خمسين ألف", "يدفعون خلال ثلاثين يوم"),
+    ("ar", "الطلبات فوق 50 ألف ولا طلب يخرج قبل موافقتي، والعملاء يدفعون خلال 30 يوم", "فوق 50 ألف", "يدفعون خلال 30 يوم")])
+def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence_every_time(host, ai, locale, text, limit, days):
+    say(host, "hello", locale=locale)
+    ai.on(text, [("q_sales_order_threshold", {"q_sales_order_threshold": 50000}, limit), ("q_customer_terms", {"q_customer_terms": 30}, days)])
+    reply = say(host, text, locale=locale)
+    answers = session(host).answers
+    assert answers["q_sales_order_threshold"]["values"] == {"q_sales_order_threshold": 50000}
+    assert answers["q_customer_terms"]["values"] == {"q_customer_terms": 30}
+    assert reply.count(text) == 2  # one line for each, and neither quotes a part
+
+
+def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
+    reply = say(host, STORY)
+    assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply
+
+
+def test_a_short_first_message_is_never_an_answer(host, ai):
+    reply = say(host, "Al Noor Trading in Dubai, 2 branches")  # as long as SHORT allows
+    assert not ai.calls and "in your own words" in reply and session(host).answers == {}
+
+
+def test_an_answer_that_code_reads_itself_never_keeps_the_engines_name(host, ai):
+    say(host, "hello")
+    say(host, STORY)
+    say(host, "yes")
+    s, word = session(host), "ERP" + "Next"
+    s.answers.pop("q_company_name")
+    s.current = "q_company_name"
+    lines = host.deps.runtime.talk._answer(s, f"{word} Trading", apphost.LABELS["en"])
+    assert "q_company_name" not in s.answers and lines and word not in "".join(lines)
 
 
 def test_an_invented_fact_is_not_shown_as_understood(host, ai):
@@ -120,13 +205,13 @@ def test_what_only_the_ai_read_is_marked_for_the_owner_to_check(host, ai):
     reply = say(host, text)
     first = "We're Al Noor in Dubai with 2 branches."
     assert f"my reading of “{first}”, please check it" in reply and "my reading of “We send offers first”" in reply
-    assert f"2 (you said: “{first}”)" in reply
+    assert "2 (you said: “2 branches”)" in reply and reply.count(first) == 1   # the sentence stands in the line above
     say(host, "yes")
     ai.on("actually no offers, and 3 branches", [("q_quotes", {"q_quotes": False}, "no offers"),
                                                  ("q_branches", {"branches": 3}, "3 branches")])
     reply = say(host, "actually no offers, and 3 branches")
-    said = "(you said: “actually no offers, and 3 branches”)."
-    assert f"I read No now {said} Please check it." in reply and f"You told me 2 before, and 3 now {said}" in reply
+    assert "you told me 2 before, and 3 now (you said: “actually no offers, and 3 branches”)" in reply
+    assert "I read No now (you said: “no offers”). Please check it." in reply   # the sentence stands in the line above
 
 
 def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_give_it(host, ai):
@@ -147,7 +232,7 @@ def test_a_vat_number_is_kept_and_nothing_else_is_guessed_when_the_ai_fails(host
     assert list(session(host).answers) == ["q_vat_number"]  # the message is not taken for a company name
 
 
-@pytest.mark.parametrize("qid,text,shown", [("q_sales_order_threshold", "50,000", "50,000"), ("q_discount_threshold", "7.5", "7.5")])
+@pytest.mark.parametrize("qid,text,shown", [("q_sales_order_threshold", "50,000", "50,000"), ("q_discount_threshold", "7.5", "7.5%")])
 def test_with_the_ai_down_a_whole_number_is_shown_without_a_decimal(host, qid, text, shown):
     at(host, qid)
     assert f"{shown} (you said: “about {text}”)" in say(host, f"about {text}")
@@ -224,7 +309,8 @@ def test_the_owners_own_words_never_cost_them_the_reply(host, ai, word, locale):
     assert name in reply and new in reply and us.format(new) in reply and words["check"] in reply
     assert name in say(host, us.format(name), locale=locale)  # back to the first name: "I kept your earlier answer"
     assert words["outside"] in say(host, ask, locale=locale)
-    assert say(host, sell, locale=locale).count(sell) == 2
+    reply = say(host, sell, locale=locale)
+    assert reply.count(sell) == 1 and words["fact"].split("{quote}")[0][-1] + sell.split(word)[1].strip() in reply   # once in full, then the words of the second fact
     say(host, yes, locale=locale)
     assert ask in say(host, words["usual_reply"], locale=locale)
     assert draft(host)[1]["blueprint"]["company"]["legalName"]["en"] == name
@@ -362,7 +448,7 @@ def test_everything_typed_with_the_ai_down_reaches_a_draft(host, locale, yes, ty
     assert (got["q_branches"], got["q_customer_terms"], got["q_sales_order_threshold"], got["q_default_unit"]) == (3, 45, 75000, "carton")
 
 
-@pytest.mark.parametrize("text", ["We sell tiles in Dubai", "Our CR is Riyadh"])
+@pytest.mark.parametrize("text", ["Tiles of Dubai", "The CR Company"])
 def test_with_the_ai_down_a_short_message_waits_for_a_yes(host, text):
     say(host, "hello")
     reply = say(host, text)
@@ -394,9 +480,10 @@ def test_with_the_ai_down_a_question_left_open_is_said(host):
         assert "Please try again" in say(host, "Arabic plus French")
     assert "so I left that question open" in say(host, "Arabic plus French") and session(host).current == "q_currency"
     at(host, "q_cr_number")
-    for line in ("Please try again", "Please try again", "7/35"):  # nothing was given, so nothing was left out
+    for again in (True, True, False):  # nothing was given, so nothing was left out
         reply = say(host, "I don't know")
-        assert line in reply and "left that question open" not in reply
+        assert ("Please try again" in reply) is again and "left that question open" not in reply
+    assert asked(host, "q_size_band", reply)
 
 
 def test_a_change_the_owner_takes_back_is_said_with_the_ai_down(host):
@@ -423,8 +510,8 @@ def at(host, qid, answers=()):
 
 
 @pytest.mark.parametrize("ai_on", [True, False])
-@pytest.mark.parametrize("said,asked_again,registered", [("I don't know", "31/35", True), ("No", "32/35", False)])
-def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai, said, asked_again, registered, ai_on):
+@pytest.mark.parametrize("said,again,registered", [("I don't know", "q_vat_registered", True), ("No", "q_vat_number", False)])
+def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai, said, again, registered, ai_on):
     at(host, "q_vat_registered")
     say(host, said)
     if ai_on:
@@ -433,7 +520,7 @@ def test_a_vat_number_and_the_registration_answer_are_brought_together(host, ai,
     assert "you said" in say(host, NAMED if said == "No" else VAT)
     say(host, "yes")
     reply = say(host, "usual settings")
-    assert "You gave a VAT number" in reply and asked_again in reply and "Restart" not in reply
+    assert "You gave a VAT number" in reply and asked(host, again, reply) and "Restart" not in reply
     reply = say(host, "usual settings")
     assert draft(host)[1]["status"] == "draft", reply
     answers = session(host).answers
@@ -452,12 +539,12 @@ def test_no_vat_number_is_a_way_out_and_nothing_is_made_up(host, ai, registered,
     if registered == "No":  # a number after the "no": the number is asked again
         say(host, NAMED)
         say(host, "yes")
-        assert "32/35" in say(host, "usual settings")
+        assert asked(host, "q_vat_number", say(host, "usual settings"))
     calls = len(ai.calls)
     reply = say(host, no)
     assert "I've left that number empty" in reply and len(ai.calls) == calls and "q_vat_number" not in s.answers
     if registered == "Yes" and "regist" in no + ("regist" if "مسجل" in no else ""):
-        assert "You told me Yes before, and I read No now" in reply
+        assert "you told me Yes before, and I read No now" in reply
         say(host, "yes")
         registered = "No"
     say(host, "usual settings")
@@ -475,10 +562,10 @@ def test_the_no_about_registration_can_be_changed_when_the_number_is_given_again
     for text in ("No", NAMED, "yes", "usual settings"):
         reply = say(host, text)
     for _ in range(2):
-        assert "You gave a VAT number" in reply and "32/35" in reply
+        assert "You gave a VAT number" in reply and asked(host, "q_vat_number", reply)
         say(host, VAT)
         reply = say(host, "yes")
-        assert "You gave a VAT number" in reply and "31/35" in reply
+        assert "You gave a VAT number" in reply and asked(host, "q_vat_registered", reply)
         reply = say(host, "no")  # still not registered: the number is asked again
     say(host, VAT)
     say(host, "yes")
@@ -615,7 +702,7 @@ def test_a_hundred_people_are_asked_about_again(host, ai, ai_on):
     if ai_on:
         ai.on("100", [("q_size_band", {"q_size_band": "100+"}, "100")])
     reply = say(host, "100")
-    assert "7/35" in reply and "50-100" in reply and "q_size_band" not in s.answers
+    assert asked(host, "q_size_band", reply) and "50-100" in reply and "q_size_band" not in s.answers
     say(host, "50-100")
     a = s.answers["q_size_band"]
     assert (a["values"], a["status"]) == ({"q_size_band": "50-100"}, "confirmed")
@@ -664,7 +751,7 @@ def test_the_yes_can_be_taken_back_after_the_last_question(host, ai, ai_on):
         ai.on("we are not registered")
     assert "I took Yes for VAT registration" in say(host, "usual settings") and s.state == "complete"
     reply = say(host, "we are not registered")
-    assert "Saved: not registered for VAT." in reply and "You gave a VAT number" in reply and "32/35" in reply
+    assert "Saved: not registered for VAT." in reply and "You gave a VAT number" in reply and asked(host, "q_vat_number", reply)
     assert "Your Blueprint draft is ready" in say(host, "no") and draft(host)[1]["status"] == "draft"
     assert s.answers["q_vat_registered"]["values"] == {"vat_registered": False} and ai.calls == []
 
@@ -730,7 +817,8 @@ class _Err(Exception):
 
 
 SDK = NS(RateLimitError=type("RateLimitError", (_Err,), {}), APIConnectionError=type("APIConnectionError", (_Err,), {}),
-         InternalServerError=type("InternalServerError", (_Err,), {}))
+         InternalServerError=type("InternalServerError", (_Err,), {}), APIStatusError=type("APIStatusError", (_Err,), {}),
+         **{n: type(n, (_Err,), {}) for n in ("AuthenticationError", "PermissionDeniedError", "NotFoundError")})
 
 
 class Client:
@@ -745,6 +833,25 @@ class Client:
         return NS(content=[NS(type="thinking"), NS(type="text", text=json.dumps(self.reply))], stop_reason=self.stop,
                   model=kw["model"], usage=NS(input_tokens=self.usage[0], output_tokens=self.usage[1],
                                               cache_read_input_tokens=0, cache_creation_input_tokens=None))
+
+
+def status(code, words=""):
+    """An answer of the provider that has no class of its own."""
+    e = SDK.APIStatusError(words)
+    e.status_code, e.message = code, words
+    return e
+
+
+@pytest.mark.parametrize("error,read", [
+    (status(402, "billing"), False), (status(413, "too large"), False), (status(400, "Your credit balance is too low to access the Anthropic API."), False),
+    (status(400, "You have reached your specified API usage limits."), False), (status(400, "You have reached your specified workspace API usage limits."), False),
+    (status(400, "Output blocked by a filter"), True), (status(400, "max_tokens: wrong"), True), (status(409), True), (status(422), True)])
+def test_only_an_answer_that_surely_cost_nothing_gives_the_money_back(error, read):
+    """Checked against the provider's pages on errors, rate limits and API credits, 2026-12-25."""
+    port = connect(Client(error=error))
+    with pytest.raises(Exception):
+        port.extract(request())
+    assert (port.spent()[1] > 0) == read
 
 
 def connect(client, cap=2.0, tenant=apphost.TENANT):
@@ -866,6 +973,26 @@ def test_every_failure_raises_once_and_is_not_sent_again(client):
     with pytest.raises(Exception):
         connect(client).extract(request())
     assert len(client.sent) == 1
+
+
+@pytest.mark.parametrize("error,why", [("AuthenticationError", "refused"), ("PermissionDeniedError", "refused"), ("NotFoundError", "refused"),
+                                       ("RateLimitError", "rate limited")])
+def test_an_error_before_anything_was_read_is_told_apart_so_it_is_not_charged(error, why):
+    with pytest.raises(demo_ai.ProviderNotReached, match=why):
+        demo_ai.transport(Client(error=getattr(SDK, error)()), SDK)(NS(model_id="m"), NS(payload={"system": "", "user": "", "schema": {}}, max_output_tokens=1), None)
+
+
+@pytest.mark.parametrize("error,said", [(None, True), ("AuthenticationError", False), ("PermissionDeniedError", False), ("NotFoundError", False),
+                                        ("APIConnectionError", None), ("InternalServerError", None), ("RateLimitError", None)])
+def test_the_check_of_the_key_says_no_only_when_the_provider_does(error, said):
+    asked = []
+
+    def retrieve(model, timeout):
+        asked.append((model, timeout))
+        if error:
+            raise getattr(SDK, error)("a message of the provider")
+    assert demo_ai.answers_for_us(NS(models=NS(retrieve=retrieve)), SDK) == (said, error or "")
+    assert asked == [(demo_ai.MODEL, demo_ai.CHECK_S)]
 
 
 def test_a_call_past_the_cap_is_never_sent():

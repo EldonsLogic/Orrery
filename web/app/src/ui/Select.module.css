@@ -1,3 +1,20 @@
+.wrap {
+  position: relative;
+  display: grid;
+  align-items: center;
+}
+
 .select {
+  appearance: none;
+  padding-inline-end: calc(var(--space-1_5) + var(--icon-sm) + var(--space-0_5));
+  text-overflow: ellipsis;
   cursor: pointer;
+}
+
+/* The arrow of the browser touches the edge in right-to-left pages. This one keeps the distance of the text. */
+.arrow {
+  position: absolute;
+  inset-inline-end: var(--space-1_5);
+  color: var(--color-text-muted);
+  pointer-events: none;
 }

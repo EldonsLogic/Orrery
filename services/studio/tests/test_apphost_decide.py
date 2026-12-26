@@ -1,13 +1,15 @@
 """WEB-062, ADR-0133: owner decisions on the loopback demo host with a real TOTP step-up (synthetic owner only)."""
 from __future__ import annotations
 
+import http.client
 import json
+import select
 import threading
 import time
 
 import pytest
 
-from services.studio import apphost
+from services.studio import apphost, digests
 from services.studio.decide import StepUp
 from services.studio.demo_identity import DemoIdentity, IdentityError
 from test_apphost import ORIGIN, TOKEN, call, finish, review
@@ -64,6 +66,12 @@ def view(srv):
     return body["view"]
 
 
+def draft_of(srv):
+    status, _, raw = call(srv, "GET", "/v1/discovery/draft", token=TOKEN)
+    assert status == 200
+    return json.loads(raw)
+
+
 def decide(srv, body, headers=None, token=TOKEN):
     status, _, raw = call(srv, "POST", "/v1/discovery/decision", json.dumps(body), token=token,
                           headers={"Content-Type": "application/json", **(headers or {})})
@@ -91,15 +99,35 @@ def test_no_decision_before_the_owner_enrolled():
         srv.server_close()
 
 
+def test_an_order_can_be_tried_only_after_the_approval_and_from_the_app(world):
+    srv, idn, clock = world
+
+    def order(body='{"amount": "80000"}', **headers):
+        status, _, raw = call(srv, "POST", "/v1/discovery/try", body, token=TOKEN,
+                              headers={"Content-Type": "application/json", **headers})
+        return status, json.loads(raw)
+    assert order() == (409, {"error": {"code": "not_approved"}})
+    assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
+    status, got = order()
+    assert status == 200 and [s["role"]["en"] for s in got["steps"]] == ["General manager"]
+    status, got = order('{"kind": "purchase_order", "amount": "120,000"}')
+    assert status == 200 and [s["role"]["en"] for s in got["steps"]] == ["General manager", "Owner"]
+    assert order('{"kind": "credit_note", "amount": "5"}') == (400, {"error": {"code": "invalid_request"}})
+    assert order(Origin="http://evil.test")[0] == 403
+
+
 def test_approve_with_a_fresh_code_reaches_owner_approved(world):
     srv, idn, clock = world
     v = view(srv)
     assert v["canDecide"] is True and [d["allowed"] for d in v["decisions"]] == [True, True, True]
     gaps = next(s for s in v["sections"] if s["id"] == "gaps")
     assert gaps["blocksProductionKey"] == "oa.gaps.blocks_production"  # the sample library never goes live
+    assert "buildState" not in draft_of(srv)
     code_now = fresh(idn, clock)
     status, out = decide(srv, body_for(v, code=code_now))
     assert status == 200 and out["ok"] is True and out["state"]["buildState"] == "owner_approved"
+    sent = draft_of(srv)  # the plan page reads this: approved, and the plan itself is the one that was read
+    assert sent["buildState"] == "owner_approved" and sent["blueprint"]["meta"]["buildState"] == "draft"
     assert code_now not in json.dumps(out)
     after = view(srv)
     assert after["buildState"] == "owner_approved" and len(after["history"]) == 1 and after["canDecide"] is False
@@ -186,6 +214,22 @@ def test_a_foreign_origin_is_refused(world, origin):
     assert view(srv)["history"] == []
 
 
+@pytest.mark.parametrize("path,headers,status", [("/v1/discovery/decision", {"Origin": "http://evil.example"}, 403),
+                                                 ("/v1/agent/stream", {"Host": "evil.example"}, 421), ("/nothing", {}, 404)])
+def test_a_refusal_waits_for_the_whole_request(world, path, headers, status):
+    """Closing on an unread body resets the connection, and the client can lose the answer."""
+    srv, _, _ = world
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    c.putrequest("POST", path, skip_host="Host" in headers)
+    for k, v in {**headers, "Content-Length": "2"}.items():
+        c.putheader(k, v)
+    c.endheaders()
+    assert not select.select([c.sock], [], [], 0.3)[0]  # no answer yet
+    c.send(b"{}")
+    assert c.getresponse().status == status
+    c.close()
+
+
 def test_a_missing_origin_is_refused(world, monkeypatch):
     srv, idn, clock = world
     v = view(srv)
@@ -209,6 +253,66 @@ def test_a_rejection_blocks_a_later_approval(world):
     status, out = decide(srv, body_for(v, code=fresh(idn, clock)))
     assert status == 409 and out["error"]["code"] in ("OA-007", "OA-008"), (status, out)
     assert view(srv)["buildState"] == "draft"
+
+
+@pytest.mark.parametrize("decision,reason,state", [("approve", "agree", "approved"), ("reject", "not_for_us", "rejected"), ("request_changes", "unclear", "changes_requested")])
+def test_a_decision_works_out_the_digest_again_and_takes_nothing_from_an_earlier_page(world, decision, reason, state):
+    srv, idn, clock = world
+    seen = view(srv)
+    assert digests._known  # the page left something behind
+    for key in digests._known:
+        digests._known[key] = "f" * 64  # and now it is wrong
+    body = body_for(seen, decision, reason, code=fresh(idn, clock))
+    assert decide(srv, body)[0] == 200
+    digests._known.clear()
+    assert view(srv)["state"]["value"] == state
+
+
+def test_the_record_is_read_once_between_two_decisions_and_a_decision_reads_it_itself(world, monkeypatch):
+    srv, idn, clock = world
+    seen, reads = view(srv), []
+    approvals, = srv.deps.runtime._worlds.values()
+    real = approvals.flow.status
+    monkeypatch.setattr(approvals.flow, "status", lambda *a: reads.append(bool(digests.deciding())) or real(*a))
+    draft_of(srv), draft_of(srv), view(srv)
+    assert len(reads) <= 1 and approvals.state() == "awaiting"
+    approvals._state = "approved"  # what is kept is wrong
+    with digests.worked_out_anew():
+        assert approvals.state() == "awaiting"
+    reads.clear()
+    assert decide(srv, body_for(seen, code="000000"))[0] != 200 and draft_of(srv).get("buildState") != "owner_approved"
+    assert decide(srv, body_for(seen, code=fresh(idn, clock)))[0] == 200
+    reads.clear()
+    assert draft_of(srv)["buildState"] == draft_of(srv)["buildState"] == "owner_approved" and reads == [False]
+
+
+@pytest.mark.parametrize("ends", ["well", "with an error"])
+def test_after_a_decision_the_record_is_read_again_however_it_ended(world, monkeypatch, ends):
+    srv, idn, clock = world
+    view(srv)
+    approvals, = srv.deps.runtime._worlds.values()
+    assert approvals.state() == "awaiting"
+    monkeypatch.setattr(approvals.flow, "decide", lambda *a, **k: {} if ends == "well" else 1 / 0)
+    try:
+        approvals.decide(StepUp(access=type("A", (), {"tenant": "t"})(), ticket=""), {})
+    except ZeroDivisionError:
+        pass
+    monkeypatch.setattr(approvals.flow, "status", lambda *a: {"state": "rejected"})
+    assert approvals.state() == "rejected"
+
+
+def test_the_plan_page_waits_for_a_decision_that_is_being_written(world):
+    """The approval record is read in two steps, and a decision in between would make the page say that it was tampered with."""
+    srv, idn, clock = world
+    assert decide(srv, body_for(view(srv), code=fresh(idn, clock)))[0] == 200
+    got = []
+    t = threading.Thread(target=lambda: got.append(draft_of(srv)))
+    with srv.deps.runtime._deciding_lock:  # as a decision holds it
+        t.start()
+        t.join(0.5)
+        assert not got
+    t.join(10)
+    assert got[0]["buildState"] == "owner_approved"
 
 
 def test_two_decisions_at_once_are_serialised_and_none_is_lost(world, monkeypatch):
@@ -343,7 +447,7 @@ def test_the_test_only_identity_parts_stay_inside_the_demo():
         "TestOnlyHmacSha256Signer": {"services/control-plane/identity/__init__.py", "services/studio/demo_identity.py"},
         "mfa_helpers": {"services/studio/demo_identity.py"},
         "demo_identity": {"services/studio/apphost.py", "services/studio/demo_phone.py"},  # ADR-0141
-        "demo_phone": set(),
+        "demo_phone": {"services/studio/online.py"},
     }
     found = {name: set() for name in allowed}
     for path in P.REPO.rglob("*.py"):

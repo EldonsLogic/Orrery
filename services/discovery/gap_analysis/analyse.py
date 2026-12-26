@@ -85,6 +85,7 @@ class _Lib:
                 self.reg = Registry.from_manifests([])
         self.environment = environment
         self.eligible = set(self.reg.eligible(environment))
+        self._read: dict = {}  # component id -> its manifests, read once for one analysis
         self.rejected = 0
         self.claims: dict[tuple, list[str]] = {}  # (type, ref) -> subjects of rejected entries claiming it
         for i, m in enumerate(raws):
@@ -116,8 +117,9 @@ class _Lib:
                     yield (a["type"], a["ref"])
 
     def manifests(self, cid: str):
-        for v in self.reg.versions(cid):
-            yield self.reg.get(cid, v)
+        if cid not in self._read:
+            self._read[cid] = [self.reg.get(cid, v) for v in self.reg.versions(cid)]
+        return self._read[cid]
 
     def artifact_candidates(self, atype: str, ref: str) -> list[tuple]:
         out = []
@@ -413,6 +415,8 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
     vat = comp.get("vat")
     if isinstance(vat, dict) and vat.get("registered") is True:
         add_cap("vat", f"vat.{cc}", f"{_COMPLIANCE}/vat", vat) if cc else add_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")
+        if not _s(_dig(bp, "company", "vatNumber")):  # the owner gives it: no component covers this, and the plan does not go live without it
+            add_na("vat", "vat.number", "/company/vatNumber", _reason("vat_number_missing"))
     pay = comp.get("payroll")
     if isinstance(pay, dict):
         if pay.get("socialInsurance") not in (None, "none"):

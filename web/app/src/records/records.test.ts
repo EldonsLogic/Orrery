@@ -220,11 +220,11 @@ describe('field access fails closed without metadata (WEB-054)', () => {
       expect(JSON.stringify(buildListModel(d, 'customer', owner, 'en')!.rows)).not.toContain('Sample Trading');
       expect(buildListModel(d, 'customer', owner, 'en', { ...defaultQuery, search: 'Sample Trading' })!.total).toBe(0);
       expect(buildFormModel(d, 'customer', owner, 'en', 'CUST-001')!.fields).toEqual([]);
-      expect(buildExportModel(d, 'customer', owner, 'en', 'ID')!.csv).not.toContain('Sample Trading');
+      expect(buildExportModel(d, 'customer', owner, 'en', 'ID', { yes: 'Yes', no: 'No' })!.csv).not.toContain('Sample Trading');
       expect(buildImportPlan(d, 'customer', owner, 'en')!.fields).toEqual([]);
       expect(canRunImport(buildImportPlan(d, 'customer', owner, 'en')!)).toBe(false);
     }
-    expect(buildExportModel(patch('customer.list', bare), 'customer', owner, 'en', 'ID')!.headers).toEqual(['ID']);
+    expect(buildExportModel(patch('customer.list', bare), 'customer', owner, 'en', 'ID', { yes: 'Yes', no: 'No' })!.headers).toEqual(['ID']);
     // read-only map missing on the write tool: every field is read-only in the form, and import is blocked
     const ro = patch('customer.update', noMap('read_only_by_role'));
     expect(buildFormModel(ro, 'customer', owner, 'en', 'CUST-001')!.fields.every((f) => f.readOnly)).toBe(true);

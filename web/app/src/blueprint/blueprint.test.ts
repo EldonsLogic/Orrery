@@ -50,6 +50,17 @@ describe('access, deny by default', () => {
 });
 
 describe('plain-language content', () => {
+  it('says that e-invoicing waits for the VAT number, only where the plan is registered and has none', () => {
+    const einvoice = (registered: boolean, vatNumber?: string) => {
+      const plan = { ...bp, company: { ...bp.company, vatNumber }, compliance: { ...bp.compliance, eInvoicing: { mode: 'none' }, vat: { ...bp.compliance.vat, registered } } } as typeof bp;
+      const s = buildBlueprintView(plan, { roleIds: ['owner'] }, 'en', fixturePending).sections.find((x) => x.id === 'settings');
+      return s?.id === 'settings' && s.facts.find((f) => f.label.key === 'settings.einvoice')?.value;
+    };
+    expect(einvoice(true)).toMatchObject({ key: 'einv.waits' });
+    expect(einvoice(true, '300000000000003')).toMatchObject({ key: 'einv.none' });
+    expect(einvoice(false)).toMatchObject({ key: 'einv.none' });
+    for (const m of [messagesEn, messagesAr]) expect(m.blueprint.einv.waits).toBe(m.ownerApproval.ui.mode.waits);
+  });
   it('turns the sales flow into numbered steps with who, rules and approval', () => {
     const s = view(['owner']).sections.find((x) => x.id === 'flows');
     if (s?.id !== 'flows') throw new Error('flows');
@@ -58,6 +69,21 @@ describe('plain-language content', () => {
     expect(f.steps[1]).toMatchObject({ action: 'Send for approval', from: 'Draft', to: 'Pending approval', who: 'Sales rep and Owner' });
     expect(f.steps[1]!.rules[0]).toMatchObject({ key: 'guard.gte' });
     expect(f.steps[2]!.approval?.key).toBe('flow.approval');
+  });
+  it.each([
+    [{ op: 'gt', value: 50000 }, 'SAR\u00a050,000'],
+    [{ op: 'gt', money: { amount: '1000.50', currency: 'AED' } }, 'AED\u00a01,000.50'], // its own currency, not the company's
+    [{ op: 'gt', money: { amount: '1000', currency: 'QAR' } }, 'QAR\u00a01,000'],
+    [{ op: 'gt', money: { amount: '12345678901.123456', currency: 'EGP' } }, 'EGP\u00a012,345,678,901.123456'], // as a number: ...123455
+    [{ op: 'gt', money: { amount: '999999999999999.99', currency: 'SAR' } }, 'SAR\u00a0999,999,999,999,999.99'],
+    [{ op: 'is_set' }, ''], // no amount, so no currency on its own
+  ])('writes the amount of a condition with every digit and its currency: %j', (guard, text) => {
+    const flow = bp.workflows![0]!;
+    const plan = { ...bp, workflows: [{ ...flow, transitions: flow.transitions.map((t, i) => (i === 1 ? { ...t, guards: [{ field: 'total_amount', ...guard }] } : t)) }] };
+    const s = buildBlueprintView(plan, { roleIds: ['owner'] }, 'en').sections.find((x) => x.id === 'flows');
+    const rule = s?.id === 'flows' ? s.flows[0]!.steps[1]!.rules[0]! : null;
+    expect(rule).toMatchObject({ key: `guard.${guard.op}` });
+    expect(String(rule!.params!.value).replace(/[\u2066\u2069]/g, '')).toBe(text);
   });
   it('builds numbering samples from code', () => {
     const s = view(['owner']).sections.find((x) => x.id === 'numbering');
@@ -88,7 +114,7 @@ describe('plain-language content', () => {
       switch (s.id) {
         case 'profile': return s.facts.flatMap((f) => [f.label, ...(typeof f.value === 'string' ? [] : [f.value])]);
         case 'settings': return s.facts.flatMap((f) => [f.label, ...(typeof f.value === 'string' ? [] : [f.value])]);
-        case 'places': return [...s.locations.map((l) => l.kind), ...s.departments.map((d) => d.label)];
+        case 'places': return s.locations.map((l) => l.kind);
         case 'roles': return s.roles.flatMap((r) => [r.scope, ...r.rules.flatMap((p) => p.actions)]);
         case 'flows': return s.flows.flatMap((f) => f.steps.flatMap((x) => [...x.rules, ...(x.approval ? [x.approval] : [])]));
         case 'items': return s.entities.flatMap((e) => e.fields.map((f) => f.type));

@@ -6,9 +6,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import RecordsPage from '../app/(app)/records/page';
+import { Providers } from '../components/Providers';
 import { PlanRecordsPage, RecordListScreen, RecordPageScreen } from '../components/records/DemoScreens';
 import { ImportWizard } from '../components/records/ImportWizard';
 import { SessionProvider } from '../components/shell/SessionProvider';
+import { DemoArea } from '../demo/DemoArea';
 import { messages, type Locale } from '../i18n';
 import { buildExportModel } from './exportModel';
 import { fixtureData } from './fixture/rows';
@@ -19,6 +21,7 @@ import { parseCsv } from './csv';
 import { forgetVisit, listColumns, planView, readPlanRecords, readVisit, saveVisit, type PlanRecords, type Visit } from './planData';
 import type { SubmitRequest } from './submitAction';
 
+vi.mock('../components/shell/BrandLockup', () => ({ BrandLockup: () => null })); // the build reads the logo file from its own folder
 const nav = vi.hoisted(() => ({ at: new URLSearchParams(), push: vi.fn() }));
 vi.mock('next/navigation', () => ({
   usePathname: () => '/records/', useSearchParams: () => nav.at, useRouter: () => ({ push: nav.push }), notFound: () => { throw new Error('not found'); },
@@ -107,7 +110,7 @@ afterEach(() => { act(() => root?.unmount()); root = null; vi.unstubAllEnvs(); v
 describe('the answer of the service', () => {
   it('is asked for once, without anything in the address, and drawn only when it is whole', async () => {
     expect((await readPlanRecords()).kind).toBe('ready');
-    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: undefined }]]);
+    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: expect.any(AbortSignal) }]]);
     for (const broken of [{ ...plan, standIn: undefined }, { ...plan, realSystemBuilt: true }, { ...plan, rows: { customer: [{}] } }, { ...plan, tools: [{}] }, { ...plan, currency: 'aed' }, [], null]) {
       answer = json(200, broken);
       expect((await readPlanRecords()).kind).toBe('error');
@@ -226,11 +229,17 @@ describe('the pages', () => {
     expect(host.querySelector('tbody a')!.getAttribute('href')).toBe('/records/item/ITM-001/');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
-  it.each(['en', 'ar'] as const)('says on every list and record that the data is made up, and not without the switch (%s)', async (l) => {
+  it.each(['en', 'ar'] as const)('says once on every list and record that the data is made up, in the frame, and not without the switch (%s)', async (l) => {
     const says = messages[l].demo.short;
+    localStorage.setItem('platform.locale.v1', l);
+    answer = json(200, { ...plan, signedIn: true }); // the same fake answers the frame's question about the session
     for (const q of ['type=customer', 'type=customer&id=CUST-001', 'type=customer&id=new', 'type=customer&id=import', 'type=customer&id=export']) {
-      expect((await show(q, l)).textContent, q).toContain(says);
+      const text = (await show(q, l, <Providers initialLocale={l}><DemoArea brand={null}><PlanRecordsPage /></DemoArea></Providers>)).textContent!;
+      expect(text, q).toContain(messages[l].shell.group.notice.practice);
+      expect(text.split(says), q).toHaveLength(2);
+      expect(text.indexOf(says), q).toBeLessThan(text.indexOf(host.querySelector('main h1')!.textContent!)); // above the page
     }
+    localStorage.clear();
     vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
     for (const page of [undefined, 'CUST-001', 'new', 'import', 'export']) {
       expect((await show('', l, <RecordPageScreen entityId="customer" page={page} />)).textContent, page).not.toContain(says);
@@ -480,7 +489,7 @@ describe('what the visitor adds stays in this tab', () => {
   it('a list goes out as CSV and comes back in', async () => {
     const view = planView(plan, {}, 'en');
     const caller = { roleIds: ['owner'] };
-    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.')!.csv).rows;
+    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.', { yes: 'Yes', no: 'No' })!.csv).rows;
     const importPlan = buildImportPlan(view, 'customer', caller, 'en')!;
     expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
     await show('type=customer&id=import');
@@ -519,4 +528,23 @@ it('leaves out columns that say nothing, keeps total and status near the start, 
   expect(shown('sales_order', wide)).toEqual(['customer', 'order_date', 'total_amount', 'state', 'branch']);
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
   expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
+});
+
+describe('a busy demo on the records pages (WEB-062)', () => {
+  it.each(['en', 'ar'] as const)('says try again, not that the records did not load, in %s', async (l) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'busy', message: both('Wait.', 'انتظر.') } }), { status: 429 })));
+    vi.useFakeTimers();
+    try {
+      nav.at = new URLSearchParams('');
+      host = document.body.appendChild(document.createElement('div'));
+      root = createRoot(host);
+      await act(async () => root!.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider initial={session}><PlanRecordsPage /></SessionProvider></NextIntlClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(host.textContent).toContain(messages[l].practice.busy);
+      expect(host.textContent).not.toContain(messages[l].records.plan.error.title);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

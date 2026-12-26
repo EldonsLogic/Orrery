@@ -281,7 +281,10 @@ def test_order_invoice_payment_chain_terms_and_working_days(country):
         assert order["party"] == invoice["party"] and order["date"] <= invoice["date"] and days(invoice) == 60
         assert {ln["item"] for ln in invoice["lines"]} <= {ln["item"] for ln in order["lines"]}
     assert {days(b) for b in docs["purchase_invoice"]} == {45}
-    assert ("mada" in {p["method"] for p in docs["payment"]}) == (country == "SA")
+    methods = {p["method"] for p in docs["payment"]}
+    assert ("mada" in methods) == (country == "SA")
+    [field] = [f for e in plan(country, country != "QA")["entities"] if e["id"] == "payment" for f in e["fields"] if f["id"] == "method"]
+    assert methods <= {o["value"] for o in field["options"]}
     assert not weekdays(month) & ({"Sat", "Sun"} if country == "AE" else {"Fri", "Sat"})
 
 

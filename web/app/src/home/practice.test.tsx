@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
+import { BUSY_GAPS } from '../demo/patient';
 import { messages, type Locale } from '../i18n';
 import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
@@ -162,6 +163,17 @@ describe('the three pages of the practice company', () => {
     expect(host.textContent).not.toContain('1,234.56');
   });
 
+  it.each(['en', 'ar'] as const)('home and reports lead to the questions and the reminders, and say one thing about due dates (%s)', async (locale) => {
+    const to = (href: string) => [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.replace(/\/?$/, '/') === href).map((a) => a.textContent);
+    await mount(<HomeView />, locale);
+    expect(to('/ask/')).toEqual([messages[locale].practiceHome.go.ask]); // one way there, not two
+    expect(to('/reminders/')).toEqual([messages[locale].practiceHome.go.reminders]);
+    for (const [url, block] of [['remind', messages[locale].practiceHome.remind], ['approvals', messages[locale].approvals.reminders]] as const) {
+      expect(block.match(/<link>(.*)<\/link>/)![1], url).toBe(messages[locale].practiceReminders.title); // the name of the page
+    }
+    expect(messages[locale].practiceHome.aging).toMatch(locale === 'en' ? /Each invoice has its own due date/ : /لكل فاتورة تاريخ استحقاقها/);
+  });
+
   it.each(['en', 'ar'] as const)('reports show the plan’s own reports for the practice month (%s)', async (locale) => {
     const out = await mount(<ReportsPage />, locale);
     const p = messages[locale].practiceHome;
@@ -184,6 +196,9 @@ describe('the three pages of the practice company', () => {
     await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(owed.labels[locale]))!.click());
     await settle();
     expect(host.textContent).toContain(messages[locale].practiceHome.aging);
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
+    expect(link.textContent).toBe(messages[locale].practiceReminders.title);
+    expect(link.className).toContain('inlineLink'); // our link colour, also in the dark theme
   });
 
   it('a report that cannot be read again names no other period, because there is none', async () => {
@@ -201,8 +216,8 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.line);
     expect(out).toContain(p.metrics.sales.revenue_net);
     expect(out).toContain(p.queues.sales_invoices_waiting);
-    expect(out).toContain(p.states.no_approval);
-    expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
+    const said = [...host.querySelectorAll('table tbody tr')].map((r) => r.lastElementChild!.textContent);
+    expect(said).toEqual(data.departments.homes.sales.recent.map((r) => p.states[r.state_key as keyof typeof p.states])); // each document in its own words
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
     expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();
@@ -231,6 +246,28 @@ describe('amounts while something waits', () => {
     fetched.mockImplementation(async () => answer({ ...data, waiting: 0, home: { ...data.home, approvals: [] } }));
     await mount(<HomeView />, locale);
     expect(tile()).not.toContain(p.entered);
+  });
+});
+
+describe('what customers owe in the end', () => {
+  const after = { sum: '10084.92', less: '6722.02', rest: '3362.90' };
+  const home = (part: unknown) => ({ ...data, home: { ...data.home, kpis: data.home.kpis.map((k) => (k.id === 'receivables' ? { ...k, after: part } : k)) } });
+  const tile = (locale: Locale) => [...host.querySelectorAll('li')].find((li) => li.textContent!.startsWith(messages[locale].practiceHome.kpis.receivablesVat))!;
+  const said = { en: 'Once you approve everything, customers owe 3,362.90: 10,084.92 less 6,722.02 of payments that wait.', ar: 'بعد موافقتك على كل شيء يبقى على العملاء 3,362.90: 10,084.92 ناقص 6,722.02 من الدفعات المنتظرة.' };
+  const plain = (text: string) => text.replace(/[\u200e\u200f]/g, '');
+  it.each(['en', 'ar'] as const)('is said beside the figure, as a sum (%s)', async (locale) => {
+    fetched.mockImplementation(async () => answer(home(after)));
+    await mount(<HomeView />, locale);
+    expect(plain(tile(locale).textContent!)).toContain(said[locale]);
+    expect([...tile(locale).querySelectorAll('p bdi')].map((b) => b.textContent)).toEqual(['3,362.90', '10,084.92', '6,722.02']);
+    fetched.mockImplementation(async () => answer(home(undefined)));
+    await mount(<HomeView />, locale);
+    expect(tile(locale).querySelector('p')).toBeNull();
+  });
+  it('is not drawn from a sum that is no amount', async () => {
+    fetched.mockImplementation(async () => answer(home({ ...after, less: 'much' })));
+    expect(await mount(<HomeView />)).not.toContain('Once you approve everything');
+    expect(tile('en').textContent).toContain(messages.en.practiceHome.partFailed);
   });
 });
 
@@ -303,6 +340,7 @@ describe('when there are no figures', () => {
   });
   it.each(pageList)('%s: a busy service is asked again by itself, then its words and Try again are shown', async (_, page) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0); // each wait is its gap, without the spread
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);
@@ -312,8 +350,8 @@ describe('when there are no figures', () => {
       await pass(2100);
       expect(fetched).toHaveBeenCalledTimes(2);
       expect(host.textContent).not.toContain(words);
-      await pass(8000);
-      expect(fetched).toHaveBeenCalledTimes(4);
+      for (const gap of BUSY_GAPS.slice(1)) await pass(gap);
+      expect(fetched).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
       expect(host.textContent).toContain(words);
       expect(host.textContent).not.toContain(messages[locale].practiceHome.refused);
       expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practiceHome.retry);

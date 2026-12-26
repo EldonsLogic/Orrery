@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
@@ -9,7 +10,8 @@ import { fixtureHomes } from '../../departments/fixture';
 import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
-import { liveServices } from '../../lib/live';
+import { liveServices, onlineDemo } from '../../lib/live';
+import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
@@ -43,15 +45,110 @@ const ICONS: Readonly<Record<string, IconName>> = {
   projects: 'statusDone',
   manufacturing: 'package',
   payroll: 'receipt',
+  onboarding: 'statusDone',
+  console: 'lock',
+  practice: 'workflow',
+  records: 'file',
+  approvals: 'statusWaiting',
+  reminders: 'receipt',
+  ask: 'chat',
+  accountant: 'receipt',
+  tools: 'settings',
+  search: 'search',
+  notifications: 'bell',
+  sampleDocuments: 'receipt',
+  files: 'sheet',
+  connections: 'workflow',
+  memory: 'history',
+  users: 'users',
+  documents: 'file',
+  'marketing/email': 'chat',
+  'payroll/exports': 'download',
+  'console/grants': 'lock',
+  'console/components': 'package',
+  'console/packs': 'upload',
+  'console/audit': 'history',
+  'console/controls': 'settings',
 };
+
+/**
+ * The online judge demo's menu (WEB-062): the page list, demo-pages.json, in its groups and order. It is drawn from the list
+ * alone, whatever the visitor's roles and the sample company's rights are, so a page that is served is always in it.
+ */
+function useDemoSections() {
+  const nav = useTranslations('shell.nav');
+  const group = useTranslations('shell.group');
+  const practice = useTranslations('practice');
+  const payroll = useTranslations('payroll.nav');
+  const team = useTranslations('console.nav');
+  const reminders = useTranslations('practiceReminders');
+  const ask = useTranslations('practiceAsk');
+  const users = useTranslations('settingsUsers');
+  const accountant = useTranslations('demoAccountant');
+  const tools = useTranslations('demoTools');
+  const search = useTranslations('demoSearch');
+  const notifications = useTranslations('demoNotifications');
+  const documents = useTranslations('demoDocuments');
+  const files = useTranslations('demoFiles');
+  const connections = useTranslations('demoConnections');
+  const memory = useTranslations('demoMemory');
+  const controls = useTranslations('demoControls');
+  // The entries whose word is not the menu's own (`shell.nav`) or whose address is not the page's own.
+  const own: Readonly<Record<string, Partial<NavItem>>> = {
+    practice: { label: practice('nav') },
+    records: { label: nav('sections.records') },
+    departments: { href: `/departments/${fixtureHomes[0]!.id}/` },
+    reminders: { label: reminders('title') },
+    ask: { label: ask('nav') },
+    accountant: { label: accountant('title') },
+    tools: { label: tools('title') },
+    search: { label: search('title') },
+    notifications: { label: notifications('title') },
+    documents: { id: 'sampleDocuments', label: documents('title') }, // settings/documents has the id `documents`
+    files: { label: files('title') },
+    connections: { label: connections('title') },
+    memory: { label: memory('title') },
+    'settings/users': { label: users('title') },
+    onboarding: { label: group('onboarding') },
+    'marketing/email': { label: group('email') },
+    'payroll/exports': { label: payroll('exports') },
+    console: { label: group('console') },
+    'console/grants': { label: team('grants') },
+    'console/components': { label: team('components') },
+    'console/packs': { label: team('packs') },
+    'console/audit': { label: team('audit') },
+    'console/controls': { label: controls('title') },
+  };
+  return () => DEMO_GROUPS.map((g) => ({
+    id: g,
+    heading: group(`heading.${g}`),
+    items: DEMO_PAGES.filter((p) => p.group === g && p.ready).map(({ path }): NavItem => {
+      const id = path.replace('settings/', '');
+      return { id, href: `/${path}/`, ...own[path], label: own[path]?.label ?? nav(id as 'chat') };
+    }),
+  }));
+}
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
   const t = useTranslations('shell.nav');
   const tp = useTranslations('marks.progress');
+  const demoSections = useDemoSections();
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
-  const sections = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
+  const demo = onlineDemo();
+  // The demo's menu is longer than most windows: it scrolls to the page that is open, so it always shows where you are.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!demo) return;
+    const box = nav.current?.parentElement;
+    const link = nav.current?.querySelector('[aria-current="page"]');
+    if (!box || !link) return;
+    const [seen, open] = [box.getBoundingClientRect(), link.getBoundingClientRect()];
+    // Two rows of room below: "More pages below" (MenuBelow.tsx) may still appear there and takes them.
+    if (open.bottom + 2 * open.height > seen.bottom || open.top < seen.top) box.scrollTop += open.top - seen.top - seen.height / 2;
+  }, [demo, pathname]);
+  const product = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
     const extra: NavItem[] = [
       { id: 'chat', label: t('chat'), href: '/chat/' },
@@ -70,21 +167,22 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };
   });
-  const hasRecords = sections.some((s) => s.id === 'records');
+  const sections = demo ? demoSections() : product.map((s) => ({ ...s, heading: t(`sections.${s.id}`) }));
+  const hasRecords = demo || sections.some((s) => (s.id as string) === 'records');
   // The plan status: the current build stage, or "Live" once every stage is done.
   const step = stageProgress(buildState);
   const live = step >= BUILD_STAGES.length;
   const stage = BUILD_STAGES[Math.min(step, BUILD_STAGES.length - 1)]!;
   return (
-    <nav aria-label={t('label')} className={styles.nav}>
+    <nav ref={nav} aria-label={t('label')} className={styles.nav}>
       {sections.map((s) => (
         <section key={s.id} aria-labelledby={`nav-${s.id}`} className={styles.navSection}>
           <h2 id={`nav-${s.id}`} className={styles.navHeading}>
-            {t(`sections.${s.id}`)}
+            {s.heading}
           </h2>
           <ul className={styles.navList}>
             {s.items.map((i) => {
-              const current = isCurrent(i, pathname);
+              const current = demo ? demoPageOf(pathname) === demoPageOf(i.href) : isCurrent(i, pathname);
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}

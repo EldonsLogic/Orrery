@@ -9,9 +9,11 @@ import { createBrandingController } from '../../../settings/branding/controller'
 import { createFakeBrandingPort, type BrandingPort, type BrandingSettings } from '../../../settings/branding/port';
 import { FAVICON_WARNING_KEY, faviconPlan } from '../../../settings/branding/favicon';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
+import { pick } from '../../../blueprint/format';
 import { plainText } from '../../../factory/text';
 import { cx } from '../../../ui/cx';
 import button from '../../../ui/Button.module.css';
+import { onlineDemo } from '../../../lib/live';
 import { callerOf } from '../../../lib/session';
 import { useSession } from '../../shell/SessionProvider';
 import styles from './BrandingScreen.module.css';
@@ -26,6 +28,7 @@ const tileVars = (theme: Theme) =>
 export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => BrandingPort }) {
   const { session } = useSession();
   const t = useTranslations('branding');
+  const locale = useLocale();
   const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
   // One port per workspace: nothing loaded or saved for one tenant can reach another.
   const port = useMemo(() => (tenantId === null ? null : (portFor ?? (() => createFakeBrandingPort()))(tenantId)), [tenantId, portFor]);
@@ -41,13 +44,15 @@ export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => Br
     );
   }
   // The key throws the editor's state away on a workspace switch.
-  // The tab icon letter comes from the workspace name, never the person's name.
-  const workspaceName = session.memberships.find((m) => m.tenantId === tenantId)?.name ?? '';
+  // The tab icon letter comes from the workspace name, never the person's name. The online demo shows a sample company.
+  const workspaceName = onlineDemo() ? pick(fixtureBlueprint.company.tradeName, locale, '') : (session.memberships.find((m) => m.tenantId === tenantId)?.name ?? '');
   return <BrandingEditor key={tenantId} port={port} initial={null} workspaceName={workspaceName} />;
 }
 
 export function BrandingEditor({ port, initial, workspaceName = '' }: { port: BrandingPort; initial: BrandingSettings | null; workspaceName?: string }) {
   const t = useTranslations('branding');
+  const tg = useTranslations('shell.group');
+  const saved = onlineDemo() ? tg('notSaved') : t('saved'); // the online judge demo keeps nothing of it (WEB-062)
   const tr = t as unknown as Translate;
   const locale = useLocale();
   const nf = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
@@ -220,7 +225,7 @@ export function BrandingEditor({ port, initial, workspaceName = '' }: { port: Br
                 </div>
                 <p id={`${logoId}-hint`} className={styles.settingBody}>{t('logo.hint')}</p>
                 {logoError ? <p id={`${logoId}-error`} role="alert" className={styles.fileError}>{t(`logo.${logoError}`)}</p> : null}
-                {logo ? <Alert tone="info">{t('logo.pending', { name: plainText(logo.fileName, 80) })}</Alert> : null}
+                {logo ? <Alert tone="info">{onlineDemo() ? tg('notSent', { name: plainText(logo.fileName, 80) }) : t('logo.pending', { name: plainText(logo.fileName, 80) })}</Alert> : null}
               </div>
             </div>
             {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
@@ -232,7 +237,7 @@ export function BrandingEditor({ port, initial, workspaceName = '' }: { port: Br
               </Button>
             </div>
             <div aria-live="polite">
-              {status === 'saved' ? <Alert tone="success">{t('saved')}</Alert> : null}
+              {status === 'saved' ? <Alert tone={onlineDemo() ? 'info' : 'success'}>{saved}</Alert> : null}
               {status === 'forbidden' ? <Alert tone="danger">{t('errForbidden')}</Alert> : null}
               {status === 'invalid' ? <Alert tone="danger">{t('errInvalid')}</Alert> : null}
               {status === 'failed' ? <Alert tone="danger">{t('errFailed')}</Alert> : null}

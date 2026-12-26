@@ -15,7 +15,7 @@ const LISTS = ['sections', 'confirmations', 'decisions', 'blockers', 'history'] 
 const reviewShape = (v: unknown): v is ReviewModel => {
   if (typeof v !== 'object' || v === null) return false;
   const o = v as Record<string, unknown>;
-  return LISTS.every((k) => Array.isArray(o[k])) && (o.sections as { id?: unknown }[]).every((s) => SECTIONS.includes(s?.id as string));
+  return LISTS.every((k) => Array.isArray(o[k])) && (o.samples === undefined || Array.isArray(o.samples)) && (o.sections as { id?: unknown }[]).every((s) => SECTIONS.includes(s?.id as string));
 };
 
 export async function fetchReview(live: LiveServices, signal?: AbortSignal): Promise<LiveReview> {
@@ -39,7 +39,13 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
 }
 
 const CODE = /^[0-9]{6,8}$/;
-const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked|session_expired)$/;
+
+/** The words of a refusal, taken only when both languages are there. */
+const words = (v: unknown): { en: string; ar: string } | undefined => {
+  const o = v as { en?: unknown; ar?: unknown } | null | undefined;
+  return typeof o?.en === 'string' && typeof o.ar === 'string' && o.en && o.ar ? { en: o.en, ar: o.ar } : undefined;
+};
+const ERROR = /^(OA-[0-9]{3}|busy|plan_not_ready|no_effect|step_up_failed|step_up_locked|session_expired)$/;
 
 /**
  * The port for the live screen. `code()` is the one-time code the owner typed from their authenticator app: it goes in
@@ -60,10 +66,13 @@ export function livePort(live: LiveServices, code: () => string): ApprovalPort {
           credentials,
           redirect: 'error',
         });
-        const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown } } | null;
+        const body = (await res.json().catch(() => null)) as { ok?: unknown; error?: { code?: unknown; message?: unknown; question?: unknown } } | null;
         if (res.ok && body?.ok === true) return { ok: true };
         const c = body?.error?.code;
-        return { ok: false, code: typeof c === 'string' && ERROR.test(c) ? c : 'generic' };
+        if (typeof c !== 'string' || !ERROR.test(c)) return { ok: false, code: 'generic' };
+        const message = words(body?.error?.message);
+        const question = body?.error?.question;
+        return { ok: false, code: c, ...(message ? { message } : {}), ...(typeof question === 'string' && question ? { question } : {}) };
       } catch {
         return { ok: false, code: 'generic' };
       }

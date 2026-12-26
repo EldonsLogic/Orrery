@@ -266,13 +266,13 @@ def sample_month(blueprint: dict) -> dict:
 
     billed = {i["id"]: i for i in invoices}
     originals = {i["id"]: d(i["expected"]["total"]) for i in market["sales_invoices"]}
-    payments = []
+    payments, methods = [], {o["value"] for o in month.entities.get("payment", {}).get("method", {}).get("options", [])}
     for n, p in enumerate(market["payments"]):
         total = month.total(billed[p["sales_invoice"]]["lines"])
         share = min(d(p["amount"]) / originals[p["sales_invoice"]], Decimal(1))  # part paid stays part paid
         payments.append({"id": p["id"], "date": _workday(p["posting_date"], month.weekend), "party": p["customer"], "lines": [],
                          "against": p["sales_invoice"], "amount": _value(month.rounded(total * share)), "payment_type": "receive",
-                         "method": p["method"] if code == "SA" or p["method"] != "mada" else "cheque",
+                         "method": p["method"] if not methods or p["method"] in methods else "cheque",
                          "bank_reference": p["bank_reference"]})
     if "purchase_invoice" in month.entities:
         payments.append(supplier_payment(f"PAY-{len(payments) + 1:04d}", bills[0], _value(month.total(bills[0]["lines"])),

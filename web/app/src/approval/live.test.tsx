@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import ApprovalPage from '../app/(app)/approval/page';
-import { fixtureReview } from './fixture';
+import { fixtureBlockedReview, fixtureReview } from './fixture';
 import { fetchReview, livePort } from './live';
 import type { DecisionRequest } from './types';
 
@@ -58,6 +58,7 @@ describe('fetchReview', () => {
     ['an unknown status', answer({ status: 'approved' })],
     ['a view without its parts', answer({ status: 'review', view: { sections: [] } })],
     ['an unknown section', answer({ status: 'review', view: { ...fixtureReview, sections: [{ id: 'other' }] } })],
+    ['sample parts that are no list', answer({ status: 'review', view: { ...fixtureReview, samples: 'compliance.zatca_sa' } })],
     ['a network error', vi.fn(async () => Promise.reject(new Error('down')))],
   ])('is an error on %s', async (_, fetch) => {
     vi.stubGlobal('fetch', fetch);
@@ -211,6 +212,7 @@ describe('approval page in live mode', () => {
       const { m } = await send('OA-005', () => new Response(JSON.stringify({ status: 'review', view: approvedView })));
       expect(host!.querySelector('h1')!.textContent).toBe(m.ui.approvedTitle);
       expect(host!.textContent).not.toContain(m.error['OA-005']);
+      expect(host!.textContent).toContain(m.try.title);
       expect(document.activeElement).toBe(host!.querySelector('h1'));
     });
     it.each([
@@ -344,13 +346,13 @@ describe('approval page in live mode', () => {
 
   describe('the parts of the online demo', () => {
     /** The plan from the local host or the online demo, which also has a test phone and a next step. */
-    async function show(view: unknown, online: boolean) {
+    async function show(view: unknown, online: boolean, locale: 'ar' | 'en' = 'en') {
       vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', online ? '1' : '');
       const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
         url.endsWith('/demo/next') ? { next: ['practice'] } : url.endsWith('/demo/phone') ? { code: '123456', seconds: 30 } : { status: 'review', view },
       )));
       vi.stubGlobal('fetch', fetch);
-      await mount();
+      await mount(locale);
       return () => fetch.mock.calls.map(([url]) => url).filter((url) => url.includes('/v1/demo/'));
     }
     it.each([true, false])('shows the test phone with the code field only in the online demo (online: %s)', async (online) => {
@@ -360,6 +362,39 @@ describe('approval page in live mode', () => {
       expect(host!.querySelector('#oa-step-up-code')).not.toBeNull();
       expect(host!.querySelector('#test-phone-title') !== null).toBe(online);
       expect(asked()).toEqual(online ? ['/v1/demo/phone'] : []);
+    });
+    it.each([['en', true], ['ar', true], ['en', false]] as const)('says at once what a judge can do with a plan that cannot go live yet, in the online demo only (%s, online: %s)', async (locale, online) => {
+      const m = messages[locale];
+      const sections = fixtureReview.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      await show({ ...fixtureReview, sections }, online, locale);
+      const glance = host!.querySelector('section[aria-labelledby="oa-glance"]')!.textContent!;
+      const gaps = host!.querySelector('section[aria-labelledby="oa-gaps"] [role="note"]')!.textContent!;
+      expect(glance.includes(m.ownerApproval.gaps.blocks_production_short + m.demo.draft)).toBe(online); // nothing between them
+      expect(gaps).toBe(m.ownerApproval.gaps.blocks_production + (online ? m.demo.draft : ''));
+      expect(glance).toContain(m.ownerApproval.gaps.blocks_production_short);
+    });
+    it.each([
+      ['of a plan that waits', fixtureReview, true],
+      ['of an approved plan that a second owner may still decide on', { ...fixtureReview, state: approvedView.state }, false],
+      ['to a person who may not decide', off, false],
+      ['when only the approval is off', fixtureBlockedReview, false],
+    ] as const)('that sentence stands there only for who can approve now: %s', async (_, view, said) => {
+      const sections = view.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      await show({ ...view, sections }, true);
+      expect(host!.querySelector('section[aria-labelledby="oa-gaps"] [role="note"]')!.textContent).toContain(messages.en.ownerApproval.gaps.blocks_production.split(':')[0]); // the sentence beside it stands there
+      expect(host!.textContent!.includes(messages.en.demo.draft)).toBe(said);
+    });
+    it('no longer says it once the plan changed or the decision is sent', async () => {
+      const sections = fixtureReview.sections.map((x) => (x.id === 'gaps' ? { ...x, blocksProductionKey: 'oa.gaps.blocks_production' } : x));
+      const view = { ...fixtureReview, sections };
+      for (const reply of [() => new Response('{"error":{"code":"OA-006"}}', { status: 409 }), () => new Response(JSON.stringify({ ok: true }))]) {
+        vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision') ? reply() : new Response(JSON.stringify({ status: 'review', view })))));
+        await openApprove();
+        expect(host!.textContent).toContain(messages.en.demo.draft);
+        await sendCode();
+        expect(host!.textContent).not.toContain(messages.en.demo.draft);
+      }
     });
     it.each([true, false])('shows the way on from an approved plan only in the online demo (online: %s)', async (online) => {
       const asked = await show(approvedView, online);
@@ -391,13 +426,14 @@ describe('approval page in live mode', () => {
   });
 
   it.each([
-    ['en', 'AED 2,000 a month, planned'], ['ar', '\u2066AED\u00a02,000\u2069 شهريًا (سعر مخطط له)'],
-  ] as const)('shows the planned price and no other amount (%s)', async (locale, price) => {
+    ['en', 'AED 2,000 a month, planned, before VAT. This is not a final offer.'], ['ar', '\u2066AED\u00a02,000\u2069 شهريًا قبل الضريبة (سعر مخطط له). هذا ليس عرضًا نهائيًا.'],
+  ] as const)('shows the planned price before VAT, that it is no final offer, and no other amount (%s)', async (locale, price) => {
     const sections = fixtureReview.sections.map((s) => (s.id === 'cost' ? { id: 'cost', labelKey: s.labelKey, plannedKey: 'oa.cost.planned' } : s));
     vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
     await mount(locale);
     const section = host!.querySelector('section[aria-labelledby="oa-cost"]')!;
-    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price);
+    // The sample company is Saudi: beside the price it says why that price is in dirhams.
+    expect(section.textContent).toBe(messages[locale].ownerApproval.section.cost + price + messages[locale].ownerApproval.ui.priceInDirhams);
   });
 
   it.each(['en', 'ar'] as const)('says an open part in plain words and still shows one it has no words for (%s)', async (locale) => {
@@ -446,5 +482,56 @@ describe('approval page in live mode', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await mount()).toContain(messages.en.ownerApproval.live.error);
     vi.restoreAllMocks();
+  });
+});
+
+describe('a decision the service answers with its own words (F1)', () => {
+  const said = { en: 'Nothing was approved. Your plan is missing an answer.', ar: 'لم يُعتمد شيء. تنقص خطتك إجابة.' };
+  const notReady = { code: 'plan_not_ready', question: 'q_vat_number', message: said };
+
+  it.each(['plan_not_ready', 'no_effect'])('keeps the code and the words of %s', async (code) => {
+    vi.stubGlobal('fetch', answer({ error: { ...notReady, code } }, 409));
+    expect(await livePort(live, () => '123456').decide(req)).toEqual({ ok: false, code, message: said, question: 'q_vat_number' });
+  });
+
+  it('takes no words that are not in both languages', async () => {
+    vi.stubGlobal('fetch', answer({ error: { code: 'no_effect', message: { en: 'only one' } } }, 409));
+    expect(await livePort(live, () => '123456').decide(req)).toEqual({ ok: false, code: 'no_effect' });
+  });
+
+  it.each(['en', 'ar'] as const)('shows them, with a way to the chat (%s)', async (locale) => {
+    const m = messages[locale].ownerApproval;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/decision')
+      ? new Response(JSON.stringify({ error: notReady }), { status: 409 })
+      : new Response(JSON.stringify({ status: 'review', view: fixtureReview })))));
+    await mount(locale);
+    const press = (label: string) => act(async () => [...host!.querySelectorAll('button')].find((b) => b.textContent!.includes(label))!.click());
+    await press(m.decision.approve);
+    for (const c of host!.querySelectorAll<HTMLInputElement>('fieldset input')) await act(async () => c.click());
+    const field = host!.querySelector<HTMLInputElement>('#oa-step-up-code')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '123456');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(m.ui.submit.replace('{decision}', m.decision.approve));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    const refused = host!.querySelector('#oa-refused')!;
+    expect(refused.textContent).toContain(said[locale]);
+    expect(refused.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+    expect(refused.querySelector('a')!.textContent).toBe(m.live.toChat);
+  });
+
+  it.each(['en', 'ar'] as const)('says of an answer with no words that nothing was approved (%s)', (locale) => {
+    expect(messages[locale].ownerApproval.error['OA-015']).toBe(locale === 'en'
+      ? 'Your decision did not go through, and nothing was approved. Open the plan again to see where it stands.'
+      : 'لم يُنفَّذ قرارك، ولم يُعتمد شيء. افتح الخطة من جديد لترى وضعها الآن.');
+  });
+
+  it.each(['en', 'ar'] as const)('says an unchecked part in its own sentence, as an uncovered one (%s)', async (locale) => {
+    const items = [{ kindKey: 'oa.gap.kind.compliance', status: 'not_analysed', statusKey: 'oa.gap.status.not_analysed', ref: 'vat.sa' }];
+    const sections = fixtureReview.sections.map((s) => (s.id === 'gaps' ? { ...s, items } : s));
+    vi.stubGlobal('fetch', answer({ status: 'review', view: { ...fixtureReview, sections } }));
+    const text = await mount(locale);
+    expect(text).toContain(messages[locale].ownerApproval.gap.item.vat.sa);
   });
 });

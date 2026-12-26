@@ -26,6 +26,8 @@ type Props = {
   initialChoice?: DecisionKey | null;
   /** Where each line came from; null when the host could not say, absent when it has no such list. */
   origins?: Origins | null;
+  /** What the owner can do now with a plan that cannot go live yet, said right after that sentence. */
+  draftNote?: string;
   /** What the plan lacks for the owner's kind of business: read after the summary and before the decision. */
   beforePlan?: ReactNode;
   /** What the host says about its list of covered items. */
@@ -63,10 +65,11 @@ export function OwnerApprovalView(props: Props) {
   return <ApprovalScreen key={JSON.stringify([v.tenantId, v.blueprintId, v.blueprintDigest, v.quoteDigest])} {...props} />;
 }
 
-function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan, coverageNote, stepUp, approved }: Props) {
+function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, beforePlan, coverageNote, stepUp, approved }: Props) {
   const locale = useLocale();
   const t = useTranslations('ownerApproval') as unknown as Translate & { has: (k: string) => boolean };
   const to = useTranslations('planOrigins');
+  const tb = useTranslations('practice.build');
   const say = (key: string, values?: Record<string, string | number>) => {
     const p = messagePath(key);
     return t.has(p) ? t(p, values) : t('ui.unknownLabel');
@@ -105,6 +108,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const undecided = !settled && !isApproved;
   const mine = status.kind === 'done' || view.blockers.some((b) => b.key === 'already_decided');
   const mayDecide = status.kind !== 'done' && view.decisions.some((d) => d.allowed);
+  const canDraft = !!draftNote && undecided && !stale && status.kind !== 'done' && view.decisions.some((d) => d.key === 'approve' && d.allowed);
   const closed = settled !== null && !mayDecide;
   const next = isApproved && !mayDecide ? approved : null; // a second owner may still decide on an approved plan
   const [sent, setSent] = useState<DecisionKey | null>(null); // the choice on the form may move on after a refusal
@@ -127,7 +131,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   }, [status, view.state.value]);
   const ready = !!form && buildRequest(view, form) !== null && !sending && !stale;
   // Beside the send button while the form is open, where the owner is looking; otherwise at the top of the section.
-  const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic')} /> : null;
+  const refused = status.kind === 'error' ? <Alert ref={refusal} id="oa-refused" tabIndex={-1} tone="danger" title={status.message?.[locale === 'ar' ? 'ar' : 'en'] ?? (t.has(`error.${status.code}`) ? t(`error.${status.code}`) : t('error.generic'))}>
+    {status.question ? <p><Link href="/chat/" className={styles.jump}>{t('live.toChat')}</Link></p> : null}
+  </Alert> : null;
   // The form opens under the choice, on a phone mostly out of sight: it comes in from its top, also when the page opens on
   // a choice. The focus goes to the first thing to do in it only when the owner chose.
   const formBox = useRef<HTMLDivElement>(null);
@@ -167,6 +173,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const KIND: Record<string, string> = { entity: 'entity', approverRole: 'role', escalateToRole: 'role', roles: 'role', values: 'location' };
   const plain = (key: string, v: string) => (KIND[key] ? labelOf(KIND[key], v) : ours(`value.${key}`, v)) || v;
   const itemName = (it: { kind: string; id: string; labels: Loc }) => loc(it.labels) || (it.kind === 'component' ? ours('module', it.id) : '');
+  /** Behind a part that is only a sample: the same mark as in the build list of the practice company. */
+  const sample = (kind: string, id: string) => (kind === 'component' && view.samples?.includes(id) ? ` ${tb('sample')}` : '');
   // the id is shown only where the name alone does not tell which item it is
   const needsId = (it: { kind: string; id: string; labels: Loc }) => {
     const name = itemName(it);
@@ -218,11 +226,15 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
     <>
       {itemName(it) ? <bdi className={styles.name}>{itemName(it)}</bdi> : null}
       {needsId(it) ? <><span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi></> : null}
+      {sample(it.kind, it.id)}
     </>
   );
   const notListed = (s: SummarySection) => <p className={styles.muted}>{say(s.notShownNoticeKey)} {list(s.notShown.map((n) => say(n.labelKey)))}.</p>;
   const kindName = (kind: string) => (t.has(`kinds.${kind}`) ? t(`kinds.${kind}`) : say(`oa.kind.${kind}`));
 
+  /** E-invoicing is off only until the plan has its VAT number. */
+  const waitsForNumber = (s: SummarySection) =>
+    s.compliance.eInvoicingMode === 'none' && view.sections.some((x) => x.id === 'gaps' && x.items.some((g) => g.ref === 'vat.number'));
   const summary = (s: SummarySection) => (
     <>
       <p className={styles.muted}>{say(s.introKey)}</p>
@@ -252,7 +264,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
         {s.compliance.eInvoicingMode ? (
           <p className={styles.line}>
             <span className={styles.muted}>{t('ui.eInvoicing')}</span>
-            <bdi>{t.has(`ui.mode.${s.compliance.eInvoicingMode}`) ? t(`ui.mode.${s.compliance.eInvoicingMode}`) : t('ui.unknownLabel')}</bdi>
+            <bdi>{waitsForNumber(s) ? t('ui.mode.waits') : t.has(`ui.mode.${s.compliance.eInvoicingMode}`) ? t(`ui.mode.${s.compliance.eInvoicingMode}`) : t('ui.unknownLabel')}</bdi>
           </p>
         ) : null}
       </Card>
@@ -330,12 +342,12 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   const inWords = (kind: string, ref: string) => {
     const it = planItems.find((x) => x.kind === kind && x.id === ref);
     const own = it ? itemName(it) : kind === 'component' ? ours('module', ref) : '';
-    return own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`);
+    return (own ? `${say(`oa.gap.kind.${kind}`)}: ${isolate(own)}` : say(`oa.gap.kind.${kind}`)) + sample(kind, ref);
   };
   const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
   const gapRow = ([g, ...same]: GapLine) => {
     const short = gapWords('gap.short', g.ref);
-    const sentence = g.status === 'uncovered' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
+    const sentence = g.status !== 'partial' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
     return <>{sentence ?? inWords(gapKind(g), g.ref)}{same.length > 0 ? <span className={styles.muted}> {t('gap.both')}</span> : null}</>;
   };
   const gapCounts = (s: GapsSection) => {
@@ -364,7 +376,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   };
   const gaps = (s: GapsSection) => (
     <>
-      {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, !undecided)} /> : null}
+      {s.blocksProductionKey ? <Alert tone="warning" role="note" title={notLive(s, !undecided)}>{canDraft ? <p>{draftNote}</p> : null}</Alert> : null}
       {coverageNote ? <p className={styles.text}>{coverageNote}</p> : null}
       <p className={styles.text}>{gapCounts(s)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
@@ -403,11 +415,18 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
   /** One part of the plan in a line or two: what the owner should know of it before deciding. */
   const inShort = (s: ReviewModel['sections'][number]) =>
     s.id === 'summary' ? tally(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${kindName(k)} ${n}`))
-      : s.id === 'cost' ? ('plannedKey' in s ? say(s.plannedKey) : priced(s))
-      : s.id === 'simulation' ? <>{say(s.introKey)}<p className={styles.muted}>{say(s.noticeKey)}</p></>
-      : <>{gapCounts(s)}{[notLive(s, true), missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
+      : s.id === 'cost' ? ('plannedKey' in s ? <>{say(s.plannedKey)}{inDirhams}</> : priced(s))
+      : s.id === 'simulation' ? <>{say(s.introKey)}{practiceOnly}<p className={styles.muted}>{say(s.noticeKey)}</p></>
+      : <>{gapCounts(s)}{[notLive(s, true), s.blocksProductionKey && canDraft ? draftNote : null, missing(s), coverageNote].map((x) => (x ? <p key={x} className={styles.muted}>{x}</p> : null))}</>;
   const whole = view.sections.find((s): s is SummarySection => s.id === 'summary');
   const company = whole?.company;
+  // The one planned price is in dirhams wherever the company is: said, never converted.
+  const country = whole?.compliance.country ?? '';
+  const inDirhams = /^[A-Z]{2}$/.test(country) && country !== 'AE' ? <p className={styles.muted}>{t('ui.priceInDirhams')}</p> : null;
+  // The test month runs in the practice copy: it adds nothing to what the plan lacks for going live.
+  const lacking = view.sections.some((s) => s.id === 'gaps' && s.blocksProductionKey);
+  const practiceOnly = lacking ? <p className={styles.muted}>{t('ui.practiceOnly')}</p> : null;
+
   const parts = [...view.sections].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   const assumed = origins?.rows.filter((r) => r.status === 'assumed').length ?? 0;
   const aboutOrigins = [assumed > 0 && t('glance.assumedMeans'), assumed > 0 && undecided && to('approving'), origins?.canCorrect && undecided && to('correct')].filter(Boolean).join(' ');
@@ -597,7 +616,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, beforePlan,
         <div key={s.id} className={styles.part}>
           <section aria-labelledby={`oa-${s.id}`} className={styles.section}>
             <h2 id={`oa-${s.id}`} tabIndex={-1} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
-            {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <p className={styles.text}>{say(s.plannedKey)}</p> : cost(s)) : s.id === 'gaps' ? gaps(s) : simulation(s)}
+            {s.id === 'summary' ? summary(s) : s.id === 'cost' ? ('plannedKey' in s ? <><p className={styles.text}>{say(s.plannedKey)}</p>{inDirhams}</> : cost(s)) : s.id === 'gaps' ? gaps(s) : <>{simulation(s)}{practiceOnly}</>}
           </section>
           {back}
         </div>

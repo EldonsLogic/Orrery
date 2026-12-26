@@ -83,6 +83,9 @@ def figures(plan, month, released=()):
     return figures_mod.figures(plan, month, released, approved_digest=digest_of(plan))
 
 
+GOODS = {"part_delivered", "delivered", "received", "invoiced"}   # what an order can be past its approval
+
+
 def by_metric(rows) -> dict:
     return {r["metric_id"]: r["value"] for r in rows}
 
@@ -106,11 +109,12 @@ def check_agreement(plan, month, released):
     home_waiting = next(k for k in out["home"]["kpis"] if k["id"] == "sales_month").get("waiting", {"amount": "0"})
     assert Decimal(home_waiting["amount"]) == want["sales_waiting"]
     assert Decimal(kpis["sales_month"]["amount"]) + Decimal(home_waiting["amount"]) == Decimal(rows["sales_net"]["expected"])
-    for home in homes.values():   # an order is never "entered"
+    for home in homes.values():   # which state a document has is worked out in test_practice_progress.py
         for record in home["recent"]:
             order = record["entity"] in ("sales_order", "purchase_order")
-            assert record["state"] in ({"waiting", "approved", "no_approval"} if order else {"waiting", "entered"})
-            assert (record["state"] == "approved") is (order and record["id"] in released)
+            assert (record["state"] == "waiting") is (record["id"] in waiting)
+            assert record["state"] in ({"waiting", "approved", "no_approval", *GOODS} if order else {"waiting", "submitted", "recorded", "part_paid", "paid"})
+            assert record["state"] != "approved" or record["id"] in released
     assert want["sales"] + want["sales_waiting"] == want["sales_all"] == Decimal(rows["sales_net"]["expected"])
     overview = by_metric(out["reports"]["results"]["sales_overview"]["rows"])
     assert overview[metric] == sales[metric] and overview["sales.order_count"] == sales["sales.order_count"]
@@ -173,6 +177,20 @@ def test_shapes_are_those_of_the_read_routes(country, currency, vat):
     assert out["standIn"] is True and out["realSystemBuilt"] is False
 
 
+@pytest.mark.parametrize("vat", [True, False])
+def test_every_amount_has_a_name_that_says_which_side_of_vat_it_is_on(vat):
+    words = [json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["practiceHome"]["metrics"] for lang in ("en", "ar")]
+    out, seen = figures(*made("ae", "AED", vat)), {}
+    for part in (*(h["figures"] for h in out["departments"]["homes"].values()), *(r["rows"] for r in out["reports"]["results"].values())):
+        seen.update({r["metric_id"]: r["label_key"].split(".")[1:] for r in part})
+    said = [{metric: names[group][name] for metric, (group, name) in seen.items()} for names in words]
+    both = {"sales.waiting", "purchasing.spend", "purchasing.waiting", "finance.receivables_outstanding", "finance.payables_outstanding",
+            "finance.receivables_total", "finance.payables_total"}
+    assert both < set(seen)
+    assert {m for m, text in said[0].items() if "VAT" in text} == ({*both, "sales.revenue_net", *(m for m in seen if m.startswith("vat."))} if vat else set())
+    assert {m for m, text in said[1].items() if "ضريبة" in text} == {m for m, text in said[0].items() if "VAT" in text}
+
+
 @pytest.mark.parametrize("country,currency,vat", COMPANIES)
 def test_what_waits_stands_beside_vat_and_the_amounts_owed(country, currency, vat):
     plan, month = made(country, currency, vat)
@@ -195,6 +213,28 @@ def test_what_waits_stands_beside_vat_and_the_amounts_owed(country, currency, va
         assert "vat.net_payable" not in seen
         kpi = next(k for k in out["home"]["kpis"] if k["id"] == "receivables")
         assert Decimal(kpi.get("waiting", {"amount": 0})["amount"]) == owed["receivables"] and ("waiting" in kpi) is bool(owed["receivables"])
+
+
+@pytest.mark.parametrize("country,currency,vat", COMPANIES)
+def test_home_and_the_practice_page_say_by_one_sum_what_customers_owe_in_the_end(country, currency, vat):
+    plan, month = made(country, currency, vat)
+    held = [h["id"] for h in practise(plan, month)["held"]]
+    payments = {p["id"]: Decimal(p["amount"]) for p in month["documents"]["payment"] if p["against"] in totals(month, "sales_invoice")}
+    invoices = sum(n + v for n, v in totals(month, "sales_invoice").values())
+    seen = set()
+    for released in ([], [i for i in held if i not in payments], [i for i in held if i != "PAY-0001"], held):
+        month_page, home = release(plan, month, released)["month"], figures(plan, month, released)["home"]
+        kpi = next(k for k in home["kpis"] if k["id"] == "receivables")
+        waits = sum(a for i, a in payments.items() if i not in released)
+        assert kpi.get("after") == month_page.get("owed") and ("after" in kpi) is bool(waits)   # nothing to explain once no payment waits
+        if waits:
+            said = {k: Decimal(v) for k, v in kpi["after"].items()}
+            shown = Decimal(kpi["value"]["amount"]) + Decimal(kpi.get("waiting", {"amount": "0"})["amount"])
+            assert said == {"sum": shown, "less": waits, "rest": invoices - sum(payments.values())} and shown - waits == said["rest"]
+            assert said["rest"] == next(Decimal(r["expected"]) for r in month_page["rows"] if r["metric"] == "receivables")
+            assert Decimal(home["cash"]["waiting"]["in"]["amount"]) == waits if "cash" in home else True
+        seen.add(bool(waits))
+    assert seen == {True, False} and "PAY-0001" in payments
 
 
 def test_vat_in_the_price_is_taken_out_of_sales():

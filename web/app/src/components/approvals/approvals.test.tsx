@@ -7,14 +7,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
 import ApprovalsPage from '../../app/(app)/approvals/page';
+import { BUSY_GAPS } from '../../demo/patient';
 import { messages, type Locale } from '../../i18n';
 import built from '../practice/fixture.json';
 import released from '../practice/fixture-released.json';
 import { PracticeScreen } from '../practice/PracticeScreen';
+import { GroupNotice } from '../shell/GroupNotice';
 import { ApprovalsScreen } from './ApprovalsScreen';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/approvals/',
   notFound: () => {
     throw new Error('not found');
   },
@@ -103,7 +107,7 @@ describe.each([['the approvals page', () => <ApprovalsScreen />], ['the practice
     expect(host.textContent).not.toContain(m.waiting.empty); // said once
     expect(button(m.waiting.approveAll)).toBeUndefined();
     const section = document.activeElement!.closest('section')!;
-    expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/']);
+    expect([...section.querySelectorAll('a')].map((a) => a.getAttribute('href')!.replace(/\/?$/, '/'))).toEqual(['/home/', '/reports/', '/departments/sales/', '/records/']);
     expect(await axeClean()).toEqual([]);
   });
 });
@@ -129,6 +133,15 @@ describe('documents that belong together', () => {
     expect(host.querySelector('#beside-SO-0012')!.textContent).toBe(w.invoiceToo.replace('{item}', invoice!.replace('-', '\u2011')));
     expect(host.querySelector('#beside-INV-0001')!.textContent).toBe(w.orderToo.replace('{item}', order!.replace('-', '\u2011')));
     expect(button(w.approveItem.replace('{item}', invoice!)).disabled).toBe(false);
+  });
+});
+
+describe('the way on to the reminders', () => {
+  it('is a link in our own link colour, so it can be read in the dark theme too', async () => {
+    await mount(<ApprovalsScreen />);
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
+    expect(link.textContent).toBe(messages.en.practiceReminders.title);
+    expect(link.className).toContain('inlineLink');
   });
 });
 
@@ -278,8 +291,21 @@ describe('the decision', () => {
 });
 
 describe('a service that is busy', () => {
+  it.each(['en', 'ar'] as const)('gets an approval once; the person reads that it is busy and may press again (%s)', async (locale) => {
+    await mount(<ApprovalsScreen />, locale);
+    let sent = 0;
+    const words = { en: 'Many people are here now.', ar: 'العرض مشغول الآن.' };
+    onRelease = () => (sent++, reply({ error: { code: 'busy', message: words } }, 429));
+    const all = messages[locale].practice.waiting.approveAll;
+    await press(all);
+    expect(sent).toBe(1);
+    expect(host.textContent).toContain(messages[locale].practice.waiting.approveAll);
+    expect(host.textContent).toContain(words[locale]);
+    expect(button(all).disabled).toBe(false);
+  });
   it('is asked again by itself, then the page offers to try again', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the longest wait
     const busy = vi.fn(async () => refusal('busy', 429, 'Many people are here now.'));
     vi.stubGlobal('fetch', busy);
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -292,8 +318,8 @@ describe('a service that is busy', () => {
     await pass(200);
     expect(busy).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain('Many people');
-    await pass(10_000);
-    expect(busy).toHaveBeenCalledTimes(4);
+    for (const gap of BUSY_GAPS.slice(1)) await pass(gap);
+    expect(busy).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
     expect(host.textContent).toContain('Many people are here now.');
     expect(host.querySelector('a[href^="/chat"]')).toBeNull();
     vi.stubGlobal('fetch', vi.fn(async () => reply(first)));
@@ -304,11 +330,12 @@ describe('a service that is busy', () => {
 });
 
 describe('whose records these are', () => {
-  it.each(['en', 'ar'] as const)('says that they are made up, with items waiting and with none (%s)', async (locale) => {
-    const said = built.notices.company[locale];
-    for (const held of [waits, []]) {
-      company = { ...first, held };
-      await mount(<ApprovalsScreen />, locale);
+  it.each(['en', 'ar'] as const)('says once that they are made up, with items waiting and with none, and also in words the frame does not know (%s)', async (locale) => {
+    const other = { en: 'Another sentence.', ar: 'جملة أخرى.' };
+    for (const [held, words] of [[waits, built.notices.company], [[], built.notices.company], [waits, other]] as const) {
+      const said = words[locale];
+      company = { ...first, held, notices: { ...first.notices, company: words } };
+      await mount(<><GroupNotice /><ApprovalsScreen /></>, locale);
       expect(host.textContent!.split(said)).toHaveLength(2); // once
       expect(host.textContent!.indexOf(said)).toBeLessThan(host.textContent!.indexOf(messages[locale].practice.waiting.title));
     }

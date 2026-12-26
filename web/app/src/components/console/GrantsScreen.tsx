@@ -16,6 +16,7 @@ import {
 import type { PortResult } from '../../console/port';
 import { MAX_REASON_LEN, MAX_SUPPORT_SECONDS } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
+import { usePersonName } from '../../console/names';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
 import { cx } from '../../ui/cx';
@@ -28,6 +29,7 @@ type Notice = { tone: 'info' | 'danger'; text: string } | null;
 export function GrantsScreen() {
   const t = useTranslations('console.grants');
   const tc = useTranslations('console');
+  const who = usePersonName();
   const { data, session, now, port } = useConsole();
   const [tenantId, setTenantId] = useState('');
   const [reason, setReason] = useState('');
@@ -57,7 +59,7 @@ export function GrantsScreen() {
   type Row = GrantRow;
   const cols = (kind: 'pending' | 'approved' | 'closed') => [
     { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => <LangText text={tenantName(r.grant.tenantId)} /> },
-    { key: 'staff', header: t('col.staff'), render: (r: Row) => <bdi dir="ltr">{r.grant.staffId}</bdi> },
+    { key: 'staff', header: t('col.staff'), render: (r: Row) => <bdi>{who(r.grant.staffId)}</bdi> },
     { key: 'scope', header: t('col.scope'), render: (r: Row) => r.grant.scope.map((s) => tc(`scope.${s}`)).join(', ') },
     { key: 'reason', header: t('col.reason'), render: (r: Row) => <LangText text={r.grant.reason} /> },
     kind === 'approved'

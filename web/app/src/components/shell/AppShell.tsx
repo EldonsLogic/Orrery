@@ -6,6 +6,7 @@ import { Alert, Button, Icon } from '../../ui';
 import { inertOutside } from '../../ui/inert';
 import { LoadingMark } from '../marks/LoadingMark';
 import { SideNav } from './SideNav';
+import { MenuBelow } from './MenuBelow';
 import { UserMenu } from './UserMenu';
 import { LanguageSwitch } from './LanguageSwitch';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -17,14 +18,18 @@ import { usesDrawer, usesRail } from '../../lib/viewport';
 import { dockShown, keyboardOpen } from '../../lib/dock';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import { demoPageOf } from '../../lib/demoPages';
 import styles from './Shell.module.css';
 
 /**
  * Top bar, side navigation (a drawer on narrow screens), skip link and the single main landmark. Pages inside render no <main>.
  * The top bar, navigation and the phone "Ask Seshna" dock are glass chrome (styles/foundation.css); content stays solid.
  */
-export function AppShell({ children, brand, updatesPort }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort }) {
+export function AppShell({ children, brand, updatesPort, demoNotice }: { children: ReactNode; brand?: ReactNode; updatesPort?: UpdatesPort; /** Set only by the online judge demo (ADR-0141): its notice, and a top bar without the sample account. */ demoNotice?: ReactNode }) {
+  const demo = demoNotice !== undefined;
   const t = useTranslations('shell');
+  const bell = useTranslations('demoNotifications');
+  const ask = useTranslations('practiceAsk');
   const pathname = usePathname() ?? '';
   const { session, switchFailed, dismissError, retry } = useSession();
   const [drawer, setDrawer] = useState(false);
@@ -35,7 +40,10 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
   const toggle = useRef<HTMLButtonElement>(null);
   const railToggle = useRef<HTMLButtonElement>(null);
   const navWrap = useRef<HTMLDivElement>(null);
+  const navInner = useRef<HTMLDivElement>(null);
   const onChat = pathname.startsWith('/chat');
+  // On the pages of the practice company the dock asks about its figures; elsewhere it opens the interview.
+  const askFigures = demo && demoPageOf(pathname)?.group === 'practice';
   const reportInlineAsk = useCallback((inView: boolean) => setInlineAsk(inView), []);
 
   useEffect(() => {
@@ -147,8 +155,18 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
 
   const { claims, memberships, displayName } = session;
   const noWorkspace = !memberships.some((m) => m.status === 'active');
+  const menu = (
+    <SideNav
+      claims={claims}
+      buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
+      onNavigate={() => {
+        setDrawer(false);
+        setRail(false);
+      }}
+    />
+  );
   return (
-    <UpdatesProvider port={updatesPort} enabled={!noWorkspace}>
+    <UpdatesProvider port={updatesPort} enabled={!noWorkspace && !demo}>
       <div className={styles.root}>
         {skip}
         <header className={styles.topBar}>
@@ -164,17 +182,21 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
             <span className={styles.switcherLabel}>{t('nav.toggle')}</span>
           </button>
           {brand ? (
-            <Link href="/home/" className={styles.brand} aria-label={t('nav.home')}>
+            <Link href={demo ? '/chat/' : '/home/'} className={styles.brand} aria-label={demo ? t('nav.chat') : t('nav.home')}>
               {brand}
             </Link>
           ) : null}
-          <WorkspaceSwitcher claims={claims} memberships={memberships} />
-          <UnreadLink />
-          <LanguageSwitch />
-          <UserMenu displayName={displayName} claims={claims} />
+          {demo ? <span className={styles.demoGap} /> : <WorkspaceSwitcher claims={claims} memberships={memberships} />}
+          {demo ? (
+            <Link href="/notifications/" className={styles.bell} aria-label={bell('title')}>
+              <Icon name="bell" size="md" />
+            </Link>
+          ) : <UnreadLink />}
+          <LanguageSwitch always={demo} />
+          {demo ? null : <UserMenu displayName={displayName} claims={claims} />}
         </header>
         <div className={styles.body}>
-          <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
+          <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={demo ? 'full' : rail ? 'expanded' : 'collapsed'}>
             <div className={styles.navInner}>
               <button
                 ref={railToggle}
@@ -187,17 +209,17 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
                 <Icon name={rail ? 'railCollapse' : 'railExpand'} size="md" />
                 <span className={styles.switcherLabel}>{t(rail ? 'nav.collapse' : 'nav.expand')}</span>
               </button>
-              <SideNav
-                claims={claims}
-                buildState={memberships.find((m) => m.tenantId === claims.tenantId)?.buildState}
-                onNavigate={() => {
-                  setDrawer(false);
-                  setRail(false);
-                }}
-              />
+              {/* The demo's menu scrolls in a box of its own, so the button below it covers no page of the menu. */}
+              {demo ? (
+                <>
+                  <div ref={navInner} className={styles.navScroll}>{menu}</div>
+                  <MenuBelow box={navInner} />
+                </>
+              ) : menu}
             </div>
           </div>
-          <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} inert={drawer}>
+          <main id="main" tabIndex={-1} className={styles.main} data-screen={onChat ? 'chat' : undefined} data-notice={demo || undefined} inert={drawer}>
+            {demoNotice}
             {switchFailed ? (
               <Alert tone="danger" title={t('workspace.failedTitle')}>
                 <p>{t('workspace.failedBody')}</p>
@@ -221,13 +243,13 @@ export function AppShell({ children, brand, updatesPort }: { children: ReactNode
         </div>
         {onChat ? null : (
           <nav
-            aria-label={t('dock.label')}
+            aria-label={askFigures ? ask('title') : t('dock.label')}
             className={styles.dock}
             data-hidden={dockShown({ onChat, keyboard, inlineAskInView: inlineAsk }) ? undefined : 'true'}
             inert={drawer || keyboard || inlineAsk}
           >
-            <Link href="/chat/" className={styles.dockLink}>
-              <span>{t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
+            <Link href={askFigures ? '/ask/' : '/chat/'} className={styles.dockLink}>
+              <span>{askFigures ? ask('title') : t.rich('dock.ask', { brand: (c) => <bdi>{c}</bdi> })}</span>
             </Link>
           </nav>
         )}

@@ -24,7 +24,7 @@ function mount({ initial = templates[0]!, roleIds = ['owner'], locale = 'en' as 
 }
 function show(initial = templates[0]!, roleIds = ['owner'], locale: 'ar' | 'en' = 'en') {
   act(() => root!.render(
-    <NextIntlClientProvider locale={locale} messages={{ emailBuilder: (locale === 'ar' ? ar : en).emailBuilder }} timeZone="UTC">
+    <NextIntlClientProvider locale={locale} messages={{ emailBuilder: (locale === 'ar' ? ar : en).emailBuilder, shell: (locale === 'ar' ? ar : en).shell }} timeZone="UTC">
       <Builder initial={initial} userName="Sample Person" roleIds={roleIds} />
     </NextIntlClientProvider>,
   ));

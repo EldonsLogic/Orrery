@@ -10,6 +10,7 @@ from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
+VAT_NUMBER = "q_vat_number"
 # Defaults that name a rule of the template or country pack rather than a value to send to the instantiator.
 SENTINELS = {"country_pack"}
 
@@ -108,10 +109,16 @@ class Interviewer:
         return (self._val(s, "q_vat_registered", "vat_registered") is False
                 or not instantiate_module().vat_applies(self._val(s, "q_country", "country")))
 
+    def number_needed(self, s: Session) -> bool:
+        """The company is registered for VAT, its country's e-invoicing needs the VAT number, and there is none yet."""
+        return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True
+                and instantiate_module().number_first(self._val(s, "q_country", "country")))
+
     # ------------------------------------------------------------------ owner turn
     def answer(self, s: Session, owner_text: str, qid: Optional[str] = None, sure: bool = True) -> TurnResult:
-        """Process one owner message for the current question, or for `qid` (a correction). With `sure=False` what was
-        read is kept with the owner's words and waits for a yes."""
+        """Process one owner message for the current question, or for `qid` (a correction). What code or a sure model reads counts
+        at once; the owner sees it again on the plan page and the approval page. What the model is not sure of waits for a yes.
+        With `sure=False` all of it is kept with the owner's words and waits for a yes."""
         qid = qid or s.current
         q = self.catalog.get(qid) if qid else None
         if q is None:
@@ -174,9 +181,11 @@ class Interviewer:
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
-        """The owner takes the usual setting for every open optional question; one with no usual setting stays open."""
+        """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
+        the plan needs is asked for first: only at its own question does this reply leave it open too."""
+        ask = s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries and self.number_needed(s)
         for q in self.catalog.questions:
-            if q.id not in s.answers and not q.required:
+            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
                 self._use_default(s, q, [])
                 if q.id not in s.answers:
                     s.retries[q.id] = self.max_retries + 1
@@ -279,8 +288,14 @@ class Interviewer:
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **_said(quote, around)}
-        s.retries.pop(q.id, None)
+        self._asked_anew(s, q.id)
         return True
+
+    def _asked_anew(self, s: Session, qid: str) -> None:
+        """Earlier failed answers no longer count. A question that the owner left open stays so, also when they take back what they said
+        later: a finished plan is not opened by that."""
+        if s.retries.get(qid, 0) <= self.max_retries:
+            s.retries.pop(qid, None)
 
     def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
@@ -298,7 +313,7 @@ class Interviewer:
         if not a or a["status"] != "proposed":
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
-        s.retries.pop(qid, None)
+        self._asked_anew(s, qid)
         self._advance(s)
 
     @staticmethod

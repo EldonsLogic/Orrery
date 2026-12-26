@@ -70,7 +70,11 @@ class Session:
                 if q is None or not isinstance(a, dict) or a.get("status") not in STATUSES \
                         or a.get("source") not in SOURCES:
                     raise SessionInvalid(f"bad answer record {qid!r}")
-                answers[qid] = {"values": validate_values(q, a.get("values")), "source": a["source"],
+                # a usual setting may be a marker such as "country_pack", which no typed answer may be
+                usual = a["status"] == "default" and a["source"] == "template" and len(q.keys) == 1 \
+                    and q.default is not None and a.get("values") == {q.keys[0]: q.default}
+                answers[qid] = {"values": {q.keys[0]: q.default} if usual else validate_values(q, a.get("values")),
+                                "source": a["source"],
                                 "status": a["status"], **({"doc": str(a["doc"])[:80]} if a.get("doc") else {}),
                                 **_words(a)}
             pending = {}

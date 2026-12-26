@@ -88,11 +88,23 @@
   cursor: pointer;
 }
 
+.bell {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: var(--touch-target);
+  min-block-size: var(--touch-target);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+}
+
+.bell:hover,
 .menuButton:hover {
   background: var(--state-hover);
 }
 
 .menuButton:focus-visible,
+.bell:focus-visible,
 .railToggle:focus-visible,
 .userButton:focus-visible,
 .switchButton:focus-visible,
@@ -509,6 +521,11 @@
   padding-inline: max(var(--page-pad), var(--safe-inline));
 }
 
+.main[data-notice='true'] {
+  /* The online demo's one-line notice above the page (Demo.module.css), so the empty chat still fits the window. */
+  --above-page: calc(var(--control-sm) + var(--space-2) + var(--border-width));
+}
+
 .main:focus {
   outline: none;
 }
@@ -522,6 +539,10 @@
   isolation: isolate;
   max-inline-size: var(--page-max);
   margin-inline: auto;
+}
+
+.demoGap {
+  flex: 1 1 auto;
 }
 
 .stateMain {
@@ -610,10 +631,8 @@
 
 @media (max-width: 47.9375rem) {
   .main {
-    /* Clear the dock exactly: its height (padding, control-lg, the bottom padding or safe area, the edge) plus one step. */
-    padding-block-end: calc(
-      var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width) + var(--space-3)
-    );
+    /* Clear the dock exactly: its height (--dock-height, foundation.css) plus one step. */
+    padding-block-end: calc(var(--dock-height) + var(--space-3));
   }
 
   .main[data-screen='chat'] {
@@ -813,6 +832,108 @@
 
   .navWrap[data-rail='collapsed']:not(:has(.navLink:focus-visible)) .navLink {
     inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}
+
+/* WEB-062, the online judge demo: whose data a sample or practice page shows. */
+.groupNotice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-0_5) var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-1_5);
+  border: var(--border-width) solid var(--color-border);
+  border-inline-start: var(--focus-ring-width) solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .groupNotice {
+  line-height: var(--text-small-line-ar);
+}
+
+/* The demo's menu holds the whole product: closer rows where a mouse points, and at every width with its words, never a rail
+   of icons. What is below its lower edge is announced by a button that stays there. */
+@media (pointer: fine) {
+  .navWrap[data-rail='full'] .navLink {
+    min-block-size: var(--control-sm);
+    padding-block: var(--space-0_5);
+  }
+}
+
+@media (min-width: 48rem) and (max-width: 63.9375rem) {
+  .navWrap[data-rail='full'] {
+    flex-basis: var(--sidebar-width);
+  }
+
+  .navWrap[data-rail='full'] .navInner {
+    inline-size: auto;
+  }
+
+  .navWrap[data-rail='full'] .railToggle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .navScroll {
+    scroll-behavior: smooth;
+  }
+}
+
+.navWrap[data-rail='full'] .navInner {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: visible;
+}
+
+.navScroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  /* room inside the box for the focus ring and the mark of the open page */
+  margin: calc(var(--space-1) * -1);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menuBelow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--control-md);
+  margin-block-start: var(--space-2);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  cursor: pointer;
+}
+
+.menuBelow:hover {
+  border-color: var(--color-primary);
+}
+
+.menuBelow:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: calc(var(--focus-ring-offset) * -1);
+}
+
+@media (pointer: coarse) {
+  .menuBelow {
     min-block-size: var(--touch-target);
   }
 }

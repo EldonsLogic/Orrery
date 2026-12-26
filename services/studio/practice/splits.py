@@ -48,10 +48,10 @@ def _sales(books, ident: str) -> list:
                   [{column: p, "sales": cell(True, p), "waiting": cell(False, p)} for p in order])
 
 
-def _orders(books, state) -> list:
-    """Every sales order of the month with VAT, in the order of the days. `state` says what the plan and a person decided."""
+def _orders(books) -> list:
+    """Every sales order of the month with VAT, in the order of the days, with how far it is."""
     return _table("orders", {"day": "day", "document": "text", "customer": "name", "amount": "money", "state": "state"},
-                  [{"day": d["date"], "document": i, "customer": d["party"], "amount": books.text(d["total"]), "state": state(i, d["kind"])}
+                  [{"day": d["date"], "document": i, "customer": d["party"], "amount": books.text(d["total"]), "state": books.state(i)}
                    for i, d in sorted(books.docs.items(), key=lambda pair: (pair[1]["date"], pair[0])) if d["kind"] == "sales_order"])
 
 
@@ -77,12 +77,12 @@ def _owed(books, invoice_kind: str, payment_kind: str, party: str) -> list:
             *_table("by_invoice", {party: "name", "document": "text", "due": "day", "days_left": "count", "days_late": "count", "owed": "money"}, invoices)]
 
 
-def split_tables(books, ref: str, state) -> list:
+def split_tables(books, ref: str) -> list:
     """The tables that answer one metric of the plan's report; none when the month can't give it."""
     if ref in SPLITS and "sales_invoice" in books.has:
         return _sales(books, SPLITS[ref])
     if ref == LIST and "sales_order" in books.has:
-        return _orders(books, state)
+        return _orders(books)
     if ref in OWED and OWED[ref][0] in books.has:
         return _owed(books, *OWED[ref])
     return []

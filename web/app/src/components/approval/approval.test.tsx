@@ -218,9 +218,24 @@ describe('owner approval compliance row', () => {
     expect(page(withCompliance({ eInvoicingMode: 'made_up' }), 'en')).not.toContain('made_up');
     expect(fixtureReview.sections[0]).toMatchObject({ compliance: { eInvoicingMode: 'zatca_phase1' } });
   });
+  it('says that e-invoicing waits for the VAT number, only where the plan is registered and the number is missing', () => {
+    const missing = { kindKey: 'oa.gap.kind.vat', status: 'not_analysed', statusKey: 'oa.gap.not_analysed', ref: 'vat.number' };
+    const view = (eInvoicingMode: string, items: object[]) => {
+      const v = withCompliance({ eInvoicingMode });
+      return { ...v, sections: v.sections.map((s) => (s.id === 'gaps' ? { ...s, items: [...s.items, ...items] } : s)) } as ReviewModel;
+    };
+    for (const l of ['en', 'ar'] as const) {
+      const { waits, none } = messages[l].ownerApproval.ui.mode;
+      const shown = (mode: string, items: object[]) => page(view(mode, items), l);
+      expect(shown('none', [missing])).toContain(`<bdi>${waits}</bdi>`);
+      expect(shown('none', [missing])).not.toContain(`<bdi>${none}</bdi>`);
+      expect(shown('none', [])).toContain(`<bdi>${none}</bdi>`);
+      expect(shown('uae_e_invoicing', [missing])).not.toContain(waits); // the plan has it on
+    }
+  });
   it('joins lists with the locale list format', () => {
     const en = page(fixtureReview, 'en');
-    expect(en).toContain('Records 1, Processes 1, and Job roles 1');
+    expect(en).toContain('Kinds of records and their lines 1, Processes 1, and Job roles 1');
     expect(en).toContain('Logo and colours and Language settings');
   });
 });

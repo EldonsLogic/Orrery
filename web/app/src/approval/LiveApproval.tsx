@@ -10,6 +10,7 @@ import { NotCovered } from '../components/origins/NotCovered';
 import { TestPhone } from '../demo/TestPhone';
 import { WayOn } from '../demo/WayOn';
 import type { LiveServices } from '../lib/live';
+import { TryPlan } from './TryPlan';
 import { formKey } from './decide';
 import { fetchReview, livePort, type LiveReview } from './live';
 import type { ApprovalPort } from './types';
@@ -108,7 +109,16 @@ export function LiveApproval({ services }: { services: LiveServices }) {
     );
     return (
       <Drawn fallback={failed}>
-        <OwnerApprovalView view={state.view} port={port} origins={state.origins} beforePlan={state.notCovered === null ? null : <NotCovered data={state.notCovered} />} coverageNote={t('live.examples')} stepUp={stepUp} approved={<>{online ? <WayOn /> : null}</>} />
+        <OwnerApprovalView
+          view={state.view}
+          port={port}
+          origins={state.origins}
+          beforePlan={state.notCovered === null ? null : <NotCovered data={state.notCovered} />}
+          coverageNote={t('live.examples')}
+          draftNote={online ? td('draft') : undefined}
+          stepUp={stepUp}
+          approved={<>{online ? <WayOn /> : null}<TryPlan services={services} /></>}
+        />
       </Drawn>
     );
   }

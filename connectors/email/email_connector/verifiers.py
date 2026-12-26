@@ -30,7 +30,7 @@ from .errors import VerificationUnavailable
 
 MAX_ANSWER = 64 * 1024
 STEP_SECONDS, TOTAL_SECONDS = 3, 6  # one network step, one answer: SNS waits about 15 s for us, for at most two answers
-FETCHES, FETCHES_EACH = 16, 2  # at the same time, in all and for one tenant: forged messages for one hold back no other
+FETCHES, FETCHES_EACH = 16, 2  # waited for at the same time, in all and for one tenant: forged messages for one hold back no other
 KEEP, KEPT = timedelta(hours=24), 16  # how long, and how many, trusted certificates are remembered
 
 
@@ -55,8 +55,10 @@ def _fetch(conn, path, end, opened, bodies):
 def https_get(host, path):
     """The body of ``https://host/path``: status 200 only, no redirect, bounded in size and time, else unavailable.
 
-    The time holds for the whole call, name lookup and TLS handshake included. No name lookup can be cut short, so
-    the call runs in a thread of its own: one that is late is cut off if it is connected, and else ends by itself.
+    The time holds for the whole call. A name lookup, a connection being made and a TLS handshake cannot be cut from
+    outside, so the call runs in a thread of its own. One that is late is cut off if it is connected. Else its thread
+    stays until the system gives up the lookup, or ``STEP_SECONDS`` for each address tried and for the handshake are
+    over, and then asks for nothing. The caller, and with it the place of the fetch, does not wait for that.
     """
     conn = http.client.HTTPSConnection(host, timeout=STEP_SECONDS, context=ssl.create_default_context())
     end, opened, bodies = time.monotonic() + TOTAL_SECONDS, [], []

@@ -23,7 +23,7 @@ https://documentation.mailgun.com/docs/mailgun/user-manual/webhooks/securing-web
 Still UNVERIFIED there: SendGrid documents no rule for cutting ``sg_message_id`` back to the X-Message-Id
 (cut at ".filter", as in the reference's example id), and whether Mailgun's send API id carries angle brackets (the
 webhook samples carry none, so both sides are compared without them, gate.message_key). A suppressing
-event whose message id still fails to match is tied to our own pre-send claim (_unrecorded_send).
+event whose message id still fails to match is tied to our own pre-send claim (_open_claims).
 """
 
 import base64
@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import sns
 from .errors import Unverified, VerificationUnavailable
-from .gate import address_hash, canonical_json, held_keys, message_key, sha256_of, single_address
+from .gate import address_hash, canonical_json, held_keys, message_key, same_address, sha256_of, single_address
 from .suppression import when
 
 MAX_BODY = 1024 * 1024  # above SendGrid's 768 KB batch (review H1)
@@ -399,7 +399,9 @@ def apply_event(ctx, ev):
         raise Retry()  # the same event is being processed: let the provider retry
     try:
         _process(ctx, ev, dkey)
-        store.release("events_waiting_for_key", key)  # after the suppression, before "done": gate.suppressed reads it first
+        waited = _waiting_key(ctx, ev, dkey)
+        if suppressing and "settledBy" not in (store.get("events_waiting_for_key", waited) or {}):
+            store.release("events_waiting_for_key", waited)  # after the suppression: the gate reads this table first
         store.put("dedup", key, {"state": "done", "at": now})
     except BaseException:
         try:
@@ -407,6 +409,12 @@ def apply_event(ctx, ev):
         except Exception:
             pass
         raise
+
+
+def _waiting_key(ctx, ev, dkey):
+    """The same event in any delivery: one mail, one type. A provider may send it again under a new event id."""
+    mid = ev["providerMessageId"]
+    return ctx["tenant"], dkey if mid is None else sha256_of(canonical_json([ctx["connection"], mid, ev["type"]]))
 
 
 def _process(ctx, ev, dkey):
@@ -421,9 +429,14 @@ def _process(ctx, ev, dkey):
         if not (etype in REVOKES or (etype == "bounced" and ev["bounceType"] == "hard")):
             _audit(ctx, dkey, "EML-002", alert=True)  # never retried: may be mail Seshna did not send (review M3)
             return
+        waiting = store.get("events_waiting_for_key", _waiting_key(ctx, ev, dkey)) or {}
+        claims, gone = _open_claims(ctx, ev, waiting.get("at", now))
+        if not claims and gone and ev["recipients"] and "settledBy" not in waiting:
+            _keep_open(ctx, ev, dkey, gone)
+            raise Retry()
         if mid is not None and occurred is not None and -FUTURE_SKEW < now - occurred < UNKNOWN_MESSAGE_GRACE:
             raise Retry()  # our send record may not be written yet: never ack away a possible suppression
-        sent = _unrecorded_send(ctx, ev, dkey)
+        sent = _unrecorded_send(ctx, ev, dkey, claims)
         if sent is None:
             return
     if etype in ("opened", "clicked"):
@@ -478,24 +491,19 @@ def _process(ctx, ev, dkey):
     _audit(ctx, dkey, "applied")  # one audit record per applied webhook event (contract section 12, review L5)
 
 
-def _unrecorded_send(ctx, ev, dkey):
-    """A suppressing event whose message id we never recorded: find our own claim for it, else alert.
+def _open_claims(ctx, ev, since):
+    """(our claims the event fits, our claims in its window under a key that is gone), each from old to new.
 
     The send gate writes a recipient claim (with the address hash) before every provider call, and binds
     it to the message id after the send record is written. An unbound claim of this tenant and connection
     whose address hash matches a recipient the event names, claimed within maxEventAgeHours and not after
     the event, is that send: recipient and contactRef come from the claim, the body address is only the
-    lookup key (contract 5 rule 2). A signed event with no message id also searches our recorded sends. Several contacts on one
-    address: the address itself is suppressed (contactRef null), no consent is revoked, and it is alerted.
-    No match, but a send in the window is under a key that is gone: it could be that one. The event stays open:
-    alerted once, 503 each time, and nothing is sent for the tenant (gate.suppressed) until it is applied. Its
-    window counts from the first delivery, so the wait for the key does not use it up.
-    No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
+    lookup key (contract 5 rule 2). A signed event with no message id also searches our recorded sends. The window
+    counts from ``since``, the first delivery of an event that waits, so the wait for a key does not use it up.
     """
     store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
     occurred, max_age = ev["occurred"], timedelta(hours=ctx["cap"]["webhook"]["maxEventAgeHours"])
-    since = (store.get("events_waiting_for_key", (tenant, dkey)) or {"at": now})["at"]
-    claims, gone = [], set()
+    claims, gone = [], []
     # An event needs a time and, if unsigned (Postmark), a message id: a Postmark body without one is
     # alert-only. A signed event without a message id (a SendGrid delayed bounce) may also match our
     # recorded sends in the window, since it names no message we could otherwise find (review M1).
@@ -515,20 +523,45 @@ def _unrecorded_send(ctx, ev, dkey):
                 continue
             claimed = _parse_time(c.get("claimedAt"))
             if claimed is not None and since - max_age <= claimed and claimed - FUTURE_SKEW <= occurred:
-                if version in keys:
-                    claims.append((claimed, c))
-                else:
-                    gone.add(version)
-    claims = [c for _, c in sorted(claims, key=lambda pair: pair[0])]
+                (claims if version in keys else gone).append((claimed, c))
+    return tuple([c for _, c in sorted(found, key=lambda pair: pair[0])] for found in (claims, gone))
+
+
+def _keep_open(ctx, ev, dkey, gone):
+    """The event could be about one of the sends ``gone``, whose key is lost: it stays open, alerted once.
+
+    Until it is applied or settled (settle.py) the gate holds what it closes, for those it could be about only: the
+    contacts on the address it names today; and, if none of them is one we mailed, marketing for all in ``gone``, as
+    the person may have another address by now. A hard bounce closes an address, not a person: if nobody we mailed
+    has that address today, it holds nobody, as it may be about a mail Seshna never sent.
+    """
+    store, tenant = ctx["store"], ctx["tenant"]
+    here = [ref for (owner, ref), c in store.items("contacts")
+            if owner == tenant and any(same_address(c.get("address"), a) for a in ev["recipients"])]
+    sends = {c["contactRef"]: {"sendRef": c["sendRef"], "country": c["country"]} for c in gone}
+    known, person = any(ref in sends for ref in here), ev["type"] in REVOKES
+    holds = dict.fromkeys(sends, "marketing") if person and not known else {}
+    if person or known:
+        holds.update(dict.fromkeys(here, REVOKES[ev["type"]][1] if person else "all"))
+    base = {"connectionRef": ctx["connection"], "scheme": ctx["scheme"]}
+    store.append_once("audit", dict(
+        base, event="email.webhook_event", tenantId=tenant, code="optout_key_missing", dedupKey=dkey,
+        addressHashKeyIds=sorted({c.get("addressHashKeyId") for c in gone}, key=str), alert=True),
+        "events_waiting_for_key", _waiting_key(ctx, ev, dkey),
+        dict(base, at=ctx["now"], connectorId=ctx["cap"]["connectorId"], event=dict(ev, recipients=[]), sends=sends,
+             atAddress=here, holds=holds))
+
+
+def _unrecorded_send(ctx, ev, dkey, claims):
+    """A suppressing event whose message id we never recorded: the send of its claim, else an alert.
+
+    Several contacts on one address: the address itself is suppressed (contactRef null), no consent is revoked, and
+    it is alerted. No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
+    """
+    store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
     contacts = {c["contactRef"] for c in claims}
     if len(contacts) == 1:
         return claims[-1]  # the latest such send of that contact
-    if not claims and gone and ev["recipients"]:
-        store.append_once("audit", {
-            "event": "email.webhook_event", "tenantId": tenant, "connectionRef": connection, "scheme": ctx["scheme"],
-            "code": "optout_key_missing", "dedupKey": dkey, "addressHashKeyIds": sorted(gone, key=str), "alert": True},
-            "events_waiting_for_key", (tenant, dkey), {"at": now})
-        raise Retry()
     suffix = dkey[len("sha256:"):][:32]
     code = "EML-002"
     if claims:

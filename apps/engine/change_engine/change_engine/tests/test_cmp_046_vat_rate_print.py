@@ -2,9 +2,10 @@
 with the UAE VAT file's rate on the date of supply. Nothing is recomputed or corrected (ADR-0031).
 
 The real file is a draft, so nothing new prints; a test-only signed copy shows what a reviewed file
-opens. While the pin says unsigned, posting goes on without a usable rate and the print refuses
-("Q: A"); once it says signed, posting refuses a taxed invoice whose rate cannot be used, and a tax
-amount typed on an account of type Tax (Eldon's Medium 1 on #982, item 3 on #1027).
+opens. While the pin says unsigned, posting goes on without a usable rate, the draft is warned and
+the print refuses ("EE: A"); once it says signed, posting refuses a taxed invoice whose rate cannot
+be used, a tax amount typed on an account of type Tax (Eldon's Medium 1 on #982, item 3 on #1027),
+and one typed on an account without a type ("OO: A", test_cmp_046_draft_warning.py).
 """
 
 from __future__ import annotations
@@ -272,7 +273,7 @@ class _Engine:
 
 class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
     """ADR-0142 point 3: checked at posting. Without a usable rate posting goes on only while the
-    rate pin says unsigned ("Q: A"); once it says signed, it refuses."""
+    rate pin says unsigned ("Q: A", now "EE: A": the draft is warned); once it says signed, it refuses."""
 
     def _invoice(self, **changes):
         doc = _posted(docstatus=0, **changes)
@@ -311,7 +312,7 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         self._post(doc)
 
     def test_the_four_states_of_the_two_files_at_posting(self):
-        # Fix round 1 of #982 (L6). The partner's "Q: A": while the VAT file is unsigned posting goes
+        # Fix round 1 of #982 (L6). The partner's "Q: A" (now "EE: A"): while the VAT file is unsigned posting goes
         # on and only the print refuses. "R. A": the account is named before the VAT file is signed. Was: with
         # the VAT file signed and no usable account file, a wrong rate posted. That state is out of
         # "R. A"'s order, so an invoice that carries a VAT rate is refused (fail closed).
@@ -351,7 +352,7 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         self.assertEqual(self._refusals(typed), not_in_force)
         with mock.patch.dict(rates.PINNED_FILES, {"AE": rates.PINNED_FILES["AE"][:2] + (False,)}):
             # Changed (Eldon's item 1 on #1027): a pin that says unsigned gives no rate at all, so
-            # "no rate in force" cannot be said and posting goes on ("Q: A").
+            # "no rate in force" cannot be said and posting goes on ("EE: A").
             self.assertEqual(self._refusals(self._invoice()), [])
         self.assertEqual(self._refusals(self._invoice(custom_uae_supply_date="")), [])
         zero = self._invoice(items=[_item(custom_vat_category="Z")], taxes=[_vat_row(0.0, 0.0)])
@@ -387,7 +388,7 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
                 self.assertEqual(self._refusals(self._invoice(items=[_item(custom_vat_category="Z")],
                                                               taxes=[freight])), [])
                 with mock.patch.dict(rates.PINNED_FILES, {"AE": rates.PINNED_FILES["AE"][:2] + (False,)}):
-                    self.assertEqual(self._refusals(self._invoice()), [])  # unsigned: "Q: A"
+                    self.assertEqual(self._refusals(self._invoice()), [])  # unsigned: "EE: A"
                 with self.assertRaises(ValueError) as caught:
                     self._post(self._invoice())
                 self.assertIn(DOCUMENT_LABELS["uae_standard_rate_unavailable"][1], str(caught.exception))
@@ -410,7 +411,7 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         self.assertEqual(self._refusals(self._invoice(taxes=[_vat_row(0.05, 0.10)])), not_standard)
         line = _item(item_tax_rate=f'{{"{VAT_ACCOUNT}": 0.05}}')
         self.assertEqual(self._refusals(self._invoice(items=[line])), not_standard)
-        for kind in ("On Item Quantity", "Actual", "On Previous Row Total", None):
+        for kind in ("On Item Quantity", "Actual", "On Previous Row Total", "On Previous Row Amount", None):
             with self.subTest(kind=kind):
                 self.assertEqual(self._refusals(self._invoice(taxes=[_vat_row(charge_type=kind)])),
                                  not_percentage)
@@ -430,7 +431,10 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         other = _item(item_tax_rate=f'{{"Excise - SC": "N/A", "{VAT_ACCOUNT}": 5}}')
         self.assertEqual(self._refusals(self._invoice(items=[other])), [])
         on_vat = _item(item_tax_rate=f'{{"{VAT_ACCOUNT}": "N/A"}}')
-        self.assertEqual(self._refusals(self._invoice(items=[on_vat])), ["uae_vat_rate_unreadable"])
+        # Beside a rate, words of its own: the line needs 0 % (Eldon's side's second read of #1027, Low).
+        self.assertEqual(self._refusals(self._invoice(items=[on_vat])), [account.NOT_APPLICABLE_LINE])
+        self.assertEqual(self._refusals(self._invoice(items=[on_vat, _item(item_tax_rate='{"x": "1e999999999"}')])),
+                         ["uae_vat_rate_unreadable"])  # a value that cannot be read still says so first
 
     def test_a_lone_line_rate_needs_the_account(self):
         # Eldon's item 16 on #982 (was the line field at uae_vat_account.py:172): a rate only under
@@ -547,13 +551,14 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         return rates.search_roots()[0] / account.ACCOUNT_FILE
 
     def test_each_case_eldon_named_is_refused(self):
-        refused = ["uae_vat_row_not_percentage"]
+        refused = ["uae_vat_account_not_in_books"]  # line 3 of the read at b2122741: the reason itself
         use_signed_vat_copy(self)
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()]), self._engine(lacks_number=True)),
                          refused)  # the books lack the number
         engine_set_up = self._invoice(taxes=[self._typed("VAT 5% - SC")])
         self.assertEqual(self._refusals(engine_set_up, self._engine(lacks_number=True)), refused)
-        self.assertEqual(self._refusals(engine_set_up), refused)  # another tax account
+        # Another tax account, no row on the VAT account: its own reason (Eldon's item 1 on #1049).
+        self.assertEqual(self._refusals(engine_set_up), [account.ROW_MISSING])
         beside = self._invoice(taxes=[_vat_row(), self._typed("VAT 5% - SC")])
         # Also beside a correct 5 % row, since rows "3, 5" of the read of #1027 with words of their own.
         self.assertEqual(self._refusals(beside), [account.TYPED_BESIDE_VAT])
@@ -565,13 +570,15 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
                     use_signed_vat_copy(self)
                     path = self._account_path()
                     path.write_text(path.read_text() + " ") if state == "changed" else path.unlink()
-                self.assertIsNone(account.named_account())
-                self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()])), refused)
-                self.assertEqual(self._refusals(engine_set_up), refused)
+                self.assertIsNone(account.signed_accounts())
+                unnamed = [account.NOT_PERCENTAGE]  # no account named: not the books' fault
+                self.assertEqual(self._refusals(self._invoice(taxes=[self._typed()])), unnamed)
+                self.assertEqual(self._refusals(engine_set_up), unnamed)
 
     def test_an_account_that_cannot_be_read_is_refused(self):
+        # Changed by "OO: A": still refused, with the words of an account without a type.
         use_signed_vat_copy(self)
-        refused = ["uae_vat_row_not_percentage"]
+        refused = [account.UNTYPED]
         site = _Site().db.get_all
 
         def failing(doctype, filters, fields):
@@ -589,17 +596,17 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
             with self.subTest(get_all=get_all):
                 freight = self._typed("Freight - SC")
                 self.assertEqual(self._refusals(self._invoice(taxes=[freight, _vat_row()]), self._engine(get_all)),
-                                 [account.TYPED_BESIDE_VAT])  # refused, beside a right VAT row
+                                 refused)  # refused, also beside a right VAT row
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")])), refused)
         self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Unknown - SC")]), _Engine()), refused)
         blank_kind = self._invoice(taxes=[self._typed("VAT 5% - SC", charge_type=None)])
-        self.assertEqual(self._refusals(blank_kind), refused)  # a blank type counts as typed
+        self.assertEqual(self._refusals(blank_kind), [account.ROW_MISSING])  # a blank kind is typed (item 1, #1049)
 
     def test_freight_and_fees_still_post_and_unsigned_files_change_nothing(self):
         zero = [_item(custom_vat_category="Z")]
         typed_vat = self._invoice(taxes=[self._typed()])
         typed_other = self._invoice(taxes=[self._typed("VAT 5% - SC")])
-        for doc in (typed_vat, typed_other):  # today's files: posting unchanged ("Q: A")
+        for doc in (typed_vat, typed_other):  # today's files: posting unchanged ("EE: A")
             self.assertEqual(self._refusals(doc), [])
             facts.check_before_posting(doc, frappe_module=_Engine())
         use_signed_vat_copy(self)
@@ -608,7 +615,7 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
         self.assertEqual(self._refusals(self._invoice(taxes=[freight, _vat_row()])), [])
         fee = self._typed("Fees - SC", charge_type="")
         self.assertEqual(self._refusals(self._invoice(taxes=[fee, _vat_row()])), [])
-        # Known limit (ADR-0148): an account with a blank type is not of type Tax, so it posts.
+        # Changed by "OO: A" (was a known limit of ADR-0148): an account with a blank type refuses.
         site = _Site().db.get_all
         for blank in ("", None):
             def blank_type(doctype, filters, fields, blank=blank):
@@ -616,15 +623,15 @@ class TestATypedTaxAmountNeverPostsOnceTheFileIsSigned(unittest.TestCase):
                 return [{**row, "account_type": blank} for row in rows] if "name" in filters else rows
             with self.subTest(blank=blank):
                 self.assertEqual(self._refusals(self._invoice(taxes=[self._typed("Freight - SC"), _vat_row()]),
-                                                self._engine(blank_type)), [])
+                                                self._engine(blank_type)), [account.UNTYPED])
         with self.assertRaises(ValueError) as caught:  # posting itself refuses, in the label's words
             facts.check_before_posting(typed_other, frappe_module=_Engine())
-        self.assertIn(DOCUMENT_LABELS["uae_vat_row_not_percentage"][1], str(caught.exception))
+        self.assertIn(DOCUMENT_LABELS[account.ROW_MISSING][1], str(caught.exception))  # item 1 on #1049
 
     def test_the_amount_fields_and_unreadable_values(self):
         # Eldon's items 8 and 17 on #1027: only tax_amount set; an amount or a rate that cannot be read.
         vat_file = use_signed_vat_copy(self)
-        refused = ["uae_vat_row_not_percentage"]
+        refused = [account.ROW_MISSING]  # no row on the VAT account (Eldon's item 1 on #1049)
         only_tax_amount = self._typed("VAT 5% - SC", tax_amount_after_discount_amount=None)
         self.assertEqual(self._refusals(self._invoice(taxes=[only_tax_amount])), refused)
         unreadable = self._typed("VAT 5% - SC", tax_amount="thirty", tax_amount_after_discount_amount=None)
@@ -655,7 +662,6 @@ class TestOnlyTheVatSitsOnATaxAccountOnceSigned(unittest.TestCase):
             "7 % on another Tax account": ([_item()], [_vat_row(), self._row()]),
             "15 % beside a VAT row at 0 %": ([_item(custom_vat_category="Z")], [_vat_row(0.0, 0.0), self._row(rate=15.0)]),
             "share of another row": ([_item()], [_vat_row(), self._row(kind="On Previous Row Amount", row_id=1)]),
-            "amount per piece": ([_item()], [_vat_row(), self._row(kind="On Item Quantity", rate=2.0, amount=4.0)]),
             "rate only in item_tax_rate": ([keyed], [_vat_row(), self._row(rate=0.0, amount=30.0)]),
             "account that cannot be read": ([_item()], [_vat_row(), self._row("Unknown - SC")]),
         }
@@ -670,6 +676,9 @@ class TestOnlyTheVatSitsOnATaxAccountOnceSigned(unittest.TestCase):
                 self.assertEqual(self._refusals(self._invoice(items=items, taxes=taxes)), [account.OTHER_TAX])
         wrong = self._invoice(taxes=[_vat_row(15.0, 30.0), self._row()])
         self.assertEqual(self._refusals(wrong), ["uae_vat_rate_not_standard", account.OTHER_TAX])
+        # An amount per piece is judged as typed since the own-account slice: its own code, only that one.
+        per_piece = self._invoice(taxes=[_vat_row(), self._row(kind="On Item Quantity", rate=2.0, amount=4.0)])
+        self.assertEqual(self._refusals(per_piece), [account.TYPED_BESIDE_VAT])
 
     def test_other_types_a_key_without_a_row_and_the_vat_alone_still_post(self):
         use_signed_vat_copy(self)

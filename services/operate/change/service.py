@@ -26,14 +26,14 @@ import logging
 import math
 from typing import Callable, Optional
 
-from router.models import RISK_ORDER, MODE_RISK_FLOOR, Pending, RouteDecision, max_risk
+from router.models import MODE_RISK_FLOOR, REPORT_REQUEST, RISK_ORDER, Pending, RouteDecision, max_risk
 
 from . import edits as ed
 from . import policy
 from ._deps import bpdiff, blueprint_hash, validate
 from .errors import ChangeRefused
 from .models import (ACTION_ID, DEFAULT_TTL_S, IMPACT_RISK, MAX_CHAT_RISK, MAX_PREVIEW_OPS, ApplyRefused, BlueprintPort,
-                     ChangeDrafterPort, DraftRequest, Outcome, Preview, Proposal)
+                     ChangeDrafterPort, DraftRequest, Outcome, Preview, Proposal, ReportPort)
 from .store import InMemoryProposalStore
 
 log = logging.getLogger("change")
@@ -72,13 +72,18 @@ def _clock_ok(now) -> bool:
 class ChangeService:
     def __init__(self, *, blueprints: BlueprintPort, drafter: ChangeDrafterPort, clock: Callable[[], float],
                  allowed_roles, store=None, audit: Optional[Callable[[dict], None]] = None,
-                 ttl_s: float = DEFAULT_TTL_S, max_ops: int = MAX_PREVIEW_OPS):
+                 ttl_s: float = DEFAULT_TTL_S, max_ops: int = MAX_PREVIEW_OPS, reports: Optional[ReportPort] = None,
+                 save_reports: bool = False):
+        """`reports` checks and describes a report before it is saved (OPR-008); without it no report can be saved.
+        `save_reports` is the host's switch, and only `True` turns it on: the real engine adapter refuses a report that
+        holds only figures, so nothing is offered that could only fail after the yes (ADR-0154, decision 9)."""
         if type(ttl_s) not in (int, float) or not math.isfinite(ttl_s) or ttl_s <= 0:
             raise ChangeRefused("change_unavailable")
         self.bp, self.drafter, self.clock = blueprints, drafter, clock
         self.allowed_roles = frozenset(allowed_roles)  # required: no default role may change the configuration
         self.store = store or InMemoryProposalStore()
-        self.audit, self.ttl_s = audit, ttl_s
+        self.audit, self.ttl_s, self.reports = audit, ttl_s, reports
+        self.save_reports = save_reports is True
         self.max_ops = min(int(max_ops), MAX_PREVIEW_OPS)  # never confirm more ops than a preview lists
 
     # ---- helpers -------------------------------------------------------------------------------------------
@@ -91,12 +96,35 @@ class ChangeService:
         except Exception:  # noqa: BLE001  an audit failure must not turn into a write
             log.warning("change audit failed")
 
-    def _check_caller(self, principal) -> None:
+    def _check_caller(self, principal, code: str = "change_no_permission") -> None:
         if not (getattr(principal, "tenant_id", "") and getattr(principal, "subject", "")
                 and getattr(principal, "role_ids", ())):
-            raise ChangeRefused("change_no_permission")
+            raise ChangeRefused(code)
         if not self.allowed_roles & set(principal.role_ids):
-            raise ChangeRefused("change_no_permission")
+            raise ChangeRefused(code)
+
+    def _check_report(self, principal, report: dict) -> None:
+        """The report check, with the rights of `principal` as they are now. Any doubt refuses."""
+        if not self.save_reports:
+            raise ChangeRefused("change_report_save_off")
+        if self.reports is None:
+            raise ChangeRefused("change_unavailable")
+        try:
+            self.reports.check(principal, copy.deepcopy(report))
+        except ChangeRefused:
+            raise
+        except Exception:  # noqa: BLE001
+            raise ChangeRefused("change_unavailable") from None
+
+    def _describe(self, target: dict, report: dict, locale: str) -> tuple:
+        names = {r["id"]: r.get("labels") for r in target.get("roles") or [] if isinstance(r, dict) and "id" in r}
+        try:
+            lines = tuple(self.reports.describe(copy.deepcopy(report), names, locale))
+        except Exception:  # noqa: BLE001
+            lines = ()
+        if not lines:  # a report nobody can read in words is not put up for a yes
+            raise ChangeRefused("change_preview_failed")
+        return lines
 
     def _validate_ok(self, blueprint, ctx, side_code: str) -> None:
         try:
@@ -106,7 +134,7 @@ class ChangeService:
         if not report.ok:
             raise ChangeRefused(side_code)
 
-    def _derive(self, tenant_id, edit_list, current, ctx, hint_risk):
+    def _derive(self, principal, edit_list, current, ctx, hint_risk):
         """Deterministic part, shared by propose and confirm. Returns (target, diff, risk)."""
         ed.check_allowed(edit_list)  # early exit only; the binding check is on the diff below
         target = ed.apply_edits(current, edit_list)
@@ -121,7 +149,13 @@ class ChangeService:
             raise ChangeRefused("change_invalid_blueprint")
         if len(d["ops"]) > self.max_ops:
             raise ChangeRefused("change_needs_review")  # the preview must show every op that confirm applies
-        floor = policy.check_diff(d, current, target)  # every changed path, default deny
+        drafted = next((e.value["id"] for e in edit_list if e.report), None)
+        if drafted is None:
+            floor = policy.check_diff(d, current, target)  # every changed path, default deny
+        else:
+            policy.check_new_report(d, drafted)  # exactly this report and nothing else
+            self._check_report(principal, d["ops"][0]["after"])
+            floor = "R0"
         impact_risk = max_risk(*[IMPACT_RISK.get(op["impact"], "R4") for op in d["ops"]])  # unknown impact -> R4
         risk = max_risk(MODE_RISK_FLOOR["change"], impact_risk, floor, hint_risk)
         if _RANK[risk] > _RANK[MAX_CHAT_RISK]:
@@ -131,25 +165,59 @@ class ChangeService:
     # ---- propose -------------------------------------------------------------------------------------------
     def propose(self, principal, session_id: str, turn: str, decision: RouteDecision, locale: str = "en",
                 data: tuple = ()) -> Preview:
-        """Draft, check and preview a change. `data` (untrusted L3) is never read. Writes nothing."""
+        """Draft, check and preview a change. `data` (untrusted L3) is never read. Writes nothing. A request to save a
+        report has its own way in (`propose_report`): drafted here, it would come back as some other change."""
+        if REPORT_REQUEST in getattr(decision, "reasons", ()):
+            raise ChangeRefused("change_report_save_off")
         self._check_caller(principal)
-        if not isinstance(decision, RouteDecision) or decision.mode != "change" or not decision.requires_confirmation:
-            raise ChangeRefused("change_not_change_mode")
+        self._check_decision(decision)
         if not isinstance(turn, str) or not turn.strip() or not session_id:
             raise ChangeRefused("change_draft_failed")
-        tenant, user = principal.tenant_id, principal.subject
+        current, ctx = self._current(principal.tenant_id)
+        try:
+            raw = self.drafter.draft(DraftRequest(turn, locale, _outline(current)))
+        except Exception:  # noqa: BLE001  the provider's text is dropped
+            raise ChangeRefused("change_draft_failed") from None
+        return self._put_up(principal, session_id, ed.decode_draft(raw), current, ctx, decision.risk_hint, locale)
+
+    def check_report_turn(self, principal, decision: RouteDecision) -> None:
+        """May this turn save a report at all? The chat's port asks before a model drafts anything."""
+        if not self.save_reports:  # before the role: while it is off nobody can save a report
+            raise ChangeRefused("change_report_save_off")
+        self._check_caller(principal, "change_report_no_permission")
+        self._check_decision(decision)
+
+    def propose_report(self, principal, session_id: str, report: dict, decision: RouteDecision,
+                       locale: str = "en") -> Preview:
+        """Preview adding one report the report builder drafted. Confirmed, applied and taken back like every other
+        change; its metric rights are asked again here and at the confirmation. Writes nothing."""
+        self.check_report_turn(principal, decision)
+        if not session_id or not isinstance(report, dict) or not isinstance(report.get("id"), str) \
+                or not isinstance(report.get("labels"), dict):
+            raise ChangeRefused("change_draft_failed")
+        current, ctx = self._current(principal.tenant_id)
+        return self._put_up(principal, session_id, (ed.new_report(report, current),), current, ctx,
+                            decision.risk_hint, locale)
+
+    @staticmethod
+    def _check_decision(decision) -> None:
+        if not isinstance(decision, RouteDecision) or decision.mode != "change" or not decision.requires_confirmation:
+            raise ChangeRefused("change_not_change_mode")
+
+    def _current(self, tenant: str) -> tuple:
         try:
             current = self.bp.current(tenant)
             ctx = self.bp.validation_context(tenant)
         except Exception:  # noqa: BLE001
             raise ChangeRefused("change_unavailable") from None
         self._validate_ok(current, ctx, "change_base_invalid")
-        try:
-            raw = self.drafter.draft(DraftRequest(turn, locale, _outline(current)))
-        except Exception:  # noqa: BLE001  the provider's text is dropped
-            raise ChangeRefused("change_draft_failed") from None
-        edit_list = ed.decode_draft(raw)
-        target, d, risk = self._derive(tenant, edit_list, current, ctx, decision.risk_hint)
+        return current, ctx
+
+    def _put_up(self, principal, session_id, edit_list, current, ctx, hint_risk, locale) -> Preview:
+        """Derive the change, store it as this session's one proposal and return its preview."""
+        tenant, user = principal.tenant_id, principal.subject
+        target, d, risk = self._derive(principal, edit_list, current, ctx, hint_risk)
+        lines = self._describe(target, d["ops"][0]["after"], locale) if edit_list[0].report else ()
         now = self.clock()
         if not _clock_ok(now):
             raise ChangeRefused("change_unavailable")
@@ -160,7 +228,7 @@ class ChangeService:
         self.store.put(prop)  # supersedes any earlier proposal of this session
         self._emit("change.proposed", principal, digest=digest, risk=risk, ops=len(d["ops"]))
         from .preview import build_preview
-        return build_preview(prop, locale)
+        return build_preview(prop, locale, lines)
 
     def pending_for(self, proposal_or_preview) -> Pending:
         """The router `Pending` the host must set after showing the preview. Set by trusted host state only."""
@@ -215,7 +283,7 @@ class ChangeService:
             raise ChangeRefused("change_stale")
         self._validate_ok(current, ctx, "change_base_invalid")
         # re-derive from the stored edits and the live Blueprint: the same inputs must give the same diff and risk
-        target, d, risk = self._derive(tenant, prop.edits, current, ctx, "R0")
+        target, d, risk = self._derive(principal, prop.edits, current, ctx, "R0")
         if _sha(d) != prop.diff_hash or d["target"]["hash"] != prop.target_hash or _RANK[risk] > _RANK[prop.risk]:
             raise ChangeRefused("change_tampered")
         if not self.store.consume(prop):  # used once, before the write: a failed apply needs a new proposal

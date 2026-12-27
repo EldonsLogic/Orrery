@@ -208,7 +208,7 @@ def test_invoices_may_use_the_whole_cap_and_then_no_campaign_goes(w, name):
 
 @pytest.mark.parametrize("name", SHARED)
 def test_beyond_the_closed_part_invoices_and_campaigns_compete(w, name):
-    """What the contract says in section 10, with its numbers; Q-999 asks whether campaigns should stop earlier."""
+    """What the contract says in section 10, with its numbers; Q-999, not built, makes campaigns stop earlier."""
     w.cap(name, 10)
     assert [w.send("transactional") for _ in range(6)] + [w.send() for _ in range(4)] == [None] * 10
     assert w.send("transactional") == "EML-007"

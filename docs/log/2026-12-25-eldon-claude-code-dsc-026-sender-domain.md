@@ -71,6 +71,12 @@ All reproduced first (12 red tests).
 - 2,349 connector tests and 1,377 contract tests passed on this machine, with `cryptography` 51.0.1. 7 one-line breakages of this round and the 25 of #1007, one at a time in a copy, from a green start: all turn a test red; one did not at first and got a test.
 - Not checked: real DNS, a durable store, the Arabic texts by a native reader.
 
+## The founders' answers (2026-12-27, Claude Opus 5.6; words only, no code changed)
+- Eldon answered Q-976 points 1 to 5 as recommended: "Yes to all 10", [rows 3, 4 and 5](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649). There is no answer of the partner on this PR, so Q-976 is open for the partner. Q-944 and Q-1004 are answered by both. ADR-0163 stays Proposed.
+- L1 of the partner side's read is right: "an old answer moves nothing" was not true while a check is under way. ADR-0163 decision 5 says now what the check protects and which holder it stops all the same. The code is for the next slice, with L2, L3, L5, L6, L7 and L9.
+- #1051 is taken in at `e5409e92c`, with #1007 at `0e4e64233`. Clashes solved by hand, words only: the connector's README, contract sections 4 and 10, the plan row, the ADR index and the question rows. Every row kept, no number twice.
+- Open for both: the acknowledgement of MPL-2.0 for the suffix list, and the 90-day limit in Q-729.
+
 ## Tokens or cost
 Unknown.
 

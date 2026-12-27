@@ -100,7 +100,12 @@ def _text(q, value, bp: dict):
         return value
     currency = bp["company"]["locale"].get("currency") if q.id in MONEY else None
     unit = "%" if q.id in PERCENT else ""
-    return {lang: (f"{currency} " if currency else "") + _show(q, {q.id: value}, lang) + unit for lang in ("en", "ar")}
+    return {lang: (f"{currency}\u00a0" if currency else "") + _show(q, {q.id: value}, lang) + unit for lang in ("en", "ar")}
+
+
+def in_plan(q, bp: dict):
+    """What the plan holds on this question, as the screen shows it in both languages."""
+    return _text(q, READ[q.id](bp), bp)
 
 
 def _same(q, answer: dict, value) -> bool:

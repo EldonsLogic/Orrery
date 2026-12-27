@@ -35,9 +35,10 @@ queue row that carries a Sales Invoice print attachment, whatever its print form
 - While the upstream code this class mirrors has changed (``upstream_gaps``), every invoice mail is
   refused (``invoice_mail_engine_changed``) before the mail context opens; other mail goes on (L3).
 
-Open paths (ERP-025, not closed here): Auto Repeat renders before queueing, as Administrator
-(erpnext ``auto_repeat.py`` line 403); ``html`` print attachments of other DocTypes, and any other DocType's
-print, keep upstream behaviour; a stored copy made before this class keeps its place.
+Slice 8d (``outgoing_mail``): every row is sent without the engine's name; a ready-made print of any DocType
+is refused (``mail_ready_print``); an Auto Repeat never mails a tax invoice; stored copies made before this class
+are moved by the patch ``erp_025_move_stored_invoice_copies``. Still open: other DocTypes' prints made from
+parameters keep upstream behaviour (made as the job), and so do ready files a caller renders itself (``fid``).
 """
 
 from __future__ import annotations
@@ -130,6 +131,19 @@ def short_fault_in(exc):
     return None
 
 
+def _deadlock_or_lock_wait(exc) -> bool:
+    """Only these two along the chain of causes (review of #1041, L4); any other error is logged as before."""
+    kinds = tuple(k for k in (getattr(frappe, "QueryDeadlockError", None), getattr(frappe, "QueryTimeoutError", None))
+                  if isinstance(k, type))
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if kinds and isinstance(exc, kinds):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def check_sender(user) -> None:
     """Refuse a sender who is no person (Administrator, Guest, none) or no longer an enabled user."""
     if user == "Administrator":
@@ -201,9 +215,9 @@ def render_as(user, attachments, positions, *, make=True) -> dict[int, dict]:
     but no PDF, no access log line and no commit (``get_html_and_style``; ``frappe.get_print`` goes
     through the print view page, which logs the print and commits outside test mode).
     """
+    check_upstream()
     from frappe.www.printview import get_html_and_style
 
-    check_upstream()
     check_sender(user)
     made = {}
     with print_state_kept(), acting_as(user):
@@ -235,10 +249,27 @@ def _notice_text(code: str) -> str:
     return f"{en}\n{ar} ({code})"
 
 
+def _mailing_notified(row, code: str) -> bool:
+    """A notice was already written for a row of this mailing refused with this code. Not "another row was
+    refused": two jobs refusing one reader each at the same moment would each see the other's row and write none
+    (review of #1041, Eldon's Low 2). Two notices at the same moment are possible instead, and accepted."""
+    return bool(frappe.db.sql(
+        "select 1 from `tabNotification Log` n join `tabEmail Queue` q on q.name = n.document_name"
+        " where n.document_type = 'Email Queue' and q.reference_doctype = %s and q.reference_name = %s"
+        " and q.error = %s limit 1", (row.reference_doctype, row.reference_name, code)))
+
+
 def notify_refusal(row, code: str) -> None:
+    """A notice for the row's owner after the refusal is committed (see ``write_notice``)."""
+    write_notice(row, code, commit=True)
+
+
+def write_notice(row, code: str, *, commit: bool) -> None:
     """A Notification Log for the row's owner, or for every enabled System Manager when the owner is no
-    active person. Never raises and never undoes the refusal: it runs after the refusal is committed,
-    under its own savepoint."""
+    active person. Never undoes the refusal: it runs under its own savepoint, and commits only when asked (an
+    Auto Repeat's run commits itself). Never raises, except, with ``commit=False``, a deadlock or a lock wait:
+    the Auto Repeat's run then fails loudly (upstream logs it, switches the repeat off and tells its owner)
+    instead of losing a rolled-back invoice without a word (review of #1041, L4)."""
     try:
         try:
             check_sender(row.owner)
@@ -255,10 +286,14 @@ def notify_refusal(row, code: str) -> None:
                                 "subject": subject, "document_type": row.doctype,
                                 "document_name": row.name}).insert(ignore_permissions=True)
         except Exception:
-            frappe.db.rollback(save_point="erp025_refusal_notice")
+            with contextlib.suppress(Exception):  # after a deadlock the savepoint is gone: keep the first error
+                frappe.db.rollback(save_point="erp025_refusal_notice")
             raise
-        frappe.db.commit()
-    except Exception:
+        if commit:
+            frappe.db.commit()
+    except Exception as exc:
+        if not commit and _deadlock_or_lock_wait(exc):
+            raise
         frappe.logger("change_engine").error("ERP-025: refusal notice not written for %s", row.name, exc_info=True)
 
 
@@ -300,12 +335,13 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
 
     @property
     def attachments_list(self):
-        """What upstream's mail context reads (its only reader). Should upstream reach it by a path that
-        skips ``send`` (a renamed method), an invoice print is refused while upstream has changed (L3)."""
+        """What upstream's mail context reads (its only reader). Our own mail context leaves the invoice prints
+        out first; any other path that reaches it with an invoice print (a renamed or a new upstream send
+        method) is refused, whether or not the checked names are still there (review of #1025, Low)."""
         items = self._items()
         if not self._leave_out_invoice_prints:
             if invoice_prints(items):
-                check_upstream()
+                raise SenderMailRefused(ENGINE_CHANGED, "the mail queue reached an invoice print by another path")
             return items
         made_by_us = set(invoice_prints(items))
         return [att for i, att in enumerate(items) if i not in made_by_us]
@@ -314,8 +350,14 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
         parent = getattr(super(), "before_insert", None)
         if parent:
             parent()
+        from change_engine.outgoing_mail import ready_prints
+
         positions = invoice_prints(self._items())
-        if not positions or getattr(frappe.local, "job", None) or _automated(self.communication):
+        if getattr(frappe.local, "job", None) or _automated(self.communication):
+            return
+        if ready_prints(self._items()):  # any DocType: the caller's HTML is never mailed (slice 8d, open path 2)
+            raise SenderMailRefused(_ready_print_code(self._items()), "a ready-made print cannot be mailed")
+        if not positions:
             return
         log = getattr(frappe.local, "message_log", None)
         queued = len(log) if isinstance(log, list) else 0
@@ -330,6 +372,17 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
             raise cause from None
 
     def send(self, smtp_server_instance=None, force_send=False):
+        from change_engine import outgoing_mail
+
+        outgoing_mail.neutral_row(self)  # every mail: no engine header, pixel or one-document unsubscribe link
+        code = outgoing_mail.NO_WAY_OUT_CODE if getattr(self, "reference_doctype", None) in outgoing_mail.NO_WAY_OUT else \
+            _ready_print_code(self._items()) if outgoing_mail.ready_prints(self._items()) else None
+        if code:  # first, every row (ADR-0147 decision 8; review of #1041, item 2): never sent
+            if self.can_send_now() or force_send:
+                self.update_status(status="Error", error=code, commit=True)
+                if code != outgoing_mail.NO_WAY_OUT_CODE or not _mailing_notified(self, code):
+                    notify_refusal(self, code)  # one notice per mailing, not per reader
+            return
         if not invoice_prints(self._items()):
             return super().send(smtp_server_instance=smtp_server_instance, force_send=force_send)
         if not self.can_send_now() and not force_send:
@@ -367,6 +420,13 @@ class SenderRightsEmailQueue(upstream.EmailQueue):
                 return
             if ctx.email_account_doc.append_emails_to_sent_folder:
                 ctx.email_account_doc.append_email_to_sent_folder(message)
+
+
+def _ready_print_code(items) -> str:
+    """The invoice's code when a ready-made print is the invoice itself, else the code of any DocType."""
+    from change_engine.outgoing_mail import READY_PRINT_ANY, ready_prints
+
+    return READY_PRINT if set(ready_prints(items)) & set(invoice_prints(items)) else READY_PRINT_ANY
 
 
 def _automated(communication) -> bool:

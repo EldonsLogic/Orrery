@@ -1,6 +1,6 @@
 """OPR-008 (ADR-0112): class, `retryable`, owner action and text of the two report errors settled.
 
-Error catalog 0.4.1. In Operate `retryable` is advice to the agent model ("calling again in this run may work");
+Since error catalog 0.4.1. In Operate `retryable` is advice to the agent model ("calling again in this run may work");
 text and `owner_action` address the person. Run: python3 -m pytest contracts/tests -q
 """
 import json
@@ -16,10 +16,10 @@ TRY_AGAIN = re.compile(r"try again|retry", re.I)
 TRY_AGAIN_AR = "مرة أخرى"  # shared stem of "يرجى المحاولة مرة أخرى" and "حاول مرة أخرى"
 
 
-def test_version_is_a_patch_bump_and_listed():
-    assert CAT["version"] == "0.4.1"
+def test_the_catalog_version_is_listed():
+    assert CAT["version"] == "0.5.0"  # 0.4.1 set the two entries below; 0.5.0 adds one report entry (ADR-0154)
     assert "| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), " \
-           "[schema](tool-api-error-catalog.schema.json) | 0.4.1 |" in README
+           "[schema](tool-api-error-catalog.schema.json) | 0.5.0 |" in README
 
 
 def test_draft_failed_is_a_hidden_cause_fault_not_retried_in_the_run():
@@ -39,8 +39,14 @@ def test_unverified_figure_is_not_the_owners_input_to_fix():
     assert "contact support" in e["messages"]["en"] and "تواصل مع الدعم" in e["messages"]["ar"]
 
 
-def test_text_and_flags_agree_for_both():
-    for cid in ("report_draft_failed", "report_unverified_figure"):
+def test_a_request_a_report_cannot_hold_names_the_part_and_the_way_out():
+    e = E["report_option_not_supported"]
+    assert (e["class"], e["retryable"], e["owner_action"]) == ("invalid_arguments", False, "fix_input")
+    assert "without that part" in e["messages"]["en"] and "من دون هذا الجزء" in e["messages"]["ar"]
+
+
+def test_text_and_flags_agree():
+    for cid in ("report_draft_failed", "report_unverified_figure", "report_option_not_supported"):
         e = E[cid]
         assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
         assert e["params"] == {}, cid  # no slot: no engine, tenant or model text reaches the message

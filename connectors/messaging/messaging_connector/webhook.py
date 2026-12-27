@@ -102,7 +102,7 @@ def _events_meta_object(body):
                 yield {"type": "unknown"}
                 continue
             for m in items:
-                yield from _page_item(m, obj)
+                yield from _page_item(m, obj, _clean(entry.get("id")))
     else:
         yield {"type": "unknown"}
 
@@ -167,7 +167,7 @@ def _quick_reply_payload(msg):
     return _clean(qr["payload"]) if isinstance(qr, dict) and isinstance(qr.get("payload"), str) else None
 
 
-def _page_item(m, obj):
+def _page_item(m, obj, entry_id):
     """One messaging item of a Page or an Instagram account (0.3.0: the same shape, with the marks below)."""
     if not isinstance(m, dict):
         yield {"type": "unknown"}
@@ -175,7 +175,11 @@ def _page_item(m, obj):
     account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
     sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
     msg = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
-    echo, own, deleted = marks = [msg.get(k, False) for k in ("is_echo", "is_self", "is_deleted")]
+    if isinstance(m.get("message"), dict) and sender in (account, entry_id):
+        yield {"type": "unknown"}   # rule 53: Meta names the account itself as the sender, whatever the marks say
+        return
+    # an empty mark (null) counts as none, so a person's STOP beside it is never lost
+    echo, own, deleted = marks = [False if msg.get(k) is None else msg[k] for k in ("is_echo", "is_self", "is_deleted")]
     if echo or own or not all(isinstance(x, bool) for x in marks):
         yield {"type": "unknown"}   # rule 53: the business's own message, or a mark that is no boolean
     elif deleted:                   # rule 49: words beside the mark are never read
@@ -435,13 +439,11 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         raise Refused(age)         # rule 25; an opt-out is still processed as a revoke
     received = iso(now)
     contact = reg.contact_by_handle.get((tenant, channel, hkey))
-    adopt = False
     if contact is None:
         # the same number on the other numbered channel is the same contact (review H2), but only a contact with no
         # number on this channel yet: this number is then bound to it, never written onto another number's records
         contact = next((c for c in reg.contacts_with_number(tenant, channel, handle)
                         if channel not in reg.contacts[(tenant, c)]["handles"]), None)
-        adopt = contact is not None
     conv = _find_conversation(reg, tenant, ref, contact) if contact else None
     provider_sent = iso(sent_at) if sent_at is not None else None
     msg = {"kind": "inbound_message", "tenantId": tenant, "messageId": reg.next_id("msg"),
@@ -468,13 +470,13 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);
         # its revokes are keyed on the provider event, so a repeat appends nothing new
         seen = conn.durable.seen_inbound(dkey)
-        obj = _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now)
+        obj = _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
         conn.durable.claim_inbound(dkey, received)
         return None if seen else obj
     if not conn.durable.claim_inbound(dkey, received):
         return None                # a repeat: acknowledged and dropped
     try:
-        return _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now)
+        return _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
     except BaseException:
         conn.durable.release_inbound(dkey)   # nothing was honoured: let the provider's retry run it again
         raise
@@ -489,13 +491,16 @@ def _earlier_record(reg, tenant, new):
                  and m["content"]["contentHash"] == new["content"]["contentHash"]), None)
 
 
-def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age, opt_out, matched, now):
+def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now):
     reg, channel = conn.registry, cap["channel"]
-    if contact is None or adopt:
-        contact = contact or reg.next_id("ct")
+    # both looked up again here: another delivery may have made the contact, or this record of a STOP, in the meantime
+    known = reg.contact_by_handle.get((tenant, channel, reg.handle_key(channel, handle)))
+    contact = known or contact or reg.next_id("ct")
+    if known is None:
         reg.add_contact(tenant, contact, channel, handle, number_country(channel, handle), verified=True)
     conv = _conversation(conn, tenant, cap, contact)
     msg["conversationId"] = conv["conversationId"]
+    msg = _earlier_record(reg, tenant, msg) or msg
     received, dkey = msg["webhook"]["receivedAt"], msg["webhook"]["dedupKey"]
     chash = msg["content"]["contentHash"]
     reg.inbound[(tenant, msg["messageId"])] = msg

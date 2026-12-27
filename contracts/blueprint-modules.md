@@ -2,7 +2,7 @@
 
 Status: draft
 Owner: eldon
-Version: 0.15.0
+Version: 0.16.0
 
 Part of contract 1 ([blueprint.schema.json](blueprint.schema.json), `$defs/modules`). How an engine-core module joins a tenant's Blueprint. Decision: [ADR-0079](../docs/decisions/ADR-0079-engine-core-modules-in-the-blueprint.md) (Proposed); scope: [ADR-0076](../docs/decisions/ADR-0076-phase-1-module-scope.md). Example: [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (all four modules, messaging and email); negative cases: `examples/invalid/blueprint-modules-*-cases.json`, run by `tests/test_blueprint_modules.py`.
 
@@ -127,6 +127,7 @@ Segments and campaigns on core records, plus messaging campaigns sent only throu
 Metrics: `marketing.campaign_reach`, `marketing.opt_in_rate`, `marketing.unsubscribes`, `marketing.delivery_rate`, `marketing.leads_from_campaign`, `marketing.email_clicks`, `marketing.email_opens`, `marketing.ab_test_results`
 
 ## Changelog
+- 0.16.0 (WEB-062, ADR-0170): the form of `company.vatNumber` follows `company.country`: 15 digits in Saudi Arabia and the UAE as before, 9 in Egypt, none in Qatar. The `zatca` e-invoicing modes and the component `compliance.zatca_sa` need country SA (`BP-EINV-003`). This also tightens, so a 0.15.0 Blueprint of an Egyptian company with 15 digits, of a Qatari company with any number, or with a `zatca` mode or that component outside Saudi Arabia no longer validates (0.x minor, README rule 1). `modules` is unchanged; this entry only keeps the version in step with the schema.
 - 0.15.0 (BPL-060): the module cross-rules the contract listed as text are now validator rules `BP-MOD-011` to `BP-MOD-022` (merged in #683), and a presence test on a plain field id must resolve (`BP-MOD-006`). This tightens, so a 0.14.0 Blueprint that breaks one of these cross-rules, or tests presence on a field it does not declare, no longer validates (0.x minor, README rule 1; ADR-0079 note). No shape change; the schema text now names each code.
 - 0.14.0 (BPL-066, open findings of the #616 review): tightens, so a 0.12.0 Blueprint with a trailing newline or other control character in any `$`-anchored string (ids, locales, sender local part and domain, segment filter field, links, times), a direction control or other invisible format character in `fromName`, `subject`, `preheader` or an A/B `subject` (or one with no visible character), an `href` with user-info, no host or a character outside visible ASCII, a non-ASCII digit in a send-window time or a version, or a segment filter on a bare relation id (or a shared relation and link id) whose target a segment role has no permission row on, no longer validates (0.x minor, README rule 1; ADR-0079 note). Schema `headerText`; `BP-MOD-006` row checks; contract text for render escaping. Version 0.13.0 went to PLT-036 (#468, merged first); this takes the next free minor.
 - 0.13.0 (PLT-036, ADR-0084): the Blueprint schema adds typed `money` (decimal-string `amount` plus ISO `currency`) and an optional `money` on a guard (Q-372). `modules` is unchanged; this entry only keeps the version in step with the schema. 0.8.0 and 0.9.0 stay with BPL-055 and BPL-066, 0.10.0 with BPL-081 (partner, 2026-12-08) and 0.12.0 with the BPL-066 follow-up (#616), so this change takes the next free minor, 0.13.0; 0.11.0, first reserved for this change, is skipped.

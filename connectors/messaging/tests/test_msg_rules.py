@@ -393,7 +393,7 @@ def test_review2_l1_store_failure_after_the_provider_accepted_is_alerted(w, monk
     assert refused(w.send, DRAFT) == "internal_error" and len(w.conn.provider.outbox) == 1
     assert w.conn.alerts[-1]["code"] == "send_outcome_unknown"
     assert any(a["event"] == "message.send_outcome_unknown" for a in w.conn.audit_log)
-    assert refused(w.send, DRAFT) == "request_in_progress"
+    assert refused(w.send, DRAFT) == "outcome_unknown"
 
 
 def test_review2_l2_a_colleague_cannot_void_a_confirmation_or_approval(w):

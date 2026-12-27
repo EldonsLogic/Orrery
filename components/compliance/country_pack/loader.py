@@ -19,7 +19,7 @@ from .strict_json import loads_strict
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "pack.schema.json"
 COUNTRY_CODE_RE = re.compile(r"^[A-Za-z]{2}$")
-SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 WEEKDAYS = frozenset({"mon", "tue", "wed", "thu", "fri", "sat", "sun"})
 # `\Z`, not `$`, which also matches before a final newline; `[0-9]`, not `\d`, which also matches other digit scripts.
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]\Z")

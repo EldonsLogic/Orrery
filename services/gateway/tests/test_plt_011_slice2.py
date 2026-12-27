@@ -75,7 +75,7 @@ def _ctx(tenant: str = "t_a", **kw) -> GatewayContext:
 
 def _meter(events: list | None = None, tenant_policy: BudgetPolicy = BIG) -> GatewayMeter:
     meter = GatewayMeter(price_book=PriceBook(tier_rates=RATES), default_budget=tenant_policy,
-                         event_sink=events.append if events is not None else None,
+                         event_sink=(events if events is not None else []).append,  # a regional router needs one
                          required_layers=frozenset({"platform", "tenant"}))
     meter.set_platform_budget(BIG)
     return meter

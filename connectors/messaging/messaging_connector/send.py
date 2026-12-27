@@ -305,48 +305,50 @@ def _check_batch_and_approval(conn, send, job, computed):
 
 
 def _dispatch(conn, send, cap, computed, now):
-    tenant, key = send["tenantId"], (send["tenantId"], send["idempotencyKey"])
-    prior = conn.idempotency.get(key)
+    """The key is claimed in the durable store before the token is read, so one key reaches the provider once, also in
+    parallel and after a restart. It is freed only when it is certain that nothing was sent."""
+    tenant, key = send["tenantId"], send["idempotencyKey"]
+    prior = conn.durable.claim_send(tenant, key, computed, iso(now))
     if prior is not None:
         if prior["payloadHash"] != computed:
             raise Refused("idempotency_conflict")
-        if prior["state"] != "done":
-            raise Refused("request_in_progress")
-        return dict(prior["result"])
-    day = iso(now)[:10]
-    used = conn.sent_today.get((tenant, day), 0)
-    if used >= conn.registry.daily_cap.get(tenant, DEFAULT_DAILY_CAP):
-        raise Refused("MSG-007")
-    token = conn.send_worker.token_for_send(cap, now, conn.registry)   # rule 44, MSG-016
-    conn.idempotency[key] = {"payloadHash": computed, "state": "in_progress"}
+        if prior["state"] != "done":                        # a stopped process leaves its key in progress for good
+            raise Refused("outcome_unknown" if prior["state"] == "outcome_unknown" else "request_in_progress")
+        return {"messageId": prior["messageId"], "providerMessageId": prior["providerMessageId"]}
+    day = (tenant, iso(now)[:10])
+    try:
+        if conn.sent_today.get(day, 0) >= conn.registry.daily_cap.get(tenant, DEFAULT_DAILY_CAP):
+            raise Refused("MSG-007")
+        token = conn.send_worker.token_for_send(cap, now, conn.registry)   # rule 44, MSG-016
+    except Exception:
+        conn.durable.release_send(tenant, key)
+        raise
     message = {"to": send["contactRef"], "channelAccountRef": send["channelAccountRef"], "mode": send["mode"],
                "text": send.get("text"), "template": send.get("template"), "environment": "sandbox"}
     try:
         pmid = conn.provider.send(token, message)
     except ProviderRefused:
-        del conn.idempotency[key]
+        conn.durable.release_send(tenant, key)
         raise Refused("MSG-008")
     except Exception:
-        _outcome_unknown(conn, send, computed, key, None, "provider")
+        _outcome_unknown(conn, send, computed, None, "provider")
         raise
-    conn.sent_today[(tenant, day)] = used + 1
+    conn.sent_today[day] = conn.sent_today.get(day, 0) + 1
     message_id = conn.registry.next_id("msg")
     before = len(conn.durable.dropped)
     try:
-        conn.durable.register_send(message_id, tenant, send["channel"], send["channelAccountRef"], pmid, iso(now))
+        conn.durable.register_send(message_id, tenant, send["channel"], send["channelAccountRef"], pmid, iso(now), key)
     except Exception:
         # the provider accepted it: the message is out, so it is alerted and audited, never silent (review L1)
-        _outcome_unknown(conn, send, computed, key, message_id, "store")
+        _outcome_unknown(conn, send, computed, message_id, "store")
         raise
     conn.report_dropped(before)
-    result = {"messageId": message_id, "providerMessageId": pmid}
-    conn.idempotency[key] = {"payloadHash": computed, "state": "done", "result": result}
     conn.audit("message.send_requested", tenant, _send_record(send, computed, message_id))
-    return dict(result)
+    return {"messageId": message_id, "providerMessageId": pmid}
 
 
-def _outcome_unknown(conn, send, computed, key, message_id, step):
-    conn.idempotency[key] = {"payloadHash": computed, "state": "outcome_unknown"}
+def _outcome_unknown(conn, send, computed, message_id, step):
     conn.alert("send_outcome_unknown", tenantId=send["tenantId"], messageId=message_id, step=step)
     conn.audit("message.send_outcome_unknown", send["tenantId"], dict(_send_record(send, computed, message_id),
                                                                       step=step))
+    conn.durable.mark_unknown(send["tenantId"], send["idempotencyKey"])   # if this fails the key stays in progress

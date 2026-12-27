@@ -6,10 +6,11 @@ import os
 
 import pytest
 
-from msg_world import NOW, OTHER, SMS_NUMBER, T
+from msg_world import FB_PSID, NOW, OTHER, SMS_NUMBER, T
 from test_msg_instagram import (ACCOUNT, CAP_IG, IGSID, NOW_MS, REF, body, conv, fail_once, item, post, refused, reply,
                                 stored, w, withdraw)
 from messaging_connector import Refused, registry, withdrawal
+from messaging_connector.contract import withdrawal_mark
 from messaging_connector.send import auto_reply_refusal
 
 SOMEBODY = "880000000000099"
@@ -41,6 +42,26 @@ def test_v030_after_a_failure_and_a_repeat_the_deletion_names_the_message_that_w
     assert withdraw(w).objects[0]["messageId"] == handed_on and "text" not in stored(w)[0]["content"]
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_v030_two_first_deliveries_of_a_stop_at_once_make_one_record(w, monkeypatch, known):
+    """A STOP is never held back by the repeat list, so its second delivery may run inside the first."""
+    sender = IGSID if known else SOMEBODY      # SOMEBODY never wrote before, so the contact is made here too
+    stop, inner, real = item(text="STOP", sender=sender), [], w.conn.durable.seen_inbound
+
+    def seen(key):
+        if not inner:
+            inner.append(None)
+            inner[0] = post(w, stop)
+        return real(key)
+    monkeypatch.setattr(w.conn.durable, "seen_inbound", seen)
+    outer = post(w, stop)
+    assert (outer.http, inner[0].http, outer.drops, inner[0].drops) == (200, 200, [], [])
+    ids = {m["messageId"] for m in outer.objects + inner[0].objects}
+    assert ids == {m["messageId"] for m in stored(w)} and len(stored(w)) == 1
+    assert len([k for k, c in w.conn.registry.contact_by_handle.items() if k[1] == "instagram"]) == (1 if known else 2)
+    assert {withdraw(w, sender=sender).objects[0]["messageId"]} == ids and "text" not in stored(w)[0]["content"]
+
+
 def test_v030_a_whatsapp_message_has_one_record_after_a_failure_and_a_repeat_too(w, monkeypatch):
     fail_once(monkeypatch, w.conn, "audit", lambda event, *_: event == "message.received")
     message = w.wa_body([w.wa_text("hi", mid="wamid.R1")])
@@ -59,6 +80,11 @@ def test_v030_a_repeated_stop_adds_no_second_record_and_a_replay_brings_no_words
     again = post(w, stop).objects
     assert [m["messageId"] for m in again] == [first] and len(stored(w)) == 1
     assert "No thanks" not in json.dumps([again, stored(w)])
+
+
+def test_v030_a_mark_holds_for_its_own_account_only(w):
+    args = ("ig_mid.1", IGSID)
+    assert withdrawal_mark(REF, *args) != withdrawal_mark("ca_fb_test_1", *args)
 
 
 def test_v030_only_the_same_message_of_the_same_person_takes_up_a_record(w):
@@ -188,12 +214,42 @@ def test_v030_a_deletion_whose_object_is_refused_still_erases_and_is_repeated(w,
 
 
 @pytest.mark.parametrize("mark", ["is_deleted", "is_echo", "is_self"])
-@pytest.mark.parametrize("value", ["false", "true", 0, 1, None, [], {}])
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, [], {}])
 def test_v030_a_mark_that_is_no_boolean_is_unknown_and_erases_nothing(w, mark, value):
     post(w, item(text="words"))
     r = post(w, item(text="words", **{mark: value}))
     assert r.objects == [] and r.drops == ["MSG-013"] and marks(w) == []
     assert stored(w)[0]["content"]["text"] == "words"
+
+
+@pytest.mark.parametrize("mark", ["is_deleted", "is_echo", "is_self"])
+def test_v030_an_empty_mark_counts_as_none_so_a_stop_beside_it_counts(w, mark):
+    before = len(w.conn.ledger.records)
+    r = post(w, item(text="STOP", **{mark: None}))
+    assert r.drops == [] and r.objects[0]["content"]["flags"] == ["opt_out_keyword"] and marks(w) == []
+    assert len(w.conn.ledger.records) > before
+
+
+@pytest.mark.parametrize("marks_sent", [{}, {"is_echo": None}, {"is_self": None}, {"is_deleted": None}, {"is_echo": False}])
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+@pytest.mark.parametrize("named", ["recipient", "entry"])
+def test_v030_what_the_account_itself_sent_is_never_a_customers_whatever_the_marks_say(w, marks_sent, channel, named):
+    """Meta names the business's account as the sender of what it sent, and in entry.id. The person's own STOP counts."""
+    obj, endpoint, ours, person = (("instagram", "meta-ig", ACCOUNT, IGSID) if channel == "instagram"
+                                   else ("page", "meta-fb", "100200300500", FB_PSID))
+    reg = w.conn.registry
+    sender = ours if named == "recipient" else "100000000000077"     # each id is enough when the other one differs
+    sent = {**body(item(text="STOP", sender=sender, recipient=ours, **marks_sent)), "object": obj}
+    sent["entry"][0]["id"] = sender if named == "entry" else None
+    state = lambda: (len(reg.contacts), len(reg.inbound), len(reg.conversations), len(w.conn.ledger.records))
+    before = state()
+    r = w.post_meta(sent, endpoint=endpoint)
+    assert (r.http, r.objects, r.drops, state()) == (200, [], ["MSG-013"], before)
+    theirs = {**body(item(text="STOP", sender=person, recipient=ours, **marks_sent)), "object": obj}
+    theirs["entry"][0]["id"] = ours
+    r = w.post_meta(theirs, endpoint=endpoint)
+    assert r.drops == [] and r.objects[0]["content"]["flags"] == ["opt_out_keyword"]
+    assert len(w.conn.ledger.records) > before[3]
 
 
 def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):

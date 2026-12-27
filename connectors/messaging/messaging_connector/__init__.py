@@ -25,7 +25,6 @@ class Connector:
         self.provider = SandboxProvider()
         self.send_worker = SendWorker(self.secrets, self.provider)
         self.ledger = ConsentLedger(self.now, self.first_receipt_for, self.keyword_source, self.audit)
-        self.idempotency = {}
         self.sent_today = {}
         self.audit_log = []
         self.alerts = []

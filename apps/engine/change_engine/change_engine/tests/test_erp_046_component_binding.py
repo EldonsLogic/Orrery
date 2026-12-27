@@ -578,8 +578,8 @@ def test_an_option_reorder_must_list_exactly_the_active_values(order, build):
 
 
 def test_a_field_add_with_its_derived_reorder_still_applies():
-    """In memory, the compiler's shape for an added field (field.add, then a derived field.reorder) still plans and
-    applies; the engine adapter refuses the reorder until BPL-050 (test_on_the_engine_backend_a_field_reorder_...)."""
+    """In memory, the compiler's shape for an added field (field.add, then a derived field.reorder) plans and applies; on
+    the engine too since BPL-033 slice 5 B (test_on_the_engine_backend_a_field_reorder_...)."""
     a = ChangeEngineAdapter(test_hooks=True)
     at_rev1(a, site_class="sandbox")
     art = copy.deepcopy(bound())
@@ -599,7 +599,8 @@ def test_a_field_add_with_its_derived_reorder_still_applies():
 # engine adapter and by `execute_step` itself, so it never reports `applied` (`make_frappe_adapter(simulated=True)` is
 # the real backend on the simulated runtime).
 # BPL-050 slice 2a: the option kinds have an engine write now, in dev and test only (until slice 2b's bench proof).
-_REFUSED_ON_ENGINE = ("field.reorder",)
+# BPL-033 slice 5 B: `field.reorder` writes the type's field order now; no listed kind is left without a branch.
+_REFUSED_ON_ENGINE: tuple[str, ...] = ()
 _OPTION_KINDS = ("option.add", "option.reorder", "option.quarantine")
 
 
@@ -721,20 +722,22 @@ def _field_steps(shape):
     return _seal(art)
 
 
-@pytest.mark.parametrize("shape,seq", [("reorder_alone", 1), ("add_and_derived_reorder", 2)])
-def test_on_the_engine_backend_a_field_reorder_never_plans_or_applies(shape, seq, build, engine_env):
+@pytest.mark.parametrize("shape", ["reorder_alone", "add_and_derived_reorder"])
+def test_on_the_engine_backend_a_field_reorder_plans_applies_and_the_engine_order_follows(shape, build, engine_env):
+    """BPL-033 slice 5 B (until then: never planned): the engine writes the type's field order; the rest of its proof
+    is in test_bpl_033_slice5b_field_order and the real-bench class."""
     a = _engine()
     at_rev1(a, site_class="sandbox")
     art = _field_steps(shape)
     first = call(a, "plan", art)["result"]
-    assert first["verdict"] == "rejected", first
-    assert (first["steps"][seq - 1]["disposition"], first["steps"][seq - 1]["reasonCode"]) == (
-        "unsupported", "unsupported_step_kind"), first
-    before = snapshot(a)
+    assert first["verdict"] != "rejected", first
     out = call(a, "apply", art, token=first["planToken"])
-    assert out["ok"] and out["result"]["status"] == "rejected", out
-    assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == seq
-    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    order = next(s for s in art["steps"] if s["kind"] == "field.reorder")["params"]["order"]
+    want = [k if k == "customer_name" else "custom_" + k for k in order]
+    with a.frappe_backend._site_session("t_alpha") as (f, _):
+        names = [df.fieldname for df in f.get_meta("Customer").fields]
+    assert [n for n in names if n in want] == want
 
 
 # ------------------------------------------------------------------ Eldon's lock (#674 item 9, 2026-12-10 and 2026-12-16)

@@ -27,8 +27,8 @@ export default tseslint.config(
     languageOptions: { globals: Object.fromEntries(['Buffer', 'URL', 'Request', 'Response', 'setTimeout', 'clearTimeout', 'window', 'document', 'history', 'location', 'getComputedStyle', 'Node', 'CSS', 'MutationObserver', 'addEventListener', 'innerHeight', 'requestAnimationFrame', 'localStorage', 'DataTransfer', 'File', 'Event'].map((name) => [name, 'readonly'])) },
   },
   {
-    // web/public is plain Node ESM on the Web-standard Request/Response (no framework).
-    files: ['public/**/*.mjs'],
+    // web/public and web/storefront are plain Node ESM on the Web-standard Request/Response (no framework).
+    files: ['public/**/*.mjs', 'storefront/**/*.mjs'],
     languageOptions: { globals: { URL: 'readonly', URLSearchParams: 'readonly', Request: 'readonly', Response: 'readonly', Buffer: 'readonly', TextEncoder: 'readonly' } },
   },
 );

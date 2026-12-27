@@ -68,7 +68,7 @@ class LatchProcessTests(base.PgCase):
         store = self.open()
         (c,) = store.settle_unsettled("t_a")
         self.assertEqual((c.charge_id, c.stage), ("op_p1", "meter"))
-        self.assertTrue(store.mark_event_written("t_a", "op_p1"))  # the documented operator step
+        self.assertTrue(store.mark_event_written("t_a", "op_p1", "e_hand"))  # the documented operator step
         self.assertEqual(self.answer("reserve_once"), "held")
 
     def test_two_processes_settling_at_once_charge_once(self) -> None:
@@ -368,10 +368,18 @@ class LatchSqlTests(base.PgCase):
         for who, why in (("", "billed"), ("ops", " "), (None, "billed")):  # L7: who decided and why are required
             with self.assertRaisesRegex(asyncpg.RaiseError, "who decided and why"):
                 db().admin("SELECT gateway_budget.write_off($1, $2, $3)", stuck.charge_id, who, why)
+        # Eldon's Medium 1 of #971: the event still due is never written off with the charge, and writing it leaves
+        # the time and the event id (migration 0004).
+        with self.assertRaisesRegex(asyncpg.RaiseError, "usage event of this charge is still due"):
+            db().admin("SELECT gateway_budget.write_off($1, 'ops_1', 'billed by hand')", stuck.charge_id)
+        with self.assertRaises(ValueError):
+            store.mark_event_written("t_a", stuck.charge_id, "")
+        self.assertTrue(store.mark_event_written("t_a", stuck.charge_id, "e_hand"))
         self.assertEqual(db().admin("SELECT gateway_budget.write_off($1, 'ops_1', 'billed by hand')",
                                     stuck.charge_id)[0][0], True)
-        self.assertEqual(list(db().admin("SELECT written_off_by, written_off_reason, event FROM "
-                                         "gateway_budget.unsettled")[0]), ["ops_1", "billed by hand", None])
+        self.assertEqual(list(db().admin("SELECT written_off_by, written_off_reason, event, event_written_id, "
+                                         "event_written_at IS NOT NULL FROM gateway_budget.unsettled")[0]),
+                         ["ops_1", "billed by hand", None, "e_hand", True])
         self.assertEqual(store.settle_unsettled("t_a"), ())
         self.hold(store)
         self.assertEqual(db().totals("tenant", "t_a", "t_a")[0], [0, 0])  # a write-off charges nothing
@@ -416,7 +424,7 @@ class LatchSqlTests(base.PgCase):
         store.record_unsettled(charge)  # money already spent: written whatever the registry says
         self.assertEqual(db().unsettled(), 1)
         for read_or_lift in (lambda: store.settle_unsettled("t_a"),
-                             lambda: store.mark_event_written("t_a", charge.charge_id)):
+                             lambda: store.mark_event_written("t_a", charge.charge_id, "e_hand")):
             with self.assertRaises(BudgetStoreUnavailable):
                 read_or_lift()
         self.assertEqual(db().unsettled(), 1)
@@ -487,7 +495,7 @@ class LatchSqlTests(base.PgCase):
         store.record_unsettled(c)
         store.record_unsettled(dataclasses.replace(c, charge_id=new_op_id(), charge_due=True, event_due=False))
         self.assertEqual(db().unsettled("event IS NOT NULL"), 1)
-        self.assertTrue(store.mark_event_written("t_a", c.charge_id))
+        self.assertTrue(store.mark_event_written("t_a", c.charge_id, "e_hand"))
         self.assertEqual(db().unsettled("event IS NOT NULL"), 0)
         import asyncpg
         with self.assertRaises(asyncpg.CheckViolationError):  # the table itself never keeps an event not owed

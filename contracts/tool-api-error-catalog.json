@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -444,6 +444,32 @@
       },
       "review": "unreviewed",
       "owner_action": "fix_input"
+    },
+    {
+      "id": "report_period_not_valid",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_period_not_valid",
+      "messages": {
+        "en": "Choose one month for the report, for example 2026-11. For a balance you can choose a day instead, for example 2026-11-30. It cannot be in the future or more than 10 years back.",
+        "ar": "اختر شهرًا واحدًا للتقرير، مثل 2026-11. وللأرصدة يمكنك اختيار يوم بدلًا منه، مثل 2026-11-30. لا يمكن أن يكون في المستقبل أو قبل أكثر من 10 سنوات."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_not_for_role",
+      "class": "permission_denied",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_not_for_role",
+      "messages": {
+        "en": "Reports in the chat do not work for your role yet, so ask the owner for the figure you need.",
+        "ar": "التقارير في المحادثة لا تعمل لدورك بعد، لذلك اطلب من المالك الرقم الذي تحتاج إليه."
+      },
+      "review": "unreviewed",
+      "owner_action": "ask_owner"
     },
     {
       "id": "chat_session_not_found",

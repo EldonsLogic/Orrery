@@ -67,8 +67,13 @@ function onEvent(s: ChatState, e: ChatEvent): ChatState {
       return { ...s, messages: s.messages.map((m) => (m.id === e.messageId && m.role === 'assistant' ? { ...m, sources: e.records } : m)) };
     case 'tool_call':
       return { ...s, activity: [...s.activity, { callId: e.callId, tool: e.tool, risk: e.risk, outcome: 'running' }] };
-    case 'tool_result':
-      return { ...s, activity: s.activity.map((x) => (x.callId === e.callId ? { ...x, outcome: e.outcome } : x)) };
+    case 'tool_result': {
+      const activity = s.activity.map((x) => (x.callId === e.callId ? { ...x, outcome: e.outcome } : x));
+      if (!e.said || !s.activity.some((x) => x.callId === e.callId)) return { ...s, activity };
+      // A line of its own in the conversation: it stays beside the answer, also after the next question.
+      const said = { ar: plainText(e.said.ar), en: plainText(e.said.en) };
+      return { ...s, activity, messages: [...s.messages, { id: `said-${e.callId}`, role: 'system', text: '', streaming: false, said }] };
+    }
     case 'confirm_required':
       return {
         ...s,

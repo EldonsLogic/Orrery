@@ -1,5 +1,5 @@
 import { plainText } from './text';
-import { MAX_SOURCES, RISKS, type ChatEvent, type RiskClass, type SourceRef, type ToolOutcome } from './types';
+import { MAX_SOURCES, RISKS, type ChatEvent, type RiskClass, type Said, type SourceRef, type ToolOutcome } from './types';
 
 const OUTCOMES: ReadonlyArray<ToolOutcome> = ['ok', 'denied', 'error', 'pending_approval'];
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -38,6 +38,12 @@ const recordOf = (raw: unknown): SourceRef | undefined | null => {
 /** The route of a source record. Both parts are validated above; the id is still encoded. */
 export const sourceHref = (s: SourceRef): string => `/records/${s.entity}/${encodeURIComponent(s.id)}/`;
 
+/** A text in both languages, or undefined: a malformed one is left out, and the result itself still counts. */
+export const parseSaid = (v: unknown): Said | undefined => {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+  return str(o.ar, 2000) && str(o.en, 2000) ? { ar: o.ar, en: o.en } : undefined;
+};
+
 /** Allow-list validator for the wire shape: returns null for unknown types or bad fields (never throws). */
 export function parseChatEvent(raw: unknown): ChatEvent | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -55,8 +61,10 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
     }
     case 'tool_call':
       return str(e.callId) && str(e.tool) && risk(e.risk) ? { type: 'tool_call', callId: e.callId, tool: e.tool, risk: e.risk } : null;
-    case 'tool_result':
-      return str(e.callId) && OUTCOMES.includes(e.outcome as ToolOutcome) ? { type: 'tool_result', callId: e.callId, outcome: e.outcome as ToolOutcome } : null;
+    case 'tool_result': {
+      const said = parseSaid(e.said);
+      return str(e.callId) && OUTCOMES.includes(e.outcome as ToolOutcome) ? { type: 'tool_result', callId: e.callId, outcome: e.outcome as ToolOutcome, ...(said && { said }) } : null;
+    }
     case 'confirm_required': {
       if (!str(e.confirmId) || !str(e.tool) || !risk(e.risk) || !Array.isArray(e.changes) || e.changes.length > 50) return null;
       const changes = [];

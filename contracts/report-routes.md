@@ -1,6 +1,6 @@
 # Report and department read routes
 
-Version: 0.2.0
+Version: 0.2.1
 Status: draft
 Owner: eldon
 
@@ -15,6 +15,7 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 - Answers are `application/json; charset=utf-8` with `Cache-Control: no-store`. A success body is checked whole by the client: one bad part refuses the whole answer. The adapters read the code from the body at any status (`web/app/src/lib/liveData.ts`), so `RPT-007` at 503 reaches the screen.
 - Free text (report `labels`, record `title`) has control, bidi, surrogate, private-use and unassigned characters removed and engine words dropped before it is sent; it is rendered as plain text.
 - Only aggregate figures of metrics on the reviewed allow-list are served (ADR-0126 item 12); every `visibleToRoles` is cut to the caller's own matching roles.
+- Every figure covers the whole company, so a metric is readable only through one role that covers the whole company and may read every record type the metric counts, and none is when a role of the caller hides a field or is not in the live setup (ADR-0126 item 17). With no readable metric both lists are empty, a run answers `RPT-005` and a home `DEP-001`, before any report or metric is looked up.
 - Errors carry only `{"code": "<CODE>"}`, never server text or data. The complete map:
 
 | HTTP | Code | When |

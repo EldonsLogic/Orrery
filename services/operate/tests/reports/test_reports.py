@@ -1,5 +1,6 @@
 import pytest
 
+from metric_people import reads_all
 from metrics import MetricError, MetricService, Principal, default_registry
 from reports import ReportBuilder, ReportError
 
@@ -7,9 +8,9 @@ from pathlib import Path
 
 OPERATE_ROOT = Path(__file__).resolve().parents[4]
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
-CLERK = Principal(tenant_id=T, user_id="u2", role_ids=frozenset({"warehouse"}))
-ACCT = Principal(tenant_id=T, user_id="u3", role_ids=frozenset({"accountant"}))
+OWNER = reads_all(T, "u1", "owner")
+CLERK = reads_all(T, "u2", "warehouse")
+ACCT = reads_all(T, "u3", "accountant")
 
 
 def inv(seq, when, total):
@@ -124,7 +125,7 @@ def test_run_computes_figures_in_code_with_tenant_and_permissions():
         b.run(CLERK, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "RPT-005"
     # tenant mismatch in the principal's events refuses everything, and stays distinguishable (ADR-0126 item 5)
-    other = Principal("t_other", "u1", frozenset({"owner"}))
+    other = reads_all("t_other", "u1", "owner")
     with pytest.raises(MetricError) as e:
         b.run(other, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "MET-004"

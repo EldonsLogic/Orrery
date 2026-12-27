@@ -2,11 +2,12 @@
 per run, no cache writes from a run, and a checkpoint the run calls before each metric."""
 import pytest
 
-from metrics import MetricError, MetricService, Principal, default_registry
+from metric_people import reads_all
+from metrics import MetricError, MetricService, default_registry
 from reports import ReportBuilder, ReportError
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 GOOD = {"id": "monthly_sales", "kind": "report", "labels": {"ar": "المبيعات الشهرية", "en": "Monthly sales"},
         "metrics": [{"ref": "sales.revenue", "display": "kpi"}, {"ref": "sales.order_count"}],
         "visibleToRoles": ["owner"]}

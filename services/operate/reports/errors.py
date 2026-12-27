@@ -10,6 +10,8 @@ CODES = {
     "RPT-007": "metric_refused",
     "RPT-008": "unverified_figure",
     "RPT-009": "option_not_supported",
+    "RPT-010": "period_not_valid",
+    "RPT-011": "not_for_role",
 }
 
 

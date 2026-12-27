@@ -83,11 +83,7 @@ class ReportBuilder:
         r = self.check_definition(report)
         if report.get("provenance") != PROVENANCE:
             raise ReportError("RPT-001")
-        try:
-            allowed = {m["id"] for m in self._svc.catalog(p)}
-        except Exception:
-            raise ReportError("RPT-007") from None
-        self._permitted(p, r, allowed)
+        self._permitted(p, r, self._readable(p))
 
     def _permitted(self, p, report, allowed) -> None:
         for m in report["metrics"]:
@@ -100,6 +96,15 @@ class ReportBuilder:
                 raise ReportError("RPT-005")
 
     # ---- run ---------------------------------------------------------------------------------------------
+    def grains(self, principal, report) -> frozenset:
+        """What the figures of a checked definition are counted over: `month`, `as_of` or both. Refuses like `run()`
+        for a figure the caller may not read, and reads no records."""
+        p = self._principal(principal)
+        readable = self._readable(p)
+        if not {m["ref"] for m in report["metrics"]} <= readable:
+            raise ReportError("RPT-004")
+        return frozenset(self._definition(p, m["ref"])["grain"] for m in report["metrics"])
+
     def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
         """`events`, `cache`: passed to `MetricService.get` (one snapshot per request; a route run sets
         cache=False). `checkpoint()` is called before each metric; if it raises (a deadline), the run refuses
@@ -110,10 +115,7 @@ class ReportBuilder:
             raise ReportError("RPT-001")
         if not (p.role_ids & set(r["visibleToRoles"])):
             raise ReportError("RPT-005")
-        try:
-            readable = {c["id"] for c in self._svc.catalog(p)}
-        except Exception:
-            raise ReportError("RPT-007") from None
+        readable = self._readable(p)
         rows = []
         for m in r["metrics"]:
             if m["ref"] not in readable:  # unknown and unreadable look the same, as in draft()
@@ -185,6 +187,12 @@ class ReportBuilder:
         return True
 
     # ---- helpers -----------------------------------------------------------------------------------------
+    def _readable(self, p) -> set:
+        try:
+            return {c["id"] for c in self._svc.catalog(p)}
+        except Exception:  # one broken metric entry refuses every id alike, coded
+            raise ReportError("RPT-007") from None
+
     def _definition(self, p, ref) -> dict:
         """One metric definition, read with the rights of `p`. Call it only for an id in the catalog of `p`: for
         any other id a failure here (RPT-007) would tell `p` that the id exists. Any doubt refuses. Each field is

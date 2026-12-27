@@ -21,3 +21,6 @@ Unknown.
 
 ## Next step
 CMP-047: the same round for #1090, then one push per branch.
+
+## 2026-12-27: the founders' answers written down
+Tool and model: claude-code / claude-opus-5-6. Words only: ADR-0093 section 6, Q-948 and the README of `packupgrade` carry the answers of 2026-12-26. Open for Eldon: that the whole roll-out goes back first and any other company can go back alone after that; the table shown to Eldon did not say so.

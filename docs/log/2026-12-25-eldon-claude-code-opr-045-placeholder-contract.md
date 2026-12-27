@@ -50,3 +50,6 @@ Unknown.
 ## Next step
 - OPR-045: both founders answer ADR-0160; then the gateway acceptance (PLT-043, partner); then the wiring in Operate and the Egypt market gate; `actor_id` as memberRef once SEC-024 supplies it.
 - Review of PR #1053 by a different model, with the RULES 42 security part.
+
+## 2026-12-27: Eldon's answers written down, `main` joined
+Tool and model: claude-code / claude-opus-5-6. ADR-0088 decision 8 (the line count) and `contracts/model-call.md` (the usage event and the cost) carry Eldon's answers of 2026-12-26; both are open for the partner, and case 2 of section 5 is open for Eldon. By hand in the merge: `docs/decisions/INDEX.md`, both sides' rows.

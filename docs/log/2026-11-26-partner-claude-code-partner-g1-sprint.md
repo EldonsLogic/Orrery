@@ -2488,3 +2488,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 19:36Z (343): #1115 fix of Eldon's side's Medium (the site locks after an old report is put back) handed to Claude Opus 5.5 high.
 - 19:38Z (343): fac5a53c joined into slice 2b-9 (ac04704c) and from there into slice 3; both trees equal to git's own merge; tests running.
 - 19:40Z (343): the partner's answers to the rules of #1115, #1114 and #1116 written as Q-1012 to Q-1014 (documents PR from coordination branch 88). #1121 text fix round 1 (Claude Opus 5.5, 2 advisor calls) committed; its fix-check handed to Claude Sonnet 5.5 high.
+- 19:42Z (343): new heads pushed: #1114 ac04704c (656 spool tests OK), #1116 3da1c1c0 (716 OK), both joins equal to git's own merge; named on #950 (8128859238).
+- 19:41Z (343): #1118 fix-check with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): FAIL at c4e194f6, one Medium (a role step is judged on the state before the plan) and six Lows; posted (6523364985); fix round 2 of 2 handed to Claude Opus 5.5 high.
+- 19:43Z (343): #1119 (PLT-028 slice 4) round 1 with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): FAIL at 11e8aea7, three Mediums (one key for evidence and record, the audit event names no instance, a lost log file not reported), three Lows; posted (6523374257); slice 3 joined in; fix round 1 handed to Claude Opus 5.5 high.
+- 19:44Z (343): #1121 (ADR-0145) fix-check with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): PASS at 2b4e535e; posted (6523377481); ready for review; Eldon's card posted (8128905329), the partner's card shown in chat.
+- 19:44Z (343): documents PR #1123 opened (Q-1012 to Q-1014). Three cards open with the partner: settings accepted but not applied (#1118), a plan writing over a direct report change (#1120), ADR-0145 (#1121).
+- 19:46Z (343): 343 hands off to 344 at the soft limit with seven children running.

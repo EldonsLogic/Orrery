@@ -455,7 +455,7 @@ class TestOrdersInOnePlan(_RoleSite):
         self.fresh([ent_add(1, widget), role_up(2, role("viewer", "widget", "secret")), role_up(3, mgr)])
         self.assertFalse(reads(self.eng, "bp-mgr", doctype="Widget"))
         self.assertEqual(self.blocked([ent_add(1, entity("widget_", ("later", "string"))), role_up(2, mgr)]),
-                         [(2, "unsupported_value_type")])
+                         [(1, "definition_conflict"), (2, "definition_conflict")])  # N1 of #1118: refused at plan
 
     def test_a_malformed_hidden_field_is_never_a_retry(self) -> None:
         self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_LATER)])

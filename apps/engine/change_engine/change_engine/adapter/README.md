@@ -123,7 +123,8 @@ Slice B (Q-960 option 1, both founders 2026-12-24: stop and say so): a `report.u
 already has an entity is compared with our last written deployment row of it (`report_differs_from_last_write`, the direct
 door's compare, Custom Role readers included), at plan, at readiness, before the step's write and again under the report
 engine's locks (`_report_write_refusal`). A person's change, switch-off or switch-on is refused before anything is written,
-and so is a report a person deleted while one of our deployments names it (never made again; its `report.disable` writes
+and so is a report a person deleted while one of our deployments, or one of the direct report endpoint, names it (never
+made again; its `report.disable` writes
 nothing and applies, and a later failure undoes that removal on the record alone), and one of ours whose row recorded
 nothing to compare (made before slice 5 A). On the wire this is `protected_subject` with the step's number (the
 plan reason codes are a closed list, contract 5.4); `report_changed` or `report_unverifiable` and the report id go to the
@@ -145,8 +146,15 @@ code wrote it, no Custom Role reader, and our last write where one is stamped; t
 (#917: a hand switch-off of such a report is not refused) and never stamps a report that had no stamp. It stores what it
 switched instead (`switched_report`, #1115 review of Eldon's side, M1): a later `report.disable`, the undo of the same plan
 included, switches it off again only while the report is exactly that, every field and Custom Role reader (a person's
-edit since is refused, `report_changed`); that switch-off is unstamped too, and every other write, a plan's upsert and the
-direct door, still reads the report as `report_unverifiable`. On a report with no
+edit since is refused, `report_changed`); that switch-off is unstamped too. A plan's upsert with an entity, the direct
+door and the deploy path still read such a report as `report_unverifiable`; the put-back itself and the fix in place do
+not refuse a report with no stamp (they judge it by the old code's content, as above). Known, all fail closed
+(#1115 FC2, FC3, S1): a person's edit of a field the old compare skips, made while the report is switched off, is not seen
+by the put-back, and the next plan's switch-off then writes only `disabled` (the person's edit is kept); with a held row
+on the report's type, or a switch-off held after its write landed, the plan says "not blocked" for an old unstamped
+report and execute then answers `recovery_required` before any write, or `report_changed` after a landed hold; and a
+report that code before #1115 put back (no deployment row) can never be switched off or rolled back by a plan
+(`protected_subject`; nothing locks). On a report with no
 stamp, the compare with what the old code wrote skips the fields the old code never wrote (description, letter head,
 prepared report, timeout, query, script, format): a hand edit there only is not seen (left open, #1115 L-b). Not built yet (Q-960's second half): the refusal does not name what changed, and
 the owner cannot choose to put ours back from the plan; today the owner keeps the hand change or undoes it on the engine.
@@ -313,8 +321,15 @@ schema change that commits, before it refuses) or a raw write (warehouse, settin
 row nor its table exists (read past the engine's table cache).
 
 **Only ours** (slice 4). A `report.upsert` of a report the engine already holds is refused (`protected_subject`) unless
-the adapter made it: in its module, not standard, and an `APPLIED` report deployment of this site names exactly that
-name (so a report left disabled by a compensation applies again). Not proven: one of ours deleted and made again by hand
+the adapter made it: in its module, not standard, and an `APPLIED` report deployment of this adapter (an id of the
+adapter's own shape, `dep_rep_` and 32 hex characters or 8 digits) on this site names exactly that name (so a report left
+disabled by a compensation applies again). A report the direct report endpoint made (its ids are never of that shape) is
+refused the same way, before any write (#1115 M2); and once a person deleted it, a plan does not make it again while an
+applied or undone direct deployment names it (`report_changed`, the strict answer). That read goes through every applied or
+undone deployment row of the site with no field name (reports, workflows, field orders and the like): when one of them
+cannot be read and no readable one names the report, every new report of the site is refused (`engine_unavailable`,
+fail closed, the family of L4 of #1115) until the engine owner repairs that row. A site from before this rule where a plan
+already took a direct report keeps it a plan's report (an adapter row names it). Not proven: one of ours deleted and made again by hand
 in the adapter's module under the same name. `entity.quarantine` hides journaled fields only when every one is a field
 the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps (dev and test only) change
 only a select field the adapter placed, and never remove the default choice. Report, workflow, role and location ids
@@ -415,7 +430,8 @@ rule, R a role that reads its type, H a field with no rule.
 | `field.add` F, no step hides it from R | the field step is refused |
 | R hides F, then `field.add` F | passes; R's grant is withheld when written (F has no place yet) and `field.add` rewrites no rule, so R reads nothing of the type until a later plan writes it, judged then (by reading) |
 | older site, R hides H the type lacks (reads nothing): `field.add` H or `relation.add` H, then R unchanged | the role step is refused (M1) |
-| the same with H spelled another way that the engine names alike (`later_` hidden, `later` added), or added by an `entity.add` of another id for the same type (`widget_` for `widget`) | the role step is refused |
+| the same with H spelled another way that the engine names alike (`later_` hidden, `later` added) | the role step is refused |
+| an `entity.add` of another id for the same type (`widget_` for `widget`), or any step that names it | refused at plan, `definition_conflict` (N1 of #1118, below) |
 | the same with R hiding F too | applied; R does not read F |
 | `role.disable` R, `field.add` H, `role.upsert` R | the role step is refused, as above |
 | `entity.add` of a new type, then R gains read on it (R reads F already, or reads nothing) | applied; R's read of F is unchanged (Low 4) |
@@ -424,14 +440,25 @@ rule, R a role that reads its type, H a field with no rule.
 | either of the two above where R already read F (an older site's gap) | passes; nothing new is opened |
 | another role's upsert or disable before or after R (R withheld, or R with a live grant that hides F) | passes; R reads nothing new (each role's read hangs on its own grant and hides) |
 | `role.disable` R, then R as before / wider | passes / refused (the reviewer's runs) |
-| R without the hide, then `field.quarantine` F | passes (F is gone from the end state; the window is below) |
+| R without the hide, then `field.quarantine` F (either order) | passes; the engine is given R with the hide of F, so R does not read the column the engine keeps (N4 of #1118, below) |
 | `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
 
-**What this rule does not cover yet** (said openly; fix round 2, Low 3). Each is for slice D2 of BPL-033.
+**What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
 - A rollback and a compensation are not judged, so a hand-made inverse (checked by its hash only) can reopen a field: for
   example an inverse whose role step drops the hide. D2: check that the inverse puts back the stored base configuration.
-- A quarantined field stays on permission level 0 (`[field.quarantine F, R without the hide]` leaves the column readable
-  by R). D2: lay a quarantined ruled field on a protected level when it is quarantined.
+- Closed (N4 of #1118): a quarantined field with a rule keeps its column on the engine, so every role written to the
+  engine (forward, readiness, rollback, compensation) is given the hide of each such field on its type that its rule does
+  not list it for (`_engine_role_step`), also once the Blueprint drops the hide with the field (the validator asks it to,
+  BP-REF-001); a grant with no `hiddenFields` counts as hiding nothing. The record keeps the role as written. An added
+  hide whose field the type no longer holds in any form is dropped by the backend (`_quarantinedHides`: nothing to read,
+  and an unplaced hide would withhold the whole grant). Such a role gets the rights of a masked grant, as any role that
+  hides a field. A site written before this keeps the old read until a plan writes that role again (that plan is the way
+  out). A grant on a whole entity put aside is refused at plan.
+- Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
+  (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a
+  relation target), also when one is on the site, held or put aside, and the other comes in the plan. A pair a site
+  already holds both of is not refused, so no site is stuck; there a grant is matched to a ruled field by the engine's
+  type name (`visibility_gaps`), so a grant on `widget_` that hides nothing is refused as a gap of `widget`.
 - A role made by hand in the engine (not ours) reads a ruled field: only our own roles' hides protect it. D2: always lay
   a ruled field on a protected level, proven on the bench.
 - Inside one apply, the steps are written one by one and record reads do not wait for the apply (no site-state check on
@@ -439,8 +466,8 @@ rule, R a role that reads its type, H a field with no rule.
   between two steps. If a later step fails and its compensation fails too, the site stays `recovery_required` and that
   state stays until a person fixes it. After `field.add` F and before the role
   step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), but a restored
-  field still holds its old values, and a value written in that moment can be read. After R drops the hide and before
-  `field.quarantine` F, R reads the column. D2, with the level-0 items above.
+  field still holds its old values, and a value written in that moment can be read. (The window between R dropping the
+  hide and `field.quarantine` F is closed: R is given the hide while a step of the plan quarantines F.) D2.
 
 **A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
 the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept

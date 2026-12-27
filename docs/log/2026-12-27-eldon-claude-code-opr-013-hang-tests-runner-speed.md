@@ -21,6 +21,11 @@ Three red tests on `main` (runs 52109076578 and 52108928119) were faults of the 
 - Reproduced with slowed transactions, a late thread scheduler and a late start of the thread that asks the store: the old tests go red, the new ones pass. Processor and disk load alone did not make the old steps fail on a Mac, and the logs of the red runs do not say which call of B ran out of time.
 - Faults put in on purpose, each red: places shared by all companies, one lock or two workers for all, one time budget for all, no cap for a company, no time limit; nobody tries the store, everybody tries it, the others wait for the one that tries, an answer does not end the rest.
 
+## Second round, after a read by Claude Sonnet 5.6 at 6cdb3e8c (two Mediums)
+- The pilot host tests now prove the configured limit again: they read the limit at the place where the host waits for a call that hangs (0.3 s, three times), instead of only counting the calls. With 30 s in place of the configured limit they are red.
+- The rate limit test now fails when a caller does not return after the store has answered.
+- The faults above were put in again, and the reader's two: all red. Slowed on purpose: green.
+
 ## Decisions
 - None.
 

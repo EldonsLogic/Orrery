@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentdefs import load_definition
+from agentdefs import desk, load_definition
 from agentdefs.desk import CALLS_PER_COMPANY, Bounded
 from agentdefs.host import KIND, HostRefused
 from pilot_world import A, B, BOOKS_B, DAY, NOW, WHO, WHO_B, World, customer, invoice
@@ -856,24 +856,25 @@ def test_text_in_a_record_commands_nothing(world):
 def ticks_beside_a_hang(world, monkeypatch, hangs, times):
     """Ticks while the calls of company A that `hangs` names never come back. Only on those the host's own time limit
     runs; every other call may take LONG. So a slow machine fails nobody, and a run of B fails only when it is refused or
-    waits for A. Gives how many calls were waited for until the limit: all the time that A costs the others."""
-    real, ends = Bounded.call, []
+    waits for A. Gives the limit of every wait for a call that hangs, as the host set it: together, all the time that A
+    costs the others. It is read where the host waits, not measured."""
+    real, limits = Bounded.call, []
 
     def call(self, tenant, ask, *args, timeout_s=None):
-        if not (tenant == A and hangs(ask)):
-            return real(self, tenant, ask, *args, timeout_s=LONG)
-        try:
-            return real(self, tenant, ask, *args, timeout_s=timeout_s)
-        except TimeoutError as exc:
-            ends.append(str(exc))
-            raise
+        return real(self, tenant, ask, *args, timeout_s=timeout_s if tenant == A and hangs(ask) else LONG)
+
+    class Answer(threading.Event):
+        def wait(self, timeout=None):
+            limits.append(timeout)
+            return super().wait(timeout)
     monkeypatch.setattr(Bounded, "call", call)
+    monkeypatch.setattr(desk, "threading", SimpleNamespace(**vars(threading) | {"Event": Answer}))
     monkeypatch.setattr(kill_switch, "LOOKUP_TIMEOUT_S", LONG)
     ticks = threading.Thread(target=lambda: [(world.host.tick(), world.later()) for _ in range(times)], daemon=True)
     ticks.start()
     ticks.join(2 * LONG)
     assert not ticks.is_alive(), "one company holds up the clock of all"
-    return ends.count("no answer in time")
+    return [s for s in limits if s != LONG]
 
 
 def test_a_company_whose_system_hangs_does_not_hold_up_another(world, monkeypatch):
@@ -887,8 +888,8 @@ def test_a_company_whose_system_hangs_does_not_hold_up_another(world, monkeypatc
         runs = world.host.status(WHO, a.id, "en")["runs"]
         assert [r["code"] for r in runs] == ["platform_unavailable"] * 3 + ["roles_unavailable"] * 2
         assert all("our side" in r["text"] and r["drafts"] == 0 for r in runs)
-        assert waited == CALLS_PER_COMPANY == 3, "a company that hangs holds its own few calls only"
-        assert len(world.tools_asked(A)) <= 3
+        assert waited == [0.3] * 3, "each call ends at the host's limit, and after three A has no place left"
+        assert len(world.tools_asked(A)) <= CALLS_PER_COMPANY == 3
         assert world.host.status(WHO, a.id, "en")["state"] == "on", "an outage is not held against the agent"
     finally:
         go.set()
@@ -910,7 +911,7 @@ def test_a_store_that_hangs_for_one_company_does_not_hold_up_another(world, monk
         assert [r["outcome"] for r in world.host.status(WHO_B, b.id, "en")["runs"]] == ["completed"] * 4
         runs = world.host.status(WHO, a.id, "en")["runs"]
         assert len(runs) == 4 and all(r["outcome"] != "completed" and r["drafts"] == 0 for r in runs)
-        assert waited == CALLS_PER_COMPANY == 3, "a company that hangs holds its own few calls only"
+        assert waited == [0.3] * 3, "each call ends at the host's limit, and after three A has no place left"
         assert world.tools_asked(A) == [], "no answer counts as a no"
         world.host.stop(WHO_B, b.id)
     finally:

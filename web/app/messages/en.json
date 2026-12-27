@@ -710,6 +710,7 @@
       "reports": "Reports",
       "inbox": "Inbox",
       "approval": "Owner approval",
+      "users": "Users and roles",
       "approvals": "Approvals"
     },
     "workspace": {
@@ -1334,6 +1335,12 @@
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
+    },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
+      "open": "Open it"
     }
   },
   "console": {
@@ -1854,7 +1861,10 @@
         "pack": "Pack",
         "from": "Version",
         "kind": "Type of change",
-        "publishedAt": "Published"
+        "publishedAt": "Published",
+        "baseDigest": "Fingerprint of version {version}",
+        "statementDigest": "Fingerprint of this draft",
+        "id": "Draft ID"
       },
       "countries": {
         "SA": "Saudi Arabia",
@@ -1866,7 +1876,8 @@
         "needs_two": "Needs two sign-offs",
         "needs_one": "Needs one more sign-off",
         "ready": "Ready to publish",
-        "published": "Published"
+        "published": "Published",
+        "withdrawn": "Withdrawn"
       },
       "kind": {
         "scheduled": "Scheduled change",
@@ -1878,7 +1889,9 @@
         "review": "Follow-up review reference:"
       },
       "evidence": {
-        "title": "Evidence"
+        "title": "Evidence",
+        "check": "You sign each file with its fingerprint. Before you sign, check that it is the fingerprint of the file you read.",
+        "fingerprint": "File fingerprint:"
       },
       "diff": {
         "title": "What changes",
@@ -1892,7 +1905,9 @@
           "statutory": "Statutory",
           "product_choice": "Product choice"
         },
-        "locked": "Statutory values are locked for every customer. They change only through a new published version."
+        "locked": "Statutory values are locked for every customer. They change only through a new published version.",
+        "none": "Not set",
+        "firstVersion": "This country has no published version yet, so this list only compares with an unpublished pack. Read the whole pack before you sign."
       },
       "roles": {
         "market_accountant": "Market accountant",
@@ -1910,20 +1925,25 @@
           "signed": "Already signed.",
           "published": "This version is already published.",
           "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
-          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person.",
+          "withdrawn": "This version was withdrawn after it was published."
         }
       },
       "stepUp": {
         "title": "Confirm it is you",
         "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
-        "confirm": "Confirm and sign"
+        "confirm": "Confirm and sign",
+        "bodyLive": "You sign exactly the changes and evidence shown here, as {role}.",
+        "code": "Code from your authenticator app",
+        "codeHint": "Every sign-off and every publish needs a new 6-digit code."
       },
       "publish": "Publish version",
       "publishWhy": {
         "published": "This version is already published.",
         "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
         "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
-        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed.",
+        "withdrawn": "This version was withdrawn. Prepare a new version to publish again."
       },
       "publishConfirm": {
         "title": "Publish this version?",
@@ -1943,20 +1963,28 @@
         "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
         "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
         "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
-        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-013": "Your authenticator check is missing, already used or too old. Try again with a new code.",
         "PP-014": "Your signature did not verify. Use your own security key and try again.",
         "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
         "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
         "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
         "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
-        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
-        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-030": "The audit log could not be written, so nothing was signed or published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was signed or published. Try again in a minute.",
         "PP-040": "This request was already used for a different draft. Start again from the draft.",
         "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
         "not_wired": "Publishing is not connected yet. Nothing was changed.",
         "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
         "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
-        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening.",
+        "PP-016": "Another person already signed for this role. The draft needs a sign-off from the other role.",
+        "PP-017": "You cannot see or sign country packs, or your sign-in has ended. Sign in again. If that does not help, ask a founder to add you to the signer list.",
+        "PP-024": "This version is already published. There is nothing left to sign.",
+        "PP-025": "Someone else changed or signed this draft at the same moment, so nothing was saved for you. Read the draft again, then try with a new code.",
+        "PP-032": "We could not check who may sign, so nothing was signed or published. Try again in a minute.",
+        "PP-041": "We could not confirm whether this went through. Look at the draft in the list. If it has not changed, try again: a version is never published twice.",
+        "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was signed or published.",
+        "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was signed or published."
       }
     }
   },
@@ -2391,7 +2419,7 @@
       "component": "Module"
     },
     "kinds": {
-      "entity": "Records",
+      "entity": "Kinds of records and their lines",
       "workflow": "Processes",
       "report": "Reports",
       "role": "Job roles",
@@ -3133,8 +3161,7 @@
     "loading": "Loading the inbox",
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
-    "instagram": "Instagram messages are not available yet.",
-    "demoChannels": "This inbox is for WhatsApp, Facebook Messenger and SMS.",
+    "demoChannels": "This inbox is for WhatsApp, Instagram, Facebook Messenger and SMS.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -3149,10 +3176,12 @@
     "messages": "Messages",
     "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",
     "unsupported": "The customer sent something other than text. Only text messages can be shown.",
+    "withdrawn": "The customer deleted this message.",
     "templateSent": "Approved template sent",
     "template": "Approved template: <d>{name}</d>",
     "channel": {
       "whatsapp": "WhatsApp",
+      "instagram": "Instagram",
       "messenger": "Facebook Messenger",
       "sms": "SMS"
     },
@@ -3182,6 +3211,8 @@
     "reply": {
       "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
       "noWindow": "Only an approved template can be sent.",
+      "instagramWindow": "Replies are allowed until {time}. After that, wait until the customer writes again.",
+      "instagramNoWindow": "You can reply once the customer writes again.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
     },
@@ -3449,6 +3480,7 @@
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
+      "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
       "tools": "Actions it can take",
@@ -3589,11 +3621,21 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
+    "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
       "approved": "Approved",
-      "no_approval": "No approval needed",
-      "entered": "Entered"
+      "part_delivered": "Partly delivered",
+      "delivered": "Delivered",
+      "part_received": "Partly received",
+      "received": "Received",
+      "part_invoiced": "Partly invoiced",
+      "invoiced": "Invoiced",
+      "submitted": "Submitted",
+      "part_paid": "Partly paid",
+      "recorded": "Recorded",
+      "paid": "Paid",
+      "no_approval": "No approval needed"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",
@@ -3709,7 +3751,7 @@
     "sample": "These are sample people. You can preview a role change here. Nothing is saved.",
     "noAccess": {
       "title": "You do not have access",
-      "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
+      "body": "Only an owner or an administrator of the whole workspace can see users and roles. Ask one of them."
     },
     "loading": "Loading users and roles…",
     "failed": "Users and roles could not be loaded. Try again.",
@@ -3770,7 +3812,31 @@
     "mustApprove": "{approvers} must approve.",
     "secondPerson": "A second person must approve.",
     "notOwn": "Nobody approves their own.",
-    "mayNeed": "May need an approval."
+    "mayNeed": "May need an approval.",
+    "live": {
+      "intro": "The people of this workspace, the invites that are still open, and the roles.",
+      "noChange": "Roles cannot be changed here yet.",
+      "signIn": {
+        "title": "Sign in again",
+        "body": "Your sign-in has ended, or it was made without the second step. Sign in again to see users and roles.",
+        "action": "Sign in"
+      },
+      "tooMany": "Too many requests in a short time. Wait a minute, then try again.",
+      "left": "Someone who has left is not on this list.",
+      "noName": "No name on record",
+      "closed": "Account switched off",
+      "invites": "Open invites",
+      "invitesNote": "Whoever receives an invite can join with it until it ends, even if the person who sent it has left.",
+      "noInvites": "No invite is open.",
+      "noAddress": "No address on record",
+      "email": "By email",
+      "phone": "By phone",
+      "until": "Open until {when}.",
+      "by": "Invited by <b>{name}</b>.",
+      "byLeft": "Invited by someone who has left.",
+      "roles": "Roles",
+      "rolesNote": "What each role may see and do is not shown here yet."
+    }
   },
   "demoDocuments": {
     "title": "Tax invoice and receipt",

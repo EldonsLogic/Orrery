@@ -1,6 +1,7 @@
 """OPR-045 (Q-905): every model call of Operate names its `caller`, taken from the verified run. Synthetic data only."""
 import json
 import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,9 @@ from agui.ports import IdentityAdapter
 from gateway import GatewayMeter, MeteredGatewayRouter, ModelRoute, ProviderResponse, TenantContextError
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "services/control-plane"))
+from identity import RoleInfo  # noqa: E402
+
 SCHEMA = json.loads((ROOT / "contracts/model-call.schema.json").read_text("utf-8"))
 ALICE = Principal("t_acme", "u_1", ("sales",), "sess_1", "tok_1", "human")
 WANTED = {"tenant_id": "t_acme", "actor_kind": "user", "actor_id": "u_1", "role_ids": ["sales"],
@@ -92,6 +96,6 @@ def test_the_token_id_the_session_and_the_kind_come_from_the_verified_claims(nam
             return Claims()
 
         def caller_roles(self, claims, tenant_id):
-            return ("sales",)
+            return (RoleInfo("sales"),)
     assert IdentityAdapter(Identity()).verify("raw", "t_acme") == Principal("t_acme", "u_1", ("sales",), "sess_7",
                                                                             "tok_7", value)

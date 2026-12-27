@@ -153,3 +153,33 @@ describe.each(['en', 'ar'] as const)('a held Enter key on a decision button (%s)
     expect(sent).toHaveBeenCalledTimes(1);
   });
 });
+
+describe.each(['en', 'ar'] as const)('BPL-017: what a decision sends (%s)', (l) => {
+  const m = messages[l].console.factory;
+  const open = async (id: string) => {
+    const sent = vi.fn(async () => ({ ok: true as const }));
+    await mount(<FactoryScreen port={{ list: fixturePort.list, act: sent }} />, l);
+    await press(rows().find((r) => r.textContent?.includes(id))!);
+    return sent;
+  };
+  it('an approval says the reasons are above and carries the warnings the person was shown', async () => {
+    const sent = await open('CR-a1526a7b8c9daeb0');
+    await press(button(m.actions.approve));
+    expect(document.querySelector('[data-testid="step-up"]')!.textContent).toContain(m.actions.approveAnyway);
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-a1526a7b8c9daeb0', action: 'approve', seen: 'fixture-seen-warning' });
+  });
+  it('a withdrawal carries its reason', async () => {
+    const sent = await open('CR-718293041526a7b8');
+    await press(button(m.actions.withdraw));
+    expect(document.querySelector('[data-testid="step-up"]')!.textContent).not.toContain(m.actions.approveAnyway);
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-718293041526a7b8', action: 'withdraw', reason: 'mistake' });
+  });
+  it('a withdrawn request can be opened again', async () => {
+    const sent = await open('CR-b26a7b8c9daeb0c1');
+    await press(button(m.actions.reopen));
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-b26a7b8c9daeb0c1', action: 'reopen' });
+  });
+});

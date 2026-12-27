@@ -26,7 +26,9 @@ REPO = Path(__file__).resolve().parents[3]
 READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
                C.INTEGRITY: (SEAL_INVALID, "wrong_key_or_changed_after_sealing"),
                C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
+               C.NOT_LATEST: (SEAL_INVALID, "older_copy_put_back"),
                C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
+LIBRARY_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError)     # a manifest nobody can read
 STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
 DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
 ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
@@ -43,6 +45,15 @@ class Refused(Exception):
 def _safe(v, pattern):
     """An unvalidated request field reaches the audit record only if it already matches the schema pattern (L7)."""
     return v if isinstance(v, str) and pattern.fullmatch(v) else None
+
+
+def each(*checks):
+    """The refusals of these checks, all of them: each check returns nothing or raises `Refused`."""
+    for check in checks:
+        try:
+            check()
+        except Refused as exc:
+            yield exc
 
 
 def _raise(exc: OSError) -> None:
@@ -70,12 +81,15 @@ def check_now(now, not_before: str, code: str) -> None:
 
 
 def existing_names() -> set[str]:
-    """Every component id and capability already in components/ (a manifest that cannot be read fails closed)."""
+    """Every component id and capability already in components/. A manifest that cannot be read is `Refused`, as in
+    `covered_by`: a raw error would leave the approver without any list of warnings (`foresee.py`)."""
     out = set()
-    for p in (REPO / "components").rglob("manifest.json"):
-        m = json.loads(p.read_text(encoding="utf-8"))
-        out.add(m["id"])
-        out.update(x["capability"] for x in m.get("provides", []))
+    try:
+        for p in (REPO / "components").rglob("manifest.json"):
+            m = json.loads(p.read_text(encoding="utf-8"))
+            out.update(n.strip() for n in (m["id"], *(x["capability"] for x in m.get("provides", []))))
+    except LIBRARY_ERRORS:
+        raise Refused(UNREADABLE, "library_unreadable")
     return out
 
 
@@ -100,11 +114,20 @@ def covered_by(need: dict, cid: str) -> list[str]:
                     found.add(m["id"])
                 elif cid in [n.strip().casefold() for n in (m["id"], *(x["capability"] for x in m.get("provides", [])))]:
                     taken.add(m["id"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except LIBRARY_ERRORS:
         raise Refused(UNREADABLE, "library_unreadable")
     if taken and not found:
         raise Refused(RESERVED_ID, "reserved_or_existing_component_id", hits=taken)
     return sorted(found)
+
+
+def library_problems(need: dict, cid: str):
+    """Why the library as it is now stands in the way of this need and component id, or nothing."""
+    def uncovered():
+        covering = covered_by(need, cid)
+        if covering:
+            raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
+    yield from each(uncovered)
 
 
 def approved_record(source, record_id) -> dict:
@@ -146,13 +169,15 @@ def approved_record(source, record_id) -> dict:
     # every text of the record: the model reads only what the approvers could see. The store lets none in; this one is older
     if hidden(r):
         raise Refused(NOT_APPROVED, "hidden_text")
-    covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
-    if covering:
-        raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
+    for problem in library_problems(r["need"], r["draft"]["manifest"]["id"]):
+        raise problem
     return r
 
 
 def record_version(r: dict) -> dict:
-    """Which record, and which version of it, a draft came from. The seal covers the whole record."""
+    """Which record, and which version of it, a draft came from. The seal covers the whole record. `decided_by_event` is the
+    number of the history event that approved it (`approved_record` checks that it is the last one): an approval given after
+    a withdrawal is another approval, also with the same draft, people and time."""
     return {"id": r["id"], "version": r["draft"]["manifest"]["version"], "draft_digest": r["draft_digest"],
-            "seal": r["seal"], "key_id": r["key_id"], "approved_by": [a["by"] for a in r["approvals"]], "approved_at": r["decision"]["at"]}
+            "seal": r["seal"], "key_id": r["key_id"], "approved_by": [a["by"] for a in r["approvals"]], "approved_at": r["decision"]["at"],
+            "decided_by_event": r["history"][-1]["seq"]}

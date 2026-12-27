@@ -216,9 +216,19 @@ def look_before_create_command(site_name: str, db_host: str, db_name: str) -> Li
 
 
 def _made_by_this_run(site: str, db_name: str) -> str:
-    """When removal is safe (ERP-022): the engine's setup returned 0 without --force, so this run made both."""
-    return (f"this run made {site} and its database {db_name}, so it may be removed now, before anything uses it, and "
-            f"only while {site}'s site_config.json still names {db_name}; otherwise, or in doubt, remove nothing")
+    """When removal is safe and how (ERP-022, #1130 read F7): the engine's setup returned 0 without --force, so this
+    run made both. `bench drop-site` drops the database that the site's site_config.json names at that moment and moves
+    the folder to archived/sites, so the check of that name comes first; removing only the folder would leave the
+    database, and the next run's look refuses."""
+    check = (f"env/bin/python -c \"import json,sys; print(json.load(open('sites/'+sys.argv[1]+'/site_config.json'))"
+             f".get('db_name'))\" {site}")
+    return (f"this run made {site} and its database {db_name}, so it may be removed now, before anyone signs in to it "
+            f"or anything is posted, and only while {site}'s site_config.json still names {db_name}. To remove it, in "
+            f"the engine container's bench folder, interactively: first {check} must print exactly {db_name}; then "
+            f"bench drop-site {site} removes the folder (moved to archived/sites) and that database together, after "
+            f"a backup; if that backup fails, stop and remove nothing (run book adapter-recovery-required, case: the setup "
+            f"script stopped, step 5). It asks for the database root password, never put it on the command line. Never "
+            f"remove only the folder. Otherwise, or in doubt, remove nothing")
 
 
 def index_sync_command(site_name: str) -> List[str]:
@@ -851,8 +861,8 @@ class TenantProvisioner:
             raise ProvisioningError(
                 f"Refused: {' and '.join(found).replace('_', ' ')} already there for {site} (database {db}); nothing "
                 f"was created. It may be a live company whose sites folder is lost or not the one mounted: do not "
-                f"remove anything and do not run this again (run book adapter-recovery-required, case: the setup "
-                f"script stopped)")
+                f"remove anything and do not run this again until the run book's checks prove it holds no company (run "
+                f"book adapter-recovery-required, case: the setup script stopped)")
 
         # 1. Execute bench new-site with credentials passed via environment variables (never on host CLI argv)
         new_site_cmd = [
@@ -869,8 +879,9 @@ class TenantProvisioner:
             "DB_PASSWORD": db_password,
         }
         stopped = (f"the look just before found neither {site} nor its database {db}, but what is left now may be "
-                   f"part-made by this run or by another run at the same time: do not remove anything (run book "
-                   f"adapter-recovery-required, case: the setup script stopped)")
+                   f"part-made by this run or by another run at the same time: do not remove anything until the run "
+                   f"book's checks prove it holds no company (run book adapter-recovery-required, case: the setup "
+                   f"script stopped)")
         try:
             rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
         except ProvisioningError as lost:  # a timeout or a lost container: the same doubt

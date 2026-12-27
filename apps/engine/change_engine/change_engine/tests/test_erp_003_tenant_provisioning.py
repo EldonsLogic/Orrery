@@ -20,6 +20,7 @@ import ast
 import json
 import os
 import secrets
+import shlex
 import stat
 import subprocess
 import sys
@@ -1380,6 +1381,28 @@ class TestLookBeforeCreate(unittest.TestCase):
                 self.assertIn("remove the site and start again", error)
                 self.assertIn(f"this run made t-cairo.localhost and its database {db}", error)
                 self.assertIn(f"only while t-cairo.localhost's site_config.json still names {db}", error)
+                # #1130 read F7: how, with the check first, folder and database together, password never on argv
+                self.assertIn(f"must print exactly {db}; then bench drop-site t-cairo.localhost removes the folder", error)
+                self.assertIn("and that database together", error)
+                self.assertIn("never put it on the command line", error)
+                self.assertIn("Never remove only the folder", error)
+                self.assertIn("if that backup fails, stop and remove nothing", error)
+                self.assertNotIn("--no-backup", error)
+                self.assertNotIn("--force", error)
+
+    def test_the_check_before_removal_prints_only_the_database_name(self):
+        """#1130 read F7: the check in the removal advice, run in a bench folder, prints the name and no secret."""
+        db = TenantConfig(tenant_id="t_cairo", country="EG").db_name
+        error, _ = self._cli(fail="set-config", env={"ADMIN_PASSWORD": "operator-given-pw"})
+        check = error.split("interactively: first ", 1)[1].split(f" must print exactly {db}", 1)[0]
+        argv = shlex.split(check)
+        self.assertEqual((argv[0], argv[1], argv[-1]), ("env/bin/python", "-c", "t-cairo.localhost"))
+        with tempfile.TemporaryDirectory() as bench:
+            os.makedirs(os.path.join(bench, "sites", "t-cairo.localhost"))
+            with open(os.path.join(bench, "sites", "t-cairo.localhost", "site_config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"db_name": db, "db_password": "dummy-s3cret"}, fh)
+            done = subprocess.run([sys.executable, *argv[1:]], cwd=bench, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, f"{db}\n", ""))
 
     def test_the_program_looks_at_the_folder_and_the_database(self):
         """LOOK_BEFORE_CREATE_PY against a stand-in driver: a dangling link counts, names compare without case."""

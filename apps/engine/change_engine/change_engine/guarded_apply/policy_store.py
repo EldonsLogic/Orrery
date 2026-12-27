@@ -52,10 +52,12 @@ class PolicyStoreError(RuntimeError):
 
 
 _LOG = logging.getLogger(__name__)
-# ERP-022 (#1052 seam 8): first make sure the database is this company's; the command refuses an old site still here
-# whose settings file names this same database, which the run book's case covers.
+# ERP-022 (#1052 seam 8): first make sure the database is this company's; the command refuses when another site
+# folder on this bench (the old site's too) has a settings file naming this same database, which the run book's case
+# covers. Proposed by ERP-022, not decided: a move into a database that holds another company's state copy waits for
+# both founders (run book, that case, step 6); this text does not state it as a rule, the command does not enforce it.
 _REKEY_HINT = ("first make sure this database belongs to this company (run book adapter-recovery-required, case: "
-               "another tenant's copy; when it holds another company's state copy, do not move: both founders decide); "
+               "another tenant's copy, step 6); "
                "then bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies_command "
                "--kwargs \"{'from_site': '<old site>', 'actor': '<your name>'}\"")
 # The rule itself, compared when a restored row and this site's row share a policy id.
@@ -636,19 +638,79 @@ def _invalid_restored_rule(row: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+# ERP-022 (#1130 read F8): bounds of the look at the bench's site folders; over a bound the move refuses.
+_MAX_SITE_ENTRIES = 10000
+_MAX_SETTINGS_BYTES = 1024 * 1024
+
+
+def _db_named_in(conf_path: str) -> Optional[str]:
+    """The `db_name` in one site_config.json when it is a non-empty text. Raises when the file is not a regular file
+    (a pipe would make open() wait), is larger than the bound, or cannot be read as a JSON object."""
+    if not os.path.isfile(conf_path) or os.path.getsize(conf_path) > _MAX_SETTINGS_BYTES:
+        raise ValueError("not a regular file of a sane size")
+    with open(conf_path, encoding="utf-8") as fh:
+        name = json.loads(fh.read(_MAX_SETTINGS_BYTES + 1)).get("db_name")
+    return name if isinstance(name, str) and name else None
+
+
 def _site_db(sites_path: str, site: str) -> Optional[str]:
     """The `db_name` in `<sites_path>/<site>/site_config.json` when it is a non-empty text; raises when it cannot be read."""
-    with open(os.path.join(sites_path, site, "site_config.json"), encoding="utf-8") as fh:
-        name = json.load(fh).get("db_name")
-    return name if isinstance(name, str) and name else None
+    return _db_named_in(os.path.join(sites_path, site, "site_config.json"))
+
+
+def _other_site_on_this_database(sites_path: str, site: str, this_db: str, cannot: str) -> None:
+    """ERP-022 (#1130 read F8): refuse when any other folder in the sites folder has a site_config.json that names this
+    database (compared without case, as the setup script's look does): a live company here may use it. A folder
+    without a site_config.json is no site (`assets`) and is passed; a dangling link, a settings file that is not a
+    regular file, too large, unreadable, not an object or without a database name is a refusal naming the folder.
+    Bounded in entries and bytes; no file text ever reaches a message."""
+    try:
+        with os.scandir(sites_path) as entries:
+            for count, entry in enumerate(entries, 1):
+                if count > _MAX_SITE_ENTRIES:
+                    raise PolicyStoreError(f"More than {_MAX_SITE_ENTRIES} entries in the sites folder: {cannot}")
+                if entry.name == site:
+                    continue
+                shown = repr(entry.name[:100])
+                strange = (f"{shown} in the sites folder is a site whose settings file cannot be read or is not as "
+                           f"expected: {cannot}")
+                path = os.path.join(sites_path, entry.name)
+                if entry.is_symlink() and not os.path.exists(path):
+                    raise PolicyStoreError(f"{shown} in the sites folder is a link to nothing: {cannot}")
+                if not entry.is_dir():
+                    continue  # common_site_config.json, apps.txt and other plain files
+                conf_path = os.path.join(path, "site_config.json")
+                try:
+                    os.lstat(conf_path)
+                except FileNotFoundError:
+                    continue  # no site (assets); only a certain "no such file" passes, any other error refuses
+                except Exception:
+                    raise PolicyStoreError(strange) from None
+                try:
+                    named = _db_named_in(conf_path)
+                except Exception:
+                    raise PolicyStoreError(strange) from None
+                if named is None:
+                    raise PolicyStoreError(strange)
+                if named.lower() == this_db.lower():
+                    raise PolicyStoreError(
+                        f"{shown} is another site here and its settings file names this same database: it may be "
+                        "that company's live database and these its live rules. Nothing was changed; do not move them: "
+                        "both founders decide (run book adapter-recovery-required, case: another tenant's copy)")
+    except PolicyStoreError:
+        raise
+    except Exception:
+        raise PolicyStoreError(cannot) from None
 
 
 def _refuse_a_live_old_site_on_this_database(site: str, from_site: str) -> None:
     """ERP-022 (#1033 finding 3): an old site that is still on this bench and whose own site_config.json names this
     same database is a live company (this site's settings file is a copy): its rules are not moved. Only an old site
-    whose folder is not there (renamed) or whose file names another database (restored into a new one) goes on. Fail
-    closed when it cannot be told: this site's own file must be found through the same sites folder and name this
-    database; an old folder without a readable file with a database name is a refusal (half a restore)."""
+    whose folder is not there (renamed) or whose file names another database (restored into a new one) goes on, and
+    then only when no other site folder here names this database either (#1130 read F8: company A renamed, its file
+    names this database, and this site's file is a copy of it). Fail closed when it cannot be told: this site's own
+    file must be found through the same sites folder and name this database; an old folder without a readable file
+    with a database name is a refusal (half a restore). It cannot see a site on another bench."""
     local = getattr(policy_store._frappe, "local", None)
     sites_path, conf = getattr(local, "sites_path", None), getattr(local, "conf", None)
     this_db = getattr(conf, "db_name", None) if conf is not None else None
@@ -663,20 +725,23 @@ def _refuse_a_live_old_site_on_this_database(site: str, from_site: str) -> None:
         raise PolicyStoreError(cannot)
     try:
         os.lstat(os.path.join(sites_path, from_site))
+        old_folder = True
     except FileNotFoundError:
-        return
+        old_folder = False
     except Exception:
         raise PolicyStoreError(cannot) from None
-    try:
-        other_db = _site_db(sites_path, from_site)
-    except Exception:
-        raise PolicyStoreError(f"{from_site!r} is still a folder here but its settings file cannot be read; nothing "
-                               "was changed") from None
-    if other_db is None or other_db == this_db:
-        raise PolicyStoreError(
-            f"{from_site!r} is still a site here and its settings file names this same database (or none): these may "
-            "be that company's live rules. Nothing was changed; do not move them: both founders decide (run book "
-            "adapter-recovery-required, case: another tenant's copy)")
+    if old_folder:
+        try:
+            other_db = _site_db(sites_path, from_site)
+        except Exception:
+            raise PolicyStoreError(f"{from_site!r} is still a folder here but its settings file cannot be read; "
+                                   "nothing was changed") from None
+        if other_db is None or other_db.lower() == this_db.lower():
+            raise PolicyStoreError(
+                f"{from_site!r} is still a site here and its settings file names this same database (or none): these "
+                "may be that company's live rules. Nothing was changed; do not move them: both founders decide (run "
+                "book adapter-recovery-required, case: another tenant's copy)")
+    _other_site_on_this_database(sites_path, site, this_db, cannot)
 
 
 def rekey_site_policies_command(**kwargs: Any) -> Dict[str, Any]:

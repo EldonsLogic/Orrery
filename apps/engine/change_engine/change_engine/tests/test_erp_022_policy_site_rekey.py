@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 from change_engine.guarded_apply import policy_store as store_module
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
@@ -705,6 +706,11 @@ class TestWhoseDatabase(_Base):
         self.assertNotIn("s3cret", str(caught.exception))
         self.assertEqual((self.db.writes(), [r[0] for r in self.db.rows()]), ([], [OLD]))
 
+    def test_an_old_site_whose_file_names_this_database_in_other_capitals_is_refused(self):
+        """#1130 fix round 1: compared without case, as the setup script's look does (a server may fold case)."""
+        self._old_site_file(json.dumps({"db_name": "DB_NEW"}))
+        self.assertIn("names this same database", self._refused())
+
     def test_an_old_site_on_another_database_or_gone_goes_on(self):
         self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])  # renamed: no folder left
         self._fresh()
@@ -714,7 +720,7 @@ class TestWhoseDatabase(_Base):
     def test_when_it_cannot_be_told_nothing_moves(self):
         cases = ("unreadable", "not an object", "no sites folder", "no database name", "old folder without its file",
                  "old site a dangling link", "old file without a database name", "own file missing",
-                 "own file names another database")
+                 "own file names another database", "old file a pipe")
         for case in cases:
             with self.subTest(case):
                 self._fresh()
@@ -734,11 +740,130 @@ class TestWhoseDatabase(_Base):
                     self._old_site_file(json.dumps({"db_password": "dummy"}))
                 elif case == "own file missing":
                     os.remove(os.path.join(self.sites_path, NEW, "site_config.json"))
+                elif case == "old file a pipe":
+                    os.makedirs(os.path.join(self.sites_path, OLD))
+                    os.mkfifo(os.path.join(self.sites_path, OLD, "site_config.json"))  # open() would wait
                 else:
                     _site_file(self.sites_path, NEW, json.dumps({"db_name": "db_other"}))
                 with self.assertRaises(PolicyStoreError):
                     self._rekey()
                 self.assertEqual(self.db.writes(), [])
+
+    def _refused(self, from_site=OLD):
+        """The move refuses before any write and the rows stay under the old id; returns the message."""
+        with self.assertRaises(PolicyStoreError) as caught:
+            if from_site == OLD:
+                self._rekey()
+            else:
+                self.save_as(from_site, _policy())
+                self.frappe.local.site = NEW
+                self.db.statements.clear()
+                store_module.rekey_site_policies(from_site=from_site, actor="ops")
+        self.assertEqual(self.db.writes(), [])
+        self.assertEqual([r[0] for r in self.db.rows()], [from_site])
+        return str(caught.exception)
+
+    def test_another_live_site_here_on_this_same_database_is_refused(self):
+        """#1130 read F8, the reader's case: company A was renamed (no OLD folder) and its file names this database;
+        this site's file is a copy of A's. The move would take A's live rules: refused, naming A's folder."""
+        for named in ("db_new", "DB_New"):  # compared without case, as the setup script's look does
+            with self.subTest(named):
+                self._fresh()
+                _site_file(self.sites_path, "a-live-renamed.localhost",
+                           json.dumps({"db_name": named, "db_password": "dummy-s3cret"}))
+                message = self._refused()
+                self.assertIn("'a-live-renamed.localhost' is another site here", message)
+                self.assertIn("names this same database", message)
+                self.assertIn("case: another tenant's copy", message)
+                self.assertNotIn("s3cret", message)
+
+    def test_a_normal_bench_still_goes_on(self):
+        """Plain files, the assets link and folder without a settings file, and another site on its own database."""
+        real_assets = tempfile.mkdtemp(prefix="erp022-assets-")
+        self.addCleanup(shutil.rmtree, real_assets, True)
+        os.symlink(real_assets, os.path.join(self.sites_path, "assets"))
+        os.makedirs(os.path.join(self.sites_path, "archived-notes"))
+        for name in ("apps.txt", "common_site_config.json", "currentsite.txt"):
+            with open(os.path.join(self.sites_path, name), "w", encoding="utf-8") as fh:
+                fh.write('{"db_name": "db_new"}' if name == "common_site_config.json" else "x")
+        _site_file(self.sites_path, "b-other.localhost", json.dumps({"db_name": "db_other"}))
+        self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_another_site_whose_file_cannot_be_read_is_a_refusal_naming_it(self):
+        cases = ("not json", "not an object", "no database name", "a database name that is no text",
+                 "settings file is a folder", "settings file is a pipe", "settings file too large",
+                 "a link to nothing")
+        for case in cases:
+            with self.subTest(case):
+                self._fresh()
+                other = os.path.join(self.sites_path, "c-odd.localhost")
+                text = {"not json": "{nope", "not an object": "[]", "no database name": '{"db_password": "dummy-s3cret"}',
+                        "a database name that is no text": '{"db_name": 7, "db_password": "dummy-s3cret"}',
+                        "settings file too large": json.dumps({"db_name": "db_x", "db_password": "dummy-s3cret"})}
+                if case in text:
+                    _site_file(self.sites_path, "c-odd.localhost", text[case])
+                elif case == "settings file is a folder":
+                    os.makedirs(os.path.join(other, "site_config.json"))
+                elif case == "settings file is a pipe":
+                    os.makedirs(other)
+                    os.mkfifo(os.path.join(other, "site_config.json"))  # open() would wait for a writer
+                else:
+                    os.symlink(os.path.join(self.sites_path, "gone"), other)
+                with unittest.mock.patch.object(store_module, "_MAX_SETTINGS_BYTES",
+                                                30 if case == "settings file too large" else 1024 * 1024):
+                    message = self._refused()
+                self.assertIn("'c-odd.localhost'", message)
+                self.assertIn("nothing was changed", message)
+                self.assertNotIn("s3cret", message)
+
+    def test_another_site_whose_file_cannot_be_looked_at_is_a_refusal_naming_it(self):
+        """#1130 fix round 1: only a certain "no such file" makes a folder no site; any other error looking at its
+        settings file (here a permission error on a live company's file that names this database) refuses."""
+        _site_file(self.sites_path, "d-live.localhost", json.dumps({"db_name": "db_new"}))
+        real_lstat = os.lstat
+        conf = os.path.join(self.sites_path, "d-live.localhost", "site_config.json")
+
+        def lstat(path, *args, **kwargs):
+            if os.fspath(path) == conf:
+                raise PermissionError("denied")
+            return real_lstat(path, *args, **kwargs)
+        with unittest.mock.patch.object(store_module.os, "lstat", side_effect=lstat):
+            message = self._refused()
+        self.assertIn("'d-live.localhost' in the sites folder", message)
+
+    def test_a_sites_folder_too_large_or_that_cannot_be_listed_is_a_refusal(self):
+        for case in ("too many entries", "cannot be listed"):
+            with self.subTest(case):
+                self._fresh()
+                for i in range(3):
+                    _site_file(self.sites_path, f"s{i}.localhost", json.dumps({"db_name": f"db_{i}"}))
+                if case == "too many entries":
+                    with unittest.mock.patch.object(store_module, "_MAX_SITE_ENTRIES", 2):
+                        message = self._refused()
+                    self.assertIn("More than 2 entries", message)
+                else:
+                    with unittest.mock.patch.object(store_module.os, "scandir", side_effect=PermissionError("no")):
+                        message = self._refused()
+                    self.assertEqual(message, "Cannot tell whose database this is; nothing was changed")
+
+    def test_a_look_at_the_old_folder_that_fails_otherwise_is_a_refusal(self):
+        """#1130 read F6: an error other than "no such file" when looking at the old folder is no rename."""
+        real_lstat, old_path = os.lstat, os.path.join(self.sites_path, OLD)
+
+        def lstat(path, *args, **kwargs):
+            if os.fspath(path) == old_path:
+                raise PermissionError("denied")
+            return real_lstat(path, *args, **kwargs)
+        with unittest.mock.patch.object(store_module.os, "lstat", side_effect=lstat):
+            message = self._refused()
+        self.assertEqual(message, "Cannot tell whose database this is; nothing was changed")
+
+    def test_an_old_site_id_that_is_a_path_is_refused(self):
+        """#1130 read F6: an old site id with a path separator, or `..`, never reaches the sites folder."""
+        for from_site in ("a/b.localhost", "..", "a\\b.localhost"):
+            with self.subTest(from_site):
+                self._fresh()
+                self.assertEqual(self._refused(from_site), "Cannot tell whose database this is; nothing was changed")
 
     def test_the_operators_command_ends_with_the_refusal_not_a_name_error(self):
         self.save_as(OLD, _policy())

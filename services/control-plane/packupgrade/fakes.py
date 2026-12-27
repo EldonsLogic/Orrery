@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from collections import ChainMap
 
 from packpublish.canon import canonical, semver
 
@@ -18,6 +19,18 @@ class FakeUpgradeStore:
             raise OSError("store down")
         return next((i for i, s in self.schedules.items()
                      if s["countryCode"] == country and s["state"] in ("scheduled", "held", "rolling_back")), None)
+
+    def last_completed(self, country, cohort):
+        done = [s for s in self.schedules.values() if s["countryCode"] == country and s["state"] == "completed"
+                and any(c["cohort"] == cohort for c in s["cohorts"])]
+        return copy.deepcopy(max(done, key=lambda s: s["createdAt"])) if done else None
+
+    def stopped_after(self, schedule_id):
+        first = self.schedules[schedule_id]
+        return any((s.get("rollback") is not None or (s["state"], s.get("holdReason")) == ("held", "staff"))
+                   and (s.get("stoppedAt") is None or s["stoppedAt"] >= first["createdAt"])
+                   for i, s in self.schedules.items() if i != schedule_id
+                   and (s["countryCode"], s["contentDigest"]) == (first["countryCode"], first["contentDigest"]))
 
     def get_schedule(self, schedule_id):
         s = self.schedules.get(schedule_id)
@@ -58,10 +71,15 @@ class FakeIndexSource:
 class FakeRegistry:
     def __init__(self, rows: list):
         self.rows, self.lie = rows, {}  # lie: {tenantId: fields} returned over the stored row (tests only)
+        self.mover = None  # the FakePinMover that holds the pins of these rows
 
     def cohort_rows(self, country, cohort):
         out = [copy.deepcopy(r) for r in self.rows if r["countryCode"] == country and r["cohort"] == cohort]
         return [{**r, **self.lie.get(r["tenantId"], {})} for r in out]
+
+    def companies_on(self, country, version, content_digest):
+        return [r["tenantId"] for r in self.rows
+                if r["countryCode"] == country and self.mover.pins.get(r["tenantId"]) == version]
 
 
 class FakeStepUps:
@@ -176,6 +194,35 @@ class FakeIndexHistory:
             raise OSError("store down")
         i = self.indexes.get((country, index_seq))
         return None if i is None else canonical(i)
+
+
+class FakePackFiles:
+    def __init__(self, packs: dict):
+        self.packs, self.boom = ChainMap({}, packs), False  # {content digest: {path: bytes}}; writes stay in here
+
+    def files(self, country, content_digest):
+        if self.boom:
+            raise OSError("store down")
+        return copy.deepcopy(self.packs.get(content_digest))
+
+
+class FakeCompanySettings:
+    def __init__(self):
+        self.answers, self.boom, self.asked = {}, False, []  # answers: {tenantId: anything but True refuses}
+
+    def accepted(self, tenant_id, country, pack):
+        self.asked.append((tenant_id, country, pack["version"]))
+        if self.boom:
+            raise OSError("settings down")
+        return self.answers.get(tenant_id, True)
+
+
+class FakeRepoPacks:
+    def __init__(self, *packs):
+        self.packs = {(p["countryCode"], p["version"]): p for p in packs}
+
+    def pack(self, country, version):
+        return self.packs.get((country, version))
 
 
 class FakePinStore:

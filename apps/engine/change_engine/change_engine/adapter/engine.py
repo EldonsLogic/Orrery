@@ -1247,16 +1247,30 @@ class ChangeEngineAdapter:
             refusals(site.tenant_id, artifact["steps"], inverse_steps if isinstance(inverse_steps, list) else None)
             if callable(refusals) else set()
         )
+        # BPL-033 slice 5 B: a field order a person set on the engine, or one this adapter cannot write without moving a
+        # field it did not place, read on the engine before any write. #985 item 27: the stored inverse's reorders too, on
+        # the order the forward would leave, so a change whose undo could not place the fields never plans
+        order_refusals = getattr(self.frappe_backend, "field_order_refusals", None) if self.frappe_backend is not None else None
+        inv_list = inverse_steps if isinstance(inverse_steps, list) else []
+        bad_orders: dict[int, str] = (
+            dict(order_refusals(site.tenant_id, artifact["steps"], inv_list))
+            if callable(order_refusals) and any(isinstance(s, dict) and s.get("kind") == "field.reorder"
+                                                for s in [*artifact["steps"], *inv_list]) else {}
+        )
         for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if index in bad_defaults and disp in ("ok", "gated"):
                 disp, reason = "blocked", "unsupported_value_type"
+            if index in bad_orders and disp in ("ok", "gated"):
+                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict
+                disp, reason = "blocked", (bad_orders[index] if bad_orders[index] in ("subject_missing", "protected_subject")
+                                           else "definition_conflict")
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
             # an option step (and its `order` check above). On the engine the option kinds (`option.add`,
-            # `option.quarantine`, `option.reorder`) run in dev and test only, and `field.reorder` has no branch: the
-            # check below refuses whatever the backend does not run, so a real site never reports `applied`.
+            # `option.quarantine`, `option.reorder`) run in dev and test only (slice 5 B: `field.reorder` has its write):
+            # the check below refuses whatever the backend does not run, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):

@@ -19,11 +19,11 @@ def _statuses(w, sid):
 def test_rollback_refusal_holds_instead_of_retrying_forever():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.fail.add("tenant-c2")
+    w.mover.fail.add("t_co_c2")
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "rollback_failed" and s["heldFrom"] == "rolling_back"
-    assert s["moves"]["tenant-c1"]["status"] == "rolled_back"
-    assert s["moves"]["tenant-c2"]["status"] == "rollback_failed"
+    assert s["moves"]["t_co_c1"]["status"] == "rolled_back"
+    assert s["moves"]["t_co_c2"]["status"] == "rollback_failed"
     calls = len(w.mover.calls)
     assert refused(w.advance, sid) == "PU-020"  # held: no further attempts, no further audit entries
     assert len(w.mover.calls) == calls
@@ -32,7 +32,7 @@ def test_rollback_refusal_holds_instead_of_retrying_forever():
 def test_release_of_a_held_rollback_resumes_the_rollback_not_the_upgrade():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.fail.add("tenant-c2")
+    w.mover.fail.add("t_co_c2")
     w.advance(sid)
     w.mover.fail.clear()
     out = w.release(sid)
@@ -41,8 +41,8 @@ def test_release_of_a_held_rollback_resumes_the_rollback_not_the_upgrade():
     assert e["fromState"] == "held" and e["toState"] == "rolling_back"
     w.at(5)  # the general window is open, but a roll-back never moves anyone forward
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolled_back" and "tenant-g1" not in s["moves"]
-    assert w.mover.pins["tenant-c2"] == "0.2.0" and w.mover.pins["tenant-g1"] == "0.2.0"
+    assert s["state"] == "rolled_back" and "t_co_g1" not in s["moves"]
+    assert w.mover.pins["t_co_c2"] == "0.2.0" and w.mover.pins["t_co_g1"] == "0.2.0"
 
 
 def test_founder_or_accountant_can_hold_a_rolling_back_schedule():
@@ -68,24 +68,24 @@ def test_held_rollback_cannot_be_rolled_back_again():
 def test_pin_on_a_newer_version_is_superseded_audited_and_final():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.pins["tenant-c1"] = "0.4.0"  # moved on by something else
+    w.mover.pins["t_co_c1"] = "0.4.0"  # moved on by something else
     s = w.advance(sid)["schedule"]
-    assert w.mover.pins["tenant-c1"] == "0.4.0"
-    assert s["moves"]["tenant-c1"]["status"] == "rollback_superseded"
-    assert s["moves"]["tenant-c2"]["status"] == "rolled_back"
+    assert w.mover.pins["t_co_c1"] == "0.4.0"
+    assert s["moves"]["t_co_c1"]["status"] == "rollback_superseded"
+    assert s["moves"]["t_co_c2"]["status"] == "rolled_back"
     assert s["state"] == "rolled_back"
     sup = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_rollback_superseded"]
-    assert len(sup) == 1 and sup[0]["tenantId"] == "tenant-c1" and sup[0]["pinVersion"] == "0.4.0"
-    assert not [c for c in w.mover.calls if c["op"] == "rollback" and c["tenantId"] == "tenant-c1"]
+    assert len(sup) == 1 and sup[0]["tenantId"] == "t_co_c1" and sup[0]["pinVersion"] == "0.4.0"
+    assert not [c for c in w.mover.calls if c["op"] == "rollback" and c["tenantId"] == "t_co_c1"]
 
 
 def test_superseded_is_not_marked_when_its_audit_fails():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.pins["tenant-c1"] = "0.4.0"
+    w.mover.pins["t_co_c1"] = "0.4.0"
     w.audit.fail = True
     assert refused(w.advance, sid) == "PU-030"
-    assert _statuses(w, sid)["tenant-c1"] == "moved"
+    assert _statuses(w, sid)["t_co_c1"] == "moved"
 
 
 # --- finding 2: one open schedule per market -------------------------------------------------------------------
@@ -150,13 +150,13 @@ def test_rollback_to_a_withdrawn_version_is_blocked_not_re_pinned():
     w.index.indexes["SA"] = index(seq=4, withdrawn=("0.2.0",))
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert w.mover.pins["tenant-c1"] == "0.3.0" and w.mover.pins["tenant-c2"] == "0.3.0"
+    assert w.mover.pins["t_co_c1"] == "0.3.0" and w.mover.pins["t_co_c2"] == "0.3.0"
     assert not [c for c in w.mover.calls if c["op"] == "rollback"]
-    assert {t: m["status"] for t, m in s["moves"].items()} == {"tenant-c1": "rollback_blocked",
-                                                              "tenant-c2": "rollback_blocked"}
+    assert {t: m["status"] for t, m in s["moves"].items()} == {"t_co_c1": "rollback_blocked",
+                                                              "t_co_c2": "rollback_blocked"}
     assert s["state"] == "rollback_blocked"  # final: the founders pick a new target with a new schedule
     blocked = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_rollback_blocked"]
-    assert sorted(e["tenantId"] for e in blocked) == ["tenant-c1", "tenant-c2"]
+    assert sorted(e["tenantId"] for e in blocked) == ["t_co_c1", "t_co_c2"]
     assert all(e["toVersion"] == "0.2.0" and e["reasonCode"] == "rollback_target_not_allowed" for e in blocked)
 
 
@@ -166,7 +166,7 @@ def test_rollback_below_the_floor_is_blocked():
     w.rollback(sid)
     w.advance(sid)
     assert set(_statuses(w, sid).values()) == {"rollback_blocked"}
-    assert w.mover.pins["tenant-c1"] == "0.3.0"
+    assert w.mover.pins["t_co_c1"] == "0.3.0"
 
 
 def test_rollback_target_check_store_error_moves_nobody():
@@ -192,25 +192,25 @@ def test_hold_landing_after_the_intent_save_lets_at_most_that_one_move_land_and_
 
     w.mover.check_upgrade = hold_then_move
     assert refused(w.advance, sid) == "PU-031"  # the final commit loses the race
-    assert w.mover.pins == {"tenant-c1": "0.3.0", "tenant-c2": "0.2.0", "tenant-g1": "0.2.0", "tenant-g2": "0.2.0"}
+    assert w.mover.pins == {"t_co_c1": "0.3.0", "t_co_c2": "0.2.0", "t_co_g1": "0.2.0", "t_co_g2": "0.2.0"}
     s = w.store.schedules[sid]
-    assert s["state"] == "held" and s["moves"]["tenant-c1"]["status"] == "moving" and "tenant-c2" not in s["moves"]
+    assert s["state"] == "held" and s["moves"]["t_co_c1"]["status"] == "moving" and "t_co_c2" not in s["moves"]
     w.rollback(sid)
     w.advance(sid)
-    assert w.mover.pins["tenant-c1"] == "0.2.0" and w.store.schedules[sid]["state"] == "rolled_back"
+    assert w.mover.pins["t_co_c1"] == "0.2.0" and w.store.schedules[sid]["state"] == "rolled_back"
 
 
 # --- finding 5: a tenant with no pin holds the schedule --------------------------------------------------------
 def test_unpinned_tenant_holds_the_schedule_with_its_own_reason():
     w = World()
-    del w.mover.pins["tenant-c2"]
+    del w.mover.pins["t_co_c2"]
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     s = w.advance(sid)["schedule"]
     assert s["state"] == "held" and s["holdReason"] == "tenant_unpinned"
-    assert "tenant-c2" not in s["moves"]
+    assert "t_co_c2" not in s["moves"]
     e = w.audit.entries[s["auditIds"][-1]]
-    assert e["reasonCode"] == "tenant_unpinned" and e["tenantId"] == "tenant-c2"
+    assert e["reasonCode"] == "tenant_unpinned" and e["tenantId"] == "t_co_c2"
 
 
 # --- finding 7: tenant audit ids differ per attempt ------------------------------------------------------------
@@ -218,16 +218,16 @@ def test_tenant_audit_id_differs_per_attempt_for_the_same_request():
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
-    w.mover.fail.add("tenant-c1")
+    w.mover.fail.add("t_co_c1")
     w.advance(sid, rid="req:adv-same")
-    first = w.store.schedules[sid]["moves"]["tenant-c1"]["auditId"]
+    first = w.store.schedules[sid]["moves"]["t_co_c1"]["auditId"]
     w.mover.fail.clear()
     w.release(sid, actor=staff(FDR))
     w.advance(sid)
-    second = w.store.schedules[sid]["moves"]["tenant-c1"]
+    second = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert second["attempt"] == 2 and second["auditId"] != first
     sched = w.sched
-    ids = {sched._tenant_audit_id("req:x", "tenant-c1", "tenant_move", n) for n in (1, 2)}
+    ids = {sched._tenant_audit_id("req:x", "t_co_c1", "tenant_move", n) for n in (1, 2)}
     assert len(ids) == 2
 
 
@@ -240,7 +240,7 @@ def test_unreadable_pin_during_rollback_falls_back_to_the_mover_guard():
 
     w.mover.current_version = down
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
+    assert s["state"] == "rolled_back" and w.mover.pins["t_co_c1"] == "0.2.0"
 
 
 # --- second-look review --------------------------------------------------------------------------------------
@@ -256,16 +256,16 @@ def test_hold_landing_during_a_rollback_stops_the_next_rollback_move():
 
     w.mover.rollback = hold_then_back
     assert refused(w.advance, sid) == "PU-031"
-    assert w.mover.pins["tenant-c1"] == "0.2.0" and w.mover.pins["tenant-c2"] == "0.3.0"  # c2 never tried
+    assert w.mover.pins["t_co_c1"] == "0.2.0" and w.mover.pins["t_co_c2"] == "0.3.0"  # c2 never tried
     assert w.store.schedules[sid]["state"] == "held"
 
 
 def test_tenant_with_no_pin_left_ends_superseded_not_a_hold_loop():
     w, sid = _running()
     w.rollback(sid)
-    del w.mover.pins["tenant-c1"]  # offboarded
+    del w.mover.pins["t_co_c1"]  # offboarded
     s = w.advance(sid)["schedule"]
-    assert s["moves"]["tenant-c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"
+    assert s["moves"]["t_co_c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"
 
 
 def test_blocked_rollback_ends_in_its_own_final_state_not_rolled_back():

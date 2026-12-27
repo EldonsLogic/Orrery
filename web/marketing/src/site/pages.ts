@@ -2,6 +2,7 @@
 // catch-all route all read this list. Copy lives in messages: pages.<id>.title and pages.<id>.description.
 import { STATUS_URL } from './config';
 import type { IconName } from './icons';
+import { liveLegalSlugs } from './legal-state';
 import { GUIDE_SLUGS, TERM_SLUGS } from './resource-slugs';
 
 export type PageGroup = 'product' | 'hub' | 'module' | 'solution' | 'country' | 'integration' | 'compare' | 'resource' | 'company' | 'legal';
@@ -48,9 +49,9 @@ const TOOLS: [string, IconName][] = [
 ];
 const countries = ['saudi-arabia', 'united-arab-emirates', 'egypt', 'qatar'];
 const vendors = ['qoyod', 'wafeq', 'zoho-books', 'odoo', 'daftra'];
-const legal: [string, IconName][] = [
-  ['terms', 'terms'], ['privacy', 'privacy'], ['cookies', 'cookies'], ['dpa', 'data'], ['sub-processors', 'network'], ['acceptable-use', 'rules'],
-];
+const legalIcons = { terms: 'terms', privacy: 'privacy', cookies: 'cookies', dpa: 'data', 'sub-processors': 'network', 'acceptable-use': 'rules' } as const;
+// Only live legal pages are pages at all: a draft has no route, menu link or sitemap entry (see legal-state.ts).
+const legal = liveLegalSlugs();
 
 export const PAGES: readonly SitePage[] = [
   // Product
@@ -94,8 +95,8 @@ export const PAGES: readonly SitePage[] = [
   page('help', 'company', 'help', { footer: 'company' }),
   page('partners', 'company', 'partner', { footer: 'company' }),
   page('press', 'company', 'press', { footer: 'company' }),
-  page('legal', 'legal', 'terms', { footer: 'company' }),
-  ...legal.map(([slug, icon]) => page(`legal/${slug}`, 'legal', icon, { parent: 'legal' })),
+  ...(legal.length ? [page('legal', 'legal', 'terms', { footer: 'company' })] : []),
+  ...legal.map((slug) => page(`legal/${slug}`, 'legal', legalIcons[slug], { parent: 'legal' })),
   page('status', 'company', 'status', { footer: 'company', external: STATUS_URL }),
 ];
 

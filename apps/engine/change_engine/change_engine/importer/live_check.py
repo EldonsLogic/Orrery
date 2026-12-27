@@ -5,9 +5,11 @@ source (frappe 15.131.0, erpnext 15.129.2) is cited per check; importer/README.m
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 
 from .errors import ImportFailure
+
+WIDE = Context(prec=128)  # #952 Low 6: our own sums never round at 28 digits
 
 # Opening documents that the engine itself marks as an opening, drafts included (docstatus 0 or 1).
 HAND_OPENINGS = (
@@ -15,6 +17,9 @@ HAND_OPENINGS = (
     ("Sales Invoice", "is_opening='Yes'"),
     ("Purchase Invoice", "is_opening='Yes'"),
     ("Stock Reconciliation", "purpose='Opening Stock'"),
+    # #967 Eldon M1: both carry "Is Opening" in erpnext 15.129.2 (a payment shows it only with advances booked apart).
+    ("Stock Entry", "is_opening='Yes'"),
+    ("Payment Entry", "is_opening='Yes'"),
 )
 
 
@@ -24,7 +29,8 @@ def hand_opening(f, company, lock=False) -> bool:
     #967 (the race): with `lock`, each read is a locking read (`FOR UPDATE`, as `journal()` reads our batch row),
     so it sees what others committed and, under the engine database's default repeatable read, holds the rows
     and gaps it read until our commit: an opening entered by hand meanwhile waits for us. Not proven on the
-    engine yet (README). Invoices and stock reconciliations have no index on `company`: their whole tables wait.
+    engine yet (README). Invoices, stock reconciliations, stock entries and payment entries have no index on
+    `company` (erpnext 15.129.2 doctype files): their whole tables wait.
     """
     tail = " LIMIT 1 FOR UPDATE" if lock else " LIMIT 1"
     for doctype, condition in HAND_OPENINGS:
@@ -33,6 +39,21 @@ def hand_opening(f, company, lock=False) -> bool:
             return True
     return bool(f.db.sql("SELECT 1 FROM `tabGL Entry` WHERE company=%s AND is_opening='Yes' AND is_cancelled=0"
                          + tail, (company,)))
+
+
+def check_balance_sheet_accounts(f, company, lines):
+    """#952 M2: the engine refuses an income or expense account in an opening (`check_pl_account`,
+    gl_entry.py:207-217). `lines` holds (1-based trial balance row, engine account) of every line that posts.
+    Only accounts of this company read as balance sheet accounts pass; any other, or one not read, is refused."""
+    if not lines:
+        return
+    names = sorted({account for _, account in lines})
+    marks = ",".join(["%s"] * len(names))
+    kept = {r["name"] for r in f.db.sql(f"""SELECT name FROM `tabAccount` WHERE company=%s
+        AND report_type='Balance Sheet' AND name IN ({marks})""", [company, *names], as_dict=True)}
+    wrong = sorted({index for index, account in lines if account not in kept})
+    if wrong:
+        raise ImportFailure("IMP-OPENING-PNL", where={"list": "TrialBalance", "rows": wrong, "field": "account"})
 
 
 def check_item_reposts(f, voucher, stock_rows):
@@ -71,15 +92,8 @@ def check_payment_ledger(f, company, invoices):
         AND ({match}) GROUP BY voucher_type, voucher_no, party_type, party, account""",
                     [company, *(v for inv in invoices for v in inv[2:4])], as_dict=True)
     expected, actual, rows_of = {}, {}, {}
-    for kind, index, doctype, name, party_type, party, account, amount in invoices:
-        key = (party_type, party, account)
-        expected[key] = expected.get(key, Decimal(0)) + Decimal(str(amount))
-        rows_of.setdefault(key, set()).add((kind, index))
-        rows_of[(doctype, name)] = {(kind, index)}
-    for r in rows:
-        key = (r["party_type"], r["party"], r["account"])
-        actual[key] = actual.get(key, Decimal(0)) + Decimal(r["net"])
-        rows_of.setdefault(key, set()).update(rows_of.get((r["voucher_type"], r["voucher_no"]), ()))
+    with localcontext(WIDE):
+        _sum_payment_rows(invoices, rows, expected, actual, rows_of)
     wrong = sorted((k for k in set(expected) | set(actual) if expected.get(k, Decimal(0)) != actual.get(k, Decimal(0))),
                    key=str)
     if wrong:
@@ -89,6 +103,18 @@ def check_payment_ledger(f, company, invoices):
         kind = found[0][0]
         raise ImportFailure("IMP-RECONCILE", where={"list": kind, "rows": [i for k, i in found if k == kind],
                                                    "field": "amount"})
+
+
+def _sum_payment_rows(invoices, rows, expected, actual, rows_of):
+    for kind, index, doctype, name, party_type, party, account, amount in invoices:
+        key = (party_type, party, account)
+        expected[key] = expected.get(key, Decimal(0)) + Decimal(str(amount))
+        rows_of.setdefault(key, set()).add((kind, index))
+        rows_of[(doctype, name)] = {(kind, index)}
+    for r in rows:
+        key = (r["party_type"], r["party"], r["account"])
+        actual[key] = actual.get(key, Decimal(0)) + Decimal(r["net"])
+        rows_of.setdefault(key, set()).update(rows_of.get((r["voucher_type"], r["voucher_no"]), ()))
 
 
 def check_stock_ledger(f, company, voucher, approved):
@@ -106,7 +132,7 @@ def check_stock_ledger(f, company, voucher, approved):
         CAST(stock_value AS CHAR) AS value, CAST(stock_value_difference AS CHAR) AS difference
         FROM `tabStock Ledger Entry` WHERE company=%s AND voucher_type=%s AND voucher_no=%s AND is_cancelled=0""",
                     (company, voucher[0], voucher[1]), as_dict=True)
-    seen, wrong, stray = {}, {}, False
+    seen, wrong, stray, held = {}, {}, False, set()
     for r in rows:
         pair = (r["item_code"], r["warehouse"])
         seen[pair] = seen.get(pair, 0) + 1
@@ -118,13 +144,17 @@ def check_stock_ledger(f, company, voucher, approved):
             wrong[index] = None
         elif Decimal(r["qty"]) != Decimal(str(qty)):
             wrong[index] = "qty"
-        elif Decimal(r["value"]) != Decimal(str(amount)) or Decimal(r["difference"]) != Decimal(str(amount)):
+        elif Decimal(r["value"]) != Decimal(str(amount)):
             wrong[index] = "amount"
+        elif Decimal(r["difference"]) != Decimal(str(amount)):
+            held.add(index)  # #967 Eldon M3: quantity and value right; the warehouse held this item before
     for pair, (index, _, _) in approved.items():
         if pair not in seen:
             wrong[index] = None
     if stray and not wrong:
         raise ImportFailure("IMP-RECONCILE", where={"list": "Stock", "not_named": ["rows", "field"]})
+    if held and not wrong:
+        raise ImportFailure("IMP-STOCK-HELD", where={"list": "Stock", "rows": sorted(held), "field": "warehouse"})
     if wrong:
         fields = set(wrong.values())
         where = {"list": "Stock", "rows": sorted(wrong)}

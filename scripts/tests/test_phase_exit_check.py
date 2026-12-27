@@ -200,8 +200,8 @@ def test_an_unreadable_adr_or_criteria_file_is_refused_not_a_crash(tmp_path):
 
 TAGGED_ROWS = {
     "SA": {"LEG-007", "LEG-011", "CMP-004", "CMP-007", "CMP-008", "CMP-010", "CMP-013", "CMP-016", "CMP-018",
-           "CMP-049"},
-    "AE": {"CMP-011", "CMP-012", "CMP-014"},
+           "CMP-049", "CMP-065", "CMP-066", "CMP-067", "CMP-068", "LEG-026"},
+    "AE": {"CMP-011", "CMP-012", "CMP-014", "CMP-046", "DSC-029", "LEG-011"},
 }
 
 
@@ -1612,3 +1612,79 @@ def test_the_record_lines_must_sit_before_any_heading_after_the_title(tmp_path, 
     h = "Excluded markets hash: sha256:" + p.excluded_markets_hash(REC_CRIT)
     adr.write_text(adr.read_text().replace("## Context\n", head + a + "\n" + h + "\n\n## Context\n"))
     assert p.exclusion_record_problems(c, r, dec)
+
+
+def test_adr_0165_covers_its_tags_only_once_accepted(tmp_path):
+    """GOV-088 (c), the passing half: the text of ADR-0165 with `Status: Accepted` lets its tag changes through
+    the guard, and the same text as `Proposed` does not. Made-up rows in a temporary repo; the real record is only read."""
+    real = next(p.DECISIONS.glob("ADR-0165-*.md")).read_text(encoding="utf-8")
+    root = tmp_path / "repo"
+    (root / "docs" / "log").mkdir(parents=True)
+    (root / "docs" / "decisions").mkdir()
+    plan, adr = root / "docs" / "PLAN.md", root / "docs" / "decisions" / "ADR-0165-x.md"
+    sa, ae = ["LEG-026", "CMP-065", "CMP-066", "CMP-067", "CMP-068"], ["DSC-029", "CMP-046"]
+    grown = {"CMP-016": "SA", "CMP-012": "AE", "CMP-014": "AE"}  # already tagged, work moved in
+    row = "| %s | made-up work%s | Legal | G2 | - | eldon | todo |\n"
+    old = {**{i: "" for i in sa + ae}, "LEG-011": "; Market release: SA",
+           **{i: f"; Market release: {m}" for i, m in grown.items()}}
+    new = {**{i: "; Market release: SA" for i in sa}, **{i: "; Market release: AE" for i in ae},
+           "LEG-011": "; Market release: SA, AE",
+           **{i: f" and moved work; Market release: {m}" for i, m in grown.items()}}
+    plan.write_text(PLAN_HEAD + "".join(row % kv for kv in old.items()))
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "tag", "base")
+    plan.write_text(PLAN_HEAD + "".join(row % kv for kv in new.items()))
+    (root / "docs" / "log" / "2026-12-25-eldon-x.md").write_text(
+        "Market tag change: %s (ADR-0165)\n" % ", ".join(new))
+    for status, refused in (("Proposed", len(new)), ("Accepted", 0)):
+        adr.write_text(re.sub(r"(?m)^Status:.*$", "Status: " + status, real), encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", status)
+        assert len(p.tag_guard("base", root)) == refused, status
+
+
+# GOV-088 (ADR-0165): work moved between rows. Deleting one of these phrases drops a duty without any tag changing.
+# Whoever merges a rewrite of the DSC-026 or DSC-034 cell keeps all of these.
+REFUSAL = ["fail closed and with a test", "a marketing message to a recipient in Saudi Arabia or the UAE",
+           "or whose country cannot be established", "until LEG-011 holds the consent answer",
+           "no real send happens before this refusal is built"]
+MOVED_DUTIES = {
+    "ERP-025": ["for Egypt and Qatar, every issued invoice and credit note",
+                "is kept unalterable and retrievable for that market's period, with legal hold, and is then destroyed with a log entry"],
+    "ERP-041": ["booked to customer advances", "to supplier advances", "go-live blocked unless it is zero",
+                "stays Q-514 (a)", "price differences adjust stock", "approval limit for stock adjustments",
+                "higher precision", "the final invoice deducts it", "this row is not done, before an accountant confirms",
+                "a test for an already-sold receipt is required", "the parts from CMP-066 apply only after the founders adopt",
+                "planned as Egypt yes and Qatar no", "the tax and the document on an Egyptian advance are built in this row",
+                "before an accountant confirms how much is taxed, how the deposit comes off the final invoice",
+                "and the exception for continuous services"],
+    "CMP-066": ["advance tax invoice", "the Saudi account for supplier advances is 1170", "into 2230"],
+    "CMP-012": ["VAT on a prepayment at the UAE date of supply", "the final invoice deducts it",
+                "deterministic code, Tier 3", "applies only after the founders adopt it"],
+    "PLT-006": ["a company in Saudi Arabia or the UAE inside any tenant", "until that market is released",
+                "refusing too when the company's country cannot be established"],
+    "DAT-007": ["is kept for the statutory period of its market"],
+    "CMP-048": ["unconfirmed Egypt and Qatar holiday rules"],
+    "CMP-014": ["official UAE announced holiday dates"],
+    "CMP-016": ["Saudi compensation day", "unconfirmed Saudi holiday rules"],
+    "LEG-022": ["marketing consent in Egypt and Qatar", "what a valid revoke (STOP) is", "count as consent"],
+    "LEG-011": ["marketing consent in KSA and in the UAE"],
+    "DSC-026": REFUSAL,
+    "DSC-034": REFUSAL,
+}
+
+
+def test_the_duties_moved_by_adr_0165_stay_in_their_rows():
+    items = {r["ID"]: r for r in p.parse_plan()[0]}
+    for row_id, phrases in MOVED_DUTIES.items():
+        for phrase in phrases:
+            assert phrase in items[row_id]["Item"], (row_id, phrase)
+    for row_id in ("ERP-041", "CMP-048", "LEG-022", "DSC-026", "DSC-034", "PLT-006", "DAT-007", "ERP-025"):  # they keep holding every market's gate
+        assert p.release_markets(items[row_id]) == set(), row_id
+    for row_id in ("CMP-066", "CMP-012"):
+        assert "ERP-041" in items[row_id]["Depends"].split(","), row_id
+    checklists = (p.ROOT / "docs" / "compliance" / "real-data-and-live-posting-checklists.md").read_text(encoding="utf-8")
+    for row_id in ("SA-RD0", "AE-RD0"):  # a pilot with real data waits for the market release
+        assert f"| {row_id} |" in checklists, row_id

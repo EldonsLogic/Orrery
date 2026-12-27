@@ -61,11 +61,12 @@ def _backend(company):
                 pause, _Writes.pause["seconds"] = _Writes.pause["seconds"], 0.0
             time.sleep(pause)  # the first caller to reach its commit holds the lock a little longer
 
-        def _run(self, query, values=()):
+        def _rows(self, query, values=()):  # #952 Low 1: the lock row is read (and must exist), so measured here
             started = time.monotonic()
-            super()._run(query, values)
+            rows = super()._rows(query, values)
             if "ce_import_lock" in query:
                 _Writes.lock_waits.append(time.monotonic() - started)
+            return rows
 
     return Measured(lambda: {"user_id": USER, "human": True, "tenant_id": TENANT["id"], "companies": [company],
                              "capabilities": ["opening_import", "opening_import_confirm"]}, bench_evidence=True)
@@ -185,6 +186,9 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         print("ERP013-EVIDENCE test_01 stock ledger (moved, after, value, difference)", sle)
         self.assertEqual([tuple(Decimal(v) for v in r[1:]) for r in sle],
                          [(Decimal("3"), Decimal("100.00"), Decimal("100.00"))])
+        posted_at = frappe.db.get_value("Stock Reconciliation", {"company": company}, ["posting_date", "posting_time"])
+        print("ERP013-EVIDENCE test_01 stock document date and time", posted_at)
+        self.assertEqual((str(posted_at[0]), str(posted_at[1])), (DATE, "0:00:00"), "#952 Low 5: set on purpose")
         # Retry after a lost reply: already applied, nothing posts twice.
         frappe.set_user(USER)
         again = _apply(company, source)
@@ -661,8 +665,9 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
         print("ERP013-EVIDENCE test_13 audit before", json.loads(before), "cleared", repr(cleared))
         self.assertIn(cleared, (None, ""))
 
-    def test_14_twins_keep_todays_behaviour(self):
-        """B2 item 9 (Q-556, Q-946 kept): what the engine does with records the importer keeps apart."""
+    def test_14_twins_confirmed_customers_in_suppliers_and_renames_refused(self):
+        """B2 item 9 (Q-946 kept); #952 M4 (Q-556, both founders): the second of two confirmed customers with one name
+        is let in; suppliers with one name, a third customer of that name and a rename onto a held name are refused."""
         company = "ERP013 Live Twins"
         _company(company, "E13M")
         cases = {
@@ -689,7 +694,10 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
             "same_name_customers": {"Customer": [{"customer_code": "E13MC5", "customer_name": "E13M Same Name"},
                                                  {"customer_code": "E13MC6", "customer_name": "E13M Same Name"}]},
             "same_name_items": {"Item": [{"item_code": "E13M-SKU-1", "item_name": "E13M Same Goods"},
-                                         {"item_code": "E13M-SKU-2", "item_name": "E13M Same Goods"}]}}.items():
+                                         {"item_code": "E13M-SKU-2", "item_name": "E13M Same Goods"}]},
+            "same_name_suppliers": {"Supplier": [{"supplier_code": "E13MS1", "supplier_name": "E13M Same Vendor"},
+                                                 {"supplier_code": "E13MS2", "supplier_name": "E13M Same Vendor"}]},
+        }.items():
             source = _source(company, f"E13M-{label}", datasets)
             frappe.set_user(USER)
             try:
@@ -702,19 +710,146 @@ class TestErp013LiveBench(_sec005.RealBenchTestCase):
                 seen[label] = (getattr(exc, "code", type(exc).__name__), getattr(exc, "where", None))
             finally:
                 frappe.set_user("Administrator")
+        # A third customer of that name, never shown beside the first two, and a rename onto a held name: refused.
+        for label, datasets in {
+            "third_same_name": {"Customer": [{"customer_code": "E13MC7", "customer_name": "E13M Same Name"}]},
+            "rename_onto_held": {"Customer": [{"customer_code": "E13MC1", "customer_name": "E13M Cyrillic"}]},
+        }.items():
+            error = self._refused(company, f"E13M-{label}", datasets)
+            seen[label] = (error.code, error.where)
         customers = frappe.db.count("Customer", {"customer_name": ["like", "E13M %"]})
+        twins = frappe.get_all("Customer", filters={"customer_name": "E13M Same Name"}, fields=["name", "customer_details"],
+                               order_by="customer_details")
         same_items = frappe.db.count("Item", {"item_name": "E13M Same Goods"})
+        suppliers = frappe.db.count("Supplier", {"supplier_name": "E13M Same Vendor"})
         accounts = frappe.db.count("Account", {"company": company, "account_name": ["like", "e13m cash"]})
-        print("ERP013-EVIDENCE test_14", seen, "customers", customers, "accounts", accounts, "items", same_items)
+        print("ERP013-EVIDENCE test_14", seen, "customers", customers, "twins", twins, "accounts", accounts,
+              "items", same_items, "suppliers", suppliers)
         self.assertEqual(seen["latin_and_cyrillic_code"], "applied")
-        self.assertEqual(customers, 2, "two codes, two customers (Q-946 (b) as today); no same-name customer stays")
-        # Today's live behaviour, pinned (contradiction with the offline store reported, not changed here):
-        self.assertEqual(seen["same_name_customers"], ("IMP-DUPLICATE", {"list": "Customer", "rows": [2],
-                                                                          "field": "customer_name"}))
+        self.assertEqual(seen["same_name_customers"], "applied")
+        self.assertEqual(customers, 4, "Latin, Cyrillic and the two confirmed customers with one name")
+        self.assertEqual([t["customer_details"] for t in twins], ["E13MC5", "E13MC6"], "our code on each card")
+        self.assertNotEqual(twins[0]["name"], twins[1]["name"])
         self.assertEqual((seen["same_name_items"], same_items), ("applied", 2))
+        self.assertEqual((seen["same_name_suppliers"], suppliers), (("IMP-DUPLICATE", {
+            "list": "Supplier", "rows": [2], "field": "supplier_name"}), 0), "all or nothing")
+        self.assertEqual(seen["third_same_name"], ("IMP-DUPLICATE", {"list": "Customer", "rows": [1],
+                                                                      "field": "customer_name"}))
+        self.assertEqual(seen["rename_onto_held"], ("IMP-DUPLICATE", {"list": "Customer", "rows": [1],
+                                                                       "field": "customer_name"}))
+        self.assertEqual(frappe.db.get_value("Customer", {"customer_details": "E13MC1"}, "customer_name"), "E13M Latin")
         self.assertIn(seen["account_names_in_two_cases"], ("applied", ("IMP-DUPLICATE", {"list": "Account", "rows": [2],
                                                                                           "not_named": ["field"]})))
         self.assertEqual(accounts, 2 if seen["account_names_in_two_cases"] == "applied" else 0, "all or nothing")
+
+
+    def test_15_eldons_points_on_the_engine(self):
+        """#952 M1 to M4 and Low 4, #967 Eldon M2: what only the engine can show."""
+        from change_engine.importer import OpeningImporter, live, live_post
+
+        company = "ERP013 Live Switch On"
+        _company(company, "E13N")
+        _masters(company, "E13N", accounts=1)
+        frappe.set_user(USER)
+        importer = OpeningImporter(_backend(company))
+        frappe.set_user("Administrator")
+        # M1: the stock ledger keeps `cint(float_precision) or 2` (stock_ledger.py:792); the preview refuses 12.345.
+        site_places = frappe.db.get_default("float_precision")
+        field_places = frappe.new_doc("Stock Reconciliation Item").precision("qty")
+        stock = {"Stock": [{"item_code": "E13N-SKU-000", "warehouse": "E13N Main", "qty": "12.345", "amount": "123.45"}],
+                 "TrialBalance": [{"account": "E13N3", "account_type": "Stock", "debit": "123.45", "credit": "0"},
+                                  {"account": "E13N4000", "account_type": "Other", "debit": "0", "credit": "123.45"}]}
+        frappe.set_user(USER)
+        shown = importer.preview(_source(company, "E13N-qty", stock))
+        frappe.set_user("Administrator")
+        print("ERP013-EVIDENCE test_15 M1 float_precision", repr(site_places), "field", field_places,
+              "places", live_post._qty_places(field_places, site_places), shown["errors"])
+        self.assertEqual(live_post._qty_places(field_places, site_places), min(field_places, int(site_places or 0) or 2))
+        self.assertEqual((shown["errors"][0]["code"], shown["errors"][0]["where"]),
+                         ("IMP-NUMBER", {"list": "Stock", "rows": [1], "field": "qty"}))
+        # M2: an income account in the trial balance, read in the books before anything is submitted.
+        pnl = {"Account": [{"account_number": "E13N9", "account_name": "E13N Sales", "account_type": "Other",
+                            "parent_account": "Direct Income"}],
+               "TrialBalance": [{"account": "E13N9", "account_type": "Other", "debit": "5.00", "credit": "0"},
+                                {"account": "E13N4000", "account_type": "Other", "debit": "0", "credit": "5.00"}]}
+        error = self._refused(company, "E13N-pnl", pnl)
+        print("ERP013-EVIDENCE test_15 M2", error.code, error.where, _vouchers(company))
+        self.assertEqual((error.code, error.where), ("IMP-OPENING-PNL", {"list": "TrialBalance", "rows": [1],
+                                                                         "field": "account"}))
+        self.assertEqual(sum(_vouchers(company).values()), 0)
+        self.assertFalse(frappe.db.exists("Account", {"company": company, "account_number": "E13N9"}), "rolled back")
+        # M3: the engine's refusal is kept for the operator in the site's own log file, after the rollback.
+        path = os.path.abspath(frappe.get_site_path("logs", live.OPERATOR_LOG))
+        twins = {"Account": [{"account_name": "E13N Cash", "account_type": "Other", "parent_account": "Equity"},
+                             {"account_name": "e13n cash", "account_type": "Other", "parent_account": "Equity"}]}
+        error = self._refused(company, "E13N-twins", twins)
+        with open(path, encoding="utf-8") as handle:
+            last = handle.read().splitlines()[-1]
+        record = json.loads(last.split(" ", 2)[2])
+        print("ERP013-EVIDENCE test_15 M3", error.code, error.where, path, record["error"], len(record["text"]))
+        self.assertEqual((error.code, record["batch"], record["list"], record["rows"]),
+                         ("IMP-DUPLICATE", "E13N-twins", "Account", [2]))
+        self.assertTrue(record["text"] and record["text"] not in json.dumps(error.to_dict()))
+        # Low 4: an item name the engine stores otherwise (its HTML cleaning, document.py:2849-2889) is refused.
+        error = self._refused(company, "E13N-html", {"Item": [{"item_code": "E13N-SKU-H",
+                                                               "item_name": "E13N <script>x</script> Goods"}]})
+        print("ERP013-EVIDENCE test_15 Low 4", error.code, error.where)
+        self.assertEqual((error.code, error.where), ("IMP-STORED-DIFFERENT", {"list": "Item", "rows": [1],
+                                                                              "field": "item_name"}))
+        self.assertFalse(frappe.db.exists("Item", "E13N-SKU-H"))
+        # #967 Eldon M2: the engine's own spelling of a link and the name it fills in are never "changed by hand".
+        group = _erp037._leaf("Customer Group")
+        if not frappe.db.exists("Customer Group", "E13N Retail"):
+            frappe.get_doc({"doctype": "Customer Group", "customer_group_name": "E13N Retail", "is_group": 0,
+                            "parent_customer_group": frappe.db.get_value("Customer Group", group,
+                                                                         "parent_customer_group")}
+                           ).insert(ignore_permissions=True)
+            frappe.db.commit()
+        steps = [("E13N-g1", {"Customer": [{"customer_code": "E13NC8", "customer_name": "E13N Spelled",
+                                            "customer_group": group.lower()}],
+                              "Item": [{"item_code": "E13N-SKU-N"}]}),
+                 ("E13N-g2", {"Customer": [{"customer_code": "E13NC8", "customer_name": "E13N Spelled",
+                                            "customer_group": "E13N Retail"}],
+                              "Item": [{"item_code": "E13N-SKU-N", "item_name": "E13N Named Goods"}]})]
+        results = []
+        for batch_id, datasets in steps:
+            frappe.set_user(USER)
+            try:
+                results.append(_apply(company, _source(company, batch_id, datasets))["status"])
+            except Exception as exc:
+                results.append((getattr(exc, "code", type(exc).__name__), getattr(exc, "where", None)))
+            finally:
+                frappe.set_user("Administrator")
+        spelled = frappe.db.get_value("Customer", {"customer_details": "E13NC8"}, "customer_group")
+        print("ERP013-EVIDENCE test_15 Eldon M2", group, results, spelled, frappe.db.get_value("Item", "E13N-SKU-N",
+                                                                                              "item_name"))
+        self.assertEqual(results, ["applied", "applied"])
+        self.assertEqual(spelled, "E13N Retail")
+        self.assertEqual(frappe.db.get_value("Item", "E13N-SKU-N", "item_name"), "E13N Named Goods")
+        # M4: two confirmed customers with one name, each with its own receivable, on its own party.
+        datasets = {"Customer": [{"customer_code": "E13NC5", "customer_name": "E13N Same Buyer"},
+                                 {"customer_code": "E13NC6", "customer_name": "E13N Same Buyer"}],
+                    "TrialBalance": [{"account": "E13N1", "account_type": "Receivable", "debit": "30.00", "credit": "0"},
+                                     {"account": "E13N4000", "account_type": "Other", "debit": "0", "credit": "30.00"}],
+                    "AR": [{"customer": "E13NC5", "amount": "10.00"}, {"customer": "E13NC6", "amount": "20.00"}]}
+        source = _source(company, "E13N-twins-ar", datasets)
+        frappe.set_user(USER)
+        try:
+            importer = OpeningImporter(_backend(company))
+            shown = importer.preview(source)
+            importer.confirm(source, confirmed_by=USER, plan_hash=shown["plan_hash"],
+                             owner_confirmed_distinct=[g["id"] for g in shown["name_groups"]])
+            result = _apply(company, source)["status"]
+        finally:
+            frappe.set_user("Administrator")
+        parties = {c["customer_details"]: c["name"] for c in frappe.get_all(
+            "Customer", filters={"customer_name": "E13N Same Buyer"}, fields=["name", "customer_details"])}
+        invoices = {r[0]: Decimal(r[1]) for r in frappe.db.sql(
+            "SELECT customer, CAST(grand_total AS CHAR) FROM `tabSales Invoice` WHERE company=%s AND docstatus=1",
+            (company,))}
+        print("ERP013-EVIDENCE test_15 M4", result, parties, invoices)
+        self.assertEqual(result, "applied")
+        self.assertEqual(invoices, {parties["E13NC5"]: Decimal("10.00"), parties["E13NC6"]: Decimal("20.00")})
 
 
 if __name__ == "__main__":

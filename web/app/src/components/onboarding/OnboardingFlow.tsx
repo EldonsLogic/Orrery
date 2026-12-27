@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Button, Card, Icon, Mark, VisuallyHidden } from '../../ui';
+import { onlineDemo } from '../../lib/live';
 import { back, canGoBack, initialOnboarding, isLast, next, onboardingSteps, stepOf, type OnboardingState } from '../../lib/onboarding';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { cx } from '../../ui/cx';
@@ -26,7 +27,11 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
   const step = stepOf(state);
   const current = onboardingSteps.indexOf(step);
   const total = onboardingSteps.length;
-  const points = t.raw(`steps.${step}.points`) as string[];
+  // The online judge demo has no upload in the chat and no help menu: there the guide names the pages it does have (WEB-062).
+  const demo = onlineDemo();
+  const points = [...(t.raw(`steps.${step}.points`) as string[])];
+  if (demo && step === 'documents') points[0] = t('demo.documentsPoint');
+  if (demo && step === 'ready') points[points.length - 1] = t('demo.readyPoint');
   // Back goes away on the first step and Next on the last: keyboard focus then moves to the step title.
   const title = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -79,7 +84,7 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
           <h1 id="onboarding-title" ref={title} tabIndex={-1} className={styles.title}>
             {t(`steps.${step}.title`)}
           </h1>
-          <p className={styles.body}>{t(`steps.${step}.body`)}</p>
+          <p className={styles.body}>{demo && step === 'documents' ? t('demo.documentsBody') : t(`steps.${step}.body`)}</p>
           <ul role="list" className={styles.points}>
             {points.map((p) => (
               <li key={p} className={styles.point}>

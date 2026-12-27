@@ -61,9 +61,10 @@ def test_drafter_sees_only_catalog_of_caller():
     ({"labels": {"ar": "x", "en": "Up 12%"}}, "RPT-001"),
     ({"groupBy": "x"}, "RPT-001"),
     ({"filters": []}, "RPT-001"),
-    ({"schedule": "daily"}, "RPT-001"),
+    ({"schedule": "daily"}, "RPT-009"),
+    ({"filters": [{"field": "customer", "type": "link"}]}, "RPT-009"),
     ({"entity": "invoice"}, "RPT-001"),
-    ({"metrics": [{"ref": "sales.revenue", "groupBy": ["customer"]}]}, "RPT-001"),
+    ({"metrics": [{"ref": "sales.revenue", "groupBy": ["customer"]}]}, "RPT-009"),
     ({"metrics": []}, "RPT-001"),
     ({"id": "Bad Id"}, "RPT-001"),
     ({"extra": 1}, "RPT-001"),                                      # unknown key, no SQL/formula smuggling

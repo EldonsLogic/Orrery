@@ -8,6 +8,21 @@
   margin-block: calc(var(--main-pad-block) * -1) var(--main-pad-block);
 }
 
+/* Many judges at once: one calm line while the page asks again by itself. Out of the way while there is nothing to say. */
+.busy {
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .busy {
+  line-height: var(--text-small-line-ar);
+}
+
+.busy:empty {
+  position: absolute;
+}
+
 /* A band under the group's line starts a little below it. */
 .block:has(> p) {
   padding-block-end: var(--space-1_5);
@@ -34,7 +49,6 @@
   margin: 0;
 }
 
-/* From a small basis, so the line and Start again share one row on a phone too. */
 .words {
   position: relative;
   flex: 1 1 12rem;
@@ -71,22 +85,10 @@
   color: var(--color-primary);
 }
 
-/* Phones: once open, the facts take the whole row. */
+/* Phones: the line, then Start again and Sign out beside each other under it. */
 @media (max-width: 30rem) {
-  .words[open] {
+  .words {
     flex-basis: 100%;
-  }
-}
-
-/* Phones: the arrow alone, so the line and Start again keep one row; the word stays for assistive technology. */
-@media (max-width: 30rem) {
-  .moreWord {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 

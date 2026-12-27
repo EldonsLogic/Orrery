@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending on both sides (Eldon and the partner); the answers here are answers to questions, no approval of this ADR and no read of the PR. Q-976 and Q-1004: Eldon, 2026-12-27 (about 23:14Z on 2026-12-26): "Yes to all 10" to "Do these ten points on email and invites stand as recommended?" ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649)), rows 3 to 6. Partner: Q-944 and Q-1004 are named in [their post on PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051#issuecomment-8106136557); Q-976 is named in no post of theirs and is open for them. Tier 3 (a contract and tenant separation): needs a security review by a different model (RULES 42).
+Approved by: pending on both sides (Eldon and the partner); the answers here are answers to questions, no approval of this ADR and no read of the PR. Q-976 and Q-1004: Eldon, 2026-12-27 (about 23:14Z on 2026-12-26): "Yes to all 10" to "Do these ten points on email and invites stand as recommended?" ([PR #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106048649)), rows 3 to 6. Partner: Q-944 and Q-1004 are named in [their post on PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051#issuecomment-8106136557); Q-976 is answered in no post of theirs and is open for them. Tier 3 (a contract and tenant separation): needs a security review by a different model (RULES 42).
 Diff: [PR #1070](https://github.com/EldonsLogic/Orrery/pull/1070), on top of [PR #1051](https://github.com/EldonsLogic/Orrery/pull/1051)
 
 ## Context

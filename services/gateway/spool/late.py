@@ -10,8 +10,8 @@ Where (stricter readings, listed as questions): `failed_closed`, and `corrupt`, 
 at its path and is the one this writer holds; never `fenced` (another writer may own the folder now) and never `preauth`
 (no write-through rows; its buffer becomes counts, 4.1). The late file is this run's own: created exclusively (owner
 only) with nothing beside it, under its own `.lock`, its inode pinned and compared before every TX10. Anything else
-there is another writer's, and nothing is written into it. Not built here: the start check of the late file and its
-recovery (slice 3); a start that finds one fails closed (4.4 step 2), as before.
+there is another writer's, and nothing is written into it. The start check of the late file is `late_start.py`
+(slice 3): a start that finds one, empty or not, fails closed (4.4 step 2).
 
 TX10 never runs inside another transaction: the wiring's `record_outcome` after its failure, the flusher (every 5 s
 while something waits), `close()`, or `write_late()` call it. It takes the writer lock, which the stopped file no longer
@@ -35,6 +35,8 @@ from .constants import (
 )
 from .crypto import canonical_body, late_row_mac, parse_body
 from .errors import SpoolError, is_corrupt, is_io_error, short_error
+from .file_guard import changed, look_all, why_not_ours
+from .late_start import record_chain_holds
 from .recovery import strict_text
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
 
@@ -163,8 +165,9 @@ class LateWrites:
         """Brief point 2 (2b-7 open Low L6): a held outcome whose COMMIT took although the call raised is in the stopped
         file already. Looked for there once, through a fresh read-only connection (never the read connection: its lock
         comes before the writer lock), only in a `failed_closed` file still at its path. The same row there (every
-        field but `seq` and `key_id` equal to the late row's): settled as written, no late row, not lost. Anything else
-        there (another result, or a row planted in the stopped file, whose chain is not checked here): the held outcome
+        field but `seq` and `key_id` equal to the late row's, and, slice 3, its chain verifies against the row before it):
+        settled as written, no late row, not lost. Anything else there (another result, or a copy whose chain does not
+        verify, `outcome_unverified_in_main_file`): the held outcome
         is still written late, so the store gets both and flags the id (4.2 F4, 7.4 step 2, residual F9); paged. Not
         looked for: an outcome whose own COMMIT was unresolved, or took in a file that then left its path (4.2 sends it
         to the late file with the same result; F7 trusts no read back), and a `corrupt` file (damaged); those are
@@ -182,9 +185,10 @@ class LateWrites:
             found = {}
         settled = False
         for audit_id, kept, intent in ids:
-            body = found.get(audit_id)
-            same = body is not None and intent is not None and _same_row(
+            body, chain_holds = found.get(audit_id, (None, False))
+            equal = body is not None and intent is not None and _same_row(
                 body, self._outcome_body(intent, audit_id, kept.tenant_id, None, "", kept.fields, kept.ts))
+            same = equal and chain_holds  # slice 3 (2b-9 question 2, answer (a), asked, not decided)
             with ledger.mutex:
                 self._main_checked.add(audit_id)
                 if same:
@@ -195,9 +199,12 @@ class LateWrites:
                 settled = True
                 # Slice 2b-9 (M1 residual of the fix-check of #1112): say what is known and what is not.
                 self._page("outcome_in_main_file", f"{self.stream}: {audit_id}: the same row is in the stopped tenant "
-                                                   "file, so it is not written late; that row's chain is not checked "
-                                                   "here: if it was planted there, the result the gateway saw is in no "
-                                                   "file")
+                                                   "file and its chain verifies against the row before it, so it is "
+                                                   "not written late")
+            elif equal:
+                self._page("outcome_unverified_in_main_file", f"{self.stream}: {audit_id}: the same result is in the "
+                                                              "tenant file, but its chain does not verify; the held "
+                                                              "one goes to the late file too")
             elif body is not None:
                 self._page("outcome_differs_from_main_file", f"{self.stream}: {audit_id}: another result is in the "
                                                              "tenant file; the held one goes to the late file too")
@@ -207,23 +214,30 @@ class LateWrites:
         """The outcome bodies the stopped file holds for these ids; None if it cannot be read as the file of this run.
         With the writer lock held: the file and its `-wal` are looked at as before every write (`_main_file_now`,
         stricter than the read connection, which does not compare the `-wal`), then read with the pragmas of every
-        read (`trusted_schema` off, `cell_size_check` on)."""
+        read (`trusted_schema` off, `cell_size_check` on). Fix round 1 of #1116: the file and each side file pass
+        `file_guard.why_not_ours` first (by `lstat`: a pipe at the `-journal` hung this look with the writer lock held,
+        and a `-shm` with a second name was rewritten), and again before the first statement; else None (paged
+        `late_outcomes_unchecked`, the outcomes written late). So a hard-link backup of the main file made while it
+        served also sends them to the late file."""
         try:
             if self._main_file_now() is not None:
                 return None  # also: SQLite empties the -wal of a file under one page, also read-only (reads.py)
+            main, sides = look_all(self.path, "the database file")
+            if why_not_ours(main, sides) is not None:
+                return None
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
-                if self._main_file_now() is not None:  # `connect` follows a link put in after the look above
-                    return None
+                if self._main_file_now() is not None or changed(self.path, "the database file", main, sides):
+                    return None  # `connect` follows a link put in after the look above
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
                 found = {}  # no transaction needed: nothing writes a stopped file
                 for audit_id in audit_ids:
-                    row = conn.execute("SELECT body FROM records WHERE audit_id = ? AND phase = 'outcome'",
-                                       (audit_id,)).fetchone()
-                    if row is not None:
-                        found[audit_id] = row[0]
+                    row = conn.execute("SELECT seq, CAST(key_id AS BLOB), chain, body FROM records WHERE "
+                                       "audit_id = ? AND phase = 'outcome'", (audit_id,)).fetchone()
+                    if row is not None:  # slice 3: and whether its chain verifies against the row before it
+                        found[audit_id] = row[3], record_chain_holds(conn, self._ring, *row)
                 return found
             finally:
                 conn.close()  # read-only: closing never checkpoints

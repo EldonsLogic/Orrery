@@ -78,6 +78,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
     if (!load.ok)
       return (
         <Alert tone="danger" title={t('error.title')}>
+          <span hidden data-page-state="error" />
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
           <Button variant="secondary" onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>
             {t('error.retry')}

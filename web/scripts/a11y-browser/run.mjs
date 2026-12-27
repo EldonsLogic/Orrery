@@ -48,7 +48,7 @@ function appRoutes() {
       const segments = relative(root, join(root, f, '..')).split(sep).filter((s) => s && !s.startsWith('('));
       // These pages are "not found", or blank, unless the build has the demo and preview switches on.
       const source = readFileSync(join(root, f), 'utf8');
-      return { segments, route: `/${segments.join('/')}`, demo: /if \(!onlineDemo\(\)\) notFound\(\)|LoginPreview/.test(source) };
+      return { segments, route: `/${segments.join('/')}`, demo: /if \(!(onlineDemo\(\)|live)\) notFound\(\)|LoginPreview/.test(source) };
     })
     .sort((a, b) => a.segments.filter((s) => s.startsWith('[')).length - b.segments.filter((s) => s.startsWith('[')).length);
   const routeOf = (path) => {
@@ -72,7 +72,11 @@ const TARGETS = {
     const missing = own.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route);
     missingPages('app', pages, built.has('/404/') ? missing : [...missing, '/404/']);
     const server = await serve(staticHandler(join(web, 'app/out')));
-    const demoServer = await serve(staticHandler(join(web, 'app/out-demo')));
+    // Every demo page asks the demo's server for a session before it draws anything. This says "signed in" and serves no
+    // data, so the pages that need none are checked for real. The sign-in page itself gets no answer.
+    const demoFiles = staticHandler(join(web, 'app/out-demo'));
+    const demoServer = await serve((path, request) =>
+      path === '/v1/demo/session' && !request.headers.get('referer')?.endsWith('/demo/') ? Response.json({ signedIn: true }) : demoFiles(path));
     const visits = LOCALES.flatMap((locale) => {
       const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true };
       return [

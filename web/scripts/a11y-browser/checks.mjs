@@ -76,7 +76,8 @@ export async function openers(page) {
     await sleep(80);
     now = await at();
     if (now.expanded !== 'true') {
-      if (now.lost) found.push(`dialog: leaving ${who} drops focus to the page`);
+      // Behind the last control of the page, Tab rightly leaves the page.
+      if (now.lost && !now.last) found.push(`dialog: leaving ${who} drops focus to the page`);
       continue;
     }
     await page.press('Escape');

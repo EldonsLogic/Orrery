@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Button, Card, Checkbox, Select, Stack, TextField, VisuallyHidden } from '../../../ui';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
@@ -76,6 +76,9 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
   const { settings: cur, status, loaded, mayChange } = useSyncExternalStore(ctrl.subscribe, ctrl.get, ctrl.get);
   const editable = loaded === 'ready' && mayChange;
   const refusal = SAVE_REFUSALS.find((code) => code === status);
+  // Two buttons go away when they are used: the focus goes on from there, not to the page (WCAG 2.4.3).
+  const title = useRef<HTMLHeadingElement>(null);
+  const logoSwitch = useRef<HTMLInputElement>(null);
   const filled = FOOTER_LOCALES.filter((l) => cur.footerText[l] !== '').length;
   const footerMixed = filled === 1;
   const regions = LOCKED_REGIONS[kind];
@@ -84,7 +87,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
   return (
     <section aria-labelledby="documents-title" className={styles.page}>
       <header className={styles.title}>
-        <h1 id="documents-title" className={styles.heading}>{t('title')}</h1>
+        <h1 id="documents-title" ref={title} tabIndex={-1} className={styles.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('intro')}</p>
       </header>
       <nav aria-label={t('list')}>
@@ -102,11 +105,11 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
         <div className={styles.controls}>
           <Card as="section" aria-label={t('settings')}>
             <Stack>
-              <Checkbox label={t('logo.show')} checked={cur.showLogo} disabled={!editable} onChange={(e) => ctrl.edit({ showLogo: e.target.checked })} />
+              <Checkbox ref={logoSwitch} label={t('logo.show')} checked={cur.showLogo} disabled={!editable} onChange={(e) => ctrl.edit({ showLogo: e.target.checked })} />
               {cur.logoAssetId !== null && editable ? (
                 <div>
                   <p className={styles.muted}>{t('logo.own')}</p>
-                  <Button variant="secondary" size="sm" onClick={() => ctrl.edit({ logoAssetId: null })}>
+                  <Button variant="secondary" size="sm" onClick={() => { logoSwitch.current?.focus(); ctrl.edit({ logoAssetId: null }); }}>
                     {t('logo.useBranding')}
                   </Button>
                 </div>
@@ -197,7 +200,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           </div>
           {status === 'conflict' ? (
             <div>
-              <Button variant="secondary" onClick={() => ctrl.reload()}>{t('loadNewest')}</Button>
+              <Button variant="secondary" onClick={() => { title.current?.focus(); ctrl.reload(); }}>{t('loadNewest')}</Button>
             </div>
           ) : null}
         </div>

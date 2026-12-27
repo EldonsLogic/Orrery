@@ -74,6 +74,24 @@
   box-shadow: 0 0 0 var(--space-1) var(--color-background);
 }
 
+/* Scrolling to a row's button stops above that box, so the box never covers the focus (WCAG 2.4.11). On a short screen
+   (400% zoom) there is no room for both: the box stands below the rows. */
+.ask,
+.stopped {
+  scroll-margin-block-end: 12rem;
+}
+
+@media (max-height: 30rem) {
+  .why {
+    position: static;
+  }
+
+  .ask,
+  .stopped {
+    scroll-margin-block-end: 0;
+  }
+}
+
 .text {
   overflow-wrap: anywhere;
 }

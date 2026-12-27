@@ -48,11 +48,14 @@ class AfterCommitLedgerTests(Case):
         with self.assertRaises(SpoolCorrupt):
             s.flush_batch()
         self.assertEqual(s.pages[-2:], [("corrupt", "main_file_gone"),
-                                        ("buffered_records_held", "tenant: 3 records in memory only")])
+                                        ("buffered_records_held", "tenant: 3 records in memory; the tx9 COMMIT that "
+                                         "stopped the file may have written up to one batch of them to the tenant "
+                                         "file")])  # slice 2b-9 (N1): they are in the file that left the path
         self.assertEqual((len(s._ledger.buffer), s.audit_drop_count), (3, 0))
         s.close()  # slice 2b-8: TX10 writes them late (the lock file at the path is this writer's), none is dropped
         self.assertEqual((s.audit_drop_count, s.pages[-1]),
-                         (0, ("late_rows_written", "tenant: 0 outcomes, 3 records")))
+                         (0, ("late_rows_written", "tenant: 0 outcomes, 3 records; 3 records after a TX9 COMMIT that "
+                                                   "took or may have taken, so maybe also in the tenant file")))
         pages = list(s.pages)
         s.close()  # a second close counts nothing more
         self.assertEqual((s.audit_drop_count, s.pages), (0, pages))

@@ -17,7 +17,8 @@ from . import rows
 from .admission import ordinary_refusal
 from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
-    RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
+    RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_FLOOR_SECONDS, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING,
+    STATE_SERVING,
 )
 from .errors import (AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing,
                      short_error)
@@ -112,6 +113,7 @@ class BufferWrites:
         def tx9(conn: sqlite3.Connection) -> int:
             with ledger.mutex:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
+            self._commit_carries = len(batch)  # #1114 F4: `_stop_writer` marks it if the file stops during COMMIT
             reason = self.guard_refusal = self._guard.refusal(conn, "R")
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
@@ -179,6 +181,8 @@ class BufferWrites:
                 self.retry_outcomes()
             except Exception as exc:  # noqa: BLE001 - what is kept stays kept
                 self._page("outcome_retry_failing", f"{self.stream}: {short_error(exc)}")
+            if self._stopping:  # #1114 F1: `close()` has begun; its drain flushes, retries and writes the counts
+                return
             if early and not (not failing and len(self._ledger.buffer) >= FLUSH_BATCH_RECORDS):
                 left = max(0.0, left - outcome)  # TX9 keeps its own schedule and backoff
                 continue
@@ -186,7 +190,8 @@ class BufferWrites:
                 self.flush_batch()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer. A later `fail_closed`
                 delay, failing = self._marker_wait(), True  # or `stop_write_through` may still need the retry
-                self._retry_late()  # slice 2b-8: TX10 for what a stopped `tenant` file holds; then every 5 s
+                if not self._stopping:  # #1114 N1: else `close()` runs TX10 itself, once
+                    self._retry_late()  # slice 2b-8: TX10 for what a stopped `tenant` file holds; then every 5 s
             except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
                 if not failing:
                     self._page("buffer_flush_failing", f"{self.stream}: {short_error(exc)}")
@@ -195,6 +200,8 @@ class BufferWrites:
             else:
                 delay, failing = FLUSH_INTERVAL_SECONDS, False
             left = delay
+            if self._stopping:  # #1114 F1, as above
+                return
             # Also after a failed flush: TX4 has a lower floor than TX9 (5.3), and a crash loses unwritten counts.
             try:
                 self._write_due_aggregates()
@@ -212,31 +219,41 @@ class BufferWrites:
             return not self._stopping
 
     def _stop_flusher_and_drain(self) -> None:
-        """Graceful shutdown (4.1, 7.2): stop the thread, flush and retry the kept outcomes (4.2) for at most 30 s
-        together, then write the last refusal counts."""
+        """Graceful shutdown (4.1, 7.2): stop the thread, flush and retry the kept outcomes (4.2), then write the last
+        refusal counts. The 30 s start when `close()` sets `_stopping` (#1114 F1): the flusher's operation then running
+        (a TX2, TX9, TX4 or TX10, or the marker retry) counts towards them, and its round starts nothing more (N1: no
+        further TX2, TX9 or TX4, no TX10 after a flush; a running TX2 that stops the file still makes its own TX10
+        attempt). After that operation the drain keeps at least 25 s (`SHUTDOWN_FLUSH_FLOOR_SECONDS`), so one slow
+        operation alone cannot use up its time; outcomes its own slow attempts do not reach are still paged lost. No
+        flush or retry starts after the deadline; one started before is not cut short. So this part ends by 30 s plus
+        one attempt after a join of up to 5 s, else by the join plus 25 s plus one attempt. Then one TX4 per tenant
+        with counts left (no deadline), TX10 and the checkpoint of `close()`: `close()` as a whole has no fixed
+        bound."""
         with self._ledger.mutex:
             self._stopping = True
             self._ledger.mutex.notify_all()
+        deadline, delay = _monotonic() + SHUTDOWN_FLUSH_SECONDS, FLUSH_RETRY_MIN_SECONDS
         if self._flusher is not None:
             self._flusher.join()
-        deadline, delay = _monotonic() + SHUTDOWN_FLUSH_SECONDS, FLUSH_RETRY_MIN_SECONDS
+            deadline = max(deadline, _monotonic() + SHUTDOWN_FLUSH_FLOOR_SECONDS)  # #1114 N1: never less than 25 s
         while (self._ledger.buffer or self.kept_outcomes()) and self.state == STATE_SERVING \
                 and _monotonic() < deadline:
             done = True
-            if self._ledger.buffer:
+            if self._ledger.buffer:  # the loop's own check is the deadline for TX9: one batch, one attempt
                 try:
                     self.flush_batch()
                 except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
                     done = False
             try:
-                done = self.retry_outcomes(due_only=False) and done
+                done = self.retry_outcomes(due_only=False, deadline=deadline) and done
             except Exception:  # noqa: BLE001 - what is left is paged by `close()`
                 done = False
             if not done:
                 _sleep(min(delay, max(0.0, deadline - _monotonic())))
                 delay = _next_delay(delay)
+        self._last_counts = True  # the flusher has stopped: from here the counts are written in full
         try:
-            self.write_aggregates()  # tried once
+            self.write_aggregates()  # one TX4 per tenant with counts left, each tried once
         except Exception:  # noqa: BLE001 - `close()` goes on, and pages the counts that are left
             pass
 

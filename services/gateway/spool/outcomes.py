@@ -8,7 +8,7 @@ kept is held for the late file and written there by TX10 (slice 2b-8, `late.py`;
 re-checks, under the writer lock, that its outcome is still kept, so one outcome is never written twice and never closes
 another request's row. An outcome whose COMMIT took although the call raised is settled at once, or found in the file by
 TX10 before it writes (2b-7 open Low L6), so it is not written twice into a file at its path; only one whose COMMIT
-was unresolved may be in both, with the same result (TX10 says so).
+was unresolved, or took in a file that then left its path, may be in both, with the same result (TX10 says so).
 """
 from __future__ import annotations
 
@@ -49,8 +49,11 @@ class OutcomeRetry:
 
         Returns the outcome's `seq` once committed by this call. None: it is kept in memory and paged (retried while
         the file serves, held for the late file once it has stopped), or it was committed in a file that then left the
-        path (`outcome_in_stopped_file`). Raises `RecordRefused`, with nothing kept, for fields TX2
-        refuses, and for a second outcome while the first is still kept (the first stays). An id that is not a write
+        path (`outcome_in_stopped_file`), or another attempt took it before this call's first attempt ran (the stop
+        drain's TX2, which takes every kept outcome, or TX10): then nothing is paged here, since it is written (slice
+        2b-9, Low 4 of the read of #1108, probed: the docstring was wrong, the behaviour stays). Raises `RecordRefused`,
+        with nothing kept, for fields TX2 refuses, and for a second outcome while the first is still kept (the first
+        stays). An id that is not a write
         in flight in this run is not kept: TX2 runs as before, and an absent row fails the file closed (F4).
 
         One call per write (fix round 1, M2): after a `seq`, after None, and after any exception but a refusal of the
@@ -90,11 +93,17 @@ class OutcomeRetry:
         with self._ledger.mutex:
             return len(self._kept)
 
-    def retry_outcomes(self, *, due_only: bool = True) -> bool:
+    def retry_outcomes(self, *, due_only: bool = True, deadline: float | None = None) -> bool:
         """One round over the kept outcomes, oldest first, one TX2 each, each taking the writer lock on its own; the
         lock is free between attempts, but one attempt can hold it for up to SQLite's 5 s `busy_timeout`, as TX9 does
         (L4). The first failure moves its outcome to the back and ends the round. True: none
-        is left to retry now (all written, none due, or the file has stopped)."""
+        is left to retry now (all written, none due, or the file has stopped).
+
+        `deadline` (the graceful stop, 7.2; slice 2b-9, Low 1 of the read of #1108): looked at before each attempt, so
+        no attempt starts after it; what is left is paged and counted by `close()` as at any other stop. An attempt
+        started before it is not cut short (SQLite cannot be): the drain may run past its deadline by one attempt.
+        Without a deadline (the flusher's round), the round ends at the first attempt after `close()` begins (#1114 F1):
+        from then on only the drain retries."""
         ledger = self._ledger
         with ledger.mutex:
             if self.state != STATE_SERVING or not self._kept or \
@@ -102,6 +111,8 @@ class OutcomeRetry:
                 return True
             order = [a for a in self._kept if not due_only or a in self._kept_failed]  # the drain takes every one
         for audit_id in order:
+            if (self._stopping if deadline is None else _monotonic() >= deadline):
+                return False
             try:
                 self._attempt(audit_id)
             except Exception as exc:  # noqa: BLE001
@@ -130,7 +141,8 @@ class OutcomeRetry:
             # Committed in the file opened at start, which then left the path (gone, cut or replaced): the writer has
             # stopped, and that file is no longer the one at the path. Slice 2b-8 (Low 2 of the read of #1108): the
             # outcome stays held for the late file, as section 3 keeps a TX9 batch so committed; the same result may
-            # then be in both, never two results. A replaced file is `fenced`, which TX10 never writes.
+            # then be in both, never two results. A replaced file is `fenced`, which TX10 never writes. `_stop_writer`
+            # marked it as maybe in that file (slice 2b-9 N1; #1114 F4: with the state, before any other thread's TX10).
             self._page("outcome_in_stopped_file", f"{self.stream}: {audit_id}: held for the late file")
             self.write_late()
             return None
@@ -141,15 +153,14 @@ class OutcomeRetry:
             kept = self._kept.get(audit_id)
         if kept is None:
             raise _Gone(audit_id)
+        self._commit_carries = audit_id  # #1114 F4 and F6: `_stop_writer` marks it if the file stops during COMMIT
         seq = self._close_open_row(conn, audit_id, lambda intent: kept.fields, recovery=False, ts=kept.ts)
         ledger.on_commit(lambda: self._forget(audit_id))  # settled under the mutex, before the lock is freed
         return seq
 
     def _after_failure(self, audit_id: str, exc: BaseException, *, first: bool) -> None:
         ledger = self._ledger
-        with ledger.mutex:
-            if getattr(exc, "commit_unknown", False) and audit_id in self._kept:
-                self._kept_unknown.add(audit_id)  # its COMMIT may have taken: TX10 says so when it writes it
+        with ledger.mutex:  # a COMMIT that may have taken: `_stop_writer` marked it (`_kept_unknown`, #1114 F4)
             if isinstance(exc, (RecordRefused, BodyTooLarge)):  # never retried; the open row stays for TX6
                 dropped = audit_id in self._kept
                 self._forget(audit_id)

@@ -192,7 +192,10 @@ def test_stored_record_is_validated_on_read(system):
     rid = ask(s, gap(), T0, TEN)["request"]["id"]
     pristine = s.get(rid)
     for mutate in (lambda r: r.update(status="approved"), lambda r: r.update(status="bogus"), lambda r: r["history"].pop(),
-                   lambda r: r.pop("tenants"), lambda r: r.update(requested_by=5)):
+                   lambda r: r.pop("tenants"), lambda r: r.update(requested_by=5),
+                   *(lambda r, e=e: r["history"][0].update(e) for e in (
+                       {"actor": None}, {"actor": 5}, {"event": ["requested"]}, {"from": 1}, {"at": None}, {"actor_kind": None}, {"more": 1})),
+                   *(lambda r, k=k: r["history"][0].pop(k) for k in ("actor", "event", "from", "at", "detail"))):
         s._records[rid] = copy.deepcopy(pristine)
         mutate(s._records[rid])
         with pytest.raises(RequestError) as e:

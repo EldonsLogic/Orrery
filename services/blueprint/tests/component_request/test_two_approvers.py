@@ -170,6 +170,28 @@ def test_who_attested_before_a_reopen_may_not_approve_after_it():
     assert approve(s, RID, LATE)["status"] == "approved"
 
 
+@pytest.mark.parametrize("parked", [False, True])                               # the draft proves plain at once, or a person attests it
+@pytest.mark.parametrize("who", ["reviewer-d", "founder-c"])
+@pytest.mark.parametrize("part", ["drafted", "submitted"])
+def test_who_drafted_or_submitted_before_a_reopen_may_not_approve_after_it(part, who, parked):
+    result = good_draft()
+    if parked:
+        result["spec"]["fields"][0]["type"] = "integer"
+    s, d = build(result=result)
+    ask(s, gap(), T0)
+    s.draft(RID, T1, human(who) if part == "drafted" else AGENT)
+    if parked:
+        s.attest_risk_class(RID, human("attester-1"), "plain", T1)
+    s.submit_for_review(RID, T2, human(who) if part == "submitted" else CLERK)
+    s.reject(RID, SECOND, T2, "quality")
+    s.reopen(RID, SECOND, T2)
+    d.result = good_draft()
+    s.draft(RID, T3, AGENT)
+    s.submit_for_review(RID, T3, CLERK)
+    refused(C.SELF_APPROVAL, lambda: s.approve(RID, human(who.capitalize()), LATE))
+    assert approve(s, RID, LATE)["status"] == "approved"
+
+
 @pytest.mark.parametrize("evidence", [None, []])                                # brings something new; brings nothing
 def test_everyone_who_asked_for_the_same_need_is_a_requester(evidence):
     s = in_review()

@@ -2472,3 +2472,13 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 19:16Z (342): round 1 with RULES 42 of BPL-033 slice D1 (#1120, 478167a6) handed to Claude Sonnet 5.5 high.
 - 19:18Z (342): ERP-025, ADR-0145: the text round by Claude Opus 5.5 high (2 advisor calls) is finished; it stays Proposed; questions 1 and 2 are answered by both sides, 3 (who writes the route's contract file) and 4 (logo) wait for the partner's yes. Commit and draft PR under way.
 - 19:20Z (342): plan row GOV-102 (the slow save check, partner "6. A") in its own plan-edit PR.
+- 19:19Z (342): ADR-0145 (customer document PDF route), answers and Lows, still Proposed: draft PR #1121 (caf8c6aa); full read with RULES 42 handed to Claude Sonnet 5.5 high.
+- 19:20Z (342): plan row GOV-102 = plan-edit PR #1122; the builder (Claude Sonnet 5.5) works in worktree gov-102.
+- 19:20Z (342): CMP-046: Claude Opus 5.5 high records ADR-0178 as Accepted (both yeses of 27 December), closes four Lows and builds the comparison of a note with its original (worktree cmp-046-compare).
+- 19:21Z (342): #1112 fix round 2 finished by Claude Opus 5.5 high (2 advisor calls; M1 closed, L2 and L5 fixed, L3 narrowed, L4 and part of L6 follow; 667 tests OK); commit under way; fix-check handed to Claude Sonnet 5.5 high. Thread of coordinator 340 settled.
+- 19:24Z (342): plan row GOV-102 merged (#1122, docs only, required checks green).
+- 19:24Z (342): #1120 (BPL-033 D1) round 1 with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): PASS, five Lows; two Mediums older than D1 (a failed undo write leaves the record type stuck; the switch-off undo has no row lock) belong to D2; posted (6523287615).
+- 19:27Z (342): #1112 fix round 2 pushed (fac5a53c), PR text updated. #1118 (BPL-033 slice C) fix round 1 finished by Claude Opus 5.5 (2 advisor calls; M1, M2, L1, L5 to L7 closed; L2 to L4 to a later slice; 567 tests and both conformance runs OK); commit under way, PR text updated, fix-check handed to Claude Sonnet 5.5 high.
+- 19:28Z (342): #1121 (ADR-0145) full read with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): FAIL as Proposed, two Mediums (switch-on asks for less than ADR-0164 point 2; no DENY case covers a hidden field in a ledger row), six Lows; posted (6523301500); text fix round 1 handed to Claude Opus 5.5 high.
+- 19:28Z (342): BPL-033: the five Lows of D1 and slice D2 (a failed undo never leaves a record type stuck; row lock of the switch-off undo) handed to Claude Opus 5.5 high (worktree bpl-033-d2).
+- 19:31Z (342): 342 hands off to 343 at the soft limit with these children running.

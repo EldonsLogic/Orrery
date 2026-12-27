@@ -12,7 +12,7 @@ import styles from './Practice.module.css';
 
 const same = (a: Text, b: Text) => a.en === b.en && a.ar === b.ar;
 // The pages whose figures an approval changes, with their names in the menu.
-const MOVED = [['/home/', 'home'], ['/reports/', 'reports'], ['/departments/sales/', 'departments']] as const;
+const MOVED = [['/home/', 'home'], ['/reports/', 'reports'], ['/departments/sales/', 'departments'], ['/records/', 'sections.records']] as const;
 
 /**
  * What waits for a person, and the judge's decision on it. Orders the plan's own approval rules stopped come first, as

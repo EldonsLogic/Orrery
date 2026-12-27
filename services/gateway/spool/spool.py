@@ -188,6 +188,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._aggregated_at = time.monotonic()
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
+        self._last_counts = False  # #1114 N1: set by the stop drain; before it no TX4 starts once `_stopping` is set
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
         self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
@@ -1042,7 +1043,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
     def close(self) -> None:
-        """Flush what is buffered and retry the kept outcomes for 30 s from now (plus one attempt; #1114 F1), then TX10
+        """Flush what is buffered and retry the kept outcomes for 30 s from now, and at least 25 s after the flusher's
+        last operation (plus one attempt; #1114 F1, N1), then the last counts (one TX4 per tenant) and TX10
         (4.1, 4.2): in a stopped file for everything held, in a serving file only if records are left in the buffer
         (then with the kept outcomes too, since the next start fails closed on the late file and never runs TX6). Then
         close. Only what is left after that is paged: records counted as dropped, outcomes as lost (their open rows

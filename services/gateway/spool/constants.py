@@ -109,6 +109,9 @@ FLUSH_INTERVAL_SECONDS = 0.2
 FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
+# (P) #1114 N1: after the flusher's last operation the drain keeps at least 30 s less one 5 s `busy_timeout`, so one
+# slow last operation alone cannot use up the drain's time (its own slow attempts still can).
+SHUTDOWN_FLUSH_FLOOR_SECONDS = 25.0
 # Section 4.2: a failed TX2 is retried in memory, 0.1 s to 5 s (the delay doubles, as for TX9). (P) At most 256 writes
 # in flight per file, so at most 256 outcomes are kept: the number of 7.4 item 4 (one outcome per in-flight request,
 # 256 per instance, ADR-0069 4), enforced at TX1 so that an outcome is never refused for room.

@@ -61,7 +61,7 @@ class Case(s2b9.Case):
 
 
 class F1StopTests(Case):
-    """F1 (Medium): no flush or retry starts later than 30 s after `close()` begins."""
+    """F1 (Medium): after a short join, no flush or retry starts later than 30 s after `close()` begins."""
 
     def test_a_flusher_round_stops_at_the_attempt_during_which_close_begins(self) -> None:
         s = self.start()

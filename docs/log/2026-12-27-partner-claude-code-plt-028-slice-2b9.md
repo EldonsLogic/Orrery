@@ -37,3 +37,11 @@ The round-1 read (Claude Sonnet 5.5): 2 Medium, 5 Low. All seven answered.
 - F7: pins for B2 and B9 (shown red by their break).
 - Tests: new `test_plt_028_audit_spool_slice2b9_fix1.py` (13 tests, 11 red on the old head; the 2 pins red by their break).
 - Question 2 of the PR text: its option (b) rests on a claim the read disproved in simulation; the PR text now says so.
+
+## Fix round 2 of #1114 (appended; Claude Opus 5.5)
+The fix-check (Claude Sonnet 5.5): F2 to F7 closed; F1 open only because of N1 (Medium).
+- N1: the flusher's counts step (one TX4 per company) now starts no TX4 once `close()` has begun; the companies not reached keep their window start, and the drain writes their counts with `_stopping` set (`aggregates.py`, `_last_counts`). The flusher's late write (TX10) after a flush that stopped the file does not start either; `close()` runs TX10 once (`buffer.py`). A running TX2 that stops the file still makes its own TX10 attempt (harmless: the drain does not run in a stopped file).
+- The drain keeps at least 25 s after the join (`SHUTDOWN_FLUSH_FLOOR_SECONDS`, (P)), so one slow last operation of the flusher (a hanging fsync, say) alone cannot use up the drain's time; if the drain's own attempts are slow too, outcomes not reached are still paged lost. After a join of up to 5 s the 30 s from `close()` hold as before.
+- Words: `close()` and drain docstrings, README condition 11: the counts are one TX4 per company, with no deadline.
+- B6 and B7 of the fix-check pinned (simulated COMMITs).
+- Tests: new `test_plt_028_audit_spool_slice2b9_fix2.py` (8 tests, 5 red on 4579b45; the 2 pins red by their break; one more break, the window start of a skipped company, red too).

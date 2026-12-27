@@ -101,9 +101,9 @@ class OutcomeRetry:
 
         `deadline` (the graceful stop, 7.2; slice 2b-9, Low 1 of the read of #1108): looked at before each attempt, so
         no attempt starts after it; what is left is paged and counted by `close()` as at any other stop. An attempt
-        started before it is not cut short (SQLite cannot be): the drain may run past its 30 s by one attempt. Without
-        a deadline (the flusher's round), the round ends at the first attempt after `close()` begins (#1114 F1): from
-        then on only the drain retries."""
+        started before it is not cut short (SQLite cannot be): the drain may run past its deadline by one attempt.
+        Without a deadline (the flusher's round), the round ends at the first attempt after `close()` begins (#1114 F1):
+        from then on only the drain retries."""
         ledger = self._ledger
         with ledger.mutex:
             if self.state != STATE_SERVING or not self._kept or \

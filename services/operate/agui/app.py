@@ -1,7 +1,9 @@
 """ASGI app factory. FastAPI is imported only here, only when `create_app` is called, so the core and its
 tests run without the web server. The gateway (PLT-024) must pass the SSE response through unbuffered."""
+from functools import partial
+
 from .core import Dependencies, handle_request
-from .updates import MAX_BODY_BYTES, PATH as UPDATES_PATH, handle_updates_request
+from .updates import MAX_BODY_BYTES, PATH as UPDATES_PATH, answer_updates_request, handle_updates_request
 
 PATH = "/v1/agent/stream"
 # No `from __future__ import annotations` in this module: FastAPI reads the handler annotations to decide that
@@ -66,7 +68,9 @@ def create_app(deps: Dependencies):
     async def updates(request: Request):
         body = await read_capped(request, MAX_BODY_BYTES) if request.method == "POST" else b""
         host = (request.headers.get("host") or "").split(":")[0]
-        res = handle_updates_request(deps, method=request.method, headers=dict(request.headers), host=host, body=body)
+        res = await answer_updates_request(deps, partial(
+            handle_updates_request, deps, method=request.method, headers=dict(request.headers), host=host, body=body),
+            method=request.method, host=host)
         headers = dict(res.headers)
         media = headers.pop("content-type", "application/json")
         if res.status == 200:

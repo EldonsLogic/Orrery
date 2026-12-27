@@ -206,7 +206,7 @@ def test_only_the_figures_whose_records_one_role_may_read(make_deps, world, role
             {"metric": "finance.receivables_outstanding", "as_of": "2026-11-21", "currency": "SAR"})
     first, *others = [dict(ways.tool(a).error, correlation_id=None) for a in asks]
     assert first["domain"]["code"] == "metric_unknown" and others == [first] * 3
-    assert ways.chat_run() == "RPT-005" and world.loads == 0
+    assert ways.chat_run() == "RPT-016" and world.loads == 0
     assert ways.home("sales") == (["sales.order_count"], [roles[0]["id"]])
     assert ways.tool({"metric": "sales.order_count", "period": "2026-11"}).result["value"] == 2
 
@@ -215,7 +215,7 @@ def test_what_is_owed_counts_payments_too(make_deps, world):
     world.setup["t_acme"]["roles"][1] = role("accountant", permissions=reads("sales_invoice", "credit_note"))
     ways = Ways(make_deps, world, {"accountant"})
     assert ways.run()[0] == 200 and ways.get("/v1/departments") == (200, {"departments": ["sales"]})
-    assert ways.run(report_id="receivables") == (403, {"code": "RPT-005"}) and ways.chat_run("receivables") == "RPT-005"
+    assert ways.run(report_id="receivables") == (403, {"code": "RPT-005"}) and ways.chat_run("receivables") == "RPT-016"
 
 
 @pytest.mark.parametrize("gone", ["sales_invoice", "credit_note"])
@@ -241,7 +241,7 @@ def note(seq):
 
 
 ONE_MORE = {"sales_invoice": inv(9), "credit_note": note(9),
-            "payment": {**inv(9), "type": "payment.created", "data": {"currency": "SAR", "amount": "5.00"}}}
+            "payment": {**inv(9), "type": "payment.created", "data": {"currency": "SAR", "amount": "5.00", "posting_date": "2026-11-05"}}}
 
 
 @pytest.mark.parametrize("metric", default_registry().values(), ids=lambda m: m.id)
@@ -261,7 +261,7 @@ def test_a_metric_that_names_no_records_gives_no_figure(make_deps, world):
     Ways(make_deps, world, {"owner"}, metrics=MetricService(registry, world.load)).no_figure()
 
 
-@pytest.mark.parametrize("roles,in_chat", [((), "RPT-005"), (("ghost",), "RPT-005"), (("owner", "ghost"), "RPT-011")])
+@pytest.mark.parametrize("roles,in_chat", [((), "RPT-016"), (("ghost",), "RPT-016"), (("owner", "ghost"), "RPT-011")])
 def test_a_role_the_setup_does_not_have(make_deps, world, roles, in_chat):
     Ways(make_deps, world, roles).no_figure(in_chat)
 
@@ -272,7 +272,7 @@ def test_a_role_that_left_the_setup_or_is_in_it_twice(make_deps, world):
         setup["roles"] = [first, role("owner")]
         owner.no_figure()
     setup["roles"] = [role("accountant")]
-    owner.no_figure("RPT-005")
+    owner.no_figure("RPT-016")
 
 
 @pytest.mark.parametrize("setup", [None, {}, [], {"roles": SETUP["roles"]}, {**SETUP, "roles": [{"id": "owner"}]},
@@ -305,7 +305,7 @@ def test_a_report_whose_readers_are_not_a_list_opens_for_nobody(make_deps, world
     world.reports["t_acme"] = [{**REPORT, "visibleToRoles": readers}]
     ways = Ways(make_deps, world, {"owner"})
     assert ways.get("/v1/reports") == (200, {"reports": []}) and ways.run() == (403, {"code": "RPT-005"})
-    assert ways.chat_run() == "RPT-005" and world.loads == 0
+    assert ways.chat_run() == "RPT-016" and world.loads == 0
 
 
 PORTS = {"enabled", "verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics", "limiter",
@@ -328,7 +328,7 @@ def test_a_report_limited_to_a_branch_asks_for_the_same_right(make_deps, world):
     assert both.get("/v1/reports") == (200, {"reports": []})
     for rid in ("riyadh_sales", "jeddah_sales"):
         assert limited.run(report_id=rid) == both.run(report_id=rid) == (403, {"code": "RPT-005"})
-        assert limited.chat_run(rid) == "RPT-011" and both.chat_run(rid) == "RPT-005"
+        assert limited.chat_run(rid) == "RPT-011" and both.chat_run(rid) == "RPT-016"
     assert world.loads == 0
     owner = Ways(make_deps, world, {"owner"}, blueprint=lambda t: asked.append(t) or setup)
     assert owner.get("/v1/reports") == owner.run(report_id="riyadh_sales") == (500, {"code": "other"})
@@ -389,7 +389,7 @@ def test_a_limited_role_among_the_readers_closes_the_report(make_deps, world):
     both = Ways(make_deps, world, {"owner", "accountant"})
     listed = both.get("/v1/reports")[1]["reports"]
     assert [(r["id"], r["visibleToRoles"]) for r in listed] == [("owners_only", ["owner"])]
-    assert both.run() == (403, {"code": "RPT-005"}) and both.chat_run() == "RPT-005"
+    assert both.run() == (403, {"code": "RPT-005"}) and both.chat_run() == "RPT-016"
     assert both.run(report_id="owners_only")[1]["rows"][0]["value"] == both.tool().result["value"] == "150.55"
     assert both.get("/v1/departments/sales")[1]["visibleToRoles"] == ["owner"]
 
@@ -398,7 +398,7 @@ def test_a_role_the_chat_may_not_act_for_opens_the_screens_and_not_the_chat(make
     world.setup["t_acme"]["roles"][0] = role("owner", canUseChatActions=False)
     owner = Ways(make_deps, world, {"owner"})
     assert owner.run()[0] == 200 and owner.get("/v1/departments/sales")[0] == 200
-    assert owner.tool().error["domain"]["code"] == "metric_permission_denied" and owner.chat_run() == "RPT-005"
+    assert owner.tool().error["domain"]["code"] == "metric_permission_denied" and owner.chat_run() == "RPT-016"
 
 
 def test_the_live_setup_of_the_own_company_decides_at_every_call(make_deps, world):

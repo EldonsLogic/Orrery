@@ -13,9 +13,9 @@ Checked in this order, and the first refusal ends the run before any record is r
    one that does not;
 3. the report has a role that covers the whole company among its readers. If several of the person's roles are readers,
    all of them must cover the whole company (ADR-0153 item 4: scopes are never added up). Unknown and not shared answer
-   alike (RPT-005);
+   alike (RPT-016);
 4. the stored definition is valid (RPT-001) and every figure is one the person may read; if not, the answer is that of
-   step 3, as on the report routes;
+   step 3;
 5. a filter is one branch of the live setup, and every figure is counted per branch (RPT-009, `filters.py`). The person
    names it, and code finds it (RPT-012: none fits, RPT-013: several do, asked back with their names), or the report holds
    it; one that the report holds cannot be swapped (RPT-014) and must still be in the setup (RPT-015);
@@ -61,12 +61,12 @@ class SavedReports:
         try:
             grains = builder.grains(p, definition, by_branch=asked)
         except ReportError as e:  # a report shared with the person tells nothing about a figure in it they may not read
-            raise ReportError({"RPT-004": "RPT-005", "RPT-012": "RPT-015"}.get(e.code, e.code)) from None
+            raise ReportError({"RPT-004": "RPT-016", "RPT-012": "RPT-015"}.get(e.code, e.code)) from None
         if asked:
             definition = narrowed(definition, filters, _live(setup))
         try:
             now = self._now()
-            currency, zone, today = company_day(self._profile(p.tenant_id), now)
+            currency, today = company_day(self._profile(p.tenant_id), now)
         except Exception:
             raise ReportError("RPT-007") from None
         params = run_params(grains, period, as_of, today)
@@ -78,7 +78,7 @@ class SavedReports:
             raise ReportError("RPT-007") from None
         out = builder.run(p, definition, {**params, "currency": currency}, events=records, cache=False)
         branch = _live(setup)[branch_of(definition)] if "filters" in definition else None
-        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, zone, now, branch), "branch": branch}
+        return {"report_id": out["report_id"], "rows": out["rows"], "counting": counting(params, today, branch), "branch": branch}
 
 
 def _live(setup: dict) -> dict:
@@ -91,5 +91,5 @@ def _live(setup: dict) -> dict:
 def _opened(reports: list, report_id, mine: dict) -> dict:
     found = [r for r in reports if isinstance(r, dict) and isinstance(report_id, str) and r.get("id") == report_id]
     if len(found) != 1 or not opens(mine, found[0].get("visibleToRoles")):
-        raise ReportError("RPT-005")
+        raise ReportError("RPT-016")
     return found[0]

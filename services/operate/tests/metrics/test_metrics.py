@@ -10,7 +10,7 @@ CLERK = reads_all(T, "u2", "warehouse")
 
 def ev(seq, typ, when, **data):
     return {"event_id": f"E{seq:04d}", "type": typ, "tenant_id": T, "sequence": seq,
-            "occurred_at": when, "data": data}
+            "occurred_at": when, "data": {"posting_date": when[:10], **data}}
 
 
 def inv(seq, when, total, doc="invoice", cur="SAR"):

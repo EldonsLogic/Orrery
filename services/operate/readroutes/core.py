@@ -304,7 +304,7 @@ def _departments_list(deps, p):
 def _profile(deps, tenant_id: str):
     """(currency, today in the tenant's time zone); any doubt refuses."""
     try:
-        currency, _, today = company_day(deps.tenant_profile(tenant_id), deps.now())
+        currency, today = company_day(deps.tenant_profile(tenant_id), deps.now())
         return currency, today
     except Exception:
         raise _Refusal(500, "other") from None

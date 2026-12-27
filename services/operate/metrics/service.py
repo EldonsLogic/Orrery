@@ -34,8 +34,8 @@ class EventSnapshot:
     tenant_id: str
     events: tuple
     # Filled by the service only; `init=False` also keeps `dataclasses.replace` from copying them.
-    # times: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
-    times: dict = field(default_factory=dict, init=False, compare=False, repr=False)
+    # dates: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
+    dates: dict = field(default_factory=dict, init=False, compare=False, repr=False)
     figures: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
 
@@ -93,7 +93,7 @@ class MetricService:
         made = snap.figures.get(key) if snap is not None and not cache else None
         known = made[1] if made and made[0] is m else None  # only this very definition's own figure
 
-        events, seen = EventList({} if snap is None else snap.times), set()
+        events, seen = EventList({} if snap is None else snap.dates), set()
         for e in source if known is None else ():
             if e.get("event_id") in seen or e.get("type") not in m.sources:
                 continue

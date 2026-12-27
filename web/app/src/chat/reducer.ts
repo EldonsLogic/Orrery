@@ -1,4 +1,4 @@
-import type { ChatEvent, ChatMode, ChatState } from './types';
+import type { ChatEvent, ChatMessage, ChatMode, ChatState } from './types';
 import { MAX_MESSAGE_LENGTH } from './types';
 import { plainText } from './text';
 
@@ -35,6 +35,7 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
         clarifyKey: null,
         errorCode: null,
         retryAfter: undefined,
+        told: undefined,
         messages: [...s.messages, { id: a.id, role: 'user', text, streaming: false }],
       };
     }
@@ -45,6 +46,15 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
     case 'event':
       return onEvent(s, a.event);
   }
+}
+
+/** The messages of an answer that is complete: under it, in one line, what code says about it, the same thing once. */
+function completed(s: ChatState): ReadonlyArray<ChatMessage> {
+  const messages = s.messages.map((m) => ({ ...m, streaming: false }));
+  const told = (s.told ?? []).filter((x, i, all) => all.findIndex((y) => y.said.en === x.said.en) === i);
+  if (!told.length) return messages;
+  const said = { ar: told.map((x) => x.said.ar).join(' '), en: told.map((x) => x.said.en).join(' ') };
+  return [...messages, { id: `said-${told[0].callId}`, role: 'system', text: '', streaming: false, said }];
 }
 
 function onEvent(s: ChatState, e: ChatEvent): ChatState {
@@ -69,10 +79,9 @@ function onEvent(s: ChatState, e: ChatEvent): ChatState {
       return { ...s, activity: [...s.activity, { callId: e.callId, tool: e.tool, risk: e.risk, outcome: 'running' }] };
     case 'tool_result': {
       const activity = s.activity.map((x) => (x.callId === e.callId ? { ...x, outcome: e.outcome } : x));
-      if (!e.said || !s.activity.some((x) => x.callId === e.callId)) return { ...s, activity };
-      // A line of its own in the conversation: it stays beside the answer, also after the next question.
-      const said = { ar: plainText(e.said.ar), en: plainText(e.said.en) };
-      return { ...s, activity, messages: [...s.messages, { id: `said-${e.callId}`, role: 'system', text: '', streaming: false, said }] };
+      if (!s.activity.some((x) => x.callId === e.callId)) return { ...s, activity };
+      const told = (s.told ?? []).filter((x) => !e.replaces?.includes(x.callId));
+      return { ...s, activity, told: e.said ? [...told, { callId: e.callId, said: { ar: plainText(e.said.ar), en: plainText(e.said.en) } }] : told };
     }
     case 'confirm_required':
       return {
@@ -93,9 +102,9 @@ function onEvent(s: ChatState, e: ChatEvent): ChatState {
     case 'abstain':
       return { ...s, clarifyKey: e.clarifyKey };
     case 'run_error':
-      return { ...s, errorCode: e.code, retryAfter: e.retryAfter, run: 'idle', confirm: null, messages: s.messages.map((m) => ({ ...m, streaming: false })) };
+      return { ...s, errorCode: e.code, retryAfter: e.retryAfter, run: 'idle', confirm: null, messages: completed(s), told: undefined };
     case 'run_finished':
       // A run that ends on an interrupt keeps its confirm card; anything else closes the run.
-      return { ...s, run: 'idle', messages: s.messages.map((m) => ({ ...m, streaming: false })), confirm: e.outcome === 'cancelled' ? null : s.confirm };
+      return { ...s, run: 'idle', messages: completed(s), told: undefined, confirm: e.outcome === 'cancelled' ? null : s.confirm };
   }
 }

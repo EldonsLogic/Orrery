@@ -35,7 +35,6 @@ const ICONS: Readonly<Record<string, IconName>> = {
   blueprint: 'workflow',
   approval: 'statusDone',
   branding: 'palette',
-  users: 'users',
   customer: 'users',
   item: 'package',
   sales_order: 'cart',

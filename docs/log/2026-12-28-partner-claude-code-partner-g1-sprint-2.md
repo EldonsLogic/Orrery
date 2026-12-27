@@ -3,7 +3,7 @@
 Date: 2026-12-28
 Author: partner
 Tool and model: claude-code / claude-opus-5-6
-Plan IDs: GOV-043,PLT-028,ERP-022,CMP-046,BPL-033,ERP-025,SEC-024,GOV-102
+Plan IDs: GOV-043,PLT-028,ERP-022,CMP-046,BPL-033,ERP-025,SEC-024
 
 ## Summary
 Second part of the live coordinator log of the partner lane's G1 finishing sprint (RULES 51). It continues 2026-11-26-partner-claude-code-partner-g1-sprint.md, which came close to the 1 MB limit for one file; the session is the same. Times are UTC.

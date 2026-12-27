@@ -589,6 +589,7 @@ def test_an_event_under_a_lost_key_stays_open_and_is_applied_once_the_key_is_bac
     assert (alert["code"], alert["addressHashKeyIds"], alert["alert"]) == ("optout_key_missing", ["key_v1"], True)
     assert "@" not in repr(s.audit) + repr(s.events_waiting_for_key)
     row = dict(*s.events_waiting_for_key.values())
+    assert row.pop("events") == [{"dedupKey": alert["dedupKey"], "occurred": LATE, "mail": row["mail"]}]
     assert row.pop("mail").startswith("sha256:") and row.pop("dedupKey") == alert["dedupKey"]
     assert row == {
         "at": NOW, "seen": NOW, "occurred": LATE, "type": etype, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",

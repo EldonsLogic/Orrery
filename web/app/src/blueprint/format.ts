@@ -22,8 +22,13 @@ export const regionName = (code: string, locale: string): string =>
   /^[A-Z]{2}$/.test(code) ? new Intl.DisplayNames(locale, { type: 'region' }).of(code) ?? code : code;
 export const languageName = (code: string, locale: string): string => new Intl.DisplayNames(locale, { type: 'language' }).of(code) ?? code;
 
+const numbers = (locale: string, system: string) => `${locale}-u-nu-${system === 'eastern_arabic' ? 'arab' : 'latn'}`;
+/** A decimal that arrives as text, with every digit it has: as a number it would lose those after the sixteenth. */
+export const decimalText = (value: string, locale: string, system: string): string =>
+  new Intl.NumberFormat(numbers(locale, system), { minimumFractionDigits: value.includes('.') ? 2 : 0, maximumFractionDigits: 6 }).format(value as Intl.StringNumericLiteral);
+
 export const numberText = (value: unknown, locale: string, system: string): string => {
-  if (typeof value === 'number') return new Intl.NumberFormat(`${locale}-u-nu-${system === 'eastern_arabic' ? 'arab' : 'latn'}`).format(value);
+  if (typeof value === 'number') return new Intl.NumberFormat(numbers(locale, system)).format(value);
   if (Array.isArray(value)) return value.map(String).join(', ');
   return String(value ?? '');
 };

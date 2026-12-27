@@ -209,10 +209,12 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
+    pages.missing = ['/notifications/'];
     await mount(<HomeView />, locale);
     expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/customer/']));
     expect(links()).not.toContain('/notifications/');
-    pages.extra = ['/notifications/', '/ask/'];
+    pages.missing = [];
+    pages.extra = ['/ask/'];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);
@@ -298,7 +300,7 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
     for (const id of ['receivables_aging', 'stock_on_hand', 'my_orders']) {
       await report(id, data.after, locale);
       for (const title of mine()) {
-        const scroller = table(title!).closest('[role="region"]')!;
+        const scroller = table(title!).parentElement!; // the box that scrolls; a named region only when it does
         const heading = [...host.querySelectorAll('h2')].find((h) => h.textContent === title)!;
         expect(heading, title!).toBeDefined();
         expect(scroller.contains(heading)).toBe(false);

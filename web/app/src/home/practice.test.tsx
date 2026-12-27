@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
+import { BUSY_GAPS } from '../demo/patient';
 import { messages, type Locale } from '../i18n';
 import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
@@ -326,8 +327,8 @@ describe('when there are no figures', () => {
       await pass(2100);
       expect(fetched).toHaveBeenCalledTimes(2);
       expect(host.textContent).not.toContain(words);
-      await pass(8000);
-      expect(fetched).toHaveBeenCalledTimes(4);
+      for (const gap of BUSY_GAPS.slice(1)) await pass(gap);
+      expect(fetched).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
       expect(host.textContent).toContain(words);
       expect(host.textContent).not.toContain(messages[locale].practiceHome.refused);
       expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practiceHome.retry);

@@ -125,6 +125,7 @@ class StaffChange:
     claimed_at: Optional[int] = None
     claim_id: Optional[str] = None  # random per claim: two claims in one second still differ
     notice_pending: bool = False  # applied, applied record and founder notice not yet out
+    requester_session: Optional[int] = None  # the asker's session version; None never applies
 
 
 @dataclass(frozen=True)

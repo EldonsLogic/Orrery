@@ -168,7 +168,7 @@ class DiscoveryRuntime:
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
-            asked, unread, offered, beside = session.current, False, session.id in self._offered, False
+            asked, unread, offered, beside, chat = session.current, False, session.id in self._offered, False, False
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
             fresh = self.talk and not session.answers
@@ -221,9 +221,9 @@ class DiscoveryRuntime:
                     self._sessions[key] = (session, ctx.thread_id)
                     return [words["tell"]]
                 if opens and parts == [words["needed"]]:  # the first question is not on the screen yet
-                    parts = [words["resume"]]
+                    parts = [words["how_it_goes"]]
                 if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
-                    parts = self._go_on(session, self.interviewer.catalog.get(asked), words)
+                    parts, chat = [words["how_it_goes"]], True  # below the question it says how to go on without an answer
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
@@ -288,6 +288,10 @@ class DiscoveryRuntime:
                     parts.append(self._options(prompt, words))
                 if needed:
                     parts.append(words["number_why"].format(reply=words["no_number_reply"]))
+                elif chat and prompt.qid in REGISTRATION:
+                    parts.append(words["number_go_on"].format(reply=words["no_number_reply"]))
+                elif chat and not self.interviewer.catalog.get(prompt.qid).required:
+                    parts.append(words["unknown_go_on"])
                 if finish and not (needed and self._only_open(session, VAT_NUMBER)):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
@@ -301,13 +305,6 @@ class DiscoveryRuntime:
         a = session.answers.get("q_vat_registered")
         return (bool(a) and a["status"] == "confirmed" and a["values"]["vat_registered"] is True and self._has_vat(session)
                 and VAT_NUMBER not in session.answers)
-
-    def _go_on(self, session, q, words: dict) -> list:
-        """How the chat goes on at `q`. "I don't know" is offered only where there is a usual setting to take."""
-        if q.id in REGISTRATION:  # beside a VAT number that is needed, `number_why` says it
-            needed = q.id == VAT_NUMBER and self.interviewer.number_needed(session)
-            return [] if needed else [words["number_go_on"].format(reply=words["no_number_reply"])]
-        return [words["needed" if q.required else "resume"]]
 
     def _only_open(self, session, qid: str) -> bool:
         """No other question is still to be asked."""

@@ -212,10 +212,10 @@ def _turned(text: str) -> bool:
 
 
 def about_chat(text: str) -> bool:
-    """For a message in which nothing was found: it is a question or a greeting without a figure, so mostly about the chat itself
-    ("how does this work?", "thank you")."""
+    """For a message in which nothing was found: it is a question, a greeting or a bare yes without a figure, so mostly about the chat
+    itself ("how does this work?", "thank you", "okay")."""
     from .sector import greeting  # it needs this module first
-    return (asks(text) or greeting(text)) and not any(map(str.isdigit, text))
+    return (asks(text) or greeting(text) or plain_yes_no(text) is True) and not any(map(str.isdigit, text))
 
 
 class _Quotes:

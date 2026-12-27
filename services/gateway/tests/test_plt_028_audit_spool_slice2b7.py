@@ -165,7 +165,8 @@ class RetryTests(Case):
         self.assertAlmostEqual(s._outcome_wait(), 0.1)  # w1 is still due at +0.7, not at +1.0
 
     def test_writer_lock_is_free_while_an_outcome_waits(self) -> None:
-        """5.4: the retry never holds the writer lock while it waits; other writes run meanwhile."""
+        """5.4: the writer lock is free between attempts (one attempt can hold it up to the 5 s `busy_timeout`, as TX9
+        does); other writes run meanwhile."""
         s = self.start()
         self.kept_after_failure(s)
         self.assertFalse(s._writer_lock.locked())
@@ -254,6 +255,38 @@ class OnceTests(Case):
             with self.subTest(bad=bad), self.assertRaises(RecordRefused):
                 s.record_outcome("w1", bad)
         self.assertEqual((s.kept_outcomes(), self.open_ids(), s.state), (0, ["w1"], "serving"))
+
+    def test_refused_fields_page_and_a_corrected_call_commits(self) -> None:
+        """Fix round 1, L1: a refusal of the fields pages `outcome_refused` (the id and the error's name, never a field
+        value); nothing is kept, the row stays open, and a corrected call then commits."""
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        with self.assertRaises(RecordRefused):
+            s.record_outcome("w1", {"status": "secret-value"})
+        self.assertEqual(s.pages[-1], ("outcome_refused", "tenant: w1: RecordRefused"))
+        self.assertEqual((s.kept_outcomes(), self.open_ids()), (0, ["w1"]))
+        self.assertIsInstance(s.record_outcome("w1", OK), int)
+        self.assertEqual((self.open_ids(), len(self.outcomes())), ([], 1))
+
+    def test_an_interrupt_in_the_first_attempt_is_kept_scheduled_and_raised(self) -> None:
+        """Fix round 1, L2: a `BaseException` in the first attempt propagates, and the outcome is kept on the retry
+        schedule with one page, then written once."""
+        hook: dict = {}
+        s = self.start(test_hook=lambda point: hook.pop(point, lambda: None)(), environment="test")
+        s.write_intent("w1", "t1", FIELDS)
+
+        def interrupt() -> None:
+            raise KeyboardInterrupt
+
+        hook["tx2.before_commit"] = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            s.record_outcome("w1", OK)
+        self.assertEqual((s.kept_outcomes(), self.open_ids()), (1, ["w1"]))
+        self.assertEqual(self.events(s).count("outcome_retrying"), 1)
+        self.assertAlmostEqual(s._outcome_wait(), 0.1)
+        self.now[0] += 0.1
+        self.assertTrue(s.retry_outcomes())
+        self.assertEqual((s.kept_outcomes(), self.open_ids(), len(self.outcomes())), (0, [], 1))
 
 
 class KeyAndStopTests(Case):
@@ -440,6 +473,43 @@ class ConfirmationTests(Case):
         s._flusher_wait = wait
         s._run_flusher()
         self.assertEqual(self.events(s).count("spool_unconfirmed"), 1)
+
+    def tick(self, s) -> list[str]:
+        """One flusher tick of the alert; returns every page of the confirmation so far."""
+        s._alert_unconfirmed()
+        return [e for e in self.events(s) if e.startswith(("spool_unconfirmed", "spool_confirmed"))]
+
+    def test_an_equal_old_or_repeated_report_neither_re_alerts_nor_confirms(self) -> None:
+        """Fix round 1, M1: one rule for the report and the flusher. An event raised stays raised while the report's
+        own age still passes its threshold; `spool_confirmed` only when the last one clears."""
+        s = self.forwarding()
+        s.report_confirmed("tenant", self.now[0])
+        at = self.now[0]
+        self.now[0] += 31
+        self.assertEqual(self.tick(s), ["spool_unconfirmed"])
+        for _ in range(3):  # the same time again: a replay
+            s.report_confirmed("tenant", at)
+            self.assertEqual(self.tick(s), ["spool_unconfirmed"])
+        for k in (1, 2, 3):  # newer times, each 50 s old when reported
+            self.now[0] = at + 50 + 10 * k
+            s.report_confirmed("tenant", at + 10 * k)
+            self.assertEqual(self.tick(s), ["spool_unconfirmed"])
+        s.report_confirmed("tenant", self.now[0])  # a fresh one clears it, paged once
+        self.assertEqual(self.tick(s), ["spool_unconfirmed", "spool_confirmed"])
+        self.now[0] += 30
+        self.assertEqual(self.tick(s), ["spool_unconfirmed", "spool_confirmed", "spool_unconfirmed"])  # armed again
+
+    def test_an_old_report_keeps_the_alert_and_re_arms_only_the_page(self) -> None:
+        s = self.forwarding()
+        self.now[0] += 299
+        self.assertEqual(self.tick(s), ["spool_unconfirmed"])  # no 300 s page at 299 s
+        self.now[0] += 1
+        self.assertEqual(self.tick(s), ["spool_unconfirmed", "spool_unconfirmed_page"])
+        s.report_confirmed("tenant", self.now[0] - 50)
+        self.assertEqual(self.tick(s), ["spool_unconfirmed", "spool_unconfirmed_page"])  # nothing new
+        self.assertEqual(s._unconfirmed_sent, {"spool_unconfirmed"})
+        self.now[0] += 250
+        self.assertEqual(self.tick(s), ["spool_unconfirmed", "spool_unconfirmed_page", "spool_unconfirmed_page"])
 
     def test_a_report_resets_the_count(self) -> None:
         s = self.forwarding()

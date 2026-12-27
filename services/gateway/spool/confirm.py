@@ -2,8 +2,9 @@
 
 PLT-032 reports each confirmed checkpoint with `report_confirmed(stream, monotonic_time)`. Confirmation is in memory
 only: a new run counts nothing as confirmed until PLT-032 reports, so the 30 s count starts with the run. No confirmed
-report for 30 s raises `spool_unconfirmed`, and 300 s pages `spool_unconfirmed_page` (P); each once per stretch, armed
-again by the next report. It refuses nothing (A4): no admission path reads it. The sign-in window of 4.6, which also
+report for 30 s raises `spool_unconfirmed`, and 300 s pages `spool_unconfirmed_page` (P); each once per stretch. A
+report keeps every event whose threshold its own age still passes (fix round 1, M1), so an old or repeated report
+neither re-raises an alert nor pages `spool_confirmed`; that page goes out only when the last raised event clears. It refuses nothing (A4): no admission path reads it. The sign-in window of 4.6, which also
 reads it, is a later slice.
 """
 from __future__ import annotations
@@ -14,6 +15,8 @@ from .constants import STATE_SERVING, UNCONFIRMED_ALERT_SECONDS, UNCONFIRMED_PAG
 from .errors import RecordRefused, SpoolNotServing
 
 _monotonic = time.monotonic
+# One rule for the report and the flusher (fix round 1, M1): an event holds while `now - confirmed >= threshold`.
+THRESHOLDS = ((UNCONFIRMED_ALERT_SECONDS, "spool_unconfirmed"), (UNCONFIRMED_PAGE_SECONDS, "spool_unconfirmed_page"))
 
 
 class Confirmation:
@@ -31,7 +34,8 @@ class Confirmation:
         time that is not a finite number; a time before this run began, before the last confirmed one, or later than
         now (each would hide the alert); and a file that may not forward (`may_forward`: not serving, steps 5 and 7 not
         passed, a stop marker unwritten or a 4.8 reason other than `intents_missing`), since nothing it holds can have
-        been confirmed. An equal time is a replay and changes nothing.
+        been confirmed. An equal time is a replay and changes nothing. A raised event stays raised while this report's
+        age still passes its threshold; `spool_confirmed` pages only when the last one clears.
         """
         if stream != self.stream:
             raise RecordRefused(f"report_confirmed for stream {stream!r} on the {self.stream} file")
@@ -46,8 +50,12 @@ class Confirmation:
                 if not floor <= monotonic_time <= now:
                     raise RecordRefused("monotonic_time is before this run or the last report, or later than now")
                 self._confirmed_at = float(monotonic_time)
-                raised, self._unconfirmed_sent = self._unconfirmed_sent, set()
-        if raised:
+                age = now - self._confirmed_at
+                raised = bool(self._unconfirmed_sent)
+                self._unconfirmed_sent = {event for after, event in THRESHOLDS
+                                          if event in self._unconfirmed_sent and age >= after}
+                cleared = raised and not self._unconfirmed_sent
+        if cleared:
             self._page("spool_confirmed", f"{self.stream}: a report is confirmed again")
 
     def _alert_unconfirmed(self) -> None:
@@ -58,8 +66,7 @@ class Confirmation:
                 return
             since = self._run_began if self._confirmed_at is None else self._confirmed_at
             waited = _monotonic() - since
-            for after, event in ((UNCONFIRMED_ALERT_SECONDS, "spool_unconfirmed"),
-                                 (UNCONFIRMED_PAGE_SECONDS, "spool_unconfirmed_page")):
+            for after, event in THRESHOLDS:
                 if waited >= after and event not in self._unconfirmed_sent:
                     self._unconfirmed_sent.add(event)
                     due.append(event)

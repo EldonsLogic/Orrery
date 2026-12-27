@@ -23,3 +23,10 @@ Each guard shown red by switching it off (24 one-line breaks, each red by a name
 
 ## Next step
 Review of this slice (Eldon's line-by-line, RULES 42); then slice 2: writing the late file (TX10, `late_rows`), which consumes the held outcomes.
+
+## Fix round 1 (review of f249df6f9, RULES 42 FAIL on M1, M2; builder Claude Opus 5.5, coordinator 322)
+- M1 `confirm.py`: one rule (`THRESHOLDS`) for the report and the flusher; a report keeps each raised event its own age still passes; `spool_confirmed` only when the last clears. M2: README conditions 6 and 11 and the `record_outcome` docstring: one call per write, the id final after it; closed ids not remembered (question). L1: `outcome_refused` page for refused fields. L2: a `BaseException` in the first attempt is scheduled, then re-raised. L4: wording (5 s `busy_timeout`). Open Lows: L3, L5 to L8.
+- Tests: 4 new (32 in the file); 7 new one-line breaks, each red. Residual: reports every 5 s whose times are 25 to 30 s old still flap.
+
+## Fix-check (Claude Sonnet 5.5, high effort)
+RULES 42 PASS; M1 and M2 fixed, L1, L2 and L4 fixed; nothing of Medium or more open. For the TX10 slice: an interrupt right after COMMIT leaves an outcome that is written and still counted as held, so TX10 must look for it before it writes. The checker's advisor call was refused by a rate limit, so it had no advisor answer.

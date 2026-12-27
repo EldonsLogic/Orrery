@@ -47,9 +47,19 @@ class OutcomeRetry:
         path (`outcome_in_stopped_file`). Raises `RecordRefused`, with nothing kept, for fields TX2
         refuses, and for a second outcome while the first is still kept (the first stays). An id that is not a write
         in flight in this run is not kept: TX2 runs as before, and an absent row fails the file closed (F4).
+
+        One call per write (fix round 1, M2): after a `seq`, after None, and after any exception but a refusal of the
+        fields (also a `BaseException`, re-raised with the outcome kept), the id is final and must never be sent again;
+        a second TX2 for it finds no row and fails the whole file closed (F4). The only second call allowed is one with
+        corrected fields after the first call's fields were refused (`outcome_refused`); "already kept" is also a
+        `RecordRefused` and does not allow one. Closed ids are not remembered (a question for the spec owner).
         """
         self._check_audit_id(audit_id)
-        fields = self._tx2_fields(outcome)
+        try:
+            fields = self._tx2_fields(outcome)
+        except RecordRefused as exc:  # L1: nothing kept; the row and its place stay until a corrected call
+            self._page("outcome_refused", f"{self.stream}: {audit_id}: {short_error(exc)}")
+            raise
         ledger = self._ledger
         with ledger.mutex:
             if audit_id in self._kept:
@@ -64,8 +74,11 @@ class OutcomeRetry:
             return self.write_outcome(audit_id, outcome)
         try:
             return self._attempt(audit_id)
-        except Exception as exc:  # noqa: BLE001 - kept, retried or held; never raised to the caller
-            return self._after_failure(audit_id, exc, first=True)
+        except BaseException as exc:  # kept, retried or held; L2: an interrupt is scheduled too, then re-raised
+            result = self._after_failure(audit_id, exc, first=True)
+            if not isinstance(exc, Exception):
+                raise
+            return result
 
     def kept_outcomes(self) -> int:
         """Outcomes in memory: retrying while the file serves, held for the late file once it has stopped."""
@@ -73,8 +86,9 @@ class OutcomeRetry:
             return len(self._kept)
 
     def retry_outcomes(self, *, due_only: bool = True) -> bool:
-        """One round over the kept outcomes, oldest first, one TX2 each, each taking the writer lock on its own and
-        never holding it while waiting. The first failure moves its outcome to the back and ends the round. True: none
+        """One round over the kept outcomes, oldest first, one TX2 each, each taking the writer lock on its own; the
+        lock is free between attempts, but one attempt can hold it for up to SQLite's 5 s `busy_timeout`, as TX9 does
+        (L4). The first failure moves its outcome to the back and ends the round. True: none
         is left to retry now (all written, none due, or the file has stopped)."""
         ledger = self._ledger
         with ledger.mutex:

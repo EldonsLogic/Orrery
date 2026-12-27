@@ -2281,7 +2281,7 @@ def _refuse_unreadable_uae_rates(doc: Any, fm: Any) -> None:
     if _country_to_iso(_get_attr_or_key(record, "country")) == "AE":
         from .uae_invoice_routing import UaeInvoiceNotPrintable  # imports this module
 
-        code = "uae_tax_note_unsupported" if _is_note(doc) else "uae_vat_rate_not_standard"
+        code = "uae_tax_note_unsupported" if _is_note(doc) else "uae_vat_rate_unreadable"
         raise UaeInvoiceNotPrintable([code])
 
 

@@ -2,7 +2,8 @@
 
 It yields allow-listed AG-UI event dicts and `RuntimeUsage` items only. The endpoint owns the run envelope and writes
 `agent.run_*` events, so the loop is built with `emit_run_events=False` here. Tool results are not streamed: the chat
-renders records itself; the stream carries the call, its status and any approval id.
+renders records itself; the stream carries the call, its status, any approval id and `said`, the text code wrote for the
+person: the figures of a metric or report with what they cover, or the sentence of a refusal (ADR-0168 item 7).
 
 Tenant binding (H2): the model port is built per request by `model_for(principal, run_id)` (for the gateway:
 `gateway_port.gateway_model_for(router)`), so budgets and metering land on the caller's tenant. The older shared
@@ -16,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Iterable, Optional
 
-from agui.errors import AuthFailure
+from agui.errors import STOPS, AuthFailure, RunStopped
 from agui.ports import RuntimeContext, RuntimeUsage
 
 from privacy.gate import MarketRefused, PrivacyModelPort, check_market
@@ -85,7 +86,7 @@ class AguiRuntimeAdapter:
                 yield {"type": "TOOL_CALL_ARGS", "toolCallId": d["call_id"], "delta": json.dumps(d["args"] or {})}
                 yield {"type": "TOOL_CALL_END", "toolCallId": d["call_id"]}
             elif ev.kind == "tool_end":
-                body = {k: v for k, v in d.items() if k in ("status", "code", "message_key", "approval_id")}
+                body = {k: v for k, v in d.items() if k in ("status", "code", "message_key", "approval_id", "said")}
                 yield {"type": "TOOL_CALL_RESULT", "toolCallId": d["call_id"], "messageId": self.ids.new_id("msg"),
                        "content": json.dumps(body)}
             elif ev.kind == "approval":
@@ -100,6 +101,8 @@ class AguiRuntimeAdapter:
                     raise AuthFailure(403)  # only the no-roles case is an auth failure
                 if r.error_code in ("internal_error", "permission_denied"):
                     raise RuntimeError("agent run failed")  # the endpoint maps it to a generic internal error
+                if r.error_code in STOPS:  # ends as a typed code with its own sentence, never as assistant text (Q-233)
+                    raise RunStopped(r.error_code)
                 if r.error_code in OUTCOME_KEYS:
                     yield from self._text(OUTCOME_KEYS[r.error_code])
 

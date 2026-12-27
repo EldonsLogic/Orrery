@@ -1,4 +1,4 @@
-"""connector-messaging 0.2.0 (contracts/connector-messaging.md): schema, hashes and time handling.
+"""connector-messaging 0.3.0 (contracts/connector-messaging.md): schema, hashes and time handling.
 
 Everything here is deterministic platform code. Times are parsed as UTC instants and compared as instants, never as
 text (validator rule 32). Regexes use [0-9] and re.fullmatch, so Arabic-Indic digits and a trailing newline never pass.
@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA = json.loads((ROOT / "contracts" / "connector-messaging.schema.json").read_text(encoding="utf-8"))
-CONTRACT_VERSION = "0.2.0"
+CONTRACT_VERSION = "0.3.0"
 _V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER)
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy", "batch")
 COUNTRIES = tuple(SCHEMA["$defs"]["country"]["enum"])
@@ -84,6 +84,11 @@ def manifest_hash(payload_hashes):
 def inbound_dedup_key(connector_id, channel_account_ref, provider_event_id):
     """Section 8 item 2: hash of provider, account and providerEventId (matches the contract fixtures)."""
     return sha("|".join([connector_id.removeprefix("msg."), channel_account_ref, provider_event_id]))
+
+
+def withdrawal_mark(channel_account_ref, provider_message_id, sender):
+    """rule 50 (0.3.0): one hash of account, message id and sender, so the mark names none of the three."""
+    return sha("|".join(["withdrawn", channel_account_ref, provider_message_id, sender]))
 
 
 def status_dedup_key(channel, channel_account_ref, provider_message_id, status, raw):

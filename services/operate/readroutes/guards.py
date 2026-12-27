@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 log = logging.getLogger("readroutes")
 
 ROUTES = ("/v1/reports", "/v1/reports/run", "/v1/departments", "/v1/departments/{id}")
-REASONS = ("no_session", "browser_headers", "rate_limited_repeat", "audit_failed", "cross_tenant_event")
+REASONS = ("no_session", "browser_headers", "rate_limited_repeat", "audit_failed", "cross_tenant_event",
+           "list_cut")
 KEEP_MINUTES = 60
 ALERT_THRESHOLD = 100  # proposed: a per-minute count for one route and reason that raises an alert
 

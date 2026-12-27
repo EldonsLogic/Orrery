@@ -14,10 +14,10 @@ from typing import Iterator, Optional
 from reports.errors import ReportError
 
 from .allowlist import Allowlist
-from .errors import firewall_exception, map_tool_error
+from .errors import both_languages, firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
                      ToolRequest, ToolResponse, Usage)
-from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
+from .ports import CHARGE_UNCONFIRMED, BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
 from privacy.fields import filter_result
 from privacy.market import MarketRefused
 from privacy.mask import mask_value
@@ -150,6 +150,9 @@ class AgentLoop:
                 try:
                     reply = check_reply(self.model.complete(req))
                 except BudgetStop as e:
+                    if e.kind == CHARGE_UNCONFIRMED:  # not a used-up budget: no `agent.budget_exceeded` (OPR-045)
+                        self._span("model", m0, "charge_unconfirmed", error_code="ai_charge_unconfirmed")
+                        raise _Stop("stopped", "charge_unconfirmed", "ai_charge_unconfirmed")
                     self._span("model", m0, "budget_stop", error_code="budget_exceeded")
                     raise _Stop("stopped", "budget", "budget_exceeded", str(getattr(e, "kind", "") or "cost")[:64])
                 except MarketRefused as e:  # OPR-026: no model call on this tenant's market; a policy stop, not a fault
@@ -329,11 +332,14 @@ class AgentLoop:
             if "instruction_like" in item.flags:
                 self._event("agent.output_flagged", {"reason_code": "instruction_like"})
             self._span("tool", t0, "ok", flags=item.flags, audit_id=audit, **{**base, "tainted": True})
-            yield RunEvent("tool_end", {"call_id": cid, "status": "ok"})
+            said = {"said": resp.said} if both_languages(resp.said) else {}
+            yield RunEvent("tool_end", {"call_id": cid, "status": "ok", **said})
             return f"ok: result in data item {item.content_id}", item, None
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
+        if "said" in err:  # the person reads the reason itself, and the model gets it, so it need not guess one
+            told["said"] = err["said"]
         yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")
@@ -345,4 +351,6 @@ class AgentLoop:
         if err.get("params"):
             self._taint(f"error:{name}")  # domain params carry engine record values: L3
             extra = f" {canonical(err['params'])}"
+        elif "said" in err:  # fixed text of our catalog
+            extra = f" {err['said']['en']}"
         return f"error: {err['code']} retryable={str(err['retryable']).lower()}{extra}", None, None

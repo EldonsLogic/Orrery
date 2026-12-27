@@ -124,7 +124,8 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
   });
   it('shows a campaign with its templates, open tracking off, and says when it has no messages', () => {
     const both = render(locale, <CampaignRecord allowed id="cmp-1" />);
-    expect(both).toContain('spring_offer_v1');
+    expect(both).toContain(locale === 'ar' ? 'رسالة عرض الربيع' : 'Spring offer message');
+    expect(both).not.toContain('spring_offer_v1');
     expect(both).toContain(marketing.emailTemplates[0].labels[locale]);
     expect(both).toContain(t.fields.openTracking);
     expect(both).toContain(t.off);
@@ -145,8 +146,8 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
     for (const s of marketing.segments) expect(out).toContain(s.labels[locale]);
     const text = out.replace(/<[^>]+>/g, '');
     expect(text).toContain(locale === 'ar' ? 'توجد قيمة في حقل «الجوال»' : 'Mobile is filled in');
-    expect(text).toContain(locale === 'ar' ? 'قيمة حقل «اسم الحملة» لا تساوي internal_test' : 'Campaign name is not internal_test');
-    expect(out).toContain('<bdi>internal_test</bdi>');
+    expect(text).toContain(locale === 'ar' ? 'قيمة حقل «اسم الحملة» لا تساوي اختبار داخلي' : 'Campaign name is not Internal test');
+    expect(out).toContain(locale === 'ar' ? '<bdi>اختبار داخلي</bdi>' : '<bdi>Internal test</bdi>');
     expect(render(locale, <SegmentList allowed rows={[]} />)).toContain(t.segments.empty);
   });
   it('words every operator, listing several values in the reader language', () => {

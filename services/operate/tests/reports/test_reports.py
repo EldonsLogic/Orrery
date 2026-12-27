@@ -1,5 +1,6 @@
 import pytest
 
+from metric_people import reads_all
 from metrics import MetricError, MetricService, Principal, default_registry
 from reports import ReportBuilder, ReportError
 
@@ -7,9 +8,9 @@ from pathlib import Path
 
 OPERATE_ROOT = Path(__file__).resolve().parents[4]
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
-CLERK = Principal(tenant_id=T, user_id="u2", role_ids=frozenset({"warehouse"}))
-ACCT = Principal(tenant_id=T, user_id="u3", role_ids=frozenset({"accountant"}))
+OWNER = reads_all(T, "u1", "owner")
+CLERK = reads_all(T, "u2", "warehouse")
+ACCT = reads_all(T, "u3", "accountant")
 
 
 def inv(seq, when, total):
@@ -61,9 +62,10 @@ def test_drafter_sees_only_catalog_of_caller():
     ({"labels": {"ar": "x", "en": "Up 12%"}}, "RPT-001"),
     ({"groupBy": "x"}, "RPT-001"),
     ({"filters": []}, "RPT-001"),
-    ({"schedule": "daily"}, "RPT-001"),
+    ({"schedule": "daily"}, "RPT-009"),
+    ({"filters": [{"field": "customer", "type": "link"}]}, "RPT-009"),
     ({"entity": "invoice"}, "RPT-001"),
-    ({"metrics": [{"ref": "sales.revenue", "groupBy": ["customer"]}]}, "RPT-001"),
+    ({"metrics": [{"ref": "sales.revenue", "groupBy": ["customer"]}]}, "RPT-009"),
     ({"metrics": []}, "RPT-001"),
     ({"id": "Bad Id"}, "RPT-001"),
     ({"extra": 1}, "RPT-001"),                                      # unknown key, no SQL/formula smuggling
@@ -123,7 +125,7 @@ def test_run_computes_figures_in_code_with_tenant_and_permissions():
         b.run(CLERK, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "RPT-005"
     # tenant mismatch in the principal's events refuses everything, and stays distinguishable (ADR-0126 item 5)
-    other = Principal("t_other", "u1", frozenset({"owner"}))
+    other = reads_all("t_other", "u1", "owner")
     with pytest.raises(MetricError) as e:
         b.run(other, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "MET-004"

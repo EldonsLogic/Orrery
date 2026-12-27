@@ -28,8 +28,12 @@ def req(args, roles=("owner",), tool="metric.query", tenant=T):
                        role_ids=tuple(roles), session_id="s", run_id="r")
 
 
+SETUP = ROOT / "services/blueprint/fixtures/trading-distribution.blueprint.json"
+BLUEPRINT = json.loads(SETUP.read_text(encoding="utf-8"))
+
+
 def port(events=EVENTS):
-    return MetricToolPort(MetricService(default_registry(), lambda t: list(events)))
+    return MetricToolPort(MetricService(default_registry(), lambda t: list(events)), blueprint=lambda t: BLUEPRINT)
 
 
 def test_every_met_code_has_a_catalog_entry_and_ar_text():
@@ -61,13 +65,28 @@ def test_value_is_code_computed_and_result_has_no_events():
     assert r.result["value"] == "115.01" and r.result["metric"] == "sales.revenue"
     assert set(r.result) == {"metric", "label_key", "unit", "value", "currency", "params"}
     assert "E1" not in json.dumps(r.result) and "INV-1" not in json.dumps(r.result)
+    assert r.said == {"en": "Sales revenue in 2026-11: SAR 115.01", "ar": "إيرادات المبيعات في 2026-11: SAR 115.01"}
+
+
+@pytest.mark.parametrize("more,en,ar", [
+    ({"branch_id": "hq"}, "Sales revenue in 2026-11, only branch hq: SAR 115.01", "إيرادات المبيعات في 2026-11، الفرع hq فقط: SAR 115.01"),
+    ({"customer_id": "C-7"}, "Sales revenue in 2026-11, only customer C-7: SAR 115.01", "إيرادات المبيعات في 2026-11، العميل C-7 فقط: SAR 115.01")])
+def test_a_figure_of_a_part_is_told_as_one(more, en, ar):
+    events = [{**EVENTS[0], "data": {**EVENTS[0]["data"], "branch_id": "hq", "customer_id": "C-7"}}]
+    r = port(events).call(req({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR", **more}))
+    assert r.said == {"en": en, "ar": ar}
+
+
+def test_a_refused_figure_is_told_by_nobody():
+    assert port().call(req({"metric": "nope.x"})).said is None
 
 
 @pytest.mark.parametrize("args,roles,domain", [
     ({"metric": "nope.x"}, ("owner",), "metric_unknown"),
-    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("warehouse_keeper",), "metric_unknown"),
-    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("sales_rep",), "metric_unknown"),
-    ({"metric": "sales.order_count", "period": "2026-11"}, ("sales_rep",), "metric_unknown"),
+    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("warehouse_keeper",), "metric_permission_denied"),
+    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("sales_rep",), "metric_permission_denied"),
+    ({"metric": "nope.x"}, ("sales_rep",), "metric_permission_denied"),
+    ({"metric": "sales.order_count", "period": "2026-11"}, ("sales_rep",), "metric_permission_denied"),
     ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR", "roles": ["owner"]}, ("owner",),
      "metric_invalid_params"),
     ({"metric": "sales.revenue", "period": "2026-11"}, ("owner",), "metric_invalid_params"),

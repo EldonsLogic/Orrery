@@ -114,9 +114,12 @@ class EngineLike:
 
 
 def _state(blueprint: str) -> dict:
-    return {"state": "ready", "site_class": "sandbox", "engine_target": {"adapter": "x"}, "blueprint_id": blueprint,
+    return {"state": "ready", "site_class": "sandbox", "blueprint_id": blueprint,
+            "engine_target": {"adapter": "change_engine", "versionSet": "set-example"},  # what the writer stores (ERP-022)
             "country_pack": "sa", "applied": None, "applied_ids": set(), "history": [], "sync_version": 0,
-            "config": {}, "retained": {}, "write_token": None}
+            "config": {"settings": {}, **dict.fromkeys(("components", "locations", "entities", "roles", "workflows",
+                                                        "approvals", "reports"), [])},
+            "retained": {}, "write_token": None}
 
 
 class TestSiteSession(unittest.TestCase):

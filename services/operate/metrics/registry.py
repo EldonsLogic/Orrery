@@ -33,6 +33,7 @@ class MetricDef:
     dimensions: tuple  # declared dimensions: optional equality filters on event data
     roles: frozenset  # any-of roles allowed to read it
     formula: Callable  # (events, (start, end), currency, filters) -> Decimal | int; end is exclusive
+    records: tuple = ()  # record types of the setup the figure counts; a role needs `read` on each. Empty: no figure
 
 
 def amount(v) -> Decimal:
@@ -160,15 +161,16 @@ def default_registry() -> dict:
     # ids from the example Blueprint's roles; sales_rep gets no company-wide metrics (Eldon, 2026-11-26)
     sales = frozenset({"owner", "accountant"})
     dims = ("customer_id", "branch_id")
+    documents = ("sales_invoice", "credit_note")  # a credit note lowers the figure
     defs = (
         MetricDef("sales.revenue", "metrics.sales.revenue", "money", "month",
-                  ("document.issued",), dims, sales, revenue),
+                  ("document.issued",), dims, sales, revenue, documents),
         MetricDef("sales.revenue_net", "metrics.sales.revenue_net", "money", "month",
-                  ("document.issued",), dims, sales, net_revenue),
+                  ("document.issued",), dims, sales, net_revenue, documents),
         MetricDef("sales.order_count", "metrics.sales.order_count", "count", "month",
-                  ("document.issued",), dims, sales, invoice_count),
+                  ("document.issued",), dims, sales, invoice_count, ("sales_invoice",)),
         MetricDef("finance.receivables_outstanding", "metrics.finance.receivables_outstanding", "money",
                   "as_of", ("document.issued", "payment.created"), (), frozenset({"owner", "accountant"}),
-                  receivables),
+                  receivables, (*documents, "payment")),
     )
     return {d.id: d for d in defs}

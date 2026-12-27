@@ -502,6 +502,14 @@ class Scheduler:
             raise ScheduleRefused("owner_mismatch")
         return sch
 
+    def get_for_reading(self, who: Principal, schedule_id: str) -> Schedule:
+        """Their schedule, when they may now read what its runs left: both the role and the data class are looked up."""
+        sch = self.get(who, schedule_id)
+        refusal, _ = self._owner_now(sch)
+        if refusal is not None:
+            raise ScheduleRefused(*(refusal if isinstance(refusal, tuple) else (refusal,)))
+        return sch
+
     def resume(self, who: Principal, schedule_id: str) -> Schedule:
         """The owner re-activates a suspended or disabled schedule; the owner's spend ledger is kept."""
         try:

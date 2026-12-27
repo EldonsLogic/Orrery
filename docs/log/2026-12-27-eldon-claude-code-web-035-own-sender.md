@@ -24,6 +24,7 @@ A read of #1006 at 4b06bd98 left one Medium: a message from the business's own a
 ## Checks
 - The new test against the old code: 20 cases, all red. With the new code: 1810 connector and contract tests pass.
 - Four one-line breakages of the rule (no `recipient.id`, no `entry.id`, Instagram only, an empty mark read as unknown). One stayed green at first; the test was tightened, and all four turn a test red.
+- On GitHub the connector's test run now lists `test_msg_send_once.py` too (`.github/workflows/tests.yml`, a shared path); the run had refused the unlisted file.
 
 ## Tokens or cost
 Unknown.

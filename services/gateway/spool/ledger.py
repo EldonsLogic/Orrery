@@ -11,7 +11,7 @@ from collections import Counter, deque
 import threading
 from typing import Any, Callable, Mapping, NamedTuple
 
-from .constants import IN_FLIGHT_CAP, SECURITY_SOURCE_TABLE, USAGE_TOTAL
+from .constants import IN_FLIGHT_CAP, SECURITY_SOURCE_TABLE, USAGE_TOTAL, WRITES_IN_FLIGHT_CAP
 from .errors import RecordRefused, SpoolError
 
 
@@ -162,6 +162,8 @@ class Ledger:
             raise RecordRefused(f"audit_id {audit_id!r} is already in use")
         if sum(tenant == tenant_id for tenant, _ in self.in_flight.values()) >= IN_FLIGHT_CAP:
             return "in_flight_cap"
+        if path == "W" and sum(kind == "W" for _, kind in self.in_flight.values()) >= WRITES_IN_FLIGHT_CAP:
+            return "writes_in_flight_cap"  # (P) slice 2b-7: bounds the outcomes that 4.2 keeps in memory
         self.in_flight[audit_id] = (tenant_id, path)
         return None
 

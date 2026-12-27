@@ -53,7 +53,8 @@ def test_the_approved_sealed_record_is_drafted_and_traced(env, tmp_path):
     out = e[0].draft(RID, NOW)
     assert out.status == "drafted", (out.code, out.reason)
     want = {"id": RID, "version": "0.1.0", "draft_digest": before["draft_digest"], "seal": before["seal"],
-            "key_id": before["key_id"], "approved_by": ["reviewer-c", "founder-b"], "approved_at": CR.T3}
+            "key_id": before["key_id"], "approved_by": ["reviewer-c", "founder-b"], "approved_at": CR.T3,
+            "decided_by_event": before["history"][-1]["seq"]}
     on_disk = json.loads((out.draft_dir / "draft.json").read_text(encoding="utf-8"))
     assert out.record["approved_record"] == want == on_disk["approved_record"] and on_disk["record_id"] == RID
     assert all(r["approved_record"] == want for r in e[3])                       # the pending record and the final one
@@ -117,9 +118,9 @@ def test_record_parked_after_drafting_failures(env, tmp_path):
     refused(e, e[0].draft(RID, NOW), D.NOT_APPROVED, "status_drafting_failed", tmp_path)
 
 
-@pytest.mark.parametrize("status", ["withdrawn", "superseded"])
-def test_withdrawn_or_superseded_status(env, tmp_path, monkeypatch, status):
-    """BPL-016 has neither status today, so its store refuses the record; if it gains one, the drafter names it."""
+@pytest.mark.parametrize("status", ["superseded"])
+def test_a_status_the_store_does_not_know(env, tmp_path, monkeypatch, status):
+    """BPL-016 has no such status today, so its store refuses the record; if it gains one, the drafter names it."""
     def close(rec):
         rec["status"] = rec["history"][-1]["to"] = status
     s = store()
@@ -437,16 +438,19 @@ def test_record_changed_during_the_model_call_keeps_no_draft(env, tmp_path, monk
     assert T.empty(tmp_path) and [r["outcome"] for r in audit] == ["pending", "refused"]
 
 
-@pytest.mark.parametrize("fn,code,reason", [
-    (set_in("draft", "manifest", "description", "Changed by a key holder."), "SEAL_INVALID", "record_changed_while_drafting"),
-    (lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), "NOT_APPROVED", "status_rejected")])
+@pytest.mark.parametrize("change,code,reason", [
+    (lambda s: T.forge(s, set_in("draft", "manifest", "description", "Changed by a key holder.")), "SEAL_INVALID",
+     "record_changed_while_drafting"),
+    (lambda s: T.forge(s, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected")), "NOT_APPROVED",
+     "status_rejected"),
+    (lambda s: s.withdraw(RID, CR.REVIEWER, CR.LATE, "mistake"), "NOT_APPROVED", "status_withdrawn")])
 def test_a_record_that_changes_after_the_last_look_and_before_the_move_takes_the_draft_back(
-        env, tmp_path, monkeypatch, fn, code, reason):
+        env, tmp_path, monkeypatch, change, code, reason):
     s, rename, placed = store(), os.rename, []
 
     def move(a, b):
         if not placed:
-            T.forge(s, fn)
+            change(s)
         rename(a, b)
         placed.append(os.path.exists(b))
     monkeypatch.setattr(D.os, "rename", move)
@@ -568,6 +572,21 @@ def test_another_approved_version_is_another_draft_and_another_call(env, tmp_pat
     assert (a.status, b.status) == ("drafted", "drafted") and a.draft_dir != b.draft_dir
     assert sent[0]["idempotency_key"] != sent[1]["idempotency_key"]
     assert a.record["approved_record"]["draft_digest"] != b.record["approved_record"]["draft_digest"]
+
+
+def test_the_same_draft_approved_again_after_a_withdrawal_is_drafted_next_to_the_old_folder(env, tmp_path):
+    drafter, _, sent, _ = env()
+    a, s = go(drafter), drafter.source
+    s.withdraw(RID, CR.REVIEWER, CR.T3, "mistake")
+    s.reopen(RID, CR.REVIEWER, CR.T3)
+    s.draft(RID, CR.T3, CR.AGENT)
+    s.submit_for_review(RID, CR.T3, CR.CLERK)
+    CR.approve(s, RID, CR.T3)
+    b = drafter.draft(RID, NOW)                                                 # nobody deleted anything
+    assert (a.status, b.status) == ("drafted", "drafted"), (b.code, b.reason)
+    assert a.record["approved_record"]["draft_digest"] == b.record["approved_record"]["draft_digest"]
+    assert a.draft_dir != b.draft_dir and a.draft_dir.is_dir() and sent[0]["idempotency_key"] != sent[1]["idempotency_key"]
+    assert drafter.draft(RID, NOW, attempt=2).reason == "draft_exists"          # still one draft of one approval
 
 
 # ---- a text that holds characters the approvers did not see ------------------------------------------------------------

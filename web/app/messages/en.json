@@ -890,6 +890,9 @@
     },
     "logo": {
       "label": "Logo position",
+      "show": "Show the logo on documents",
+      "own": "Your documents use a logo of their own.",
+      "useBranding": "Use the logo from Branding instead",
       "start": "Start of the header",
       "center": "Centre of the header",
       "end": "End of the header"
@@ -944,34 +947,51 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "demoNote": "This card shows the result of the buyer VAT number check for a made-up buyer.",
-      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
-      "sample": "Sample buyer",
+      "demoNote": "This card shows the check of the buyer's VAT number before a tax invoice is printed. The invoices and the answers here are made up: nothing is checked and nothing is saved.",
+      "demoAnswer": "This is a sample: nothing was checked.",
+      "note": "A standard tax invoice needs a valid VAT number of the buyer. Check an invoice here before you print it.",
+      "sample": "Made-up invoice",
+      "invoice": "Invoice number",
+      "invoiceHint": "As it is written on the invoice.",
       "run": "Check buyer VAT number",
-      "passed": "Check passed",
-      "failed": "Check failed",
+      "passed": "Ready to print",
+      "failed": "This invoice cannot be printed",
       "samples": {
-        "valid": "Sample buyer with a VAT number",
-        "missing": "Sample buyer without a VAT number",
-        "invalid": "Sample buyer with a rejected VAT number"
+        "valid": "Buyer with a VAT number",
+        "missing": "Buyer without a VAT number",
+        "invalid": "Buyer with a wrong VAT number"
       },
       "result": {
-        "ok": "The buyer VAT number check passed.",
+        "ok": "The buyer's VAT number is written correctly.",
+        "not_needed": "It is a simplified tax invoice, so the buyer does not need a VAT number.",
         "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
-        "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
-        "unavailable": "The check did not finish. Try again."
+        "invalid": "The buyer's VAT number is not written correctly. Compare it with the buyer's VAT certificate, correct it on the customer record, then check again.",
+        "type_unknown": "The invoice does not say whether it is a standard or a simplified tax invoice. Set the type on the invoice, then check again.",
+        "country_closed": "Tax invoices with your branding are not available for your company's country yet. Contact support and we will tell you what you can use today.",
+        "unavailable": "The check did not finish. Try again. If it happens again, contact support.",
+        "not_found": "There is no invoice with this number, or you may not open it. Check the number, or ask an administrator for access.",
+        "session": "Your sign-in has ended. Sign in again, then repeat the check.",
+        "wait": "Too many checks in a short time. Wait a minute, then check again."
       }
     },
-    "noAccess": {
-      "title": "Not available",
-      "body": "Only workspace administrators can change document templates."
+    "readOnly": {
+      "title": "You can look, but not change",
+      "body": "Only administrators can change document templates. Ask one of them if something should be different."
     },
     "save": "Save templates",
     "saving": "Saving",
     "saved": "Document templates saved.",
-    "errForbidden": "You do not have permission to change document templates.",
-    "errInvalid": "The settings were refused. Check the footer text.",
-    "errFailed": "Saving failed. Try again.",
+    "errors": {
+      "forbidden": "You do not have permission to change document templates. Ask an administrator. Nothing was saved.",
+      "conflict": "Somebody else saved new settings while you were editing, so yours were not saved. Load the newest version, then make your change again.",
+      "invalid": "The settings were refused and nothing was saved. Check the footer text: one line for each language, without special characters.",
+      "logo": "The logo for documents is no longer available, so nothing was saved. Use the logo from Branding instead, then save again.",
+      "logoType": "The logo for documents must be a PNG or JPEG of at most 2 MB, with sides from 64 to 4096 pixels. Nothing was saved. Use the logo from Branding instead, then save again.",
+      "session": "Your sign-in has ended. Sign in again, then open this page once more.",
+      "wait": "Too many changes in a short time. Nothing was saved. Wait a minute, then save again.",
+      "failed": "Saving did not finish. Your changes are still on this page. Try again."
+    },
+    "loadNewest": "Load the newest version",
     "loading": "Loading your saved templates.",
     "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },
@@ -1503,7 +1523,8 @@
       "title": "Component requests",
       "intro": "Drafts of new components that no library component covers. Agents propose, people decide. Nothing here builds anything: an approval only records your decision.",
       "serverNote": "The buttons below only send your decision to the server. The server decides who may act and enforces the reviewer role, separation of duties (the requester, drafter, submitter and anyone who attested may not approve) and MFA step-up. A button that is on can still be refused.",
-      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
+      "sampleNote": "These requests are made-up samples. The buttons change nothing yet.",
+      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as '<U+XXXX>'.",
       "none": "None",
       "yes": "Yes",
       "no": "No",
@@ -1528,7 +1549,12 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured.",
         "CRQ-023": "A human may not attest plain for a draft with a money field.",
         "CRQ-024": "A human risk-class attestation is needed first.",
-        "CRQ-020": "Not shown to be general: too few customers and no human attestation."
+        "CRQ-020": "Not shown to be general: too few customers and no human attestation.",
+        "CRQ-025": "You have already approved this request. Another person must approve it as well.",
+        "CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve.",
+        "CRQ-027": "The warnings changed since you opened this request. Load the page again, read them, then decide.",
+        "CRQ-028": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+        "CRQ-029": "This is an older copy of the request, so it cannot be used. Ask the platform operator to find out who put it back."
       },
       "filter": {
         "status": "Status",
@@ -1551,7 +1577,8 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "drafting_failed": "Drafting failed"
+        "drafting_failed": "Drafting failed",
+        "withdrawn": "Approval withdrawn"
       },
       "kind": {
         "compliance": "Compliance",
@@ -1577,11 +1604,14 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "reopened": "Reopened"
+        "reopened": "Reopened",
+        "approval_recorded": "First approval recorded",
+        "withdrawn": "Approval withdrawn"
       },
       "decisionOutcome": {
         "approved": "Approved",
-        "rejected": "Rejected"
+        "rejected": "Rejected",
+        "withdrawn": "Approval withdrawn"
       },
       "rejectReason": {
         "not_generalisable": "Not generalisable",
@@ -1595,7 +1625,9 @@
         "requestedBy": "Requested by",
         "drafter": "Drafted by",
         "submitter": "Submitted by",
-        "createdAt": "Created (UTC)"
+        "createdAt": "Created (UTC)",
+        "approvals": "Approvals",
+        "approvalsCount": "{n} of {min}. One of them must be a founder."
       },
       "flags": {
         "title": "Flagged text"
@@ -1731,8 +1763,17 @@
           "separation": "You asked for, drafted, submitted or attested this request, so you may not decide it (separation of duties).",
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
-          "no_generalisation": "Too few customers with evidence and no person attested it is general."
+          "no_generalisation": "Too few customers with evidence and no person attested it is general.",
+          "already_approved": "You have already approved this request. Another person must approve it as well.",
+          "no_check": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+          "stays_closed": "Only a request rejected for quality or another reason can be opened again."
         },
+        "warningsTitle": "AI will refuse this request",
+        "hits": "Words found:",
+        "approveAnyway": "AI will refuse this request even if you approve it. The reasons are listed above.",
+        "withdraw": "Withdraw approval",
+        "withdrawReason": "Reason to withdraw",
+        "reopen": "Open again",
         "demoNote": "A button is off, with the reason under it, when this person may not act."
       },
       "reason": {
@@ -1761,6 +1802,12 @@
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
       },
+      "withdrawReason": {
+        "mistake": "Approved by mistake",
+        "new_facts": "New facts",
+        "not_needed": "No longer needed",
+        "other": "Other"
+      },
       "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
       "sample": {
         "visit_log": "Visit log",
@@ -1773,7 +1820,9 @@
         "complaint_log": "Complaint log",
         "duplicate_register": "Second asset register",
         "payroll_runs": "Payroll runs",
-        "safety_incident": "Safety incident"
+        "safety_incident": "Safety incident",
+        "room_booking": "Room booking",
+        "tool_loans": "Tool loans"
       }
     },
     "realm": {

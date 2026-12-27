@@ -3,12 +3,13 @@ allow one of its own settings. That company stays on its version and is named; t
 a corrected pack. Real scheduler and registry, fake stores. Fictional data."""
 import pytest
 
+from packupgrade.emergency import EmergencyRollback
 from packupgrade.pinregistry import _refusal as registry_refusal
-from pu_support import D2, D3, World, pack, refused as pu
+from pu_support import D2, D3, FDR, FDR2, World, pack, refused as pu, staff, stamp
 from test_cancel_forward import _forward_call_on_its_way
 from test_first_pin_and_schedule import Market, left
 from test_packupgrade_refusals import _refuse
-from test_pinregistry import PID, idx
+from test_pinregistry import FOUNDER, PID, idx, refused
 
 D4, PID4 = pack("0.4.0"), "01JD000000000000000000000D"
 BLOCKED = "country_pack.upgrade.tenant_rollback_blocked"
@@ -182,3 +183,37 @@ def test_settings_end_a_company_only_after_the_registry_has_settled_its_lost_mov
     assert held is None or s["holdReason"] == held
     assert s["moves"]["t_co_c1"].get("refusalCode") == code and blocked(w) == []
     assert r.pin()["version"] == version
+
+
+def test_a_founder_takes_the_company_back_alone_only_once_its_settings_fit(m):
+    """Q-980 and Q-948 together: the way back for one company asks for the same settings, and a refusal costs no
+    sign-in."""
+    m.w.advance(m.sid)
+    m.r.reg.stepups.add("stepup:em-1", FDR, stamp(m.r.reg.clock() - 10))
+
+    def alone():
+        return EmergencyRollback(m.r.reg).roll_back(
+            "req:em-1", tenant_id="t_co_c1", country="SA", to_version="0.2.0", expected_version="0.3.0",
+            step_up_ref="stepup:em-1", reason_ref="reason:em-01", approval_ref="appr:em-01", actor=FOUNDER)
+
+    refused(alone(), "overrides_not_allowed", False)
+    assert m.version("t_co_c1") == "0.3.0" and "stepup:em-1" not in m.r.reg.stepups.used
+    m.r.settings.accepted = lambda *a: True
+    assert alone()["status"] == "moved" and m.version("t_co_c1") == "0.2.0"
+
+
+def test_another_founders_approval_of_the_rest_does_not_ask_the_blocked_company_again(m):
+    """Q-980 and Q-947 together: the company has ended, and only the others are still to move."""
+    m.w.sched.batch = 1
+    m.w.advance(m.sid)
+    m.w.trusted.founders.pop(FDR)
+    assert pu(m.w.advance, m.sid) == "PU-013"
+    again = staff(FDR2)
+    m.w.sched.approve_rollback_again(m.w.rid("again"), m.sid, actor=again, step_up=m.w.bind(m.w.step_up(), FDR2),
+                                     reason_ref="reason:rest-01", approval_ref="approval:rest-01")
+    m.r.settings.accepted = lambda *a: True  # it would fit now, but its end is final
+    for _ in range(2):
+        s = m.w.advance(m.sid)["schedule"]
+    assert (s["state"], statuses(s)) == ("rollback_blocked", {
+        "t_co_c1": "rollback_blocked", "t_co_c2": "rolled_back", "t_co_c3": "rolled_back"})
+    assert m.version("t_co_c1") == "0.3.0" and m.version("t_co_c2") == m.version("t_co_c3") == "0.2.0"

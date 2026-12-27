@@ -3,8 +3,9 @@
 Every fact must come with the owner's own words (`quote`), found in the message. For a number, a text or the staff band,
 code also finds the value in those words (the company name: anywhere in the message). A choice or a yes/no that code
 cannot read there (`read_by_code`) rests on the owner's yes alone. What passes is stored as `proposed`: it reaches no
-draft until the owner says yes. The model's reply is untrusted data, like the message itself. Nothing here calls a
-provider: the port is injected, and it is given the message without the numbers that `hide_registration` finds."""
+draft until the owner says yes. (An answer to the question just asked goes to `Interviewer.answer` and counts at once.)
+The model's reply is untrusted data, like the message itself. Nothing here calls a provider: the port is injected, and it
+is given the message without the numbers that `hide_registration` finds."""
 from __future__ import annotations
 
 import re
@@ -106,6 +107,7 @@ def _places(quote: str, text: str) -> Iterator[tuple]:
     and neither "50" nor "fifty thousand" is in "one hundred and fifty thousand"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
     have, whole = [w for w, _, _ in spans], read(text)[1]
+    front = re.match(r"\W*", quote)[0]  # "$." of "$.5 million"
 
     def cuts(at: int) -> bool:
         """`at` is inside a number: after the start and before the end of the last one that starts before it."""
@@ -115,7 +117,7 @@ def _places(quote: str, text: str) -> Iterator[tuple]:
     for i in range(len(have) - len(want) + 1 if want else 0):
         if have[i] in (want[0], "و" + want[0]) and have[i + 1:i + len(want)] == want[1:]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
-            start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
+            start -= len(front) if text.endswith(front, 0, start) else start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
             if not (cuts(start) or cuts(end)):
                 yield start, end

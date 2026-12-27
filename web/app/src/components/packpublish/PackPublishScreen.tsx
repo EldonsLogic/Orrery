@@ -9,23 +9,26 @@ import { useViewAudit } from '../console/useViewAudit';
 import { LoadingMark } from '../marks/LoadingMark';
 import { can } from '../../console/access';
 import { createReloader, stageIcon, stageOf, stageTone } from '../../packpublish/model';
+import { createHttpPort, packsLive } from '../../packpublish/httpPort';
 import { fixturePort, type ListResult, type PackPublishPort } from '../../packpublish/port';
 import { plainText } from '../../factory/text';
 import { PackDetail } from './PackDetail';
 import styles from './PackPublish.module.css';
 
+// The in-memory port unless the build switches the staff routes on.
+const defaultPort = packsLive() ? createHttpPort() : fixturePort;
+
 /**
- * Staff screen for publishing country pack versions (WEB-050). Shows nothing until the view audit resolved and nothing for
- * a session without the staff view permission (it reuses the factory view permission until a pack-specific one is
- * decided, Q-470). The default port is the in-memory fake: no backend.
+ * Staff screen for publishing country pack versions (WEB-050, ADR-0150). Shows nothing until the view audit resolved and
+ * nothing for a session without `packs.view`; with the real port the server decides again who may read a pack.
  */
-export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPort }) {
+export function PackPublishScreen({ port = defaultPort }: { port?: PackPublishPort }) {
   const t = useTranslations('console.packs');
   const te = useTranslations('console.packs.errors');
   const locale = useLocale() === 'ar' ? 'ar' : 'en';
   const { session } = useConsole();
   const gate = useViewAudit('pack_publishing');
-  const allowed = session.status === 'ready' && can(session.roles, 'factory.view');
+  const allowed = session.status === 'ready' && can(session.roles, 'packs.view');
   const [load, setLoad] = useState<'loading' | ListResult>('loading');
   const [selected, setSelected] = useState<string | null>(null);
   // On a phone the open item replaces the list, so "Back" puts focus on the row it was opened from, or on the title if the row is gone.
@@ -110,7 +113,7 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
     <section className={styles.screen} aria-labelledby="packs-h">
       <h1 id="packs-h" ref={title} tabIndex={-1}>{t('title')}</h1>
       <p>{t('intro')}</p>
-      <Alert tone="info">{t('sampleNote')}</Alert>
+      {port.live ? null : <Alert tone="info">{t('sampleNote')}</Alert>}
       {body()}
     </section>
   );

@@ -117,7 +117,8 @@ class ChangeService:
             raise ChangeRefused("change_unavailable") from None
 
     def _describe(self, target: dict, report: dict, locale: str) -> tuple:
-        names = {r["id"]: r.get("labels") for r in target.get("roles") or [] if isinstance(r, dict) and "id" in r}
+        names = {k: {x["id"]: x.get("labels") for x in target.get(part) or [] if isinstance(x, dict) and "id" in x}
+                 for k, part in (("roles", "roles"), ("branches", "locations"))}
         try:
             lines = tuple(self.reports.describe(copy.deepcopy(report), names, locale))
         except Exception:  # noqa: BLE001

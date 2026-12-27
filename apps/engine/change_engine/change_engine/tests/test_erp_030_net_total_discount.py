@@ -31,6 +31,7 @@ from change_engine.adapter.frappe_backend import (
     FrappeSiteResolver,
 )
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+from change_engine.adapter.storage import SiteRecord
 from change_engine.guarded_apply.policy_enforcer import RuntimePolicyViolation, evaluate_condition_expr
 from change_engine.guarded_apply.policy_expression import validate_condition
 from change_engine.patches import erp_030_net_total_discount as patch_module
@@ -51,10 +52,14 @@ HTTP_STATUS, EXC_TYPE = 417, "RuntimePolicyViolation"
 PATCH = "change_engine.patches.erp_030_net_total_discount"
 PATCH_FAILED = "ERP-030: the rule 'sales discounts before VAT only' could not be set on "
 NEW_FIELD = {"fieldname": "custom_erp030_probe", "label": "Probe", "fieldtype": "Data"}
+# What the adapter writes for a new site: the config of a fresh SiteRecord, so this copy never drifts from the writer's
+# (#1047 review High 1: a config without its eight sections is a damaged copy, and a second run is then refused).
 SITE_STATE = {
     "state": "ready", "site_class": "sandbox", "engine_target": {"adapter": "change_engine", "versionSet": "set-example"},
     "blueprint_id": "bp_erp030", "country_pack": "sa", "applied": None, "applied_ids": [], "history": [],
-    "sync_version": 0, "config": {}, "retained": {},
+    "sync_version": 0, "config": SiteRecord("t_erp030", {
+        "siteClass": "sandbox", "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
+        "blueprintId": "bp_erp030", "countryPack": "sa"}).config, "retained": {},
 }
 
 

@@ -239,12 +239,29 @@ class ReadCalls:
         return self._read("units_per_tenant", count, key_missing=True)
 
     def late_rows(self) -> int:
-        """6.6: the rows of the late file, which holds rows of the `tenant` file only (1). It is not built (TX10): 0
-        while there is none, and an error while there is one, or where nobody can tell. It also answers in a file that
-        has failed, which is when late rows are written."""
+        """6.6: the rows that this run wrote into the late file (TX10), which holds rows of the `tenant` file only (1).
+        Counted in memory, never by opening the file: 0 while there is none; an error while there is one that this run
+        did not create (from an earlier run, or another writer's), or where nobody can tell. It also answers in a file
+        that has failed, which is when late rows are written.
+
+        #1112 L5 (spec 5.4, "Reads off the lock"): never takes the writer lock, so a pager called while TX10 holds it
+        can call this. It reads what TX10 sets under that lock: `_late_unresolved` is set before anything is counted
+        and cleared only after the look after COMMIT, and `_late_written` grows under the buffer mutex. Read in the
+        instant between the late file's create and its pin, it may say "cannot be counted" (an error, never a
+        number)."""
         if self._lock_fd is None or self.state == STATE_FENCED:  # the directory may be another writer's now
             raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+        with self._ledger.mutex:
+            unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+        if unresolved:  # a TX10 COMMIT whose result is not known, or whose look after it has not passed
+            raise SpoolError("the rows of the late file cannot be counted")
+        if pinned:
+            return written
         if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
+            with self._ledger.mutex:  # or created by TX10 since the read above: looked at once more
+                unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+            if pinned and not unresolved:
+                return written
             raise SpoolError("the rows of the late file cannot be counted")
         try:
             os.stat(self.path)  # without the volume every file looks absent

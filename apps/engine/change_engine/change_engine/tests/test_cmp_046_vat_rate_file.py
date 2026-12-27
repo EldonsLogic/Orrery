@@ -166,8 +166,9 @@ class TestTheRealFile(unittest.TestCase):
         # reaches this message instead of raising first.
         raw = json.loads(REAL.read_text(encoding="utf-8"))
         state = {"file status": raw.get("status"), "file review": raw.get("review"),
-                 "rate pin signed": vat.PINNED_FILES["AE"][2]}
-        self.assertEqual(state, {"file status": "draft", "file review": "unreviewed", "rate pin signed": False},
+                 "rate pin signed": vat.PINNED_FILES["AE"][2], "pin read as signed": vat.pinned_signed()}
+        self.assertEqual(state, {"file status": "draft", "file review": "unreviewed", "rate pin signed": False,
+                                 "pin read as signed": False},
                          "The UAE VAT rate file may not be signed while ADR-0178 lists OPEN items for credit "
                          "and debit notes: OPEN 1, a note's VAT is not compared with its original invoice's; "
                          "OPEN 2, a note's amounts and quantities are not compared with what is left of its "

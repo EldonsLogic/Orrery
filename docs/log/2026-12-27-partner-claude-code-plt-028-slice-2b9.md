@@ -26,3 +26,14 @@ Open Low L5 there was larger than stated: 48 kept outcomes of 4.9 s each made `c
 
 ## Next step
 Review of this slice (Eldon's line-by-line, RULES 42); then slice 3: the start check of the late file and its recovery.
+
+## Fix round 1 of #1114 (appended; Claude Opus 5.5)
+The round-1 read (Claude Sonnet 5.5): 2 Medium, 5 Low. All seven answered.
+- F1 (Medium): the 30 s of the graceful stop now start when `close()` begins. The flusher's round of `retry_outcomes()` ends at the first attempt after that, the flusher starts no flush and no counts after it, and the join counts towards the 30 s (`buffer.py`, `outcomes.py`). Still past 30 s by one attempt at most; TX4, TX10 and the checkpoint of `close()` run once each after it.
+- F2 (Medium), F6: "may have written" only about what the COMMIT that stopped the file carries: TX9's batch for `buffered_records_held`, a kept outcome's TX2 for `outcomes_held` (never a direct `write_outcome`, never TX1 or another TX).
+- F3: fixed on the corrupt path: "did not take" only where our ROLLBACK ended an open transaction; no transaction left, or a ROLLBACK that failed, is unknown. Left for the errors after which the file keeps serving (BUSY, FULL; probe J of the read): failing closed there goes against 7.2, and marking those ids would skip the look and could write a settled outcome twice. Real SQLite after a COMMIT that took: UNVERIFIED.
+- F4: `_buffer_unknown` and `_kept_unknown` are set in `_stop_writer`, with the state, so no page and no other thread's TX10 comes first. The marks set after the transaction (in `flush_batch`, `_attempt`, `_after_failure`) are removed.
+- F5: runbook rows `buffered_records_lost` and `buffered_records_held` no longer say "only in memory".
+- F7: pins for B2 and B9 (shown red by their break).
+- Tests: new `test_plt_028_audit_spool_slice2b9_fix1.py` (13 tests, 11 red on the old head; the 2 pins red by their break).
+- Question 2 of the PR text: its option (b) rests on a claim the read disproved in simulation; the PR text now says so.

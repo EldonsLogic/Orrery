@@ -24,6 +24,8 @@ import datetime
 import hashlib
 import json
 import logging
+import os
+import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -50,7 +52,11 @@ class PolicyStoreError(RuntimeError):
 
 
 _LOG = logging.getLogger(__name__)
-_REKEY_HINT = ("bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies "
+# ERP-022 (#1052 seam 8): first make sure the database is this company's; the command refuses an old site still here
+# whose settings file names this same database, which the run book's case covers.
+_REKEY_HINT = ("first make sure this database belongs to this company (run book adapter-recovery-required, case: "
+               "another tenant's copy; when it holds another company's state copy, do not move: both founders decide); "
+               "then bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies_command "
                "--kwargs \"{'from_site': '<old site>', 'actor': '<your name>'}\"")
 # The rule itself, compared when a restored row and this site's row share a policy id.
 _RULE_FIELDS = ("doctype", "policy_type", "target_field", "governance_tier", "condition_expr", "required_role",
@@ -626,8 +632,62 @@ def _invalid_restored_rule(row: Dict[str, Any]) -> Optional[str]:
             error_message=row["error_message"] or "", active=bool(row["active"]), stage=row["stage"])
         policy_catalog.validate_registrable(policy)
     except Exception as exc:
-        return f"{row['policy_id']}: {exc}"
+        return f"{row['policy_id']!r}: {exc}"
     return None
+
+
+def _site_db(sites_path: str, site: str) -> Optional[str]:
+    """The `db_name` in `<sites_path>/<site>/site_config.json` when it is a non-empty text; raises when it cannot be read."""
+    with open(os.path.join(sites_path, site, "site_config.json"), encoding="utf-8") as fh:
+        name = json.load(fh).get("db_name")
+    return name if isinstance(name, str) and name else None
+
+
+def _refuse_a_live_old_site_on_this_database(site: str, from_site: str) -> None:
+    """ERP-022 (#1033 finding 3): an old site that is still on this bench and whose own site_config.json names this
+    same database is a live company (this site's settings file is a copy): its rules are not moved. Only an old site
+    whose folder is not there (renamed) or whose file names another database (restored into a new one) goes on. Fail
+    closed when it cannot be told: this site's own file must be found through the same sites folder and name this
+    database; an old folder without a readable file with a database name is a refusal (half a restore)."""
+    local = getattr(policy_store._frappe, "local", None)
+    sites_path, conf = getattr(local, "sites_path", None), getattr(local, "conf", None)
+    this_db = getattr(conf, "db_name", None) if conf is not None else None
+    cannot = "Cannot tell whose database this is; nothing was changed"
+    if not sites_path or not this_db or from_site in (".", "..") or any(c in from_site for c in ("/", "\\", "\0")):
+        raise PolicyStoreError(cannot)
+    try:
+        own_db = _site_db(sites_path, site)
+    except Exception:
+        raise PolicyStoreError(cannot) from None
+    if own_db != this_db:
+        raise PolicyStoreError(cannot)
+    try:
+        os.lstat(os.path.join(sites_path, from_site))
+    except FileNotFoundError:
+        return
+    except Exception:
+        raise PolicyStoreError(cannot) from None
+    try:
+        other_db = _site_db(sites_path, from_site)
+    except Exception:
+        raise PolicyStoreError(f"{from_site!r} is still a folder here but its settings file cannot be read; nothing "
+                               "was changed") from None
+    if other_db is None or other_db == this_db:
+        raise PolicyStoreError(
+            f"{from_site!r} is still a site here and its settings file names this same database (or none): these may "
+            "be that company's live rules. Nothing was changed; do not move them: both founders decide (run book "
+            "adapter-recovery-required, case: another tenant's copy)")
+
+
+def rekey_site_policies_command(**kwargs: Any) -> Dict[str, Any]:
+    """The operator's entry for `bench execute`. A refusal is printed and ends the run with exit code 1, so it is the
+    last line on the screen: on any exception `bench execute` tries the method name as an expression and ends with an
+    unrelated NameError (pinned engine, `frappe/commands/utils.py` `execute`)."""
+    try:
+        return rekey_site_policies(**kwargs)
+    except PolicyStoreError as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 def rekey_site_policies(
@@ -661,6 +721,7 @@ def rekey_site_policies(
         raise PolicyStoreError(f"No stored rules under {from_site!r} in this database; found {sorted(foreign)}")
     if on_conflict not in ("refuse", "keep_restored", "keep_current"):
         raise PolicyStoreError("on_conflict must be 'refuse', 'keep_restored' or 'keep_current'")
+    _refuse_a_live_old_site_on_this_database(site, from_site)
     actor = actor.strip()
     db = store._frappe.db
     table = store.POLICY_TABLE
@@ -687,9 +748,9 @@ def rekey_site_policies(
         if conflicts:
             code = _conflict_code(conflicts, moved_as_is)
             if on_conflict == "refuse" or confirm != code:
-                shown = "; ".join(f"{r['policy_id']}: " + ", ".join(
+                shown = "; ".join(f"{r['policy_id']!r}: " + ", ".join(
                     f"{f} restored={r[f]!r} current={c[f]!r}" for f in diff(r)) for r, c in conflicts)
-                only = ", ".join(r["policy_id"] for r in moved_as_is) or "none"
+                only = ", ".join(repr(r["policy_id"]) for r in moved_as_is) or "none"
                 raise PolicyStoreError(
                     f"Restored rules differ from this site's rules with the same id: {shown}. Restored rules this "
                     f"site does not have, which move in as they are: {only}. Nothing was changed. "
@@ -710,7 +771,7 @@ def rekey_site_policies(
                 if bad:
                     problems.append(bad)
                 if len(name) > 140:
-                    problems.append(f"{pid}: the re-keyed row name is longer than 140 characters")
+                    problems.append(f"{pid!r}: the re-keyed row name is longer than 140 characters")
             plan.append((row, key, name))
         if problems:
             raise PolicyStoreError("Restored rules that would not pass as a new rule today: "

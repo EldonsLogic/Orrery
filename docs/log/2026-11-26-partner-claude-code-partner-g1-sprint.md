@@ -2494,3 +2494,13 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 19:44Z (343): #1121 (ADR-0145) fix-check with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): PASS at 2b4e535e; posted (6523377481); ready for review; Eldon's card posted (8128905329), the partner's card shown in chat.
 - 19:44Z (343): documents PR #1123 opened (Q-1012 to Q-1014). Three cards open with the partner: settings accepted but not applied (#1118), a plan writing over a direct report change (#1120), ADR-0145 (#1121).
 - 19:46Z (343): 343 hands off to 344 at the soft limit with seven children running.
+- 19:49Z (343): joins of #1069 (f298c963) and #1038 (0ad7919b) with main read by Claude Sonnet 5.5 high with RULES 42 (2 advisor calls): PASS for both, 3740 and 3128 tests OK; posted on both; the partner's approval of #1069 confirmed at the new head.
+- 19:50Z (343): GOV-102 builder (Claude Sonnet 5.5) wrote its result; taken over by 344. Slice 3 joined into slice 4 (05d787fb).
+- 19:49Z (343): #1115 fix of M1 finished by Claude Opus 5.5 high (2 advisor calls; 11 new tests, 551 passed), not committed yet; card 4 (what a record means in rule 2) shown to the partner.
+- 19:51Z (344): 344 takes over from 343 (automatic start 210 of 225; Claude Opus 5.6, extra high effort). No new answer from the partner; four cards open.
+- 19:55Z (344): read of Eldon's six joined heads (#1096 #1101 #1102 #1071 #1014 #1056, post 8128824980) handed to Claude Sonnet 5.5 high; the partner's approvals are renewed only after its PASS.
+- 19:56Z (344): #1115 fix of M1 committed (a8a3d53d), pushed, text updated; fix-check handed to Claude Sonnet 5.5 high.
+- 19:57Z (344): GOV-102 = #1124 opened (built by Claude Sonnet 5.5; the coordinator added the merge stage, so that a clean merge keeps the secret, hygiene and engine-import checks; proved in a scratch clone); round 1 handed to Claude Opus 5.5.
+- 20:00Z (344): CMP-046: #1125 opened (ADR-0178 accepted, four Lows) and the note comparison committed on top (ADR-0179 Proposed, held back; the pinned label hashes changed by the coordinator); round 1 with RULES 42 of both handed to Claude Sonnet 5.5 high.
+- 20:00Z (344): #1120 five Lows committed (c002f429); slice D2 (failed undo) committed on top; #1119 fix round 1 committed; #1118 fix round 2 committed. Fact corrected: Q-961 was answered by BOTH founders on 2026-12-24 (Eldon "Yes to both", #966 comment 8043382179); the fix had worded it as open from an old copy of the row.
+- 20:03Z (344): 344 hands off to 345 at the soft limit with four children running; briefs for the fix-checks of #1118 and #1119 and the read of #1120 with D2 are written, not started.

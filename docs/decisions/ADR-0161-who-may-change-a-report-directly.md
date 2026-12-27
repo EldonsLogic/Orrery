@@ -141,9 +141,10 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   the person that the engine owner must repair it); one unnamed held plan step refuses both doors for the whole site
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct
   deployment whose stored outcome is missing or unreadable is not counted by the undo's later-deployment check (on its
-  own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); the adapter's own `_report_ours` counts any applied `dep_rep_` row, the report
-  door's own ids included, so before the older-Mediums pull request a plan could change a report the report door made; as built
-  now the plan refuses it, and does not make it again after a person deleted it. Open between the founders: the
+  own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); before the older-Mediums pull request the adapter's own `_report_ours` counted any applied `dep_rep_`
+  row, the report door's own ids included, so a plan could change a report the report door made; since that pull request it
+  counts only rows of the adapter's own id shape, so the plan refuses such a report, and does not make it again after a
+  person deleted it. Open between the founders: the
   partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
   the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The refusal
   stays only if that is the founders' answer; the texts are English only until a screen shows them.

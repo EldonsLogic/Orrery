@@ -1439,10 +1439,12 @@ class ChangeEngineAdapter:
                               for x in items if isinstance(x, dict)}
 
     @staticmethod
-    def _quarantined_rules(site: SiteRecord, art_steps: list[dict[str, Any]] = ()) -> list[tuple[str, str, set[str]]]:
+    def _quarantined_rules(site: SiteRecord, art_steps: list[dict[str, Any]] = (),
+                           with_retained: bool = True) -> list[tuple[str, str, set[str]]]:
         """N4 of #1118: (entity id, field id, the role ids its `visibleToRoles` lists) for each field with a rule that is
-        quarantined: put aside on the site (`retained`, the field alone or its whole entity), or quarantined by a step of
-        this artifact (read from the site's record, else the step's definition). Its column stays on the engine."""
+        quarantined: put aside on the site (`retained`, the field alone or its whole entity; left out with
+        `with_retained=False`), or quarantined by a step of this artifact (read from the site's record, else the step's
+        definition). Its column stays on the engine."""
         found: list[tuple[str, str, set[str]]] = []
 
         def add(eid: str, fld: Any) -> None:
@@ -1457,7 +1459,7 @@ class ChangeEngineAdapter:
                 for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
                     add(segs[1], fld)
 
-        for pointer, held in site.retained.items():
+        for pointer, held in site.retained.items() if with_retained else ():
             if isinstance(held, dict) and held.get("state") == "quarantined":
                 add_all(_segs(pointer), held.get("definition"))
         for step in art_steps:
@@ -2415,6 +2417,7 @@ class ChangeEngineAdapter:
         # artifact fails clean here (nothing ran, contract 5.6) instead of compensating after earlier steps committed.
         check_ready = getattr(self.frappe_backend, "check_ready", None) if self.frappe_backend is not None else None
         rules = self._quarantined_rules(site, artifact["steps"])  # N4 of #1118: what each role write also hides
+        start_rules = self._quarantined_rules(site)  # fix round 1 (M1): put aside before this run, for a compensation
         if callable(check_ready):
             try:
                 check_ready(site.tenant_id, [self._engine_role_step(site, s, rules) for s in artifact["steps"]])
@@ -2514,7 +2517,8 @@ class ChangeEngineAdapter:
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
 
         if failure:
-            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard)
+            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard,
+                             start_rules)
             return
 
         if self._take_fault("finalize"):
@@ -2589,8 +2593,18 @@ class ChangeEngineAdapter:
         comp_fault: bool,
         counterpart: dict[str, Any] | None,
         guard: Callable[[], None] | None = None,
+        start_rules: list[tuple[str, str, set[str]]] = (),
     ) -> None:
         used: set[int] = set()
+        # Fix round 1 (M1): the hides of every role the compensation writes on the engine. Its undo puts aside again what
+        # this run added (a restore of a ruled field, or a first-time add), so the list as the site is at each undo
+        # misses those fields: add the rules put aside before the run and the rules of the fields this run added (each
+        # executed `field.add` / `entity.add`, read as its quarantine while the field is still in the record).
+        added = [{**e["step"], "kind": e["step"]["kind"][:-4] + ".quarantine"} for e in journal
+                 if e["executed"] and e["step"]["kind"] in ("field.add", "entity.add")]
+        added_rules = self._quarantined_rules(site, added, with_retained=False)
+        comp_rules = [*start_rules, *added_rules]
+        rewritten: set[str] = set()
         try:
             for entry in reversed(journal):
                 if comp_fault:
@@ -2627,12 +2641,15 @@ class ChangeEngineAdapter:
                     # Fix round 2 (Eldon's change 2): the engine row must still be what the fix wrote (readers too),
                     # compared before the write and under the report engine's locks; a person's change since holds the run.
                     if on_engine is None:  # N4 of #1118: the role the engine gets back hides the quarantined ruled fields
-                        on_engine = self._engine_role_step(site, undo, self._quarantined_rules(site))
+                        on_engine = self._engine_role_step(site, undo, [*comp_rules, *self._quarantined_rules(site)])
+                        if undo["kind"] == "role.upsert" and not record_only:
+                            rewritten.add(undo["pointer"])  # written on the engine just now, with those hides
                     self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine,
                                legacy_report=entry["step"]["params"]["definition"] if legacy is not None else None)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"
+            self._rehide_added(site, added_rules, rewritten, guard)
             if sha(self._export(site)) != pre_hash:
                 raise RuntimeError("compensated state differs from pre-apply export")
         except _LeaseLost:
@@ -2645,6 +2662,30 @@ class ChangeEngineAdapter:
 
         stages.append({"stage": "compensate", "status": "done"})
         finish("compensated", failure.to_error(), pre_hash)
+
+    def _rehide_added(self, site: SiteRecord, added_rules: list[tuple[str, str, set[str]]], rewritten: set[str],
+                      guard: Callable[[], None] | None) -> None:
+        """Fix round 1 (M1, the run that fails before its role steps): a ruled field this run added is put aside again by
+        the compensation and its column stays on the engine, but a role the record holds that the compensation did not
+        write back was written before the field existed, so nothing on the engine hides it. Each such role with a grant
+        on the field's engine type that the rule does not list is written again on the engine alone (the record is not
+        changed), with the hides of `_engine_role_step`. A failed write fails the compensation closed."""
+        if self.frappe_backend is None or not added_rules:
+            return
+        for held in [r for r in site.config.get("roles") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]:
+            pointer = "/roles/" + held["id"].replace("~", "~0").replace("/", "~1")
+            grants = {entity_to_doctype(p["entity"]) for p in held.get("permissions") or []
+                      if isinstance(p, dict) and isinstance(p.get("entity"), str)}
+            if pointer in rewritten or not any(
+                    held["id"] not in allowed for e, _, allowed in added_rules if entity_to_doctype(e) in grants):
+                continue
+            step = {"seq": 0, "kind": "role.upsert", "pointer": pointer, "subject": {"kind": "role", "id": held["id"]},
+                    "params": {"definition": copy.deepcopy(held)}}
+            on_engine = self._engine_role_step(site, step, [*added_rules, *self._quarantined_rules(site)])
+            if on_engine is not step:
+                if guard is not None:
+                    guard()
+                self.frappe_backend.execute_step(site.tenant_id, on_engine)
 
     # ------------------------------------------------------------------ members
     def _op_sync_members(self, context, inp, site, audit):

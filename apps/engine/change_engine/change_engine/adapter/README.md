@@ -453,7 +453,22 @@ rule, R a role that reads its type, H a field with no rule.
   hide whose field the type no longer holds in any form is dropped by the backend (`_quarantinedHides`: nothing to read,
   and an unplaced hide would withhold the whole grant). Such a role gets the rights of a masked grant, as any role that
   hides a field. A site written before this keeps the old read until a plan writes that role again (that plan is the way
-  out). A grant on a whole entity put aside is refused at plan.
+  out). A grant on a whole entity put aside is refused at plan. A compensation (also of a failed rollback) puts aside
+  again what its run added, so its hides are taken from the fields put aside before the run, the ruled fields the run
+  added (a restore or a first-time `field.add` / `entity.add`) and the site as it is at each undo (fix round 1, M1);
+  a field the run itself put aside comes back live and gets no added hide (a role that read it before reads it again).
+  When the run added a ruled field, every role the record holds with a grant on that type that the rule does not list,
+  and that the compensation did not write back, is written again on the engine alone with that hide (`_rehide_added`:
+  the run can fail before its role steps). Those roles then carry the limits of a masked grant (no create or update on
+  that type; run: a role with read, create and update keeps only read) that the record does not show, as any role kept
+  from a put-aside field; code before this did the same at the next plan that wrote the role, and nothing lifts it while
+  the field stays put aside. A failed write ends `recovery_required`.
+- A field with a rule whose id is a native field of the type on level 0 (`customer_name` on Customer), or one the
+  contract keeps on another record, can only be kept from a role by withholding the role's whole grant on that type
+  (`_hidden_fields` never moves a native field). A first-time `field.add` of such a field is refused at plan
+  (`unsupported_value_type`, fix round 1, L4). Not refused: its restore, an `entity.add` of a mapped type that carries it,
+  and a site that already holds one; there every role outside the rule that hides it has no access to that type, and
+  nothing tells the owner (fail closed). D2.
 - Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
   (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a
   relation target), also when one is on the site, held or put aside, and the other comes in the plan. A pair a site

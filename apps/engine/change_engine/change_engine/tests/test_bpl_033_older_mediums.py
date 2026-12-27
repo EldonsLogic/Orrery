@@ -24,14 +24,14 @@ from change_engine.api.endpoints import DurableEvidenceError, FrappeDeploymentAd
 from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
-    entity, role, setUpModule, tearDownModule)
+    TENANT as TENANT_031, backend_for, can_read, engine, entity, entity_add, role, role_step, setUpModule, tearDownModule)
 from change_engine.tests.test_bpl_033_nothing_ignored import (
     FLOW, WAREHOUSE, UndoSite, artifact, full_step, report, revision)
 from change_engine.tests.test_bpl_033_plan_hand_changed_report import (
     CHANGED, PUT_BACK, SWITCH_OFF, _OldSwitchedOff, _Site as _ReportSite, report_disable)
 from change_engine.tests.test_bpl_033_slice4_clean_refusal import report_upsert
 from change_engine.tests.test_bpl_033_unenforced_settings import (
-    SECRET, VIEWER_HIDES, _RoleSite, ent_add, field_add, reads, role_up)
+    SECRET, VIEWER_HIDES, _RoleSite, ent_add, field_add, perm_rows, reads, role_up)
 
 DIRECT_ID = "dep_rep_0123456789ab"  # the direct endpoint's own default shape (12 hex), never the adapter's
 
@@ -487,6 +487,194 @@ class TestN4AQuarantinedRuledFieldStaysHidden(_RoleSite):
         art = artifact([role_up(1, MGR_PLAIN)], base=revision(self.revision), target=self.revision + 1)
         self.assertEqual(self.run_artifact(art, "idemp_c347_n4_way_out")["status"], "applied")
         self.assertFalse(reads(self.eng, "bp-mgr"))
+
+
+SECRET2 = {"id": "secret2", "type": "string", "labels": {"en": "secret2"}, "visibleToRoles": ["owner"]}
+WH_BACK = full_step(1, "location.upsert", "/locations/wh_a", WAREHOUSE, 3)
+
+
+class TestM1AFailedPlanThatAddsARuledField(_RoleSite):
+    """Fix round 1, M1: a plan adds a ruled field (a restore of one put aside, or a new one), writes a role, and a later
+    step fails. The compensation writes the role back before it puts the field aside again: the role the engine gets
+    back still hides the field, so no role outside its list reads the column the engine keeps."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.site(BUILT, old=False)
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+
+    def compensated(self, steps: list, inverse: list, key: str) -> None:
+        """`steps` fail at the last one; the stored inverse is `inverse`."""
+        art = artifact(steps, base=revision(self.revision), target=self.revision + 1,
+                       inverse=artifact(inverse, kind="inverse", base=revision(self.revision + 1), target=self.revision))
+        self.adapter.fault("execute", step_seq=len(steps))
+        out = self.run_artifact(art, key)
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+
+    def test_a_restore_of_a_put_aside_field(self) -> None:
+        """`secret` put aside earlier and `mgr` kept from it by the engine only; the plan restores it and writes `mgr`
+        with the hide. Before the fix the compensation wrote `mgr` back without the hide: it read the old values."""
+        inverse = artifact([field_add(1), role_up(2, MGR)], kind="inverse", base=revision(self.revision + 1),
+                           target=self.revision)
+        art = artifact([role_up(1, MGR_PLAIN), QUARANTINE], base=revision(self.revision), target=self.revision + 1,
+                       inverse=inverse)
+        self.assertEqual(self.run_artifact(art, "idemp_c350_m1_put_aside")["status"], "applied")
+        self.revision += 1
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+        self.compensated([field_add(1), role_up(2, MGR), full_step(3, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                         [WH_BACK, role_up(2, MGR_PLAIN), {**QUARANTINE, "seq": 3}], "idemp_c350_m1_restore")
+        self.assertIn("/entities/customer/fields/secret", self.adapter.store.get_site(bpl027.TENANT).retained)
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+
+    def test_a_first_time_add_of_a_ruled_field(self) -> None:
+        """`secret2` (owner only) is new; `viewer` and `mgr` hide it in the same plan. Before the fix the compensation
+        wrote both back without its hide: they read the (empty) column the engine keeps."""
+        quarantine2 = full_step(4, "field.quarantine", "/entities/customer/fields/secret2", SECRET2, 15,
+                                impact="destructive", parent="customer")
+        self.compensated([field_add(1, SECRET2), role_up(2, role("viewer", "customer", "secret", "secret2")),
+                          role_up(3, role("mgr", "customer", "secret", "secret2", scope="company")),
+                          full_step(4, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                         [WH_BACK, role_up(2, MGR), role_up(3, VIEWER_HIDES), quarantine2], "idemp_c350_m1_first_add")
+        self.assertIn("/entities/customer/fields/secret2", self.adapter.store.get_site(bpl027.TENANT).retained)
+        self.assertIsNotNone(self.eng.get_meta("Customer").get_field("custom_secret2"), "the column stays on the engine")
+        self.assertFalse(reads(self.eng, "bp-mgr", fieldname="custom_secret2"))
+        self.assertFalse(reads(self.eng, "bp-viewer", fieldname="custom_secret2"))
+
+    def test_a_first_time_add_that_fails_before_its_role_steps(self) -> None:
+        """The run fails right after `secret2` is added: no role is written back, and `viewer` and `mgr` were written
+        before the field existed. The compensation writes them again on the engine alone, with its hide; the record
+        keeps them as they were."""
+        held = copy.deepcopy(self.adapter.store.get_site(bpl027.TENANT).config["roles"])
+        quarantine2 = full_step(1, "field.quarantine", "/entities/customer/fields/secret2", SECRET2, 15,
+                                impact="destructive", parent="customer")
+        self.compensated([field_add(1, SECRET2), role_up(2, role("viewer", "customer", "secret", "secret2")),
+                          role_up(3, role("mgr", "customer", "secret", "secret2", scope="company"))],
+                         [quarantine2, role_up(2, VIEWER_HIDES), role_up(3, MGR)], "idemp_c350_m1_first_add_early")
+        self.assertFalse(reads(self.eng, "bp-mgr", fieldname="custom_secret2"))
+        self.assertFalse(reads(self.eng, "bp-viewer", fieldname="custom_secret2"))
+        self.assertTrue(reads(self.eng, "bp-mgr", fieldname="custom_note"), "the grant itself is kept")
+        self.assertEqual(self.adapter.store.get_site(bpl027.TENANT).config["roles"], held)
+
+    def test_a_failed_rollback_that_restores_the_field(self) -> None:
+        """The third window of the same cause: a rollback restores `secret` and writes `mgr` with the hide, then fails;
+        its compensation writes `mgr` back as the plan left it, and still with the hide."""
+        fwd = artifact([full_step(1, "location.disable", "/locations/wh_a", WAREHOUSE, 17), role_up(2, MGR_PLAIN),
+                        {**QUARANTINE, "seq": 3}], base=revision(self.revision), target=self.revision + 1,
+                       inverse=artifact([field_add(1), role_up(2, MGR), {**WH_BACK, "seq": 3}], kind="inverse",
+                                        base=revision(self.revision + 1), target=self.revision))
+        self.assertEqual(self.run_artifact(fwd, "idemp_c350_m1_rollback_fwd")["status"], "applied")
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+        self.adapter.fault("execute", step_seq=3)
+        out = self.rollback(fwd, "idemp_c350_m1_rollback_back")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertIn("/entities/customer/fields/secret", self.adapter.store.get_site(bpl027.TENANT).retained)
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+
+    def test_a_restore_of_a_put_aside_entity(self) -> None:
+        """`widget` (with `secret`) put aside earlier and `mgr` kept on it as the plan left it (no hide); the plan restores
+        `widget` and writes `mgr` with the hide, a later step fails. Before the fix `mgr` read `secret` after it."""
+        grant = {"entity": "widget", "actions": ["read"], "hiddenFields": []}
+        plain = {**role("mgr", "widget", scope="company"), "permissions": [grant]}
+        hid = {**plain, "permissions": [{**grant, "hiddenFields": ["secret"]}]}
+        put_aside = full_step(2, "entity.quarantine", "/entities/widget", WIDGET, 16, impact="destructive")
+        rebuild(self, [ent_add(1, WIDGET), role_up(2, role("viewer", "widget", "secret")), role_up(3, hid)], old=False)
+        TestN1TwoIdsForOneEngineType.applies(self, [role_up(1, plain), put_aside], "idemp_c350_m1_entity_aside",
+                                             inverse=[ent_add(1, WIDGET), role_up(2, hid)])
+        self.compensated([ent_add(1, WIDGET), role_up(2, hid), full_step(3, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                         [{**put_aside, "seq": 1}, role_up(2, plain), WH_BACK], "idemp_c350_m1_entity_restore")
+        self.assertIn("/entities/widget", self.adapter.store.get_site(bpl027.TENANT).retained)
+        self.assertFalse(reads(self.eng, "bp-mgr", doctype="Widget"))
+
+    def test_a_field_the_failed_plan_put_aside_is_not_hidden_when_put_back(self) -> None:
+        """Never narrower than the record: on a site from before slice C `mgr` reads the live `secret`. A plan puts it
+        aside and fails; the compensation puts it back and writes `mgr` back with the rules it had (no added hide, so no
+        masked grant), since a field the plan put aside is not one the plan added."""
+        rebuild(self, [field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_PLAIN)], old=True)
+        self.assertTrue(reads(self.eng, "bp-mgr"))
+        before = perm_rows(self.eng)
+        self.compensated([role_up(1, MGR_PLAIN), QUARANTINE, full_step(3, "location.disable", "/locations/wh_a", WAREHOUSE, 17)],
+                         [WH_BACK, field_add(2), role_up(3, MGR_PLAIN)], "idemp_c350_m1_older_site")
+        self.assertEqual(perm_rows(self.eng), before)
+
+
+class TestL3EachGuardTurnsATestRed(_RoleSite):
+    """Fix round 1, L3: three guards the read found green when broken."""
+
+    applies = TestN1TwoIdsForOneEngineType.applies
+
+    def test_a_child_of_a_type_read_under_its_other_id_is_a_gap(self) -> None:
+        """`visibility_gaps`, child branch: `line` is held by `widget`; a role that reads `widget_` (one engine type with
+        `widget`) reads `line.secret` through it, so it is a gap, matched by the engine's type."""
+        holder = {**entity("widget", ("note", "string")), "relations": [
+            {"id": "lines", "kind": "child_table", "target": "line", "cardinality": "many", "labels": {"en": "l"}}]}
+        line = {**entity("line", ("qty", "string")), "kind": "child", "fields": [SECRET]}
+        cfg = {"entities": [holder, line], "roles": [role("mgr", "widget_", "secret", scope="company")]}
+        self.assertIn(("mgr", "line", "secret"), visibility_gaps(cfg))
+        cfg["roles"] = [role("mgr", "gadget", scope="company")]  # control: a type that holds nothing of it
+        self.assertNotIn(("mgr", "line", "secret"), visibility_gaps(cfg))
+
+    def test_a_soft_hide_of_a_contract_native_field_is_kept(self) -> None:
+        """`_quarantinedHides` drop: `cost_price` of `item` lives on the native `valuation_rate` (no custom field of that
+        name), so the type still holds it and the hide is kept. Here `valuation_rate` sits on level 0 (no tenant mask),
+        where it cannot be kept from the role: the grant is withheld (fail closed). Dropping the hide would read it."""
+        eng = engine()
+        backend = backend_for(eng)
+        entity_add(backend, entity("item", ("note", "string")))
+        grant = {"entity": "item", "actions": ["read"], "hiddenFields": ["cost_price"], "_quarantinedHides": ["cost_price"]}
+        backend.execute_step(TENANT_031, role_step({**role("sales_rep", "item"), "permissions": [grant]}))
+        self.assertFalse(can_read(eng, "bp-sales_rep", "Item", "valuation_rate"))
+        backend.execute_step(TENANT_031, role_step({**role("sales_rep", "item"), "permissions": [
+            {"entity": "item", "actions": ["read"], "hiddenFields": [], "_quarantinedHides": []}]}))
+        self.assertTrue(can_read(eng, "bp-sales_rep", "Item", "valuation_rate"), "control: with no hide the role reads it")
+
+    def test_an_entity_restored_under_its_other_id_gives_the_hidden_field_its_place(self) -> None:
+        """`_refuse_unenforced`, `added` of an `entity.add` keyed by the engine's type: on a site from before N1 that holds
+        `widget` and, put aside, `widget_` (field `later`), a plan restores `widget_` and writes `mgr` (on `widget`,
+        hiding `later` only). The engine is asked about `mgr` with `later` taken as placed (its hide left out), so the
+        first read of `widget.secret` is seen and the role step is refused."""
+        mgr = role("mgr", "widget", "later", scope="company")  # `later` has no place: the engine withholds the grant
+        rebuild(self, [ent_add(1, WIDGET), role_up(2, role("viewer", "widget", "secret")), role_up(3, mgr)], old=True)
+        self.assertFalse(reads(self.eng, "bp-mgr", doctype="Widget"))
+        quarantine = full_step(1, "entity.quarantine", "/entities/widget_", ALIAS, 16, impact="destructive")
+        with mock.patch.object(ChangeEngineAdapter, "_refuse_aliases", lambda *_a: None):
+            self.applies([ent_add(1, ALIAS)], "idemp_c350_l3_old_alias")
+        self.applies([quarantine], "idemp_c350_l3_put_aside", inverse=[ent_add(1, ALIAS)])
+        fields = self.eng.current_site_db().rows["tabCustom Field"]  # its column gone by hand: `later` has no place now
+        for key in [k for k, row in fields.items() if row.get("fieldname") == "custom_later"]:
+            del fields[key]
+        self.eng.clear_cache(doctype="Widget")
+        asked = []
+        real = FrappeRuntimeBackend.role_gives_first_read
+
+        def spy(backend, tenant, role_id, defn, fields):
+            asked.append(copy.deepcopy(defn))
+            return real(backend, tenant, role_id, defn, fields)
+
+        with mock.patch.object(FrappeRuntimeBackend, "role_gives_first_read", spy):
+            self.assertEqual(self.blocked([ent_add(1, ALIAS), role_up(2, mgr)]), [(2, "unsupported_value_type")])
+        self.assertEqual([p["hiddenFields"] for d in asked for p in d["permissions"]], [[]])
+
+
+class TestL4ARuledFieldOnANativeLevel0Field(_RoleSite):
+    """Fix round 1, L4: a ruled field whose id is a native field of the type on level 0 can only be kept from a role by
+    withholding the role's whole grant, so a first-time `field.add` of it is refused at plan."""
+
+    assert_refused_in_one_plan = TestN1TwoIdsForOneEngineType.assert_refused_in_one_plan
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.site([], old=False)
+
+    def test_refused_at_plan_and_nothing_written(self) -> None:
+        name = {"id": "customer_name", "type": "string", "labels": {"en": "name"}, "visibleToRoles": ["owner"]}
+        self.assertEqual(int(self.eng.get_meta("Customer").get_field("customer_name").permlevel or 0), 0)
+        hides = role_up(2, role("viewer", "customer", "customer_name"))  # the site's `viewer`: no gap of its own
+        self.assertEqual(self.blocked([field_add(1, name), hides]), [(1, "unsupported_value_type")])
+        self.assert_refused_in_one_plan([field_add(1, name), hides], [(1, "unsupported_value_type")])
+        self.assertIsNone(self.eng.get_meta("Customer").get_field("custom_customer_name"))
+        self.assertEqual(self.blocked([field_add(1, {**name, "visibleToRoles": []})]), [], "no rule: as before")
+        self.assertEqual(self.blocked([field_add(1, {**name, "id": "secret"}), role_up(2, VIEWER_HIDES)]), [],
+                         "not a native name: as before")
 
 
 if __name__ == "__main__":

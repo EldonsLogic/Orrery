@@ -1859,6 +1859,8 @@ class FrappeRuntimeBackend:
             if dep.is_target_in_recovery_required(tenant_id, doctype):
                 return ("blocked", "recovery_required")
             if getattr(f.db, "table_exists", None) and f.db.table_exists(doctype):
+                if defn.get("visibleToRoles") and self._native_unmaskable(f.get_meta(doctype), entity_id, str(defn.get("id"))):
+                    return ("blocked", "unsupported_value_type")
                 plan = dep.inspect_ddl_plan(doctype, frappe_field_def)
                 is_approved = plan.inspectable and plan.is_approved_additive_only
                 if (
@@ -1874,6 +1876,23 @@ class FrappeRuntimeBackend:
                     reason = "unique_or_index" if (defn.get("unique") or defn.get("indexed")) else "storage_not_additive"
                     return ("gated", reason)
         return None
+
+    @staticmethod
+    def _native_unmaskable(meta: Any, entity: str, field_id: str) -> bool:
+        """Fix round 1 (L4): True when a field with a `visibleToRoles` rule would share its data with a native field of
+        the type that sits on level 0 (its own name, or the contract's native field), or one the contract keeps on
+        another record. `_hidden_fields` never moves a native field, so every grant that hides such a field is withheld
+        whole, and while the field is put aside every role outside the rule loses its access to the type. A first-time
+        `field.add` of it is refused at plan (`inspect_step_plan`); a restore, an `entity.add` and a site that already
+        holds one are not (README, N4)."""
+        names = {getattr(d, "fieldname", None) for d in meta.fields}
+        natives = {field_id} & names
+        if (entity, field_id) in CONTRACT_NATIVE_FIELDS:
+            contract = CONTRACT_NATIVE_FIELDS[(entity, field_id)]
+            if contract is None or contract not in names:
+                return True
+            natives.add(contract)
+        return any(int(getattr(meta.get_field(n), "permlevel", 0) or 0) < 1 for n in natives)
 
     def _to_frappe_field_def(self, doctype: str, fieldname: str, defn: dict[str, Any]) -> dict[str, Any]:
         bp_type = defn.get("type", "string")

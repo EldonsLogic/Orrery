@@ -27,3 +27,13 @@ A new small pull request on top of #1127. It closes three older Mediums that hol
 
 ## Tokens or cost
 Unknown. Advisor calls: 2.
+
+## Fix round 1 (2026-12-27T22:21Z to 22:29Z, the read of 84128bef6)
+Author model Claude Opus 5.5 (high effort); security task. Closes M1, L2, L3 and L4 of the read; L1 is its own row.
+- M1 (Medium): a failed plan (or a failed rollback) that restores a ruled field or a put-aside entity with one, or adds a ruled field for the first time, no longer leaves a role reading it. The compensation takes its hides from the fields put aside before the run, the ruled fields the run added and the site at each undo (`engine.py` `_compensate`); a field the run itself put aside comes back live and gets no added hide. When the run fails before its role steps, `_rehide_added` writes the record's roles on that type again on the engine alone with the hide. Windows of the same cause found open on 84128bef6 and closed: a failed rollback that restores the field; a restored entity. Checked and not open: a first-time `entity.add` with a new role; a restore that fails before its role step. Side effect said openly: such roles lose create and update on that type while the record shows them (code before this did the same at the next plan that wrote the role).
+- L2: one runbook bullet for the unreadable audit row that refuses every new report, and one sentence in case A for a failed change that added a ruled field.
+- L3: the three missing tests; each turns red when its guard is removed.
+- L4: a first-time `field.add` of a ruled field named like a native level-0 field (or one the contract keeps on another record) is refused at plan (`unsupported_value_type`); README names what is not refused.
+- ADR-0161: the sentence on `_report_ours` now says what was before and what is now.
+- Tests: the touched test file 42 passed (10 new); the BPL-033 CI step as CI runs it 664 passed; SEC-022/BPL-032/BPL-068 step 195; trading fixture step 127; the adapter conformance suites 385 and 385; the five engine groups 568, 1617, 202, 942 and 679 passed, none failed. 11 breakages of the new guards: 9 red, 2 green (the start-of-run list, covered by the added-fields list; a skip that only saves writes).
+- Advisor calls: 2.

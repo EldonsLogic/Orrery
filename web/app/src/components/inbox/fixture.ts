@@ -1,8 +1,8 @@
 // WEB-035: synthetic inbox data shaped by the DSC-022 contract (contracts/connector-messaging.md). The WhatsApp
-// thread conv_0001 mirrors the contract examples (a test checks it). Invented names and references; never real data.
-// No Instagram thread: contract 0.1.0 carries no Instagram inbound or send (Q-724).
+// thread conv_0001 and the Instagram thread conv_0060 mirror the contract examples (a test checks it). Invented names
+// and references; never real data.
 
-export type Channel = 'whatsapp' | 'messenger' | 'sms';
+export type Channel = 'whatsapp' | 'instagram' | 'messenger' | 'sms';
 export type Flag = 'instruction_like' | 'link' | 'opt_out_keyword' | 'opt_in_keyword';
 export type DeliveryState = 'accepted' | 'sent' | 'delivered' | 'read' | 'failed' | 'expired';
 
@@ -21,7 +21,8 @@ export type Inbound = {
   messageId: string;
   conversationId: string;
   providerSentAt: string;
-  content: { type: 'text'; text: string; flags: Flag[] } | { type: 'unsupported'; flags: Flag[] };
+  /** `withdrawn`: its sender deleted it, so there are no words to show (contract section 13). */
+  content: { type: 'text'; text: string; flags: Flag[] } | { type: 'unsupported' | 'withdrawn'; flags: Flag[] };
 };
 
 /** A `send_request` with the id and time the platform recorded for it. */
@@ -41,11 +42,13 @@ export type Status = { messageId: string; status: DeliveryState };
 export const contactNames: Record<string, string> = {
   ct_0042: 'Sample Buyer',
   ct_0057: 'مشترٍ تجريبي',
+  ct_0060: 'عميل تجريبي',
   ct_0063: 'Sample Shop',
 };
 
 export const conversations: readonly Conversation[] = [
   { conversationId: 'conv_0001', channel: 'whatsapp', contactRef: 'ct_0042', state: 'open', windowOpenUntil: '2026-01-02T08:59:58Z' },
+  { conversationId: 'conv_0060', channel: 'instagram', contactRef: 'ct_0060', state: 'open', windowOpenUntil: '2026-01-02T11:58:00Z' },
   { conversationId: 'conv_0002', channel: 'messenger', contactRef: 'ct_0057', state: 'closed', windowOpenUntil: '2025-12-29T14:20:00Z' },
   { conversationId: 'conv_0003', channel: 'sms', contactRef: 'ct_0063', state: 'blocked', windowOpenUntil: null },
 ];
@@ -59,6 +62,9 @@ export const messages: readonly Message[] = [
   { kind: 'inbound_message', messageId: 'msg_0011', conversationId: 'conv_0001', providerSentAt: '2026-01-01T09:01:40Z', content: { type: 'unsupported', flags: [] } },
   { kind: 'send_request', messageId: 'msg_0002', conversationId: 'conv_0001', sentAt: '2026-01-01T09:05:00Z', origin: 'human', text: 'We have your message and will reply shortly.' },
   { kind: 'send_request', messageId: 'msg_0012', conversationId: 'conv_0001', sentAt: '2026-01-01T09:30:00Z', origin: 'agent_draft', text: 'Your order SO-0012 ships tomorrow.' },
+  { kind: 'inbound_message', messageId: 'msg_0061', conversationId: 'conv_0060', providerSentAt: '2026-01-01T11:50:00Z', content: { type: 'withdrawn', flags: [] } },
+  text('msg_0060', 'conv_0060', '2026-01-01T11:58:00Z', 'هل الكرسي الأبيض متوفر؟'),
+  { kind: 'send_request', messageId: 'msg_0062', conversationId: 'conv_0060', sentAt: '2026-01-01T12:04:00Z', origin: 'human', text: 'نعم، الكرسي متوفر باللون الأبيض.' },
   text('msg_0021', 'conv_0002', '2025-12-28T14:20:00Z', 'هل المنتج متوفر لديكم؟ رأيته هنا: https://example.com/item', ['link']),
   { kind: 'send_request', messageId: 'msg_0022', conversationId: 'conv_0002', sentAt: '2025-12-28T14:32:00Z', origin: 'human', text: 'نعم، متوفر. يمكننا حجزه لك.' },
   { kind: 'send_request', messageId: 'msg_0031', conversationId: 'conv_0003', sentAt: '2025-12-20T10:00:00Z', origin: 'human', templateId: 'order_update_v1' },
@@ -71,6 +77,7 @@ export const statuses: readonly Status[] = [
   { messageId: 'msg_0022', status: 'sent' },
   { messageId: 'msg_0022', status: 'read' },
   { messageId: 'msg_0031', status: 'delivered' },
+  { messageId: 'msg_0062', status: 'sent' },
 ];
 
 // Status order is not guaranteed (contract section 4): keep the highest seen, never step back from delivered.

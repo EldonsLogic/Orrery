@@ -15,7 +15,7 @@ export const practiceOn = (path: string) => onlineDemo() && demoPageOf(path)?.gr
 export type Waiting = { id: string; kind: string; ref: string; party: LocalText; amount: { amount: string; currency: string }; reason: LocalText };
 type Exact = { amount: string; currency: string };
 // The parts marked unknown are absent in an older stored answer; practiceParts.ts checks each where it is drawn.
-export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: Exact | { count: number }; waiting?: Exact; overdue?: unknown };
+export type PracticeKpi = { id: 'sales_month' | 'receivables' | 'awaiting_approval'; value: Exact | { count: number }; waiting?: Exact; overdue?: unknown; after?: unknown };
 export type Figures = {
   vatRegistered: boolean;
   currency: string;

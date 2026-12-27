@@ -142,7 +142,11 @@ with what we meant to write (runbook); while that row is held, a plan of the rep
 write logs `report_unfinished` instead of `report_changed` (still refused). The fix in place and the enable of a no-entity report ask one check
 (`_legacy_refusal`): a report we made (an `APPLIED` report deployment of this site names it, #1115 N1), the row as the old
 code wrote it, no Custom Role reader, and our last write where one is stamped; the enable ignores the switch-off alone
-(#917: a hand switch-off of such a report is not refused) and never stamps a report that had no stamp. On a report with no
+(#917: a hand switch-off of such a report is not refused) and never stamps a report that had no stamp. It stores what it
+switched instead (`switched_report`, #1115 review of Eldon's side, M1): a later `report.disable`, the undo of the same plan
+included, switches it off again only while the report is exactly that, every field and Custom Role reader (a person's
+edit since is refused, `report_changed`); that switch-off is unstamped too, and every other write, a plan's upsert and the
+direct door, still reads the report as `report_unverifiable`. On a report with no
 stamp, the compare with what the old code wrote skips the fields the old code never wrote (description, letter head,
 prepared report, timeout, query, script, format): a hand edit there only is not seen (left open, #1115 L-b). Not built yet (Q-960's second half): the refusal does not name what changed, and
 the owner cannot choose to put ours back from the plan; today the owner keeps the hand change or undoes it on the engine.

@@ -17,16 +17,16 @@ def c():
 
 
 def _pin(r):
-    return r.store.get_pin("tenant-c1", "SA")["version"]
+    return r.store.get_pin("t_co_c1", "SA")["version"]
 
 
 def _outside(r, version, content, publish):
     """Something other than the two schedules put the tenant on `version`."""
-    r.store.seed_pin("tenant-c1", "SA", "sa", version, content, publish)
+    r.store.seed_pin("t_co_c1", "SA", "sa", version, content, publish)
 
 
 def _moved_by_a_schedule(w, r, version, start):
-    """A new schedule that moved tenant-c1 to `version` and completed."""
+    """A new schedule that moved t_co_c1 to `version` and completed."""
     r.index.put(_with_0_4_0())
     windows = w.cohorts(canary=(start, start + 30), general=(start + 102, start + 126))
     sid = w.create(version, cohorts=windows)["schedule"]["id"]
@@ -57,12 +57,12 @@ def test_an_old_approval_never_undoes_a_later_schedules_move(c, ended, another):
     if another:
         _rolled_back(c.w, _moved_by_a_schedule(c.w, c.r, "0.4.0", 300))
     old = c.w.store.schedules[c.sid]
-    old["state"], old["moves"]["tenant-c1"]["status"] = "rolling_back", "moved"
+    old["state"], old["moves"]["t_co_c1"]["status"] = "rolling_back", "moved"
     before = c.everything()
     assert c.back() == NOT_BOUND
     assert c.everything() == before and c.pin() == "0.3.0"
     s = c.w.advance(c.sid)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["refusalCode"], c.pin()) == ("held", "approval_not_bound", "0.3.0")
+    assert (s["state"], s["moves"]["t_co_c1"]["refusalCode"], c.pin()) == ("held", "approval_not_bound", "0.3.0")
     c.w.store.schedules[c.sid]["state"] = "rolled_back"
     _rolled_back(c.w, later)  # the later schedule's own approval still works
     assert c.pin() == "0.2.0"
@@ -96,11 +96,11 @@ def test_the_same_version_with_other_content_is_not_the_pin_the_schedule_wrote(b
     w.store.schedules[first]["contentDigest"] = D5
     w.rollback(first)
     s = w.advance(first)["schedule"]
-    assert (s["state"], s["moves"]["tenant-c1"]["refusalCode"], _pin(r)) == ("held", "approval_not_bound", "0.3.0")
+    assert (s["state"], s["moves"]["t_co_c1"]["refusalCode"], _pin(r)) == ("held", "approval_not_bound", "0.3.0")
 
 
 def test_a_record_without_the_moved_pins_number_moves_nothing(c):
-    key = schedule_move_key(c.sid, "tenant-c1", "SA")
+    key = schedule_move_key(c.sid, "t_co_c1", "SA")
     c.r.store.schedule_moves[key] = {"fromVersion": "0.2.0", "toVersion": "0.3.0"}
     before = c.everything()
     assert c.back() == NOT_BOUND and c.everything() == before

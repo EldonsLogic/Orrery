@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 from change_engine.adapter import FrappeBackendError
@@ -571,6 +572,167 @@ class TestFix1CompensationKeepsTheHandChange(_Site):
             _, out = self.apply([report_upsert(1, CHANGED), FAILS_AT_STEP_2], "idemp_bpl033b_l2_undo")
         self.assertEqual((out["status"], self.site_state()), ("recovery_required", "recovery_required"), out)
         self.assertEqual(self.row()["json"], '{"columns": [["hand", "Customer"]]}', "the undo wrote over the hand change")
+
+
+# ---------------------------------------------------------------- #1115 review of Eldon's side, M1
+# An old report with no entity, switched off by a plan before slice B (no deployment row, no stamp), is put back by a
+# `report.upsert` (the legacy enable). The put-back stores what it found and wrote (`switched_report`), never a stamp, so
+# a later failing step of the same plan undoes it, a later plan may switch it off and be rolled back, a hand edit made
+# after the put-back is still refused, and every other write (a plan's upsert, the direct door) still reads the report as
+# unverifiable.
+PUT_BACK = full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+SWITCH_OFF = full_step(2, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
+
+
+class _OldSwitchedOff(UndoSite):
+    """The old code made the report (its `dep_rep_` row names it, with nothing to compare) and switched it off with no row."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)],
+                          [full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)]])
+        table = self.eng.current_site_db().rows["tabChange Engine Audit"]
+        for key in [k for k, r in table.items() if "_DISABLED_BY_PLAN" in str(r.get("outcome_json"))]:
+            table.pop(key)  # code before slice B switched it off with no row
+        unstamp(self.rep_rows())
+        self.assertEqual(int(self.row()["disabled"]), 1)
+
+    def rep_rows(self) -> list:
+        return [r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
+                if str(r.get("deployment_id", "")).startswith("dep_rep_")]
+
+    def newest(self) -> dict:
+        return json.loads(max(self.rep_rows(), key=lambda r: r["created_at"])["outcome_json"])
+
+    def row(self) -> dict:
+        return self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+
+    def held(self) -> str:
+        return json.dumps(self.row(), sort_keys=True, default=str)
+
+    def put_back_plan(self) -> dict:
+        """[put the report back, switch the warehouse off]; its inverse switches the report off again."""
+        return self.forward(PUT_BACK, SWITCH_OFF)
+
+    def switch_off_plan(self) -> dict:
+        """A later plan that takes the report out of the Blueprint; its inverse puts it back."""
+        off = full_step(1, "report.disable", "/reports/stock_on_hand", LEGACY_REPORT, 11)
+        back = artifact([full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)], kind="inverse",
+                        base=revision(9), target=8)
+        return artifact([off], base=revision(8), target=9, inverse=back)
+
+    def assert_refused(self, step: dict, reason: str) -> None:
+        held, rows = self.held(), len(self.rep_rows())
+        self.assertEqual(self.backend.inspect_report_plan(bpl027.TENANT, step), ("blocked", "protected_subject"))
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, step)
+        self.assertEqual((err.exception.details.get("reasonCode"), getattr(err.exception, "report_reason", None),
+                          err.exception.side_effect_free), ("protected_subject", reason, True))
+        self.assertEqual((self.held(), len(self.rep_rows())), (held, rows), "a refused step wrote")
+
+
+class TestEldonM1APutBackCanBeUndone(_OldSwitchedOff):
+    """The review's two runs: both fail at cf81ddd02 (`recovery_required`; `protected_subject`)."""
+
+    def test_a_later_failure_switches_the_put_back_report_off_again(self) -> None:
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(self.put_back_plan(), "idemp_bpl033_m1_undo")
+        self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+        self.assertEqual(int(self.row()["disabled"]), 1)
+
+    def test_after_success_the_put_back_plan_rolls_back(self) -> None:
+        fwd = self.put_back_plan()
+        self.assertEqual(self.run_artifact(fwd, "idemp_bpl033_m1_on")["status"], "applied")
+        self.assertEqual(int(self.row()["disabled"]), 0)
+        out = self.run_artifact(fwd, "idemp_bpl033_m1_on_back", operation="rollback")
+        self.assertEqual((out["status"], out["site"]["state"], int(self.row()["disabled"])), ("applied", "ready", 1), out)
+
+    def test_after_success_a_later_plan_switches_it_off_and_that_plan_rolls_back(self) -> None:
+        self.assertEqual(self.run_artifact(self.put_back_plan(), "idemp_bpl033_m1_on")["status"], "applied")
+        off = self.switch_off_plan()
+        out = self.run_artifact(off, "idemp_bpl033_m1_off")
+        self.assertEqual((out["status"], int(self.row()["disabled"])), ("applied", 1), out)
+        out = self.run_artifact(off, "idemp_bpl033_m1_off_back", operation="rollback")
+        self.assertEqual((out["status"], out["site"]["state"], int(self.row()["disabled"])), ("applied", "ready", 0), out)
+
+
+class TestEldonM1NeverAStamp(_OldSwitchedOff):
+    """The record proves what we switched, never that we wrote the content: no stamp, the direct door's compare unchanged."""
+
+    def test_the_put_back_and_the_switch_off_store_what_they_switched_and_never_a_stamp(self) -> None:
+        dep = self.backend._deployment_adapter(self.eng)
+        for step, disabled in ((PUT_BACK, 0), (SWITCH_OFF, 1)):
+            self.backend.execute_step(bpl027.TENANT, step)
+            stored = self.newest()
+            self.assertEqual((stored["written_report"], stored["switched_report"]["disabled"]), (None, disabled))
+            self.assertIsNone(dep.report_differs_from_last_write(bpl027.TENANT, self.row()))
+
+    def test_an_upsert_with_an_entity_is_still_refused_as_unverifiable_after_the_put_back(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        self.assert_refused(full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10),
+                            "report_unverifiable")
+
+
+class TestEldonM1AHandChangeAfterThePutBackIsRefused(_OldSwitchedOff):
+
+    def test_a_hand_edit_where_the_old_compare_does_not_look_is_refused(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        self.row()["description"] = "hand note"  # the old code's compare never reads it; the stored switch does
+        self.assert_refused(SWITCH_OFF, "report_changed")
+
+    def test_a_hand_switch_off_is_refused(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        self.row()["disabled"] = 1
+        self.assert_refused(SWITCH_OFF, "report_changed")
+
+    def test_a_custom_role_reader_added_after_the_put_back_is_refused(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", lambda dep, name: ["Hand Role"]):
+            self.assert_refused(SWITCH_OFF, "report_changed")
+
+    def test_a_hand_edit_between_the_put_back_and_the_undo_is_held_not_written_over(self) -> None:
+        self.adapter.fault("execute", step_seq=2)
+        real, refusals = self.backend.execute_step, []
+
+        def step(tenant, s, legacy_report=None):
+            try:
+                out = real(tenant, s, legacy_report=legacy_report)
+            except FrappeBackendError as exc:
+                refusals.append((s["kind"], getattr(exc, "report_reason", None)))
+                raise
+            if s["kind"] == "report.upsert":
+                self.row()["description"] = "hand note"  # a person edits it between the put-back and the undo
+            return out
+
+        with mock.patch.object(self.backend, "execute_step", side_effect=step):
+            out = self.run_artifact(self.put_back_plan(), "idemp_bpl033_m1_hand")
+        self.assertEqual(out["status"], "recovery_required", out)
+        self.assertIn(("report.disable", "report_changed"), refusals)
+        self.assertEqual((self.row()["description"], int(self.row()["disabled"])), ("hand note", 0))
+
+
+class TestEldonM1TheRecordIsReadOnTheNewestRowOnly(_OldSwitchedOff):
+    """`_switch_record_refusal` decides on the row `report_differs_from_last_write` decides on, never an older one, and a
+    failed read in it is refused, never passed."""
+
+    def test_a_newer_row_of_ours_with_no_record_is_unverifiable(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        table = self.eng.current_site_db().rows["tabChange Engine Audit"]
+        newest = max(self.rep_rows(), key=lambda r: r["created_at"])
+        stored = {k: v for k, v in json.loads(newest["outcome_json"]).items() if k != "switched_report"}
+        later = {**newest, "deployment_id": "dep_rep_" + "f" * 32, "outcome_json": json.dumps(stored),
+                 "created_at": newest["created_at"] + timedelta(seconds=1)}
+        table[later["deployment_id"]] = later
+        self.assert_refused(SWITCH_OFF, "report_unverifiable")
+
+    def test_a_failed_read_in_the_record_check_is_refused_and_writes_nothing(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        held, rows = self.held(), len(self.rep_rows())
+        with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", side_effect=RuntimeError("x")), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, SWITCH_OFF)
+        self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
+        self.assertEqual((self.held(), len(self.rep_rows())), (held, rows), "a refused step wrote")
 
 
 if __name__ == "__main__":

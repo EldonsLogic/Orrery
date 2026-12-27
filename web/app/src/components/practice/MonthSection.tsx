@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Icon, type IconName } from '../../ui';
 import { dayText } from '../../reports/format';
 import type { Practice, Row, Text } from './port';
+import { OwedSum } from './OwedSum';
 import { amountText, inLocale } from './words';
 import styles from './Practice.module.css';
 
@@ -104,6 +105,7 @@ export function MonthSection({ month, notice, held, drafts, vat }: { month: Prac
         </tbody>
       </table>
       {rows.length < month.rows.length ? <p className={styles.quiet}>{t('noVat')}</p> : null}
+      {month.owed ? <OwedSum owed={month.owed} className={styles.quiet} amount={(v) => <bdi dir="ltr">{amountText(v, locale)}</bdi>} /> : null}
       {drafts ? <p className={styles.quiet}>{t('drafts', { vat: vat ? 'yes' : 'no' })}</p> : null}
       {month.warnings.length > 0 ? (
         <div className={styles.aside}>

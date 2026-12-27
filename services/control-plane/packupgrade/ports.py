@@ -15,8 +15,9 @@ class UpgradeStore(Protocol):
     def stopped_after(self, schedule_id: str) -> bool:
         """True when a person stopped another schedule of the same market and `contentDigest` at or after the creation of
         this one: its roll-back is approved, running or ended, or it is held with `staff`. The time of the stop counts
-        (`stoppedAt`, written by the scheduler with the stop), not when that schedule was created; a stop without a
-        time counts as later. This completed schedule then no longer gives that content to a new company."""
+        (`stoppedAt`, written by the scheduler with the stop; for a roll-back never earlier than the creation of a
+        schedule that had completed by then), not when that schedule was created; a stop without a time counts as
+        later. This completed schedule then no longer gives that content to a new company."""
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
     def open_schedule(self, country: str) -> Optional[str]:
@@ -54,7 +55,7 @@ class StepUpVerifier(Protocol):
 
     def consume(self, ref: str, subject: str, statement: str) -> bool:
         """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves, or of one release or roll-back) and spend it: True the
-        first time, and again for the same `statement` (a retry); False when `ref` was already spent on a different
+        first time, and again for the same `statement` (a retry after a lost write); False when `ref` was already spent on a different
         statement, is unknown or belongs to someone else. Atomic.
 
         The statement must be bound when the step-up is issued: the real verifier puts the statement digest into
@@ -64,7 +65,8 @@ class StepUpVerifier(Protocol):
 
     def spent_on(self, ref: str, subject: str) -> Optional[str]:
         """The statement `subject`'s step-up `ref` was spent on, or None (unspent, unknown or someone else's). Read
-        only: it never spends. The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
+        only: it never spends. It also answers for a person who is no longer a founder or an accountant: another
+        founder can approve a running roll-back again only then (Q-947). The roll-back approval check rests on it (`approval.py`, CMP-047). The answer must stay
         readable until the schedule has ended: if a spent step-up is deleted or expires, the running roll-back is
         refused `PU-013` for good and its market stays blocked. The accountant's step-up of a completed schedule
         must stay readable longer, until a newer schedule of the market has completed: a company's first version
@@ -83,9 +85,17 @@ class PinMover(Protocol):
                       expected_version: str) -> dict:
         """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). The pin moves only when it is
         still on `expected_version` (the version the scheduler recorded, compare-and-set in the same write). Returns {"status": "moved" |
-        "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
-        the pin did not move; a refusal may carry `code` and `permanent` (the same call can never pass). It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
+        "current", "fromVersion", "pinSeq", "auditId"}, or {"status": "refused", "code", "permanent"}: the pin did not
+        move, and `permanent` says that the same call can never pass. A raise or any other answer means that the
+        outcome is unknown. It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
         the scheduler also holds with `tenant_ahead` before asking."""
+
+    def cancel_upgrade(self, request_id: str, *, tenant_id: str, country: str, target_version: str,
+                       content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict,
+                       expected_version: str) -> dict:
+        """Settle one forward request whose answer was lost: the same id and arguments as its `check_upgrade`.
+        Returns {"status": "landed"} when that request moved the pin, or {"status": "cancelled"} when it did not and
+        from now on never can. A raise or any other answer settles nothing; the call can be repeated."""
 
     def rollback(self, request_id: str, *, tenant_id: str, country: str, to_version: str, expected_version: str,
                  schedule_ref: str, approval: dict, actor: dict) -> dict:
@@ -93,7 +103,7 @@ class PinMover(Protocol):
         `expected_version` (so a newer move is never undone). It refuses a `to_version` that is withdrawn or below
         the floor of the published index, as its own check; the scheduler checks the same before each roll-back
         move and never asks for one that is not allowed. Returns {"status": "moved" | "current", "pinSeq",
-        "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""
+        "auditId"}, "current" when the pin is already on `to_version`; otherwise as `check_upgrade`."""
 
 
 class StoreConflict(Exception):
@@ -151,16 +161,24 @@ class PinStore(Protocol):
     def get_row(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def list_rows(self, country: str) -> list: ...
     def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
+    def pin_history(self, tenant_id: str, country: str) -> list:
+        """Every pin record `commit_pin` has written for the tenant and market, oldest first, the last one too; [] when
+        there is none. A record is added in the pin's own write and never changed or removed, also when a draft is taken
+        off, so the last one is what `get_pin` returns. It is the only proof of which versions a company has had, and
+        since when (`changedAt`). Raise when it cannot be read in full."""
+
     def get_floor(self, country: str, key_env: str) -> Optional[dict]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of a committed pin move, or None."""
 
     def commit_pin(self, tenant_id: str, country: str, expected_row_seq: int, row: dict, pin: dict,
                    request_id: str, fingerprint: str, result: dict, approval_use: Optional[str] = None,
-                   schedule_move: Optional[tuple] = None) -> None:
+                   schedule_move: Optional[tuple] = None, event: Optional[dict] = None,
+                   leaves: Optional[str] = None) -> None:
         """Write the new pin, the row (its `pinSeq` and `rowSeq`), the request, its `schedule_move` ((key, record),
-        replacing an earlier record of that key) and, for a roll-back, its `approval_use` in one atomic write, only
-        when the row's `rowSeq` still equals `expected_row_seq` and the request id and the approval use are new.
+        replacing an earlier record of that key), the `event` for the company's own event stream (an outbox row) and,
+        for a roll-back, its `approval_use` in one atomic write, only when the row's `rowSeq` still equals
+        `expected_row_seq` and the request id and the approval use are new.
         The caller's last look at other records comes just before this write, and `rowSeq` does not cover them. So a real
         store (CMP-054) must check these in the same transaction and raise `StoreConflict` when one no longer holds:
         for every signed pin, that the newest index and the floor still allow its version and content (a withdrawal or a
@@ -168,7 +186,15 @@ class PinStore(Protocol):
         state the caller read (a hold or a stop of the same moment);
         for a first pin, that its schedule (`approval.scheduleRef`) is as the caller read it and `stopped_after` is
         False; for a repo pin, that the company has no production row in any market and is not on the open schedule's
-        list."""
+        list. `leaves` is given for a roll-back without a schedule: the version the company leaves. The store then asks
+        `approval.open_schedule_refusal` for the market's open schedule in the same transaction, and raises
+        `StoreConflict` on any code. It must take the same lock as the write that opens or changes a schedule of the
+        market, so that neither of two at the same moment misses the other."""
+
+    def put_request(self, request_id: str, fingerprint: str, result: dict) -> None:
+        """Store the result of a request that writes no pin (a cancelled one). Raises `StoreConflict` when this id
+        already has a result. It takes the id under the same uniqueness as `commit_pin`, so of a cancel and a late
+        pin write with one id exactly one is ever stored."""
 
     def approval_used(self, approval_use: str) -> bool:
         """True when a committed roll-back stored this `approval_use`."""
@@ -179,10 +205,12 @@ class PinStore(Protocol):
         or the move a tenant stands on again after a roll-back (`pinregistry.pin_origin_key`). Written only by
         `commit_pin`, so nobody who can only write schedules can change it."""
 
-    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict) -> None:
-        """0 for a first row. For a production row a real store (CMP-054) must check in the same transaction that no
-        other row of the company names a repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store
-        keeps the last pin record of the tenant and market, and `get_pin` still returns it."""
+    def put_row(self, tenant_id: str, country: str, expected_row_seq: int, row: dict,
+                event: Optional[dict] = None) -> None:
+        """0 for a first row. The `event` for the company's own stream is written with the row or not at all. For a
+        production row a real store (CMP-054) must check in the same transaction that no other row of the company names a
+        repo pin, else `StoreConflict`. A row without `pinSeq` names no pin: the store keeps the last pin record of the
+        tenant and market, and `get_pin` still returns it."""
 
     def put_floor(self, country: str, key_env: str, expected_floor_seq: int, floor: dict) -> None:
         """0 for a first floor."""

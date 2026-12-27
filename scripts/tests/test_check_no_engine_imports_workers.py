@@ -1,5 +1,6 @@
 """GOV-102: the engine-import check gives the same findings in the same order with one worker or several, a worker
-that raises or dies fails the check, and the pre-commit config runs each hook once per commit and once per push."""
+that raises or dies fails the check, and the pre-commit config runs each hook once per commit and once per push (the private-key check also reads the
+commit message)."""
 import contextlib
 import importlib.util
 import io
@@ -30,6 +31,8 @@ BAD = {  # path -> source: findings of every kind that main() prints from a sing
     "evals/harness/x.py": "import os\nimport frappe.utils\n",
     "infra/tools/y.py": "from frappe import db\n",
     "services/e/reaches_exempt.py": "import infra.dev.docker.isolation.raw_engine_wsgi\n",
+    "connectors/aa/first.py": "import frappe\n",  # GOV-102 L1: sorts first of all scanned files
+    "services/zz/last.py": "import frappe\n",  # GOV-102 L1: sorts last of all scanned files
 }
 PINNED = {  # the EXEMPT files with exactly their pinned lines, so only the planted findings show
     rel: "import importlib\nimport importlib.util\nimport builtins\n" + "\n".join(p[3] for p in CHECK.EXEMPT[rel][0]) + "\n"
@@ -98,13 +101,27 @@ class SameFindingsTests(unittest.TestCase):
             self.assertIn("connectors/pay/adapter.py:1: forbidden engine import hrms (ADR-0080)", lines)
             self.assertIn("evals/harness/x.py:2: forbidden engine import frappe (ADR-0080)", lines)
             self.assertIn("infra/tools/y.py:1: forbidden engine import frappe (ADR-0080)", lines)
+            self.assertIn("connectors/aa/first.py:1: forbidden engine import frappe (ADR-0080)", lines)  # first file
+            self.assertIn("services/zz/last.py:1: forbidden engine import frappe (ADR-0080)", lines)  # last file
             self.assertIn("services/a/link.py: symlink refused; fail closed (ADR-0080, QA-033)", lines)
             self.assertTrue(any(x.startswith("services/c/dynamic.py:2: dynamic import target") for x in lines))
             self.assertTrue(any(x.startswith("services/d/broken.py:1: cannot parse") for x in lines))
             self.assertTrue(any("services/e/reaches_exempt.py:1: imports exempt engine-bench file" in x for x in lines))
             files = [x.split(":")[0] for x in lines]
             self.assertEqual(files, sorted(files, key=lambda f: [p for p in sorted(set(files))].index(f)))
-            self.assertEqual(len(set(files)), 9)
+            self.assertEqual(len(set(files)), 11)
+
+    def test_every_file_is_scanned_exactly_once_whatever_the_chunking(self):
+        # GOV-102 L1: every file is bad, so a pool that drops a first, last or middle file or chunk shows as a missing line
+        with tempfile.TemporaryDirectory() as temp:
+            rels = [f"services/m{i // 10}/f{i:03d}.py" for i in range(100)]
+            for rel in rels:
+                path = Path(temp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("import frappe\n", encoding="utf-8")
+            expected = "".join(f"{rel}:1: forbidden engine import frappe (ADR-0080)\n" for rel in sorted(rels))
+            for jobs in ("1", "2", "3", "4", "7", "8"):
+                self.assertEqual(run_script(temp, "--jobs", jobs), (1, expected), jobs)
 
     def test_clean_tree_prints_ok_with_workers(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -244,8 +261,14 @@ class ConfigStagesTests(unittest.TestCase):
 
     def test_remote_hooks_without_stages_follow_the_default(self):
         _default, hooks = parse_config()
-        for hook in ("check-yaml", "check-json", "detect-private-key", "no-commit-to-branch"):
+        for hook in ("check-yaml", "check-json", "no-commit-to-branch"):
             self.assertIsNone(hooks[hook]["stages"], hook)  # their own manifest stages (if any) are v5.0.0's
+
+    def test_private_key_check_also_reads_the_commit_message(self):
+        # GOV-102 L2: the CI secret scan reads diffs only, so a key pasted into a message is caught here, at commit-msg
+        _default, hooks = parse_config()
+        self.assertEqual(hooks["detect-private-key"]["stages"],
+                         ["pre-commit", "pre-merge-commit", "pre-push", "commit-msg"])
 
 
 if __name__ == "__main__":

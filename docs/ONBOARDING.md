@@ -26,7 +26,7 @@ A cloud session works from a fresh clone on the provider's side. Before it start
 
 ## 1. One-time setup (each founder, about 30 minutes)
 1. Clone the repo (public to read; you need collaborator access to push; sign in with your GitHub account): `git clone https://github.com/EldonsLogic/Orrery.git`, then `cd Orrery`.
-2. Install Python 3.10 or newer, then `pip install pre-commit` and `pre-commit install` (plan row GOV-010). It installs three hooks: no commit on `main` and a plan ID in every commit message, and a pre-push guard that blocks pushes to `main` and runs the repo checks. Never use `--no-verify`.
+2. Install Python 3.10 or newer, then `pip install pre-commit` and `pre-commit install` (plan row GOV-010). It installs four hooks (commit, clean merge, commit message and push): no commit on `main` and a plan ID in every commit message, and a pre-push guard that blocks pushes to `main` and runs the repo checks. A clone made before GOV-102 (the checks run once per commit and once per push) runs `pre-commit install` once more, or a clean `git merge` skips the checks until you push. Never use `--no-verify`.
 3. Run the four checks; all must pass on your machine:
    ```
    python3 scripts/build_status.py

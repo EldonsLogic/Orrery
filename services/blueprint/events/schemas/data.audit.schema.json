@@ -424,6 +424,10 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "change": {
+          "type": "string",
+          "pattern": "^agent\\.[a-z_]{1,64}$"
+        },
         "owner_id": {
           "type": "string",
           "minLength": 1,

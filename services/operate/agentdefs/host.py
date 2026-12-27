@@ -268,7 +268,7 @@ class PilotHost:
                 "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
                          "on_behalf_of": session.owner, "code": code, "detail": detail,
                          "withheld": len(rec.drafts)},            # its cost is in the scheduler's own record
-                "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
+                "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}}, later=True)
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
         return 0, code, detail

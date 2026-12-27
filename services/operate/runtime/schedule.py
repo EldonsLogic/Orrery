@@ -48,7 +48,7 @@ from . import authority as A
 from .admin_notice import COST_UNKNOWN, AgentNotice, NoTenantAdmins, notice_for
 from .allowlist import resolve_allowlist
 from .kill_switch import RunGate
-from .limited import Limited
+from .limited import Limited, NotAsked
 from .model_call_fake import DATA_CLASSES, REF_TRUST, ModelCallRefused, content_hash
 from .redact import verify_redacted
 from .schedule_store import MAX_PERIOD_S, DamagedRow, Kept, Schedule, ScheduleStore, StoreUnavailable
@@ -543,7 +543,8 @@ class Scheduler:
     def _change(self, who, sid, type_: str, plan) -> Schedule:
         """`plan(db)` gives the schedule as it would be and what the audit adds. It is worked out, checked and audited
         with the store free, then worked out again and written in one transaction: no audit, no change, and a change
-        that came in between refuses this one. Every refusal is audited (ADR-0064 item 8)."""
+        that came in between refuses this one. Every refusal is audited (ADR-0064 item 8), also the one for want of an
+        audit: its record follows that of the change, should the audit write that one after all (ADR-0173 item 9)."""
         try:
             with self._tx(write=False) as db:
                 self._last_now, _ = db.clock()
@@ -566,7 +567,7 @@ class Scheduler:
                     db.set_fails(sch, 0)
                     db.set_owed(sch, None)                        # a person starts it again: one more call may go out
         except ScheduleRefused as exc:
-            self._refused_change(who, sid, exc)
+            self._refused_change(who, sid, type_, exc)
             raise
         return sch
 
@@ -684,9 +685,9 @@ class Scheduler:
         now = self._reading()                                     # read after `last`, so an earlier one is a wrong clock
         if now is None or now < (last or 0):
             raise ScheduleRefused("clock_fault")
-        self._record("agent.spend_window_reset", tenant_id, None, {
-            "owner_id": owner_id, "audit_ref": ref, "window_before_s": before, "window_after_s": after, "at": now})
         try:
+            self._record("agent.spend_window_reset", tenant_id, None, {
+                "owner_id": owner_id, "audit_ref": ref, "window_before_s": before, "window_after_s": after, "at": now})
             with self._tx() as db:
                 if plan(db) != (before, after):
                     raise ScheduleRefused("schedule_changed")
@@ -699,7 +700,8 @@ class Scheduler:
         except ScheduleRefused as exc:
             try:
                 self._record("agent.schedule_change_refused", tenant_id, None,
-                             {"owner_id": owner_id, "audit_ref": ref, "code": exc.code, "at": now})
+                             {"owner_id": owner_id, "audit_ref": ref, "change": "agent.spend_window_reset",
+                              "code": exc.code, "at": now}, later=True)
             except ScheduleRefused:
                 log.error("the window reset %s did not happen, and that was not audited: %s", ref, exc.code)
             raise
@@ -771,32 +773,36 @@ class Scheduler:
             return True                                           # missing kind or class is never plain
         return any(_rigid(seg) for seg in name.split(".")) or A.posting_entity(d, domain)
 
-    def _record(self, type_: str, tenant_id, subject, data: dict, trace=None) -> None:
+    def _record(self, type_: str, tenant_id, subject, data: dict, trace=None, later: bool = False) -> None:
         rec = {"type": type_, "tenant_id": tenant_id, "subject": subject, "data": data}
         if trace is not None:
             rec["trace"] = trace
         try:
-            self.audit(rec)
+            self.audit(rec, later=later)
         except Exception as exc:                                  # no audit, no change and no run
             raise ScheduleRefused("audit_unavailable") from exc
 
-    def audit(self, record: dict) -> None:
+    def audit(self, record: dict, *, later: bool = False) -> None:
         """The only way to the audit sink, also for the records of the host and of its notifier. It raises when the record
         was not written, so that what it was for does not happen. A sink that hangs is given up after AUDIT_TIMEOUT_S, and
         until it is back that company's records are refused at once (`Limited`). Each such record is in our log, and we are
         alerted once until the sink takes a record of that company again: ids only. One that was given up may still be
-        written later: it carries the id of its run or notice, like the next try, and nothing here counts it."""
+        written later: it carries the id of its run or notice, like the next try, and nothing here counts it.
+        `later`: the record says what has happened, and nobody tries it again. When it was refused at once it is written
+        as soon as the late one is back, after it (`Limited.later`); it raises all the same."""
         tenant_id, sid = record["tenant_id"], record["subject"]
         try:
             self._sink.call(tenant_id, self._emit, record)
-        except TimeoutError:
+        except TimeoutError as exc:
             log.error("a record was not written in time: type=%s tenant=%s schedule=%s", record["type"], tenant_id, sid)
+            if later and isinstance(exc, NotAsked) and not self._sink.later(tenant_id, self._emit, record):
+                log.error("and it cannot be kept for later: type=%s tenant=%s schedule=%s", record["type"], tenant_id, sid)
             if tenant_id not in self._audit_down and self._alert("audit_no_answer", tenant_id, sid):
                 self._audit_down.add(tenant_id)
             raise
         self._audit_down.discard(tenant_id)
 
-    def _audit(self, type_: str, sch: Schedule, who: Principal | None, _meter=None, **data) -> None:
+    def _audit(self, type_: str, sch: Schedule, who: Principal | None, _meter=None, _later=False, **data) -> None:
         # Contract 4 requires a trace on agent run records (an AI model took part): model and prompt version come
         # from the port's own metering of this run, or are null before any call; never content.
         trace = None
@@ -807,14 +813,14 @@ class Scheduler:
         self._record(type_, sch.tenant_id, sch.id, {
             "actor_id": who.user_id if who else "scheduler", "owner_id": sch.owner_id, "on_behalf_of": sch.owner_id,
             "at": self._last_now, "version": sch.version, "agent_role": sch.agent_role, "tools": list(sch.tools),
-            "run_cap": sch.run_cap, "period_cap": sch.period_cap, "cadence_s": sch.cadence_s, **data}, trace)
+            "run_cap": sch.run_cap, "period_cap": sch.period_cap, "cadence_s": sch.cadence_s, **data}, trace, _later)
 
-    def _refused_change(self, who, schedule_id, exc: ScheduleRefused) -> None:
-        if exc.code == "audit_unavailable" or not isinstance(who, Principal):
+    def _refused_change(self, who, schedule_id, change: str, exc: ScheduleRefused) -> None:
+        if not isinstance(who, Principal):
             return
         try:
             self._record("agent.schedule_change_refused", who.tenant_id, schedule_id,
-                         {"actor_id": who.user_id, "code": exc.code, "at": self._last_now})
+                         {"actor_id": who.user_id, "change": change, "code": exc.code, "at": self._last_now}, later=True)
         except ScheduleRefused:
             log.error("schedule change refusal not audited: %s", exc.code)
 
@@ -896,8 +902,8 @@ class Scheduler:
                 self._withhold(rec, *begun[rec.run_id][:2], "run_failed", "interrupted")
             elif rec.drafts and i == at:
                 try:
-                    self._audit("agent.run_failed", begun[rec.run_id][0], None, begun[rec.run_id][1], run_id=rec.run_id,
-                                slot=rec.slot, code="run_failed", detail="interrupted")
+                    self._audit("agent.run_failed", begun[rec.run_id][0], None, begun[rec.run_id][1], _later=True,
+                                run_id=rec.run_id, slot=rec.slot, code="run_failed", detail="interrupted")
                 except ScheduleRefused:
                     log.error("run %s was cut off while it was handed over, and that was not audited", rec.run_id)
 
@@ -1044,7 +1050,7 @@ class Scheduler:
 
     def _withhold(self, rec: RunRecord, sch: Schedule, meter: _Meter, code: str, detail: str = "") -> RunRecord:
         try:                                                      # no cost here: `agent.run_completed` told it
-            self._audit("agent.run_failed", sch, None, meter, run_id=rec.run_id, slot=rec.slot, code=code,
+            self._audit("agent.run_failed", sch, None, meter, _later=True, run_id=rec.run_id, slot=rec.slot, code=code,
                         detail=detail, withheld=len(rec.drafts))
         except ScheduleRefused:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
@@ -1251,7 +1257,7 @@ class Scheduler:
     def _tell_suspended(self, sch: Schedule, reason: str) -> None:
         if self._notifier is None:
             log.error("schedule %s suspended; no notifier, so its admin notice stays pending", sch.id)
-        self._audit("agent.schedule_suspended", sch, None, reason=reason)
+        self._audit("agent.schedule_suspended", sch, None, _later=True, reason=reason)
 
     def _run_agent(self, agent, ctx: RunContext, meter: _Meter, sid: str) -> None:
         """The only place where the agent's code runs. Whatever leaves it is judged here, by its real type and identity,
@@ -1319,7 +1325,10 @@ class Scheduler:
             why, extra = why if isinstance(why, tuple) else (why, {})
             extra = {"detail": extra} if extra else {}
             if why in ("owner_permission_lost", "budget_exhausted"):
-                self._tell_suspended(sch, why)
+                try:
+                    self._tell_suspended(sch, why)
+                except ScheduleRefused:                                              # the refusal has its own record
+                    log.error("schedule %s was suspended and that was not audited", sid)
             kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
             if why == "budget_exhausted":
                 extra["budget_kind"] = "period"                                      # registry field name
@@ -1333,7 +1342,7 @@ class Scheduler:
                     damaged = exc.detail == DAMAGED
             if damaged:
                 self._tell_unread(sch)
-            self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, **extra)
+            self._audit(kind, sch, None, _later=True, run_id=run_id, slot=slot, code=why, **extra)
             return RunRecord(run_id, sid, slot, "refused", why, extra.get("detail", ""), tenant_id=sch.tenant_id)
         self._mine[(sch.tenant_id, run_id)] = sid
         meter, owed, drafts, cost, desk, rec, stopped = None, None, [], 0, None, None, False
@@ -1420,8 +1429,8 @@ class Scheduler:
                 code, detail = NO_COST
             cost = meter.settled() if meter is not None else 0
             try:
-                self._audit("agent.run_failed", sch, None, meter, run_id=run_id, slot=slot, code=code, detail=detail,
-                            cost=cost)
+                self._audit("agent.run_failed", sch, None, meter, _later=True, run_id=run_id, slot=slot, code=code,
+                            detail=detail, cost=cost)
             except ScheduleRefused:
                 log.error("run %s failed and its failure was not audited", run_id)
                 code, detail = "audit_unavailable", code

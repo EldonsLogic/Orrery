@@ -152,7 +152,8 @@ def test_a_thread_that_cannot_start_leaves_no_trace(monkeypatch):
         m.setattr(threading.Thread, "start", lambda self: 1 / 0)
         with pytest.raises(ZeroDivisionError):
             limited.call("a", lambda: 1)
-    assert limited.call("a", lambda: 1) == 1
+        assert limited.later("a", print) is False
+    assert not limited._out and not limited._late and not limited._kept and limited.call("a", lambda: 1) == 1
 
 
 def test_a_channel_that_never_comes_back_holds_up_neither_the_round_nor_the_other_company(go, monkeypatch):
@@ -191,3 +192,91 @@ def test_a_channel_that_never_comes_back_holds_up_neither_the_round_nor_the_othe
     assert kept == [[("t_acme", "completed", 1), ("t_beta", "completed", 1)]] * 4
     assert len(out) == 1 and [tenant for tenant, _ in told] == ["t_beta"] * 4
     assert len(s.pending_notices("t_acme")) >= 1 and s.pending_notices("t_beta") == ()
+
+
+def test_one_company_never_has_more_than_its_share_of_the_places_and_the_others_go_on(go):
+    limited, asked, refused = Limited(LONG), [], []
+
+    def hangs():
+        asked.append(1)
+        go.wait()
+
+    def asks():
+        try:
+            limited.call("a", hangs)
+        except TimeoutError as exc:
+            refused.append(str(exc))
+    for _ in range(L.MOST_OF_ONE + 100):                          # all at once, before the first of them is late
+        in_a_thread(asks)
+    until(lambda: len(asked) + len(refused) == L.MOST_OF_ONE + 100)
+    assert len(asked) == L.MOST_OF_ONE and set(refused) == {"too many calls of this company at the same moment"}
+    assert limited.call("b", lambda: "b") == "b" and 10 * L.MOST_OF_ONE < L.MOST_LATE
+    go.set()
+    until(lambda: not limited._out)
+    assert limited.call("a", lambda: "a") == "a"
+
+
+def test_what_is_to_follow_is_written_once_after_the_last_late_call_and_in_order(go):
+    """Two calls that two threads made at the same moment, both late."""
+    limited, said, second = Limited(SHORT), [], threading.Event()
+
+    def asks(event, name):
+        with pytest.raises(TimeoutError, match="not back in time"):
+            limited.call("a", lambda: (event.wait(), said.append(name)))
+    both = threading.Barrier(2)
+
+    def both_have_asked():                                        # neither has gone out, so neither is late for the other
+        limited._lock.release()
+        both.wait(LONG)
+        return limited._lock.acquire()
+    real, limited._place = limited._place, both_have_asked
+    threads = [in_a_thread(lambda e=e, n=n: asks(e, n))[0] for e, n in ((go, "first"), (second, "second"))]
+    for t in threads:
+        t.join(LONG)
+    limited._place, limited.limit_s = real, LONG
+    assert limited._late == {"a": 2}
+    for n in range(3):
+        assert limited.later("a", said.append, n)
+    go.set()
+    until(lambda: limited._late == {"a": 1})
+    assert said == ["first"], "one of them is still out"
+    second.set()
+    until(lambda: not limited._late)
+    assert said == ["first", "second", 0, 1, 2] and not limited._kept and limited.call("a", lambda: 1) == 1
+
+
+def test_what_is_to_follow_goes_out_at_once_when_nothing_is_out_and_keeps_the_company_to_one_thread(go):
+    limited, said = Limited(LONG), []
+    assert limited.later("a", lambda: (go.wait(), said.append("one")))
+    with pytest.raises(L.NotAsked, match="earlier call"):
+        limited.call("a", lambda: 1)
+    assert limited.later("a", lambda: 1 / 0) and limited.later("a", said.append, "three")
+    assert limited.call("b", lambda: "b") == "b" and said == []
+    go.set()
+    until(lambda: not limited._late)
+    assert said == ["one", "three"], "one that fails does not keep the next from going out"
+
+
+def test_what_is_to_follow_has_a_limit_and_says_so(go, monkeypatch):
+    monkeypatch.setattr(L, "MOST_KEPT", 2)
+    limited = Limited(LONG)
+    given_up(limited, "a", go.wait)
+    assert [limited.later("a", print) for _ in range(3)] == [True, True, False]
+    monkeypatch.setattr(L, "MOST_LATE", 1)
+    assert limited.later("b", print) is False, "no place for one more thread"
+
+
+def test_the_records_of_lost_drafts_are_kept_while_an_earlier_one_is_late_and_one_that_went_out_is_not_kept_twice(go):
+    events = []
+    s = scheduler(ScheduleStore.in_memory(), Clock(0), events)
+    sch = s.create(OWNER, **ROOM)
+    s._emit, s._sink.limit_s, count = lambda record: (go.wait(), events.append(record)), SHORT, len(events)
+    with pytest.raises(TimeoutError, match="not back in time"):
+        s.audit({"type": "agent.run_refused", "tenant_id": "t_acme", "subject": sch.id, "data": {}}, later=True)
+    assert not s._sink._kept, "it is out already and may still be written"
+    run = S.RunRecord("srun_1", sch.id, 0, "completed", drafts=({"tool": "x"},), tenant_id="t_acme")
+    s._left_behind([run, S.replace(run, run_id="srun_2")], {"srun_1": (sch, None), "srun_2": (sch, None)}, 0)
+    go.set()
+    until(lambda: not s._sink._late)
+    assert [(e["type"], e["data"].get("run_id"), e["data"].get("withheld")) for e in events[count:]] == [
+        ("agent.run_refused", None, None), ("agent.run_failed", "srun_1", None), ("agent.run_failed", "srun_2", 1)]

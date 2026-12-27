@@ -1,12 +1,16 @@
 """OPR-013 (ADR-0169, Proposed): what the scheduler tells people arrives in their list in the app, in their language, and in
 nobody else's. From the notifier through the company's event stream to the frames the web client reads."""
+from types import SimpleNamespace
+
 import pytest
 
 from agui import Principal, UpdatesConfig
 from agui.notifications import AGENT_KINDS, KINDS_OF, Unresolved, check, message_for
 from agui.outbox import OutboxNotificationFeed
+from agui.rights import FeedRights
 from evstream import Context, MemoryStore, build_event, validate_event
 from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, notice_for
+from runtime.schedule_store import Schedule, ScheduleStore, StoreUnavailable
 
 from conftest import collect, make  # noqa: F401  (make is a fixture)
 from test_outbox_feed import emit, resolve
@@ -142,3 +146,87 @@ def test_a_notice_is_read_without_a_look_up_and_is_not_passed_over_while_look_up
     shown, scanned = feed.read_page(owner, ("agents", "board"), str(scanned), 10)
     assert [n.kind for n in shown] == ["item_updated", "run_done"] and scanned == 3
     assert set(asked) == {"card.updated"}
+
+
+class RealRights(Company):
+    """The rights a host connects (`FeedRights`) in place of an open door: the Blueprint's tools, the store of the
+    schedules and the admins of this moment. Everybody here holds roles that the Blueprint names."""
+
+    def __init__(self):
+        super().__init__()
+        self.schedules, self.admins, self.failed = ScheduleStore.in_memory(), {"t_acme": (BOSS,), "t_other": ()}, []
+        with self.schedules.tx() as db:
+            db.put(Schedule("sch_1", "t_acme", OWNER, "sales", ("task.get",), 86400, 0, 1, 86400, 1))
+        tools = [{"name": "task.get", "kind": "read", "entity": "task", "requires": {
+            "roles": ["sales", "admin", "viewer"], "scopes_by_role": {}}}]
+        self.rights = FeedRights(lambda t: SimpleNamespace(tenant_id=t, tools=tools, locations=[]), lambda *a: None,
+                                 agent=self.schedules.whose, admins_of=lambda t: self.admins[t])
+        self.end("run_drafts", drafts=4)
+        self.notifier.notify(notice_for("t_acme", "sch_1", OWNER, "budget_exhausted", 1, 1000))
+
+    def seen_by(self, make, user, roles=("sales",), surfaces=("agents",), tenant="t_acme"):
+        deps, _ = make()
+        deps.verifier.tokens["tok-x"] = Principal(tenant, user, roles, "s9")
+        cfg = UpdatesConfig(feed=OutboxNotificationFeed(self.store, self.rights.resolve), cursor_key=KEY,
+                            authorize=self.rights.authorize, product_domain="example.test",
+                            surface_roles=self.rights.surface_roles, on_alert=lambda *a: self.failed.append(a))
+        answer = updates(deps, cfg=cfg, token="tok-x", data={"surfaces": list(surfaces)})
+        assert answer.status == (200 if tenant == "t_acme" else 401)
+        return [(n["kind"], n["params"]) for n in notes(collect(answer)[0])]
+
+
+DRAFTS, PAUSE = ("run_drafts", {"count": "4"}), ("paused_budget", {})
+
+
+def test_with_the_real_rights_the_owner_reads_both_and_the_admin_the_pause(make):
+    c = RealRights()
+    assert c.seen_by(make, OWNER) == [DRAFTS, PAUSE]
+    assert c.seen_by(make, OWNER, surfaces=("board", "inbox", "hr", "agents")) == [DRAFTS, PAUSE]
+    assert c.seen_by(make, BOSS, ("admin",)) == [PAUSE]
+
+
+def test_with_the_real_rights_nobody_else_reads_anything_whatever_roles_they_hold(make):
+    c = RealRights()
+    everything = ("sales", "admin", "viewer")
+    assert c.seen_by(make, COLLEAGUE, everything) == [] and c.seen_by(make, OWNER, everything, tenant="t_other") == []
+    c.admins["t_acme"] = (BOSS, COLLEAGUE)
+    assert c.seen_by(make, COLLEAGUE, everything) == [], "an admin since then: the notice does not name them"
+
+
+def test_who_lost_the_right_since_the_notice_was_sent_no_longer_reads_it(make):
+    c = RealRights()
+    assert c.seen_by(make, OWNER, ("viewer",)) == [PAUSE], "still in the company, without the role of the agent"
+    c.admins["t_acme"] = (COLLEAGUE,)
+    assert c.seen_by(make, BOSS, ("admin",)) == [], "no longer an admin"
+
+
+def test_the_owner_who_is_no_admin_reads_the_pause_and_an_admin_never_the_end_of_a_run(make):
+    c = RealRights()
+    c.emit({"type": "agent.notice_sent", "tenant_id": "t_acme", "subject": "sch_1", "data": {
+        "notice_id": "srun_sch_1_v1_9_end", "schedule_id": "sch_1", "owner_id": BOSS, "kind": "run_done", "drafts": 0,
+        "at": 1, "recipients": [BOSS]}})
+    assert c.seen_by(make, BOSS, ("admin", "sales")) == [PAUSE], "whose agent it is comes from the store, not from the event"
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda c: setattr(c.rights, "_agent", lambda *a: 1 / 0), lambda c: c.admins.update(t_acme=None),
+    lambda c: c.admins.update(t_acme="u_2"), lambda c: setattr(c.rights, "_agent", lambda *a: ("u_1",))],
+    ids=["store down", "no admins known", "a bare text", "half an answer"])
+def test_a_look_up_that_fails_shows_nothing_and_is_no_silent_no(make, break_it):
+    c = RealRights()
+    break_it(c)
+    assert c.seen_by(make, BOSS, ("admin",)) == [] and soon(lambda: ("authorize_failed", "t_acme") in c.failed)
+
+
+def test_an_agent_that_is_not_known_is_shown_to_nobody(make):
+    c = RealRights()
+    assert c.schedules.whose("t_acme", "sch_1") == (OWNER, "sales") and c.schedules.whose("t_other", "sch_1") is None
+    c.rights._agent = lambda *a: None
+    assert c.seen_by(make, OWNER) == [] and c.seen_by(make, BOSS, ("admin",)) == []
+
+
+def test_the_store_that_cannot_be_read_raises_and_does_not_say_that_there_is_no_agent():
+    store = ScheduleStore.in_memory()
+    store._shared.execute("PRAGMA application_id = 1")
+    with pytest.raises(StoreUnavailable):
+        store.whose("t_acme", "sch_1")

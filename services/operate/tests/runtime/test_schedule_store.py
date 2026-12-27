@@ -1022,7 +1022,7 @@ def test_a_reset_that_fails_after_its_record_says_so_under_the_same_reference(pa
     refused("platform_unavailable", s.reset_window, "good", *KEY)
     busy[0].close()
     assert events[-1] == {"type": "agent.schedule_change_refused", "tenant_id": "t_acme", "subject": None, "data": {
-        "owner_id": "u_1", "audit_ref": "aud_7", "code": "platform_unavailable", "at": 0.0}}
+        "owner_id": "u_1", "audit_ref": "aud_7", "change": "agent.spend_window_reset", "code": "platform_unavailable", "at": 0.0}}
     match_the_registry(events)
     assert rows(s, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)]
 
@@ -1065,6 +1065,28 @@ def test_a_reset_without_an_audit_or_for_an_unknown_owner_changes_nothing(path):
     s._emit = down
     refused("audit_unavailable", s.reset_window, "good", *KEY)
     assert rows(s, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)]
+
+
+def test_a_reset_refused_because_its_record_came_too_late_is_corrected_in_the_audit(path):
+    s, _, events = worker(path, operator=operator)
+    s.create(OWNER, **(ROOM | {"period_s": S.MAX_PERIOD_S}))
+    s.disable(OWNER, next(iter(schedules(s))))
+    go, count = threading.Event(), len(events)
+
+    def emit(record):
+        go.wait()
+        events.append(record)
+    s._emit, s._sink.limit_s = emit, 0.05
+    refused("audit_unavailable", s.reset_window, "good", *KEY)
+    assert rows(s, "SELECT window_s FROM owner_window") == [(S.MAX_PERIOD_S,)] and len(events) == count
+    go.set()
+    over = time.monotonic() + 60
+    while s._sink._late and time.monotonic() < over:
+        time.sleep(0.005)
+    assert [e["type"] for e in events[count:]] == ["agent.spend_window_reset", "agent.schedule_change_refused"]
+    assert {k: events[-1]["data"][k] for k in ("audit_ref", "change", "code")} == {
+        "audit_ref": "aud_7", "change": "agent.spend_window_reset", "code": "audit_unavailable"}
+    match_the_registry(events)
 
 
 def test_a_reset_after_a_clock_that_ran_ahead_lets_the_schedule_run_again_and_forgives_nothing(path):

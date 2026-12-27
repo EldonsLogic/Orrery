@@ -179,6 +179,13 @@ class ScheduleStore:
                     c.execute("ROLLBACK")
                 self._turn.release()
 
+    def whose(self, tenant_id: str, schedule_id: str) -> tuple | None:
+        """(owner, agent role) of a schedule as it is now, for whoever has to know who may read about it; None when there is
+        none. A store that cannot be read raises: that is not a none."""
+        with self.tx(write=False) as db:
+            kept = db.get(tenant_id, schedule_id)
+        return kept and (kept.sch.owner_id, kept.sch.agent_role)
+
     def _enter(self):
         if self._shared is not None:
             if not self._turn.acquire(timeout=WAIT_S):

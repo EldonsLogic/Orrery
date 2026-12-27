@@ -5,7 +5,13 @@ Python cannot end a call from outside. So each call has a thread of its own, and
 after a failure. What the call says later is thrown away, whatever it says. While a call of a company is out past its
 limit, no other call of that company goes out: a hang keeps one thread waiting, however many rounds pass, and a try again
 never runs beside the call that it repeats. Calls that several threads had already made together may all hang, so then it is
-one for each of them. Until one is late they do not wait for each other: a sink that is slow but well refuses nobody.
+one for each of them, and at most `MOST_OF_ONE`: one company never takes the places of all. Until one is late they do not
+wait for each other: a sink that is slow but well refuses nobody below that number.
+
+A record that says what happened, and was refused for an earlier call that is late, can still be written (`later`): right
+after the last late call of its company is back, in the order in which they came, by the thread of that call. So a record
+that was given up and is written after all never has the last word. They wait in memory: a call that never comes back, or
+the end of the process, loses them.
 
 This is the second line of defence. The adapter behind it needs a time limit of its own: a call that never comes back
 keeps its company refused until the process starts again."""
@@ -13,16 +19,25 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from contextlib import contextmanager
 
 log = logging.getLogger("schedule")
 MOST_LATE = 300                         # calls of all companies past their limit, as `desk.CALLS_LATE`
+MOST_OF_ONE = 20                        # calls of one company that are out at the same moment, in time or late
+MOST_KEPT = 1000                        # records of one company that wait until its late calls are back
+
+
+class NotAsked(TimeoutError):
+    """The call did not go out: nothing of it can arrive later."""
 
 
 class Limited:
     def __init__(self, limit_s: float):
         self.limit_s, self._lock = limit_s, threading.Lock()
+        self._out: dict = {}            # company -> its calls that are not back, in time or late
         self._late: dict = {}           # company -> its calls that are out past their limit
+        self._kept: dict = {}           # company -> what is still to be called when none of them is late any more
         self._silent: set = set()       # companies with such a call in this round, also when it came back meanwhile
         self._in_round = False
 
@@ -39,13 +54,15 @@ class Limited:
                 self._silent.clear()
 
     def call(self, tenant_id, ask, *args):
-        """What `ask(*args)` gives or raises, or `TimeoutError` when it is not back in time or was not called at all."""
+        """What `ask(*args)` gives or raises, or `TimeoutError` when it is not back in time, or `NotAsked`."""
         with self._lock:
             if tenant_id in self._late or tenant_id in self._silent:
-                raise TimeoutError("an earlier call of this company was not back in time")
-            if sum(self._late.values()) >= MOST_LATE:
-                log.error("no place for a call: %d of all companies are out past their limit", MOST_LATE)
-                raise TimeoutError("too many calls of all companies hang")
+                raise NotAsked("an earlier call of this company was not back in time")
+            if self._out.get(tenant_id, 0) >= MOST_OF_ONE:
+                raise NotAsked("too many calls of this company at the same moment")
+            if not self._place():
+                raise NotAsked("too many calls of all companies hang")
+            self._out[tenant_id] = self._out.get(tenant_id, 0) + 1
         said, back, late = [], threading.Event(), []
 
         def work():
@@ -55,11 +72,15 @@ class Limited:
                 said.append((None, exc))
             with self._lock:
                 back.set()
-                if late:
-                    self._late[tenant_id] -= 1
-                    if not self._late[tenant_id]:
-                        del self._late[tenant_id]
-        threading.Thread(target=work, name="limited-call", daemon=True).start()
+                _one_less(self._out, tenant_id)
+            if late:                                              # decided under the lock, before `back` was set or never
+                self._last_words(tenant_id)
+        try:
+            threading.Thread(target=work, name="limited-call", daemon=True).start()
+        except BaseException:                                     # no thread: the call never went out
+            with self._lock:
+                _one_less(self._out, tenant_id)
+            raise
         if not back.wait(self.limit_s):                           # a stop signal that ends the wait makes no call late
             with self._lock:
                 if not back.is_set():                             # an answer that is there by now counts
@@ -72,3 +93,57 @@ class Limited:
         if error is not None:
             raise error
         return answer
+
+    def later(self, tenant_id, ask, *args) -> bool:
+        """For a call that was `NotAsked` and still has to be made: nobody waits for it. False when there is no place."""
+        with self._lock:
+            kept = self._kept.setdefault(tenant_id, deque())
+            if len(kept) >= MOST_KEPT:
+                return False
+            if tenant_id in self._late:                           # the thread of its last late call takes it along
+                kept.append((ask, args))
+                return True
+            if not self._place():
+                if not kept:
+                    del self._kept[tenant_id]
+                return False
+            kept.append((ask, args))
+            self._late[tenant_id] = 1                             # as if it were late: nothing of the company goes beside it
+        try:
+            threading.Thread(target=self._last_words, args=(tenant_id,), name="limited-later", daemon=True).start()
+        except BaseException:
+            with self._lock:
+                _one_less(self._late, tenant_id)
+                lost = len(self._kept.pop(tenant_id, ()))
+            log.error("no thread to write %d records that had waited for their company", lost)
+            return False
+        return True
+
+    def _last_words(self, tenant_id) -> None:
+        """At the end of a late call. While others are late the last of them does it; until it is done the company counts as
+        late, so what is kept meanwhile goes out here too, and no other call comes in between."""
+        while True:
+            with self._lock:
+                kept = self._kept.get(tenant_id)
+                if not kept or self._late[tenant_id] > 1:
+                    _one_less(self._late, tenant_id)
+                    if not kept:
+                        self._kept.pop(tenant_id, None)
+                    return
+                ask, args = kept.popleft()
+            try:
+                ask(*args)
+            except BaseException as exc:                          # whoever kept it has logged what it was
+                log.error("a record that had waited for its company was not written: %s", type(exc).__name__)
+
+    def _place(self) -> bool:
+        if sum(self._late.values()) < MOST_LATE:
+            return True
+        log.error("no place for a call: %d of all companies are out past their limit", MOST_LATE)
+        return False
+
+
+def _one_less(count: dict, tenant_id) -> None:
+    count[tenant_id] -= 1
+    if not count[tenant_id]:
+        del count[tenant_id]

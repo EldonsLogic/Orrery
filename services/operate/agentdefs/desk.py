@@ -259,7 +259,9 @@ class Session:
         self._ask.call(self.tenant, self._ports.usage.no_drafts, self.tenant, self._grant["agent_id"], self.run_id)
 
     def close(self) -> None:
-        self._ports.usage.settle(self.tenant, self._grant["agent_id"], self.run_id, self.used)
+        """With the limit of a look into a store. Given up, the run keeps the share it had reserved for the day until the
+        store has written what it used."""
+        self._ask.lookup(self._ports.usage.settle)(self.tenant, self._grant["agent_id"], self.run_id, dict(self.used))
 
 
 class Desk:

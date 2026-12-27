@@ -115,6 +115,13 @@ def test_a_reset_that_did_not_happen_names_our_record_in_the_same_form(ref, ok):
     assert validate_event(stamp(ev, 1)).ok is ok
 
 
+@pytest.mark.parametrize("change,ok", [("agent.schedule_disabled", True), ("stopped by Sara", False), ("", False), (None, False)])
+def test_a_refused_change_names_the_type_of_the_change_and_no_text(change, ok):
+    ev = make("agent.schedule_change_refused")
+    ev["data"] = {**ev["data"], "change": change}
+    assert validate_event(stamp(ev, 1)).ok is ok
+
+
 def test_chat_turn_forbids_content():
     ev = make("chat.turn_completed")
     ev["data"] = {**ev["data"], "content": "hello"}

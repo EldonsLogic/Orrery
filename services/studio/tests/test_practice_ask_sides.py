@@ -188,7 +188,7 @@ def test_the_buttons_begin_with_the_side_that_was_asked_about():
 @pytest.mark.parametrize("kind,sentence,said", [   # each word of a kind does the same
     ("us", "{w} owe", {"suppliers"}), ("firm", "the {w} owes", {"suppliers"}), ("our", "{w} payments", {"suppliers"}), ("who", "{w} owes", {"customers"}), ("owe", "we {w}", {"suppliers"}),
     ("owed", "we are {w}", {"customers"}), ("owed", "we have {w}", {"suppliers"}), ("get", "we {w}", {"customers"}), ("sell", "we {w}", {"customers"}), ("buy", "{w}", {"suppliers"}), ("debt", "our {w}", {"suppliers"}),
-    ("make", "we {w} payments", {"suppliers"}), ("charge", "we were {w}", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", None), ("is", "we {w} owed", {"customers"}),
+    ("make", "we {w} payments", {"suppliers"}), ("charge", "we were {w}", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", {"customers"}), ("is", "we {w} owed", {"customers"}),
     ("customer", "{w}", {"customers"}), ("supplier", "{w}", {"suppliers"}), ("and", "suppliers {w} we owe", {"suppliers"})])
 def test_the_words_of_one_kind_do_the_same(kind, sentence, said):
     words = [w for w, k in sides._DOES.items() if k == kind and (w.isascii() or sentence == "{w}") and w not in ("ours", "me", "us", "whose", "bill", "bills")]
@@ -204,7 +204,7 @@ def test_the_small_lists_of_words():
         assert sides.signs([word, "company", "owes"], {}) == {"customers"}, word
     for word in sides._FIRST:
         assert sides.signs([word, "seller"], {"seller": "sell"}) == {"customers"} != sides.signs(["a", "seller"], {"seller": "sell"}), word
-    for word in sides._DEBTS:
+    for word in "debt debts payments unpaid overdue دين ديون الدين الديون متاخرات".split():
         assert sides.signs([word], {}) == {"customers", "suppliers"}, word
     for word, side in (("receivable", "customers"), ("receivables", "customers"), ("payables", "suppliers")):
         assert sides.signs([word], {}) == {side}, word

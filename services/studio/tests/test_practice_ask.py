@@ -90,8 +90,8 @@ HEARD = {
     "who_approves": "Who approves a large order?|who approves big orders|who has to sign off large orders|who must approve an order of 80,000|approval limit|"
                     "what are the approval rules|who aproves large orders|من يوافق على الطلبات الكبيرة|من يعتمد الطلب الكبير|مين يوافق على طلبية كبيرة|حد الاعتماد|"
                     "قواعد الاعتماد|who approves طلب كبير|متى يحتاج الطلب موافقة|who gives approval for expensive orders",
-    "overdue": "Which invoices are overdue?|late invoices|who is late|who is late paying|past due|overdue customers|overude invoices|الفواتير المتأخرة|"
-               "من تأخر في الدفع|العملاء المتأخرين|متأخرات|invoices متأخرة|any invoice past its due date|فواتير تجاوزت موعدها",
+    "overdue": "Which invoices are overdue?|late invoices|who is late|who is late paying|overdue customers|overude invoices|الفواتير المتأخرة|"
+               "من تأخر في الدفع|العملاء المتأخرين|invoices متأخرة|any invoice past its due date|فواتير تجاوزت موعدها",
     "purchases_month": "What did we buy this month?|purchases this month|how much did we spend|total purchases|how much did we spend on suppliers|purchaces|"
                        "كم اشترينا هذا الشهر|مشتريات الشهر|كم المشتريات|كم صرفنا على الشراء|مشتريات October|كم شرينا",
     "customer_orders": "orders of a customer|orders by customer|طلبات عميل|What are the orders of one customer?|ما طلبات عميل معيّن؟",
@@ -271,7 +271,7 @@ NO_NAME_IN_IT = {
     "vat_month": "How much VAT is there this month?|VAT on sales|VAT on purchases|VAT for October|total VAT|how much money do we owe in VAT|كم ضريبة القيمة المضافة هذا الشهر؟|ضريبة القيمة المضافة لشهر أكتوبر|الضريبة على المبيعات|الضريبة على المشتريات|ضريبة المشتريات",
     "sales_waiting": "Which sales are waiting for a person?|sales waiting for approval|value of sales waiting for approval|أي مبيعات تنتظر قرار شخص؟|إجمالي المبيعات المعلقة",
     "purchases_month": "How much did we buy this month?|what do we have to buy|value of goods bought|total bought this month|purchases from suppliers|how much did we spend with suppliers|how much money have we spent|كم اشترينا هذا الشهر؟|كم من المال صرفنا|كم اشترينا من الموردين|مشترياتنا من الموردين",
-    "overdue": "Which invoices are overdue?|overdue invoices from customers|late payments from customers|total overdue|money overdue|how much money is overdue|amount overdue|ما الفواتير المتأخرة؟|مبالغ متأخرة|فواتير متأخرة على العملاء",
+    "overdue": "Which invoices are overdue?|overdue invoices from customers|late payments from customers|ما الفواتير المتأخرة؟|فواتير متأخرة على العملاء",
     "customer_orders": "What are the orders of one customer?|orders from customers|orders of a customer|ما طلبات عميل معيّن؟|طلبات للعملاء",
     "record_state": "What is the state of a document?|state of a bill|status of the bill|state of a purchase order|ما حالة مستند معيّن؟",
     "stock_on_hand": "How much stock do we have?|stock on hand|how much stock right now in the warehouse|stock in total|value of the goods in stock|what is left in stock|كم لدينا في المخزون؟|كم قيمة المخزون|مخزون البضاعة",
@@ -288,8 +288,8 @@ def test_a_question_that_names_nobody_keeps_its_answer(text, question):
     assert (found.question, found.about, found.topic) == (question, None, None)
 
 
-@pytest.mark.parametrize("text,question", [("customer balance", "receivables"), ("balance of customers", "receivables"), ("supplier balance", "payables"), ("total outstanding", "receivables"), ("how much did customers pay us", "receivables"),
-                                           ("how much money do we make", "sales_month"), ("what is owed", "payables"), ("مستحقاتنا", "receivables"), ("رصيد العملاء", "receivables"), ("when is our money due", "owed_until"), ("when is the total due", "owed_until"), ("كم لدينا من المال", "bank_balance")])
+@pytest.mark.parametrize("text,question", [("customer balance", "receivables"), ("balance of customers", "receivables"), ("supplier balance", "payables"), ("how much did customers pay us", "receivables"),
+                                           ("how much money do we make", "sales_month"), ("مستحقاتنا", "receivables"), ("رصيد العملاء", "receivables"), ("كم لدينا من المال", "bank_balance")])
 def test_an_ai_pick_is_still_an_answer_when_nobody_is_named(text, question):
     out = ask(text, PLAN, MONTH, [], "en", Chooser(question))
     assert (out["kind"], out["question"], out["by"]) == ("answer", question, "ai")

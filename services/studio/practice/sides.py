@@ -1,6 +1,7 @@
 """Whose money a question is about. Every figure of `ask` stands on the customers' side (what we sell, what customers owe and pay us), on the suppliers' side (what we
 buy, owe and pay) or on neither: `SIDE`. `signs` reads from the words of a question which sides they speak of, and `fits` lets a figure through only when they speak of
-no other side than its own.
+no other side than its own. Words about debts and payments that name no side ("is anything unpaid", "late payments") speak of both, so the visitor chooses; "invoice" or
+"order" alone is one of ours with a customer, and "the company" is us, so "the company invoices" are ours too.
 
 Two things are a sign: a word that belongs to one side ("supplier", "purchases", «مبيعات»), and the way the money goes, by who pays and who is paid. Whoever pays us stands
 on the customers' side and whoever we pay on the suppliers', whatever the words call them. So "what do we owe customers" speaks of both sides, and no figure fits. The words
@@ -54,7 +55,7 @@ _ARABIC = tuple((kind, re.compile(rf"[وف]?(?:{shape})")) for kind, shape in (
     ("they_buy", r"اشتر(?:ي|ت|وا|و)|[يت]شتر\w+"), ("earn", r"[يت]ستحق(?:ون|ان|وا)?")))
 _TELL = frozenset("tell show give gives let remind help send get list ask قل تقول وضح اعرض اظهر اذكر".split())   # "tell us", «قل لنا»
 _NOT_OURS = frozenset("which each every any what another اي كل".split())   # "which company owes us"
-_DEBTS = frozenset("debt debts دين ديون الدين الديون".split())
+_BESIDE = frozenset("the a all any both still now currently already also not".split())   # may stand between "is" and whom it asks about: "are all the customers owed"
 _FIRST = frozenset("best top worst most biggest largest highest".split())   # "best sellers" are items
 
 
@@ -88,8 +89,11 @@ def _kinds(words: list, about: dict) -> list:
         last = [k for k, _ in out if k][-2:]
         if last[-1:] == ["us"] and (_DOES.get(word) or _DOES.get(bare)) in ("customer", "supplier"):   # "are we debtors", «نحن دائنون»
             kind = "owe" if kind == "customer" else "get"
-        elif kind == "paper" and (before in ("we", "i", "they", "who") or (after in ("us", "me") and last and last[-1] in _PARTIES) or sorted(last) in (["is", "us"], ["firm", "is"])):
-            kind, word = "charge", "invoiced"   # a verb here: "did we bill customers", "did suppliers invoice us", "we were invoicd"
+        elif kind == "paper" and ((word.isascii() and "d" in word) or (before in ("we", "i", "they") and not word.endswith("s")) or (before == "who" and after not in ("is", "are", "was", "were", "we", "i"))
+                                  or (after in ("us", "me") and last and last[-1] in _PARTIES)):
+            kind, word = "charge", "invoiced"   # a verb: "invoicd" by its "d", "did we bill customers", "who invoices us". "Are the company invoices" and "who invoices are" have the noun
+        elif kind == "paper" and word.isascii() and not word.endswith("s") and _DOES.get(before) == "is" and next((w in ("we", "i") or k == "firm" for k, w in reversed(out) if k not in (None, "is", "does")), False):
+            kind = "unsure"   # "we have been invoice": "invoiced" without its "d"?
         if re.match(r"و?ل", word) and kind in ("customer", "supplier", "firm"):
             out.append(("to", "ل"))
         if kind == "who" and out and out[-1][0] in ("customer", "supplier"):   # "customers who"
@@ -140,6 +144,9 @@ class _Reading:
             if by == "from" and left and kinds[to] in ("open", "late"):   # "invoices unpaid from suppliers": the invoices are from them
                 to = next((j for j in reversed(left) if kinds[j] in ("paper", "buy")), to)
             of = kinds[to] if to is not None else None
+            if of == "paper" and next((kind for kind in reversed(kinds[:at]) if kind != "and"), None) in ("to", "from"):   # "invoices to and from the company"
+                self.either = True
+                return True
             if kinds[i] == "us" and of == "paper" and (by in ("by", "for", "with", "at") or (by == "from" and to != left[-1])):   # "unpaid invoices by us", "invoices unpaid from us": ours, or not paid by us?
                 self.either = True
                 return True
@@ -169,21 +176,25 @@ class _Reading:
         if self.words[i] in ("us", "me", "ours"):   # behind a word that no line has nobody knows what is done to us, unless somebody tells us something
             self.sure |= set() if i and self.words[i - 1] in _TELL else {IN, OUT}
             return None
+        # "Is" turns the verb round only when it asks about them: "are we invoiced", not "what is the amount we invoiced".
+        asked = by == "is" and all(kinds[k] == "our" or self.words[k] in _BESIDE for k in range(self.before(i) + 1, i))
         others = False   # stand before the verb: "customers we owe", "who do we owe"
         for j in range(i + 1, len(kinds)):
             verb, between = kinds[j], kinds[i + 1:j]
             if verb in _PARTIES:
                 others |= verb != kinds[i] and not self.behind_a_word(j)
-            elif verb in _VERBS or (verb in ("open", "late") and (by == "is" or "is" in between)):
+            elif verb in _VERBS or (verb in ("open", "late") and (asked or "is" in between)):
                 break
         else:
             return self.without_a_verb(i, us, by, others)
-        said, turned = self.words[j], "is" in between or (by == "is" and "does" not in between)   # "are we owed", not "are customers that have paid"
+        said, turned = self.words[j], "is" in between or (asked and "does" not in between)   # "are we owed", not "are customers that have paid"
         if others:
             if not us and not (kinds[i:i + 2] == ["who", "is"] and "and" in between):   # "who are the customers that owe us"
                 self.pays(i, verb in ("sell", "charge", "get"), verb)
         elif said == "owed" and not turned and not us and next((kind for kind in kinds[j + 1:] if kind not in _PASSED), None) not in _PARTIES:
             self.sure |= {IN, OUT}   # "suppliers owed": they owed, or they are owed
+        elif said in ("paid", "settled") and kinds[i] == "firm" and "does" not in kinds[:j] and "is" not in kinds[:j] and next((kind for kind in kinds[j + 1:] if kind), None) == "paper":
+            self.sure |= {IN, OUT}   # "the company not paid invoices": those it has not paid, or its own?
         elif verb == "late" or kinds[j + 1:j + 3] == ["to", "owe"]:   # "are we late", "customers are due to pay"
             self.pays(i, None if kinds[j + 1:j + 2] in (["paper"], ["debt"]) else True)
         elif verb == "open":   # "what are customers due"
@@ -214,6 +225,8 @@ class _Reading:
                 self.likely.add(OUT)
             elif kind == "owe" and self.kinds[i - 1:i] == ["to"] and not document and not any(j < i for j in somebody):   # "what is left to pay": by us
                 self.sure.add(OUT)
+            elif kind == "unsure":
+                self.either = True
             elif self.words[i] == "got" and "paper" in self.kinds and not {"have", "has"} & set(self.words[:i]) and next((k for k in self.kinds[i + 1:] if k), None) not in _VERBS:
                 self.either = True   # "unpaid invoices we got": sent to us?
             elif kind is None and re.match(r"[وف]?(?:دفع|سدد)", self.words[i]):   # a form of "pay" that no line has, as «دفعلنا»
@@ -230,8 +243,15 @@ def signs(words: list, about: dict, document: bool = False) -> set:
     found = {_OWN[kind] for kind in read.kinds if kind in _OWN} | {_OWN[word] for word in read.words if word in _OWN and not document} | (read.sure or read.likely)
     if "buy" in read.kinds and not read.others_buy:
         found.add(OUT)
-    either = read.either and OUT not in found or not found and any(word in _DEBTS for word in read.words)   # "overdue debts": whose?
-    return {IN, OUT} if either else found
+    if read.either and OUT not in found:
+        return {IN, OUT}
+    if found or document:   # a document's number says itself whose it is
+        return found
+    if {"paper", "order"} & set(read.kinds):   # an invoice or an order is one of ours with a customer unless the words say otherwise: "company invoices", "unpaid orders"
+        return {IN}
+    if any(kind in ("debt", "open", "late", "owe", "owed") or (kind == "they" and "مدين" not in word) for kind, word in zip(read.kinds, read.words)):   # "is anything unpaid", "late payments", "overdue debts": whose?
+        return {IN, OUT}
+    return found
 
 
 def issued(words: list, about: dict) -> bool:

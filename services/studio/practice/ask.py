@@ -782,6 +782,9 @@ def find(text: str, month: dict) -> Found:
     near = _nearest(c, person)
     if other:   # the figures of the side that was asked about come first
         near = tuple(sorted(near, key=lambda q: sides.SIDE[q] not in whose))
+        if len(whose) > 1:   # the side is open: the nearest question of each comes first
+            first = {next(q for q in near if sides.SIDE[q] == side) for side in whose}
+            near = tuple(sorted(near, key=lambda q: q not in first))
     if papers or missing:
         near = ("record_state", *(q for q in near if q != "record_state"))
     if len(both) > 1:

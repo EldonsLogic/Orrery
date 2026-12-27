@@ -114,6 +114,16 @@ def test_a_stored_draft_with_such_a_text_is_not_approved_and_can_be_drafted_anew
     assert s.draft(RID, CR.T3, CR.AGENT)["status"] == "drafted"
 
 
+def test_an_approved_draft_with_such_a_text_can_be_withdrawn_and_drafted_anew():
+    s, _ = asked()
+    s.draft(RID, CR.T1, CR.AGENT)
+    s.submit_for_review(RID, CR.T2, CR.CLERK)
+    CR.approve(s, RID, CR.T3)
+    stored(s)
+    s.withdraw(RID, CR.REVIEWER, CR.T3, "mistake")
+    assert not holds(s.reopen(RID, CR.REVIEWER, CR.T3)) and s.draft(RID, CR.T3, CR.AGENT)["status"] == "drafted"
+
+
 @pytest.mark.parametrize("c", UNSEEN, ids=ascii)
 def test_a_stored_need_with_such_a_text_is_refused_before_the_model_is_asked(c):
     s, drafter = asked()
@@ -154,7 +164,11 @@ def test_nobody_who_acts_on_a_request_brings_one_in(c):
     for act in (lambda: s.approve(RID, odd, CR.T3), lambda: s.reject(RID, CR.REVIEWER, CR.T3, "quality" + c)):
         with pytest.raises(RequestError):
             act()
-    s.reject(RID, CR.REVIEWER, CR.T3, "quality")
+    CR.approve(s, RID, CR.T3)
+    for act in (lambda: s.withdraw(RID, odd, CR.T3, "mistake"), lambda: s.withdraw(RID, CR.REVIEWER, CR.T3, "mistake" + c)):
+        with pytest.raises(RequestError):
+            act()
+    s.withdraw(RID, CR.REVIEWER, CR.T3, "mistake")
     with pytest.raises(RequestError):
         s.reopen(RID, odd, CR.T3)
     assert not holds(s.get(RID))

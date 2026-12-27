@@ -14,6 +14,9 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 - 22:40Z: #1126 join read PASS at babf0d4d (Claude Sonnet 5.5, review 6524177681): only one test message was changed by hand. Out of draft, handed to Eldon's side on #950 (8132278752).
 - 22:40Z: the text of #1119 corrected (nine changes of fix round 2; "partner: yes, Eldon: open" per rule; rule (a) covering late rows is marked as our reading).
 - 22:48Z: #1130 full read and RULES 42 review PASS with one Medium (a sentence claims a run that does not happen) and six Lows (Claude Sonnet 5.5, review 6524216655). Fix round 1 started (Claude Opus 5.5 high).
+- 22:50Z: #1129 full read and RULES 42 review PASS, five Lows (Claude Sonnet 5.5 high, review 6524226480). #1119 and #1129 out of draft; #1119 closed and reopened once so that its lane check compares with today's main.
+- 22:51Z: #1128 fix-check and RULES 42 PASS at 76efa450, three Lows (Claude Sonnet 5.5, review 6524232209); out of draft. All heads named to Eldon's side on #950 (8132488021).
+- 22:51Z: running: fix round 1 of #1130 (Claude Opus 5.5 high); BPL-033 slice E on top of #1128 (report doors say who and for whom, a held type is seen at plan; Claude Opus 5.5 high); a reading-only check of what is left on PLT-028 and CMP-046 (Claude Sonnet 5.5).
 
 ## Files touched
 - docs/log/: this file.

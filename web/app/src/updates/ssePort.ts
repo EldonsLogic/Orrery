@@ -15,7 +15,10 @@ export type SsePortOptions = {
   url?: string;
   locale?: () => string;
   fetch?: typeof fetch;
-  /** No bytes for this long ends the stream as failed. The server pings every poll (2 s by default). */
+  /**
+   * No bytes for this long ends the stream as failed. A quiet stream sends a ping with each poll, every 2 s. A poll can
+   * take much longer when a service is slow; then a comment line comes after every 10 s without bytes (ADR-0097 item 9).
+   */
   idleTimeoutMs?: number;
 };
 

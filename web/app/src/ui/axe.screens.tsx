@@ -98,6 +98,7 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     plain('inbox no match', 'input[type="search"]', <InboxScreen />, { steps: () => fill('input[type="search"]', 'zzzz'), says: (l) => messages[l].inbox.noMatch }),
     plain('inbox empty', 'input[type="search"]', <ConversationList allowed rows={[]} />, { says: (l) => messages[l].inbox.empty }),
     plain('inbox thread', 'ol li', <InboxScreen id="conv_0001" />),
+    plain('inbox instagram thread', 'ol li', <InboxScreen id="conv_0060" />),
     plain('inbox blocked thread', 'ol li', <InboxScreen id="conv_0003" />),
     plain('inbox not found', alert, <InboxScreen id="nope" />),
     denied('inbox', <InboxScreen />),
@@ -168,7 +169,9 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     documents('buyer check failed', '#documents-buyer-vat ~ [role="alert"]', undefined,
       inOrder(() => fill('section[aria-labelledby="documents-buyer-vat"] select', 'missing'), nth('section[aria-labelledby="documents-buyer-vat"] button', 0))),
     documents('load failed', alert, { ...createFakeDocumentTemplatesPort(), load: broken }),
-    denied('settings documents', <DocumentTemplatesScreen />),
+    plain('settings documents read only', '#documents-buyer-vat', <DocumentTemplatesScreen />, { session: nobody, says: (l) => messages[l].documents.readOnly.title }),
+    documents('changed by somebody else', '[aria-live="polite"] [role="alert"]', { ...createFakeDocumentTemplatesPort(), save: async () => ({ ok: false, code: 'conflict' }) },
+      nth('section[aria-labelledby="documents-title"] button', 4)), // three templates, the buyer check, save
 
     ...onboardingSteps.map((id, index) => plain(`onboarding ${id}`, `li[data-step="${id}"][aria-current="step"]`, <OnboardingFlow initial={{ ...initialOnboarding, index }} />)),
     // The used button goes away on the last step (Next becomes a link) and on the first (Back).
@@ -197,7 +200,8 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
         holds(trigger, requests(`${name} confirm cancelled`, trigger, node, {}, inOrder(asked, nth('[data-testid] button', 1)))),
       ];
     }),
-    requests('packs empty', 'main section [role="status"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: true, me: { staffId: 's', roles: [] }, drafts: [] }) }} />),
+    requests('pack confirm step with a code', '[data-testid="confirm"] input', <PackPublishScreen port={{ ...packPort, live: true }} />, {}, inOrder(pack(0), nth('main li[data-done="false"] button:not(:disabled)', 0))),
+    requests('packs empty', 'main section [role="status"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: true, me: { staffId: 's' }, drafts: [] }) }} />),
     requests('packs failed', 'main section [role="alert"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: false, code: 'unavailable' }) }} />),
   ];
   return screens.map((s) => ({ ...s, strict: true }));

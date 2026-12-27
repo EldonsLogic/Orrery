@@ -53,7 +53,7 @@ def test_the_registry_moves_the_pin_and_writes_everything_a_roll_back_writes(r):
     assert (out["status"], out["toVersion"], pin["version"], pin["pinSeq"]) == ("moved", "0.2.0", "0.2.0", 3)
     assert pin["approval"] == {"kind": "founder_rollback", "ref": "appr:em-01", "approvedBy": FDR,
                                "stepUpRef": "stepup:em-1", "reasonRef": "reason:em-01"}
-    assert pin["changedBy"] == {"actorKind": "staff", "subject": FDR, "tokenId": "tok-founder-a"}
+    assert pin["changedBy"] == {"actorKind": "staff", "subject": FDR, "tokenId": "jti:tok-founder-a"}
     assert r.reg.stepups.spent_on("stepup:em-1", FDR) == emergency_statement(**CALL)
     assert r.audit.entries[out["auditId"]]["action"] == "country_pack.pin.rollback"
     assert [e["data"]["emergency"] for e in r.store.events] == [True]
@@ -150,9 +150,17 @@ def test_without_the_registrys_path_it_refuses(r):
 
 
 @pytest.mark.parametrize("bad", [None, {"kind": "staff", "subject": FDR, "tokenId": "tok:founder-a"}, Actor("", "tok-a"),
-                                 Actor(FDR, "")])
+                                 Actor(FDR, ""), Actor(FDR, "jti:a"), Actor(FDR, "a b"), Actor(FDR, None),
+                                 Actor(FDR, "a" * 129)])
 def test_only_a_signed_in_person_asks(r, bad):
     assert code(r.pin_back, actor=bad) == "PP-001" and r.store.commits == 0
+
+
+@pytest.mark.parametrize("token_id", ["-aZ_9", "_x"])
+def test_a_bare_token_id_is_written_as_a_ref(r, token_id):
+    """Identity's ids are URL-safe base64 and can begin with `-` or `_`; the pin's `ref` cannot."""
+    out = r.pin_back(actor=Actor(FDR, token_id))
+    assert r.pin()["changedBy"]["tokenId"] == r.audit.entries[out["auditId"]]["actor"]["tokenId"] == f"jti:{token_id}"
 
 
 def test_only_the_pin_registry_writes_a_pin():

@@ -4,8 +4,10 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import threading
 
 from .canon import signoff_challenge
+from .ports import DraftConflict
 
 
 class FakeTrustedSigners:
@@ -46,8 +48,17 @@ class FakeAuditStore:
         self.entries[audit_id] = copy.deepcopy(entry)
 
 
+def _atomic(fn):
+    """The compare and the write are one step, as the ports ask."""
+    def locked(self, *a):
+        with self.lock:
+            return fn(self, *a)
+    return locked
+
+
 class FakePackStore:
     def __init__(self):
+        self.lock = threading.Lock()
         self.indexes, self.records, self.requests, self.change_records = {}, {}, {}, {}
         self.bindings = {}
 
@@ -61,24 +72,31 @@ class FakePackStore:
     def draft_binding(self, statement_digest):
         return copy.deepcopy(self.bindings.get(statement_digest))
 
+    @_atomic
     def bind_draft(self, statement_digest, binding):
         self.bindings.setdefault(statement_digest, {"binding": copy.deepcopy(binding), "signers": []})
         return self.draft_binding(statement_digest)
 
+    @_atomic
     def count_signer(self, statement_digest, binding, signer_id):
         held = self.bindings.get(statement_digest)
         if held is not None and held["binding"] == binding and signer_id not in held["signers"]:
             held["signers"].append(signer_id)
         return self.draft_binding(statement_digest)
 
+    def get_record(self, publish_id):
+        return copy.deepcopy(self.records.get(publish_id))
+
+    @_atomic
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)
         if (json.loads(cur)["indexSeq"] if cur else 0) != expected_seq or request_id in self.requests:
             raise RuntimeError("conflict")
+        self.records[record["publishId"]] = copy.deepcopy(record)  # before the index: reads take no lock here
         self.indexes[country] = index_bytes
-        self.records[record["publishId"]] = copy.deepcopy(record)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
+    @_atomic
     def commit_change(self, country, expected_seq, change_record, index_bytes, request_id, fingerprint, result):
         cur = self.indexes.get(country)
         if (json.loads(cur)["indexSeq"] if cur else 0) != expected_seq or request_id in self.requests:
@@ -86,3 +104,22 @@ class FakePackStore:
         self.indexes[country] = index_bytes
         self.change_records[change_record["id"]] = copy.deepcopy(change_record)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+
+
+class FakeDraftStore:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+
+    def get(self, draft_id):
+        return copy.deepcopy(self.rows.get(draft_id))
+
+    def all(self):
+        return [copy.deepcopy(r) for r in self.rows.values()]
+
+    @_atomic
+    def put(self, expected_seq, row):
+        cur = self.rows.get(row.draft_id)
+        if (cur.seq if cur else 0) != expected_seq:
+            raise DraftConflict
+        self.rows[row.draft_id] = copy.deepcopy(row)

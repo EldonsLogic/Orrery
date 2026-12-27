@@ -77,7 +77,7 @@ def test_a_draft_made_by_hand_is_refused_where_the_constructor_would_not_make_it
     w = World()
     d = by_hand(w.draft(), **BY_HAND[what](w.draft()))
     for call in (lambda: w.sign(d, ACC, "market_accountant"),
-                 lambda: w.pub.publish("req-1", d, [], Actor(FDR, "tok:1"))):
+                 lambda: w.pub.publish("req-1", d, [], Actor(FDR, "tok-1"))):
         with pytest.raises(PublishError) as e:
             call()
         assert e.value.code == "PP-020"

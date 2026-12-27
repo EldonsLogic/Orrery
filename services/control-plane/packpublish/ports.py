@@ -3,7 +3,11 @@ verification, the SEC-008 AuditStore, the versioned pack store and the tenant re
 holds in-memory stand-ins for tests."""
 from __future__ import annotations
 
-from typing import Optional, Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Optional, Protocol
+
+if TYPE_CHECKING:
+    from .workflow import Draft
 
 
 class TrustedSigners(Protocol):
@@ -40,6 +44,9 @@ class PackStore(Protocol):
         """Atomic, in the same transaction scope. Add the signer once when the stored binding is this one, else change
         nothing. Return what is stored now. The workflow calls it only after the audit entry `country_pack.sign_off` of
         this signer is written: a signer in the store without that entry must not exist."""
+    def get_record(self, publish_id: str) -> Optional[dict]:
+        """The stored publish record, or None. Read only. Whoever sees a publish id in the index finds its record. The
+        desk's list asks once per published draft; the real store (CMP-054) may want to answer many at once."""
     def commit_publish(self, country: str, expected_seq: int, record: dict, index_bytes: bytes,
                        request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store record and index and the request."""
@@ -47,3 +54,46 @@ class PackStore(Protocol):
                       request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store the change record, the index
         and the request."""
+
+
+@dataclass(frozen=True)
+class Signed:
+    """One stored sign-off. Only `record` goes into the publish record; the other two decide whether it still counts."""
+    record: dict  # exactly what `PackPublisher.sign_off` returned
+    shown: str  # digest of everything the signer was shown (`stepup.shown_digest`)
+    session_version: int  # the signer's; ending that person's sessions moves it
+
+
+@dataclass(frozen=True)
+class DraftRow:
+    draft_id: str
+    seq: int  # 1 for a new draft, plus 1 on every write
+    draft: Draft
+    notes: tuple  # ((evidence id, the line a person reads), ...) sorted by id
+    sign_offs: tuple  # of Signed
+
+
+class DraftConflict(Exception):
+    """A `DraftStore` compare-and-set lost: nothing was written. Any other exception from `put` means the outcome is
+    unknown."""
+
+
+class DraftStore(Protocol):
+    """Drafts waiting for their sign-offs (ADR-0150). A published draft stays; its row is not written again. The desk
+    asks the index before it saves, but a publish can commit in between: the real store (CMP-054) refuses a `put` over a
+    row whose version and content the index holds, in the same transaction, with `DraftConflict`. The same for a new
+    draft whose version and content another row already has: the desk looks first, but two saves can cross."""
+
+    def get(self, draft_id: str) -> Optional[DraftRow]: ...
+    def all(self) -> list: ...
+    def put(self, expected_seq: int, row: DraftRow) -> None:
+        """Atomic compare-and-set on the whole row: write only when the stored `seq` (0 for none) is `expected_seq`,
+        else raise `DraftConflict`."""
+
+
+class StepUp(Protocol):
+    method: str  # what the record's `mfa.method` says: totp or webauthn
+
+    def spend(self, claims, ticket: str, binding: tuple) -> dict:
+        """Spend the single-use `ticket` for exactly this session and `binding` (action, target, digest) and return
+        {assertionRef, method, authTime} for the record. Raise when it does not pay for that."""

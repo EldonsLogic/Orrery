@@ -19,7 +19,7 @@ OTHER = {"another evidence id": {"evidence_refs": ({**EVIDENCE[0], "id": MORE["i
          "another review": {"review_ref": "review:sa:2"}}
 CASES = [(k, o) for k in KINDS for o in OTHER if (k, o) != ("scheduled", "another review")]
 WHO = {ACC: "market_accountant", FDR: "founder"}
-ACTOR = Actor(FDR, "tok:1")
+ACTOR = Actor(FDR, "tok-1")
 
 
 def refused(code, call):

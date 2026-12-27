@@ -2,7 +2,8 @@
 
 draft -> diff -> two sign-offs -> publish (record plus next index entry), and a one-founder rollback that the pin
 registry carries out.
-Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing. The workflow
+Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing, except that a last
+write without a clear answer may have landed (`PP-041`; `PP-031` in `apply_change`). The workflow
 moves and signs data; it never computes, converts or interprets a tax value (ADR-0031). Contract:
 contracts/country-pack-store.md."""
 from __future__ import annotations
@@ -15,7 +16,7 @@ from datetime import datetime
 from typing import Callable
 
 from . import canon
-from .canon import DIGEST_RE, REF_RE, SUBJECT_RE, canonical, digest
+from .canon import DIGEST_RE, REF_RE, SUBJECT_RE, TOKEN_ID_RE, canonical, digest
 from .changerecord import validate_change_record
 from .errors import PublishError
 
@@ -27,7 +28,12 @@ ROLES = ("market_accountant", "founder")
 @dataclass(frozen=True)
 class Actor:
     subject: str  # staff-realm subject (never an email)
-    token_id: str
+    token_id: str  # the bare id identity gave the token: URL-safe base64
+
+    @property
+    def token_ref(self) -> str:
+        """The token id as a contract `ref`: a bare id can begin with `-` or `_` (about one in 32), a `ref` cannot."""
+        return "jti:" + self.token_id
 
 
 @dataclass(frozen=True)
@@ -222,6 +228,11 @@ class PackPublisher:
                 pass  # the refusal stands and says what to do; a request without an outcome does not count
             raise
 
+    def _check_counted(self, d: Draft, sign_offs: list) -> None:
+        """Both sign-offs are on record in the store, for exactly the references of this draft."""
+        self._check_binding(_port("PP-031", self.store.draft_binding, d.statement_digest), _references(d),
+                            [s["signerId"] for s in sign_offs])
+
     @staticmethod
     def _check_binding(held, want: dict, signers: list) -> None:
         """`held` is what the store has for this draft: the same references, and each of `signers` on record."""
@@ -274,9 +285,21 @@ class PackPublisher:
 
     # 4. publish ---------------------------------------------------------------------------------------------
     @_closed
-    def publish(self, request_id: str, draft: Draft, sign_offs: list, actor: Actor) -> dict:
-        """Returns {record, index, auditId, replayed}. Audit is written before the store changes (Q-656). Both sign-offs
-        have to be on record in the store for exactly these references."""
+    def check_publish(self, draft: Draft, sign_offs: list, actor: Actor) -> None:
+        """Every refusal `publish` can give before it writes, and nothing written: the desk asks before it takes a
+        step-up, so a publish that cannot work costs nobody a code (ADR-0150)."""
+        draft = self._recheck_draft(draft)
+        now = self._check_pair(draft, sign_offs, actor)
+        self._check_counted(draft, sign_offs)
+        raw = _port("PP-031", self.store.latest_index, draft.country)
+        self._next_index(draft, json.loads(raw) if raw else None, raw, "0" * 26, now)
+
+    @_closed
+    def publish(self, request_id: str, draft: Draft, sign_offs: list, actor: Actor, *, draft_id: str | None = None,
+                step_up_ref: str | None = None) -> dict:
+        """Returns {record, index, auditId, replayed}. Both sign-offs have to be on record in the store for
+        exactly these references. Audit is written before the store changes (Q-656) and names the desk's draft and the
+        publisher's own step-up when there are any. PP-041 means the commit gave no clear answer: it may have landed."""
         self._check_request_actor(request_id, actor)
         draft, sign_offs = copy.deepcopy((draft, sign_offs))  # one state for the request, the checks and the record
         try:
@@ -290,8 +313,7 @@ class PackPublisher:
             return done
         draft = self._recheck_draft(draft)
         now = self._check_pair(draft, sign_offs, actor)
-        self._check_binding(_port("PP-031", self.store.draft_binding, draft.statement_digest), _references(draft),
-                            [s["signerId"] for s in sign_offs])
+        self._check_counted(draft, sign_offs)
         raw = _port("PP-031", self.store.latest_index, draft.country)
         prev = json.loads(raw) if raw else None
         publish_id, audit_id = _derive_id(request_id, "publish"), "audit:" + _derive_id(request_id, "audit")
@@ -310,10 +332,11 @@ class PackPublisher:
         entry = {"action": "country_pack.publish", "at": record["publishedAt"], "countryCode": draft.country,
                  "packId": draft.pack_id, "version": draft.version, **_references(draft),
                  "publishId": publish_id, "indexSeq": index["indexSeq"],
-                 "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}}
+                 "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_ref}}
+        entry.update({k: v for k, v in (("draftId", draft_id), ("stepUpRef", step_up_ref)) if v is not None})
         _port("PP-030", self.audit.write, audit_id, entry)  # failure: refuse, index untouched
         result = {"record": record, "index": index, "auditId": audit_id, "replayed": False}
-        _port("PP-031", self.store.commit_publish, draft.country, index["indexSeq"] - 1, record,
+        _port("PP-041", self.store.commit_publish, draft.country, index["indexSeq"] - 1, record,
               canonical(index), request_id, fp, result)
         return copy.deepcopy(result)
 
@@ -332,7 +355,7 @@ class PackPublisher:
 
     def _check_request_actor(self, request_id, actor):
         _check(isinstance(request_id, str) and REF_RE.match(request_id) and isinstance(actor, Actor)
-               and SUBJECT_RE.match(actor.subject) and REF_RE.match(actor.token_id), "PP-001")
+               and SUBJECT_RE.match(actor.subject) and TOKEN_ID_RE.match(actor.token_id), "PP-001")
 
     def _replay(self, request_id, fp):
         prior = _port("PP-031", self.store.get_request, request_id)
@@ -377,7 +400,7 @@ class PackPublisher:
         return _port("PP-041", lambda: self.rollbacks.roll_back(
             request_id, tenant_id=tenant_id, country=country, to_version=target_version,
             expected_version=expected_version, step_up_ref=step_up_ref, reason_ref=reason_ref, approval_ref=approval_ref,
-            actor={"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}))
+            actor={"kind": "staff", "subject": actor.subject, "tokenId": actor.token_ref}))
 
     # 6. change records: withdrawal, floor raise, follow-up closure ----------------------------------------------
     @_closed
@@ -458,7 +481,7 @@ class PackPublisher:
         _port("PP-030", self.audit.write, audit_id, {
             "action": f"country_pack.change.{change.kind}", "at": rec["recordedAt"], "countryCode": change.country,
             "changeId": change_id, "target": dict(change.target), "indexSeq": index["indexSeq"],
-            "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_id}})
+            "actor": {"kind": "staff", "subject": actor.subject, "tokenId": actor.token_ref}})
         result = {"changeRecord": rec, "index": index, "auditId": audit_id, "replayed": False}
         _port("PP-031", self.store.commit_change, change.country, idx["indexSeq"], rec, canonical(index),
               request_id, fp, result)

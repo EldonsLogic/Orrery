@@ -16,6 +16,7 @@ from .constants import (
     K_CHAIN_LABEL,
     KEY_ID_MAX_BYTES,
     K_MAC_LABEL,
+    LATE_ROW_MAC_TAG,
     OPEN_ROW_MAC_TAG,
 )
 
@@ -130,6 +131,14 @@ def open_row_mac(
             be64(seq), lp(key_id), be64(reserved_units), chain, lp(intent_body),
         )
     )
+    return hmac.new(k_mac, msg, hashlib.sha256).digest()
+
+
+def late_row_mac(k_mac: bytes, *, instance_id: str, audit_id: str, phase: str, tenant_id: str, key_id: str,
+                 body: bytes) -> bytes:
+    """Section 1, the late-row MAC: `HMAC-SHA256(K_mac[key_id], lp("late") || lp(instance_id) || lp(audit_id) ||
+    lp(phase) || lp(tenant_id) || lp(key_id) || lp(body))`."""
+    msg = b"".join((lp(LATE_ROW_MAC_TAG), lp(instance_id), lp(audit_id), lp(phase), lp(tenant_id), lp(key_id), lp(body)))
     return hmac.new(k_mac, msg, hashlib.sha256).digest()
 
 

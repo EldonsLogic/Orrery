@@ -453,7 +453,7 @@
               "additionalProperties": false,
               "properties": {
                 "enabled": { "type": "boolean" },
-                "integration": { "$ref": "#/$defs/id", "description": "Integration id whose connector is a DSC-022 messaging connector (x-messaging-connectors: msg.meta_whatsapp, msg.meta_messenger, msg.sms; msg.meta_instagram is blocked for marketing until DSC-022 Q-724 closes), sending out (direction out or both; BP-MOD-005)." },
+                "integration": { "$ref": "#/$defs/id", "description": "Integration id whose connector is a DSC-022 messaging connector (x-messaging-connectors: msg.meta_whatsapp, msg.meta_messenger, msg.sms; msg.meta_instagram is blocked for marketing: replies only, ADR-0149), sending out (direction out or both; BP-MOD-005)." },
                 "templatesOnly": { "const": true, "default": true, "description": "Marketing messages use provider-approved templates only." }
               },
               "if": { "properties": { "enabled": { "const": true } } },

@@ -1121,7 +1121,9 @@ class TestStockOnHandFixedInPlace(UndoSite):
             self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
             with mock.patch.object(FrappeRuntimeBackend, "legacy_report_refusal", return_value=None):
                 out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_read_fails")
-        self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("compensated", "engine_unavailable", "ready"))
+        # slice B: the readiness check now reads the report too (a person's change, before step 1), so the failed read
+        # stops the apply there, before any step ran (it was `compensated` after step 1 before)
+        self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("failed_clean", "engine_unavailable", "ready"))
         self.assertEqual(self.report_doc(), before)
 
     def test_a_report_with_an_entity_never_drops_it(self) -> None:

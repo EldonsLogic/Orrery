@@ -1573,6 +1573,8 @@ class ChangeEngineAdapter:
             )
             if reason is None and self.frappe_backend is not None and kind == "field.add":
                 reason = self.frappe_backend.inspect_step_plan(site.tenant_id, step, held is not None)
+            if reason is None and kind == "report.upsert" and self._legacy_report(site, step) is None:
+                reason = self._report_plan_reason(site, step)  # BPL-033 slice B (Q-960): a person's change, before apply
             if reason and reason[0] == "blocked":
                 return "blocked", reason[1], ddl
             if reason:
@@ -1583,6 +1585,9 @@ class ChangeEngineAdapter:
             unbuilt_code = self._unbuilt_code(step, elem)  # BPL-033: judged on the element the record holds
             if unbuilt_code:
                 return "blocked", unbuilt_code, ddl
+            report_reason = self._report_plan_reason(site, step) if kind == "report.disable" else None
+            if report_reason:  # BPL-033 slice B (Q-960): a report a person changed, switched off or deleted
+                return report_reason[0], report_reason[1], ddl
             if kind == "role.disable":
                 members = self.store.get_members(site.tenant_id)
                 if any(segs[1] in m["roleIds"] and m["status"] == "active" for m in members.values()):
@@ -1611,6 +1616,13 @@ class ChangeEngineAdapter:
         if not callable(inspect) or not kind.startswith(("field.", "relation.")):
             return None
         return inspect(site.tenant_id, step) if kind.endswith((".add", "set_property", "quarantine")) else None
+
+    def _report_plan_reason(self, site: SiteRecord, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice B (Q-960 option 1): the engine backend's plan answer for a report step, read on the engine with
+        execute's own check (`inspect_report_plan`): a report a person changed since our last write, one we did not make,
+        or one deleted by hand is blocked before the apply. None with no such backend."""
+        inspect = getattr(self.frappe_backend, "inspect_report_plan", None) if self.frappe_backend is not None else None
+        return inspect(site.tenant_id, step) if callable(inspect) else None
 
     def _engine_holds_value(self, site: SiteRecord, step: dict[str, Any]) -> bool:
         """BPL-033 fix round 1 (M4): the engine backend's read of whether the engine field already holds the value a

@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import uuid
@@ -48,7 +49,7 @@ from change_engine.guarded_apply.property_setter_engine import (
     execute_field_order_deployment,
     execute_property_setter_deployment,
 )
-from change_engine.guarded_apply.report_engine import execute_report_deployment
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
 from change_engine.guarded_apply.policy_store import PolicyStore
@@ -58,13 +59,20 @@ from change_engine.guarded_apply.schema_reconciler import (
     IdempotencyConflictError,
     LockTimeoutError,
     SessionDiscardedError,
+    acquire_scoped_locks,
+    begin_fresh_read_view_checked,
+    compute_canonical_payload_hash,
     execute_single_field_deployment,
+    release_scoped_locks,
+    set_lock_wait_timeout_checked,
 )
 from change_engine.guarded_apply.workflow_engine import (
     TERMINAL_REJECT_STATE_NAMES,
     execute_workflow_deployment,
 )
 from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
+
+logger = logging.getLogger(__name__)
 
 
 COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
@@ -526,6 +534,14 @@ class _FieldDeploymentAdapter(FrappeDeploymentAdapter):
                 raise DurableEvidenceError("no place for the field order stamp")
             outcome_record = {**outcome_record, "outcome": {**outcome, FIELD_ORDER_SEQ_KEY: self.field_order_seq}}
         super().persist_final_outcome_and_audit(deployment_id, outcome_record)
+
+    # BPL-033 slice B: set on the adapter the plan and readiness read reports with (`_report_reader`): those reads run only
+    # once the audit table exists, and never send its CREATE (a schema statement, which also commits).
+    audit_reads_only: bool = False
+
+    def _ensure_audit_table(self) -> None:
+        if not self.audit_reads_only:
+            super()._ensure_audit_table()
 
     # BPL-033 slice 5 B: set by `_write_field_order` before it calls the guarded writer. The check runs under the locks
     # after the writer's baseline read (a refusal there writes nothing); the base is what the backend read first, read
@@ -1036,6 +1052,12 @@ class FrappeRuntimeBackend:
             site_resolver=self.site_resolver,
         )
 
+    def _report_reader(self, f: Any) -> FrappeDeploymentAdapter:
+        """BPL-033 slice B: the deployment adapter the plan and readiness read report rows with; read-only."""
+        dep = self._deployment_adapter(f)
+        dep.audit_reads_only = True  # type: ignore[attr-defined]
+        return dep
+
     def _ensure_state_table(self, f: Any) -> None:
         f.db.sql(
             """
@@ -1489,6 +1511,144 @@ class FrappeRuntimeBackend:
             return None
         return rep_id
 
+    def _report_write_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None) -> str | None:
+        """BPL-033 slice B (Q-960 option 1, both founders 2026-12-24: stop before anything is written and say so): why the
+        plan path may not write the report the engine holds now (`row`; None when there is none), or None. One source for
+        the plan, readiness, the step before any write and the step again under the report engine's locks:
+        - a report we did not make: `protected_subject` (slice 4, `_report_ours`);
+        - our report, no longer what our newest deployment of it left there: `report_changed`. The compare is the direct
+          door's (`report_differs_from_last_write`): Custom Role readers included, a hand switch-off or switch-on counts;
+        - our report whose deciding row recorded nothing to compare (written before slice 5 A): `report_unverifiable`
+          (the stricter reading, Q-960 and ADR-0161 are silent);
+        - no report, while a deployment of the adapter names it: no code of ours deletes a report, so a person did:
+          `report_changed`, never made again. A name no adapter deployment ever named is a new report.
+        Read-only. A failed read is a side-effect-free `engine_unavailable`."""
+        try:
+            if row is None:
+                if f.db.exists("Report", rep_id):
+                    raise LookupError("a read said no report for a report the engine holds")  # never taken for none
+                if not f.db.table_exists(self._AUDIT_TABLE):
+                    return None
+                return "report_changed" if dep.report_named_by_adapter(tenant_id, rep_id) is not False else None
+            if not self._report_ours(f, tenant_id, row):
+                return "protected_subject"
+            differs = dep.report_differs_from_last_write(tenant_id, row)
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if differs is False:
+            return None
+        return "report_changed" if differs is True else "report_unverifiable"
+
+    def _refuse_report(self, reason: str, rep_id: str = "") -> FrappeBackendError:
+        """The refusal for a `_report_write_refusal` reason. On the wire it is `protected_subject` with the step's
+        number (the step names the report): the contract's plan reason codes are a closed list (engine-adapter.md 5.4).
+        `report_changed` and `report_unverifiable` (the direct door's codes, ADR-0161) go to the internal log with the
+        report id, and stay on the error as `report_reason`, until a contract change adds a code for them."""
+        logger.warning("report step refused before any write: %s (%s)", reason, rep_id)
+        exc = self._refuse("protected_subject")
+        exc.report_reason = reason  # type: ignore[attr-defined]
+        return exc
+
+    def _report_step_refusal(self, f: Any, dep: Any, tenant_id: str, step: dict[str, Any]) -> str | None:
+        """The `_report_write_refusal` of a `report.upsert` or `report.disable` as execute will judge it, read now; None for
+        any other step. A legacy fix in place is judged by `legacy_report_refusal` instead (the engine adapter never
+        asks for it). The enable of a legacy report (`_restorable_report`) is compared too, but one whose deciding row
+        recorded nothing passes, as accepted on #917 (Eldon's change 1): the old code stamped nothing."""
+        kind = step.get("kind")
+        if kind not in ("report.upsert", "report.disable"):
+            return None
+        rep_id = self._step_report_id(step) if kind == "report.upsert" else self._disabled_report_id(step)
+        row = self._read_report(f, rep_id)
+        if kind == "report.upsert" and unbuilt_definition_reason(step) and self._restorable_report(f, step):
+            return self._restorable_refusal(f, dep, tenant_id, rep_id, row)
+        return self._report_write_refusal(f, dep, tenant_id, rep_id, row)
+
+    def _restorable_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None) -> str | None:
+        """The enable of a legacy report (`_restorable_report`, accepted on #917): compared as it is, then, when that
+        fails, as it stood before it was switched off: a plan before slice B switched it off with no row, which reads
+        like a person's switch-off. Enabling it then puts back our last write and overwrites no content. A deciding
+        row that recorded nothing passes (the old code stamped nothing); the enable is then written unstamped."""
+        reason = self._report_write_refusal(f, dep, tenant_id, rep_id, row)
+        if reason in ("report_changed", "report_unverifiable") and row is not None:
+            reason = self._report_write_refusal(f, dep, tenant_id, rep_id, {**row, "disabled": 0})
+        return None if reason == "report_unverifiable" else reason
+
+    @staticmethod
+    def _disabled_report_id(step: dict[str, Any]) -> str:
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        return str(subject.get("id") or (segs[-1] if segs else ""))
+
+    def inspect_report_plan(self, tenant_id: str, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice B: the plan's answer for a report step, with execute's own check (`_report_step_refusal`), so a
+        plan never says "will apply" where the apply refuses for a person's change. Read-only."""
+        with self._site_session(tenant_id) as (f, _):
+            reason = self._report_step_refusal(f, self._report_reader(f), tenant_id, step)
+        if reason:
+            logger.warning("report step blocked at plan: %s (%s)", reason, step.get("pointer"))
+        return ("blocked", "protected_subject") if reason else None
+
+    def _switch_report(self, f: Any, dep: Any, tenant_id: str, rep_id: str, checked: dict[str, Any], disabled: int,
+                       *, stamp: bool = True) -> None:
+        """BPL-033 slice B: the plan path's raw writes to a report (`report.disable`, and the enable of a legacy report)
+        go through the report engine's order and leave a deployment row, so the next compare reads our true last write:
+        scoped locks on the report's type, a fresh read view, the type's hold, the check again under the locks, the
+        locked re-read (`report_changed`), the lock wait, an intent, the write, then an `APPLIED` row whose
+        `written_report` is the checked row switched, readers included (never a later re-read; none when `stamp` is
+        False: content nobody verified is never stamped as ours). Every refusal comes before the intent. Known gap: the
+        intent's commit releases the locked re-read's row lock, so a desk save landing between the intent and the write
+        is not refused; its content stays, and the stamp then differs from the row, so the next plan refuses (fail
+        closed)."""
+        doctype = str(checked.get("ref_doctype") or "")
+        dep_id = self._next_id("dep_rep")
+        held: list[str] = []
+        unavailable = FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        try:
+            if acquire_scoped_locks(dep, held, tenant_id, doctype, f"idemp-{dep_id}", 5) is not None:
+                raise unavailable
+            if begin_fresh_read_view_checked(dep):
+                raise unavailable
+            try:
+                if dep.is_target_in_recovery_required(tenant_id, doctype):
+                    raise FrappeBackendError("recovery_required", stage="execute", side_effect_free=True)
+                row = self._read_report(f, rep_id)
+                reason = (self._restorable_refusal(f, dep, tenant_id, rep_id, row) if disabled == 0
+                          else self._report_write_refusal(f, dep, tenant_id, rep_id, row))
+                moved = row is None or dep.report_changed(rep_id, row) or report_fingerprint(row) != report_fingerprint(checked)
+                readers = dep._custom_role_readers(rep_id)
+            except FrappeBackendError:
+                raise
+            except Exception as exc:
+                raise unavailable from exc
+            if reason:
+                raise self._refuse_report(reason, rep_id)
+            if moved:
+                raise self._refuse_report("report_changed", rep_id)
+            if not set_lock_wait_timeout_checked(dep, 5):
+                raise unavailable
+            written = {**report_fingerprint({**checked, "custom_role_readers": readers}), "disabled": disabled}
+            baseline = {"had_existing_report": True, "previous_report_name": rep_id, "deployed_report_name": rep_id,
+                        "previous_report_data": json.loads(json.dumps(checked, default=str))}
+            payload_hash = compute_canonical_payload_hash(tenant_id, doctype, {"report_name": rep_id, "disabled": disabled})
+            try:
+                dep.persist_prepare_and_audit_intent({
+                    "deployment_id": dep_id, "idempotency_key": f"idemp-{dep_id}", "payload_hash": payload_hash,
+                    "site_id": tenant_id, "doctype": doctype, "fieldname": None, "deployment_type": "report",
+                    "report_name": rep_id, "baseline_snapshot": baseline, "status": "PREPARED"})
+            except Exception as exc:
+                raise unavailable from exc
+            dep.set_report_disabled(rep_id, disabled)  # commits; a failure here leaves the intent as the hold
+            dep.wrote = True
+            outcome = {"deployment_id": dep_id, "status": "APPLIED", "success": True, "stage": "FINALIZE",
+                       "disposition": "REPORT_DISABLED_BY_PLAN" if disabled else "REPORT_ENABLED_BY_PLAN",
+                       "doctype": doctype, "report_name": rep_id, "baseline_snapshot": baseline,
+                       "written_report": written if stamp else None}
+            dep.persist_final_outcome_and_audit(dep_id, {"payload_hash": payload_hash, "outcome": outcome,
+                                                         "baseline_snapshot": baseline})
+            dep.clear_doctype_cache(doctype)
+        finally:
+            release_scoped_locks(dep, held)
+
     def _refuse_unheld_relation(self, f: Any, step: dict[str, Any]) -> None:
         """BPL-033 (#917 round 2): `relation.quarantine` of a reference the engine holds no field for (an inline reference
         on a mapped type is applied with nothing built) is refused before any write: hiding it would write property
@@ -1728,23 +1888,28 @@ class FrappeRuntimeBackend:
                     defn = params.get("definition") or {}
                     restorable = self._restorable_report(f, step) if unbuilt_definition_reason(step) else None
                     if restorable:
-                        # BPL-033: the engine still holds this report as it was; enable it, never deploy it on a type
-                        f.db.set_value("Report", restorable, "disabled", 0)
-                        if hasattr(f.db, "commit"):
-                            f.db.commit()
-                        dep.clear_doctype_cache(entity_to_doctype(self._NO_ENTITY_REPORT_TYPE))
+                        # BPL-033: the engine still holds this report as it was; enable it, never deploy it on a type.
+                        # Slice B: compared first and written with its deployment row (`_switch_report`).
+                        reason = self._report_step_refusal(f, dep, tenant_id, step)
+                        if reason:
+                            raise self._refuse_report(reason, restorable)
+                        row = self._read_report(f, restorable) or {}
+                        verified = self._report_write_refusal(f, dep, tenant_id, restorable, row) is None or (
+                            self._report_write_refusal(f, dep, tenant_id, restorable, {**row, "disabled": 0}) is None)
+                        self._switch_report(f, dep, tenant_id, restorable, row, 0, stamp=verified)
                     else:
                         self._deploy_report(f, dep, tenant_id, defn, legacy=legacy_report)
 
                 elif kind == "report.disable":
-                    rep_id = str(subject.get("id") or segs[-1])
-                    if hasattr(f.db, "exists") and f.db.exists("Report", rep_id):
-                        rep_dt = f.db.get_value("Report", rep_id, "ref_doctype") if hasattr(f.db, "get_value") else None
-                        f.db.set_value("Report", rep_id, "disabled", 1)
-                        if hasattr(f.db, "commit"):
-                            f.db.commit()
-                        if rep_dt:
-                            dep.clear_doctype_cache(str(rep_dt))
+                    # BPL-033 slice B: a report a person changed, switched off or deleted is refused before any write
+                    # (`_report_write_refusal`); our report is switched off with its deployment row (`_switch_report`).
+                    rep_id = self._disabled_report_id(step)
+                    reason = self._report_step_refusal(f, dep, tenant_id, step)
+                    if reason:
+                        raise self._refuse_report(reason, rep_id)
+                    row = self._read_report(f, rep_id)
+                    if row is not None:
+                        self._switch_report(f, dep, tenant_id, rep_id, row, 1)
 
                 elif kind == "role.upsert":
                     defn = params.get("definition")
@@ -2256,6 +2421,7 @@ class FrappeRuntimeBackend:
             if self._default_refusals(f, steps):  # fix round 2 (Eldon 18, 25): a default the engine would refuse
                 raise self._refuse("unsupported_value_type")
             made: set[tuple[str, str]] = set()  # fields an earlier step of this run adds (BPL-033 slice 2)
+            reports: set[str] = set()  # reports an earlier step of this run writes (slice B)
             for step in steps:
                 if named_subject_conflict(step):
                     raise self._refuse("definition_conflict")  # fix round 1 (H1): one report, workflow or role
@@ -2270,6 +2436,18 @@ class FrappeRuntimeBackend:
                     self._refuse_unplaced_field(f, tenant_id, step, made)  # slice 2: set_property on a field not ours
                     if self._step_field(step) not in made:
                         self._refuse_unheld_constraint(f, step)
+                if step.get("kind") in ("report.upsert", "report.disable"):
+                    rep_id = (self._step_report_id(step) if step["kind"] == "report.upsert"
+                              else self._disabled_report_id(step))
+                    # slice B: a person's change of our report since the plan, before step 1; the first step of the run
+                    # on it only (a later one meets what an earlier step wrote). The other reasons stay with the plan and
+                    # the step, as before this slice: a legacy fix in place, which has no stamp and may have no row of
+                    # ours, is judged at its step by `legacy_report_refusal`.
+                    reason = None if rep_id in reports else self._report_step_refusal(f, self._report_reader(f), tenant_id,
+                                                                                         step)
+                    reports.add(rep_id)
+                    if reason == "report_changed":
+                        raise self._refuse_report(reason, rep_id)
                 entity_id = _step_entity_id(step)
                 if (step.get("kind") == "entity.quarantine" and is_contract_mapped_entity(entity_id)
                         and self._doctype_exists(f, entity_to_doctype(entity_id))):
@@ -3001,8 +3179,10 @@ class FrappeRuntimeBackend:
         def check(row: Any) -> None:
             if legacy is not None:
                 reason = legacy_report_refusal(row, legacy)
-            else:  # slice 4 (#953 residual 3): a report the engine holds that we did not make is never overwritten
-                reason = "protected_subject" if isinstance(row, dict) and not self._report_ours(f, tenant_id, row) else None
+            else:  # slice 4 (#953 residual 3) and slice B (Q-960): not ours, or ours changed by a person since our write
+                reason = self._report_write_refusal(f, dep, tenant_id, report_id, row if isinstance(row, dict) else None)
+                if reason:
+                    raise self._refuse_report(reason, report_id)
             if reason:
                 raise self._refuse(reason)
 

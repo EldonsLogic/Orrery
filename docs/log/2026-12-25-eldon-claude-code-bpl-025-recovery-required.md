@@ -45,10 +45,18 @@ The engine adapter contract says that `recovery_required` also covers a site who
   5. `engine.py:501-541`: when the store holds a site that is blocked, the repair overwrites its damaged copy from the store; 5.6.5 says that the damaged copy of a blocked site is not deleted, and that a person saves it first.
   6. `frappe_backend.py:1255-1320`: no check for unknown keys, neither in the row nor in its parts; of the parts inside `config` only the names are checked, not the kind; `applied` is compared with `history`, not with `applied_ids`.
 
+## Review round 5 (2026-12-27, the answers of both founders and two contradictions that the partner's side named; words by claude-opus-5-6)
+- Q-1000 and Q-1001 are answered by both founders; the exact questions and answers with links stand in `docs/open-questions.md`. Q-1000: a person has to look first, not built yet, so the known limit stays in 5.6.5. Q-1001: 0.4.1.
+- Contract 5.3 said schema, integrity, versions. ADP-C-020, `services/blueprint/adapter/fake.py` and the engine adapter (on `main` and in #1047 at 02aa7f11) check the versions first, then the artifact limits, schema, integrity, engine target and eligibility. The text follows the code now; its reference for integrity is 9.1. That closes point 2 of the list in round 4.
+- Contract 5.6.5, a damaged copy at a site that the store holds: a proposal, marked as not in force, open for the partner as Q-1011. It would settle point 5 of the list in round 4.
+- ADR-0171 said that #1047 refuses every copy that holds what the adapter never writes. Unknown keys are not checked there; corrected.
+- `main` merged in without a conflict. Text only, no code.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
 - Security review by a different model, Eldon's line-by-line review, the partner's review.
 - The partner changes the code of #1047 to match 5.6.5 (order of the checks, meaning of damaged).
-- Both founders answer Q-1000 and Q-1001.
+- The partner answers Q-1011.
+- A later change builds the answer to Q-1000.

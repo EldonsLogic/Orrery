@@ -39,3 +39,6 @@ Unknown.
 
 ## Next step
 SEC-009: after both merges the host wiring, the number of servers, the key secret, the alert and the load test on a host.
+
+## 2026-12-27: Eldon's answer written down
+Tool and model: claude-code / claude-opus-5-6. Words only: ADR-0156 and Q-562 now carry Eldon's answer of 2026-12-26 as far as the table shown to Eldon names it; the rest stays open for Eldon. ADR-0156 stays Proposed.

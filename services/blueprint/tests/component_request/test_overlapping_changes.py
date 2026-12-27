@@ -158,6 +158,22 @@ def test_a_change_made_from_an_older_version_is_not_stored(change):
     assert len(s.get(RID)["tenants"]) == 1
 
 
+def test_nobody_gets_between_the_comparison_and_the_store(first):
+    s = in_review(first)
+    s._founders = lambda: FOUNDERS
+    stop = first.host(None)
+
+    class Records(dict):
+        def __setitem__(self, k, v):                            # compared, not yet stored: the started call stops here
+            stop()
+            super().__setitem__(k, v)
+    s._records, s._lock = Records(s._records), Lock(None)
+    first.start(lambda: s.approve(RID, SECOND, T3))
+    s._lock.sneak = first.go.set                                # goes on only when the other change waits for the lock
+    assert said(lambda: s.approve(RID, REVIEWER, T3)) == C.BAD_TRANSITION
+    assert first.finish() == "in_review" and by(s) == ["reviewer-c"]
+
+
 def test_two_first_requests_for_one_need_at_the_same_moment_keep_the_first():
     s, _ = build()
     s._lock = Lock(lambda: ask(s, gap(), T0))

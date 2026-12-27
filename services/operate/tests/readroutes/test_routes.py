@@ -1,4 +1,6 @@
 """OPR-046: report and department read routes (ADR-0126, contracts/report-routes.md). Tests written first."""
+import hashlib
+import hmac
 import json
 import math
 import re
@@ -9,7 +11,8 @@ import pytest
 
 from metrics import MetricService, default_registry
 from metrics.registry import MetricDef, invoice_count
-from rr_support import AR_REPORT, HOST, OTHER_HOST, REPORT, FailingStore, audit_events, call, inv
+from readroutes import SlotPool
+from rr_support import AR_REPORT, HOST, OTHER_HOST, REPORT, SECRET, FailingStore, audit_events, call, inv
 
 RUN = "/v1/reports/run"
 
@@ -139,13 +142,24 @@ def test_invalid_or_unreadable_definitions_are_not_listed(make_deps, world):
 
 def test_list_is_capped_at_100(make_deps, world):
     world.reports["t_acme"] = [dict(REPORT, id=f"r_{i:03d}") for i in range(150)]
-    assert len(body(call(make_deps()))["reports"]) == 100
+    deps = make_deps()
+    assert len(body(call(deps))["reports"]) == 100
+    assert deps.counter.total("/v1/reports", "list_cut") == 1  # operations sees that reports are missing
+    assert body(call(deps))["more"] is True  # and so does the reader
+
+
+def test_a_full_list_is_not_reported_as_cut(make_deps, world):
+    world.reports["t_acme"] = [dict(REPORT, id=f"r_{i:03d}") for i in range(100)]
+    deps = make_deps()
+    got = body(call(deps))
+    assert len(got["reports"]) == 100 and "more" not in got and deps.counter.total("/v1/reports", "list_cut") == 0
 
 
 def allow_list_registry():
     reg = default_registry()
     reg["sales.secret_count"] = MetricDef("sales.secret_count", "metrics.sales.secret_count", "count", "month",
-                                          ("document.issued",), (), frozenset({"owner"}), invoice_count)
+                                          ("document.issued",), (), frozenset({"owner"}), invoice_count,
+                                          ("sales_invoice",))
     return reg
 
 
@@ -188,6 +202,13 @@ def test_watermark_is_opaque_stable_and_changes_with_events(make_deps, world):
     other_key = make_deps(watermark_secret=b"z" * 32)
     world.events["t_acme"].pop()
     assert body(call(other_key, "POST", RUN, body=run_body()))["rows"][0]["watermark"] != first
+
+def test_a_watermark_of_the_old_counting_rule_never_matches(make_deps):
+    """ADR-0172: the same events can give another figure now, so a mark from before must not say that nothing changed."""
+    row = body(call(make_deps(), "POST", RUN, body=run_body()))["rows"][0]
+    key = hmac.new(SECRET, b"seshna/report-routes/watermark/v1\x00t_acme", hashlib.sha256).digest()
+    before = hmac.new(key, f"{row['metric_id']}\x002".encode(), hashlib.sha256).digest()  # two events
+    assert row["watermark"] != int.from_bytes(before[:8], "big") & (2 ** 53 - 1)
 
 
 @pytest.mark.parametrize("report_id", ["nope", "receivables"])  # unknown, and real but not visible to the owner
@@ -401,7 +422,7 @@ def test_cross_tenant_event_is_500_and_alerted(make_deps, world):
     assert deps.counter.total("/v1/departments/{id}", "cross_tenant_event") == 1
 
 
-@pytest.mark.parametrize("missing", ["verifier", "resolve_tenant", "reports", "tenant_profile", "metrics",
+@pytest.mark.parametrize("missing", ["verifier", "resolve_tenant", "reports", "blueprint", "tenant_profile", "metrics",
                                      "limiter", "audit", "counter", "slots", "watermark_secret"])
 def test_missing_dependency_fails_closed(make_deps, missing):
     deps = make_deps(**{missing: None})
@@ -476,15 +497,15 @@ def test_no_answer_names_the_engine(make_deps):
 
 # ---- review fixes (PR 803): unexpected failure after a verified session, closed display values ---------------------
 
-class NoRolesMetrics(MetricService):
-    """A registry definition that lacks `roles`: the department home hits an unexpected KeyError."""
+class BrokenSlots(SlotPool):
+    """The department home hits an unexpected KeyError after it has read the setup and the metrics."""
 
-    def definition(self, principal, metric_id):
-        return {k: v for k, v in super().definition(principal, metric_id).items() if k != "roles"}
+    def submit(self, tenant_id, fn):
+        raise KeyError("150.55")
 
 
 def test_unexpected_failure_after_verified_session_is_audited_as_refused_other_with_no_data(make_deps, world):
-    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load))
+    deps = make_deps(slots=BrokenSlots(per_tenant=4, process=16))
     res = call(deps, path="/v1/departments/sales")
     assert (res.status, body(res)) == (500, {"code": "other"})
     events = audit_events(deps)
@@ -497,7 +518,7 @@ def test_unexpected_failure_after_verified_session_is_audited_as_refused_other_w
 
 
 def test_unexpected_failure_with_audit_down_still_answers_a_plain_refusal(make_deps, world):
-    deps = make_deps(metrics=NoRolesMetrics(default_registry(), world.load), audit=FailingStore())
+    deps = make_deps(slots=BrokenSlots(per_tenant=4, process=16), audit=FailingStore())
     res = call(deps, path="/v1/departments/sales")
     assert (res.status, body(res)) == (500, {"code": "other"})
     assert deps.counter.total("/v1/departments/{id}", "audit_failed") == 1

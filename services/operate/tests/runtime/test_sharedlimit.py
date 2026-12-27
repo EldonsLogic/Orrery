@@ -4,6 +4,7 @@ import math
 import multiprocessing
 import threading
 import time
+from types import SimpleNamespace
 
 import evstream  # noqa: F401  on the path via conftest; a missing package fails, never skips
 import pytest
@@ -18,6 +19,7 @@ SECRET = b"k" * 32
 USER2 = (RateRule("turn", "user", 60, 2),)
 FAR = 3600.0  # sync by hand
 DAY = 86400.0
+LONG = 60.0  # more than any step here takes on any machine: whoever waits this long is held up, not slow
 
 
 class Clock:
@@ -527,28 +529,37 @@ def reason_after(lim, tries):
     return reason(lim)
 
 
-def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers():
-    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), wait_s=5.0, rest_s=0.5)
+def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers(monkeypatch):
+    """The time that the store rests passes only when the test says so, so a slow machine neither ends it early nor adds a
+    second try."""
+    now = [100.0]
+    monkeypatch.setattr(sharedlimit, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(sharedlimit, "MAX_STORE_WAIT_S", LONG)
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), wait_s=LONG, rest_s=0.5)
     store.mode = down
     assert admitted([lim], 10) == 10
     gate, tried = threading.Event(), []
 
     def slow(*a):
         tried.append(1)
-        gate.wait(30)
+        gate.wait()
         return store.inner.take(*a)
     store.mode = slow
     lim.admit("turn", "t_a", "u_1")
     assert tried == []  # it rests
-    time.sleep(0.5)
-    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", f"t_{i}", "u_1")) for i in range(10)]
-    [t.start() for t in ts]
-    end = time.monotonic() + 30
-    while (sum(t.is_alive() for t in ts) > 1 or not tried) and time.monotonic() < end:
-        time.sleep(0.005)
-    assert len(tried) == 1  # the other nine did not wait for it
-    gate.set()
-    [t.join() for t in ts]
+    now[0] += 0.5
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", f"t_{i}", "u_1"), daemon=True) for i in range(10)]
+    try:
+        [t.start() for t in ts]
+        end = time.monotonic() + LONG / 2
+        while (not tried or sum(t.is_alive() for t in ts) > 1) and time.monotonic() < end:
+            time.sleep(0.005)
+        assert len(tried) == 1
+        assert sum(t.is_alive() for t in ts) == 1  # the other nine did not wait for it
+    finally:
+        gate.set()
+    [t.join(LONG) for t in ts]
+    assert not any(t.is_alive() for t in ts)  # all return
     before = len(store.inner.calls)
     assert admitted([lim], 5) == 5 and len(store.inner.calls) == before + 5
 

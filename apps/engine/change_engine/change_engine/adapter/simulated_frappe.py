@@ -24,6 +24,10 @@ class SimulatedPermissionError(PermissionError):
     """Equivalent to frappe.PermissionError for T36 and DocPerm checks."""
 
 
+class SimulatedIncorrectSitePath(RuntimeError):
+    """Equivalent to frappe.IncorrectSitePath: the site has no folder, so it does not exist (ERP-022)."""
+
+
 class SimulatedColumnDesc(dict):
     def __init__(self, name: str, type: str, default: Any = None, index: int = 0, unique: int = 0) -> None:
         super().__init__(name=name, type=type, default=default, index=int(bool(index)), unique=int(bool(unique)))
@@ -302,7 +306,7 @@ class SimulatedSiteDB:
         if doctype == "Custom Field":
             return f"{data['dt']}-{data['fieldname']}"
         if doctype == "Property Setter":
-            return f"{data['doc_type']}-{data.get('field_name') or ''}-{data['property']}"
+            return f"{data['doc_type']}-{data.get('field_name') or 'main'}-{data['property']}"  # the engine's autoname
         if doctype == "User":
             return str(data.get("email") or data.get("name"))
         if doctype == "Role":
@@ -486,6 +490,11 @@ class SimulatedFrappeDB:
                 return {f: match.get(f) for f in fieldname}
             return tuple(match.get(f) for f in fieldname)
         return match.get(fieldname)
+
+    def get_values(self, doctype: str, filters: dict[str, Any], fieldname: list[str], for_update: bool = False) -> list[tuple]:
+        """Every matching row as a tuple of `fieldname` (the engine's `db.get_values`; `for_update`: one session here)."""
+        rows = self._site.rows.get(f"tab{doctype}", {}).values()
+        return [tuple(r.get(f) for f in fieldname) for r in rows if all(r.get(k) == v for k, v in filters.items())]
 
     def set_value(self, doctype: str, name: str, fieldname: str, value: Any) -> None:
         site = self._site
@@ -757,6 +766,58 @@ class SimulatedFrappeDB:
         return None
 
 
+def _sort_fields(fields: list[dict[str, Any]], field_order: Any) -> list[dict[str, Any]]:
+    """BPL-033 slice 5 B: the engine's own field sort (frappe v15.131.0 model/meta.py:476-541 `sort_fields` and :916-938),
+    copied rule for rule: a type-level `field_order` setter first; a native field after the one before it; a custom
+    field after its `insert_after`, or at the top when it has none."""
+    names = {f["fieldname"]: f for f in fields}
+    order: list[str] = []
+    if field_order:
+        order = [n for n in json.loads(field_order) if n in names]
+        if len(order) == len(fields):
+            return [names[n] for n in order]
+        if fields and fields[0]["fieldname"] not in order:
+            prepend: list[str] = []
+            found = False
+            for n, fd in names.items():
+                if fd.get("is_custom_field"):
+                    break
+                if n in order:
+                    found = True
+                    break
+                prepend.append(n)
+            order = prepend + order if found else prepend
+    existing = set(order) if order else False
+    after: dict[str, list[str]] = {}
+    for i, fd in enumerate(fields):
+        n = fd["fieldname"]
+        if existing and n in existing:
+            continue
+        if not fd.get("is_custom_field"):
+            if existing:
+                after.setdefault(fields[i - 1]["fieldname"], []).append(n)
+            else:
+                order.append(n)
+        elif fd.get("insert_after"):
+            after.setdefault(fd["insert_after"], []).append(n)
+        else:
+            order.insert(0, n)
+    retry = True
+    while retry:
+        retry = False
+        for anchor in list(after):
+            if anchor not in order:
+                continue
+            at = order.index(anchor)
+            for n in after.pop(anchor):
+                at += 1
+                order.insert(at, n)
+            retry = True
+    for rest in after.values():
+        order.extend(rest)
+    return [names[n] for n in order]
+
+
 class SimulatedMeta:
     def __init__(self, site: SimulatedSiteDB, doctype: str) -> None:
         self._site = site
@@ -772,15 +833,18 @@ class SimulatedMeta:
             by_name[f["fieldname"]] = dict(f)
         for r in self._site.rows.get("tabCustom Field", {}).values():
             if r.get("dt") == doctype:
-                by_name[r["fieldname"]] = dict(r)
+                by_name[r["fieldname"]] = {**r, "is_custom_field": 1}
+        field_order = None
         for r in self._site.rows.get("tabProperty Setter", {}).values():
-            if r.get("doc_type") == doctype and r.get("field_name") in by_name:
+            if r.get("doc_type") == doctype and r.get("doctype_or_field") == "DocType" and r.get("property") == "field_order":
+                field_order = r.get("value")
+            elif r.get("doc_type") == doctype and r.get("field_name") in by_name:
                 prop = r["property"]
                 val = r["value"]
                 if prop in ("permlevel", "hidden", "reqd", "read_only"):
                     val = int(val)
                 by_name[r["field_name"]][prop] = val
-        return [SimpleNamespace(**fd) for fd in by_name.values()]
+        return [SimpleNamespace(**fd) for fd in _sort_fields(list(by_name.values()), field_order)]
 
     @property
     def fields(self) -> list[SimpleNamespace]:
@@ -797,6 +861,7 @@ class SimulatedFrappeRuntime:
     """Thread/instance-local Frappe runtime simulator supporting multi-site isolation."""
 
     PermissionError = SimulatedPermissionError
+    IncorrectSitePath = SimulatedIncorrectSitePath
 
     def __init__(self) -> None:
         self.sites: dict[str, SimulatedSiteDB] = {}
@@ -806,8 +871,10 @@ class SimulatedFrappeRuntime:
 
     def current_site_db(self) -> SimulatedSiteDB:
         site_name = self.local.site
-        if not site_name or site_name not in self.sites:
+        if not site_name:
             raise RuntimeError(f"Unknown or unconnected site: {site_name}")
+        if site_name not in self.sites:  # as the engine: a site with no folder does not exist
+            raise SimulatedIncorrectSitePath(f"Unknown or unconnected site: {site_name}")
         return self.sites[site_name]
 
     def ensure_site(self, site_name: str) -> SimulatedSiteDB:
@@ -822,7 +889,7 @@ class SimulatedFrappeRuntime:
         if site:
             self.local.site = site
         if self.local.site not in self.sites:
-            raise RuntimeError(f"Site not initialized: {self.local.site}")
+            raise SimulatedIncorrectSitePath(f"Site not initialized: {self.local.site}")
 
     def destroy(self) -> None:
         self.local.site = None
@@ -911,11 +978,13 @@ class SimulatedFrappeRuntime:
         payload = dict(args if isinstance(args, dict) else kwargs)
         doc = {
             "doctype": "Property Setter",
+            "doctype_or_field": payload.get("doctype_or_field") or "DocField",
             "doc_type": payload["doctype"],
             "field_name": payload.get("fieldname"),
             "property": payload["property"],
             "value": payload["value"],
             "property_type": payload.get("property_type", "Data"),
+            "is_system_generated": int(kwargs.get("is_system_generated", 1)),
         }
         return self.get_doc(doc).insert(ignore_permissions=True)
 

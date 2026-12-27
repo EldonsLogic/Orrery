@@ -12,6 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 import os
 import sqlite3
+import stat
 from typing import Any, Callable, Iterator, NamedTuple, NoReturn
 import urllib.parse
 
@@ -57,6 +58,9 @@ class ReadCalls:
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
+                again = self._find_main_file()  # #1044 L1: `connect` follows a link put in after the look above;
+                if (again.st_dev, again.st_ino) != self._main_file_id:  # looked at again before SQLite reads
+                    self._main_file_replaced()
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
                 conn.execute("BEGIN")
@@ -72,11 +76,13 @@ class ReadCalls:
         of one of 0 or 1 byte, also on a read-only connection. By `stat` only: opening and closing the file here would
         end the locks of the writer's connection."""
         try:
-            found = os.stat(self.path)
+            found = os.stat(self.path, follow_symlinks=False)
         except FileNotFoundError:
             self._main_file_lost("gone")
         except OSError as exc:
-            raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
+            raise MainFileUnseen.of("the database file", exc) from exc
+        if stat.S_ISLNK(found.st_mode):  # #1034 item 3: never followed; another file, not a cut one
+            self._main_file_replaced()
         if found.st_size < self._page_bytes:
             self._main_file_lost(f"only {found.st_size} bytes long")
         self._main_file_paged = False
@@ -233,12 +239,29 @@ class ReadCalls:
         return self._read("units_per_tenant", count, key_missing=True)
 
     def late_rows(self) -> int:
-        """6.6: the rows of the late file, which holds rows of the `tenant` file only (1). It is not built (TX10): 0
-        while there is none, and an error while there is one, or where nobody can tell. It also answers in a file that
-        has failed, which is when late rows are written."""
+        """6.6: the rows that this run wrote into the late file (TX10), which holds rows of the `tenant` file only (1).
+        Counted in memory, never by opening the file: 0 while there is none; an error while there is one that this run
+        did not create (from an earlier run, or another writer's), or where nobody can tell. It also answers in a file
+        that has failed, which is when late rows are written.
+
+        #1112 L5 (spec 5.4, "Reads off the lock"): never takes the writer lock, so a pager called while TX10 holds it
+        can call this. It reads what TX10 sets under that lock: `_late_unresolved` is set before anything is counted
+        and cleared only after the look after COMMIT, and `_late_written` grows under the buffer mutex. Read in the
+        instant between the late file's create and its pin, it may say "cannot be counted" (an error, never a
+        number)."""
         if self._lock_fd is None or self.state == STATE_FENCED:  # the directory may be another writer's now
             raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+        with self._ledger.mutex:
+            unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+        if unresolved:  # a TX10 COMMIT whose result is not known, or whose look after it has not passed
+            raise SpoolError("the rows of the late file cannot be counted")
+        if pinned:
+            return written
         if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
+            with self._ledger.mutex:  # or created by TX10 since the read above: looked at once more
+                unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+            if pinned and not unresolved:
+                return written
             raise SpoolError("the rows of the late file cannot be counted")
         try:
             os.stat(self.path)  # without the volume every file looks absent

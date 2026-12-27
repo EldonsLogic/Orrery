@@ -49,6 +49,21 @@ class Notification:
     params: dict = field(default_factory=dict)
     audience_subjects: tuple = ()
     audience_roles: tuple = ()
+    entity: str = ""  # the Blueprint entity of the record, for the authorizer; never sent
+
+
+@dataclass(frozen=True)
+class Unresolved:
+    """Stands in a feed's answer for an event whose content could not be looked up. It carries the position only:
+    whose it is and what it says are not known. The stream shows nothing for it and asks again (ADR-0097 item 4).
+    `asked`: False when nobody was asked, because calls of others hang; that does not count as a try."""
+    seq: int
+    asked: bool = True
+
+
+class NameChanged(Exception):
+    """Raised by the authorizer: this person may read the record and its name, but the record has another name than the
+    one the item was looked up with. No fault and not a no: the next poll looks the item up again."""
 
 
 class NotificationFeed(Protocol):
@@ -62,7 +77,8 @@ class NotificationFeed(Protocol):
 
     A feed that skips events (see `outbox.py`) may also offer `read_page(principal, surfaces, cursor, limit) ->
     (items, scanned_to)`, used instead of `read`: with no cursor it returns at most the newest `limit` items, and
-    the stream continues from `scanned_to`."""
+    the stream continues from `scanned_to`. Such a feed puts an `Unresolved` in the place of an event it could not
+    look up, with `scanned_to` before it."""
 
     def read(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> Iterable[Notification]:
         """Return notifications with seq greater than the cursor, oldest first."""
@@ -83,6 +99,8 @@ def clean_text(v: str) -> str:
 
 def message_for(key: str, locale: str, params: dict) -> str:
     text = _catalog().get("ar" if locale == "ar" else "en", {}).get(key, "")
+    if not params.get("name"):  # hidden from this person, or a removal: no empty brackets, no colon with nothing after
+        text = text.replace(": {name}", "").replace(" ({name})", "")
     # one pass over the template, so a param value that looks like "{count}" is never substituted again
     text = re.sub(r"\{(\w+)\}", lambda m: str(params.get(m.group(1), "")) if m.group(1) in ALLOWED_PARAMS else "", text)
     return text.replace("{", "").replace("}", "")

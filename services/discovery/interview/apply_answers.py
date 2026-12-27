@@ -9,6 +9,7 @@ the e-invoicing environment are never removed or changed here: tax records and t
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -17,11 +18,15 @@ from typing import Any, Callable
 class Applied:
     blueprint: dict
     applied: tuple  # question ids whose answer is in the draft (including "yes, keep it")
-    held: tuple     # question ids a person must look at; the draft keeps the template value
+    held: tuple     # question ids a person must look at; the draft keeps the template value, or a stricter limit (`_Stricter`)
 
 
 class _Held(Exception):
     """This answer cannot go into the draft by rule."""
+
+
+class _Stricter(_Held):
+    """The draft now holds the next stricter limit it can hold, and a person adds the owner's own."""
 
 
 def _get(items: list, ident: str) -> dict:
@@ -31,8 +36,13 @@ def _get(items: list, ident: str) -> dict:
     raise _Held(ident)
 
 
-def _number(v: Any) -> Any:
-    return int(v) if isinstance(v, float) and v.is_integer() else v
+def _number(v: Any, field: str) -> Any:
+    """A whole number: the plan holds no fractions (its digest refuses them), so a person takes over anything else."""
+    if isinstance(v, float):
+        if not v.is_integer():
+            raise _Held(field)
+        return int(v)
+    return v
 
 
 def _drop_shortcuts(role: dict, transitions: set) -> None:
@@ -42,13 +52,17 @@ def _drop_shortcuts(role: dict, transitions: set) -> None:
 
 
 def _limit(approval: str, flow: str, field: str) -> Callable:
-    """The approval and the workflow guards hold the same limit: they move together or the draft contradicts itself."""
+    """The approval and the workflow guards hold the same limit: they move together or the draft contradicts itself. The
+    draft holds whole numbers, so a limit with a fraction becomes the one below it: never looser than what the owner said."""
     def put(bp: dict, v: Any) -> None:
+        whole = math.floor(v) if isinstance(v, float) else v
         conditions = _get(bp["approvals"], approval)["conditions"]
         guards = [g for t in _get(bp["workflows"], flow)["transitions"] for g in t.get("guards", [])]
         for rule in (*conditions, *guards):
             if rule["field"] == field:
-                rule["value"] = _number(v)
+                rule["value"] = whole
+        if whole != v:
+            raise _Stricter(field)
     return put
 
 
@@ -58,7 +72,7 @@ def _default(field: str, *entities: str) -> Callable:
             f = _get(_get(bp["entities"], ident)["fields"], field)
             if "max" in f and v > f["max"]:  # the interview accepts longer terms than the field does
                 raise _Held(field)
-            f["default"] = _number(v)
+            f["default"] = _number(v, field)
     return put
 
 
@@ -221,9 +235,12 @@ def apply_answers(blueprint: dict, answers: dict) -> Applied:
                     DROP[qid](work)
             elif qid not in KEEP or value != KEEP[qid]:
                 raise _Held(qid)
+        except _Stricter:
+            held.append(qid)
         except _Held:
             held.append(qid)
             continue
+        else:
+            applied.append(qid)
         bp = work
-        applied.append(qid)
     return Applied(bp, tuple(q for q in answers if q in applied), tuple(q for q in answers if q in held))

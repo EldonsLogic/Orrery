@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from .errors import MetricError
 from .registry import _DIM_VALUE, MINOR_UNITS, EventList, parse_window, quantize
+from .rights import giving_roles
 
 MAX_CACHE_PER_TENANT = 64  # proposed (ADR-0126 item 16 (b)); least recently used evicted, for every caller
 
@@ -22,6 +23,8 @@ class Principal:
     tenant_id: str
     user_id: str
     role_ids: frozenset
+    # (role, record type) pairs from the live setup; only `rights.with_rights` sets it. None: no figure for this person.
+    reads: frozenset | None = None
 
 
 @dataclass(frozen=True)
@@ -31,8 +34,8 @@ class EventSnapshot:
     tenant_id: str
     events: tuple
     # Filled by the service only; `init=False` also keeps `dataclasses.replace` from copying them.
-    # times: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
-    times: dict = field(default_factory=dict, init=False, compare=False, repr=False)
+    # dates: the dates read so far, shared by its metrics. figures: (id, params) -> (definition, result).
+    dates: dict = field(default_factory=dict, init=False, compare=False, repr=False)
     figures: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
 
@@ -48,7 +51,7 @@ class MetricService:
         p = self._principal(principal)
         return [{"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
                  "dimensions": list(m.dimensions)}
-                for m in self._reg.values() if m.roles & p.role_ids]
+                for m in self._reg.values() if giving_roles(m, p)]
 
     def snapshot(self, principal) -> EventSnapshot:
         """Load the caller's tenant events once; a foreign event refuses MET-004 (never retryable)."""
@@ -74,7 +77,7 @@ class MetricService:
         request loads once for all its metrics. `cache=False` never writes the cache (caller-chosen parameters)."""
         p = self._principal(principal)
         m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
-        if m is None or not (m.roles & p.role_ids):
+        if m is None or not giving_roles(m, p):
             raise MetricError("MET-001")
         params = self._check_params(m, params)
         window = parse_window(m.grain, params)
@@ -90,7 +93,7 @@ class MetricService:
         made = snap.figures.get(key) if snap is not None and not cache else None
         known = made[1] if made and made[0] is m else None  # only this very definition's own figure
 
-        events, seen = EventList({} if snap is None else snap.times), set()
+        events, seen = EventList({} if snap is None else snap.dates), set()
         for e in source if known is None else ():
             if e.get("event_id") in seen or e.get("type") not in m.sources:
                 continue
@@ -142,7 +145,7 @@ class MetricService:
         """
         p = self._principal(principal)
         m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
-        if m is None or not (m.roles & p.role_ids):
+        if m is None or not giving_roles(m, p):
             raise MetricError("MET-001")
         return {"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
                 "dimensions": tuple(m.dimensions), "roles": frozenset(m.roles)}

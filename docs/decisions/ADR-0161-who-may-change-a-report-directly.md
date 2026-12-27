@@ -30,7 +30,8 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    undo door has one role set for every kind of change, so a Sales Manager can no longer undo a workflow, property
    or field change through it either (before slice D it could undo any of them, although it could never make one:
    those deployments need the same three roles, `AUTHORIZED_DEPLOYMENT_ROLES`). The two answers do not say so
-   expressly; that is an open question for both founders (kept as built until they answer).
+   expressly. The partner, asked for exactly this, on 2026-12-27: keep it as built ("10. A", typed in chat, passed on in
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8130412228); Eldon's answer is open.
 2. **Which reports the report door may touch.** A new report, or an existing report that is ours: made by a report
    deployment of this site under exactly that name, a non-standard Report Builder report in module "Change Engine"
    (`report_owned_here`); on exactly the call's record type; still what our newest deployment of it left there
@@ -87,7 +88,7 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    reading back exactly as before the hold, its `modified` and its content both: `revert_failed_clean`), the hold is
    given back with the guarded write: the answer is `FAILED_CLEAN` and the deployment is applied again, so the record
    type is not held. The given-back outcome keeps one line of the failed attempt (`failed_revert`: who, when, the
-   code; a later one replaces it), which a replay of the apply key shows like `reverted_by`. A hold whose
+   code; a later one replaces it); a replay of the apply key removes it, as it removes `reverted_by`. A hold whose
    own write raised may still have landed: the row is read again and, when this revert holds it (reason
    `revert_in_progress`, held from the status read under the lock), given back the same way; when it cannot be, the answer says held (`REVERT_HELD`, `revert_in_progress`). Still held
    (CE-SEC-016): a write that returned (also when the cache clear or the final record then failed), a discarded
@@ -126,7 +127,9 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   the session is then gone (discarded, or its lock lost), the answer says the hold was not recorded
   (`engine_unavailable`) although it may have landed, and the deployment may then be held; when the earlier version
   has the same content as the deployment's write, a restore that landed in the same second as the report's last save
-  is given back as `revert_failed_clean` (the report holds the same content either way); a report undo that crashed or lost
+  is given back as `revert_failed_clean` (the report holds the same content either way); a write that failed before writing is still
+  held, not given back, in two narrow cases (both fail closed): a person changed the report's Custom Role between the
+  undo's check and the failure, or the report's content cannot be read back while its row can; a report undo that crashed or lost
   its session after its hold still holds the type until the locked recovery path (CE-SEC-009) exists, so "never
   stuck" is not claimed; a change of the report's Custom Role takes no lock on the report's row, so one committed
   after the undo's locked read is not seen by it; the adapter's own plan switch writes `disabled` without the
@@ -139,8 +142,10 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct
   deployment whose stored outcome is missing or unreadable is not counted by the undo's later-deployment check (on its
   own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); the adapter's own `_report_ours` counts any applied `dep_rep_` row, the report
-  door's own ids included, so a plan can still change a report the report door made (a founders' question, kept as
-  it is); the texts are English only until a screen shows them.
+  door's own ids included, so a plan can still change a report the report door made. Open between the founders: the
+  partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
+  the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The next pull request of BPL-033 builds the
+  refusal and waits for the answer; the texts are English only until a screen shows them.
 - After an engine upgrade that adds a field to the report record, every direct change and undo of an older report
   answers `report_changed` for good; the way out is a new report under a new name (runbook adapter-recovery-required).
 - Plan row BPL-033 (no new row).

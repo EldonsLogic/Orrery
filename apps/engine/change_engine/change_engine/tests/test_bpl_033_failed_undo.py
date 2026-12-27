@@ -14,6 +14,7 @@ import time
 import types
 import unittest
 from datetime import datetime
+from unittest import mock
 
 from change_engine.api.endpoints import (
     FrappeDeploymentAdapter,
@@ -21,6 +22,7 @@ from change_engine.api.endpoints import (
     apply_report_change,
     revert_configuration_change,
 )
+from change_engine.guarded_apply import rollback_engine
 from change_engine.guarded_apply.rollback_engine import _clear_report_hold
 from change_engine.guarded_apply.report_engine import (
     ReportChangedSinceCheck,
@@ -504,6 +506,33 @@ class TestLiveReadBack(unittest.TestCase):
         out, sent = self.clear()
         self.assertEqual((out["status"], out["reason_code"]), ("FAILED_CLEAN", "revert_failed_clean"), out)
         self.assertEqual([(o["status"], o["failed_revert"]["code"]) for o in sent], [("APPLIED", "revert_failed_clean")])
+
+
+class TestTheFailedRevertLineAndAReplay(_ChangedReport):
+    """#1127 round 2 N1 and T1: the line names the session user and when; a replay of the apply key tells neither."""
+
+    def test_the_line_carries_the_session_user_and_a_replay_drops_it(self) -> None:
+        self.adapter.apply_report = lambda *_a, **_k: (_ for _ in ()).throw(ReportChangedSinceCheck(NAME))
+        session = types.SimpleNamespace(session=types.SimpleNamespace(user="owner@example.test"))
+        with mock.patch.object(rollback_engine, "frappe", session):
+            rb = self.revert("dep_rep_m6")
+        del self.adapter.apply_report
+        self.assertEqual(rb["reason_code"], "report_changed", rb)
+        self.assertNotIn("failed_revert", rb)
+        stored = self.adapter.audit_journal["dep_rep_m6"]["outcome"]
+        self.assertEqual((stored["failed_revert"]["by"], stored["failed_revert"]["code"]),
+                         ("owner@example.test", "report_changed"), stored)
+        replay = self.direct("dep_rep_m6", roles=("Auditor",))  # the in-memory store
+        self.assertEqual(replay["status"], "APPLIED", replay)
+        self.assertNotIn("failed_revert", replay)
+        # the live replay reads the row's own payload hash and its stored outcome (as the direct_reports test does)
+        stored_hash = self.adapter.audit_journal["dep_rep_m6"]["payload_hash"]
+        self.adapter.get_existing_deployment_by_idempotency = lambda *_a: {"payload_hash": stored_hash,
+                                                                           "outcome": dict(stored)}
+        replay = self.direct("dep_rep_m6", roles=("Auditor",))
+        self.assertEqual(replay["status"], "APPLIED", replay)
+        self.assertNotIn("failed_revert", replay)
+        self.assertNotIn("owner@example.test", json.dumps(replay, default=str))
 
 
 if __name__ == "__main__":

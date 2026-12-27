@@ -10,6 +10,7 @@ Implements ADR-001 (Rev 2.3) Section 8, Section 9, and Section 9.1:
 """
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Set, Union
 
@@ -80,6 +81,18 @@ MUTATOR_MISSING: Dict[str, Any] = {
 }
 
 
+# #979 M3: the ids the adapter gives its deployments (`FrappeRuntimeBackend._next_id`): `<prefix>_<32 hex>` since
+# 049c349cc, `<prefix>_<8 digits>` before. The direct endpoints' own default is 12 hex, so it never matches, and they refuse
+# a caller-picked id of this shape before any work (#1042 round 1, Low 3). Case-insensitive: the audit table's lookup by
+# id may be too.
+_ADAPTER_ID = re.compile(r"dep_(?:cf|ps|wf|rep|fo)_(?:[0-9a-f]{32}|[0-9]{8})", re.IGNORECASE)
+
+
+def adapter_made(deployment_id: Any) -> bool:
+    """True when the id has the shape of one the adapter made (`_ADAPTER_ID`)."""
+    return isinstance(deployment_id, str) and _ADAPTER_ID.fullmatch(deployment_id.strip()) is not None
+
+
 def inspection_failed(deployment_id: Any, start_time: float) -> Dict[str, Any]:
     """The fixed answer for a revert that failed before its first write: no exception text (CE-SEC-016 review)."""
     return {
@@ -114,25 +127,31 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
     (#979 M1, `report_role_missing`), or the record type, module, letter head or any other link (`report_link_missing`),
     because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
     failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
-    go on, also for a new report (disabled on the way back, unchecked)."""
+    go on. A new report (disabled on the way back; #1042 round 2) is checked for a later applied deployment first, then
+    for its recorded row (`report_unverifiable`, `report_changed`); it has no older version whose links could be gone."""
     baseline = record.get("baseline_snapshot") or {}
     previous = baseline.get("previous_report_data")
-    if not (baseline.get("had_existing_report") and previous):
-        return None
+    # #1042 round 2 (Eldon's items 1 and 2): the undo of a NEW report (it disables it) is checked too, the later
+    # deployments first, so a report the adapter changed after this one answers `report_newer_deployment`.
+    new = not (baseline.get("had_existing_report") and previous)
     outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
     written = record.get("written_report") or outcome.get("written_report")
     name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
-    current = db.get_report_state(name) if isinstance(written, dict) else None
-    if not isinstance(written, dict):
+    newer = new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id)
+    current = db.get_report_state(name) if isinstance(written, dict) and not newer else None
+    if newer:
+        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
+        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
+    elif not isinstance(written, dict):
         code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
         reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
     elif current is None or report_fingerprint(current) != written:
         code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
         reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
-    elif db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
+    elif not new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
         code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
         reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
-    elif gone := db.missing_report_links(previous):
+    elif not new and (gone := db.missing_report_links(previous)):
         if "roles" in gone:
             code, disposition = "report_role_missing", "REPORT_ROLE_MISSING"
             reason = "A reader role of the earlier report no longer exists; nothing was reverted."
@@ -359,9 +378,12 @@ def execute_rollback(
             }
         # Everything below acts on the record as seen under the lock: a copy, because the hold rewrites the stored one.
         record = dict(fresh)
-        if str(deployment_id).startswith("dep_fo_") or record.get("property_name") == FIELD_ORDER_PROPERTY:
-            # BPL-033 slice 5 B: a type's field order is the adapter's own step; it goes back only by the adapter's
-            # rollback (its compiled inverse and drift check), never by this endpoint. Refused before any hold.
+        if (str(deployment_id).startswith("dep_fo_") or adapter_made(deployment_id)
+                or adapter_made(record.get("deployment_id"))
+                or record.get("property_name") == FIELD_ORDER_PROPERTY):
+            # BPL-033 slice 5 B, and #979 M3 (Eldon, 2026-12-24, option 1): a change the adapter made (field, property,
+            # workflow, report, field order) goes back only by the adapter's own rollback, which asks for approval and
+            # keeps its record right; never by this endpoint. One rule for every kind, refused before any hold.
             return {
                 "deployment_id": deployment_id,
                 "status": "REJECTED",
@@ -369,7 +391,7 @@ def execute_rollback(
                 "stage": "INSPECT",
                 "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
                 "reason_code": "adapter_rollback_only",
-                "reason": "A field order is taken back by the change's own rollback, not by this endpoint.",
+                "reason": "A change the adapter made is taken back by the change's own rollback, not by this endpoint.",
                 "doctype": doctype,
                 "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
             }
@@ -489,9 +511,13 @@ def execute_rollback(
                 "execution_time_ms": execution_time_ms,
             }
 
-            # Marks audit status ROLLED_BACK
+            # Marks audit status ROLLED_BACK. #1042 round 2: the stored outcome of a disabling undo keeps what the
+            # deployment wrote, so the direct endpoint can tell our switched-off report from a person's
+            # (`report_differs_from_last_write`); the answer stays as it was.
             progress = "finalize"
-            persist(deployment_id, {"outcome": outcome})
+            kept = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+            stored = {**outcome, "written_report": kept} if disposition == "REPORT_DISABLED" and kept else outcome
+            persist(deployment_id, {"outcome": stored})
 
             return outcome
 

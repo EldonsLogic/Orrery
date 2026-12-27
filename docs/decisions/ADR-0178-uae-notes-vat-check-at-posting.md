@@ -2,7 +2,7 @@
 
 Status: Accepted
 Owner: partner
-Approved by: both founders, 2026-12-27, option A (the strict check). The partner, in chat, card 3 ("yes to #1111 with ADR-0178"): "3. A". Eldon: "Yes, approve #1111", in review https://github.com/EldonsLogic/Orrery/pull/1111#pullrequestreview-6522857230; by its own words a decision on the card, not a line-by-line read, and it switches nothing on. Still open for tax logic (ADR-0031): the accountant and the lawyer have not answered, so every UNVERIFIED reading below stays UNVERIFIED, and OPEN 1 and 2 (Consequences) stay open.
+Approved by: both founders, 2026-12-27, option A (the strict check). The partner, in chat, card 3 ("yes to #1111 with ADR-0178"): "3. A". Eldon: "Yes, approve #1111", relayed word for word by the coordinator of his side in review https://github.com/EldonsLogic/Orrery/pull/1111#pullrequestreview-6522857230; by its own words a decision on the card, not a line-by-line read, and it switches nothing on. The line-by-line read and the security review that an earlier version of this line listed as open are no longer open: under [ADR-0164](ADR-0164-risky-changes-off-until-an-outside-check.md) a review and a separate security review by two reviewers, the approval of the other side and the decision on the card take the place of a founder's line-by-line read, and all of them stand on #1111. Still open for tax logic (ADR-0031): the accountant and the lawyer have not answered, so every UNVERIFIED reading below stays UNVERIFIED, and OPEN 1 and 2 (Consequences) stay open.
 
 Plan ID: CMP-046 (notes slice).
 

@@ -211,6 +211,13 @@ def _turned(text: str) -> bool:
     return any(w in _TURNS or (w[0] in "وف" and w[1:] in _TURNS) for w in _norm(text).split())
 
 
+def about_chat(text: str) -> bool:
+    """For a message in which nothing was found: it is a question or a greeting without a figure, so mostly about the chat itself
+    ("how does this work?", "thank you")."""
+    from .sector import greeting  # it needs this module first
+    return (asks(text) or greeting(text)) and not any(map(str.isdigit, text))
+
+
 class _Quotes:
     """The owner's words beside the lines of one list. A sentence stands there in full once, where it comes up first. After that a
     line quotes only the words that count for it, as the plan page marks them."""
@@ -298,7 +305,7 @@ class Talk:
                                         ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
         if lines or r.understood or r.changed:
             return lines
-        if q and not waiting and q.id in REGISTRATION:  # "our accountant keeps it": there is no usual setting to take
+        if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]

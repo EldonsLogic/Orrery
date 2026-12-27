@@ -196,11 +196,11 @@ jobs:
         run: python3 -m unittest scripts/tests/test_erp_040_pin_copies.py -v
 
       # --- factory codegen guard ---
-      # Runs on every workflow run: a change in any folder can import the second AI path, and most folders
-      # do not select the blueprint suite.
-      - name: factory.codegen is not wired (BPL-017)
+      # Runs on every workflow run: a change in any folder can import factory.codegen past the gate of
+      # factory.drafting, and most folders do not select the blueprint suite.
+      - name: factory.codegen is wired only behind the drafting gate (BPL-017)
         if: ${{ !cancelled() }}
-        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_not_wired.py -q
+        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_wired_behind_gate.py -q
 
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)

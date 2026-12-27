@@ -4,7 +4,8 @@ a corrected pack. Real scheduler and registry, fake stores. Fictional data."""
 import pytest
 
 from packupgrade.pinregistry import _refusal as registry_refusal
-from pu_support import D2, World, pack, refused as pu
+from pu_support import D2, D3, World, pack, refused as pu
+from test_cancel_forward import _forward_call_on_its_way
 from test_first_pin_and_schedule import Market, left
 from test_packupgrade_refusals import _refuse
 from test_pinregistry import PID, idx
@@ -20,16 +21,16 @@ def only_newer(*tenants):
 
 @pytest.fixture
 def m():
-    """Three canary companies on 0.3.0 and a founder's approved roll-back; the settings of tenant-c1 need 0.3.0."""
+    """Three canary companies on 0.3.0 and a founder's approved roll-back; the settings of t_co_c1 need 0.3.0."""
     m = Market()
-    for tenant in ("tenant-c2", "tenant-c3"):
+    for tenant in ("t_co_c2", "t_co_c3"):
         m.company(tenant, cohort="canary")
         m.r.store.seed_pin(tenant, "SA", "sa", "0.2.0", D2, PID["0.2.0"])
     m.sid = m.w.create()["schedule"]["id"]
     m.w.at(1.5)
     m.w.advance(m.sid)
-    assert {m.version(t) for t in ("tenant-c1", "tenant-c2", "tenant-c3")} == {"0.3.0"}
-    m.r.settings.accepted = only_newer("tenant-c1")
+    assert {m.version(t) for t in ("t_co_c1", "t_co_c2", "t_co_c3")} == {"0.3.0"}
+    m.r.settings.accepted = only_newer("t_co_c1")
     m.w.rollback(m.sid)
     return m
 
@@ -43,16 +44,16 @@ def blocked(w):
 
 
 def test_the_company_stays_and_is_named_and_the_others_go_back(m):
-    before = m.r.pin("tenant-c1")
+    before = m.r.pin("t_co_c1")
     s = m.w.advance(m.sid)["schedule"]
-    assert statuses(s) == {"tenant-c1": "rollback_blocked", "tenant-c2": "rolled_back", "tenant-c3": "rolled_back"}
-    assert s["moves"]["tenant-c1"]["refusalCode"] == "overrides_not_allowed"
-    assert m.r.pin("tenant-c1") == before and m.version("tenant-c2") == m.version("tenant-c3") == "0.2.0"
+    assert statuses(s) == {"t_co_c1": "rollback_blocked", "t_co_c2": "rolled_back", "t_co_c3": "rolled_back"}
+    assert s["moves"]["t_co_c1"]["refusalCode"] == "overrides_not_allowed"
+    assert m.r.pin("t_co_c1") == before and m.version("t_co_c2") == m.version("t_co_c3") == "0.2.0"
     assert (s["state"], s["holdReason"], left(m.w, s)) == ("rollback_blocked", None, [])  # ended, no hold, named once
     [e] = blocked(m.w)
     assert (e["tenantId"], e["reasonCode"], e["refusalCode"], e["fromVersion"], e["toVersion"], e["scheduleId"]) == (
-        "tenant-c1", "company_settings_not_allowed", "overrides_not_allowed", "0.3.0", "0.2.0", m.sid)
-    assert m.w.audit.entries[s["moves"]["tenant-c1"]["rollbackAuditId"]] == e
+        "t_co_c1", "company_settings_not_allowed", "overrides_not_allowed", "0.3.0", "0.2.0", m.sid)
+    assert m.w.audit.entries[s["moves"]["t_co_c1"]["rollbackAuditId"]] == e
 
 
 def test_the_market_gets_a_corrected_pack_at_once_and_the_company_goes_forward_with_it(m):
@@ -63,14 +64,14 @@ def test_the_market_gets_a_corrected_pack_at_once_and_the_company_goes_forward_w
     sid = m.w.create("0.4.0", cohorts=m.w.cohorts((2, 4), (5, 9)))["schedule"]["id"]  # not refused PU-023
     m.w.at(2.5)
     s = m.w.advance(sid)["schedule"]
-    assert set(statuses(s).values()) == {"moved"} and m.version("tenant-c1") == m.version("tenant-c2") == "0.4.0"
+    assert set(statuses(s).values()) == {"moved"} and m.version("t_co_c1") == m.version("t_co_c2") == "0.4.0"
 
 
 def test_a_company_that_cannot_go_back_does_not_keep_a_later_batch_from_going_back(m):
     m.w.sched.batch = 1
     states = [m.w.advance(m.sid)["schedule"]["state"] for _ in range(3)]
     assert states == ["rolling_back", "rolling_back", "rollback_blocked"]
-    assert m.version("tenant-c2") == m.version("tenant-c3") == "0.2.0" and m.version("tenant-c1") == "0.3.0"
+    assert m.version("t_co_c2") == m.version("t_co_c3") == "0.2.0" and m.version("t_co_c1") == "0.3.0"
 
 
 @pytest.mark.parametrize("answer", [None, "no", 0, 1, OSError("settings down")])
@@ -78,7 +79,7 @@ def test_without_a_clear_no_the_company_is_not_given_up(m, answer):
     """Only a plain `False` says that the settings do not fit. Anything else holds the roll-back, and a release tries
     the company again."""
     def unclear(tenant, country, pack):
-        if tenant != "tenant-c1":
+        if tenant != "t_co_c1":
             return True
         if isinstance(answer, Exception):
             raise answer
@@ -86,14 +87,14 @@ def test_without_a_clear_no_the_company_is_not_given_up(m, answer):
 
     m.r.settings.accepted = unclear
     s = m.w.advance(m.sid)["schedule"]
-    assert (s["state"], s["holdReason"], s["moves"]["tenant-c1"]["status"]) == (
+    assert (s["state"], s["holdReason"], s["moves"]["t_co_c1"]["status"]) == (
         "held", "rollback_failed", "rollback_failed")
-    assert s["moves"]["tenant-c1"]["refusalCode"] == "registry_unavailable" and blocked(m.w) == []
-    assert m.version("tenant-c2") == "0.2.0"
+    assert s["moves"]["t_co_c1"]["refusalCode"] == "registry_unavailable" and blocked(m.w) == []
+    assert m.version("t_co_c2") == "0.2.0"
     m.r.settings.accepted = lambda *a: True
     m.w.release(m.sid)
     s = m.w.advance(m.sid)["schedule"]
-    assert (s["state"], m.version("tenant-c1")) == ("rolled_back", "0.2.0")
+    assert (s["state"], m.version("t_co_c1")) == ("rolled_back", "0.2.0")
 
 
 def test_a_company_whose_audit_entry_fails_does_not_end(m):
@@ -107,11 +108,11 @@ def test_a_company_whose_audit_entry_fails_does_not_end(m):
     m.w.audit.write = failing
     assert pu(m.w.advance, m.sid) == "PU-030"
     s = m.w.store.get_schedule(m.sid)
-    assert s["state"] == "rolling_back" and s["moves"]["tenant-c1"]["status"] == "moved"
+    assert s["state"] == "rolling_back" and s["moves"]["t_co_c1"]["status"] == "moved"
     m.w.audit.write = real
     s = m.w.advance(m.sid)["schedule"]
-    assert s["state"] == "rollback_blocked" and s["moves"]["tenant-c1"]["status"] == "rollback_blocked"
-    assert m.version("tenant-c3") == "0.2.0"
+    assert s["state"] == "rollback_blocked" and s["moves"]["t_co_c1"]["status"] == "rollback_blocked"
+    assert m.version("t_co_c3") == "0.2.0"
 
 
 def test_a_company_whose_forward_answer_was_lost_is_named_too():
@@ -125,17 +126,17 @@ def test_a_company_whose_forward_answer_was_lost_is_named_too():
     m.r.reg.check_upgrade = lost
     sid = m.w.create()["schedule"]["id"]
     m.w.at(1.5)
-    assert statuses(m.w.advance(sid)["schedule"]) == {"tenant-c1": "unknown"} and m.version("tenant-c1") == "0.3.0"
-    m.r.settings.accepted = only_newer("tenant-c1")
+    assert statuses(m.w.advance(sid)["schedule"]) == {"t_co_c1": "unknown"} and m.version("t_co_c1") == "0.3.0"
+    m.r.settings.accepted = only_newer("t_co_c1")
     m.w.rollback(sid)
     s = m.w.advance(sid)["schedule"]
-    assert (s["state"], statuses(s)) == ("rollback_blocked", {"tenant-c1": "rollback_blocked"})
+    assert (s["state"], statuses(s)) == ("rollback_blocked", {"t_co_c1": "rollback_blocked"})
 
 
 @pytest.mark.parametrize("answer, status", [
     (registry_refusal("overrides_not_allowed"), "rollback_blocked"),
-    ({"status": "weird", "code": "overrides_not_allowed"}, "rollback_failed"),
-    ({"code": "overrides_not_allowed"}, "rollback_failed"),
+    ({"status": "weird", "code": "overrides_not_allowed"}, "rollback_unknown"),
+    ({"code": "overrides_not_allowed"}, "rollback_unknown"),
     (registry_refusal("pack_content_mismatch"), "rollback_failed"),
     (registry_refusal("registry_unavailable"), "rollback_failed")])
 def test_only_the_registrys_own_refusal_for_the_settings_ends_a_company(answer, status):
@@ -144,18 +145,40 @@ def test_only_the_registrys_own_refusal_for_the_settings_ends_a_company(answer, 
     w.at(1.5)
     w.advance(sid)
     w.rollback(sid)
-    _refuse(w, "rollback", "tenant-c1", answer)
+    _refuse(w, "rollback", "t_co_c1", answer)
     s = w.advance(sid)["schedule"]
-    assert statuses(s) == {"tenant-c1": status, "tenant-c2": "rolled_back"}
+    assert statuses(s) == {"t_co_c1": status, "t_co_c2": "rolled_back"}
     assert s["state"] == ("rollback_blocked" if status == "rollback_blocked" else "held")
 
 
 def test_a_forward_move_still_holds_when_the_settings_do_not_fit():
     """Q-980 is about a roll-back only: forward, the company keeps its older version and a person decides."""
     m = Market()
-    m.r.settings.answers["tenant-c1"] = False
+    m.r.settings.answers["t_co_c1"] = False
     sid = m.w.create()["schedule"]["id"]
     m.w.at(1.5)
     s = m.w.advance(sid)["schedule"]
-    assert (s["state"], s["holdReason"], statuses(s)) == ("held", "move_failed", {"tenant-c1": "failed"})
-    assert m.version("tenant-c1") == "0.2.0"
+    assert (s["state"], s["holdReason"], statuses(s)) == ("held", "move_failed", {"t_co_c1": "failed"})
+    assert m.version("t_co_c1") == "0.2.0"
+
+
+@pytest.mark.parametrize("why, version, held, status, code", [
+    ("the registry gives no answer", "0.2.0", "rollback_outcome_unknown", "unknown", None),
+    ("the move never happened", "0.2.0", None, "cancelled", None),
+    ("somebody else put the company on the target", "0.3.0", "rollback_failed", "rollback_failed",
+     "approval_not_bound")])
+def test_settings_end_a_company_only_after_the_registry_has_settled_its_lost_move(why, version, held, status, code):
+    """The settings of the company do not fit the older pack, and the answer to its forward move was lost. The registry's
+    word on that move comes first, and the settings count only for a move that this schedule made."""
+    w, r, sid, _ = _forward_call_on_its_way()
+    r.settings.accepted = only_newer("t_co_c1")
+    if version == "0.3.0":
+        r.store.seed_pin("t_co_c1", "SA", "sa", "0.3.0", D3, PID["0.3.0"])
+    if why == "the registry gives no answer":
+        r.reg.cancel_upgrade = lambda *a, **k: None
+    w.rollback(sid)
+    s = w.advance(sid)["schedule"]
+    assert (s["state"], statuses(s)) == ("held" if held else "rolled_back", {"t_co_c1": status})
+    assert held is None or s["holdReason"] == held
+    assert s["moves"]["t_co_c1"].get("refusalCode") == code and blocked(w) == []
+    assert r.pin()["version"] == version

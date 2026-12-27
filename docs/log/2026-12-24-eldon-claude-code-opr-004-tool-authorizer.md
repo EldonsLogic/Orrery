@@ -82,3 +82,7 @@ Tool and model: claude-code / claude-opus-5-6. Each point first failed on f9ab70
 - What item 11 keeps back of an item now holds in search and in the chat's filter too.
 - The answers of the four sample plans for every role and every two roles (614 shown, 270 refused) are the same as before.
 - Time, trading plan, on one laptop: one decision 0.36 ms (before 0.20), a whole call 1.6 ms (before 1.2).
+
+## 2026-12-27: the founders' answers written down, `main` joined
+Tool and model: claude-code / claude-opus-5-6.
+- Q-992 to Q-995: answered by both founders as far as the quoted words go. What was not in the words shown to Eldon, or to either founder, is named in each row as open. Q-1007: answered by Eldon, open for the partner. ADR-0153 points to the rows and stays Proposed.

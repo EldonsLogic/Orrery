@@ -68,9 +68,10 @@ def _clean(value):
 
 def _id(value):
     """An id of a Page or Instagram item, always as text, so 1234 and "1234" are one account, one person and one message
-    in every comparison and key (rule 53). A missing, null or empty id names nobody; anything else is MALFORMED."""
+    in every comparison and key (rule 53). A missing, null or blank id (empty, or only white space) is None and names
+    nobody, so two messages without an id are never one message; anything else is MALFORMED."""
     if value is None or isinstance(value, str):
-        return _clean(value)
+        return _clean(value) if value and value.strip() else None
     return str(value) if type(value) is int and value > 0 else MALFORMED   # a boolean is no int here
 
 

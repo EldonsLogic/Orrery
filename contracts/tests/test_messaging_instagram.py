@@ -102,10 +102,12 @@ def test_v030_sources_conflicts_and_open_points_are_recorded():
                  "business-messaging/instagram-messaging/features/send-message",
                  "instagram-platform/instagram-api-with-instagram-login/messaging-api"):
         assert base + page in DOC, page
-    for needle in ("2026-12-24", "36 hours", "1000 bytes", "escaped", "UNVERIFIED which of the two"):
+    for needle in ("2026-12-24", "36 hours", "1000 bytes", "escaped", "UNVERIFIED which of the two",
+                   "ids are strings on the wire"):
         assert needle in DOC, needle
     for needle in ("message_deletion", "whatever its time", "before it looks for the message", "never lifts a revoke",
-                   "UTF-8", "is_echo", "MSG-017", "the channel of the account"):
+                   "UTF-8", "is_echo", "MSG-017", "the channel of the account", "compared and keyed as text",
+                   "blank id names nobody"):
         assert needle in RULES, needle
 
 

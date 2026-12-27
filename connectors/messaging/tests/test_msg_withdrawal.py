@@ -307,9 +307,125 @@ def test_v030_anything_else_in_place_of_an_id_is_dropped(w, channel, where, bad)
     assert (r.http, r.objects, r.drops, len(w.conn.ledger.records)) == (200, [], ["MSG-013"], before)
 
 
-@pytest.mark.parametrize("empty", [None, ""])
+BLANK = ["", " ", "\t\r\n", "\u00a0\u2003"]     # no text at all, or nothing but white space
+
+
+@pytest.mark.parametrize("empty", [None, *BLANK])
 def test_v030_an_empty_entry_id_never_loses_a_stop(w, empty):
     assert meta_post(w, "instagram", empty, text="STOP").objects[0]["content"]["flags"] == ["opt_out_keyword"]
+
+
+@pytest.mark.parametrize("blank", [None, *BLANK])
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+def test_v030_a_blank_message_id_is_refused_so_it_never_hides_somebody_elses_message(w, channel, blank):
+    """Two people write to one account, each message with a blank id: the second one is no repeat of the first."""
+    reg = w.conn.registry
+    state = lambda: (len(reg.contacts), len(reg.inbound), len(reg.conversations), len(w.conn.ledger.records))
+    before = state()
+    for sender in (META[channel][3], SOMEBODY):
+        r = meta_post(w, channel, None, mid=blank, text="words", sender=sender)
+        assert (r.http, r.objects, r.drops, state()) == (200, [], ["MSG-013"], before)
+        assert w.conn.alerts[-1]["code"] == "MSG-013" and w.conn.audit_log[-1]["event"] == "webhook.dropped"
+
+
+@pytest.mark.parametrize("blank", [None, *BLANK])
+def test_v030_a_withdrawal_with_a_blank_message_id_erases_nothing_and_leaves_no_mark(w, blank):
+    post(w, item(text="words"))
+    r = withdraw(w, blank)
+    assert (r.objects, r.drops, marks(w)) == ([], ["MSG-013"], [])
+    assert stored(w)[0]["content"]["text"] == "words"
+
+
+@pytest.mark.parametrize("blank", BLANK)
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+@pytest.mark.parametrize("where,code", [("sender", "MSG-013"), ("recipient", "MSG-002")])
+def test_v030_a_blank_id_is_neither_a_person_nor_an_account(w, channel, where, code, blank):
+    contacts = len(w.conn.registry.contacts)
+    r = meta_post(w, channel, None, text="STOP", **{where: blank})
+    assert (r.http, r.objects, r.drops, len(w.conn.registry.contacts)) == (200, [], [code], contacts)
+
+
+def test_v030_each_bad_id_in_a_delivery_notice_is_refused_on_its_own(w):
+    """The good ids beside them still count: as a status of our own send, or parked until that send is recorded."""
+    for message_id, provider_id in (("msg_ours_1", "m_ours"), ("msg_ours_2", "71")):
+        w.conn.durable.register_send(message_id, T, "messenger", "ca_fb_test_1", provider_id, "2026-01-01T11:59:00Z")
+    bad = [True, False, 1234.0, float("nan"), 0, -5, ["m_ours"], {"id": "m_ours"}, None, *BLANK]
+    notice = {k: v for k, v in item(sender=FB_PSID, recipient="100200300500").items() if k != "message"}
+    notice["delivery"] = {"mids": [*bad, "m_ours", 71, "m_not_yet"], "watermark": NOW_MS}
+    r = w.post_meta({**body(notice), "object": "page"}, endpoint="meta-fb")
+    assert r.http == 200 and r.drops == ["MSG-013"] * len(bad)
+    assert [(o["messageId"], o["providerMessageId"]) for o in r.objects] == [("msg_ours_1", "m_ours"), ("msg_ours_2", "71")]
+    parked = w.conn.durable._db.execute("SELECT providerMessageId FROM parked").fetchall()
+    assert parked == [("m_not_yet",)]
+
+
+def test_v030_a_bad_piece_in_a_batch_never_loses_the_good_ones_beside_it(w):
+    post(w, item("ig_mid.0", text="to be withdrawn"))
+    sent = body(item("", text="bad"), item("ig_mid.1", text="good"), item(True, text="bad"), 5,
+                item("", is_deleted=True), item("ig_mid.0", is_deleted=True), item(["ig_mid.2"], text="bad"),
+                item("ig_mid.2", text="STOP", sender=SOMEBODY))
+    bad_entry = {**body(item("ig_mid.3", text="bad"))["entry"][0], "id": True}
+    sent["entry"] += [bad_entry, None, body(item("ig_mid.4", text="good too"))["entry"][0]]
+    r = w.post_meta(sent, endpoint="meta-ig")
+    assert r.http == 200 and r.drops == ["MSG-013"] * 7
+    assert [(o["kind"], o["providerMessageId"]) for o in r.objects] == [
+        ("inbound_message", "ig_mid.1"), ("message_deletion", "ig_mid.0"), ("inbound_message", "ig_mid.2"),
+        ("inbound_message", "ig_mid.4")]
+    assert "text" not in stored(w, "ig_mid.0")[0]["content"]
+    contact = w.conn.registry.conversations[(T, r.objects[2]["conversationId"])]["contactRef"]
+    assert [c for c in w.conn.ledger.records if c["contactRef"] == contact and c["state"] == "revoked"]
+
+
+# --- one company's message never touches another's -------------------------------------------------------------------
+def post_all(w, *items):
+    return w.post_meta(body(*items), endpoint="meta-app")
+
+
+@pytest.fixture
+def three(w):
+    """Three Instagram accounts behind one Meta app secret: two of one company, one of another."""
+    platform = "secret://platform/msg/meta-app-whsec"      # where the secret lies, never its value
+    accounts = (("ca_ig_a1", T, "100200300701"), ("ca_ig_a2", T, "100200300702"), ("ca_ig_b1", OTHER, "100200300703"))
+    for ref, tenant, account in accounts:
+        cap = copy.deepcopy(CAP_IG)
+        cap.update(tenantId=tenant, channelAccountRef=ref, webhookSecretRef=platform,
+                   tokenRef="secret://tenant/%s/msg/%s" % (tenant, ref.replace("_", "-")))
+        cap["credentialCheck"]["providerAccountId"] = account
+        w.add_capability(cap)
+    w.conn.register_endpoint("meta-app", "meta", platform)
+    return accounts
+
+
+def words_by_account(w):
+    reg = w.conn.registry
+    return {(t, reg.conversations[(t, m["conversationId"])]["channelAccountRef"]): m["content"].get("text")
+            for (t, _), m in reg.inbound.items() if m["channel"] == "instagram"}
+
+
+def test_v030_the_same_ordinary_ids_at_three_accounts_are_three_messages(w, three):
+    """The repeat key, the withdrawal and its mark count for one account, and an account belongs to one company."""
+    to = {ref: account for ref, _, account in three}
+    all_words = {(tenant, ref): "words" for ref, tenant, _ in three}
+    first = post_all(w, *(item(text="words", recipient=a) for a in to.values()))
+    assert first.drops == [] and [o["tenantId"] for o in first.objects] == [T, T, OTHER]
+    assert len({o["webhook"]["dedupKey"] for o in first.objects}) == 3 and words_by_account(w) == all_words
+    assert post_all(w, *(item(text="words", recipient=a) for a in to.values())).objects == []
+    for ref, tenant, account in three:                    # each withdrawal reaches its own account's message only
+        r = post_all(w, item(recipient=account, is_deleted=True))
+        assert r.drops == [] and [(o["tenantId"], o["channelAccountRef"]) for o in r.objects] == [(tenant, ref)]
+        all_words[(tenant, ref)] = None
+        assert words_by_account(w) == all_words
+
+
+def test_v030_a_withdrawal_or_a_stop_at_one_account_holds_back_nothing_at_another(w, three):
+    a1, a2, b1 = (account for _, _, account in three)
+    post_all(w, item(recipient=a1, is_deleted=True))                         # comes before any message
+    r = post_all(w, *(item(text="words", recipient=a) for a in (a1, a2, b1)))
+    assert [o["content"].get("text") for o in r.objects] == [None, "words", "words"]
+    r = post_all(w, *(item("ig_mid.2", text="STOP", recipient=a) for a in (a1, b1)))
+    assert [o["tenantId"] for o in r.objects] == [T, OTHER]                  # both companies must hear it
+    assert {t: any(c["tenantId"] == t and c["channel"] == "instagram" and c["state"] == "revoked"
+                   for c in w.conn.ledger.records) for t in (T, OTHER)} == {T: True, OTHER: True}
 
 
 def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):
@@ -331,7 +447,7 @@ def test_v030_somebody_elses_withdrawal_that_came_first_reaches_nothing_either(w
     assert conv(w)["windowOpenUntil"] is not None
 
 
-@pytest.mark.parametrize("sender", [None, {}, {"id": None}, {"id": 5.0}, {"id": ""}])
+@pytest.mark.parametrize("sender", [None, {}, {"id": None}, {"id": 5.0}, {"id": ""}, {"id": " "}])
 def test_v030_a_withdrawal_that_names_nobody_erases_nothing(w, sender):
     post(w, item(text="words"))
     r = post(w, {**item(is_deleted=True), "sender": sender})

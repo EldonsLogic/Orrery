@@ -24,7 +24,13 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    System Manager, Finance Director, Operations Director (`AUTHORIZED_REPORT_DEPLOYMENT_ROLES`, and
    `AUTHORIZED_REPORT_ROLES` in the report engine, which a plan's report step also checks for its actor roles); the
    undo door needs one of the same three (`AUTHORIZED_ROLLBACK_ROLES`). Sales Manager was taken out of all three
-   (Q-962, option 1, decided by both founders per the coordinator's brief for BPL-033 slice D; link to be added).
+   (Q-962, option 1, both founders: the partner, verbatim "yes abd A for all",
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8120490804; Eldon, verbatim "Take them out",
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8126805933). Q-962 asked about reports only, but the
+   undo door has one role set for every kind of change, so a Sales Manager can no longer undo a workflow, property
+   or field change through it either (before slice D it could undo any of them, although it could never make one:
+   those deployments need the same three roles, `AUTHORIZED_DEPLOYMENT_ROLES`). The two answers do not say so
+   expressly; that is an open question for both founders (kept as built until they answer).
 2. **Which reports the report door may touch.** A new report, or an existing report that is ours: made by a report
    deployment of this site under exactly that name, a non-standard Report Builder report in module "Change Engine"
    (`report_owned_here`); on exactly the call's record type; still what our newest deployment of it left there
@@ -33,7 +39,8 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
 3. **Which deployments the undo door may take back.** Only an applied deployment that the direct doors made (never an
    id of the adapter's shape or a field order record: `adapter_rollback_only`, #979 M3, Eldon's option 1 of
    2026-12-24), whose report is still the row it wrote, with no later applied or held deployment of the same report
-   (on any record type), on the deployment's own record type for the report it wrote and for the earlier version it
+   (on any record type; names compared with letter case and outer spaces folded, as the report door compares them),
+   on the deployment's own record type for the report it wrote and for the earlier version it
    puts back. A record that says the report existed but kept no copy of the earlier version is refused
    (`report_unverifiable`), never undone as a new report (slice D, #979 Low 16).
 4. **Record type (#1042 review, item 4).** The report door refuses a definition whose `ref_doctype` differs from the call's
@@ -52,15 +59,15 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    round 1), and with the stored name when the report exists; names are compared with letter case and outer spaces
    folded. A failed lookup, or an answer that is not exactly yes or no, refuses an honest new report as well
    (`engine_unavailable`, nothing stored, the same call can be sent again). An adapter row that is
-   `ROLLED_BACK` does not count. Both doors also refuse while a report step of a plan on the site is `PREPARED` or
-   `RECOVERY_REQUIRED` with a stored outcome that names no report (`recovery_hold`, slice D): it may hold this report
-   on another record type, past the hold check. A plan step that is simply still running looks the same, so the doors
-   wait for it too. Today, with only such a row, the report door can still change or switch on again that
-   report with other readers, or make it again if it was deleted. Such a row comes only from a direct undo older than
-   #979 M3: the adapter's own rollback (read from the code and the runbook, not run) switches off a report its plan
+   `ROLLED_BACK` does not count. Today, with only a `ROLLED_BACK` adapter row, the report door can still change or
+   switch on again that report with other readers, or make it again if it was deleted. Such a row comes only from a
+   direct undo older than #979 M3: the adapter's own rollback (read from the code and the runbook, not run) switches off a report its plan
    made and leaves the plan's row `APPLIED`, and writes the earlier version of a report its plan changed as a new
    applied deployment; either way the name stays plan-only, and the owner gets it back through a plan. Counting
-   `ROLLED_BACK` would also refuse our own report that such an old undo put back. The text tells the person to change it through a new plan and its approval and names no
+   `ROLLED_BACK` would also refuse our own report that such an old undo put back. Both doors also refuse while a
+   report step of a plan on the site is `PREPARED` or `RECOVERY_REQUIRED` with a stored outcome that names no report
+   (`recovery_hold`, slice D): it may hold this report on another record type, past the hold check. A plan step that
+   is simply still running looks the same, so the doors wait for it too. The `report_plan_only` text tells the person to change it through a new plan and its approval and names no
    stored value. The undo of an adapter's change stays refused (`adapter_rollback_only`), and the undo of our older
    change over a later adapter change is refused (`report_changed` or `report_newer_deployment`). The undo of an older
    direct change of an adapter's report (made before this record) is accepted: it writes back what stood before that

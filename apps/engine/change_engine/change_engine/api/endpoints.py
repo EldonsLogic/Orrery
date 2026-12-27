@@ -2266,9 +2266,15 @@ class FrappeDeploymentAdapter:
         ``deployment_id`` (the same time counts as later), that are ``APPLIED`` or held (``PREPARED``,
         ``RECOVERY_REQUIRED``; slice D, M2's second half). Any id and any record type: a caller may pick the id, and a
         report may move to another type. A held row whose stored outcome is absent or unreadable names no report and is
-        passed over (an unnamed held plan step is `adapter_report_held_unnamed`). A failed read, a missing time or an
-        unreadable outcome of an applied row raises."""
+        passed over (an unnamed held plan step is `adapter_report_held_unnamed`). Names are compared as the report
+        door compares them (`report_named_by_adapter`: letter case and outer spaces folded; #1120 Low 3). A failed read,
+        a missing time or an unreadable outcome of an applied row raises."""
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        wanted = report_name.strip().casefold() if isinstance(report_name, str) else None
+
+        def same(named: Any) -> bool:
+            return wanted is not None and isinstance(named, str) and named.strip().casefold() == wanted
+
         if self.in_memory:
             ids = list(self.audit_journal)
             if deployment_id not in ids:
@@ -2279,7 +2285,7 @@ class FrappeDeploymentAdapter:
                 outcome = rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {}
                 named = rec.get("report_name") if rec.get("status") == "APPLIED" else None
                 if (rec.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids
-                        and (named or outcome.get("report_name")) == report_name):
+                        and same(named or outcome.get("report_name"))):
                     later.append(dep)
             return later
         self._ensure_audit_table()
@@ -2308,7 +2314,7 @@ class FrappeDeploymentAdapter:
                 if row[2] == "APPLIED":
                     raise
                 continue
-            if named == report_name:
+            if same(named):
                 later.append(row[0])
         return later
 

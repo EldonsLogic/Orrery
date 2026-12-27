@@ -372,6 +372,23 @@ class TestDTheUndoCountsAHeldLaterDeployment(_D):
         self.assertEqual(self.revert("dep_rep_l1")["disposition"], "REPORT_DISABLED")
 
 
+class TestDLaterDeploymentNamesFoldedAsTheDoorFolds(_D):
+    def test_a_later_row_naming_the_report_in_another_case_or_with_spaces_counts(self) -> None:
+        """#1120 Low 3: the undo compares names as the report door does (letter case and outer spaces folded)."""
+        self.assertEqual(self.direct("dep_rep_f1")["status"], "APPLIED")
+        for spelling in (NAME.upper(), f" {NAME} "):
+            with self.subTest(spelling=spelling):
+                self.hold("dep_rep_00000091", "RECOVERY_REQUIRED", {"status": "RECOVERY_REQUIRED", "report_name": spelling})
+                self.assertEqual(self.adapter.later_report_deployments("site_a", NAME, "dep_rep_f1"), ["dep_rep_00000091"])
+                before = self.state()
+                rb = self.revert("dep_rep_f1")
+                self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_newer_deployment"), rb)
+                self.assertEqual(self.state(), before)
+                del self.adapter.audit_journal["dep_rep_00000091"]
+        self.hold("dep_rep_00000092", "RECOVERY_REQUIRED", {"status": "RECOVERY_REQUIRED", "report_name": 7})
+        self.assertEqual(self.adapter.later_report_deployments("site_a", NAME, "dep_rep_f1"), [], "a name that is no text")
+
+
 class TestDALostEarlierCopy(_D):
     def test_a_record_that_lost_its_report_copy_is_not_undone_as_a_new_report(self) -> None:
         self.assertEqual(self.direct("dep_rep_c3")["status"], "APPLIED")
@@ -440,6 +457,7 @@ class TestDAnUnreadableRecord(_D):
         self.assert_refused(out, "engine_unavailable", before)
         self.assertIn("engine owner must repair", out["reason"])
         self.assertIn("will not help", out["reason"])
+        self.assertNotIn("runbook", out["reason"], "an internal runbook is not named to the caller (#1120 Low 4)")
 
 
 class TestDStatusListsOnSqlite(unittest.TestCase):
@@ -486,7 +504,12 @@ class TestDStatusListsOnSqlite(unittest.TestCase):
                            (("dep_x", None, "PREPARED", named, "3"), ["dep_x"]),
                            (("dep_x", None, "PREPARED", None, "3"), []),
                            (("dep_x", None, "FAILED_CLEAN", named, "3"), []),
-                           (("dep_x", None, "APPLIED", named, "1"), [])):
+                           (("dep_x", None, "APPLIED", named, "1"), []),
+                           (("dep_x", None, "APPLIED", json.dumps({"status": "X", "report_name": NAME.upper()}), "3"),
+                            ["dep_x"]),
+                           (("dep_x", None, "PREPARED", json.dumps({"status": "X", "report_name": f" {NAME}"}), "3"),
+                            ["dep_x"]),
+                           (("dep_x", None, "APPLIED", json.dumps({"status": "X", "report_name": None}), "3"), [])):
             with self.subTest(row=row):
                 self.assertEqual(self.adapter([own, row]).later_report_deployments("site_a", NAME, "dep_own"), later)
         with self.assertRaises(Exception):

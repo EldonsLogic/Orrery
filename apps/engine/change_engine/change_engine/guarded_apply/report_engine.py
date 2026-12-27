@@ -635,8 +635,8 @@ def execute_report_deployment(
                 # it is repaired; the text says so, and that sending the call again will not help.
                 logger.exception("a deployment record of the site cannot be read (%s)", deployment_id)
                 return engine_refusal({**blocked_response("report ownership"), "reason": (
-                    "A stored deployment record of this site cannot be read; the engine owner must repair it (runbook "
-                    "adapter-recovery-required). Sending the call again will not help. Nothing was written.")},
+                    "A stored deployment record of this site cannot be read; the engine owner must repair it. Sending "
+                    "the call again will not help. Nothing was written.")},
                     deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
             except Exception:
                 logger.exception("the adapter-deployment lookup failed for %s", deployment_id)

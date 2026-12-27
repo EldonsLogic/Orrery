@@ -506,6 +506,24 @@ def execute_report_deployment(
             "execution_time_ms": execution_time_ms,
         }
 
+    # #979 M2 / #1042 review, item 4 (ADR-0161): the locks and the hold check below cover `doctype` only, so the direct endpoint
+    # refuses a definition on another record type before any lock or intent, for a new report as for an existing one.
+    if kwargs.get("refuse_unowned_report") is True and rd.ref_doctype != doctype:
+        logger.warning("report deployment %s refused before any lock: report_other_record_type (%s)", deployment_id,
+                       doctype)
+        return {
+            "deployment_id": deployment_id,
+            "status": "REJECTED",
+            "success": False,
+            "stage": "VALIDATE",
+            "disposition": "REPORT_OTHER_RECORD_TYPE",
+            "reason_code": "report_other_record_type",
+            "reason": "The report definition names another record type than the call; nothing was written.",
+            "doctype": doctype,
+            "report_name": rd.report_name,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
+
     # Step 3: Site-scoped idempotency lock, then the target lock (both <= 64 chars, §7.2), a fresh read view
     # after them, and a lookup that fails blocks (CE-SEC-011: the single-field path's discipline).
     lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
@@ -590,6 +608,43 @@ def execute_report_deployment(
         # from the deployment records) under exactly the requested name, and on exactly the requested record type. Fixed
         # codes and texts, nothing of the report's content; a missing or failed ownership read refuses too
         # (`engine_unavailable`).
+        # ADR-0161 (#1042 review, question 2; #1064 round 1, Medium 1): a report the adapter made or changed is changed
+        # only through a plan and its approval, also when a person deleted or renamed it since: refused when an adapter
+        # deployment names it (`report_named_by_adapter`), for a new name too, before the ownership check. Asked with the
+        # stored name when the report exists (Low 6). Exactly True refuses, exactly False goes on; anything else, a
+        # missing or a failed lookup refuses as unreadable (`engine_unavailable`).
+        if kwargs.get("refuse_unowned_report") is True:
+            by_adapter = getattr(db, "report_named_by_adapter", None)
+            try:
+                if not callable(by_adapter):
+                    raise LookupError("the adapter has no adapter-deployment lookup")
+                asked = prev_report.get("name") if isinstance(prev_report, dict) and prev_report else rd.report_name
+                if prev_report and not isinstance(asked, str):
+                    raise LookupError("the stored report has no name")
+                adapter_report = by_adapter(site_id, asked)
+                if adapter_report is not True and adapter_report is not False:
+                    raise LookupError("the adapter-deployment lookup gave no clear answer")
+            except Exception:
+                logger.exception("the adapter-deployment lookup failed for %s", deployment_id)
+                return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
+                                      start_time, doctype=doctype)
+            if adapter_report is True:
+                logger.warning("report deployment %s refused before any write: report_plan_only (%s)", deployment_id,
+                               doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "REPORT_PLAN_ONLY",
+                    "reason_code": "report_plan_only",
+                    "reason": ("This report was made or changed through a plan; change it through a new plan and its "
+                               "approval. Nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+
         if kwargs.get("refuse_unowned_report") is True and prev_report:
             owned = getattr(db, "report_owned_here", None)
             try:
@@ -618,10 +673,11 @@ def execute_report_deployment(
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
                 }
             # #1042 round 1 (Medium 1): the locks and the hold check above cover `doctype` only, so our report must
-            # already be on exactly the requested type: its stored record type equals both `doctype` and the
-            # definition's `ref_doctype`. Otherwise a call naming another type would move it past a hold on its own.
+            # already be on exactly the requested type: its stored record type equals `doctype` (and so the
+            # definition's `ref_doctype`, refused above when it differs). Otherwise a call naming another type would
+            # move it past a hold on its own.
             stored_type = prev_report.get("ref_doctype")
-            if stored_type != doctype or stored_type != rd.ref_doctype:
+            if stored_type != doctype:
                 logger.warning("report deployment %s refused before any write: report_other_record_type (%s)",
                                deployment_id, doctype)
                 return {

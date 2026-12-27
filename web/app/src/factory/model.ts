@@ -8,7 +8,10 @@ export type DisabledReason =
   | 'separation'
   | 'money_field'
   | 'needs_attestation'
-  | 'no_generalisation';
+  | 'no_generalisation'
+  | 'already_approved'
+  | 'no_check'
+  | 'stays_closed';
 
 export type ActionState = { enabled: true } | { enabled: false; reason: DisabledReason };
 
@@ -19,7 +22,15 @@ const STATUS_FOR: Record<ReviewAction, ReadonlyArray<RequestStatus>> = {
   attest_generalisable: ['drafted', 'in_review'],
   approve: ['in_review'],
   reject: ['in_review'],
+  withdraw: ['approved'],
+  reopen: ['withdrawn', 'drafting_failed', 'rejected'],
 };
+
+/** Approvals a request needs (Q-420). */
+export const APPROVERS = 2;
+
+/** Taking an approval back and opening a request again are shown only where the status allows them. */
+export const offered = (r: ComponentRequestRecord, a: ReviewAction): boolean => STATUS_FOR[a].includes(r.status);
 
 const lower = (v: string | null | undefined) => (typeof v === 'string' ? v.toLowerCase() : '');
 
@@ -49,10 +60,14 @@ export function actionState(
     const c = record.classification;
     barred.push(c?.need_attested_by, c?.draft_attested_by, record.generalisation?.attested_by);
   }
-  if (!me || barred.some((b) => lower(b) === me)) return off('separation');
+  // stopping or starting again decides nothing about the draft, so nobody with the permission is barred from it
+  if (!me || (action !== 'withdraw' && action !== 'reopen' && barred.some((b) => lower(b) === me))) return off('separation');
+  if (action === 'reopen' && record.status === 'rejected' && !['quality', 'other'].includes(record.decision?.reason ?? '')) return off('stays_closed');
   if (action === 'attest_risk_class' && riskClass === 'plain' && record.draft && record.classification?.draft?.has_money_field)
     return off('money_field');
   if (action === 'approve') {
+    if ((record.approvals ?? []).some((a) => lower(a.by) === me)) return off('already_approved');
+    if (!record.warnings?.seen || !Array.isArray(record.warnings.items)) return off('no_check');
     const d = record.classification?.draft;
     if (d && !d.proven && (!record.draft_digest || record.classification.draft_attested_digest !== record.draft_digest))
       return off('needs_attestation');

@@ -28,7 +28,7 @@ from . import codes, policy
 from .policy import Principal
 from .codes import RequestError
 from .draft import DraftingPort, classify_draft, digest, validate_draft
-from .text import clean, injection, per_client, personal_data, scope_hits
+from .text import clean, hidden, injection, per_client, personal_data, scope_hits
 
 SCHEMA_VERSION = "2"      # 2: `approvals`, two approvers (Q-420). A record of format 1 is refused, never read as approved
 
@@ -82,6 +82,7 @@ DEFAULT_MIN_TENANTS = 2
 APPROVERS = 2
 # history events that name who asked for the need and who attested something about it
 ASKED, ATTESTED = {"requested", "evidence_added"}, {"attested", "attested_plain"}
+MADE = {"drafted", "needs_classification", "submitted"}      # drafted, drafted but parked, submitted
 MIN_KEY_BYTES = 32
 REJECT_REASONS = ("not_generalisable", "duplicate", "out_of_scope", "quality", "other")
 REOPEN_REJECT_REASONS = {"quality", "other"}
@@ -110,6 +111,7 @@ SHAPE = {"manifest": ["id", "version", "kind (configurable)", "name {ar,en}", "d
 _RECORD_KEYS = {"schema", "id", "request_key", "status", "need", "requirement_ids", "tenants", "flags", "requested_by", "created_at",
                 "draft", "draft_digest", "draft_attempts", "drafted_by", "submitted_by", "generalisation", "classification",
                 "refusal", "approvals", "decision", "history", "key_id", "draft_key_id", "seal"}
+_EVENT_KEYS = {"seq", "at", "actor", "actor_kind", "event", "from", "to", "code", "detail"}
 _MODEL_KEYS = {"id", "version", "kind", "name", "description", "provides", "requires", "parameters", "tests",
                "engineCompatibility", "i18n", "dataHandling"}
 
@@ -206,6 +208,8 @@ class ComponentRequests:
         self._roles = frozenset(reviewer_roles)
         self._fixed = {"owner": {"github": owner_github}, "licence": {"spdx": licence_spdx}}
         self._engine, self._min_tenants, self._host_now = engine, min_tenants, host_now
+        if hidden([self._fixed, self._engine_part()]):          # every draft gets them, and the approvers read them
+            raise ValueError("the owner, licence and engine must not hold characters nobody sees")
         self._founders = founders
         # master keys by id, for rotation: the seal, the draft digest and the tenant hash each use their own derived key (R5)
         self._keys, self._active = _key_ring(integrity_key, integrity_keys, key_id)
@@ -265,6 +269,8 @@ class ComponentRequests:
             bad = (set(r) != _RECORD_KEYS or r["status"] not in codes.STATUSES or r["id"] != request_id or r["schema"] != SCHEMA_VERSION
                    or not isinstance(r["history"], list) or not r["history"] or not isinstance(r["requested_by"], str)
                    or [h.get("seq") for h in r["history"]] != list(range(1, len(r["history"]) + 1))
+                   or any(set(h) != _EVENT_KEYS or not all(isinstance(h[k], str) for k in ("at", "actor", "actor_kind", "event", "to"))
+                          or not (h["from"] is None or isinstance(h["from"], str)) for h in r["history"])
                    or r["history"][-1].get("to") != r["status"] or not isinstance(r["need"], dict)
                    or r["need"].get("kind") not in KINDS or not isinstance(r["need"].get("ref"), str)
                    or not isinstance(r["tenants"], dict) or not isinstance(r["flags"], list)
@@ -366,6 +372,8 @@ class ComponentRequests:
     @staticmethod
     def _scope_code(kind: str, hint: str, ref: str) -> tuple[str | None, dict]:
         """None (proven plain), a refusal code, or "unproven" (a human must classify). Default is not plain."""
+        if hidden(ref):                        # a stored need: intake lets none in, and the model reads it as it stands
+            return codes.UNCLASSIFIED, {"why": "not_a_plain_id", "kind": kind}
         if kind in RIGID_KINDS or hint == "rigid":
             return codes.FORBIDDEN_SCOPE, {"why": "rigid_or_compliance", "kind": kind}
         if scope_hits(ref):
@@ -632,13 +640,13 @@ class ComponentRequests:
     @staticmethod
     def _involved(rec: dict, approving: bool = False) -> set:
         """Who may not decide, in lower case: everyone who asked for the need, the drafter and the submitter; for an approval
-        also everyone who attested the need, a draft or generalisation (R1). The record's fields keep the latest name only,
-        so the history is read too. It survives a `reopen`, and so does this."""
+        also everyone who attested the need, a draft or generalisation (R1), or who drafted or submitted an earlier draft. The
+        record's fields keep the latest name only, so the history is read too. It survives a `reopen`, and so does this."""
         who = [rec["requested_by"], rec.get("drafted_by"), rec.get("submitted_by")]
         if approving:
             c = rec["classification"]
             who += [c.get("need_attested_by"), c.get("draft_attested_by"), rec["generalisation"].get("attested_by")]
-        return {x.lower() for x in who if x} | _actors(rec, ASKED | ATTESTED if approving else ASKED)
+        return {x.lower() for x in who if x} | _actors(rec, ASKED | ATTESTED | MADE if approving else ASKED)
 
     def _verify(self, rec: dict, final: bool = True) -> None:
         """Re-judge the need, re-validate the draft, check the human attestations. Fails closed."""
@@ -651,6 +659,8 @@ class ComponentRequests:
         d = rec["draft"]
         if not d or self._draft_digest(rec, d) != rec["draft_digest"]:
             raise RequestError(codes.DRAFT_TAMPERED, "stored draft does not match its digest")
+        if hidden(d):                                           # stored before this was checked: never cleaned, never let through
+            raise RequestError(codes.HOSTILE_DRAFT, "the stored draft holds characters nobody sees, so it stops here; in review, reject it with the reason quality and open it again")
         model = {**d, "manifest": {k: v for k, v in d["manifest"].items() if k in _MODEL_KEYS}}
         try:
             again = validate_draft(model, rec["id"], self._fixed | self._engine_part(), self._library)

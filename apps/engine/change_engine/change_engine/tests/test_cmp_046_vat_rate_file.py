@@ -171,9 +171,9 @@ class TestTheRealFile(unittest.TestCase):
                                  "pin read as signed": False},
                          "The UAE VAT rate file may not be signed while ADR-0178 lists OPEN items for credit "
                          "and debit notes: OPEN 1, a note's VAT is not compared with its original invoice's; "
-                         "OPEN 2, a note's amounts and quantities are not compared with what is left of its "
-                         "original, and earlier notes are not added up. Settle them first (built, or accepted "
-                         "in a decision record), then remove this test in that same PR.")
+                         "OPEN 2, a note's amounts, quantities, currency and exchange rate are not compared "
+                         "with its original's, and earlier notes are not added up. Settle them first (built, or "
+                         "accepted in a decision record), then remove this test in that same PR.")
 
     def test_signed_as_it_stands_the_unverified_label_alone_gives_no_rate(self):
         with tempfile.TemporaryDirectory() as folder:

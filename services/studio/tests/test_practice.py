@@ -202,7 +202,7 @@ def test_sales_and_purchases_match_and_every_posting_and_the_large_order_wait(do
 
 def test_what_the_month_does_not_test_is_said(done):
     said = done["month"]["notTested"]
-    assert said[0]["en"].startswith("Orders: checked") and said[1]["en"].startswith("Due dates") and done["month"]["orders"] == 2
+    assert said[0]["en"].startswith("Orders: checked") and said[1]["en"].startswith("Splitting what is owed by age: each invoice has its own due date") and done["month"]["orders"] == 2
 
 
 def order(ident, quantity, price="125.00", party="CUST-1", **more):

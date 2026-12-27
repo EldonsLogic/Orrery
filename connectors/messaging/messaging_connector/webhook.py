@@ -102,7 +102,7 @@ def _events_meta_object(body):
                 yield {"type": "unknown"}
                 continue
             for m in items:
-                yield from _page_item(m, obj)
+                yield from _page_item(m, obj, _clean(entry.get("id")))
     else:
         yield {"type": "unknown"}
 
@@ -167,7 +167,7 @@ def _quick_reply_payload(msg):
     return _clean(qr["payload"]) if isinstance(qr, dict) and isinstance(qr.get("payload"), str) else None
 
 
-def _page_item(m, obj):
+def _page_item(m, obj, entry_id):
     """One messaging item of a Page or an Instagram account (0.3.0: the same shape, with the marks below)."""
     if not isinstance(m, dict):
         yield {"type": "unknown"}
@@ -175,7 +175,10 @@ def _page_item(m, obj):
     account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
     sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
     msg = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
-    # an empty mark (null) counts as none, so a STOP beside it is never lost
+    if isinstance(m.get("message"), dict) and sender in (account, entry_id):
+        yield {"type": "unknown"}   # rule 53: Meta names the account itself as the sender, whatever the marks say
+        return
+    # an empty mark (null) counts as none, so a person's STOP beside it is never lost
     echo, own, deleted = marks = [False if msg.get(k) is None else msg[k] for k in ("is_echo", "is_self", "is_deleted")]
     if echo or own or not all(isinstance(x, bool) for x in marks):
         yield {"type": "unknown"}   # rule 53: the business's own message, or a mark that is no boolean

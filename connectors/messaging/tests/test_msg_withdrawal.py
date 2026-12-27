@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from msg_world import NOW, OTHER, SMS_NUMBER, T
+from msg_world import FB_PSID, NOW, OTHER, SMS_NUMBER, T
 from test_msg_instagram import (ACCOUNT, CAP_IG, IGSID, NOW_MS, REF, body, conv, fail_once, item, post, refused, reply,
                                 stored, w, withdraw)
 from messaging_connector import Refused, registry, withdrawal
@@ -228,6 +228,28 @@ def test_v030_an_empty_mark_counts_as_none_so_a_stop_beside_it_counts(w, mark):
     r = post(w, item(text="STOP", **{mark: None}))
     assert r.drops == [] and r.objects[0]["content"]["flags"] == ["opt_out_keyword"] and marks(w) == []
     assert len(w.conn.ledger.records) > before
+
+
+@pytest.mark.parametrize("marks_sent", [{}, {"is_echo": None}, {"is_self": None}, {"is_deleted": None}, {"is_echo": False}])
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+@pytest.mark.parametrize("named", ["recipient", "entry"])
+def test_v030_what_the_account_itself_sent_is_never_a_customers_whatever_the_marks_say(w, marks_sent, channel, named):
+    """Meta names the business's account as the sender of what it sent, and in entry.id. The person's own STOP counts."""
+    obj, endpoint, ours, person = (("instagram", "meta-ig", ACCOUNT, IGSID) if channel == "instagram"
+                                   else ("page", "meta-fb", "100200300500", FB_PSID))
+    reg = w.conn.registry
+    sender = ours if named == "recipient" else "100000000000077"     # each id is enough when the other one differs
+    sent = {**body(item(text="STOP", sender=sender, recipient=ours, **marks_sent)), "object": obj}
+    sent["entry"][0]["id"] = sender if named == "entry" else None
+    state = lambda: (len(reg.contacts), len(reg.inbound), len(reg.conversations), len(w.conn.ledger.records))
+    before = state()
+    r = w.post_meta(sent, endpoint=endpoint)
+    assert (r.http, r.objects, r.drops, state()) == (200, [], ["MSG-013"], before)
+    theirs = {**body(item(text="STOP", sender=person, recipient=ours, **marks_sent)), "object": obj}
+    theirs["entry"][0]["id"] = ours
+    r = w.post_meta(theirs, endpoint=endpoint)
+    assert r.drops == [] and r.objects[0]["content"]["flags"] == ["opt_out_keyword"]
+    assert len(w.conn.ledger.records) > before[3]
 
 
 def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):

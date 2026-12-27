@@ -201,6 +201,13 @@ Load, the six existing cells again, one run each on the same laptop, all pass:
 
 Checks: agui 572 passed, 2 skipped; `services/operate/tests` complete 5,167 passed, 2 skipped; memory tests 174 passed; contract tests 1,362 passed. 21 lines taken out or changed once each: 20 turned a test red at once, one has a test now and is red. Docs, hygiene, contracts, plan independence, secret scan, lanes and trail: OK.
 
+## Three red tests after main came in (2026-12-27, Claude Opus 5.6)
+- `services/operate/tests/runtime/test_gateway_caller.py` came with #1004. Its stand-in for the identity service answered with the role as a bare string, and `IdentityAdapter` refuses a role without a name. The first review of this pull request named the line beforehand. The stand-in answers with the identity service's own `RoleInfo("sales")` now; what the test proves is the same.
+- No product code changed. The real `IdentityService.caller_roles` answers with `RoleInfo` items only and refuses anything else (IDN-012), and main brought no other caller of the adapter.
+- ADR-0097 item 4 (still Proposed): both founders chose (a) in Q-991; the mark on `live.ping` is still to be built.
+
+Checks: the file 13 passed (3 of them failed before); `services/operate/tests` complete 5,971 passed, 2 skipped; identity tests 792 passed. Docs, hygiene and plan independence: OK.
+
 ## Tokens or cost
 Unknown.
 

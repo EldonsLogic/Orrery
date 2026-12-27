@@ -239,13 +239,19 @@ class ReadCalls:
         return self._read("units_per_tenant", count, key_missing=True)
 
     def late_rows(self) -> int:
-        """6.6: the rows of the late file, which holds rows of the `tenant` file only (1). It is not built (TX10): 0
-        while there is none, and an error while there is one, or where nobody can tell. It also answers in a file that
-        has failed, which is when late rows are written."""
+        """6.6: the rows that this run wrote into the late file (TX10), which holds rows of the `tenant` file only (1).
+        Counted in memory, never by opening the file: 0 while there is none; an error while there is one that this run
+        did not create (from an earlier run, or another writer's), or where nobody can tell. It also answers in a file
+        that has failed, which is when late rows are written."""
         if self._lock_fd is None or self.state == STATE_FENCED:  # the directory may be another writer's now
             raise SpoolNotServing(f"{self.stream} spool is {self.state}")
-        if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
-            raise SpoolError("the rows of the late file cannot be counted")
+        with self._writer_lock:  # TX10's state changes under it
+            if self._late_unresolved:  # a TX10 COMMIT whose result is not known
+                raise SpoolError("the rows of the late file cannot be counted")
+            if self._late_pin is not None:
+                return self._late_written
+            if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
+                raise SpoolError("the rows of the late file cannot be counted")
         try:
             os.stat(self.path)  # without the volume every file looks absent
         except OSError as exc:

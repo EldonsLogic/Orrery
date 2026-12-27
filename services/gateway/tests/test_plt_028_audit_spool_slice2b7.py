@@ -228,16 +228,15 @@ class OnceTests(Case):
         self.assertEqual((s.state, len(self.outcomes()), s.kept_outcomes()), ("serving", 1, 0))
 
     def test_a_commit_whose_file_then_left_the_path_is_not_held(self) -> None:
-        """The look after COMMIT finds the file gone: the outcome is in the file opened at start, so it is not held for
-        the late file, where it would be written a second time."""
+        """The look after COMMIT finds the file gone: the outcome is in the file opened at start, which is no longer at
+        the path. Slice 2b-8 (Low 2 of the read of #1108): it is held for the late file and written there once."""
         hook: dict = {}
         s = self.start(test_hook=lambda point: hook.pop(point, lambda: None)(), environment="test")
         s.write_intent("w1", "t1", FIELDS)
         hook["tx2.before_commit"] = lambda: os.rename(self.db, self.db + ".away")
         self.assertIsNone(s.record_outcome("w1", OK))
-        self.assertEqual((s.state, s.kept_outcomes()), ("corrupt", 0))
-        self.assertIn(("outcome_in_stopped_file", "tenant: w1"), s.pages)
-        self.assertNotIn("outcome_held", self.events(s))
+        self.assertEqual((s.state, s.kept_outcomes(), s.late_rows()), ("corrupt", 0, 1))
+        self.assertIn(("outcome_in_stopped_file", "tenant: w1: held for the late file"), s.pages)
 
     def test_an_id_not_in_flight_is_not_kept(self) -> None:
         """No outcome is kept for a row this run did not open: TX2 runs once, as before; an absent row is F4."""
@@ -302,17 +301,18 @@ class KeyAndStopTests(Case):
         self.assertEqual((s.state, s.ready), ("serving", True))
 
     def test_io_error_on_commit_holds_the_outcome(self) -> None:
-        """F4: an I/O error on COMMIT fails the file closed; the outcome is held for the late file, never retried."""
+        """F4: an I/O error on COMMIT fails the file closed; the outcome is held for the late file, never retried.
+        Slice 2b-8: TX10 then writes it there, so it is neither kept nor lost."""
         s = self.start()
         s.write_intent("w1", "t1", FIELDS)
         with self.failing(s, IOERR):
             self.assertIsNone(s.record_outcome("w1", OK))
-        self.assertEqual((s.state, s.kept_outcomes()), ("failed_closed", 1))
+        self.assertEqual((s.state, s.kept_outcomes(), s.late_rows()), ("failed_closed", 0, 1))
         self.assertIn("outcome_held", self.events(s))
         self.assertTrue(s.retry_outcomes(due_only=False))
-        self.assertEqual((s.kept_outcomes(), self.open_ids()), (1, ["w1"]))
+        self.assertEqual(self.open_ids(), ["w1"])
         s.close()
-        self.assertIn(("outcomes_lost", "tenant: 1 outcomes were never written; their rows stay open"), s.pages)
+        self.assertNotIn("outcomes_lost", self.events(s))
 
     def test_failing_closed_holds_what_is_kept(self) -> None:
         s = self.start()

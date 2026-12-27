@@ -57,7 +57,7 @@ from .letters import name_for  # noqa: E402
 from .naming import name_in  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import (NAMES, Talk, _plain_words, _sentence, _short, _show, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
+from .talk import (NAMES, Talk, _plain_words, _sentence, _short, _show, about_chat, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
                    not_registered, propose_not_registered, split_own)
 from .try_plan import read_amount, try_order  # noqa: E402
 
@@ -222,9 +222,8 @@ class DiscoveryRuntime:
                     return [words["tell"]]
                 if opens and parts == [words["needed"]]:  # the first question is not on the screen yet
                     parts = [words["resume"]]
-                # a question with nothing about the business in it is mostly about the chat ("how does this work?"), like a greeting
-                if parts == [words["nothing"]] and asked and not waiting and (asks(text) or sector.greeting(text)):
-                    parts = [words["resume"]]
+                if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
+                    parts = self._go_on(session, self.interviewer.catalog.get(asked), words)
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
@@ -302,6 +301,13 @@ class DiscoveryRuntime:
         a = session.answers.get("q_vat_registered")
         return (bool(a) and a["status"] == "confirmed" and a["values"]["vat_registered"] is True and self._has_vat(session)
                 and VAT_NUMBER not in session.answers)
+
+    def _go_on(self, session, q, words: dict) -> list:
+        """How the chat goes on at `q`. "I don't know" is offered only where there is a usual setting to take."""
+        if q.id in REGISTRATION:  # beside a VAT number that is needed, `number_why` says it
+            needed = q.id == VAT_NUMBER and self.interviewer.number_needed(session)
+            return [] if needed else [words["number_go_on"].format(reply=words["no_number_reply"])]
+        return [words["needed" if q.required else "resume"]]
 
     def _only_open(self, session, qid: str) -> bool:
         """No other question is still to be asked."""

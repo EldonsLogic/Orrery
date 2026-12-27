@@ -49,8 +49,8 @@ def test_a_greeting_gets_the_invitation_and_costs_nothing(host, plain_host, ai, 
     assert reply.startswith(W[lang]["resume"]) and FIRST[lang] in reply and session(plain_host).answers == {}
 
 
-@pytest.mark.parametrize("lang,text,later", [("en", "What is this?", "resume"), ("en", "start", "nothing"),
-                                             ("ar", "ما هذا؟", "resume"), ("ar", "ابدأ", "nothing")])
+@pytest.mark.parametrize("lang,text,later", [("en", "What is this?", "needed"), ("en", "start", "nothing"),
+                                             ("ar", "ما هذا؟", "needed"), ("ar", "ابدأ", "nothing")])
 def test_a_first_message_with_nothing_about_the_business_gets_the_invitation_too(host, ai, lang, text, later):  # noqa: F811
     ai.on(text)
     assert say(host, text, locale=lang) == W[lang]["tell"] and len(ai.calls) == 1

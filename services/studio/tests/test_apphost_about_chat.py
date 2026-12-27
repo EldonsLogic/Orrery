@@ -9,7 +9,7 @@ import pytest
 
 from services.studio import apphost, demo_ai
 from test_apphost import TOKEN, say
-from test_apphost_free_text import STORY, Client, connect, session, wire
+from test_apphost_free_text import STORY, Client, at, connect, session, wire
 
 NOTHING = {"facts": [], "other_requests": []}
 ABOUT_CHAT = [("en", "can you ask me questions and I answer"), ("en", "How does this work?"), ("en", "what do you need from me"),
@@ -55,13 +55,52 @@ def test_as_the_first_message_it_gets_the_opening_text(host, client, locale, tex
 
 
 @pytest.mark.parametrize("locale,text", [*ABOUT_CHAT, ("en", "thank you"), ("ar", "شكرا")])
-def test_later_in_the_chat_it_gets_how_the_chat_goes_on_and_the_question_again(host, client, locale, text):
+@pytest.mark.parametrize("asked,line", [("q_company_name", "needed"), ("q_country", "needed"), ("q_cr_number", "number_go_on"),
+                                        ("q_size_band", "resume")])
+def test_later_in_the_chat_it_gets_how_the_chat_goes_on_and_the_question_again(host, client, locale, text, asked, line):
+    """"I don't know" is offered only where there is a usual setting to take."""
     words = apphost.LABELS[locale]
-    say(host, "hello", locale=locale)
+    s = at(host, asked)
+    before = dict(s.answers)
     reply = say(host, text, locale=locale)
-    assert reply.startswith(words["resume"]) and "1/35" in reply
+    assert reply.startswith(words[line].format(reply=words["no_number_reply"]))
+    assert host.deps.runtime.interviewer.catalog.get(asked).text[locale] in reply
     assert words["nothing"] not in reply and words["outside"] not in reply
-    assert len(client.sent) == 1 and for_a_person(host) == [] and session(host).answers == {}
+    assert len(client.sent) == 1 and for_a_person(host) == [] and s.answers == before
+
+
+@pytest.mark.parametrize("asked", ["q_cr_number", "q_vat_number"])
+@pytest.mark.parametrize("locale,said", [("en", ["How does this work?", "thank you", "can you ask me questions", "what do you need from me"]),
+                                         ("ar", ["كيف يعمل هذا؟", "شكرا", "هل يمكنك أن تسألني", "ماذا تحتاج مني؟"])])
+def test_it_uses_up_no_try_at_a_registration_number_and_the_number_is_taken_after_it(host, asked, locale, said):
+    s = at(host, asked, {"q_vat_registered": {"vat_registered": True}})
+    for text in said:
+        reply = say(host, text, locale=locale)
+        assert s.current == asked and asked not in s.retries and apphost.LABELS[locale]["no_number_reply"] in reply
+    say(host, "1010123456" if asked == "q_cr_number" else "300012345600003", locale=locale)
+    assert s.answers[asked]["status"] in ("confirmed", "proposed")
+
+
+@pytest.mark.parametrize("locale,chat,away", [("en", "How does this work?", "our accountant keeps it"), ("ar", "كيف يعمل هذا؟", "الرقم عند المحاسب")])
+def test_an_answer_without_the_number_still_leaves_the_question_open_after_three_tries(host, locale, chat, away):
+    s = at(host, "q_cr_number")
+    for text in (away, chat, away, chat):
+        say(host, text, locale=locale)
+        assert s.current == "q_cr_number"
+    assert apphost.LABELS[locale]["skipped"] in say(host, away, locale=locale) and s.current == "q_size_band"
+
+
+@pytest.mark.parametrize("locale,text", [("en", "How does this work?"), ("ar", "كيف يعمل هذا؟")])
+def test_the_reply_it_offers_there_goes_on_without_the_number(host, locale, text):
+    s, words = at(host, "q_cr_number"), apphost.LABELS[locale]
+    say(host, text, locale=locale)
+    assert words["no_number"] in say(host, words["no_number_reply"], locale=locale) and s.current == "q_size_band"
+
+
+@pytest.mark.parametrize("locale,text", [("en", "We have 3 big shops, ok?"), ("ar", "عندنا ٣ محلات كبيرة، تمام؟")])
+def test_a_question_with_a_figure_that_was_not_read_is_told_so(host, locale, text):
+    say(host, "hello", locale=locale)
+    assert say(host, text, locale=locale).startswith(apphost.LABELS[locale]["nothing"])
 
 
 def test_a_list_that_waits_for_a_yes_stays_the_next_step(host, client):

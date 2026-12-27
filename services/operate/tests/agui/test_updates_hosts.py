@@ -32,7 +32,7 @@ def seen(make, hang):
 
     deps.resolve_tenant = lookup
     deps.updates = cfg_for(FakeFeed([note(1, tenant_id="t_other", audience_roles=("owner",))]), call_seconds=SOON)
-    deps.updates.surface_roles = {"inbox": ("owner",)}
+    deps.updates.surface_roles = lambda tenant: {"inbox": ("owner",)}
     return deps, asked
 
 

@@ -1,0 +1,12 @@
+{
+  "expectedVersion": 3,
+  "settings": {
+    "documentHeader": {
+      "showLogo": true,
+      "logoPosition": "center",
+      "showAddress": true,
+      "accentOnDocuments": true
+    },
+    "logoAssetId": "logo-sample-0001"
+  }
+}

@@ -52,6 +52,7 @@ class Notification:
     params: dict = field(default_factory=dict)
     audience_subjects: tuple = ()
     audience_roles: tuple = ()
+    entity: str = ""  # the Blueprint entity of the record, for the authorizer; never sent
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,11 @@ class Unresolved:
     `asked`: False when nobody was asked, because calls of others hang; that does not count as a try."""
     seq: int
     asked: bool = True
+
+
+class NameChanged(Exception):
+    """Raised by the authorizer: this person may read the record and its name, but the record has another name than the
+    one the item was looked up with. No fault and not a no: the next poll looks the item up again."""
 
 
 class NotificationFeed(Protocol):
@@ -96,6 +102,8 @@ def clean_text(v: str) -> str:
 
 def message_for(key: str, locale: str, params: dict) -> str:
     text = _catalog().get("ar" if locale == "ar" else "en", {}).get(key, "")
+    if not params.get("name"):  # hidden from this person, or a removal: no empty brackets, no colon with nothing after
+        text = text.replace(": {name}", "").replace(" ({name})", "")
     # one pass over the template, so a param value that looks like "{count}" is never substituted again
     text = re.sub(r"\{(\w+)\}", lambda m: str(params.get(m.group(1), "")) if m.group(1) in ALLOWED_PARAMS else "", text)
     return text.replace("{", "").replace("}", "")

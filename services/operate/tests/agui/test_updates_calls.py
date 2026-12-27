@@ -124,7 +124,7 @@ def test_one_tenants_hanging_authorizer_leaves_another_tenant_alone(make, hang):
     collect(updates(deps, cfg=cfg, polls=4))
     cfg.call_seconds = 5
     cfg.feed.items = [note(1, tenant_id="t_other", audience_roles=("owner",))]
-    cfg.surface_roles = {"inbox": ("owner",)}
+    cfg.surface_roles = lambda tenant_id: {"inbox": ("owner",)}
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-b"}, max_polls=1,
                                  host="other.example.test", body=b'{"surfaces":["inbox"]}', sleep=lambda s: None)
     assert len(notes(collect(res)[0])) == 1
@@ -321,3 +321,21 @@ def test_the_route_asks_the_identity_service_off_the_event_loop(make, monkeypatc
     r = TestClient(agui.app.create_app(deps)).post("/v1/agent/updates", json={"surfaces": ["inbox"]},
                                                    headers={"host": HOST, "authorization": "Bearer tok-a"})
     assert r.status_code == 200 and [name.split("_")[0] for name in ran_on] == ["agui-connect"]
+
+
+def test_the_default_limits_stay_under_the_silence_the_web_client_accepts():
+    """A comment line comes `alive_seconds` after the last bytes, or right after a pause that has begun by then, whatever
+    the services and the line of the company take. A stream that is not in a line has its next frame in that time too: the
+    pause, the screen map, the identity check, the feed, a full page, and the last item of it (identity and record check,
+    twice, the audit of a refusal and a minute's count of checks)."""
+    cfg = cfg_for(FakeFeed())
+    assert 0 < cfg.alive_seconds and cfg.alive_seconds + cfg.poll_seconds < 30 / 2  # ssePort.ts, idleTimeoutMs; one may get lost
+    assert cfg.poll_seconds + cfg.feed_seconds + cfg.page_seconds + 8 * cfg.call_seconds < 30
+
+
+def test_three_tenants_whose_services_hang_leave_threads_for_another_one(hang):
+    cfg = cfg_for(FakeFeed())
+    for tenant in ("t_1", "t_2", "t_3"):
+        for _ in range(cfg.max_streams_per_tenant):
+            cfg.executor(tenant).submit(hang)
+    assert cfg.executor("t_4").submit(lambda: "served").result(timeout=5) == "served"

@@ -14,10 +14,11 @@ itself: the people it names were looked up when it was sent, so nobody is asked.
 
 With no cursor the newest `window` events are looked at, newest first. If one of them cannot be looked up, or the time is
 up, the older ones have not been asked about yet. Then the read starts again at the oldest event that belongs to the
-backlog and goes forward, as with a cursor, so nothing is passed over without a look-up. The stream's own audit events share the store (they stay
-there; this is a read) and do not count against the window, so reconnecting does not push other users' notifications
-out of their first backlog. The look-back is still hard-bounded at `max_look_back` events of any kind: audit events
-beyond that bound do push older notifications out (same tenant only).
+backlog and goes forward, as with a cursor, so nothing from there on is passed over without a look-up. Which event that is
+is counted without asking anybody, so such a backlog can hold fewer items than a healthy one (`_start`). The stream's own
+audit events share the store (they stay there; this is a read) and do not count against the window, so reconnecting does
+not push other users' notifications out of their first backlog. The look-back is still hard-bounded at `max_look_back`
+events of any kind: audit events beyond that bound do push older notifications out (same tenant only).
 
 The store holds every event of the tenant, so most of them are not notifications. `read_page` therefore also says
 how far it scanned, and the stream continues from there instead of re-reading the same events on every poll."""
@@ -108,7 +109,8 @@ class OutboxNotificationFeed:
     def read_page(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> tuple:
         """Return (notifications oldest first, last sequence scanned). With no cursor: the newest `limit` of the
         first backlog (see the module docstring). With a cursor: the next `limit` after it, scanning at most
-        `max_scan` events. An `Unresolved` has the position before it, and nothing older is left out."""
+        `max_scan` events. An `Unresolved` has the position before it. Nothing is left out from the place on where a
+        first backlog starts; after a fault or a slow look-up it can start later than a healthy one (`_start`)."""
         tenant, wanted, end = principal.tenant_id, frozenset(surfaces), self._clock() + self._read_seconds
         if cursor is None:
             left, position = self._backlog(tenant)
@@ -166,7 +168,8 @@ class OutboxNotificationFeed:
 
     def _start(self, tenant: str, wanted: frozenset, events, count: int) -> int | None:
         """The position before the newest `count` of `events` that can be a notification, or before all of them when
-        there are fewer. None: there is not one. Nobody is asked."""
+        there are fewer. None: there is not one. Nobody is asked, so an event that turns out to be for nobody counts
+        too, and the backlog can hold fewer items than a healthy one. What is older is neither looked up nor counted."""
         start = None
         for event in reversed(events):
             if count <= 0:
@@ -227,7 +230,8 @@ class OutboxNotificationFeed:
             if domain != entity or verb not in VERBS:
                 return None
             (kind, change), severity = VERBS[verb], "info"
-        return {"surface": surface, "ref_type": ref_type, "kind": kind, "change": change, "severity": severity}
+        return {"surface": surface, "ref_type": ref_type, "kind": kind, "change": change, "severity": severity,
+                "entity": entity}
 
     def _resolve_failed(self, tenant: str, error: Exception) -> None:
         with self._lock:

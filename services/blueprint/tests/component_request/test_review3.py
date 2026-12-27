@@ -3,7 +3,7 @@ import sys
 from dataclasses import dataclass
 
 import pytest
-from cr_support import approve, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, FakeLibrary, ask, build, gap, good_draft
+from cr_support import approve, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, TEN, FakeLibrary, ask, build, gap, good_draft, seal
 
 from component_request import Actor, RequestError, codes, policy, validate_draft
 from component_request.draft import classify_draft
@@ -35,7 +35,7 @@ def test_an_attester_may_not_approve(system, what):
 
     if what != "generalisation":
         s._records[rid]["classification"]["need_attested_by" if what == "need" else "draft_attested_by"] = "attester-1"
-        s._seal(s._records[rid])
+        seal(s, rid)
     with pytest.raises(RequestError) as e:
         s.approve(rid, human("attester-1"), T3)
     assert e.value.code == codes.SELF_APPROVAL

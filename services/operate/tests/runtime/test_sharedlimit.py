@@ -546,6 +546,7 @@ def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers(monkey
     finally:
         gate.set()
     [t.join(LONG) for t in ts]
+    assert not any(t.is_alive() for t in ts)  # all return
     before = len(store.inner.calls)
     assert admitted([lim], 5) == 5 and len(store.inner.calls) == before + 5
 

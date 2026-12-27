@@ -50,12 +50,12 @@ class AfterCommitLedgerTests(Case):
         self.assertEqual(s.pages[-2:], [("corrupt", "main_file_gone"),
                                         ("buffered_records_held", "tenant: 3 records in memory only")])
         self.assertEqual((len(s._ledger.buffer), s.audit_drop_count), (3, 0))
-        s.close()
+        s.close()  # slice 2b-8: TX10 writes them late (the lock file at the path is this writer's), none is dropped
         self.assertEqual((s.audit_drop_count, s.pages[-1]),
-                         (3, ("buffered_records_lost", "tenant: 3 records were never written")))
+                         (0, ("late_rows_written", "tenant: 0 outcomes, 3 records")))
         pages = list(s.pages)
         s.close()  # a second close counts nothing more
-        self.assertEqual((s.audit_drop_count, s.pages), (3, pages))
+        self.assertEqual((s.audit_drop_count, s.pages), (0, pages))
         os.rename(self.db + ".away", self.db)
         again = self.start()  # the next start refuses the file, so nothing in it is counted or sent again
         self.assertEqual((again.state, again.reason, again.audit_drop_count), ("corrupt", "corrupt_marker_present", 0))

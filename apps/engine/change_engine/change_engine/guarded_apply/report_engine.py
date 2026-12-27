@@ -372,7 +372,12 @@ _CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield
                                     "modified_by", "owner", "docstatus", "doctype"})
 
 
-class ReportChangedSinceCheck(Exception):
+class ReportWriteNotStarted(Exception):
+    """A guarded report write stopped before it wrote anything: its locking read failed, timed out or deadlocked, or
+    (`ReportChangedSinceCheck`) found another row. Raised only before the write (slice D2, #979 M1)."""
+
+
+class ReportChangedSinceCheck(ReportWriteNotStarted):
     """The report is no longer the row the revert checked (or it went away): nothing was written."""
 
 

@@ -34,7 +34,7 @@ Plan ID: OPR-013. Tier 3 (who may see what an agent did, and two contracts).
 - **Nothing reaches a person yet.** The list reads these events when OPR-027 connects its feed; the host gives its rights the two look-ups of item 2, and they do not start without them. Until then the events are only the audit record.
 - An agent has no name in the list. An owner with several agents sees that one of them finished, not which one; the frame carries its id for a later link.
 - The admins of a company are a required port of the host. In a company without an admin the owner hears of a pause, the notice waits for an admin, and we are alerted.
-- [events.md](../../contracts/events.md) goes to 0.9.0 and [updates-stream.md](../../contracts/updates-stream.md) to 0.3.0, both additive. A web client from before 0.3.0 ignores the new frames. A server from before 0.3.0 refuses a request that asks for `agents`, so the server goes first.
+- [events.md](../../contracts/events.md) goes to 0.11.0 and [updates-stream.md](../../contracts/updates-stream.md) to 0.3.0, both additive. A web client from before 0.3.0 ignores the new frames. A server from before 0.3.0 refuses a request that asks for `agents`, so the server goes first.
 
 ## Supersedes
 None. It fills in ADR-0064 item 9.

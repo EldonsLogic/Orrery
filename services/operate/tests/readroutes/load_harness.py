@@ -31,7 +31,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
-from rr_support import NOW, SECRET, FakeVerifier, MemoryStore, call, inv
+from rr_support import NOW, SECRET, SETUP, FakeVerifier, MemoryStore, call, inv
 
 from metrics import MetricService, default_registry
 from readroutes import Dependencies, SecurityCounter, Session, SlotPool, core, default_limiter
@@ -67,7 +67,7 @@ def events_for(tenant: str, n: int) -> list:
         day: date = first + timedelta(days=seq * YEARS_BACK_DAYS // n)
         e = inv(seq, tenant, f"{day.isoformat()}T10:00:00Z")
         if seq % 4 == 0:
-            e["type"], e["data"] = "payment.created", {"currency": "SAR", "amount": "25.00"}
+            e["type"], e["data"] = "payment.created", {"posting_date": day.isoformat(), "currency": "SAR", "amount": "25.00"}
         elif seq % 19 == 0:
             e["data"]["document_type"] = "credit_note"
         out.append(e)
@@ -123,7 +123,7 @@ class World:
         self.slots = Slots()
         self.deps = Dependencies(
             enabled=True, verifier=verifier, resolve_tenant=hosts.get, reports=lambda t: list(REPORTS),
-            tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
+            blueprint=lambda t: SETUP, tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
             metrics=None, limiter=default_limiter(limiter_clock), audit=MemoryStore(),
             counter=SecurityCounter(), slots=self.slots, watermark_secret=SECRET, now=lambda: NOW,
             time_limit_s=time_limit_s)

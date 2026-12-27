@@ -29,7 +29,7 @@ def test_happy_path_every_output_validates():
     assert r["record"]["contentDigest"] == d.content_digest and r["record"]["predecessor"] is None
     assert not r["replayed"] and r["auditId"] in w.audit.entries
     e = w.audit.entries[r["auditId"]]
-    assert e["actor"] == {"kind": "staff", "subject": FDR, "tokenId": "tok:1"}
+    assert e["actor"] == {"kind": "staff", "subject": FDR, "tokenId": "jti:tok-1"}
     assert w.store.indexes["SA"] == canonical(r["index"])
 
 
@@ -57,7 +57,7 @@ def test_same_person_both_roles_refused():
     forged = copy.deepcopy(sos)
     forged[0]["signerId"] = FDR
     forged[0]["mfa"]["boundTo"]["signerId"] = FDR
-    assert code(w.pub.publish, "r", d, forged, Actor(FDR, "tok:1")) == "PP-011"
+    assert code(w.pub.publish, "r", d, forged, Actor(FDR, "tok-1")) == "PP-011"
     assert w.store.indexes == {} and w.audit.entries == {}
 
 
@@ -70,7 +70,7 @@ def test_accountant_not_on_roster_refused():
     assert code(w.sign, d, "staff:nobody", "founder") == "PP-010"
     sos = w.signed(d)
     del w.trusted.accountants[("SA", ACC)]  # removed from the roster before publish
-    assert code(w.pub.publish, "r", d, sos, Actor(FDR, "tok:1")) == "PP-010"
+    assert code(w.pub.publish, "r", d, sos, Actor(FDR, "tok-1")) == "PP-010"
 
 
 def test_production_without_signatures_refused():
@@ -82,7 +82,7 @@ def test_production_without_signatures_refused():
     assert code(w.pub.sign_off, d, role="founder", signer_id=FDR, mfa=w.mfa(FDR), signature=other) == "PP-014"
     sos = w.signed(d)  # valid, then a signature stripped before publish
     del sos[1]["signerSignature"]
-    assert code(w.pub.publish, "r", d, sos, Actor(FDR, "tok:1")) == "PP-014"
+    assert code(w.pub.publish, "r", d, sos, Actor(FDR, "tok-1")) == "PP-014"
     assert w.store.indexes == {} and w.audit.entries == {}
 
 
@@ -98,21 +98,21 @@ def test_audit_failure_refused_and_index_unchanged():
     before = dict(w.store.indexes)
     w.audit.fail = True
     d = w.draft(base=w.last_files, version="0.3.0")
-    assert code(w.pub.publish, "req-2", d, w.signed(d), Actor(FDR, "tok:1")) == "PP-030"
+    assert code(w.pub.publish, "req-2", d, w.signed(d), Actor(FDR, "tok-1")) == "PP-030"
     assert w.store.indexes == before and len(w.store.records) == 1 and "req-2" not in w.store.requests
     w.audit.fail = False  # the same request id may be tried again once audit is back
-    assert w.pub.publish("req-2", d, w.signed(d), Actor(FDR, "tok:1"))["index"]["indexSeq"] == 2
+    assert w.pub.publish("req-2", d, w.signed(d), Actor(FDR, "tok-1"))["index"]["indexSeq"] == 2
 
 
 def test_idempotent_replay_changes_nothing():
     w = World()
     d, r = w.publish(rid="req-9")
     snap = (dict(w.store.indexes), dict(w.audit.entries))
-    again = w.pub.publish("req-9", d, w.signed(d), Actor(FDR, "tok:1"))
+    again = w.pub.publish("req-9", d, w.signed(d), Actor(FDR, "tok-1"))
     assert again["replayed"] and again["record"] == r["record"] and again["index"] == r["index"]
     assert (w.store.indexes, w.audit.entries) == snap
     d2 = w.draft(edits=EDITS[:1])  # same request id, other content
-    assert code(w.pub.publish, "req-9", d2, w.signed(d2), Actor(FDR, "tok:1")) == "PP-040"
+    assert code(w.pub.publish, "req-9", d2, w.signed(d2), Actor(FDR, "tok-1")) == "PP-040"
 
 
 def test_predecessor_chain():
@@ -127,9 +127,9 @@ def test_predecessor_chain():
     assert schema_errors("index", r2["index"]) == [] and schema_errors("record", r2["record"]) == []
     # a stale version, or a draft not based on the latest release, is refused
     stale = w.draft(base=base2, version="0.2.5", edits=[])
-    assert code(w.pub.publish, "r3", stale, w.signed(stale), Actor(FDR, "tok:1")) == "PP-021"
+    assert code(w.pub.publish, "r3", stale, w.signed(stale), Actor(FDR, "tok-1")) == "PP-021"
     off_chain = w.draft(version="0.4.0")  # based on 0.1.0, not on 0.3.0
-    assert code(w.pub.publish, "r4", off_chain, w.signed(off_chain), Actor(FDR, "tok:1")) == "PP-021"
+    assert code(w.pub.publish, "r4", off_chain, w.signed(off_chain), Actor(FDR, "tok-1")) == "PP-021"
 
 
 def test_urgent_needs_review_ref_and_opens_follow_up():
@@ -149,12 +149,12 @@ def test_altered_draft_and_wrong_actor_refused():
     files = dict(d.files)
     files["pack.json"] = files["pack.json"].replace(b"arab", b"latn")
     import dataclasses
-    assert code(w.pub.publish, "r", dataclasses.replace(d, files=files), sos, Actor(FDR, "tok:1")) == "PP-020"
-    assert code(w.pub.publish, "r", d, sos, Actor(FDR2, "tok:1")) == "PP-012"  # publisher must be a signer
-    assert code(w.pub.publish, "r", d, sos[:1], Actor(FDR, "tok:1")) == "PP-012"
+    assert code(w.pub.publish, "r", dataclasses.replace(d, files=files), sos, Actor(FDR, "tok-1")) == "PP-020"
+    assert code(w.pub.publish, "r", d, sos, Actor(FDR2, "tok-1")) == "PP-012"  # publisher must be a signer
+    assert code(w.pub.publish, "r", d, sos[:1], Actor(FDR, "tok-1")) == "PP-012"
     old = w.signed(d)
     old[0]["mfa"]["authTime"] = "2030-03-17T16:00:00Z"  # step-up older than 300 s before signing
-    assert code(w.pub.publish, "r", d, old, Actor(FDR, "tok:1")) == "PP-013"
+    assert code(w.pub.publish, "r", d, old, Actor(FDR, "tok-1")) == "PP-013"
 
 
 def test_diff_is_deterministic_and_classified():
@@ -200,7 +200,7 @@ def _two_releases(w):
 
 
 def rollback(w, **kw):
-    args = dict(tenant_id="tenant-1", country="SA", target_version="0.2.0", actor=Actor(FDR, "tok:9"),
+    args = dict(tenant_id="tenant-1", country="SA", target_version="0.2.0", actor=Actor(FDR, "tok-9"),
                 step_up={"ref": "stepup:staff:founder-a:09", "authTime": "2030-03-17T17:45:40Z"},
                 reason_ref="reason:sa:rollback-01", approval_ref="approval:sa:rollback-01")
     args.update(kw)
@@ -214,7 +214,7 @@ def test_rollback_happy_path_validates_and_is_idempotent():
     pin = r["pin"]
     assert schema_errors("pin", pin) == [] and pin["pinSeq"] == 5 and pin["version"] == "0.2.0"
     assert pin["auditId"] == r["auditId"] in w.audit.entries and pin["indexSeqAtPin"] == 2
-    assert w.audit.entries[r["auditId"]]["actor"]["tokenId"] == "tok:9"
+    assert w.audit.entries[r["auditId"]]["actor"]["tokenId"] == "jti:tok-9"
     assert rollback(w)["replayed"] and len(w.store.pin_log) == 1
 
 
@@ -268,5 +268,26 @@ def test_republish_of_urgent_version_with_open_follow_up_is_refused():
     _, r = w.publish(w.draft(change_kind="urgent", review_ref="review:sa:urgent-01"))
     assert r["index"]["followUpOpen"] == [r["record"]["publishId"]]
     again = w.draft(change_kind="scheduled")  # same version 0.2.0 again, based on 0.1.0
-    assert code(w.pub.publish, "r-again", again, w.signed(again), Actor(FDR, "tok:1")) == "PP-063"
+    assert code(w.pub.publish, "r-again", again, w.signed(again), Actor(FDR, "tok-1")) == "PP-063"
     assert json.loads(w.store.indexes["SA"])["indexSeq"] == 1  # nothing was committed
+
+
+TOKEN_IDS = [("-aZ_9", True), ("_x", True), ("jti:a", False), ("", False), ("a b", False), (None, False), ("a" * 129, False)]
+
+
+@pytest.mark.parametrize("token_id, ok", TOKEN_IDS)
+def test_publish_and_rollback_write_a_bare_token_id_as_a_ref(token_id, ok):
+    """Identity's ids are URL-safe base64 and can begin with `-` or `_`. The caller hands over the bare id."""
+    w, actor = World(), Actor(FDR, token_id)
+    if not ok:
+        assert code(w.publish, actor=actor) == "PP-001" and w.store.indexes == {}
+    _two_releases(w)
+    if not ok:
+        assert code(rollback, w, actor=actor) == "PP-001" and w.store.pin_log == []
+        return
+    pin = rollback(w, actor=actor)["pin"]
+    assert pin["changedBy"]["tokenId"] == f"jti:{token_id}" and schema_errors("pin", pin) == []
+    w2 = World()
+    _, r = w2.publish(actor=actor)
+    for entry in (w.audit.entries[pin["auditId"]], w2.audit.entries[r["auditId"]]):
+        assert entry["actor"]["tokenId"] == f"jti:{token_id}"

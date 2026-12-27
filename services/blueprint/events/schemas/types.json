@@ -697,7 +697,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.audit.schema.json#/$defs/agent_notice_sent",
-   "assumed": "events.md 0.9.0 (ADR-0169, OPR-013); trace not required is an assumption"
+   "assumed": "events.md 0.11.0 (ADR-0169, OPR-013); trace not required is an assumption"
   },
   "agent.spend_window_reset": {
    "schema_version": 1,

@@ -66,6 +66,7 @@ export function SeshnaTurn({ children, role, busy }: { children: ReactNode; role
  */
 export function MessageList({ messages }: { messages: ReadonlyArray<ChatMessage> }) {
   const t = useTranslations('chat.roles');
+  const locale = useLocale();
   return (
     <ol className={styles.log} aria-label={t('log')} aria-live="polite" aria-relevant="additions text" aria-busy={messages.some((m) => m.streaming) || undefined}>
       {messages.map((m) => (
@@ -89,7 +90,7 @@ export function MessageList({ messages }: { messages: ReadonlyArray<ChatMessage>
           ) : (
             <p className={styles.system} dir="auto">
               <VisuallyHidden>{t('system')}: </VisuallyHidden>
-              <bdi lang={textLang(m.text)}>{m.text}</bdi>
+              {m.said ? <SaidText text={locale === 'ar' ? m.said.ar : m.said.en} /> : <bdi lang={textLang(m.text)}>{m.text}</bdi>}
             </p>
           )}
         </li>
@@ -97,6 +98,10 @@ export function MessageList({ messages }: { messages: ReadonlyArray<ChatMessage>
     </ol>
   );
 }
+
+const DATES = /(\d{4}-\d{2}(?:-\d{2})?(?: \d{2}:\d{2})?)/;
+/** Text of the service in the reader's language. Each date keeps its own direction: Arabic around it would turn it round. */
+const SaidText = ({ text }: { text: string }) => <>{text.split(DATES).map((part, i) => (i % 2 ? <bdi key={i} dir="ltr">{part}</bdi> : part))}</>;
 
 /** The records an answer came from, as chips that open each record. The record screen checks access again. */
 function Sources({ sources }: { sources: ReadonlyArray<SourceRef> }) {

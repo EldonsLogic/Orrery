@@ -260,7 +260,10 @@ class StartTests(Case):
         self.assertEqual((self.waits7, s.missing_intents()), ([5.0], {}))
 
     def test_local_error_at_start_is_a_local_volume_failure(self) -> None:
-        for error, state in ((slice2a.CORRUPT, "corrupt"), (slice2a.IOERR, "failed_closed")):
+        """Changed on purpose in 2b-6h (#1034 item 19): an I/O error of the read is passing and is tested in
+        `test_plt_028_audit_spool_slice2b6h`; SQLITE_ERROR keeps `failed_closed`."""
+        other = slice2a._sqlite_error(sqlite3.OperationalError, sqlite3.SQLITE_ERROR, "SQLITE_ERROR")
+        for error, state in ((slice2a.CORRUPT, "corrupt"), (other, "failed_closed")):
             with self.subTest(state=state), mock.patch.object(reconcile, "read_local", side_effect=error):
                 s = self.start(store=FakeAuditStore())
                 self.assertEqual((s.state, s.ready, s.may_forward, s.stop_reasons()), (state, False, False, ()))

@@ -5,25 +5,18 @@ import copy
 import pytest
 
 from packupgrade import CODES, action_statement
-from pu_support import FDR, FDR2, T0, refused, staff, stamp
-from test_pinregistry import BOUNDARY, D3, FOUNDER, PID, SCHED, SVC, _wired, idx
+from pu_support import FDR, FDR2, T0, pack, refused, staff, stamp
+from test_pinregistry import D3, FOUNDER, PID, SCHED, SVC, _wired, idx
 
-D4, PID4 = "sha256:" + "44" * 32, "01JD000000000000000000000D"
+D4, PID4 = pack("0.4.0"), "01JD000000000000000000000D"
 FIELDS = ("kind", "ref", "approvedBy", "stepUpRef", "reasonRef")
-
-
-def _shared():
-    """The real scheduler and the real registry, both on the scheduler's schedule store, step-ups and founders."""
-    w, r = _wired()
-    r.reg.schedules, r.reg.stepups, r.reg.trusted = w.store, w.stepups, w.trusted
-    return w, r
 
 
 class Case:
     """tenant-c1 was moved from 0.2.0 to 0.3.0 by the schedule, and a founder approved the schedule's roll-back."""
 
     def __init__(self):
-        self.w, self.r = _shared()
+        self.w, self.r = _wired()
         self.sid = self.w.create()["schedule"]["id"]
         self.w.at(1.5)
         self.w.advance(self.sid)
@@ -268,7 +261,7 @@ def test_a_move_made_by_another_schedule_is_not_rolled_back(c):
 
 
 def test_a_tenant_someone_else_moved_to_the_target_holds_until_it_leaves_the_target():
-    w, r = _shared()
+    w, r = _wired()
     sid = w.create()["schedule"]["id"]
     w.at(1.5)
     w.store.on_put = lambda: r.up("req:other-1", actor=FOUNDER)  # lands between the scheduler's pin read and its move
@@ -282,11 +275,9 @@ def test_a_tenant_someone_else_moved_to_the_target_holds_until_it_leaves_the_tar
         assert (s["state"], s["holdReason"]) == ("held", "rollback_failed")
         assert s["moves"]["tenant-c1"]["refusalCode"] == "approval_not_bound"
         assert r.store.get_pin("tenant-c1", "SA")["version"] == "0.3.0"
-    # the way out (README): the tenant leaves the target by its own approved move, here to a newer version
+    # the hold ends once the tenant is no longer on the target, here on a newer version (how it gets there: Q-948)
     r.index.put(_with_0_4_0())
-    assert r.reg.check_upgrade("req:fix-1", tenant_id="tenant-c1", country="SA", target_version="0.4.0",
-                               content_digest=D4, publish_id=PID4, schedule_ref=SCHED, actor=FOUNDER,
-                               approval=BOUNDARY, expected_version="0.3.0")["status"] == "moved"
+    assert r.up("req:fix-1", to="0.4.0", expected="0.3.0", content=D4, publish=PID4, actor=FOUNDER)["status"] == "moved"
     w.release(sid)
     s = w.advance(sid)["schedule"]
     assert (s["state"], s["moves"]["tenant-c1"]["status"]) == ("rolled_back", "rollback_superseded")
@@ -307,7 +298,7 @@ def test_the_record_is_written_with_the_pin_or_not_at_all():
 
 
 def test_a_forward_move_whose_answer_was_lost_is_still_rolled_back():
-    w, r = _shared()
+    w, r = _wired()
     sid, real = w.create()["schedule"]["id"], r.reg.check_upgrade
 
     def lost(*a, **k):
@@ -449,7 +440,7 @@ def test_a_retry_after_a_lost_save_does_not_end_the_roll_back_when_the_company_i
 # --- one use per schedule and company -----------------------------------------------------------------------------
 
 def test_one_roll_back_moves_every_company_of_the_schedule():
-    w, r = _shared()
+    w, r = _wired()
     r.reg.set_row("req:row-tenant-c2", tenant_id="tenant-c2", country="SA", site_class="production",
                   cohort="canary", schedule_ref=SCHED, actor=SVC)
     r.store.seed_pin("tenant-c2", "SA", "sa", "0.2.0", r.store.get_pin("tenant-c1", "SA")["contentDigest"],

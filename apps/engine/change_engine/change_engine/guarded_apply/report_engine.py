@@ -584,6 +584,92 @@ def execute_report_deployment(
             if frappe.db.exists("Report", rd.report_name):
                 prev_report = frappe.get_doc("Report", rd.report_name).as_dict()
 
+        # #979 M4: the direct report endpoint (`apply_report_change`, which alone sets `refuse_unowned_report`) never writes
+        # over a report a person made or one that is not a Report Builder report. Under the locks, on the Step 5 read,
+        # before any intent: the report must be one a report deployment of this site made (`report_owned_here`, decided
+        # from the deployment records) under exactly the requested name, and on exactly the requested record type. Fixed
+        # codes and texts, nothing of the report's content; a missing or failed ownership read refuses too
+        # (`engine_unavailable`).
+        if kwargs.get("refuse_unowned_report") is True and prev_report:
+            owned = getattr(db, "report_owned_here", None)
+            try:
+                if not callable(owned):
+                    raise LookupError("the adapter has no report ownership lookup")
+                ours = (isinstance(prev_report, dict) and prev_report.get("name") == rd.report_name
+                        and owned(site_id, prev_report) is True)
+            except Exception:
+                logger.exception("the report ownership lookup failed for %s", deployment_id)
+                return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
+                                      start_time, doctype=doctype)
+            if not ours:
+                logger.warning("report deployment %s refused before any write: report_not_ours (%s)", deployment_id,
+                               doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "REPORT_NOT_OURS",
+                    "reason_code": "report_not_ours",
+                    "reason": ("A report of this name exists that no report deployment here made, or that is not a "
+                               "Report Builder report; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+            # #1042 round 1 (Medium 1): the locks and the hold check above cover `doctype` only, so our report must
+            # already be on exactly the requested type: its stored record type equals both `doctype` and the
+            # definition's `ref_doctype`. Otherwise a call naming another type would move it past a hold on its own.
+            stored_type = prev_report.get("ref_doctype")
+            if stored_type != doctype or stored_type != rd.ref_doctype:
+                logger.warning("report deployment %s refused before any write: report_other_record_type (%s)",
+                               deployment_id, doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "REPORT_OTHER_RECORD_TYPE",
+                    "reason_code": "report_other_record_type",
+                    "reason": ("The report of this name is on another record type than the one requested; nothing "
+                               "was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+            # #1042 round 2 (Eldon's item 2; Q-960 option 1, both founders: stop, say so, the owner chooses): an old
+            # record outlives its report, so our report must still be what our newest deployment of it left there
+            # (`report_differs_from_last_write`, compared as the revert compares). A person's change or replacement is
+            # refused, and so is a deciding record with nothing to compare (`report_unverifiable`). Before any intent.
+            last = getattr(db, "report_differs_from_last_write", None)
+            try:
+                if not callable(last):
+                    raise LookupError("the adapter has no report comparison")
+                differs = last(site_id, prev_report)
+            except Exception:
+                logger.exception("the report comparison failed for %s", deployment_id)
+                return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
+                                      start_time, doctype=doctype)
+            if differs is not False:
+                code = "report_changed" if differs is True else "report_unverifiable"
+                logger.warning("report deployment %s refused before any write: %s (%s)", deployment_id, code, doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": ("REPORT_CHANGED_SINCE_DEPLOYMENT" if differs is True
+                                    else "REPORT_NOT_VERIFIABLE"),
+                    "reason_code": code,
+                    "reason": ("The report was changed after its last deployment wrote it; it was left as it is and "
+                               "nothing was written." if differs is True else
+                               "The last deployment of this report did not record what it wrote, so a change since "
+                               "cannot be ruled out; nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+
         baseline_snapshot: Dict[str, Any] = {
             "had_existing_report": bool(prev_report),
             "previous_report_name": rd.report_name if prev_report else None,

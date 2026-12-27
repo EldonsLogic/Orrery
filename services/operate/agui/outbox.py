@@ -17,7 +17,9 @@ up, the older ones have not been asked about yet. Then the read starts again at 
 backlog and goes forward, as with a cursor, so nothing from there on is passed over without a look-up. Which event that is
 is counted without asking anybody, so such a backlog can hold fewer items than a healthy one (`_start`). The stream's own
 audit events share the store (they stay there; this is a read) and do not count against the window, so reconnecting does
-not push other users' notifications out of their first backlog. The look-back is still hard-bounded at `max_look_back`
+not push other users' notifications out of their first backlog. Nor do notices about an agent that name other people, so an
+owner's notice is not pushed out by those of colleagues. Record events do count before the rights are asked, so many of them
+that the reader may not see can still push older notifications out. The look-back is still hard-bounded at `max_look_back`
 events of any kind: audit events beyond that bound do push older notifications out (same tenant only).
 
 The store holds every event of the tenant, so most of them are not notifications. `read_page` therefore also says
@@ -78,6 +80,15 @@ def _own_audit(tenant: str, event) -> bool:
     return isinstance(source, dict) and source.get("service") == AUDIT_SERVICE and event.get("subject") is None
 
 
+def _for_others(principal: Principal, event) -> bool:
+    """True only when the event is clearly a notice of the person's company that names other people and not this one."""
+    if not isinstance(event, dict) or event.get("tenant_id") != principal.tenant_id or event.get("type") != NOTICE_SENT:
+        return False
+    data = event.get("data")
+    named = data.get("recipients") if isinstance(data, dict) else None
+    return isinstance(named, (list, tuple)) and principal.subject not in named
+
+
 def _agent_notice(event: dict) -> dict:
     """Its id is the notice's: one that was sent twice, or replaced by what really happened, stays one item."""
     d = event["data"]
@@ -113,7 +124,7 @@ class OutboxNotificationFeed:
         first backlog starts; after a fault or a slow look-up it can start later than a healthy one (`_start`)."""
         tenant, wanted, end = principal.tenant_id, frozenset(surfaces), self._clock() + self._read_seconds
         if cursor is None:
-            left, position = self._backlog(tenant)
+            left, position = self._backlog(principal)
             newest: deque = deque()
             while left and len(newest) < limit:  # newest first, so no more is looked up than is shown
                 n = self._notification(tenant, wanted, left.pop())
@@ -145,9 +156,10 @@ class OutboxNotificationFeed:
                 break
         return found, position
 
-    def _backlog(self, tenant: str) -> tuple:
-        """The newest `window` events that are not the stream's own audit, oldest first, and the last sequence
-        scanned. Reads backwards a page at a time and never further than the look-back bound."""
+    def _backlog(self, principal: Principal) -> tuple:
+        """The newest `window` events that are neither the stream's own audit nor a notice for other people, oldest first,
+        and the last sequence scanned. Reads backwards a page at a time and never further than the look-back bound."""
+        tenant = principal.tenant_id
         end = int(self._store.last_sequence(tenant))
         floor = max(0, end - self._look_back)
         kept, high, position = deque(), end, floor
@@ -160,7 +172,7 @@ class OutboxNotificationFeed:
                     if sequence > high:  # past a gap in the sequences: a later page already had it
                         continue
                     position = max(position, sequence)
-                if not _own_audit(tenant, event):
+                if not _own_audit(tenant, event) and not _for_others(principal, event):
                     chunk.append(event)
             kept.extendleft(reversed(chunk[-(self._window - len(kept)):]))
             high = low

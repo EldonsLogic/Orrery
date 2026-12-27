@@ -185,6 +185,29 @@ def test_with_the_real_rights_the_owner_reads_both_and_the_admin_the_pause(make)
     assert c.seen_by(make, BOSS, ("admin",)) == [PAUSE]
 
 
+def test_newer_notices_for_others_do_not_push_the_own_ones_out_of_a_first_request(make):
+    c = RealRights()
+    for n in range(UpdatesConfig.initial_backlog + 4):
+        c.emit({"type": "agent.notice_sent", "tenant_id": "t_acme", "subject": "sch_2", "data": {
+            "notice_id": f"srun_sch_2_v1_{n}_end", "schedule_id": "sch_2", "owner_id": COLLEAGUE, "kind": "run_done",
+            "drafts": 0, "at": 1, "recipients": [COLLEAGUE]}})
+    assert c.seen_by(make, OWNER) == [DRAFTS, PAUSE] and c.seen_by(make, BOSS, ("admin",)) == [PAUSE]
+    feed = OutboxNotificationFeed(c.store, c.rights.resolve, window=2, max_look_back=100)
+    shown, scanned = feed.read_page(Principal("t_acme", OWNER, ("sales",), "s1"), ("agents",), None, 10)
+    assert [n.kind for n in shown] == ["run_drafts", "paused_budget"] and scanned == c.store.last_sequence("t_acme")
+
+
+@pytest.mark.parametrize("change", [{"tenant_id": "t_other"}, {"data": {}}, {"data": {"recipients": "u_9"}}, {"data": None}],
+                         ids=str)
+def test_only_a_sound_notice_of_the_own_company_is_left_out_unseen(change):
+    c = Company()
+    c.end("run_done")
+    real, c.store.read = c.store.read, lambda *a, **k: [e | change for e in real(*a, **k)]
+    feed = OutboxNotificationFeed(c.store, lambda t, e: None)
+    shown = feed.read(Principal("t_acme", COLLEAGUE, ("sales",), "s1"), ("agents",), None, 10)
+    assert [n.id for n in shown] == ["foreign"] if "tenant_id" in change else shown == [] and feed.resolve_failure_count == 1
+
+
 def test_with_the_real_rights_nobody_else_reads_anything_whatever_roles_they_hold(make):
     c = RealRights()
     everything = ("sales", "admin", "viewer")

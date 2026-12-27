@@ -6,12 +6,14 @@ after a failure. What the call says later is thrown away, whatever it says. Whil
 limit, no other call of that company goes out: a hang keeps one thread waiting, however many rounds pass, and a try again
 never runs beside the call that it repeats. Calls that several threads had already made together may all hang, so then it is
 one for each of them, and at most `MOST_OF_ONE`: one company never takes the places of all. Until one is late they do not
-wait for each other: a sink that is slow but well refuses nobody below that number.
+wait for each other, and one more than that number waits for a place, inside its own `limit_s`. So a sink that is slow but
+well refuses nobody as long as it gets through what comes at the same moment within that time.
 
 A record that says what happened, and was refused for an earlier call that is late, can still be written (`later`): right
 after the last late call of its company is back, in the order in which they came, by the thread of that call. So a record
-that was given up and is written after all never has the last word. They wait in memory: a call that never comes back, or
-the end of the process, loses them.
+that was given up and is written after all never has the last word. While they are written, one after another, every other
+call of the company is still refused: a sink that is back but slow refuses it for as long as refused records come in faster
+than it writes them. They wait in memory: a call that never comes back, or the end of the process, loses them.
 
 This is the second line of defence. The adapter behind it needs a time limit of its own: a call that never comes back
 keeps its company refused until the process starts again."""
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from contextlib import contextmanager
 
@@ -26,6 +29,7 @@ log = logging.getLogger("schedule")
 MOST_LATE = 300                         # calls of all companies past their limit, as `desk.CALLS_LATE`
 MOST_OF_ONE = 20                        # calls of one company that are out at the same moment, in time or late
 MOST_KEPT = 1000                        # records of one company that wait until its late calls are back
+LOOK_S = 0.01                           # how often a call that waits for a place looks for one
 
 
 class NotAsked(TimeoutError):
@@ -55,14 +59,9 @@ class Limited:
 
     def call(self, tenant_id, ask, *args):
         """What `ask(*args)` gives or raises, or `TimeoutError` when it is not back in time, or `NotAsked`."""
-        with self._lock:
-            if tenant_id in self._late or tenant_id in self._silent:
-                raise NotAsked("an earlier call of this company was not back in time")
-            if self._out.get(tenant_id, 0) >= MOST_OF_ONE:
-                raise NotAsked("too many calls of this company at the same moment")
-            if not self._place():
-                raise NotAsked("too many calls of all companies hang")
-            self._out[tenant_id] = self._out.get(tenant_id, 0) + 1
+        over = time.monotonic() + self.limit_s
+        while not self._goes_out(tenant_id, over):                # asleep without the lock: a stop signal may end it anywhere
+            time.sleep(LOOK_S)
         said, back, late = [], threading.Event(), []
 
         def work():
@@ -81,7 +80,7 @@ class Limited:
             with self._lock:
                 _one_less(self._out, tenant_id)
             raise
-        if not back.wait(self.limit_s):                           # a stop signal that ends the wait makes no call late
+        if not back.wait(max(0.0, over - time.monotonic())):      # a stop signal that ends the wait makes no call late
             with self._lock:
                 if not back.is_set():                             # an answer that is there by now counts
                     late.append(True)
@@ -93,6 +92,22 @@ class Limited:
         if error is not None:
             raise error
         return answer
+
+    def _goes_out(self, tenant_id, over: float) -> bool:
+        """Takes a place for the call. False while all places of its company are taken by calls that are still in time."""
+        with self._lock:
+            if tenant_id in self._late or tenant_id in self._silent:
+                raise NotAsked("an earlier call of this company was not back in time")
+            if self._out.get(tenant_id, 0) >= MOST_OF_ONE:
+                if time.monotonic() < over:
+                    return False
+                if self._in_round:                                # this wait was the one limit of its company
+                    self._silent.add(tenant_id)
+                raise NotAsked("too many calls of this company at the same moment")
+            if not self._place():
+                raise NotAsked("too many calls of all companies hang")
+            self._out[tenant_id] = self._out.get(tenant_id, 0) + 1
+            return True
 
     def later(self, tenant_id, ask, *args) -> bool:
         """For a call that was `NotAsked` and still has to be made: nobody waits for it. False when there is no place."""

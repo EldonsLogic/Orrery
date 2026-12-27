@@ -63,11 +63,13 @@ def test_the_process_runs_the_host_and_its_drafts_are_in_the_inbox(world):
     assert len(items(world, a)) == 4 and world.tools_asked(B) and last(world, b, WHO_B)["drafts"] == 1
 
 
-def test_the_process_takes_the_host_only_with_a_store_that_lasts(world, tmp_path):
-    told = []
+def test_the_process_takes_the_host_only_with_a_store_that_lasts(world, tmp_path, monkeypatch):
+    """A program that takes it all the same ends at its first tick, so that this test ends too."""
+    told, ticks = [], []
+    monkeypatch.setattr(type(world.host), "tick", lambda self: (ticks.append(1), os.kill(os.getpid(), signal.SIGTERM)))
     assert world.host.lasting is False and R.main(lambda **_: world.host, lambda *a: told.append(a[0])) == R.NO_STORE
     ScheduleStore.create(tmp_path / "s.db")
-    assert told == ["store_does_not_last"] and world.another_host(store=ScheduleStore(tmp_path / "s.db")).lasting is True
+    assert told == ["store_does_not_last"] and ticks == [] and world.another_host(store=ScheduleStore(tmp_path / "s.db")).lasting is True
 
 
 def test_at_a_stop_the_open_run_of_the_host_finishes_and_the_next_one_waits(world):

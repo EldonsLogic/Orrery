@@ -22,7 +22,8 @@ Budget: the run cap is held against the schedule's trailing window before the ru
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
 at the full hold when the cost cannot be attributed. While that cost cannot be read, no model is called and an agent that
 needs one does not run; after a call whose cost cannot be read, however it ended, or whether it ended at all, not before
-that cost is there or a person starts the agent (Q-599). A run has one model call out at a time.
+that cost is there or a person starts the agent (Q-599). A run that is lost with its process costs its whole hold and
+leaves no such note, so one more call may go out after it. A run has one model call out at a time.
 Any error fails closed. Every change, refusal and run is audited.
 State: everything that must outlive a run is in the store (`schedule_store`), which several workers may share. A slot is
 claimed, its cap held and its run opened in one transaction, so it runs once; a run that nobody settled in time costs its
@@ -785,11 +786,12 @@ class Scheduler:
     def audit(self, record: dict, *, later: bool = False) -> None:
         """The only way to the audit sink, also for the records of the host and of its notifier. It raises when the record
         was not written, so that what it was for does not happen. A sink that hangs is given up after AUDIT_TIMEOUT_S, and
-        until it is back that company's records are refused at once (`Limited`). Each such record is in our log, and we are
-        alerted once until the sink takes a record of that company again: ids only. One that was given up may still be
-        written later: it carries the id of its run or notice, like the next try, and nothing here counts it.
-        `later`: the record says what has happened, and nobody tries it again. When it was refused at once it is written
-        as soon as the late one is back, after it (`Limited.later`); it raises all the same."""
+        until it is back and what waited for it is written, that company's records are refused at once (`Limited`). Each
+        such record is in our log, and we are alerted once until the sink takes a record of that company again: ids only.
+        One that was given up may still be written later: it carries the id of its run or notice, like the next try, and
+        nothing here counts it.
+        `later`: the record says what has happened, and nobody tries it again. When it did not go out it is written as
+        soon as the late one is back, after it (`Limited.later`); it raises all the same."""
         tenant_id, sid = record["tenant_id"], record["subject"]
         try:
             self._sink.call(tenant_id, self._emit, record)

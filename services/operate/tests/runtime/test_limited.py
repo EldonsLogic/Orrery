@@ -194,26 +194,113 @@ def test_a_channel_that_never_comes_back_holds_up_neither_the_round_nor_the_othe
     assert len(s.pending_notices("t_acme")) >= 1 and s.pending_notices("t_beta") == ()
 
 
+def takes(limited, go, places=L.MOST_OF_ONE):
+    """That many calls of one company, all still in time, until the test lets them go."""
+    asked = []
+    for _ in range(places):
+        in_a_thread(lambda: limited.call("a", lambda: (asked.append(1), go.wait())))
+    until(lambda: len(asked) == places)
+    return asked
+
+
+def refusal(limited):
+    with pytest.raises(L.NotAsked) as got:
+        limited.call("a", lambda: 1)
+    return str(got.value)
+
+
 def test_one_company_never_has_more_than_its_share_of_the_places_and_the_others_go_on(go):
-    limited, asked, refused = Limited(LONG), [], []
-
-    def hangs():
-        asked.append(1)
-        go.wait()
-
-    def asks():
-        try:
-            limited.call("a", hangs)
-        except TimeoutError as exc:
-            refused.append(str(exc))
-    for _ in range(L.MOST_OF_ONE + 100):                          # all at once, before the first of them is late
-        in_a_thread(asks)
-    until(lambda: len(asked) + len(refused) == L.MOST_OF_ONE + 100)
+    limited, refused = Limited(LONG), []
+    asked = takes(limited, go)
+    limited.limit_s = SHORT
+    more = [in_a_thread(lambda: refused.append(refusal(limited))) for _ in range(100)]
+    until(lambda: len(refused) == len(more))
     assert len(asked) == L.MOST_OF_ONE and set(refused) == {"too many calls of this company at the same moment"}
+    limited.limit_s = LONG
     assert limited.call("b", lambda: "b") == "b" and 10 * L.MOST_OF_ONE < L.MOST_LATE
     go.set()
     until(lambda: not limited._out)
     assert limited.call("a", lambda: "a") == "a"
+
+
+def test_one_call_too_many_waits_for_a_place_as_long_as_none_is_late(go):
+    limited = Limited(LONG)
+    takes(limited, go)
+    more = [in_a_thread(lambda n=n: limited.call("a", lambda: n)) for n in range(5)]
+    time.sleep(10 * SHORT)
+    assert all(t.is_alive() for t, _ in more) and limited._out == {"a": L.MOST_OF_ONE}
+    go.set()
+    for n, (t, said) in enumerate(more):
+        t.join(LONG)
+        assert said == [n]
+    assert not limited._late and not limited._out
+
+
+def test_who_waits_for_a_place_is_refused_as_soon_as_one_of_the_others_is_late(go):
+    limited, last = Limited(LONG), []
+    takes(limited, go, L.MOST_OF_ONE - 1)
+    limited.limit_s = 10 * SHORT
+
+    def late():
+        with pytest.raises(TimeoutError, match="not back in time"):
+            limited.call("a", lambda: (last.append(1), go.wait()))
+    in_a_thread(late)
+    until(lambda: last)
+    limited.limit_s = LONG
+    t, said = in_a_thread(lambda: refusal(limited))
+    t.join(LONG / 2)
+    assert said == ["an earlier call of this company was not back in time"]
+
+
+def test_a_wait_for_a_place_costs_a_round_one_limit_too(go):
+    limited = Limited(LONG)
+    takes(limited, go)
+    with limited.round():
+        limited.limit_s = SHORT
+        assert "at the same moment" in refusal(limited)
+        limited.limit_s = LONG
+        t, said = in_a_thread(lambda: refusal(limited))
+        t.join(LONG / 2)
+        assert said == ["an earlier call of this company was not back in time"], "it does not wait again in this round"
+    go.set()
+    until(lambda: not limited._out)
+    assert limited.call("a", lambda: 1) == 1
+
+
+def test_the_wait_for_a_place_and_the_call_have_one_limit_together(go, monkeypatch):
+    limited, now, waits = Limited(LONG), [0.0], []
+    takes(limited, go)
+
+    def sleep(_):
+        now[0] += 7
+        go.set()
+        until(lambda: not limited._out)
+
+    class Event(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(LONG)
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep), raising=False)
+    monkeypatch.setattr(L, "threading", SimpleNamespace(**vars(threading) | {"Event": Event}))
+    assert limited.call("a", lambda: 1) == 1 and waits == [LONG - 7]
+
+
+def test_an_audit_that_is_slow_but_well_refuses_none_of_many_changes_at_once(go):
+    events = []
+    s = scheduler(ScheduleStore.in_memory(), Clock(0), events)
+    sch = s.create(OWNER, **ROOM)
+    s._emit, s._sink.limit_s, count = lambda record: (go.wait(), events.append(record)), LONG, len(events)
+
+    def refused(n):
+        s.audit({"type": "agent.run_refused", "tenant_id": "t_acme", "subject": sch.id, "data": {"n": n}}, later=True)
+        return "written"
+    many = [in_a_thread(lambda n=n: refused(n)) for n in range(L.MOST_OF_ONE + 10)]
+    until(lambda: s._sink._out.get("t_acme") == L.MOST_OF_ONE)
+    go.set()
+    for t, _ in many:
+        t.join(LONG)
+    assert [said for _, said in many] == [["written"]] * len(many) and not s._sink._late and not s._sink._kept
+    assert sorted(e["data"]["n"] for e in events[count:]) == list(range(len(many))), "each once"
 
 
 def test_what_is_to_follow_is_written_once_after_the_last_late_call_and_in_order(go):

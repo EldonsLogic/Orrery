@@ -4,12 +4,15 @@
 TX2 commits it. While the file serves, a failed attempt (busy, full, a read or write error that is not F4) is retried,
 0.1 s to 5 s, by the flusher thread and by the graceful stop; the open row and its reservation stay, and so does the
 request's place in flight (5.4). Once the file has stopped (F4: `failed_closed`, also `corrupt` or `fenced`), what is
-kept is held for the late file; TX10 is slice 2, so until then it is paged and lost with the process, and the open row
-is closed by recovery (TX6) at the next start. Every attempt re-checks, under the writer lock, that its outcome is still
-kept, so one outcome is never written twice and never closes another request's row.
+kept is held for the late file and written there by TX10 (slice 2b-8, `late.py`; never for `fenced`). Every attempt
+re-checks, under the writer lock, that its outcome is still kept, so one outcome is never written twice and never closes
+another request's row. An outcome whose COMMIT took although the call raised is settled at once, or found in the file by
+TX10 before it writes (2b-7 open Low L6), so it is not written twice into a file at its path; only one whose COMMIT
+was unresolved may be in both, with the same result (TX10 says so).
 """
 from __future__ import annotations
 
+import itertools
 import sqlite3
 import time
 from typing import Any, Mapping, NamedTuple
@@ -21,12 +24,14 @@ from .constants import (
 from .errors import BodyTooLarge, RecordRefused, SpoolNotServing, short_error
 
 _monotonic = time.monotonic
+_ARRIVALS = itertools.count(1)
 
 
 class Kept(NamedTuple):
     tenant_id: str
     fields: Mapping[str, Any]
     ts: str  # when the first attempt began; every attempt writes it
+    order: int = 0  # arrival order: a failed attempt moves the outcome to the back of `_kept`, TX10 writes by this
 
 
 class _Gone(Exception):
@@ -66,7 +71,7 @@ class OutcomeRetry:
                 raise RecordRefused(f"an outcome for audit_id {audit_id!r} is already kept")
             place = ledger.in_flight.get(audit_id)
             if place is not None and place[1] == "W":
-                self._kept[audit_id] = Kept(place[0], fields, self._clock())
+                self._kept[audit_id] = Kept(place[0], fields, self._clock(), next(_ARRIVALS))
                 kept = True
             else:
                 kept = False
@@ -122,12 +127,12 @@ class OutcomeRetry:
         except SpoolNotServing as exc:
             if not getattr(exc, "after_commit", False):
                 raise
-            # Committed in the file opened at start, which then left the path: the writer has stopped. The outcome is
-            # in that file, so it is not held for the late file (it would be written twice); the stop has paged.
-            # The `outcomes_held` page of that stop counted it too; this page names it.
-            with self._ledger.mutex:
-                self._forget(audit_id)
-            self._page("outcome_in_stopped_file", f"{self.stream}: {audit_id}")
+            # Committed in the file opened at start, which then left the path (gone, cut or replaced): the writer has
+            # stopped, and that file is no longer the one at the path. Slice 2b-8 (Low 2 of the read of #1108): the
+            # outcome stays held for the late file, as section 3 keeps a TX9 batch so committed; the same result may
+            # then be in both, never two results. A replaced file is `fenced`, which TX10 never writes.
+            self._page("outcome_in_stopped_file", f"{self.stream}: {audit_id}: held for the late file")
+            self.write_late()
             return None
 
     def _close_kept(self, conn: sqlite3.Connection, audit_id: str) -> int:
@@ -143,6 +148,8 @@ class OutcomeRetry:
     def _after_failure(self, audit_id: str, exc: BaseException, *, first: bool) -> None:
         ledger = self._ledger
         with ledger.mutex:
+            if getattr(exc, "commit_unknown", False) and audit_id in self._kept:
+                self._kept_unknown.add(audit_id)  # its COMMIT may have taken: TX10 says so when it writes it
             if isinstance(exc, (RecordRefused, BodyTooLarge)):  # never retried; the open row stays for TX6
                 dropped = audit_id in self._kept
                 self._forget(audit_id)
@@ -169,12 +176,15 @@ class OutcomeRetry:
         if kept and first:  # once per outcome; the retries page nothing more
             self._page("outcome_retrying" if serving else "outcome_held",
                        f"{self.stream}: {audit_id}: {short_error(exc)}")
+        if kept and not serving and isinstance(exc, Exception):  # 4.2 F4: TX10, outside every transaction and lock
+            self.write_late()
         return None
 
     def _forget(self, audit_id: str) -> None:
         """With the buffer mutex held."""
         self._kept.pop(audit_id, None)
         self._kept_failed.discard(audit_id)
+        self._kept_unknown.discard(audit_id)
 
     def _outcome_wait(self) -> float:
         """Seconds until the next retry is due; infinite with nothing to retry (a first attempt in progress is not)."""

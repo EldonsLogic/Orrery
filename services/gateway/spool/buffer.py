@@ -1,7 +1,8 @@
 """PLT-028 slice 2b-2: path R, the in-memory buffer, TX9 and the in-flight cap of reads (gateway-audit-spool.md 2.3,
 sections 3, 4.1, 5.1, 5.2 and 5.4).
 
-Not built: TX10, so the buffer of a failed `tenant` file stays in memory and pages; the sign-in window of 4.6.
+The buffer of a failed `tenant` file goes to the late file (TX10, `late.py`, slice 2b-8). Not built: the sign-in window
+of 4.6.
 README.md lists every condition.
 """
 from __future__ import annotations
@@ -185,6 +186,7 @@ class BufferWrites:
                 self.flush_batch()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer. A later `fail_closed`
                 delay, failing = self._marker_wait(), True  # or `stop_write_through` may still need the retry
+                self._retry_late()  # slice 2b-8: TX10 for what a stopped `tenant` file holds; then every 5 s
             except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
                 if not failing:
                     self._page("buffer_flush_failing", f"{self.stream}: {short_error(exc)}")
@@ -240,7 +242,7 @@ class BufferWrites:
 
     def _settle_buffer_of_stopped_file(self) -> tuple[str, str] | None:
         """4.1, with the buffer mutex held, as the file stops: `preauth` folds its buffer into the counters; `tenant`
-        keeps it in memory, because TX10 is not built. Returns the page to send."""
+        keeps it in memory for TX10, which runs outside every transaction (`late.py`). Returns the page to send."""
         ledger, count = self._ledger, len(self._ledger.buffer)
         if not count:
             return None

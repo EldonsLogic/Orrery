@@ -2,7 +2,7 @@
 
 Slice 2b-6c adds `used_keys` (Q-925, option (a)) and schema version 2; a file of version 1 is refused as `corrupt`.
 
-The `late` table (spool-late.db) is slice 2 (TX10) and is not created here.
+Slice 2b-8 adds the `late` table of `spool-late.db` (`LATE_DDL`), created by the first TX10 of a run (`late.py`).
 """
 from __future__ import annotations
 
@@ -50,20 +50,27 @@ SPOOL_DDL = (
     "CREATE TABLE used_keys (key_id TEXT PRIMARY KEY CHECK (key_id <> '')) STRICT",
 )
 
+# Section 2, `spool-late.db` only: its one table.
+LATE_DDL = """CREATE TABLE late (audit_id TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('intent','outcome')),
+  tenant_id TEXT NOT NULL, key_id TEXT NOT NULL, body BLOB NOT NULL CHECK (length(body) BETWEEN 2 AND 4096),
+  row_mac BLOB NOT NULL CHECK (length(row_mac) = 32), PRIMARY KEY (audit_id, phase)) STRICT"""
+
 
 SCHEMA_SQL = "SELECT type, name, tbl_name, sql FROM sqlite_schema"
-_EXPECTED: set | None = None
+_EXPECTED: dict | None = None
 
 
-def expected_schema() -> set:
-    """`sqlite_schema` of a file made from SPOOL_DDL alone, built once in memory (review L7)."""
+def expected_schema(ddl: tuple[str, ...] = SPOOL_DDL) -> set:
+    """`sqlite_schema` of a file made from `ddl` alone (SPOOL_DDL, or the late file's), built once in memory (L7)."""
     global _EXPECTED
     if _EXPECTED is None:
+        _EXPECTED = {}
+    if ddl not in _EXPECTED:
         mem = sqlite3.connect(":memory:")
         try:
-            for statement in SPOOL_DDL:
+            for statement in ddl:
                 mem.execute(statement)
-            _EXPECTED = set(mem.execute(SCHEMA_SQL))
+            _EXPECTED[ddl] = set(mem.execute(SCHEMA_SQL))
         finally:
             mem.close()
-    return _EXPECTED
+    return _EXPECTED[ddl]

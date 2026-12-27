@@ -196,11 +196,11 @@ jobs:
         run: python3 -m unittest scripts/tests/test_erp_040_pin_copies.py -v
 
       # --- factory codegen guard ---
-      # Runs on every workflow run: a change in any folder can import the second AI path, and most folders
-      # do not select the blueprint suite.
-      - name: factory.codegen is not wired (BPL-017)
+      # Runs on every workflow run: a change in any folder can import factory.codegen past the gate of
+      # factory.drafting, and most folders do not select the blueprint suite.
+      - name: factory.codegen is wired only behind the drafting gate (BPL-017)
         if: ${{ !cancelled() }}
-        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_not_wired.py -q
+        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_wired_behind_gate.py -q
 
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)
@@ -483,6 +483,10 @@ jobs:
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice4_clean_refusal.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice4_fix1.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice5a_report_revert.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_slice5b_field_order.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_order_undo.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_n1_report_guards.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_direct_reports.py
 
       - name: Adapter role and state namespacing and mapped grants (SEC-022, BPL-032, BPL-068, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

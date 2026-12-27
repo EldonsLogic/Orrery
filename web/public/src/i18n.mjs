@@ -9,10 +9,13 @@ export const messages = Object.fromEntries(locales.map((l) => [l, JSON.parse(rea
 export const directionOf = (l) => (l === 'ar' ? 'rtl' : 'ltr');
 export const pickLocale = (v) => (locales.includes(v) ? v : defaultLocale);
 
-/** t('ar', 'pay.title') */
-export function t(locale, key) {
-  let v = messages[locale];
+/** Reads texts by key from one { ar, en } pair of message files; the storefront passes its own. */
+export const translator = (texts) => (locale, key) => {
+  let v = texts[locale];
   for (const part of key.split('.')) v = v?.[part];
   if (typeof v !== 'string') throw new Error(`missing message ${locale}:${key}`);
   return v;
-}
+};
+
+/** t('ar', 'pay.title') */
+export const t = translator(messages);

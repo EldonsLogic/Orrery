@@ -208,9 +208,15 @@ def test_the_lock_of_a_run_is_free_whenever_something_outside_it_is_asked():
     s.create(OWNER, **RICH)
     meters, asked = [], []
 
+    def is_held(door):                                                # by this thread, or by the one that waits for this
+        free = not door._is_owned() and door.acquire(blocking=False)
+        if free:
+            door.release()
+        return not free
+
     def spied(what, inner):
         def spy(*args):
-            asked.append((what, any(m._door._is_owned() for m in meters)))
+            asked.append((what, any(is_held(m._door) for m in meters)))
             return inner(*args)
         return spy
     s._emit, s._clock = spied("audit", s._emit), spied("clock", s._clock)

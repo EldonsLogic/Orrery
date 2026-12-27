@@ -592,7 +592,7 @@ def test_a_shared_clock_that_cannot_be_read_stops_all_with_the_stores_own_refusa
 
 # -- the store cannot be used ------------------------------------------------------------------------------------------
 def block(path):
-    c = sqlite3.connect(path, isolation_level=None)
+    c = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     c.execute("BEGIN IMMEDIATE")
     return c
 

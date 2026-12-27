@@ -7,7 +7,7 @@ ends, and gives it at least STOP_S seconds between SIGTERM and killing it.
 A stop: no further run starts, and the open one may finish within GRACE_S; then it is cut off, which is not held against
 its agent. The runs of that tick that had finished are handed over before the program ends. What is not handed over
 LAST_S before CUT_S is over is lost: it is audited as `agent.run_failed` with the detail `interrupted`, and its owner is
-told that the run did not finish. Only when even that audit hangs is nothing written.
+told that the run did not finish. Nothing is written for a company whose audit gives no answer.
 
 A hang: one run is open for HUNG_AFTER_S, or nobody has asked for the time for as long, so the program is stuck in an
 agent or in something it asked. The watchdog says so and ends it in the same way, with HUNG_CUT_S for what had finished,

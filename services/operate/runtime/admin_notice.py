@@ -81,12 +81,14 @@ def notice_for(tenant_id, schedule_id, owner_id, reason, version, at) -> AgentNo
 class Notifier(Protocol):
     def notify(self, notice: AgentNotice) -> None:
         """Deliver to the people of `notice.tenant_id` who may know, idempotent per (`tenant_id`, `notice_id`) and per
-        person. Raise on any failure; never deliver across tenants."""
+        person. Raise on any failure; never deliver across tenants. Called in a thread of its own and given up after
+        `schedule.NOTIFY_TIMEOUT_S`; then the notice is tried again, so no step of it may wait that long."""
 
 
 class AppNotifier:
-    """`admins_of(tenant)` and `roles_of(tenant, user)` answer for this moment, as tuples of ids; `emit` is the audit sink
-    of the scheduler. A person who lost the role, or left the company, since the run is not told."""
+    """`admins_of(tenant)` and `roles_of(tenant, user)` answer for this moment, as tuples of ids; `emit` is the way to the
+    audit sink. The host gives all three a time limit, for the last with `Scheduler.audit`. A person who lost the role, or
+    left the company, since the run is not told."""
 
     def __init__(self, admins_of, roles_of, emit):
         if not (callable(admins_of) and callable(roles_of) and callable(emit)):

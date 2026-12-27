@@ -43,8 +43,9 @@ class PilotHost:
     `time_zone_of(tenant)`, an IANA name; `admins_of(tenant)`, the user ids of its admins. The others are the scheduler's;
     `store` is its `ScheduleStore`, required so that a host cannot forget what was spent without saying so. Drafts are put
     in while that store is held, so no other inbox than the `DraftInbox`, which waits for nothing, is taken (ADR-0167
-    item 3). The ports asked about one company get a time limit here: no answer counts as a no, for that company only. The
-    owner is told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
+    item 3). The ports asked about one company get a time limit here: no answer counts as a no, for that company only.
+    `emit`, the audit sink, gets its own in `Scheduler.audit`, which every record of this host passes too. The owner is
+    told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
                  time_zone_of, clock, emit, market_for, person_class, admins_of, store, on_alert=None,
@@ -54,7 +55,7 @@ class PilotHost:
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
-        self._inbox, self._clock, self._emit, roles_of = inbox, clock, emit, self._ask.lookup(roles_of)
+        self._inbox, self._clock, roles_of = inbox, clock, self._ask.lookup(roles_of)
         self._desk = Desk(SimpleNamespace(
             defn=self.definition, is_practice=is_practice, roles_of=roles_of, tool_defs=tool_defs,
             service_of=service_of, grants=grants, flags=flags, usage=usage, time_zone_of=time_zone_of,
@@ -65,7 +66,8 @@ class PilotHost:
             self._ask.lookup(tool_defs), roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
-            notifier=AppNotifier(self._ask.lookup(admins_of), roles_of, emit), tool_port=self._open,
+            notifier=AppNotifier(self._ask.lookup(admins_of), roles_of, lambda record: self._scheduler.audit(record)),
+            tool_port=self._open,
             own_drafts=frozenset({KIND}), store=store, on_alert=on_alert)
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
         self._turns: dict = {}                # agent id -> what it remembers from run to run
@@ -261,11 +263,12 @@ class PilotHost:
             log.error("run %s: its drafts were not kept: %s", rec.run_id, type(exc).__name__)
             code = "platform_unavailable"
         try:
-            self._emit({"type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
-                        "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
-                                 "on_behalf_of": session.owner, "code": code, "detail": detail,
-                                 "withheld": len(rec.drafts)},    # its cost is in the scheduler's own record
-                        "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
+            self._scheduler.audit({
+                "type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
+                "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
+                         "on_behalf_of": session.owner, "code": code, "detail": detail,
+                         "withheld": len(rec.drafts)},            # its cost is in the scheduler's own record
+                "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
         return 0, code, detail

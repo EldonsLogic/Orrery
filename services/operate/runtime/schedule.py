@@ -48,6 +48,7 @@ from . import authority as A
 from .admin_notice import COST_UNKNOWN, AgentNotice, NoTenantAdmins, notice_for
 from .allowlist import resolve_allowlist
 from .kill_switch import RunGate
+from .limited import Limited
 from .model_call_fake import DATA_CLASSES, REF_TRUST, ModelCallRefused, content_hash
 from .redact import verify_redacted
 from .schedule_store import MAX_PERIOD_S, DamagedRow, Kept, Schedule, ScheduleStore, StoreUnavailable
@@ -80,6 +81,8 @@ MAY_NOT = {("kill_switch_engaged", "engaged"): "run_off", ("market_not_approved"
            **dict.fromkeys([("grant_not_active", "missing"), ("grant_not_active", "revoked"), ("grant_not_active", "expired"),
                             ("data_class_missing", "owner")], "run_not_allowed")}      # of a run that did not start
 NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
+AUDIT_TIMEOUT_S = 2.0                   # for one record on its way into the audit, as for a look into a store
+NOTIFY_TIMEOUT_S = 10.0                 # for one notice: longer than the two looks and the record of `AppNotifier` take
 NO_COST = ("platform_unavailable", "cost_unreadable")    # no way to read what a model call of this run costs (Q-599)
 CALL_OPEN = ("run_failed", "model_call_open")            # an agent asked its model again before it had an answer
 ACT_S = 0.5                             # keeping a run's drafts holds the store; it is memory work, so this is long
@@ -461,11 +464,11 @@ class RunContext:
 class Scheduler:
     """`tool_defs(tenant)` and `roles_of(tenant, user)` read trusted stores; `port_factory(principal, budgets)` returns
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
-    seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
-    (required: there is no default, so a host cannot forget the OPR-026 market check); `agent_classes(tenant, role)`
-    gives the `data_classes` of the definition of the agent with that role and `person_class(tenant, user)` the highest
-    class that person may read now, both from trusted stores and required too; `notifier.notify(notice)` tells
-    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once).
+    seconds; `emit(record)` is the audit sink, called from another thread each time (`audit`); `market_for(tenant)`
+    gives the tenant's market from a trusted store (required: there is no default, so a host cannot forget the OPR-026
+    market check); `agent_classes(tenant, role)` gives the `data_classes` of the definition of the agent with that role and
+    `person_class(tenant, user)` the highest class that person may read now, both from trusted stores and required too;
+    `notifier.notify(notice)` tells the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once).
     `kill_switch` (`engaged` and `grant`, by tenant and agent) is required: a due slot of an agent that is killed or has
     no good grant is dropped, never deferred (ALP-025), and a stop seen during a run, or before `tick` returns,
     discards its drafts; anything but `False` counts as engaged.
@@ -499,6 +502,8 @@ class Scheduler:
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
         self._market_for, self._agent_classes, self._person_class = market_for, agent_classes, person_class
         self._clock, self._emit = clock, emit
+        self._sink, self._channel = Limited(AUDIT_TIMEOUT_S), Limited(NOTIFY_TIMEOUT_S)
+        self._audit_down: set = set()                             # companies whose audit gives no answer: we are told once
         if not isinstance(store, ScheduleStore):
             raise TypeError("store must be a ScheduleStore")
         self._store = store
@@ -771,9 +776,25 @@ class Scheduler:
         if trace is not None:
             rec["trace"] = trace
         try:
-            self._emit(rec)
+            self.audit(rec)
         except Exception as exc:                                  # no audit, no change and no run
             raise ScheduleRefused("audit_unavailable") from exc
+
+    def audit(self, record: dict) -> None:
+        """The only way to the audit sink, also for the records of the host and of its notifier. It raises when the record
+        was not written, so that what it was for does not happen. A sink that hangs is given up after AUDIT_TIMEOUT_S, and
+        until it is back that company's records are refused at once (`Limited`). Each such record is in our log, and we are
+        alerted once until the sink takes a record of that company again: ids only. One that was given up may still be
+        written later: it carries the id of its run or notice, like the next try, and nothing here counts it."""
+        tenant_id, sid = record["tenant_id"], record["subject"]
+        try:
+            self._sink.call(tenant_id, self._emit, record)
+        except TimeoutError:
+            log.error("a record was not written in time: type=%s tenant=%s schedule=%s", record["type"], tenant_id, sid)
+            if tenant_id not in self._audit_down and self._alert("audit_no_answer", tenant_id, sid):
+                self._audit_down.add(tenant_id)
+            raise
+        self._audit_down.discard(tenant_id)
 
     def _audit(self, type_: str, sch: Schedule, who: Principal | None, _meter=None, **data) -> None:
         # Contract 4 requires a trace on agent run records (an AI model took part): model and prompt version come
@@ -801,6 +822,10 @@ class Scheduler:
     def tick(self, agent, hand_over=None) -> list:
         """Runs what is due. `hand_over(record)` is the host's: it puts the drafts of a run away and gives (how many it
         kept, why not all of it went well or "", the detail), which is what the owner is told."""
+        with self._sink.round():
+            return self._tick(agent, hand_over)
+
+    def _tick(self, agent, hand_over) -> list:
         if self._stopping:                                        # an empty list would read as "nothing was due"
             raise ScheduleRefused("platform_unavailable", "stopping")
         known = self._damaged
@@ -1039,8 +1064,9 @@ class Scheduler:
         logged at its first failure and when the interval grows, and once the interval is the longest there is one alert.
         A newer end of a run takes the place of a waiting one of the same kind and goes on counting its failures.
         No tenant holds back another: each has its first notice sent before anybody's second; after one failure all
-        notices of that tenant wait at least NOTICE_BASE_S; a tick spends NOTICE_PASS_S on notices. A pause stays
-        whatever happens here."""
+        notices of that tenant wait at least NOTICE_BASE_S; a tick spends NOTICE_PASS_S on notices, and then the one that is
+        under way may go on until its limit: a channel that hangs is given up after NOTIFY_TIMEOUT_S, the record of a notice
+        after AUDIT_TIMEOUT_S, and the tick goes on. A pause stays whatever happens here."""
         if self._notifier is None or self._post_left <= 0:
             return                                                # no notifier: logged once, when the notice was queued
         began = time.monotonic()
@@ -1071,7 +1097,7 @@ class Scheduler:
             return
         fields, attempts, alerted = taken
         try:
-            self._notifier.notify(AgentNotice(*fields))
+            self._channel.call(tenant_id, self._notifier.notify, AgentNotice(*fields))
         except Exception as exc:
             self._post_failed.add(tenant_id)
             wait = _notice_wait(attempts)

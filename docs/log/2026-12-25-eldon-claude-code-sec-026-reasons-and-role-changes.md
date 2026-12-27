@@ -38,3 +38,6 @@ Unknown.
 
 ## Next step
 Review of #1002, #1020 and this PR, in that order. Then review-queue `claim`, the MFA factor changes and the pack `rollback_pin` and `sign_off` on tickets (SEC-026).
+
+## 2026-12-27: Eldon's answer written down
+Tool and model: claude-code / claude-opus-5-6. Words only: ADR-0118, the three questions asked in #1046. What the table shown to Eldon does not name is listed there as open for Eldon; the partner has not answered. The three questions asked in #1020 are unchanged.

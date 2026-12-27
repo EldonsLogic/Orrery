@@ -2,8 +2,9 @@
 
 The stream logic stays one synchronous generator that yields `bytes` frames and `Pause` markers. Iterated
 synchronously, a Pause calls `sleep`. Iterated with `aiter()`, a Pause is an `asyncio.sleep` and only the steps
-between pauses (token check, feed read, authorization) run on a small thread pool. The stream's slot is given back
-once, on end, error, close, cancellation or garbage collection, and never while one of its steps is still running."""
+between pauses (token check, feed read, authorization) run on a small thread pool (`steps.py`). The stream's slot is
+given back once, on end, error, close, cancellation or garbage collection, and never while one of its steps is still
+running."""
 from __future__ import annotations
 
 import asyncio
@@ -20,7 +21,7 @@ class Pause:
 
 class UpdatesStream:
     def __init__(self, gen, release, sleep, executor):
-        """`executor` is a callable returning the thread pool, so no pool is made for synchronous use."""
+        """`executor` is a callable returning where the steps run (`submit`); synchronous use never calls it."""
         self._gen, self._release, self._sleep, self._executor = gen, release, sleep, executor
         self._done = False
         self._step = None  # the future of a step running on the pool

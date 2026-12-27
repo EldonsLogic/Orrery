@@ -105,7 +105,7 @@ Limits:
 
 - A first signed version after a draft is written as `initial`, with the draft as the version it came from (`fromVersion`), and takes the next pin number. It is the company's first signed version, not an upgrade, because a draft was never signed.
 - A service may create a company's first registry row, with the site class that its caller names; it may not change the class later, and it pins no draft. The review reference of a draft and the reason of `remove_draft` are checked for their form only: whether they exist is checked with the real stores (CMP-054).
-- A company whose own settings do not fit the older pack cannot go back, and its market waits with it. What should happen then is open for both founders (Q-980).
+- A company whose own settings do not fit the older pack cannot go back. Both founders chose option A of [Q-980](../open-questions.md) on 2026-12-26: this company stays on the version that was taken back, ends `rollback_blocked` and is named; the others go back, and the market can get a corrected pack at once. Its settings are not changed. It works with the taken-back rules until a next schedule moves it forward, so a person must help it quickly. The alert to both founders is part of CMP-054.
 
 ## Supersedes
 none. It adds to ADR-0071 section 3, ADR-0093 and ADR-0094.

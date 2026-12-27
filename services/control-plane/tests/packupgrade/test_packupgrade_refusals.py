@@ -1,6 +1,6 @@
 """CMP-047: the scheduler reads the mover's `permanent` flag (ADR-0093 section 6, Refusals). A roll-back move
-refused permanently for a target cause (`ROLLBACK_BLOCKING_CODES`) ends the tenant `rollback_blocked` (final); any
-other roll-back refusal holds `rollback_failed` and a release retries it. A forward refusal is recorded with its flag
+refused permanently for a target cause (`ROLLBACK_BLOCKING_CODES`) ends the tenant `rollback_blocked` (final), and so
+does one for the company's own settings (Q-980, `test_rollback_settings.py`); any other roll-back refusal holds `rollback_failed` and a release retries it. A forward refusal is recorded with its flag
 and code and, permanent or not, holds `move_failed`; a founder's release makes a new attempt (ADR-0093 section 10
 runbook). A refusal on a same-id retry of an ambiguous record (`moving`, `unknown`) leaves it `unknown`, so a
 roll-back still asks the registry what became of it. Fictional data."""

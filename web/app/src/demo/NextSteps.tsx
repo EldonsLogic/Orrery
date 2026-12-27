@@ -13,7 +13,7 @@ const STEPS: Readonly<Record<string, Step>> = {
   usual: { say: 'usualReply' },
   plan: { href: '/blueprint/' },
   approval: { href: '/approval/' },
-  try: { href: '/approval/' },
+  try: { href: '/approval/try/' },
   practice: { href: '/practice/' },
 };
 

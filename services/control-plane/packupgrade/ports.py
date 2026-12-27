@@ -163,7 +163,8 @@ class CompanySettings(Protocol):
     def accepted(self, tenant_id: str, country: str, pack: dict) -> bool:
         """True only when the company's settings, read now, pass the loader's override rules for this `pack.json`
         (ADR-0071 3.2: the existing merge in `components/compliance/country_pack`, the partner's lane, CMP-044).
-        False when a setting is locked or not allowed there; raise when either cannot be read."""
+        False only when a setting is locked or not allowed there: on a roll-back that answer is final for the company
+        (Q-980). Raise when either cannot be read."""
 
 
 class RepoPacks(Protocol):

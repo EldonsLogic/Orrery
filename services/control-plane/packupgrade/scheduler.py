@@ -47,8 +47,11 @@ COHORTS = ("canary", "general")  # rollout order; the registry row schema's coho
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
 # only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
-# other refusal, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
+# other refusal but the one below, permanent or not, holds `rollback_failed`, so a fix and a release clear it.
 ROLLBACK_BLOCKING_CODES = frozenset({"target_not_allowed", "outside_compatibility_range", "migration_required"})
+# The registry's refusal when the older version does not allow one of the company's own settings. The company could change
+# the setting, so it is not permanent, but a roll-back does not wait for that (Q-980, option A).
+ROLLBACK_SETTINGS_CODE = "overrides_not_allowed"
 DONE = ("moved", "current")
 # at most one schedule per market is in one of these states (the store enforces it on every write)
 OPEN = ("scheduled", "held", "rolling_back")
@@ -122,6 +125,16 @@ def _refusal(r) -> tuple:
     code = r.get("code")
     return (r.get("status") == "refused" and r.get("permanent") is True,
             code if isinstance(code, str) and REFUSAL_CODE_RE.match(code) else None)
+
+
+def _blocked_reason(r):
+    """Why the refused roll-back `r` ends its tenant `rollback_blocked` (the audit's `reasonCode`), else None: hold."""
+    permanent, code = _refusal(r)
+    if permanent and code in ROLLBACK_BLOCKING_CODES:
+        return "rollback_refused_permanent"
+    if code == ROLLBACK_SETTINGS_CODE and r.get("status") == "refused":
+        return "company_settings_not_allowed"
+    return None
 
 
 def _who(a: Actor) -> dict:
@@ -739,9 +752,10 @@ class UpgradeScheduler:
     def _roll_back_step(self, s, request_id, actor, ids, moved):
         """Each tenant ends rolled_back, cancelled (its forward move never happened), rollback_superseded (its pin is
         on neither version, or it has no pin: something else moved it) or rollback_blocked (the earlier version is no
-        longer allowed, or the mover refused permanently for a target cause, ROLLBACK_BLOCKING_CODES). Any other
-        refusal or a lost answer holds the schedule, so a roll-back never retries without a person (a founder's
-        release resumes it).
+        longer allowed, the mover refused permanently for a target cause, ROLLBACK_BLOCKING_CODES, or the earlier
+        version does not allow the company's own settings, ROLLBACK_SETTINGS_CODE: it stays on the target and is
+        named, the others go back). Any other refusal or a lost answer holds the schedule, so a roll-back never
+        retries without a person (a founder's release resumes it).
         The schedule ends rolled_back, or rollback_blocked (final, visible) when any company of the market is still on
         the target, also one that this schedule never moved, such as a first pin (`_left_on_target`).
         A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until the registry has settled
@@ -826,15 +840,16 @@ class UpgradeScheduler:
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None
-            permanent, refusal_code = _refusal(r)
+            refusal_code = _refusal(r)[1]
             if status in DONE:  # current: the pin is already on the earlier version
                 m.update(status="rolled_back", rollbackAuditId=audit_id)
                 moved.append(tenant)
-            elif permanent and refusal_code in ROLLBACK_BLOCKING_CODES:
-                # a target cause that no fix or other actor can change: the tenant ends blocked (audited, final)
+            elif _blocked_reason(r):
+                # a target cause that no fix can change, or the company's own settings: the tenant ends blocked
+                # (audited, final) and never keeps the others or the market waiting
                 blocked_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                                 fromVersion=s["targetVersion"], toVersion=back_to,
-                                                reasonCode="rollback_refused_permanent", refusalCode=refusal_code)
+                                                reasonCode=_blocked_reason(r), refusalCode=refusal_code)
                 ids.append(blocked_id)
                 m.update(status="rollback_blocked", rollbackAuditId=blocked_id, refusalCode=refusal_code)
             else:

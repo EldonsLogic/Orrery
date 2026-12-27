@@ -39,7 +39,7 @@ export async function fetchReview(live: LiveServices, signal?: AbortSignal): Pro
 }
 
 const CODE = /^[0-9]{6,8}$/;
-const ERROR = /^(OA-[0-9]{3}|step_up_failed|step_up_locked|session_expired)$/;
+const ERROR = /^(OA-[0-9]{3}|busy|step_up_failed|step_up_locked|session_expired)$/;
 
 /**
  * The port for the live screen. `code()` is the one-time code the owner typed from their authenticator app: it goes in

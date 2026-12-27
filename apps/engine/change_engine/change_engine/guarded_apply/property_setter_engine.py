@@ -150,6 +150,63 @@ def execute_property_setter_deployment(
     user_roles: Optional[Union[List[str], Set[str]]] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
+    """A field's Property Setter (the public path, whitelisted RPC included). BPL-033 slice 5 B: the type's field order
+    is not on this path's allowlist and no caller argument opens it (`execute_field_order_deployment`)."""
+    kwargs.pop(_FIELD_ORDER_MODE, None)
+    return _run_property_setter_deployment(db, deployment_id, site_id, doctype, fieldname, property_name, value,
+                                           property_type, user_roles, field_order=False, **kwargs)
+
+
+# BPL-033 slice 5 B: the one type-level property this engine writes, and only through `execute_field_order_deployment`.
+FIELD_ORDER_PROPERTY = "field_order"
+_FIELD_ORDER_MODE = "field_order"
+
+
+class RefusedBeforeWrite(Exception):
+    """#985 L2: raised by a db adapter's `apply_property_setter` BEFORE it wrote anything in that call (the field order's
+    last locking read found a row another session committed after this writer's baseline). The rollback then discards
+    nothing of ours, so the failure is clean even though the target no longer reads as `target_before` did: another
+    session changed it, not this write."""
+
+
+def execute_field_order_deployment(
+    db: Any,
+    deployment_id: str,
+    site_id: str,
+    doctype: str,
+    order: List[str],
+    user_roles: Optional[Union[List[str], Set[str]]] = None,
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    """BPL-033 slice 5 B: the type's whole field order (the engine's own type-level `field_order` Property Setter, a JSON
+    list of every field name), under the same locks, audit, baseline, clean-refusal and read-back as a field's setter.
+    Internal: no RPC reaches it. `db.field_order_check(baseline_value)`, when set, runs under the locks right after the
+    baseline read and before any intent; it raises to refuse, with nothing written. With no check set the write is
+    refused before any lock (#985 item 9): the drift check is what keeps a person's layout."""
+    if not callable(getattr(db, "field_order_check", None)):
+        raise ZoneSafetyViolation("Field order: no drift check is set, so nothing is written.")
+    if (not isinstance(order, list) or not order or len(set(order)) != len(order)
+            or not all(isinstance(n, str) and n for n in order)):
+        raise ZoneSafetyViolation("Field order: a non-empty list of distinct field names is required.")
+    kwargs.pop(_FIELD_ORDER_MODE, None)
+    return _run_property_setter_deployment(db, deployment_id, site_id, doctype, None, FIELD_ORDER_PROPERTY,
+                                           json.dumps(order), "Data", user_roles, field_order=True, **kwargs)
+
+
+def _run_property_setter_deployment(
+    db: Any,
+    deployment_id: str,
+    site_id: str,
+    doctype: str,
+    fieldname: Optional[str],
+    property_name: str,
+    value: Any,
+    property_type: str = "Data",
+    user_roles: Optional[Union[List[str], Set[str]]] = None,
+    *,
+    field_order: bool,
+    **kwargs: Any,
+) -> Dict[str, Any]:
     """
     Executes a Property Setter mutation deployment under ADR-001 Rev 2.3 (§5, §8, §9.1).
 
@@ -191,7 +248,8 @@ def execute_property_setter_deployment(
         proposal_payload: Dict[str, Any] = {
             "intent": "set_property",
             "target_doctype": doctype,
-            "changes": [
+            # slice 5 B: the field order names no field; the type's own locks still apply
+            "changes": [] if field_order else [
                 {
                     "fieldname": fieldname or "",
                     "property": property_name,
@@ -204,7 +262,10 @@ def execute_property_setter_deployment(
 
         validate_mutation_safety(proposal_payload)
 
-        if property_name not in PROPERTY_TYPE_MAP or property_name not in ALLOWED_PROPERTY_SETTER_PROPERTIES:
+        if field_order:
+            if property_name != FIELD_ORDER_PROPERTY or fieldname is not None:
+                raise ZoneSafetyViolation("Field order: only the type-level field order, with no field name.")
+        elif property_name not in PROPERTY_TYPE_MAP or property_name not in ALLOWED_PROPERTY_SETTER_PROPERTIES:
             raise ZoneSafetyViolation(
                 f"Unapproved Field Property Violation (§5): Property '{property_name}' on '{doctype}.{fieldname}' "
                 f"is not in the approved property allowlist {sorted(ALLOWED_PROPERTY_SETTER_PROPERTIES)}."
@@ -372,6 +433,13 @@ def execute_property_setter_deployment(
             "property_name": property_name,
         }
 
+        if field_order:
+            # slice 5 B: the caller's drift check, under the locks and before any intent (a refusal writes nothing)
+            check = getattr(db, "field_order_check", None)
+            if not callable(check):  # #985 item 9: refused at the entry too; never written without it
+                raise ZoneSafetyViolation("Field order: no drift check is set, so nothing is written.")
+            check(baseline_value)
+
         base_revision_hash = kwargs.get("base_revision_hash")
         if not base_revision_hash:
             try:
@@ -445,6 +513,7 @@ def execute_property_setter_deployment(
         # Step 4: Applies Property Setter via native frappe.make_property_setter or db adapter
         apply_error: Optional[str] = None
         main_committed = False
+        refused_unwritten = False
         try:
             if hasattr(db, "apply_property_setter") and callable(getattr(db, "apply_property_setter", None)):
                 db.apply_property_setter(
@@ -507,10 +576,11 @@ def execute_property_setter_deployment(
                         )
                     if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
                         frappe.db.commit()
-        except Exception:
+        except Exception as exc:
             # The raw error stays in the log.
             logger.exception("Property Setter apply for %s raised", deployment_id)
             apply_error = "partial_apply" if main_committed else "apply_failed"
+            refused_unwritten = field_order and isinstance(exc, RefusedBeforeWrite) and not main_committed
 
         # A failed apply leaves uncommitted writes: they are rolled back before any outcome is recorded, and a
         # session that cannot be relied on is never finalized (the intent stays as the hold).
@@ -533,8 +603,8 @@ def execute_property_setter_deployment(
         if apply_error:
             # A failure is clean only when the target reads back as it was before the intent (the commit of a
             # write that raised may still have gone through).
-            clean = not main_committed and target_unchanged(
-                target_before, read_apply_target(db, "property_setter", doctype, None, fieldname, property_name))
+            clean = not main_committed and (refused_unwritten or target_unchanged(
+                target_before, read_apply_target(db, "property_setter", doctype, None, fieldname, property_name)))
             outcome = {
                 "deployment_id": deployment_id,
                 "status": "FAILED_CLEAN" if clean else "RECOVERY_REQUIRED",

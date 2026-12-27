@@ -126,6 +126,37 @@ describe('updates SSE port', () => {
     }
   });
 
+  it('a comment line keeps a slow stream open and is no frame', async () => {
+    vi.useFakeTimers();
+    try {
+      let send: (text: string) => void = () => {};
+      const body = new ReadableStream<Uint8Array>({
+        start: (c) => {
+          send = (text) => c.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      const f = async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      const frames: unknown[] = [];
+      const ends: EndReason[] = [];
+      const close = createSsePort({ fetch: f as unknown as typeof fetch, idleTimeoutMs: 1000 }).open(
+        { surfaces: ['inbox'] },
+        { frame: (x) => frames.push(x), end: (r) => ends.push(r) },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      send(frame(started()));
+      for (let i = 0; i < 5; i += 1) {
+        await vi.advanceTimersByTimeAsync(900);
+        send(':\n\n');
+      }
+      await vi.advanceTimersByTimeAsync(900);
+      expect(frames).toHaveLength(1);
+      expect(ends).toEqual([]);
+      close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reconnect sends the last cursor and a repeated item is shown once', async () => {
     const bodies: unknown[] = [];
     const replies = [

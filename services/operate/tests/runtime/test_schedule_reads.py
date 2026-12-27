@@ -191,7 +191,8 @@ def test_a_role_lost_after_the_last_step_withholds_the_drafts(roles, code):
 def test_a_scheduler_refuses_ports_and_kinds_it_cannot_use():
     s, *_ = make()
     given = dict(tool_defs=s._defs, roles_of=s._roles_of, port_factory=s._factory, clock=s._clock, emit=s._emit,
-                 market_for=s._market_for, agent_classes=s._agent_classes, person_class=s._person_class, kill_switch=s._kill)
+                 market_for=s._market_for, agent_classes=s._agent_classes, person_class=s._person_class, kill_switch=s._kill,
+                 store=s._store)
     for wrong in ({"tool_port": 1}, {"own_drafts": {KIND}}, {"own_drafts": frozenset({1})}):
         with pytest.raises(TypeError):
             S.Scheduler(**given, **wrong)

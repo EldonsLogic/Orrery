@@ -1065,12 +1065,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
                     unwritten = dict(self._ledger.unwritten_markers)
             self._lock_fd = None
+        # Review L2: after a late COMMIT whose result is not known, some of them may be in the late file after all.
+        how = "not confirmed written; some may be in spool-late.db" if self._late_unresolved else "never written"
         if lost:
-            self._page("buffered_records_lost", f"{self.stream}: {lost} records were never written")
+            self._page("buffered_records_lost", f"{self.stream}: {lost} records were {how}")
         if counts:
             self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
         if left:
-            self._page("outcomes_lost", f"{self.stream}: {left} outcomes were never written; their rows stay open")
+            self._page("outcomes_lost", f"{self.stream}: {left} outcomes were {how}; their rows stay open")
         for suffix, reason in unwritten.items():
             self._page("marker_unwritten_at_close", f"{self.stream}: {suffix[1:]}: {reason}")
         if main_file is not None:

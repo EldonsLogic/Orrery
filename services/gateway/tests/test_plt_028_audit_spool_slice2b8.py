@@ -215,17 +215,19 @@ class AlreadyWrittenTests(Case):
         self.assertEqual((self.late(), len(self.outcomes())), ([], 1))
         self.assertNotIn("outcomes_lost", self.events(s))
 
-    def test_another_result_in_the_file_is_never_written_beside_it(self) -> None:
+    def test_another_result_in_the_file_still_goes_late(self) -> None:
+        """Review M1: the held outcome never vanishes; the store gets both results and flags the id (4.2 F4, 7.4)."""
         s = self.start()
         self.inject(s, {"status": 500, "latency_ms": 3})
         self.assertFalse(s.retry_outcomes(due_only=False))
         self.assertIn("outcome_differs_from_main_file", self.events(s))
         s.close()
-        self.assertEqual(self.late(), [])
+        self.assertEqual([(b["audit_id"], b["status"], b["latency_ms"]) for b in self.bodies()], [("w1", 500, 3)])
+        self.assertNotIn("outcomes_lost", self.events(s))
 
     def test_after_the_stop_tx10_looks_in_the_stopped_file_first(self) -> None:
         """Brief point 2 once the file has stopped: a fresh read-only look finds the outcome already there; the same
-        result is not written late, another result is never written beside it; a file it cannot read is paged."""
+        result is not written late, another result is written late too (review M1); a file it cannot read is paged."""
         for case, outcome, moved in (("same", OK, False), ("differs", {"status": 500}, False), ("unread", OK, True)):
             with self.subTest(case=case):
                 self.dir = tempfile.mkdtemp(dir=self._tmp.name)
@@ -241,9 +243,11 @@ class AlreadyWrittenTests(Case):
                 if case == "unread":
                     self.assertIn("late_outcomes_unchecked", events)
                     self.assertEqual([b["audit_id"] for b in self.bodies()], ["w1"])
+                elif case == "differs":
+                    self.assertIn("outcome_differs_from_main_file", events)
+                    self.assertEqual([(b["audit_id"], b["status"]) for b in self.bodies()], [("w1", 500)])
                 else:
-                    self.assertIn("outcome_in_main_file" if case == "same" else "outcome_differs_from_main_file",
-                                  events)
+                    self.assertIn("outcome_in_main_file", events)
                     self.assertEqual(self.late(), [])
 
     def test_an_outcome_committed_into_a_file_that_left_the_path_stays_for_the_late_file(self) -> None:
@@ -595,6 +599,303 @@ class CrashTests(Case):
                 s = self.start()
                 self.assertEqual((s.state, s.reason, s.ready), ("failed_closed", "late_file_present", False))
                 s.close()
+
+
+class ReviewRound1Tests(Case):
+    """The read of 57992faf (round 1): M1, L2, L3 and the guards of L5."""
+
+    def plant_outcome(self, s, body: bytes) -> None:
+        """Probe P9: another local writer puts an outcome row for w1 into the stopped file (chain not valid)."""
+        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)  # the -wal stays as the look expects it
+        try:
+            conn.execute("INSERT INTO records (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body) "
+                         "VALUES (999, 'outcome', 'w1', 't1', 'k1', 'write_through', zeroblob(32), ?)", (body,))
+        finally:
+            conn.close()
+
+    def test_a_planted_row_in_the_stopped_file_never_makes_the_held_outcome_vanish(self) -> None:
+        """M1 (probe P9): another result, the same result with another identity field, or bytes that are no body: the
+        held outcome is written late with its MAC, and the page says two results exist for the id."""
+        def body(s, **changes):
+            record = json.loads(s._outcome_body(dict(FIELDS), "w1", "t1", 999, "k1", s._tx2_fields(OK), TS))
+            record.update(changes)
+            return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+
+        plants = {"other_status": lambda s: body(s, status=500), "other_member": lambda s: body(s, memberRef="m-99"),
+                  "true_as_1": lambda s: body(s, mfa_satisfied=1), "status_as_float": lambda s: body(s, status=201.0),
+                  "no_body": lambda s: b"[1]"}
+        for name, plant in plants.items():
+            with self.subTest(plant=name):
+                self.dir = tempfile.mkdtemp(dir=self._tmp.name)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                s = self.start()
+                s.write_intent("w1", "t1", FIELDS)
+                s.fail_closed("from_plt_032")
+                self.plant_outcome(s, plant(s))
+                self.assertIsNone(s.record_outcome("w1", OK))
+                self.assertIn(("outcome_differs_from_main_file", "tenant: w1: another result is in the tenant file; "
+                               "the held one goes to the late file too"), s.pages)
+                self.assertEqual([(b["audit_id"], b["status"], b["memberRef"]) for b in self.bodies()],
+                                 [("w1", 201, "m-17")])
+                self.assertEqual((s.kept_outcomes(), s.late_rows()), (0, 1))
+                s.close()
+                self.assertNotIn("outcomes_lost", self.events(s))
+
+    def test_the_look_in_the_stopped_file_takes_the_pragmas_of_every_read(self) -> None:
+        """M1: `trusted_schema` off and `cell_size_check` on, as reads.py; a pragma that reads back wrong leaves the
+        outcome unchecked, so it is written late, never held up."""
+        real = SpoolFile._set_pragmas
+        for case in ("checked", "reads_back_wrong"):
+            with self.subTest(case=case):
+                self.dir = tempfile.mkdtemp(dir=self._tmp.name)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                seen: list[tuple] = []
+
+                def spy(conn, case=case):
+                    (_, _, path), *_ = conn.execute("PRAGMA database_list").fetchall()
+                    if path == os.path.realpath(self.db) and case == "reads_back_wrong":
+                        raise late.SpoolError("pragma trusted_schema reads back 1")
+                    real(conn)
+                    seen.append((path, conn.execute("PRAGMA trusted_schema").fetchone()[0],
+                                 conn.execute("PRAGMA cell_size_check").fetchone()[0]))
+
+                s = self.start()
+                self.inject(s, OK)
+                s.fail_closed("from_plt_032")
+                with mock.patch.object(SpoolFile, "_set_pragmas", staticmethod(spy)):
+                    self.assertTrue(s.write_late())
+                if case == "checked":
+                    self.assertIn((os.path.realpath(self.db), 0, 1), seen)
+                    self.assertEqual(self.late(), [])
+                else:
+                    self.assertIn("late_outcomes_unchecked", self.events(s))
+                    self.assertEqual([b["audit_id"] for b in self.bodies()], ["w1"])
+
+    inject = AlreadyWrittenTests.inject
+
+    def test_close_after_an_unresolved_late_commit_says_rows_may_be_in_the_late_file(self) -> None:
+        """L2 (probe P7): the real COMMIT took, then an I/O error; close() never says "never written" then."""
+        real = late._connect
+
+        class TookThenIoerr(_FailingConn):
+            def execute(self, sql, *args):
+                result = self._real.execute(sql, *args)
+                if sql == "COMMIT":
+                    raise IOERR
+                return result
+
+        s = self.start()
+        self.buffering(s, "b1")
+        with mock.patch.object(late, "_connect", lambda uri: TookThenIoerr(real(uri), "", IOERR)):
+            self.failed_mid_request(s, "w1", FULL)
+            s.fail_closed("from_plt_032")
+            self.assertFalse(s.write_late())
+        self.assertEqual(len(self.late()), 2)  # they are there, but this run cannot know it
+        s.close()
+        how = "not confirmed written; some may be in spool-late.db"
+        self.assertIn("2 rows in memory, " + how, dict(s.pages)["late_file_refused"])
+        self.assertIn(("outcomes_lost", f"tenant: 1 outcomes were {how}; their rows stay open"), s.pages)
+        self.assertIn(("buffered_records_lost", f"tenant: 1 records were {how}"), s.pages)
+
+    def test_the_refusal_page_counts_only_what_earlier_batches_left(self) -> None:
+        """L2: batch 1 (256 rows) committed, batch 2 (44 rows) took and then gave an I/O error on its COMMIT."""
+        real = late._connect
+
+        class SecondTookThenIoerr(_FailingConn):
+            commits = 0
+
+            def execute(self, sql, *args):
+                result = self._real.execute(sql, *args)
+                if sql == "COMMIT":
+                    SecondTookThenIoerr.commits += 1
+                    if SecondTookThenIoerr.commits == 2:
+                        raise IOERR
+                return result
+
+        s = self.start()
+        self.buffering(s, *[f"b{i:03}" for i in range(292)])
+        for i in range(8):
+            self.failed_mid_request(s, f"w{i}", FULL)
+        s.fail_closed("from_plt_032")
+        with mock.patch.object(late, "_connect", lambda uri: SecondTookThenIoerr(real(uri), "", IOERR)):
+            self.assertFalse(s.write_late())
+        self.assertEqual(len(self.late()), 300)
+        self.assertTrue(dict(s.pages)["late_file_refused"].endswith(
+            "; 44 rows in memory, not confirmed written; some may be in spool-late.db"))
+
+    def test_another_writers_file_at_the_late_lock_is_refused_not_retried(self) -> None:
+        """L3: a link (ELOOP), a folder (EISDIR), a file this writer may not open (EACCES), and a folder with a file in
+        its place (ENOTDIR, at the look at the tenant lock) are refused for the run, never retried."""
+        plants = {
+            "link": lambda lock: os.symlink(lock + ".target", lock),
+            "folder": os.mkdir,
+            "no_rights": lambda lock: os.close(os.open(lock, os.O_CREAT | os.O_WRONLY, 0o000)),
+        }
+        for name, plant in [*plants.items(), ("not_a_folder", None)]:
+            with self.subTest(plant=name):
+                if name == "no_rights" and os.geteuid() == 0:
+                    continue
+                self.dir = tempfile.mkdtemp(dir=self._tmp.name)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                s = self.start()
+                s.write_intent("w1", "t1", FIELDS)
+                s.fail_closed("from_plt_032")
+                if plant is not None:
+                    plant(self.late_path() + ".lock")
+                else:
+                    os.rename(self.dir, self.dir + ".away")
+                    Path(self.dir).write_bytes(b"a file where the folder was")
+                try:
+                    self.assertIsNone(s.record_outcome("w1", OK))
+                    self.now[0] += 5.0
+                    s._retry_late()
+                    self.assertIn("late_file_refused", self.events(s))
+                    self.assertNotIn("late_write_failing", self.events(s))
+                    self.assertEqual(s.kept_outcomes(), 1)
+                    self.assertFalse(os.path.exists(self.late_path() + ".target"))
+                finally:
+                    if plant is None:
+                        os.unlink(self.dir)
+                        os.rename(self.dir + ".away", self.dir)
+                s.close()
+                self.assertFalse(os.path.exists(self.late_path()))
+
+    def test_b1_outcomes_and_records_go_in_arrival_order_not_id_order(self) -> None:
+        s = self.start()
+        self.buffering(s, "bz", "ba")
+        for audit_id in ("w3", "w1", "w2"):
+            self.failed_mid_request(s, audit_id, FULL)
+        s.fail_closed("from_plt_032")
+        self.assertTrue(s.write_late())
+        self.assertEqual([b["audit_id"] for b in self.bodies()], ["w3", "w1", "w2", "bz", "ba"])
+
+    def test_b2_a_buffered_record_keeps_the_ts_of_its_request(self) -> None:
+        s = self.start()
+        self.buffering(s, "b1")
+        s._clock = lambda: "2027-01-01T00:00:00.000Z"  # TX10 runs later than the request
+        s.fail_closed("from_plt_032")
+        self.assertTrue(s.write_late())
+        self.assertEqual([(b["audit_id"], b["ts"]) for b in self.bodies()], [("b1", TS)])
+
+    def test_b7_a_corrupt_file_of_another_writer_never_writes_late(self) -> None:
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        with s._writer_lock:
+            s._stop_writer("corrupt", "owner_instance_or_stream")  # the tenant lock file stays this writer's
+        self.assertIsNone(s.record_outcome("w1", OK))
+        self.assertIn("late_file_refused", self.events(s))
+        self.assertEqual(s.kept_outcomes(), 1)
+        self.assertFalse(os.path.exists(self.late_path()))
+
+    def test_b11_b12_a_late_file_changed_by_another_writer_is_refused(self) -> None:
+        """This run created the late file; another writer then puts in a table of another shape (B11), or the right
+        table with another body for the same id (B12)."""
+        def other_table(conn):
+            conn.execute("CREATE TABLE late (audit_id, phase, tenant_id, key_id, body, row_mac)")
+
+        def other_bytes(conn):
+            conn.execute(late.LATE_DDL)
+            conn.execute("INSERT INTO late VALUES ('w1', 'outcome', 't1', 'k1', X'7b7d', zeroblob(32))")
+
+        for name, change in (("schema", other_table), ("bytes", other_bytes)):
+            with self.subTest(change=name):
+                self.dir = tempfile.mkdtemp(dir=self._tmp.name)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                s, hook = self.hooked()
+
+                def plant(change=change):
+                    conn = sqlite3.connect(self.late_path(), isolation_level=None)
+                    try:
+                        change(conn)
+                    finally:
+                        conn.close()
+
+                hook["late.after_create"] = plant
+                self.failed_mid_request(s)
+                self.assertIn("late_file_refused", self.events(s))
+                self.assertNotIn("late_write_failing", self.events(s))
+                self.assertEqual(s.kept_outcomes(), 1)
+                s.close()
+                self.assertIn("outcomes_lost", self.events(s))
+
+    def test_b18_a_failing_late_write_is_tried_again_after_5_s_not_before(self) -> None:
+        tries: list[float] = []
+
+        def refusing(uri):
+            tries.append(self.now[0])
+            raise BUSY
+
+        s = self.start()
+        with mock.patch.object(late, "_connect", refusing):
+            self.failed_mid_request(s)
+            self.assertEqual(len(tries), 1)
+            self.now[0] += 4.9
+            s._retry_late()
+            self.assertEqual(len(tries), 1)
+            self.now[0] += 0.1
+            s._retry_late()
+            self.assertEqual(len(tries), 2)
+        self.assertEqual(self.events(s).count("late_write_failing"), 1)
+
+    def test_b23_an_interrupt_before_commit_ran_leaves_the_outcome_kept(self) -> None:
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        real = s._conn
+
+        class Proxy:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def execute(self, sql, *args):
+                if sql == "COMMIT":
+                    raise KeyboardInterrupt  # delivered before the real COMMIT ran
+                return real.execute(sql, *args)
+
+        s._conn = Proxy()
+        with self.assertRaises(KeyboardInterrupt):
+            s.record_outcome("w1", OK)
+        s._conn = real
+        if real.in_transaction:
+            real.execute("ROLLBACK")
+        self.assertEqual((s.kept_outcomes(), self.outcomes(), self.open_ids()), (1, [], ["w1"]))
+
+    def test_b15_an_outcome_after_an_unresolved_commit_is_written_late_without_a_look(self) -> None:
+        s = self.start()
+        self.inject(s, OK)
+        with s._ledger.mutex:
+            s._kept_unknown.add("w1")
+        s.fail_closed("from_plt_032")
+        self.assertTrue(s.write_late())
+        self.assertEqual([b["audit_id"] for b in self.bodies()], ["w1"])
+        self.assertIn("maybe also in the tenant file with the same result", dict(s.pages)["late_rows_written"])
+
+    def test_b16_b17_no_look_in_a_cut_or_corrupt_file(self) -> None:
+        """B16: a main file under one page is never opened (SQLite would empty its -wal); M1: nor one whose -wal was
+        replaced (stricter than reads.py); B17: a `corrupt` file is not read. Each: the outcome is written late and the
+        page says it was not looked for."""
+        for case in ("cut", "wal_replaced", "corrupt"):
+            with self.subTest(case=case):
+                self.dir = tempfile.mkdtemp(dir=self._tmp.name)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                s = self.start()
+                self.inject(s, OK)
+                if case == "cut":
+                    s.fail_closed("from_plt_032")
+                    wal = Path(self.db + "-wal").read_bytes()
+                    os.truncate(self.db, 0)
+                elif case == "wal_replaced":
+                    s.fail_closed("from_plt_032")
+                    shutil.copy(self.db + "-wal", self.db + "-wal.copy")
+                    os.replace(self.db + "-wal.copy", self.db + "-wal")
+                else:
+                    with s._writer_lock:
+                        s._stop_writer("corrupt", "test")
+                self.assertTrue(s.write_late())
+                self.assertIn("late_outcomes_unchecked", self.events(s))
+                self.assertEqual([b["audit_id"] for b in self.bodies()], ["w1"])
+                if case == "cut":
+                    self.assertEqual(Path(self.db + "-wal").read_bytes(), wal)
 
 
 if __name__ == "__main__":

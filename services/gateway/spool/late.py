@@ -20,6 +20,7 @@ uses, so it never runs inside a TX2 attempt.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import os
 import sqlite3
@@ -32,9 +33,8 @@ from .constants import (
     CORRUPT_MARKER_SUFFIX, LATE_BATCH_ROWS, LATE_FILE_NAME, LATE_RETRY_SECONDS, LATE_ROWS_CAP, LOCK_SUFFIX, OWNER_DIFFERS, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_SERVING,
 )
-from .crypto import late_row_mac
-from .errors import is_corrupt, is_io_error, short_error
-from .outcomes import same_outcome
+from .crypto import canonical_body, late_row_mac, parse_body
+from .errors import SpoolError, is_corrupt, is_io_error, short_error
 from .recovery import strict_text
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
 
@@ -95,7 +95,7 @@ class LateWrites:
                 for start in range(0, len(pending), LATE_BATCH_ROWS):
                     self._tx10(pending[start:start + LATE_BATCH_ROWS])
             except _Refused as exc:
-                self._refuse_late(str(exc), len(pending))
+                self._refuse_late(str(exc), len(self._late_pending(at_close)))  # what earlier batches left
                 return False
             except Exception as exc:  # noqa: BLE001 - kept in memory, retried in 5 s
                 self._late_tried_at = _monotonic()
@@ -159,49 +159,58 @@ class LateWrites:
     def _held_in_main_file(self) -> bool:
         """Brief point 2 (2b-7 open Low L6): a held outcome whose COMMIT took although the call raised is in the stopped
         file already. Looked for there once, through a fresh read-only connection (never the read connection: its lock
-        comes before the writer lock), only in a `failed_closed` file still at its path. The same result there: settled
-        as written, no late row, not lost. Another result there: never written beside it (paged). Not looked for: an
-        outcome whose own COMMIT was unresolved (4.2 sends it to the late file with the same result; F7 trusts no read
-        back), and a `corrupt` file (damaged); those are written late, and a file that cannot be read is paged.
-        True if any outcome was settled here."""
+        comes before the writer lock), only in a `failed_closed` file still at its path. The same row there (every
+        field but `seq` and `key_id` equal to the late row's): settled as written, no late row, not lost. Anything else
+        there (another result, or a row planted in the stopped file, whose chain is not checked here): the held outcome
+        is still written late, so the store gets both and flags the id (4.2 F4, 7.4 step 2, residual F9); paged. Not
+        looked for: an outcome whose own COMMIT was unresolved (4.2 sends it to the late file with the same result; F7
+        trusts no read back), and a `corrupt` file (damaged); those are written late, and a file that cannot be read is
+        paged. True if any outcome was settled here."""
         ledger = self._ledger
         with ledger.mutex:
-            ids = [(a, k) for a, k in self._kept.items() if a not in self._kept_unknown and a not in self._main_checked]
+            ids = [(a, k, self._intents.get(a)) for a, k in self._kept.items()
+                   if a not in self._kept_unknown and a not in self._main_checked]
         if not ids:
             return False
-        found = self._main_file_outcomes([a for a, _ in ids]) if self.state == STATE_FAILED_CLOSED else None
+        found = self._main_file_outcomes([a for a, _, _ in ids]) if self.state == STATE_FAILED_CLOSED else None
         if found is None:
             self._page("late_outcomes_unchecked", f"{self.stream}: {len(ids)} outcomes not looked for in the "
                                                   f"{self.state} file")
             found = {}
         settled = False
-        for audit_id, kept in ids:
+        for audit_id, kept, intent in ids:
             body = found.get(audit_id)
+            same = body is not None and intent is not None and _same_row(
+                body, self._outcome_body(intent, audit_id, kept.tenant_id, None, "", kept.fields, kept.ts))
             with ledger.mutex:
                 self._main_checked.add(audit_id)
-                if body is not None:
+                if same:
                     self._forget(audit_id)
                     self._intents.pop(audit_id, None)
                     ledger.in_flight.pop(audit_id, None)
-            if body is not None:
+            if same:
                 settled = True
-                self._page("outcome_in_main_file" if same_outcome(body, kept) else "outcome_differs_from_main_file",
-                           f"{self.stream}: {audit_id}")
+                self._page("outcome_in_main_file", f"{self.stream}: {audit_id}")
+            elif body is not None:
+                self._page("outcome_differs_from_main_file", f"{self.stream}: {audit_id}: another result is in the "
+                                                             "tenant file; the held one goes to the late file too")
         return settled
 
-    def _main_file_outcomes(self, audit_ids: list[str]) -> dict[str, bytes] | None:
-        """The outcome bodies the stopped file holds for these ids; None if it cannot be read as the file of this run."""
+    def _main_file_outcomes(self, audit_ids: list[str]) -> dict[str, Any] | None:
+        """The outcome bodies the stopped file holds for these ids; None if it cannot be read as the file of this run.
+        With the writer lock held: the file and its `-wal` are looked at as before every write (`_main_file_now`,
+        stricter than the read connection, which does not compare the `-wal`), then read with the pragmas of every
+        read (`trusted_schema` off, `cell_size_check` on)."""
         try:
-            before = os.stat(self.path, follow_symlinks=False)
-            if (before.st_dev, before.st_ino) != self._main_file_id or before.st_size < self._page_bytes:
-                return None  # SQLite empties the -wal of a file under one page, also read-only (reads.py)
+            if self._main_file_now() is not None:
+                return None  # also: SQLite empties the -wal of a file under one page, also read-only (reads.py)
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
-                again = os.stat(self.path, follow_symlinks=False)
-                if (again.st_dev, again.st_ino) != self._main_file_id:
+                if self._main_file_now() is not None:  # `connect` follows a link put in after the look above
                     return None
                 conn.text_factory = strict_text
+                self._set_pragmas(conn)
                 found = {}  # no transaction needed: nothing writes a stopped file
                 for audit_id in audit_ids:
                     row = conn.execute("SELECT body FROM records WHERE audit_id = ? AND phase = 'outcome'",
@@ -211,7 +220,7 @@ class LateWrites:
                 return found
             finally:
                 conn.close()  # read-only: closing never checkpoints
-        except (OSError, sqlite3.Error, MemoryError, ValueError):
+        except (SpoolError, OSError, sqlite3.Error, MemoryError, ValueError):  # SpoolStartRefused: a pragma reads back
             return None
 
     def _mark_corrupt_first(self) -> None:
@@ -231,8 +240,10 @@ class LateWrites:
             with contextlib.suppress(sqlite3.Error):
                 self._late_conn.close()
             self._late_conn = None
-        if first:
-            self._page("late_file_refused", f"{self.stream}: {reason}; {waiting} rows in memory only")
+        if first:  # review L2: after a COMMIT whose result is not known, some may be in the late file after all
+            how = "in memory, not confirmed written; some may be in spool-late.db" if self._late_unresolved else \
+                "in memory only"
+            self._page("late_file_refused", f"{self.stream}: {reason}; {waiting} rows {how}")
 
     def _late_path(self) -> str:
         return os.path.join(self.directory, LATE_FILE_NAME)
@@ -242,7 +253,13 @@ class LateWrites:
         path = self._late_path()
         if self._late_pin is None:
             if self._late_lock_fd is None:
-                fd = os.open(path + LOCK_SUFFIX, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                try:
+                    fd = os.open(path + LOCK_SUFFIX, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                except OSError as exc:  # a link, a folder or a file this writer may not open: another writer's
+                    if exc.errno in (errno.ELOOP, errno.EISDIR) or \
+                            exc.errno in (errno.EACCES, errno.EPERM) and _lexists(path + LOCK_SUFFIX):
+                        raise _Refused(f"the late lock is another writer's: {errno.errorcode[exc.errno]}") from None
+                    raise  # no rights to create, a full or read-only disk: retried in 5 s
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
@@ -388,10 +405,21 @@ def _holds(fd: int | None, path: str) -> bool:
         return False
     try:
         found = os.lstat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # the folder is gone, or a file is in its place
         return False
     held = os.fstat(fd)
     return (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _same_row(found: Any, held: bytes) -> bool:
+    """The stopped file's outcome is the late row this run would write: every field but `seq` and `key_id` equal. A
+    body that is not a canonical JSON object (planted TEXT, a number, garbage) is never the same."""
+    ours, theirs = parse_body(held), parse_body(found)
+    if ours is None or theirs is None:
+        return False
+    # Compared as canonical bytes: Python's `==` takes `1` for `true` and `201.0` for `201`.
+    return canonical_body({k: v for k, v in ours.items() if k not in ("seq", "key_id")}) == \
+        canonical_body({k: v for k, v in theirs.items() if k not in ("seq", "key_id")})
 
 
 def _lexists(path: str) -> bool:

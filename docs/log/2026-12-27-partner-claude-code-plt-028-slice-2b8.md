@@ -25,3 +25,7 @@ Taken here: Low 2 (an outcome committed into a file that left the path stays for
 
 ## Next step
 Review of this slice (Eldon's line-by-line, RULES 42); then slice 3: the start check of the late file and its recovery.
+
+## Fix round 1 (read of 57992faf by Claude Sonnet 5.5: 1 Medium, 5 Low; builder Claude Opus 5.5)
+M1: a held outcome is never dropped for another row in the stopped file; it is written late too (spec 4.2 F4, 7.4 step 2, residual F9: the store flags two results), and the look takes the read pragmas and the `-wal` check before writes. L1, L4: README condition 11. L2: `close()` says "not confirmed written" after an unresolved late COMMIT. L3: a link, folder, unreadable file at the late lock, or a file where the folder was, is refused, not retried.
+L5: tests for B1, B2, B7, B11, B12, B15, B16, B17, B18, B23; each red with its one-line break in a scratch copy (23 breaks). 43 tests in the slice file.

@@ -7,7 +7,8 @@ request's place in flight (5.4). Once the file has stopped (F4: `failed_closed`,
 kept is held for the late file and written there by TX10 (slice 2b-8, `late.py`; never for `fenced`). Every attempt
 re-checks, under the writer lock, that its outcome is still kept, so one outcome is never written twice and never closes
 another request's row. An outcome whose COMMIT took although the call raised is settled at once, or found in the file by
-TX10 before it writes (2b-7 open Low L6), so it is never written twice into a file at its path.
+TX10 before it writes (2b-7 open Low L6), so it is not written twice into a file at its path; only one whose COMMIT
+was unresolved may be in both, with the same result (TX10 says so).
 """
 from __future__ import annotations
 
@@ -17,7 +18,6 @@ import time
 from typing import Any, Mapping, NamedTuple
 
 from . import rows
-from .crypto import parse_body
 from .constants import (
     OUTCOME_RETRY_MAX_SECONDS, OUTCOME_RETRY_MIN_SECONDS, STATE_SERVING, UNKNOWN_AFTER_RESTART,
 )
@@ -32,15 +32,6 @@ class Kept(NamedTuple):
     fields: Mapping[str, Any]
     ts: str  # when the first attempt began; every attempt writes it
     order: int = 0  # arrival order: a failed attempt moves the outcome to the back of `_kept`, TX10 writes by this
-
-
-_ABSENT = object()
-
-
-def same_outcome(body: bytes, kept: Kept) -> bool:
-    """A stored outcome is the kept one: its first attempt's `ts` and every kept field, equal."""
-    found = parse_body(body) or {}
-    return found.get("ts") == kept.ts and all(found.get(k, _ABSENT) == v for k, v in kept.fields.items())
 
 
 class _Gone(Exception):

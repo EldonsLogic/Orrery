@@ -25,6 +25,7 @@ from .errors import (
     SpoolNotServing,
     SpoolStartRefused,
     SqliteTooOld,
+    StartInterrupted,
     check_sqlite_version,
 )
 from .ledger import AuditIdsExhausted
@@ -40,7 +41,7 @@ __all__ = [
     "BodyTooLarge", "EpochFenced", "KeyProvider", "KeyRing", "KeyUnavailable", "LocalSnapshot", "MainFileUnseen",
     "PlatformOperator", "RecordRefused",
     "SpoolCorrupt", "SpoolError", "SpoolFailedClosed", "SpoolFile", "SpoolFull", "SpoolLocked", "SpoolNotServing",
-    "SpoolRecord", "SpoolStartRefused", "SqliteTooOld", "StoreCheckpoint", "StoreOpenIntent", "VerifyResult",
+    "SpoolRecord", "SpoolStartRefused", "SqliteTooOld", "StartInterrupted", "StoreCheckpoint", "StoreOpenIntent", "VerifyResult",
     "canonical_body", "chain_next", "check_sqlite_version",
     "compare_snapshot", "lp", "open_row_mac", "recompute_usage", "rotate_keys", "verify_file",
 ]

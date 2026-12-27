@@ -13,6 +13,8 @@ class Principal:
     subject: str
     role_ids: tuple = ()
     session_id: str = ""
+    token_id: str = ""  # the verified token's id; a model call for a user is refused without it (Q-905)
+    kind: str = ""  # who acts, from the verified claims (identity `PrincipalKind`): only `human` is a user (Q-672(a))
 
 
 @dataclass(frozen=True)
@@ -104,4 +106,4 @@ class IdentityAdapter:
         if not all(isinstance(r, str) and r for r in roles):
             raise PermissionError("role without a name")
         return Principal(tenant_id=claims.tenant, subject=claims.subject, role_ids=roles,
-                         session_id=claims.token_id)
+                         session_id=claims.session_id, token_id=claims.token_id, kind=claims.kind.value)

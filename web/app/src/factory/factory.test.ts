@@ -71,6 +71,26 @@ describe('actionState', () => {
     const good = { ...unproven, classification: { ...unproven.classification, draft_attested_digest: READY.draft_digest, draft_attested_by: 'other' } };
     expect(actionState(good, owner, 'approve', 2)).toEqual({ enabled: true });
   });
+  it('asks for a second person and for the warnings before an approval', () => {
+    const first = { ...READY, approvals: [{ by: 'Staff-Owner-X', at: 'x' }] };
+    expect(actionState(first, owner, 'approve', 2)).toEqual({ enabled: false, reason: 'already_approved' });
+    expect(actionState(first, { staffId: 'staff-2', roles: ['owner'] }, 'approve', 2)).toEqual({ enabled: true });
+    for (const warnings of [null, undefined, { items: [], seen: '' }, { items: null, seen: 'x' }] as never[])
+      expect(actionState({ ...READY, warnings }, owner, 'approve', 2)).toEqual({ enabled: false, reason: 'no_check' });
+    expect(actionState(byId('CR-a1526a7b8c9daeb0'), owner, 'approve', 2)).toEqual({ enabled: true }); // told, and still free to decide
+    expect(actionState({ ...READY, warnings: null }, owner, 'reject', 2)).toEqual({ enabled: true });
+  });
+  it('lets anyone with the permission withdraw an approval, and open a request again', () => {
+    const done = byId('CR-718293041526a7b8');
+    for (const who of ['staff-fixture-9', 'agent-drafter', 'staff-2']) expect(actionState(done, { staffId: who, roles: ['owner'] }, 'withdraw', 2)).toEqual({ enabled: true });
+    expect(actionState(done, { staffId: 'x', roles: ['support'] }, 'withdraw', 2)).toEqual({ enabled: false, reason: 'no_permission' });
+    expect(actionState(READY, owner, 'withdraw', 2)).toEqual({ enabled: false, reason: 'wrong_status' });
+    for (const id of ['CR-b26a7b8c9daeb0c1', 'CR-041526a7b8c9daeb']) expect(actionState(byId(id), owner, 'reopen', 2)).toEqual({ enabled: true });
+    const no = byId('CR-8293041526a7b8c9');
+    expect(actionState(no, owner, 'reopen', 2)).toEqual({ enabled: false, reason: 'stays_closed' });
+    expect(actionState({ ...no, decision: { ...no.decision!, reason: 'quality' } }, owner, 'reopen', 2)).toEqual({ enabled: true });
+    expect(actionState(done, owner, 'reopen', 2)).toEqual({ enabled: false, reason: 'wrong_status' });
+  });
   it('does not count a tenant without evidence', () => {
     expect(evidencedTenants({ ...READY, tenants: { a: [], b: [{ kind: 'blueprint', id: '/x/1' }] } })).toBe(1);
   });

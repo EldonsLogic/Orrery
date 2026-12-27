@@ -28,6 +28,13 @@ def test_happy_path_and_sse_framing(make):
     assert "مرحبا" in raw  # Arabic is not escaped away
 
 
+@pytest.mark.parametrize("field", ["threadId", "runId", "resume"])
+def test_an_id_with_a_newline_at_its_end_is_refused(make, field):
+    bad = [{"interruptId": "abc\n"}] if field == "resume" else "abc\n"
+    deps, _ = make()
+    assert call(deps, data=body(**{field: bad})).status == 400 and deps.runtime.seen == []
+
+
 @pytest.mark.parametrize("token", [None, "garbage", ""])
 def test_unauthenticated_rejected(make, token):
     deps, store = make()

@@ -49,12 +49,13 @@ def test_a_greeting_gets_the_invitation_and_costs_nothing(host, plain_host, ai, 
     assert reply.startswith(W[lang]["resume"]) and FIRST[lang] in reply and session(plain_host).answers == {}
 
 
-@pytest.mark.parametrize("lang,text", [("en", "What is this?"), ("en", "start"), ("ar", "ما هذا؟"), ("ar", "ابدأ")])
-def test_a_first_message_with_nothing_about_the_business_gets_the_invitation_too(host, ai, lang, text):  # noqa: F811
+@pytest.mark.parametrize("lang,text,later", [("en", "What is this?", "resume"), ("en", "start", "nothing"),
+                                             ("ar", "ما هذا؟", "resume"), ("ar", "ابدأ", "nothing")])
+def test_a_first_message_with_nothing_about_the_business_gets_the_invitation_too(host, ai, lang, text, later):  # noqa: F811
     ai.on(text)
     assert say(host, text, locale=lang) == W[lang]["tell"] and len(ai.calls) == 1
     ai.on(text)
-    assert W[lang]["nothing"] in say(host, text, locale=lang)  # after it, such a message is answered as before
+    assert W[lang][later] in say(host, text, locale=lang)  # after it, a question hears how the chat goes on
 
 
 NAMED = [("en", "Al Noor Trading", "Al Noor Trading"), ("ar", "نحن شركة النور للتجارة في دبي، نبيع بالجملة", "شركة النور للتجارة"), ("ar", "النور للتجارة", "النور للتجارة")]

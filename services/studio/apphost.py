@@ -222,6 +222,9 @@ class DiscoveryRuntime:
                     return [words["tell"]]
                 if opens and parts == [words["needed"]]:  # the first question is not on the screen yet
                     parts = [words["resume"]]
+                # a question with nothing about the business in it is mostly about the chat ("how does this work?"), like a greeting
+                if parts == [words["nothing"]] and asked and not waiting and (asks(text) or sector.greeting(text)):
+                    parts = [words["resume"]]
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:

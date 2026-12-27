@@ -177,12 +177,28 @@ def no_approval(p, audit, review, reason, tmp_path):
 
 
 @pytest.mark.parametrize("key,value", [("version", "9.9.9"), ("draft_digest", "0" * 64), ("approved_by", "founder-z"),
-                                       ("approved_by", None), ("approved_at", T.CR.T2), (None, None)])
+                                       ("approved_by", None), ("approved_at", T.CR.T2), ("decided_by_event", 4), (None, None)])
 def test_promotion_refused_when_the_approval_differs_from_the_record(made, tmp_path, key, value):
     full = json.loads((made[0] / "draft.json").read_text(encoding="utf-8"))["approved_record"]
     approval = dict(full, **{key: value}) if key else {"id": full["id"]}                      # only an id
     p, audit, review = says(made, tmp_path, approved_record=approval)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
+
+
+def test_an_approval_given_after_a_withdrawal_is_another_one_even_when_all_else_is_the_same(made, tmp_path):
+    """The same draft, people and second as the approval that was taken back: only the history tells the two apart."""
+    CR, rid = T.CR, T.CR.RID
+    p, audit = made[2]()
+    s = p.source
+    first = T.A.record_version(s.get(rid))
+    s.withdraw(rid, CR.REVIEWER, CR.T3, "mistake")
+    s.reopen(rid, CR.REVIEWER, CR.T3)
+    s.draft(rid, CR.T3, CR.AGENT)
+    s.submit_for_review(rid, CR.T3, CR.CLERK)
+    CR.approve(s, rid, CR.T3)
+    second = T.A.record_version(s.get(rid))
+    assert {k for k in first if first[k] != second[k]} == {"seal", "decided_by_event"}
+    no_approval(p, audit, made[1], "approval_not_for_this_draft", tmp_path)
 
 
 @pytest.mark.parametrize("rid,reason", [("", "record_id"), ("CR-" + "0" * 16, "record_not_found")])
@@ -211,6 +227,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
 
 @pytest.mark.parametrize("change,reason", [
     (lambda s: s._records.clear(), "record_not_found"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn"),
     (lambda s: s._keys.clear() or s._keys.update(k2=b"n" * 32), "wrong_key_or_changed_after_sealing"),
     (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
      "status_rejected")])
@@ -245,17 +262,22 @@ def test_approval_that_changes_while_the_pending_record_is_written_promotes_noth
     assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
 
 
-def test_an_approval_that_changes_after_the_last_look_and_before_the_move_takes_the_candidate_back(made, tmp_path, monkeypatch):
+@pytest.mark.parametrize("change,reason", [
+    (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
+     "status_rejected"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn")])
+def test_an_approval_that_changes_after_the_last_look_and_before_the_move_takes_the_candidate_back(
+        made, tmp_path, monkeypatch, change, reason):
     p, audit = made[2]()
     rename, placed = P.os.rename, []
 
     def move(a, b):
-        T.CR.forge(p.source, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True)
+        change(p.source)
         rename(a, b)
         placed.append(b.is_dir())
     monkeypatch.setattr(P.os, "rename", move)
     out = p.promote(made[1], LATER)
-    assert (out.status, out.code, out.reason, out.candidate_dir) == ("refused", P.NO_APPROVAL, "status_rejected", None)
+    assert (out.status, out.code, out.reason, out.candidate_dir) == ("refused", P.NO_APPROVAL, reason, None)
     assert placed == [True] and [(r["status"], r["promoted"]) for r in audit] == [("pending", False), ("refused", False)]
     assert list((tmp_path / "cand").iterdir()) == [] and "leftover" not in audit[-1]
 

@@ -99,6 +99,18 @@ def _aware(t) -> bool:
     return isinstance(t, datetime) and t.tzinfo is not None and t.utcoffset() is not None
 
 
+def grant_expiry(defn: dict, grant: dict) -> datetime:
+    """When the grant ends: its own date, or the default lifetime from its issue time."""
+    exp, issued = grant["expires_at"], grant.get("issued_at")
+    if exp is None:
+        _need(_aware(issued), "grant_expiry")
+        exp = issued + timedelta(days=defn["expiry_days"]["default"])
+    else:
+        _need("issued_at" not in grant or _aware(issued), "grant_keys")
+    _need(_aware(exp), "grant_expiry")
+    return exp
+
+
 def check_grant(defn: dict, grant: dict, tool_defs: dict, now: datetime) -> datetime:
     """The grant may only narrow the definition (ALP-013, ALP-017, ALP-031) and names one tenant and one human owner.
     Returns the effective expiry."""
@@ -122,14 +134,8 @@ def check_grant(defn: dict, grant: dict, tool_defs: dict, now: datetime) -> date
     _need(all(_int(caps[w][k]) and caps[w][k] <= defn["caps"][w][k] for w in _CAP_KEYS for k in _CAP_KEYS[w]),
           "grant_cap_above_definition")
     _need(_aware(now), "clock_untrusted")
-    exp = grant["expires_at"]
-    if exp is None:     # no explicit expiry: the default lifetime counts from the issue time
-        issued = grant.get("issued_at")
-        _need(_aware(issued) and issued <= now, "grant_expiry")
-        exp = issued + timedelta(days=defn["expiry_days"]["default"])
-    else:
-        _need("issued_at" not in grant or _aware(grant["issued_at"]), "grant_keys")
-    _need(_aware(exp), "grant_expiry")
+    exp, issued = grant_expiry(defn, grant), grant.get("issued_at")
+    _need(grant["expires_at"] is not None or issued <= now, "grant_expiry")
     _need(exp - now <= timedelta(days=defn["expiry_days"]["max"]), "grant_expiry_over_max")
     return exp
 

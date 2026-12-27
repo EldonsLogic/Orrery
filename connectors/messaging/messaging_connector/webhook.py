@@ -26,6 +26,7 @@ SMS_STATUS = {"accepted": "accepted", "sent": "sent", "delivered": "delivered", 
               "expired": "expired"}
 META_CHANNEL = {"whatsapp_business_account": "whatsapp", "page": "messenger", "instagram": "instagram"}
 COUNTRY_PREFIX = (("966", "SA"), ("971", "AE"), ("974", "QA"), ("20", "EG"))
+MALFORMED = object()  # stands where an id should be and is none (rule 53)
 PARK_MINUTES = 10  # placeholder (section 8 item 2)
 
 
@@ -65,6 +66,14 @@ def _clean(value):
     return scrub(value) if isinstance(value, str) else value
 
 
+def _id(value):
+    """An id of a Page or Instagram item, always as text, so 1234 and "1234" are one account, one person and one message
+    in every comparison and key (rule 53). A missing, null or empty id names nobody; anything else is MALFORMED."""
+    if value is None or isinstance(value, str):
+        return _clean(value)
+    return str(value) if type(value) is int and value > 0 else MALFORMED   # a boolean is no int here
+
+
 def _events_meta(body):
     """Normalised events from a Meta body, one entry, change and message at a time (rule 2). An unknown object, field
     or event type, or a malformed piece, yields an MSG-013 marker for that piece only (review H1). An Instagram body may
@@ -102,7 +111,7 @@ def _events_meta_object(body):
                 yield {"type": "unknown"}
                 continue
             for m in items:
-                yield from _page_item(m, obj, _clean(entry.get("id")))
+                yield from _page_item(m, obj, _id(entry.get("id")))
     else:
         yield {"type": "unknown"}
 
@@ -172,8 +181,12 @@ def _page_item(m, obj, entry_id):
     if not isinstance(m, dict):
         yield {"type": "unknown"}
         return
-    account = _clean((m.get("recipient") or {}).get("id")) if isinstance(m.get("recipient"), dict) else None
-    sender = _clean(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
+    account = _id(m["recipient"].get("id")) if isinstance(m.get("recipient"), dict) else None
+    sender = _id(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
+    mid = _id(m["message"].get("mid")) if isinstance(m.get("message"), dict) else None
+    if MALFORMED in (account, sender, entry_id, mid):
+        yield {"type": "unknown"}
+        return
     msg = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
     if isinstance(m.get("message"), dict) and sender in (account, entry_id):
         yield {"type": "unknown"}   # rule 53: Meta names the account itself as the sender, whatever the marks say
@@ -183,20 +196,19 @@ def _page_item(m, obj, entry_id):
     if echo or own or not all(isinstance(x, bool) for x in marks):
         yield {"type": "unknown"}   # rule 53: the business's own message, or a mark that is no boolean
     elif deleted:                   # rule 49: words beside the mark are never read
-        mid = _clean(msg.get("mid"))
         yield {"type": "message_deletion", "account": account, "providerMessageId": mid, "from": sender,
                "raw": m.get("timestamp"), "eventId": "%s:deleted" % mid}
     elif isinstance(m.get("message"), dict):
         msg = m["message"]
         # on Instagram the words count whatever is attached, so a STOP beside a picture is never lost
         has_text = isinstance(msg.get("text"), str) and (obj == "instagram" or not msg.get("attachments"))
-        yield {"type": "message", "account": account, "eventId": _clean(msg.get("mid")),
-               "providerMessageId": _clean(msg.get("mid")), "from": sender, "raw": m.get("timestamp"),
+        yield {"type": "message", "account": account, "eventId": mid,
+               "providerMessageId": mid, "from": sender, "raw": m.get("timestamp"),
                "text": _clean(msg.get("text")) if has_text else None,
                "contentType": "text" if has_text else "unsupported", "optOutOnly": _quick_reply_payload(msg)}
     elif obj == "page" and isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
         for mid in m["delivery"]["mids"]:
-            mid = _clean(mid)
+            mid = _id(mid)              # a malformed one is refused on its own (MSG-013)
             yield {"type": "status", "account": account, "providerMessageId": mid, "status": "delivered",
                    "raw": m.get("timestamp"), "eventId": "%s:delivered" % mid}
     else:

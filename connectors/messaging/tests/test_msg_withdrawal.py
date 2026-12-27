@@ -252,6 +252,66 @@ def test_v030_what_the_account_itself_sent_is_never_a_customers_whatever_the_mar
     assert len(w.conn.ledger.records) > before[3]
 
 
+META = {"instagram": ("instagram", "meta-ig", ACCOUNT, IGSID), "messenger": ("page", "meta-fb", "100200300500", FB_PSID)}
+
+
+def meta_post(w, channel, entry_id, **kw):
+    obj, endpoint, ours, person = META[channel]
+    sent = {**body(item(**{"sender": person, "recipient": ours, **kw})), "object": obj}
+    sent["entry"][0]["id"] = entry_id
+    return w.post_meta(sent, endpoint=endpoint)
+
+
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+@pytest.mark.parametrize("number_at", [("sender",), ("named",), ("sender", "named")])
+@pytest.mark.parametrize("named", ["recipient", "entry"])
+def test_v030_the_accounts_own_message_is_dropped_also_when_an_id_is_a_number(w, channel, number_at, named):
+    ours = META[channel][2]
+    own = ours if named == "recipient" else "100000000000077"
+    sender, other = (int(own) if at in number_at else own for at in ("sender", "named"))
+    reg = w.conn.registry
+    state = lambda: (len(reg.contacts), len(reg.inbound), len(reg.conversations), len(w.conn.ledger.records))
+    before = state()
+    r = meta_post(w, channel, other if named == "entry" else None, text="STOP", sender=sender, is_echo=None,
+                  recipient=other if named == "recipient" else ours)
+    assert (r.http, r.objects, r.drops, state()) == (200, [], ["MSG-013"], before)
+
+
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+def test_v030_a_persons_stop_counts_when_ids_are_numbers_and_stays_one_person_and_one_message(w, channel):
+    reg, (_, _, ours, person) = w.conn.registry, META[channel]
+    before = len(w.conn.ledger.records)
+    r = meta_post(w, channel, int(ours), mid=71, text="STOP", sender=int(person), recipient=int(ours))
+    assert r.drops == [] and r.objects[0]["content"]["flags"] == ["opt_out_keyword"]
+    contacts, records = len(reg.contacts), len(w.conn.ledger.records)
+    assert records > before
+    again = meta_post(w, channel, ours, mid="71", text="STOP")
+    assert (again.objects, again.drops) == ([], [])          # the same message, whichever way its ids are written
+    assert len(meta_post(w, channel, ours, mid="72", text="hi").objects) == 1
+    assert (len(reg.contacts), len(w.conn.ledger.records)) == (contacts, records)
+    assert len({m["conversationId"] for m in reg.inbound.values() if m["channel"] == channel}) == 1
+
+
+def test_v030_a_withdrawal_with_number_ids_reaches_its_message(w):
+    post(w, item("71", text="words"))
+    assert withdraw(w, 71, sender=int(IGSID)).drops == []
+    assert stored(w, "71")[0]["content"]["type"] == "withdrawn"
+
+
+@pytest.mark.parametrize("bad", [True, False, 1234.0, 0.5, float("nan"), -5, 0, ["880000000000060"], {"id": "x"}])
+@pytest.mark.parametrize("where", ["sender", "recipient", "entry", "mid"])
+@pytest.mark.parametrize("channel", ["instagram", "messenger"])
+def test_v030_anything_else_in_place_of_an_id_is_dropped(w, channel, where, bad):
+    before = len(w.conn.ledger.records)
+    r = meta_post(w, channel, bad if where == "entry" else None, text="STOP", **({} if where == "entry" else {where: bad}))
+    assert (r.http, r.objects, r.drops, len(w.conn.ledger.records)) == (200, [], ["MSG-013"], before)
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_v030_an_empty_entry_id_never_loses_a_stop(w, empty):
+    assert meta_post(w, "instagram", empty, text="STOP").objects[0]["content"]["flags"] == ["opt_out_keyword"]
+
+
 def test_v030_a_mark_that_is_false_is_an_ordinary_message(w):
     r = post(w, item(text="words", is_deleted=False, is_echo=False, is_self=False))
     assert r.objects[0]["content"]["text"] == "words"
@@ -271,7 +331,7 @@ def test_v030_somebody_elses_withdrawal_that_came_first_reaches_nothing_either(w
     assert conv(w)["windowOpenUntil"] is not None
 
 
-@pytest.mark.parametrize("sender", [None, {}, {"id": None}, {"id": 5}, {"id": ""}])
+@pytest.mark.parametrize("sender", [None, {}, {"id": None}, {"id": 5.0}, {"id": ""}])
 def test_v030_a_withdrawal_that_names_nobody_erases_nothing(w, sender):
     post(w, item(text="words"))
     r = post(w, {**item(is_deleted=True), "sender": sender})

@@ -69,6 +69,8 @@ class LateWrites:
         self._late_lock_fd: int | None = None
         self._late_conn: sqlite3.Connection | None = None
         self._late_wal_id: tuple[int, int] | None = None
+        self._late_dir_id: tuple[int, int] | None = None  # the folder the late file was created in (#1112 M1)
+        self._late_dir_synced = False  # #1112 L2: every try syncs the folder until one passes, before a row counts
         self._late_refused: str | None = None  # final for this run
         self._late_failing, self._late_tried_at = False, 0.0
         self._late_written = 0  # rows this run committed in the late file (6.6 `late_rows`)
@@ -96,6 +98,7 @@ class LateWrites:
                 self._mark_corrupt_first()
                 for start in range(0, len(pending), LATE_BATCH_ROWS):
                     self._tx10(pending[start:start + LATE_BATCH_ROWS])
+                self._late_unresolved = False  # #1112 M1: every row that waited is now in the file at its path
             except _Refused as exc:
                 self._refuse_late(str(exc), len(self._late_pending(at_close)))  # what earlier batches left
                 return False
@@ -293,24 +296,20 @@ class LateWrites:
                 if _lexists(path + suffix):
                     raise _Refused(f"late{suffix} is there before the late file: another writer's")
             self._call_hook("late.before_create")
+            folder = os.stat(self.directory)  # #1112 M1; an OSError: retried, nothing created yet
+            self._late_dir_id = folder.st_dev, folder.st_ino
             try:
                 self._late_pin = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                                          0o600)
             except FileExistsError:
                 raise _Refused("a late file is there that this run did not create") from None
-            self._sync_directory()  # before any row counts as written
+        if not self._late_dir_synced:  # before any row counts as written; #1112 L2: again on each try until it passes
+            self._sync_directory()
+            self._late_dir_synced = True
             self._call_hook("late.after_create")
-        if not _holds(self._late_lock_fd, path + LOCK_SUFFIX):
-            raise _Refused("the late lock file at the path is not the one this writer holds")
-        if not _holds(self._late_pin, path):
-            raise _Refused("the late file at the path is not the one this run created")
-        if self._late_wal_id is not None:
-            try:
-                found = os.lstat(path + "-wal")
-            except FileNotFoundError:
-                raise _Refused("the late -wal is gone") from None
-            if (found.st_dev, found.st_ino) != self._late_wal_id:
-                raise _Refused("the late -wal was replaced")
+        changed = self._late_changed()
+        if changed is not None:
+            raise _Refused(changed + self._late_earlier())
         if self._late_conn is None:
             conn = _connect("file:" + urllib.parse.quote(path) + "?mode=rw")
             try:
@@ -324,10 +323,46 @@ class LateWrites:
             self._late_conn = conn
         return self._late_conn
 
+    def _late_earlier(self) -> str:
+        return f"; the {self._late_written} rows reported written earlier in this run may no longer be at the path" \
+            if self._late_written else ""
+
+    def _late_changed(self) -> str | None:
+        """With the writer lock held: what is no longer this run's late file at its path; None if nothing. By `lstat`,
+        nothing opened: the folder (device and inode, so a new folder holding links to the same files is found), the
+        late lock, the late file and, once pinned, its `-wal`. An OSError if a path cannot be looked at."""
+        path = self._late_path()
+        if self._late_dir_id is not None:
+            try:
+                folder = os.stat(self.directory)
+            except (FileNotFoundError, NotADirectoryError):
+                return "the folder of the late file is gone"
+            if (folder.st_dev, folder.st_ino) != self._late_dir_id:
+                return "the folder of the late file was replaced"
+        if not _holds(self._late_lock_fd, path + LOCK_SUFFIX):
+            return "the late lock file at the path is not the one this writer holds"
+        if not _holds(self._late_pin, path):
+            return "the late file at the path is not the one this run created"
+        if self._late_wal_id is not None:
+            try:
+                found = os.lstat(path + "-wal")
+            except (FileNotFoundError, NotADirectoryError):
+                return "the late -wal is gone"
+            if (found.st_dev, found.st_ino) != self._late_wal_id:
+                return "the late -wal was replaced"
+        return None
+
     def _tx10(self, batch: list[_LateRow]) -> None:
         """One transaction: the table on first use, then each row once. A row already there with the same bytes counts
-        as written (a retry after a COMMIT whose result was not known); with other bytes the file is refused."""
+        as written (a retry after a COMMIT whose result was not known); with other bytes the file is refused.
+
+        #1112 M1 (section 3, "the same look runs again after `COMMIT`"): the look of `_late_changed` runs again after
+        the COMMIT, before anything settles. A late file, `-wal`, lock or folder that is not this run's then: nothing is
+        settled, the rows stay in memory as maybe written, and the file is refused as after a COMMIT whose result is not
+        known (F7). A look that cannot be made leaves them so too, and the next try (5 s, or `close()`) finds the same
+        bytes and looks again. Stricter than the main file, whose commit stands when that look cannot `stat`."""
         conn = self._open_late()
+        unresolved_before = self._late_unresolved  # a look after an earlier COMMIT that could not be made
         key_id = self._active_key_id
         k_mac = self._ring.derived(key_id)[1]
         done: list[_LateRow] = []
@@ -338,6 +373,12 @@ class LateWrites:
                 conn.execute(LATE_DDL)
             elif schema != expected_schema((LATE_DDL,)):
                 raise _Refused("the late file has another schema")
+            if self._late_wal_id is None:  # #1112 M1: pinned before the first row, while SQLite holds it open
+                try:
+                    found = os.lstat(self._late_path() + "-wal")
+                except FileNotFoundError:
+                    raise _Refused("the late -wal is gone") from None
+                self._late_wal_id = found.st_dev, found.st_ino
             (count,) = conn.execute("SELECT count(*) FROM late").fetchone()
             for row in batch:
                 found = conn.execute("SELECT body FROM late WHERE audit_id = ? AND phase = 'outcome'",
@@ -377,12 +418,21 @@ class LateWrites:
                 self._late_unresolved = True
                 raise _Refused("tx10 COMMIT failed and ROLLBACK did not end the transaction") from exc
             raise
-        finally:
-            if self._late_wal_id is None:
-                with contextlib.suppress(OSError):
-                    found = os.lstat(self._late_path() + "-wal")
-                    self._late_wal_id = found.st_dev, found.st_ino
+        self._late_unresolved = True  # until the look below passes: a reader never counts these rows meanwhile
         self._call_hook("tx10.after_commit")
+        try:
+            changed = self._late_changed()
+        except OSError as exc:  # kept and retried as any failing TX10 (`late_write_failing`); this page says why, once
+            if not unresolved_before:
+                self._page("late_rows_unconfirmed",
+                           f"{self.stream}: {len(done)} rows were committed, but the late file "
+                           f"could not be looked at after the COMMIT ({short_error(exc)}); kept in memory as maybe "
+                           "written, and looked at again at the next try")
+            raise
+        if changed is not None:
+            raise _Refused(f"after the late COMMIT, {changed}: {len(done)} rows are kept in memory and may or may not "
+                           "be at the path" + self._late_earlier())
+        self._late_unresolved = unresolved_before  # rows of an earlier unconfirmed COMMIT may wait in a later batch
         self._settle_late(done)
         if len(done) < len(batch):
             self._page("late_rows_cap", f"{self.stream}: {LATE_ROWS_CAP} rows; {len(batch) - len(done)} in memory only")

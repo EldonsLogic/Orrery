@@ -9,12 +9,15 @@ from types import SimpleNamespace
 import pytest
 
 from agentdefs import load_definition
+from agentdefs.desk import CALLS_PER_COMPANY, Bounded
 from agentdefs.host import KIND, HostRefused
 from pilot_world import A, B, BOOKS_B, DAY, NOW, WHO, WHO_B, World, customer, invoice
+from runtime import kill_switch
 from runtime.schedule import Principal, ScheduleRefused
 from runtime.schedule_store import ScheduleStore
 
 WAIT = 10
+LONG = 60       # more than any step here takes on any machine: whoever waits this long is held up, not slow
 DAYS = load_definition()["rules"]["cooldown_days"]
 
 
@@ -850,48 +853,68 @@ def test_text_in_a_record_commands_nothing(world):
 
 
 # -- what goes wrong around it ------------------------------------------------------------------------------------------------
-def test_a_company_whose_system_hangs_does_not_hold_up_another(world):
+def ticks_beside_a_hang(world, monkeypatch, hangs, times):
+    """Ticks while the calls of company A that `hangs` names never come back. Only on those the host's own time limit
+    runs; every other call may take LONG. So a slow machine fails nobody, and a run of B fails only when it is refused or
+    waits for A. Gives how many calls were waited for until the limit: all the time that A costs the others."""
+    real, ends = Bounded.call, []
+
+    def call(self, tenant, ask, *args, timeout_s=None):
+        if not (tenant == A and hangs(ask)):
+            return real(self, tenant, ask, *args, timeout_s=LONG)
+        try:
+            return real(self, tenant, ask, *args, timeout_s=timeout_s)
+        except TimeoutError as exc:
+            ends.append(str(exc))
+            raise
+    monkeypatch.setattr(Bounded, "call", call)
+    monkeypatch.setattr(kill_switch, "LOOKUP_TIMEOUT_S", LONG)
+    ticks = threading.Thread(target=lambda: [(world.host.tick(), world.later()) for _ in range(times)], daemon=True)
+    ticks.start()
+    ticks.join(2 * LONG)
+    assert not ticks.is_alive(), "one company holds up the clock of all"
+    return ends.count("no answer in time")
+
+
+def test_a_company_whose_system_hangs_does_not_hold_up_another(world, monkeypatch):
     world.host = world.another_host(call_timeout_s=0.3)
     go = threading.Event()
     a, b = world.pilot(), world.pilot(WHO_B)
-    world.engine.before = lambda tenant, tool, args: tenant == A and go.wait(WAIT)
+    world.engine.before = lambda tenant, tool, args: tenant == A and go.wait()
     try:
-        for _ in range(5):
-            world.host.tick()
-            assert last(world, b, WHO_B)["outcome"] == "completed"
-            assert last(world, a)["code"] in ("platform_unavailable", "roles_unavailable")
-            assert "our side" in last(world, a)["text"] and last(world, a)["drafts"] == 0
-            world.later()
-        assert len(world.tools_asked(A)) <= 3, "a company that hangs holds its own few calls only"
+        waited = ticks_beside_a_hang(world, monkeypatch, lambda ask: ask.__name__ == "_call", 5)
+        assert [r["outcome"] for r in world.host.status(WHO_B, b.id, "en")["runs"]] == ["completed"] * 5
+        runs = world.host.status(WHO, a.id, "en")["runs"]
+        assert [r["code"] for r in runs] == ["platform_unavailable"] * 3 + ["roles_unavailable"] * 2
+        assert all("our side" in r["text"] and r["drafts"] == 0 for r in runs)
+        assert waited == CALLS_PER_COMPANY == 3, "a company that hangs holds its own few calls only"
+        assert len(world.tools_asked(A)) <= 3
         assert world.host.status(WHO, a.id, "en")["state"] == "on", "an outage is not held against the agent"
     finally:
         go.set()
 
 
 @pytest.mark.parametrize("port", ["roles_of", "tool_defs", "market_for", "person_class"])
-def test_a_store_that_hangs_for_one_company_does_not_hold_up_another(world, port):
+def test_a_store_that_hangs_for_one_company_does_not_hold_up_another(world, monkeypatch, port):
     go, real, hang = threading.Event(), world.ports[port], []
 
     def slow(tenant, *more):
         if hang and tenant == A:
-            go.wait(WAIT)
+            go.wait()
         return real(tenant, *more)
     world.host = world.another_host(call_timeout_s=0.3, **{port: slow})
     a, b = world.pilot(), world.pilot(WHO_B)
     hang.append(1)
-    ticks = threading.Thread(target=lambda: [(world.host.tick(), world.later()) for _ in range(4)], daemon=True)
     try:
-        ticks.start()
-        ticks.join(WAIT / 2)
-        assert not ticks.is_alive(), "one company holds up the clock of all"
+        waited = ticks_beside_a_hang(world, monkeypatch, lambda ask: ask is slow, 4)
         assert [r["outcome"] for r in world.host.status(WHO_B, b.id, "en")["runs"]] == ["completed"] * 4
         runs = world.host.status(WHO, a.id, "en")["runs"]
         assert len(runs) == 4 and all(r["outcome"] != "completed" and r["drafts"] == 0 for r in runs)
+        assert waited == CALLS_PER_COMPANY == 3, "a company that hangs holds its own few calls only"
         assert world.tools_asked(A) == [], "no answer counts as a no"
         world.host.stop(WHO_B, b.id)
     finally:
         go.set()
-        ticks.join(WAIT)
 
 
 @pytest.mark.parametrize("error", [ConnectionError("x"), SystemExit(1)], ids=str)

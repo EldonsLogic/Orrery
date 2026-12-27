@@ -8,7 +8,8 @@ mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 add
 (`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls and the WAL
 truncation (`reads.py`); slice 2b-6c adds TX5 (`prune.py`) and the ids that the spool issues itself (Q-925, option (a));
 slice 2b-7 adds the retry of a failed TX2 (`outcomes.py`) and `report_confirmed` (`confirm.py`); slice 2b-8 adds
-TX10, the late file (`late.py`). Not built: the start check of the late file and its recovery, and a real store. This
+TX10, the late file (`late.py`); slice 3 adds the start check of the late file (`late_start.py`). Not built: the
+7.4 drain of a failed file, and a real store. This
 module is not wired into the edge
 gateway; the PLT-024 in-memory audit sink is unchanged.
 """
@@ -42,6 +43,7 @@ from .buffer import BufferWrites
 from .confirm import Confirmation
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, open_row_mac
 from .late import LateWrites
+from .late_start import LateStart
 from .ledger import AuditIdsExhausted, FifoLock, Ledger
 from .recovery import (
     VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, check_open_row_binding, check_open_row_mac, strict_text, verify_file,
@@ -165,7 +167,7 @@ def _create_pinned(path: str) -> int:
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                ReadCalls, Pruning, OutcomeRetry, LateWrites, Confirmation, SliceTwoWrites):
+                ReadCalls, Pruning, OutcomeRetry, LateWrites, LateStart, Confirmation, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -329,14 +331,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             return
         if _present(self.path + FAILED_MARKER_SUFFIX, "the .failed marker"):
             self._stop_writer(STATE_FAILED_CLOSED, "failed_marker_present")
+            self._late_at_start(report_only=True)  # slice 3: what the late file holds, paged (`late_start.py`)
             return
         self._read_stop_markers()
         if _is_link(self.path):  # review L1: SQLite would put the `-wal` next to the target; refused, no marker
             self._stop_writer(STATE_CORRUPT, MAIN_FILE_SYMLINK)
             return
-        if self._late_file_present():
-            # Its presence means the last run failed closed (4.4 step 2, 7.4); its start check and recovery are slice 3.
-            self._fail_closed("late_file_present")
+        if self._late_at_start(report_only=False):  # 4.4 step 2, slice 3 (`late_start.py`): True if it stopped
             return
         journal = _mode(self.path + "-journal", "the -journal file")
         if journal is not None and not stat.S_ISREG(journal):  # SQLite opens it at once to look for a hot journal,
@@ -1057,7 +1058,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         unwritten (not in a fenced file), and a `-wal` so left alone, are paged after the locks are released, as the
         lost records are."""
         self._stop_flusher_and_drain()
-        self.write_late(at_close=True)  # never raises; what it cannot write is paged below
+        if not self.write_late(at_close=True) and self._late_failing and self._late_refused is None:
+            # #1114 L1: once `close()` began, the flusher makes no TX10 try of its own, so a transient failure gets
+            # its second try here. TX10 is outside the 30 s of the drain already; this adds one attempt at most.
+            self.write_late(at_close=True)  # never raises; what it cannot write is paged below
         unwritten, main_file = {}, None
         with self._writer_lock:
             if self._lock_fd is not None and self.state != STATE_FENCED:

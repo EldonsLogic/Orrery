@@ -197,16 +197,17 @@ class MainFileLookTests(Case):
         return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
 
     def test_the_same_row_page_says_what_is_not_known(self) -> None:
-        """M1 residual: an equal row settles the held outcome; the page says its chain was not checked."""
+        """M1 residual, closed in slice 3 (2b-9 question 2, answer (a)): an equal row whose chain does not verify (here
+        planted, chain of zeros) no longer settles the held outcome; it is written late too, and paged."""
         s = self.start()
         s.write_intent("w1", "t1", FIELDS)
         s.fail_closed("from_plt_032")
         self.plant_outcome(s, self.body(s))
         self.assertIsNone(s.record_outcome("w1", OK))
-        self.assertEqual(self.page(s, "outcome_in_main_file"), "tenant: w1: the same row is in the stopped tenant "
-                         "file, so it is not written late; that row's chain is not checked here: if it was planted "
-                         "there, the result the gateway saw is in no file")
-        self.assertEqual(self.late(), [])
+        self.assertEqual(self.page(s, "outcome_unverified_in_main_file"), "tenant: w1: the same result is in the "
+                         "tenant file, but its chain does not verify; the held one goes to the late file too")
+        self.assertNotIn("outcome_in_main_file", self.events(s))
+        self.assertEqual([r["audit_id"] for r in self.late()], ["w1"])
 
     def test_c2_c3_a_row_that_differs_only_in_ts_tenant_or_instance_is_not_the_same(self) -> None:
         for field, value in (("ts", "2026-12-27T00:00:00.001Z"), ("tenant_id", "t2"), ("instance_id", "gw-other")):

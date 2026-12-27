@@ -1,0 +1,403 @@
+"""PLT-028 slice 3: the late file at start (gateway-audit-spool.md 4.4 step 2, 7.4, sections 1 and 2).
+
+`spool-late.db` is read at the start of the `tenant` file, under its own `.lock`, before anything else reads it, and
+never written, moved or deleted (7.4 step 1, preserve). What the start does with it (4.4 step 2):
+- absent: as before;
+- empty (no table, and a `-wal` that is absent or has no byte): passes step 2, and this run keeps its lock and its pin, so
+  TX10 can use the file later (else `late.py` would refuse a file this run did not create); question 1 of slice 3;
+- rows: `failed_closed` (`late_file_present`, 7.4), every row checked and reported; nothing is merged or delivered here
+  (that is the 7.4 drain, slice 4);
+- anything else is a refusal with its own reason: a marker (`late_file_*`) where the file may hold rows that cannot be
+  trusted, no marker (`start_interrupted`) where the look itself failed or another process holds the lock.
+
+A row is believed only if (section 1, late-row MAC; section 2): its columns equal its canonical body, `seq` is null,
+`stream` is `tenant`, `instance_id` is this instance (the late table has no `owner` row: this binding and the MAC are
+its owner check), its `key_id` is in the tenant file's `used_keys` and loads, and its `row_mac` verifies. Any other row
+is counted by why, never used, and its text is never echoed. A believed row with a twin in the tenant file (same
+`audit_id` and phase: a COMMIT that took and raised, F3 probe J) is one record only if the twin is the same result and
+the twin's chain verifies against the row before it (`record_chain_holds`, the recommended answer (a) of 2b-9 question
+2, asked, not decided); else it is reported.
+"""
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass, field
+import errno
+import fcntl
+import hmac
+import os
+import sqlite3
+import stat
+from typing import Any, Callable, NamedTuple
+import urllib.parse
+
+from .constants import LATE_FILE_NAME, LATE_ROWS_CAP, LOCK_SUFFIX
+from .crypto import KeyRing, KeyUnavailable, chain_next, key_id_ok, late_row_mac, parse_body
+from .errors import MainFileUnseen, SpoolStartRefused, StartInterrupted, is_corrupt, is_passing_read, short_error
+from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
+
+_SIDES = ("-wal", "-shm", "-journal")
+_CLASSES = ("write_through", "ordinary")  # TX10 writes held write outcomes and buffered records only
+
+
+class LateRefused(Exception):
+    """The start may not pass step 2. `marker`: fail closed (`.failed`); else the start stops with a page only."""
+
+    def __init__(self, reason: str, *, marker: bool) -> None:
+        super().__init__(reason)
+        self.reason, self.marker = reason, marker
+
+
+class LateRow(NamedTuple):
+    audit_id: str
+    phase: str
+    tenant_id: str
+    key_id: str
+    body: bytes
+
+
+@dataclass
+class LateCheck:
+    status: str  # "absent", "empty" or "rows"
+    good: list[LateRow] = field(default_factory=list)
+    bad: dict[str, int] = field(default_factory=dict)  # why: how many rows (never their text)
+    same: list[str] = field(default_factory=list)  # also in the tenant file, same result, chain verified: one record
+    differs: list[str] = field(default_factory=list)  # another result for the id in the tenant file
+    unverified: list[str] = field(default_factory=list)  # the same result there, but its chain does not verify
+    lock_fd: int | None = None
+    pin: int | None = None
+    wal_id: tuple[int, int] | None = None
+
+    def release(self) -> None:
+        for name in ("pin", "lock_fd"):  # the pin before the lock, as `_close_late`
+            fd = getattr(self, name)
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+                setattr(self, name, None)
+
+    def summary(self) -> str:
+        bad = ", ".join(f"{n} {why}" for why, n in sorted(self.bad.items())) or "none"
+        return (f"{len(self.good)} rows verified ({len(self.same)} also in the tenant file with the same result, "
+                f"{len(self.differs)} with another result, {len(self.unverified)} with a twin whose chain does not "
+                f"verify); rows not believed: {bad}; the file is kept for the 7.4 drain")
+
+
+def _look(path: str, what: str) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise MainFileUnseen.of(what, exc) from exc
+
+
+def _connect_ro(path: str, set_pragmas: Callable[[sqlite3.Connection], None]) -> sqlite3.Connection:
+    conn = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, isolation_level=None,
+                           check_same_thread=False)
+    try:
+        conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        set_pragmas(conn)
+        conn.text_factory = bytes  # TEXT is decoded per row: one bad row never hides the others
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _same_inode(fd: int, path: str) -> bool:
+    found, held = _look(path, "the late file"), os.fstat(fd)
+    return found is not None and (found.st_dev, found.st_ino) == (held.st_dev, held.st_ino)
+
+
+def check_late_file(directory: str, tenant_path: str, ring: KeyRing, instance_id: str,
+                    set_pragmas: Callable[[sqlite3.Connection], None]) -> LateCheck:
+    """Never writes. Raises `LateRefused`, `MainFileUnseen` (a failing look) or `StartInterrupted`. An "empty" result
+    holds the late lock and pin, for the caller to adopt or `release()`."""
+    path = os.path.join(directory, LATE_FILE_NAME)
+    main = _look(path, "the late file")
+    sides = {s: _look(path + s, f"the {s} file of the late file") for s in _SIDES}
+    if main is None and not any(sides.values()):
+        return LateCheck("absent")
+    check = LateCheck("empty")
+    try:
+        check.lock_fd = _take_late_lock(path + LOCK_SUFFIX)
+        main = _look(path, "the late file")  # again, now that no writer that respects the lock can change it
+        sides = {s: _look(path + s, f"the {s} file of the late file") for s in _SIDES}
+        if main is None and not any(sides.values()):
+            check.release()
+            return LateCheck("absent")
+        if main is None:  # SQLite would take an orphan `-wal` for a new file's log, or a `-journal` as hot
+            raise LateRefused("late_side_files_without_file", marker=True)
+        raw = _read_rows(path, sides, check, set_pragmas)
+        if raw is None:
+            return check
+        check.status = "rows"
+        check.release()  # a file with rows is never adopted
+        _classify(raw, check, tenant_path, ring, instance_id, set_pragmas)
+        return check
+    except sqlite3.DatabaseError as exc:
+        check.release()
+        if is_corrupt(exc):
+            raise LateRefused("late_file_corrupt", marker=True) from exc
+        if is_passing_read(exc):
+            raise StartInterrupted(f"late file: {short_error(exc)}") from exc
+        raise LateRefused(f"late_file_sqlite:{getattr(exc, 'sqlite_errorname', type(exc).__name__)}",
+                          marker=True) from exc
+    except MemoryError as exc:
+        check.release()
+        raise StartInterrupted("late file: MemoryError") from exc
+    except SpoolStartRefused as exc:  # a pragma reads back otherwise: TX10 sets every one, so not its file
+        check.release()
+        raise LateRefused("late_file_pragmas", marker=True) from exc
+    except UnicodeDecodeError as exc:  # schema text that is not UTF-8
+        check.release()
+        raise LateRefused("late_file_schema", marker=True) from exc
+    except OSError as exc:  # `fstat`, `pread`: a failing look
+        check.release()
+        raise MainFileUnseen.of("the late file", exc) from exc
+    except BaseException:
+        check.release()
+        raise
+
+
+def _take_late_lock(lock_path: str) -> int:
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
+            raise LateRefused("late_lock_not_regular", marker=True) from None
+        raise MainFileUnseen.of("the late lock file", exc) from exc
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise StartInterrupted("late file: locked by another process") from None
+    except OSError as exc:
+        os.close(fd)
+        raise MainFileUnseen.of("the late lock file", exc) from exc
+    return fd
+
+
+def _read_rows(path: str, sides: dict[str, Any], check: LateCheck,
+               set_pragmas: Callable[[sqlite3.Connection], None]) -> list[tuple] | None:
+    """The rows of the late file, read-only; None if it is empty as the module says (then `check` holds the pin)."""
+    try:
+        check.pin = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise LateRefused("late_file_not_regular", marker=True) from None
+        raise MainFileUnseen.of("the late file", exc) from exc
+    pinned = os.fstat(check.pin)
+    if not stat.S_ISREG(pinned.st_mode):
+        raise LateRefused("late_file_not_regular", marker=True)
+    if pinned.st_uid != os.geteuid() or pinned.st_mode & 0o077 or pinned.st_nlink != 1:
+        raise LateRefused("late_file_not_ours", marker=True)  # TX10 creates it owner-only, with one name
+    for suffix, found in sides.items():
+        if found is not None and (suffix == "-journal" or not stat.S_ISREG(found.st_mode)):
+            raise LateRefused("late_side_file_not_ours", marker=True)  # TX10 runs in WAL mode
+    wal = sides["-wal"]
+    if pinned.st_size == 0:
+        if wal is not None and wal.st_size:  # opening would empty that `-wal` (reads.py)
+            raise LateRefused("late_file_under_one_page", marker=True)
+        return None  # created by TX10, killed before its first statement
+    from .spool import _under_one_page  # noqa: PLC0415 - one rule, kept in one place
+    if _under_one_page(check.pin):
+        raise LateRefused("late_file_under_one_page", marker=True)
+    if wal is None:  # TX10 does not checkpoint on close, so its `-wal` stays; without it, committed rows may be gone
+        raise LateRefused("late_wal_missing", marker=True)
+    conn = _connect_ro(path, set_pragmas)
+    try:
+        if not _same_inode(check.pin, path):  # swapped during the connect
+            raise LateRefused("late_file_replaced", marker=False)
+        if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
+            raise LateRefused("late_file_corrupt", marker=True)
+        schema = {tuple(v.decode() if isinstance(v, bytes) else v for v in row) for row in conn.execute(SCHEMA_SQL)}
+        if schema and schema != expected_schema((LATE_DDL,)):
+            raise LateRefused("late_file_schema", marker=True)
+        raw = [] if not schema else conn.execute(
+            "SELECT audit_id, phase, tenant_id, key_id, body, row_mac FROM late ORDER BY rowid LIMIT ?",
+            (LATE_ROWS_CAP + 1,)).fetchall()
+    finally:
+        conn.close()  # before the pin: closing a descriptor of the inode ends SQLite's locks
+    if raw:
+        return raw
+    if schema:  # TX10 commits its table only with a row: rows were there, or the file was made by someone else
+        raise LateRefused("late_file_no_rows", marker=True)
+    found = _look(path + "-wal", "the -wal file of the late file")
+    if found is not None and found.st_size:  # SQLite skips frames after a bad header or checksum: never "empty"
+        raise LateRefused("late_wal_unread", marker=True)
+    check.wal_id = None if found is None else (found.st_dev, found.st_ino)
+    return None
+
+
+def _classify(raw: list[tuple], check: LateCheck, tenant_path: str, ring: KeyRing, instance_id: str,
+              set_pragmas: Callable[[sqlite3.Connection], None]) -> None:
+    if len(raw) > LATE_ROWS_CAP:  # 7.4 item 4; a planted file is not read past it
+        check.bad["over_the_7_4_bound"] = 1
+        raw = raw[:LATE_ROWS_CAP]
+    conn = _tenant_view(tenant_path, set_pragmas)
+    try:
+        used = None if conn is None else _used_keys(conn)
+        for values in raw:
+            why, row = _row_fault(values, used, ring, instance_id)
+            if why is not None:
+                check.bad[why] = check.bad.get(why, 0) + 1
+                continue
+            check.good.append(row)
+            if conn is None:
+                check.unverified.append(row.audit_id)  # no twin can be ruled out
+                continue
+            _pair(conn, ring, row, check)
+    except sqlite3.Error:  # a read of the stopped file failed half way: nothing more is believed about twins
+        done = set(check.same) | set(check.differs)
+        check.unverified = [r.audit_id for r in check.good if r.audit_id not in done]
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _row_fault(values: tuple, used: set[str] | None, ring: KeyRing, instance_id: str) -> tuple[str | None, Any]:
+    try:
+        audit_id, phase, tenant_id, key_id = (v.decode("utf-8") if isinstance(v, bytes) else v for v in values[:4])
+    except UnicodeDecodeError:
+        return "text_not_utf8", None
+    body, row_mac = values[4], values[5]
+    if phase != "outcome" or not isinstance(tenant_id, str) or not tenant_id or not key_id_ok(key_id):
+        return "columns", None
+    parsed = parse_body(body)
+    if parsed is None:
+        return "body_not_canonical", None
+    expected = {"audit_id": audit_id, "phase": phase, "tenant_id": tenant_id, "key_id": key_id,
+                "instance_id": instance_id, "stream": "tenant"}
+    if any(type(parsed.get(k)) is not str or parsed[k] != v for k, v in expected.items()) \
+            or "seq" not in parsed or parsed["seq"] is not None or parsed.get("audit_class") not in _CLASSES:
+        return "binding", None
+    if used is None:
+        return "used_keys_unread", None
+    if key_id not in used:  # a key that loads is not yet a key of this tenant file
+        return "key_not_in_used_keys", None
+    try:
+        k_mac = ring.derived(key_id)[1]
+    except KeyUnavailable:
+        return "key_missing", None
+    mac = late_row_mac(k_mac, instance_id=instance_id, audit_id=audit_id, phase=phase, tenant_id=tenant_id,
+                       key_id=key_id, body=body)
+    if not isinstance(row_mac, bytes) or not hmac.compare_digest(mac, row_mac):
+        return "row_mac", None
+    return None, LateRow(audit_id, phase, tenant_id, key_id, body)
+
+
+def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None]) -> sqlite3.Connection | None:
+    """The tenant file, read-only, if it can be read as a whole file; None otherwise (twins then stay unverified)."""
+    from .spool import _under_one_page  # noqa: PLC0415
+    try:
+        found = os.lstat(path)
+        if not stat.S_ISREG(found.st_mode) or _under_one_page(path) or not os.path.lexists(path + "-wal"):
+            return None  # without its `-wal`, a read-only open could make one and hide that it was gone
+        conn = _connect_ro(path, set_pragmas)
+    except (OSError, sqlite3.Error, MemoryError, Exception):  # noqa: BLE001 - a pragma read back (SpoolStartRefused)
+        return None
+    try:
+        again = os.lstat(path)
+    except OSError:
+        again = None
+    if again is None or (again.st_dev, again.st_ino) != (found.st_dev, found.st_ino):
+        conn.close()
+        return None
+    return conn
+
+
+def _used_keys(conn: sqlite3.Connection) -> set[str] | None:
+    try:
+        return {k.decode("utf-8") if isinstance(k, bytes) else k
+                for (k,) in conn.execute("SELECT key_id FROM used_keys")}
+    except (sqlite3.Error, UnicodeDecodeError):
+        return None
+
+
+def _pair(conn: sqlite3.Connection, ring: KeyRing, row: LateRow, check: LateCheck) -> None:
+    from .late import _same_row  # noqa: PLC0415 - the one rule for "the same result"
+    found = conn.execute("SELECT seq, key_id, chain, body FROM records WHERE audit_id = ? AND phase = ?",
+                         (row.audit_id, row.phase)).fetchone()
+    if found is None:
+        return  # the normal F4 case: the late row is the only one
+    seq, key_id, chain, body = found
+    if not _same_row(body, row.body):
+        check.differs.append(row.audit_id)
+    elif record_chain_holds(conn, ring, seq, key_id, chain, body):
+        check.same.append(row.audit_id)
+    else:
+        check.unverified.append(row.audit_id)
+
+
+def record_chain_holds(conn: sqlite3.Connection, ring: KeyRing, seq: Any, key_id: Any, chain: Any, body: Any) -> bool:
+    """2b-9 question 2, recommended answer (a) (asked, not decided): a record found in a stopped tenant file is believed
+    only if its chain verifies against the row before it (or the pruned anchor), under its own key. One row read and
+    one HMAC; the rest of the chain is not checked here (the 7.4 drain verifies it from the anchor)."""
+    if type(seq) is not int or seq < 1 or not isinstance(chain, bytes) or not isinstance(body, bytes):
+        return False
+    if isinstance(key_id, bytes):
+        try:
+            key_id = key_id.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+    if not key_id_ok(key_id) or conn.execute("SELECT 1 FROM used_keys WHERE key_id = ?", (key_id,)).fetchone() is None:
+        return False  # a planted key id never reaches the secret store
+    try:
+        k_chain = ring.derived(key_id)[0]
+    except KeyUnavailable:
+        return False
+    prev = conn.execute("SELECT chain FROM records WHERE seq = ?", (seq - 1,)).fetchone()
+    if prev is None:
+        anchor = conn.execute("SELECT pruned_through, pruned_chain FROM checkpoint WHERE one = 1").fetchone()
+        if anchor is None or anchor[0] != seq - 1:
+            return False
+        prev = (anchor[1],)
+    return isinstance(prev[0], bytes) and hmac.compare_digest(chain_next(k_chain, prev[0], body), chain)
+
+
+class LateStart:
+    """Mixed into `SpoolFile`: 4.4 step 2 for the late file. `late_check` keeps what was found, for the 7.4 drain."""
+
+    late_check: LateCheck | None = None
+
+    def _late_at_start(self, *, report_only: bool) -> bool:
+        """True if the start stopped here. `report_only` (a `.failed` marker already stopped it): pages, never raises."""
+        if self.stream != "tenant":
+            return False
+        try:
+            check = check_late_file(self.directory, self.path, self._ring, self.instance_id, self._set_pragmas)
+        except Exception as exc:  # noqa: BLE001 - after a `.failed` marker, only a page; else as below
+            reason = exc.reason if isinstance(exc, LateRefused) else f"{type(exc).__name__}: {exc}"
+            if report_only:
+                self._page("late_file_unchecked", f"{self.stream}: {reason}")
+                return True
+            if isinstance(exc, LateRefused) and exc.marker:
+                self._fail_closed(reason)
+                return True
+            if isinstance(exc, LateRefused):
+                raise StartInterrupted(f"late file: {reason}") from exc
+            if isinstance(exc, MainFileUnseen):
+                raise
+            raise StartInterrupted(f"late file: {type(exc).__name__}") from exc  # no marker; the next start looks
+        self.late_check = check
+        if check.status == "absent":
+            return False
+        if check.status == "empty":
+            if report_only:
+                check.release()
+                return True
+            # 4.4 step 2 says "empty": it passes. Adopted, so a later TX10 of this run writes into it (question 1).
+            self._late_lock_fd, self._late_pin, self._late_wal_id = check.lock_fd, check.pin, check.wal_id
+            check.lock_fd = check.pin = None
+            self._page("late_file_empty", f"{self.stream}: spool-late.db is there with no row; kept and used by TX10")
+            return False
+        if not report_only:
+            self._fail_closed("late_file_present")  # 4.4 step 2, 7.4: terminal for this instance
+        self._page("late_file_checked", f"{self.stream}: {check.summary()}")
+        if check.differs:
+            self._page("late_row_differs_from_tenant_file",
+                       f"{self.stream}: {len(check.differs)} ids have one result in spool-late.db and another in the "
+                       f"tenant file: {', '.join(check.differs[:16])}; the 7.4 drain must hand both to the store")
+        return True

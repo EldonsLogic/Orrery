@@ -21,7 +21,8 @@ from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # no
     setUpModule,
     tearDownModule,
 )
-from change_engine.tests.test_bpl_033_nothing_ignored import APPROVALS, UndoSite, artifact, entity_add, full_step, report, revision
+from change_engine.tests.test_bpl_033_nothing_ignored import (
+    APPROVALS, LEGACY_REPORT, OLD_CODE, WAREHOUSE, UndoSite, artifact, entity_add, full_step, report, revision, role)
 from change_engine.tests.test_bpl_033_slice4_clean_refusal import VAT, report_upsert
 
 CHANGED = {**report("customer"), "labels": {"en": "y", "ar": "y"}}
@@ -169,10 +170,10 @@ class TestDisableWritesItsRow(_Site):
         self.assertEqual(out["status"], "applied", out)
 
     def test_a_report_deleted_by_hand_is_not_made_again(self) -> None:
+        """Its removal from the Blueprint writes nothing and applies (#1115 M2 b, `TestFix1AReportThatIsGone`)."""
         self.ours()
         del self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
         self.assert_refused(report_upsert(1, CHANGED), "report_changed")
-        self.assert_refused(report_disable(1), "report_changed")
 
     def test_our_report_with_no_stamp_is_refused(self) -> None:
         """Made before deployment rows stored what they wrote (slice 5 A): nothing to compare, so the stricter reading."""
@@ -200,6 +201,252 @@ class TestGoingBack(_Site):
         self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", "protected_subject"), out)
         self.assertEqual(self.site_state(), "ready")
         self.assertEqual(json.dumps(self.row(), sort_keys=True, default=str), held, "the rollback wrote over the hand change")
+
+
+def unstamp(rows: list) -> None:
+    """Our deployment rows as code older than slice 5 A left them: nothing to compare with."""
+    for rec in rows:
+        stored = json.loads(rec["outcome_json"])
+        stored.pop("written_report", None)
+        rec["outcome_json"] = json.dumps(stored)
+
+
+FAILS_AT_STEP_2 = full_step(2, "location.disable", "/locations/wh_a", WAREHOUSE, 17)
+BACKEND = "change_engine.adapter.frappe_backend"
+
+
+class TestFix1OurOwnFailedWrite(_Site):
+    """#1115 M1, M3: a failure of our own switch leaves the truth in the audit rows, never a stranded report."""
+
+    def newest(self) -> tuple[str, dict]:
+        rec = max(self.audit(), key=lambda r: r["created_at"])
+        return rec["status"], json.loads(rec.get("outcome_json") or "{}")
+
+    def test_m1_an_update_that_raised_and_left_the_row_as_it_was_is_failed_clean_with_no_hold(self) -> None:
+        self.ours()
+        clerk = full_step(1, "role.upsert", "/roles/clerk", role("clerk", "customer"), 7, impact="access")
+        with mock.patch.object(FrappeDeploymentAdapter, "set_report_disabled", side_effect=RuntimeError("lock wait")):
+            _, out = self.apply([clerk, report_disable(2)], "idemp_bpl033b_m1_clean")
+        self.assertEqual((out["status"], self.site_state(), int(self.row()["disabled"])), ("compensated", "ready", 0), out)
+        self.assertEqual([s["status"] for s in out["steps"]], ["compensated", "failed"], out)
+        self.assertEqual((self.newest()[0], self.newest()[1]["written_report"]), ("FAILED_CLEAN", None))
+        self.assertNotIn("PREPARED", [r["status"] for r in self.audit()], "a hold was left although nothing was written")
+        _, out = self.apply([report_disable(1)], "idemp_bpl033b_m1_again")
+        self.assertEqual((out["status"], int(self.row()["disabled"])), ("applied", 1), out)
+
+    def test_m1_an_update_that_raised_after_it_landed_is_held_with_what_we_wrote(self) -> None:
+        self.ours()
+        real = FrappeDeploymentAdapter.set_report_disabled
+
+        def landed_then_raised(dep, name, disabled=1):
+            real(dep, name, disabled)
+            raise RuntimeError("the commit answered late")
+
+        with mock.patch.object(FrappeDeploymentAdapter, "set_report_disabled", landed_then_raised), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, report_disable(1))
+        self.assertEqual((err.exception.code, err.exception.side_effect_free), ("recovery_required", False))
+        status, stored = self.newest()
+        self.assertEqual((status, stored["written_report"]["disabled"]), ("RECOVERY_REQUIRED", 1))
+
+    def test_m3_a_failed_final_row_is_held_with_what_we_wrote_and_the_way_out_works(self) -> None:
+        self.ours()
+        real, calls = FrappeDeploymentAdapter.persist_final_outcome_and_audit, []
+
+        def first_fails(dep, dep_id, record):
+            calls.append(record["outcome"]["status"])
+            if len(calls) == 1:
+                raise RuntimeError("the final row could not be written")
+            return real(dep, dep_id, record)
+
+        with mock.patch.object(FrappeDeploymentAdapter, "persist_final_outcome_and_audit", first_fails), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, report_disable(1))
+        self.assertEqual((err.exception.code, err.exception.side_effect_free), ("recovery_required", False))
+        status, stored = self.newest()
+        self.assertEqual((status, stored["written_report"]["disabled"], stored["prior_disposition"]),
+                         ("RECOVERY_REQUIRED", 1, "REPORT_DISABLED_BY_PLAN"))
+        for case, reason in (("our unfinished switch", "report_unfinished"), ("then a person's edit", "report_changed")):
+            if reason == "report_changed":
+                self.row()["json"] = '{"columns": [["hand", "Customer"]]}'
+            with self.subTest(case), self.assertRaises(FrappeBackendError) as err:
+                self.backend.execute_step(bpl027.TENANT, report_upsert(1, CHANGED))
+            self.assertEqual((err.exception.details, getattr(err.exception, "report_reason", None)),
+                             ({"reasonCode": "protected_subject"}, reason))
+        self.row()["json"] = stored["written_report"]["json"]
+        # the way out (runbook): once the engine owner has resolved the hold, switching the report on by hand matches our
+        # last APPLIED row again, and the same removal applies
+        max(self.audit(), key=lambda r: r["created_at"])["status"] = "FAILED_CLEAN"
+        self.row()["disabled"] = 0
+        _, out = self.apply([report_disable(1)], "idemp_bpl033b_m3_way_out")
+        self.assertEqual((out["status"], int(self.row()["disabled"])), ("applied", 1), out)
+
+
+class TestFix1AReportThatIsGone(_Site):
+    """#1115 M2: taking a report that is gone out of the Blueprint writes nothing over anybody; it is never made again."""
+
+    def test_m2b_disable_of_a_deleted_report_applies_writes_nothing_and_the_id_stays_refused(self) -> None:
+        self.ours()
+        del self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+        rows = len(self.audit())
+        _, out = self.apply([report_disable(1)], "idemp_bpl033b_m2b_gone")
+        self.assertEqual((out["status"], self.row(), len(self.audit())), ("applied", None, rows), out)
+        self.assert_refused(report_upsert(1, report("customer")), "report_changed")  # never made again
+
+    def test_m2b_a_later_failure_undoes_that_removal_on_the_record_alone(self) -> None:
+        self.ours()
+        del self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+        self.adapter.fault("execute", step_seq=2)
+        out = self.run_artifact(self.forward(report_disable(1), report_upsert(2, report("customer"))), "idemp_bpl033b_m2b_undo")
+        self.assertEqual((out["status"], self.site_state(), self.row()), ("compensated", "ready", None), out)
+
+    def test_m2b_a_later_report_back_before_the_undo_fails_closed(self) -> None:
+        """The undo is record-only only while the report is still gone: one a person made again meanwhile is never
+        claimed as compensated."""
+        self.ours()
+        saved = self.eng.current_site_db().rows["tabReport"].pop("stock_on_hand")
+        real = self.backend.execute_step
+
+        def step(tenant, s, legacy_report=None):
+            if s["kind"] == "location.disable":  # a person makes the report again, their way, then step 2 fails
+                self.eng.current_site_db().rows["tabReport"]["stock_on_hand"] = {**saved, "json": '{"columns": []}'}
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+            return real(tenant, s, legacy_report=legacy_report)
+
+        with mock.patch.object(self.backend, "execute_step", side_effect=step):
+            out = self.run_artifact(self.forward(report_disable(1), report_upsert(2, report("customer"))),
+                                    "idemp_bpl033b_m2b_back")
+        self.assertEqual((out["status"], self.row()["json"]), ("recovery_required", '{"columns": []}'), out)
+
+    def test_m2a_the_way_out_for_a_report_with_no_stamp(self) -> None:
+        """README and runbook: delete it by hand with the second person, take it out of the Blueprint, make it under a
+        new id."""
+        self.ours()
+        unstamp(self.audit())
+        self.assert_refused(report_upsert(1, CHANGED), "report_unverifiable")
+        del self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+        new = {**report("customer"), "id": "stock_on_hand_v2"}
+        back = artifact([report_upsert(1, report("customer")), full_step(2, "report.disable", "/reports/stock_on_hand_v2", new, 11)],
+                        kind="inverse", base=revision(self.revision + 1), target=self.revision)
+        art = artifact([report_upsert(1, new), report_disable(2)], base=revision(self.revision), target=self.revision + 1,
+                       inverse=back)
+        out = self.run_artifact(art, "idemp_bpl033b_m2a_one_plan")  # one plan: out of the Blueprint, made under a new id
+        self.assertEqual((out["status"], int(self.row("stock_on_hand_v2")["disabled"])), ("applied", 0), out)
+        out = self.run_artifact(art, "idemp_bpl033b_m2a_back", operation="rollback")  # would make the old one again
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode"), self.site_state()),
+                         ("rejected", "protected_subject", "ready"), out)
+        self.assertIsNone(self.row())
+
+
+class TestFix1LegacyReportsAskTheSameCheck(UndoSite):
+    """#1115 M4, M5: the legacy enable and the legacy fix in place compare the row with what the old code wrote, Custom
+    Role readers included; a report with no stamp is never stamped by the enable."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
+        unstamp([r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
+                 if str(r.get("deployment_id", "")).startswith("dep_rep_")])
+        self.restore = full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
+        self.fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+
+    def row(self) -> dict:
+        return self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+
+    def refused(self, step: dict, legacy: dict | None = None) -> None:
+        held = json.dumps(self.row(), sort_keys=True, default=str)
+        if legacy is None:  # the enable: the plan and the readiness check refuse it too
+            self.assertEqual(self.backend.inspect_report_plan(bpl027.TENANT, step), ("blocked", "protected_subject"))
+            with self.assertRaises(FrappeBackendError) as ready:
+                self.backend.check_ready(bpl027.TENANT, [step])
+            self.assertEqual(getattr(ready.exception, "report_reason", None), "report_changed")
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, step, legacy_report=legacy)
+        self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", True))
+        self.assertEqual(json.dumps(self.row(), sort_keys=True, default=str), held, "the person's version was written over")
+
+    def test_m4_an_unstamped_report_a_person_edited_while_off_is_not_switched_on(self) -> None:
+        self.row()["disabled"] = 1
+        self.row()["json"] = '{"columns": [["hand", "Sales Order"]]}'
+        self.refused(self.restore)
+
+    def test_m4_an_unstamped_report_with_a_custom_role_reader_is_not_switched_on(self) -> None:
+        self.row()["disabled"] = 1
+        with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", lambda dep, name: ["Hand Role"]):
+            self.refused(self.restore)
+
+    def test_m4_m6_an_unstamped_report_as_the_old_code_left_it_is_switched_on_and_never_stamped(self) -> None:
+        self.row()["disabled"] = 1
+        self.backend.execute_step(bpl027.TENANT, self.restore)
+        self.assertEqual(int(self.row()["disabled"]), 0)
+        rows = [r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
+                if str(r.get("deployment_id", "")).startswith("dep_rep_")]
+        stored = json.loads(max(rows, key=lambda r: r["created_at"])["outcome_json"])
+        self.assertEqual((stored["disposition"], stored["written_report"]), ("REPORT_ENABLED_BY_PLAN", None))
+
+    def test_m5_the_fix_in_place_refuses_a_custom_role_reader(self) -> None:
+        with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", lambda dep, name: ["Hand Role"]):
+            self.assertEqual(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT), "protected_subject")
+            self.refused(self.fix, LEGACY_REPORT)
+
+
+class TestFix1EveryGuardHasATest(_Site):
+    """#1115 M6: each fail-closed guard the review's mutations left green."""
+
+    def test_a_failed_compare_is_engine_unavailable_never_a_pass(self) -> None:
+        self.ours()
+        held = dict(self.row())
+        with mock.patch.object(FrappeDeploymentAdapter, "report_differs_from_last_write", side_effect=RuntimeError("x")):
+            for step in (report_upsert(1, CHANGED), report_disable(1)):
+                with self.subTest(kind=step["kind"]), self.assertRaises(FrappeBackendError) as err:
+                    self.backend.execute_step(bpl027.TENANT, step)
+                self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
+        self.assertEqual(self.row(), held)
+
+    def test_a_held_type_refuses_the_switch_before_any_row(self) -> None:
+        self.ours()
+        rows = len(self.audit())
+        with mock.patch.object(FrappeDeploymentAdapter, "is_target_in_recovery_required", return_value=True), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, report_disable(1))
+        self.assertEqual((err.exception.code, err.exception.side_effect_free), ("recovery_required", True))
+        self.assertEqual((len(self.audit()), int(self.row()["disabled"])), (rows, 0))
+
+    def test_a_lock_wait_that_cannot_be_set_refuses_the_switch_before_any_row(self) -> None:
+        self.ours()
+        rows = len(self.audit())
+        with mock.patch(f"{BACKEND}.set_lock_wait_timeout_checked", return_value=False), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, report_disable(1))
+        self.assertEqual((err.exception.code, err.exception.side_effect_free), ("engine_unavailable", True))
+        self.assertEqual((len(self.audit()), int(self.row()["disabled"])), (rows, 0))
+
+    def test_the_switch_stamps_the_custom_role_readers(self) -> None:
+        with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", lambda dep, name: ["Hand Role"]):
+            self.ours()
+            for key, step in (("idemp_bpl033b_m6_off", report_disable(1)),
+                             ("idemp_bpl033b_m6_on", report_upsert(1, report("customer")))):
+                _, out = self.apply([step], key)
+                self.assertEqual(out["status"], "applied", (step["kind"], out))
+
+
+class TestFix1CompensationKeepsTheHandChange(_Site):
+    """#1115 L2: a person's change between our step and its undo is kept; the run ends recovery_required."""
+
+    def test_a_hand_change_before_the_undo_is_kept(self) -> None:
+        self.ours()
+        real = self.backend.execute_step
+
+        def step(tenant, s, legacy_report=None):
+            if s["kind"] == "location.disable":
+                self.row()["json"] = '{"columns": [["hand", "Customer"]]}'  # a desk save after step 1
+                raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+            return real(tenant, s, legacy_report=legacy_report)
+
+        with mock.patch.object(self.backend, "execute_step", side_effect=step):
+            _, out = self.apply([report_upsert(1, CHANGED), FAILS_AT_STEP_2], "idemp_bpl033b_l2_undo")
+        self.assertEqual((out["status"], self.site_state()), ("recovery_required", "recovery_required"), out)
+        self.assertEqual(self.row()["json"], '{"columns": [["hand", "Customer"]]}', "the undo wrote over the hand change")
 
 
 if __name__ == "__main__":

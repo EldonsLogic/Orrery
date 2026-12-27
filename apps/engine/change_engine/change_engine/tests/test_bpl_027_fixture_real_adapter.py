@@ -2258,6 +2258,18 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         # the roles whose home view named it are upserted too; the report's only step is the disable
         self.assertEqual([s["kind"] for s in fwd["steps"] if s["kind"].startswith("report.")], ["report.disable"])
         stamps = self._report_deployments(rid)
+
+        from change_engine.adapter.frappe_backend import _FieldDeploymentAdapter
+
+        def failed_update(dep, name, disabled=1):  # #1115 M1: the one UPDATE raises before it reaches the engine
+            raise RuntimeError("lock wait timeout")
+
+        with mock.patch.object(_FieldDeploymentAdapter, "set_report_disabled", failed_update):
+            out = self._run(fwd, "idemp_bpl033b_bench_disable_fails", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], out["site"]["state"], self._report_row()[3]), ("compensated", "ready", 0), out)
+        failed = [s for d, s in self._report_deployments(rid).items() if d not in stamps]
+        self.assertEqual(failed, ["FAILED_CLEAN"], "nothing was written, yet a hold was left")
+        stamps = self._report_deployments(rid)
         out = self._run(fwd, "idemp_bpl033b_bench_disable", self.FWD_APPROVALS)
         self.assertEqual((out["status"], self._report_row()[3]), ("applied", 1), out)
         new = {d: s for d, s in self._report_deployments(rid).items() if d not in stamps}

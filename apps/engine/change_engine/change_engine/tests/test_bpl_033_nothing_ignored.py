@@ -1126,6 +1126,25 @@ class TestStockOnHandFixedInPlace(UndoSite):
         self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("failed_clean", "engine_unavailable", "ready"))
         self.assertEqual(self.report_doc(), before)
 
+    def test_a_read_that_fails_only_at_step_1_is_compensated(self) -> None:
+        """#1115 L2: readiness reads fine; the read fails once step 1 runs: compensated, the site ready, nothing moved."""
+        before, real_exists, real_step = self.report_doc(), self.eng.db.exists, self.backend.execute_step
+
+        def exists(doctype, *args, **kwargs):
+            if doctype == "Report":
+                raise RuntimeError("the database went away")
+            return real_exists(doctype, *args, **kwargs)
+
+        def step(tenant, s, legacy_report=None):
+            fix = s["seq"] == 1 and s["kind"] == "report.upsert" and legacy_report is not None  # the fix, not its undo
+            with mock.patch.object(self.eng.db, "exists", side_effect=exists) if fix else contextlib.nullcontext():
+                return real_step(tenant, s, legacy_report=legacy_report)
+
+        with mock.patch.object(self.backend, "execute_step", side_effect=step):
+            out = self.run_artifact(self.forward(self.fix, self.restore), "idemp_bpl033_s3_read_fails_at_1")
+        self.assertEqual((out["status"], out["error"]["code"], self.site_state()), ("compensated", "engine_unavailable", "ready"))
+        self.assertEqual(self.report_doc(), before)
+
     def test_a_report_with_an_entity_never_drops_it(self) -> None:
         """A new site: the report was deployed on Customer. A step that drops the entity is refused at plan, at the
         readiness check and on execute, and nothing moves to Sales Order."""

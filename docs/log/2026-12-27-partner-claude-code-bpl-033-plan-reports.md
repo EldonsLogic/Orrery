@@ -26,3 +26,12 @@ Slice B of the rest of BPL-033: Q-960 option 1 ("stop and say so") on the plan p
 
 ## Tokens or cost
 Unknown. Advisor calls: 2. Next step: slice C (Q-961).
+
+## Fix round 1 of 2 (#1115 review, coordinator 334)
+Builder Claude Opus 5.5, high effort; no git writes, posts or subagents. Advisor calls: 2.
+- M1, M3: a report switch whose write raised is closed `FAILED_CLEAN` with no hold when a fresh read shows our value is not there; otherwise, or when its final row fails, the row is held with what we meant to write (`hold_failed_finalization`). While held, a plan that finds exactly that write logs `report_unfinished` (still refused). Runbook entry for a held report switch, with the way out tested.
+- M2: `report.disable` of a report that is gone writes nothing and applies; a later failure undoes it on the record alone (gone before the step and still gone at the undo); a new report under that id, and the rollback of such a plan, stay refused. README and runbook name the way out that works today (delete by hand, remove from the Blueprint, new id), proven in a test.
+- M4, M5: the legacy enable and the legacy fix in place ask one check (`_legacy_refusal`): the old code's row, no Custom Role reader, our last write where stamped; unstamped content is verified by that compare and never stamped. #917 Change 1 covers the switch-off alone.
+- M6: a named test per guard; 17 mutations all red. `audit_reads_only` removed: the adapter's constructor already sends the CREATE (as every field plan read does), so it never held. `dep.wrote` removed from the switch: every error after the write is classed explicitly.
+- L1 docs fixed; L2 two apply-level tests back; L3, L4 left (fail closed on the next plan; needs a contract code).
+- Offline: BPL-033 and BPL-027 529 passed, 33 skipped (bench); neighbour suites 401 passed. Bench test_24 extended (failed UPDATE: compensated, `FAILED_CLEAN`, no hold): not run yet; CI's bench job will be its first run.

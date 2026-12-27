@@ -1655,6 +1655,13 @@ class ChangeEngineAdapter:
         nothing = getattr(self.frappe_backend, "writes_nothing", None) if self.frappe_backend is not None else None
         return bool(callable(nothing) and nothing(step))
 
+    def _report_gone(self, site: SiteRecord, step: dict[str, Any]) -> bool:
+        """#1115 M2 (b): the report a `report.disable` names is not on the engine, read just before the step (the engine
+        backend's `report_gone`). The step then writes nothing (a disable never makes or deletes a report), so its undo
+        puts back the record alone. A report deleted after the step ran is not covered: its undo fails closed."""
+        gone = getattr(self.frappe_backend, "report_gone", None) if self.frappe_backend is not None else None
+        return bool(step["kind"] == "report.disable" and callable(gone) and gone(site.tenant_id, step))
+
     def _unbuilt_code(self, step: dict[str, Any], element: Any = None) -> str | None:
         """BPL-033: the engine backend's reason for a step it would build only in part (`unbuilt_reason`), or None."""
         unbuilt = getattr(self.frappe_backend, "unbuilt_reason", None) if self.frappe_backend is not None else None
@@ -2195,6 +2202,7 @@ class ChangeEngineAdapter:
                 guard()  # before the step: a worker that lost its lease must not start one
             try:
                 entry_j["legacyReport"] = self._legacy_report(site, step)  # slice 3: what compensation puts back
+                gone = self._report_gone(site, step)  # #1115 M2 (b): read before the step
                 self._exec(site, step, persist_storage=True, guard=guard, legacy_report=entry_j["legacyReport"])
             except _LeaseLost:
                 raise
@@ -2212,7 +2220,7 @@ class ChangeEngineAdapter:
                     comp_fault = err_code == "recovery_required"
                 break
             entry_j["executed"] = True
-            entry_j["wroteNothing"] = self._writes_nothing(step)  # BPL-033 fix round 1 (M4): its undo writes nothing
+            entry_j["wroteNothing"] = gone or self._writes_nothing(step)  # BPL-033 fix round 1 (M4): its undo writes nothing
             entry["status"] = "applied"
             # BPL-033: the durable journal lists a step only once it took effect (contract 15.1: a step that failed
             # before taking effect is not listed). The in-memory journal above already counts the step as executed, so
@@ -2344,7 +2352,9 @@ class ChangeEngineAdapter:
                                                    "definition": copy.deepcopy(retained["definition"])}}
                     # BPL-033 fix round 1 (M4): a step that wrote nothing on the engine (it already held the value) is
                     # undone on the record alone; the export-hash compare below still checks the record came back.
-                    record_only = bool(entry.get("wroteNothing")) and undo["kind"] == entry["step"]["kind"]
+                    record_only = bool(entry.get("wroteNothing")) and (
+                        undo["kind"] == entry["step"]["kind"]  # #1115 M2 (b): a removal of a report still gone
+                        or (entry["step"]["kind"] == "report.disable" and self._report_gone(site, entry["step"])))
                     on_engine = None
                     if legacy is not None:
                         # The record gets back the definition it held (never the stored inverse's); the engine gets that

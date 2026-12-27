@@ -108,10 +108,12 @@ class BufferWrites:
         """
         ledger = self._ledger
         duplicates: list[str] = []
+        sizes: list[int] = []
 
         def tx9(conn: sqlite3.Connection) -> int:
             with ledger.mutex:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
+            sizes.append(len(batch))
             reason = self.guard_refusal = self._guard.refusal(conn, "R")
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
@@ -138,6 +140,11 @@ class BufferWrites:
         before = self.guard_refusal
         try:
             flushed = self._transaction("tx9", tx9)
+        except SpoolError as exc:
+            if sizes and (getattr(exc, "commit_unknown", False) or getattr(exc, "after_commit", False)):
+                with ledger.mutex:  # slice 2b-9 (N1): the batch stays first in the buffer, which no longer changes
+                    self._buffer_unknown = max(self._buffer_unknown, sizes[-1])
+            raise
         finally:
             if self.guard_refusal != before:  # condition 10: no other path refuses on the guard while R does not
                 self._page("guard_refusing" if self.guard_refusal else "guard_recovered",
@@ -223,13 +230,13 @@ class BufferWrites:
         while (self._ledger.buffer or self.kept_outcomes()) and self.state == STATE_SERVING \
                 and _monotonic() < deadline:
             done = True
-            if self._ledger.buffer:
+            if self._ledger.buffer:  # the loop's own check is the deadline for TX9: one batch, one attempt
                 try:
                     self.flush_batch()
                 except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
                     done = False
             try:
-                done = self.retry_outcomes(due_only=False) and done
+                done = self.retry_outcomes(due_only=False, deadline=deadline) and done
             except Exception:  # noqa: BLE001 - what is left is paged by `close()`
                 done = False
             if not done:

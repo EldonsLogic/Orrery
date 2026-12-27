@@ -10,6 +10,7 @@ from agentdefs.host import PilotHost
 from agentdefs.inbox import DraftInbox
 from agentdefs.usage import UsageStore
 from runtime.schedule import Principal
+from runtime.schedule_store import ScheduleStore
 from toolapi import generate_tool_api
 from toolapi.calls import ToolCallService
 from toolapi.dedup import DedupStore
@@ -105,7 +106,7 @@ class World:
         self.host = self.another_host()
 
     def another_host(self, **ports):
-        return PilotHost(**self.ports | ports)
+        return PilotHost(**{"store": ScheduleStore.in_memory()} | self.ports | ports)
 
     def service(self, tenant):
         if self._service is None:

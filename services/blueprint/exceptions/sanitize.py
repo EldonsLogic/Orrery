@@ -18,9 +18,9 @@ def clean(text: str) -> str:
     return re.sub(" +", " ", t).strip()
 
 
-_EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
+_EMAIL = re.compile(r"[^\s@]@[^\s@]")                # with `+` it finds the same texts, but a long run takes time squared
 _PHONE = re.compile(r"\+?\(?\d[\d\s().\-]{6,}\d")
-_URL_CRED = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/@]*@")
+_URL_CRED = re.compile(r"[A-Za-z0-9+.\-]://[^\s/@]*@")
 _SECRET_ASSIGN = re.compile(r"(?i)\b(pass(word|wd)?|pwd|secret|token|api[_\-]?key|apikey|auth|bearer|private[_\-]?key)\b\s*[:=]")
 _KEY_PREFIX = re.compile(r"(?i)(sk-|pk_|sk_|ghp_|gho_|github_pat_|xox[abpsr]-|akia|asia|eyj|-----begin)")
 _TOKEN = re.compile(r"[A-Za-z0-9_\-+=]{16,}")

@@ -20,7 +20,7 @@ from factory.scan import check_relpath
 
 from . import codes, policy
 from .codes import RequestError
-from .text import clean, foreign_letters, injection, per_client, personal_data, scope_hits
+from .text import clean, foreign_letters, hidden, injection, per_client, personal_data, scope_hits
 
 MAX_DRAFT_BYTES = 60_000
 MAX_DEPTH = 8
@@ -94,8 +94,8 @@ def validate_draft(raw: Any, request_id: str, fixed_manifest: dict, library: Any
     _closed(d, {"manifest", "spec", "generalisation"}, "draft")
     strings = list(_strings(d))
     for s in strings:                                           # hostile text first: nothing else is evaluated on it
-        if clean(s) != s or injection(s) or personal_data(s) or foreign_letters(s):
-            raise RequestError(codes.HOSTILE_DRAFT, "control or bidi characters, look-alike letters, an instruction, personal data or a secret in the draft")
+        if hidden(s) or clean(s) != s or injection(s) or personal_data(s) or foreign_letters(s):
+            raise RequestError(codes.HOSTILE_DRAFT, "characters nobody sees, look-alike letters, an instruction, personal data or a secret in the draft")
     hits = scope_hits(*strings)
     if hits:
         raise RequestError(codes.FORBIDDEN_SCOPE, "draft reaches ledger, tax, e-invoicing, payroll or audit scope")

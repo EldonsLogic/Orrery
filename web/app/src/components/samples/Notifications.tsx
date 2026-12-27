@@ -7,6 +7,7 @@ import { Button, Select } from '../../ui';
 import { PracticeStates } from '../practice/PracticeStates';
 import { usePractice } from '../practice/usePractice';
 import { amountText, inLocale } from '../practice/words';
+import { CompanyLine } from '../practice/CompanyLine';
 import practice from '../practice/Practice.module.css';
 import styles from './Samples.module.css';
 
@@ -30,7 +31,7 @@ export function Notifications() {
         <h1 className={practice.title}>{t('title')}</h1>
         <p className={practice.intro}>{t('intro')}</p>
       </header>
-      {data ? <p className={practice.note}>{inLocale(data.notices.company, locale)}</p> : null}
+      {data ? <CompanyLine company={data.notices.company} /> : null}
       <div role="status">
         {data ? (
           <>

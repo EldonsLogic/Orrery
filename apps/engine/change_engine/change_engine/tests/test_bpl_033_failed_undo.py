@@ -10,16 +10,25 @@ Offline, in-memory adapter plus fakes of the engine module. Synthetic data.
 from __future__ import annotations
 
 import json
+import time
 import types
 import unittest
+from datetime import datetime
 
-from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_report_change, revert_configuration_change
+from change_engine.api.endpoints import (
+    FrappeDeploymentAdapter,
+    apply_property_setter_change,
+    apply_report_change,
+    revert_configuration_change,
+)
+from change_engine.guarded_apply.rollback_engine import _clear_report_hold
 from change_engine.guarded_apply.report_engine import (
     ReportChangedSinceCheck,
     ReportWriteNotStarted,
     execute_report_deployment,
     report_fingerprint,
 )
+from change_engine.guarded_apply.schema_reconciler import read_apply_target
 
 ADMIN = ["System Manager"]
 NAME = "receivables_aging"
@@ -44,13 +53,22 @@ class _Undo(unittest.TestCase):
     def row(self, dep: str) -> str:
         return json.dumps(self.adapter.audit_journal[dep], sort_keys=True, default=str)
 
+    def given_back(self, dep: str, code: str) -> str:
+        """#1127 Low 3: the row as given back, without its one durable line of the failed revert, which must name the
+        answer's code and when (who: the session user, none offline)."""
+        row = json.loads(self.row(dep))
+        line = row["outcome"].pop("failed_revert")
+        self.assertEqual((sorted(line), line["code"], line["by"]), (["at", "by", "code"], code, None), line)
+        datetime.fromisoformat(line["at"])
+        return json.dumps(row, sort_keys=True, default=str)
+
     def person_changes(self) -> None:
         self.adapter.reports[NAME]["roles"] = [{"role": "Sales User"}]
 
     def assert_cleared(self, rb: dict, code: str, dep: str, applied: str) -> None:
         self.assertEqual((rb["status"], rb["reason_code"], rb["disposition"]),
                          ("FAILED_CLEAN", code, "REVERT_FAILED_CLEAN"), rb)
-        self.assertEqual(self.row(dep), applied, "the deployment is not back exactly as it was")
+        self.assertEqual(self.given_back(dep, code), applied, "the deployment is not back exactly as it was")
         self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Sales Invoice"), False, "the type is held")
 
     def assert_held(self, rb: dict, code: str, dep: str) -> None:
@@ -162,21 +180,26 @@ class TestDoorRouteNothingWrittenClearsTheHold(_ChangedReport):
         self.adapter.apply_report = lambda *_a, **_k: (_ for _ in ()).throw(ReportChangedSinceCheck(NAME))
         self.assertEqual(self.revert("dep_rep_m6")["reason_code"], "report_changed")
         self.assertEqual([o["reason_code"] for o in guarded[:1]], ["revert_in_progress"])
-        self.assertEqual(guarded[1:], [stored], "the clear is not the stored outcome, or not the guarded write")
+        self.assertEqual(guarded[1]["failed_revert"]["code"], "report_changed")
+        self.assertEqual([{k: v for k, v in o.items() if k != "failed_revert"} for o in guarded[1:]], [stored],
+                         "the clear is not the stored outcome, or not the guarded write")
         self.assertEqual(plain, [])
 
 
 class TestAHoldThatLandedAndThenRaised(_ChangedReport):
     """The hold's own commit went through but answered with an error: no report write was tried."""
 
-    def hold_lands_then_raises(self, put_back_fails: bool = False) -> dict:
-        real = self.adapter.persist_guarded_outcome
+    def hold_lands_then_raises(self, put_back_fails: bool = False, **landed_as) -> dict:
+        """``landed_as``: what the row holds instead of this revert's hold (another run's hold, #1127 Low 4)."""
+        real, self.sent = self.adapter.persist_guarded_outcome, []
 
         def persist(dep, rec):
+            self.sent.append(rec["outcome"].get("status"))
             if rec["outcome"].get("status") == "APPLIED" and put_back_fails:
                 raise ConnectionError("lost again")
-            real(dep, rec)
-            if rec["outcome"].get("reason_code") == "revert_in_progress":
+            ours = rec["outcome"].get("reason_code") == "revert_in_progress"
+            real(dep, {**rec, "outcome": {**rec["outcome"], **landed_as}} if ours else rec)
+            if ours:
                 raise ConnectionError("the commit answered late")
 
         self.adapter.persist_guarded_outcome = persist
@@ -185,8 +208,36 @@ class TestAHoldThatLandedAndThenRaised(_ChangedReport):
     def test_it_is_given_back_and_the_type_is_not_held(self) -> None:
         rb = self.hold_lands_then_raises()
         self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "engine_unavailable"), rb)
-        self.assertEqual(self.row("dep_rep_m6"), self.applied, "the deployment is not back exactly as it was")
+        self.assertEqual(self.given_back("dep_rep_m6", "engine_unavailable"), self.applied,
+                         "the deployment is not back exactly as it was")
         self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Sales Invoice"), False)
+
+    def test_it_is_given_back_also_for_a_live_shaped_record(self) -> None:
+        real = self.adapter.get_deployment_record
+
+        def live_shape(dep):  # no `outcome` key: reason_code and held_from_status come from `outcome_json`
+            rec = dict(real(dep))
+            stored = rec.pop("outcome")
+            return {**stored, **rec, "outcome_json": json.dumps(stored, default=str)}
+
+        self.adapter.get_deployment_record = live_shape
+        rb = self.hold_lands_then_raises()
+        self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "engine_unavailable"), rb)
+        self.assertEqual(self.given_back("dep_rep_m6", "engine_unavailable"), self.applied)
+
+    def test_a_hold_of_another_reason_or_from_another_status_is_never_given_back(self) -> None:
+        """#1127 Low 4 (C4): only this revert's own hold (`revert_in_progress`, held from APPLIED) is given back."""
+        for landed_as in ({"reason_code": "finalization_failed"}, {"reason_code": "revert_failed"},
+                          {"held_from_status": "RECOVERY_REQUIRED"}, {"held_from_status": None}):
+            self.setUp()
+            with self.subTest(landed_as=landed_as):
+                rb = self.hold_lands_then_raises(**landed_as)
+                self.assertEqual((rb["status"], rb["reason_code"], rb["disposition"]),
+                                 ("RECOVERY_REQUIRED", "revert_in_progress", "REVERT_HELD"), rb)
+                kept = self.adapter.audit_journal["dep_rep_m6"]
+                self.assertEqual(kept["status"], "RECOVERY_REQUIRED")
+                self.assertEqual({k: kept["outcome"].get(k) for k in landed_as}, landed_as, "the row was changed")
+                self.assertNotIn("APPLIED", self.sent, "a hold that is not ours was given back")
 
     def test_when_it_cannot_be_given_back_the_answer_says_held(self) -> None:
         rb = self.hold_lands_then_raises(put_back_fails=True)
@@ -347,6 +398,112 @@ class TestLiveRowLock(unittest.TestCase):
         adapter, calls = self.adapter()
         adapter.set_report_disabled(NAME, 1)
         self.assertEqual(calls, [("set_value", ("Report", NAME, "disabled", 1))])
+
+
+class TestAWriteThatLandedWithTheSameModified(_ChangedReport):
+    """#1127 Low 1 (P4): live, the read-back is the report's name, `disabled` and `modified`; a write that landed in
+    the same second as the report's last save leaves all three the same. Its content proves it landed: held."""
+
+    STAMP = "2026-12-27 10:00:00"
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The live read-back's shape (endpoints `read_apply_target`, kind report), with a `modified` that never moves.
+        self.adapter.read_apply_target = lambda kind, doctype, name, *_a: tuple(
+            (name, str(r.get("disabled")), self.STAMP) for r in [self.adapter.reports.get(name)] if r)
+
+    def test_a_write_that_landed_and_then_raised_is_held(self) -> None:
+        real = self.adapter.apply_report
+
+        def landed_then_raised(name, row, expected=None):
+            real(name, row, expected=expected)
+            raise ConnectionError("the commit answered late")
+
+        self.adapter.apply_report = landed_then_raised
+        self.assert_held(self.revert("dep_rep_m6"), "revert_failed", "dep_rep_m6")
+        self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Sales Invoice"), True)
+
+    def test_a_write_that_failed_before_writing_is_still_given_back(self) -> None:
+        self.adapter.apply_report = lambda *_a, **_k: (_ for _ in ()).throw(ConnectionError("lost"))
+        self.assert_cleared(self.revert("dep_rep_m6"), "revert_failed_clean", "dep_rep_m6", self.applied)
+
+    def test_a_content_read_back_that_fails_is_held(self) -> None:
+        real, failed = self.adapter.get_report_state, []
+
+        def lost(*_a, **_k):
+            failed.append(True)
+            raise ConnectionError("lost")
+
+        self.adapter.apply_report = lost
+        self.adapter.get_report_state = lambda name: (_ for _ in ()).throw(ConnectionError()) if failed else real(name)
+        self.assert_held(self.revert("dep_rep_m6"), "revert_failed", "dep_rep_m6")
+
+
+class TestOtherKindsOfUndoStayHeld(_Undo):
+    """#1127 Low 4: a property undo whose write fails before it writes stays held, even when the failure is the report
+    write's own "nothing written" (only a report undo gives its hold back)."""
+
+    def test_a_property_undo_that_fails_before_any_write(self) -> None:
+        for failure in (ConnectionError("lost"), ReportWriteNotStarted("bold")):
+            self.setUp()
+            with self.subTest(failure=type(failure).__name__):
+                out = apply_property_setter_change(
+                    doctype="Item", deployment_id="dep_ps_k1", fieldname="item_name", property_name="bold", value="1",
+                    property_type="Check", adapter=self.adapter, user_roles=ADMIN, site_id="site_a")
+                self.assertEqual(out["status"], "APPLIED", out)
+                before = dict(self.adapter.property_setters)
+                for write in ("apply_property_setter", "delete_property_setter"):
+                    setattr(self.adapter, write, lambda *_a, _f=failure, **_k: (_ for _ in ()).throw(_f))
+                self.assert_held(self.revert("dep_ps_k1"), "revert_failed", "dep_ps_k1")
+                self.assertEqual(self.adapter.property_setters, before, "something was written")
+                self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Item"), True)
+
+
+class TestLiveReadBack(unittest.TestCase):
+    """#1127 Low 4: the give-back's proof on the live SQL path (a fake engine module): the report row's `modified`
+    (the query names it) and its content (`get_report_state`) both read as before the hold, else held."""
+
+    ROW = {"name": NAME, "ref_doctype": "Sales Invoice", "disabled": 0, "columns": [{"fieldname": "name"}],
+           "modified": "2026-12-27 10:00:00.000000"}
+
+    def setUp(self) -> None:
+        self.state = json.loads(json.dumps(self.ROW))
+
+        def sql(query, params=None, **_k):
+            if "FROM `tabReport`" not in query:
+                return []
+            columns = [c.strip() for c in query.split("SELECT", 1)[1].split("FROM", 1)[0].split(",")]
+            return [tuple(self.state[c] for c in columns)] if params == (NAME,) else []
+
+        module = types.SimpleNamespace(local=types.SimpleNamespace(site=None), db=types.SimpleNamespace(
+            sql=sql, exists=lambda *_a, **_k: True, commit=lambda: None),
+            get_doc=lambda *_a, **_k: types.SimpleNamespace(as_dict=lambda: json.loads(json.dumps(self.state))),
+            get_all=lambda *_a, **_k: [])
+        self.adapter = FrappeDeploymentAdapter(frappe_module=module, in_memory=False, use_shared_state=False)
+        written = report_fingerprint({**self.ROW, "custom_role_readers": []})
+        stored = {"status": "APPLIED", "written_report": written, "report_name": NAME}
+        self.record = {"status": "APPLIED", "report_name": NAME, "outcome_json": json.dumps(stored), **stored}
+        self.before = read_apply_target(self.adapter, "report", "Sales Invoice", NAME)
+        self.assertEqual(self.before, ((NAME, "0", self.ROW["modified"]),))
+
+    def clear(self):
+        sent = []
+        out = _clear_report_hold(self.adapter, lambda dep, rec: sent.append(rec["outcome"]), self.record, "dep_rep_l1",
+                                 ConnectionError("lost"), self.before, "Sales Invoice", time.perf_counter())
+        return out, sent
+
+    def test_a_moved_modified_is_held(self) -> None:
+        self.state["modified"] = "2026-12-27 10:00:00.000001"
+        self.assertEqual(self.clear(), (None, []))
+
+    def test_the_same_modified_with_other_content_is_held(self) -> None:
+        self.state["columns"] = [{"fieldname": "customer"}]
+        self.assertEqual(self.clear(), (None, []))
+
+    def test_both_as_before_is_given_back(self) -> None:
+        out, sent = self.clear()
+        self.assertEqual((out["status"], out["reason_code"]), ("FAILED_CLEAN", "revert_failed_clean"), out)
+        self.assertEqual([(o["status"], o["failed_revert"]["code"]) for o in sent], [("APPLIED", "revert_failed_clean")])
 
 
 if __name__ == "__main__":

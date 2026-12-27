@@ -499,7 +499,9 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
                          ("FAILED_CLEAN", "REVERT_FAILED_CLEAN", "report_changed"), out)
         self.assertEqual(self.roles(), sorted([*self.V2, "Sales User"]), "the person's report is kept")
         row = self.adapter.audit_journal["dep_rep_v2"]
-        self.assertEqual((row["status"], row["outcome"]), ("APPLIED", applied))
+        given_back = dict(row["outcome"])
+        self.assertEqual(given_back.pop("failed_revert")["code"], "report_changed")  # #1127 Low 3: the one durable line
+        self.assertEqual((row["status"], given_back), ("APPLIED", applied))
         self.adapter.persist_guarded_outcome = real
         again = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
         self.assertEqual((again["status"], again["reason_code"]), ("REJECTED", "report_changed"), again)

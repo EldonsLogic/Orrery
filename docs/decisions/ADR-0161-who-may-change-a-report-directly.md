@@ -84,10 +84,12 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    earlier version back, or a new report switched off) reads the report again under its row lock, the lock first,
    and writes only over the row the deployment wrote. When the write stops before writing (the report changed:
    `report_changed`; the row lock was not granted: `report_reread_failed`; or another failure with the report
-   reading back exactly as before the hold: `revert_failed_clean`), the hold is given back with the guarded write:
-   the answer is `FAILED_CLEAN` and the deployment is applied again, so the record type is not held. A hold whose
-   own write raised may still have landed: the row is read again and, when this revert holds it, given back the same
-   way; when it cannot be, the answer says held (`REVERT_HELD`, `revert_in_progress`). Still held
+   reading back exactly as before the hold, its `modified` and its content both: `revert_failed_clean`), the hold is
+   given back with the guarded write: the answer is `FAILED_CLEAN` and the deployment is applied again, so the record
+   type is not held. The given-back outcome keeps one line of the failed attempt (`failed_revert`: who, when, the
+   code; a later one replaces it), which a replay of the apply key shows like `reverted_by`. A hold whose
+   own write raised may still have landed: the row is read again and, when this revert holds it (reason
+   `revert_in_progress`, held from the status read under the lock), given back the same way; when it cannot be, the answer says held (`REVERT_HELD`, `revert_in_progress`). Still held
    (CE-SEC-016): a write that returned (also when the cache clear or the final record then failed), a discarded
    session or a lost lock, and a hold that cannot be given back. Every code and text is fixed and names no stored value. A failed or missing read
    of the deployment records refuses (`engine_unavailable`); only an exact "no" from the adapter check, and an exact
@@ -120,7 +122,11 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
 
 ## Consequences
 - Not covered (after BPL-033 slice D2): a workflow, property or field undo whose write failed still holds its record
-  type even when nothing was written (they write in several committed steps); a report undo that crashed or lost
+  type even when nothing was written (they write in several committed steps); when the hold's own write raised and
+  the session is then gone (discarded, or its lock lost), the answer says the hold was not recorded
+  (`engine_unavailable`) although it may have landed, and the deployment may then be held; when the earlier version
+  has the same content as the deployment's write, a restore that landed in the same second as the report's last save
+  is given back as `revert_failed_clean` (the report holds the same content either way); a report undo that crashed or lost
   its session after its hold still holds the type until the locked recovery path (CE-SEC-009) exists, so "never
   stuck" is not claimed; a change of the report's Custom Role takes no lock on the report's row, so one committed
   after the undo's locked read is not seen by it; the adapter's own plan switch writes `disabled` without the

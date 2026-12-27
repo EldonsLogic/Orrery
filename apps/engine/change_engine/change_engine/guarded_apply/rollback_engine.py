@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Union
 
 try:
@@ -204,11 +205,12 @@ def _session_user() -> Optional[str]:
     return user if isinstance(user, str) and user else None
 
 
-def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str) -> bool:
-    """Slice D2: write the deployment's stored outcome back over its revert hold with the guarded write, exactly as it
-    was read under the lock (an APPLIED one only), so the deployment is applied and revertible again and its record
-    type is no longer held. ``False`` (the hold stays) when the stored outcome is not an applied one or the write fails.
-    Only for a hold whose revert wrote nothing."""
+def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str, code: str) -> bool:
+    """Slice D2: write the deployment's stored outcome back over its revert hold with the guarded write, as it was read
+    under the lock (an APPLIED one only) plus one durable line of this failed revert (`failed_revert`: who, when, the
+    answer's code; #1127 Low 3, it replaces an earlier one), so the deployment is applied and revertible again and its
+    record type is no longer held. ``False`` (the hold stays) when the stored outcome is not an applied one or the write
+    fails. Only for a hold whose revert wrote nothing."""
     original = record.get("outcome_json")
     try:
         original = json.loads(original) if isinstance(original, str) else record.get("outcome")
@@ -216,7 +218,8 @@ def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str) -> bool
         original = None
     if not isinstance(original, dict) or original.get("status") != "APPLIED" or record.get("status") != "APPLIED":
         return False
-    put_back: Dict[str, Any] = {"outcome": original}
+    put_back: Dict[str, Any] = {"outcome": {**original, "failed_revert": {
+        "by": _session_user(), "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code": code}}}
     if record.get("payload_hash"):
         put_back["payload_hash"] = record["payload_hash"]  # the in-memory idempotency store keeps it with the outcome
     try:
@@ -229,8 +232,9 @@ def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str) -> bool
 
 def _landed_hold_given_back(db: Any, persist: Any, record: Dict[str, Any], deployment_id: str) -> bool:
     """Slice D2: the hold's own write raised, and its commit may still have gone through (no revert write was tried).
-    After the rollback, read the row again: still applied, nothing to give back; held by this revert, give it back.
-    ``False`` when the row cannot be read, is held otherwise, or cannot be given back (the answer then says held)."""
+    After the rollback, read the row again: still applied, nothing to give back; held by this revert (reason
+    `revert_in_progress` and held from the status read under the lock; #1127 Low 4), give it back. ``False`` when the
+    row cannot be read, is held otherwise, or cannot be given back (the answer then says held)."""
     try:
         now = _read_record(db, deployment_id)
     except Exception:
@@ -242,7 +246,22 @@ def _landed_hold_given_back(db: Any, persist: Any, record: Dict[str, Any], deplo
         return True
     held = now.get("outcome") if isinstance(now.get("outcome"), dict) else now
     return (now.get("status") == "RECOVERY_REQUIRED" and held.get("reason_code") == "revert_in_progress"
-            and _give_back(persist, record, deployment_id))
+            and held.get("held_from_status") == record.get("status")
+            and _give_back(persist, record, deployment_id, HOLD_NOT_RECORDED["reason_code"]))
+
+
+def _still_written(db: Any, record: Dict[str, Any]) -> bool:
+    """#1127 Low 1: the report's content reads back as the row this deployment wrote (`report_fingerprint` of
+    `get_report_state`, as `_report_restore_refusal` compares it). ``False`` when it differs, is gone or cannot be read
+    (never "unchanged")."""
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    written = record.get("written_report") or outcome.get("written_report")
+    try:
+        current = db.get_report_state(_report_name(record))
+    except Exception:
+        logger.exception("the report could not be read back after its failed revert")
+        return False
+    return isinstance(written, dict) and isinstance(current, dict) and report_fingerprint(current) == written
 
 
 def _clear_report_hold(db: Any, persist: Any, record: Dict[str, Any], deployment_id: str, exc: Exception,
@@ -252,17 +271,20 @@ def _clear_report_hold(db: Any, persist: Any, record: Dict[str, Any], deployment
     the failed write was rolled back (`settle_apply`) and only while the write call had not returned. Proof that nothing
     was written: the write's own `ReportWriteNotStarted` (raised before any write: the row lock failed or timed out, or
     `ReportChangedSinceCheck`), else the report reads back exactly as before the hold (`read_apply_target`: its row,
-    `disabled` and `modified`). The stored outcome (APPLIED, as read under the lock) is written back with the guarded
-    write, so the deployment is applied and revertible again. ``None`` (the hold stays) when there is no proof, the
-    stored outcome is not an applied one, or the write back fails (`_give_back`)."""
+    `disabled` and `modified`) AND its content is still the row this deployment wrote (`report_fingerprint`, the
+    compare of the checks before the hold; #1127 Low 1: a write that landed with the same `modified` is held). The
+    stored outcome (APPLIED, as read under the lock) is written back with the guarded write (`_give_back`), so the
+    deployment is applied and revertible again. ``None`` (the hold stays) when there is no proof, the stored outcome is
+    not an applied one, or the write back fails."""
     before_write = isinstance(exc, ReportWriteNotStarted)
-    if not (before_write or target_unchanged(target_before,
-                                             read_apply_target(db, "report", doctype, _report_name(record)))):
-        return None
-    if not _give_back(persist, record, deployment_id):
+    if not (before_write or (target_unchanged(target_before,
+                                              read_apply_target(db, "report", doctype, _report_name(record)))
+                             and _still_written(db, record))):
         return None
     code = ("report_changed" if isinstance(exc, ReportChangedSinceCheck)
             else "report_reread_failed" if before_write else "revert_failed_clean")
+    if not _give_back(persist, record, deployment_id, code):
+        return None
     logger.warning("revert of %s stopped before any write (%s); its hold was given back", deployment_id, code)
     return {
         "deployment_id": deployment_id,

@@ -1,6 +1,8 @@
 {
   "en": {
     "resume": "Let's set up your business. Answer one question at a time; reply \"I don't know\" to take the usual setting.",
+    "how_it_goes": "Let's set up your business. I ask one question at a time and make your plan from your answers.",
+    "unknown_go_on": "To go on without an answer, reply \"I don't know\".",
     "retry": "I could not read that answer. Please try again, or reply \"I don't know\".",
     "number_form": "Please write “{number}” with a dot before the decimals and commas only between thousands, like 1000.50 or 1,000.",
     "number_alone": "Please write only the number, zero or more, like 1000.50 or 1,000.",
@@ -71,6 +73,8 @@
   },
   "ar": {
     "resume": "لنجهّز نظام شركتك. أجب عن سؤال واحد في كل مرة، أو اكتب «لا أعرف» لاعتماد الإعداد المعتاد.",
+    "how_it_goes": "لنجهّز نظام شركتك. أسألك سؤالًا واحدًا في كل مرة، ثم أُعدّ خطتك من إجاباتك.",
+    "unknown_go_on": "للمتابعة دون إجابة، اكتب «لا أعرف».",
     "retry": "لم أفهم الإجابة. حاول مرة أخرى أو اكتب «لا أعرف».",
     "number_form": "من فضلك اكتب «{number}» بنقطة قبل الكسور وبفواصل بين الآلاف فقط، مثل 1000.50 أو 1,000.",
     "number_alone": "من فضلك اكتب الرقم وحده، صفرًا أو أكثر، مثل 1000.50 أو 1,000.",

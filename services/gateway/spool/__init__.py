@@ -1,4 +1,4 @@
-"""PLT-028 slices 1, 2a and 2b-1 to 2b-6c: the gateway local audit spool (docs/specs/gateway-audit-spool.md 2.3).
+"""PLT-028 slices 1, 2a and 2b-1 to 2b-7: the gateway local audit spool (docs/specs/gateway-audit-spool.md 2.3).
 
 Standalone: not wired into `gateway.edge`; the PLT-024 audit sink and its refusals are unchanged. Before it is wired
 (README.md has the detail of each): a real store passed to `start` (1); Q-910 and Q-911; the calls that conditions 3

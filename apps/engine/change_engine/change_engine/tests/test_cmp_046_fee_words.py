@@ -212,11 +212,12 @@ class TestWhatPostsIsUnchanged(unittest.TestCase):
                                    total_taxes_and_charges=0.0, grand_total=200.0),
             "exempt": _invoice(items=[_item(is_exempt=1)], taxes=[], total_taxes_and_charges=0.0,
                                grand_total=200.0),
-            "credit note": _invoice(is_return=1, taxes=[_vat_row(), _typed(description="City fee")]),
         }
 
     def test_unsigned_files_post_everything_as_before(self):
-        for name, doc in {**self._cases(), "typed beside VAT": _invoice(taxes=[_vat_row(), _typed()])}.items():
+        note = _invoice(is_return=1, taxes=[_vat_row(), _typed(description="City fee")])
+        for name, doc in {**self._cases(), "typed beside VAT": _invoice(taxes=[_vat_row(), _typed()]),
+                          "credit note": note}.items():
             with self.subTest(name=name):
                 self.assertEqual(_refusals(doc), [])
                 self.assertIsNone(_posting_words(doc))
@@ -227,8 +228,11 @@ class TestWhatPostsIsUnchanged(unittest.TestCase):
         self.addCleanup(CHART.pop, "Expense - SC")
         for name, doc in self._cases().items():
             with self.subTest(name=name):
-                self.assertEqual(_refusals(doc) if name != "credit note" else [], [])
+                self.assertEqual(_refusals(doc), [])
                 self.assertIsNone(_posting_words(doc))
+        # Turned (CMP-046 notes slice): a credit note with a city fee typed on a Tax account beside
+        # the VAT row posted with signed files; it now gets the invoice's checks and words
+        # (test_cmp_046_notes_posting.py).
 
 
 if __name__ == "__main__":

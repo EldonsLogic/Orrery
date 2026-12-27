@@ -4,15 +4,20 @@ import copy
 import json
 import threading
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from agentdefs import load_definition
+from agentdefs import desk, load_definition
+from agentdefs.desk import CALLS_PER_COMPANY, Bounded
 from agentdefs.host import KIND, HostRefused
 from pilot_world import A, B, BOOKS_B, DAY, NOW, WHO, WHO_B, World, customer, invoice
+from runtime import kill_switch
 from runtime.schedule import Principal, ScheduleRefused
+from runtime.schedule_store import ScheduleStore
 
 WAIT = 10
+LONG = 60       # more than any step here takes on any machine: whoever waits this long is held up, not slow
 DAYS = load_definition()["rules"]["cooldown_days"]
 
 
@@ -35,6 +40,14 @@ def said(run):
 
 def items(w, sch, who=WHO):
     return w.host.drafts(who, sch.id)
+
+
+def give(host, *schedules):
+    """The same schedules in the store of another host, as if the two did not share one."""
+    with host._scheduler._store.tx() as db:
+        for sch in schedules:
+            db.put(sch)
+            db.set_window(sch.tenant_id, sch.owner_id, sch.period_s)
 
 
 # -- one run ------------------------------------------------------------------------------------------------------------
@@ -86,8 +99,17 @@ def test_only_an_explicit_true_switches_the_host_on(world, enabled):
 def test_the_host_is_off_unless_it_is_told_otherwise(world):
     ports = {k: v for k, v in world.ports.items() if k != "enabled"}
     with pytest.raises(HostRefused) as e:
-        type(world.host)(**ports).set_up(WHO, "accountant")
+        type(world.host)(**ports, store=ScheduleStore.in_memory()).set_up(WHO, "accountant")
     assert e.value.code == "off"
+
+
+def test_a_host_names_its_store_and_takes_only_the_inbox_that_waits_for_nothing(world):
+    with pytest.raises(TypeError, match="store"):
+        type(world.host)(**world.ports)
+    with pytest.raises(TypeError, match="store"):
+        world.another_host(store=None)
+    with pytest.raises(TypeError, match="inbox"):                     # drafts go in while the schedule store is held
+        world.another_host(inbox=SimpleNamespace(last_drafted=dict, put=len, items=list))
 
 
 @pytest.mark.parametrize("answer", [False, None, 1, "yes"])
@@ -492,8 +514,8 @@ def test_a_stop_during_the_last_look_at_the_rights_leaves_no_draft_and_counts_no
     used = world.usage.today(A, agent, "2026-12-17")
     assert (used["runs"], used["drafts"], used["model_cost_micro_usd"]) == (1, 0, 0) and used["tool_calls"] >= 5
     assert world.inbox.last_drafted(A) == {} and items(world, sch) == []
-    scheduler = world.host._scheduler
-    assert not scheduler._fails.get(sch.id) and sum(cost for _, cost in scheduler._ledger[(A, "u_owner")]) == 0
+    with world.host._scheduler._store.tx(write=False) as db:
+        assert (db.get(A, sch.id).fails, db.spent(A, "u_owner", world.t), db.held(A, "u_owner")) == (0, 0, 0)
     assert world.host.status(WHO, sch.id, "en")["state"] == ("paused" if stop == "owner" else "on")
     # started again, it writes for the same invoices: none counts as reminded
     world.flags.clear()
@@ -695,9 +717,23 @@ def test_a_call_carries_the_role_of_the_schedule_and_none_of_the_others_the_pers
     assert {r.role_ids for r in world.rights.seen} == {("accountant",)}
 
 
-def test_two_hosts_that_run_the_same_slot_read_and_draft_once(world):
+def test_two_hosts_on_one_store_run_a_slot_once(world, tmp_path):
+    store = ScheduleStore.create(tmp_path / "schedules.db")
+    world.host, twin = world.another_host(store=store), world.another_host(store=ScheduleStore(tmp_path / "schedules.db"))
+    sch, both = world.pilot(), threading.Barrier(2, timeout=WAIT)
+    threads = [threading.Thread(target=lambda h=h: (both.wait(), h.tick())) for h in (world.host, twin)]
+    [t.start() for t in threads]
+    [t.join(WAIT) for t in threads]
+    runs = [r for h in (world.host, twin) for r in h.status(WHO, sch.id, "en")["runs"]]
+    assert [said(r) for r in runs] == [("completed", "", "", 4)] and len(items(world, sch)) == 4
+    world.host.stop(WHO, sch.id)
+    world.later()
+    assert twin.tick() == [] and twin.status(WHO, sch.id, "en")["state"] == "paused", "a stop holds for both"
+
+
+def test_two_hosts_that_do_not_share_a_store_still_read_and_draft_once(world):
     sch, twin = world.pilot(), world.another_host()
-    twin._scheduler._s.update(world.host._scheduler._s)
+    give(twin, sch)
     both = threading.Barrier(2, timeout=WAIT)
     threads = [threading.Thread(target=lambda h=h: (both.wait(), h.tick())) for h in (world.host, twin)]
     [t.start() for t in threads]
@@ -716,7 +752,8 @@ def test_two_agents_of_one_company_never_draft_one_invoice_twice(world):
     both = threading.Barrier(2, timeout=WAIT)
     world.engine.before = lambda t, tool, a: tool == "sales_invoice.list" and both.wait()
     twin = world.another_host()
-    twin._scheduler._s[second.id] = world.host._scheduler._s.pop(second.id)
+    give(twin, second)
+    world.host.stop(colleague, second.id)
     threads = [threading.Thread(target=h.tick) for h in (world.host, twin)]
     [t.start() for t in threads]
     [t.join(WAIT) for t in threads]
@@ -816,48 +853,69 @@ def test_text_in_a_record_commands_nothing(world):
 
 
 # -- what goes wrong around it ------------------------------------------------------------------------------------------------
-def test_a_company_whose_system_hangs_does_not_hold_up_another(world):
+def ticks_beside_a_hang(world, monkeypatch, hangs, times):
+    """Ticks while the calls of company A that `hangs` names never come back. Only on those the host's own time limit
+    runs; every other call may take LONG. So a slow machine fails nobody, and a run of B fails only when it is refused or
+    waits for A. Gives the limit of every wait for a call that hangs, as the host set it: together, all the time that A
+    costs the others. It is read where the host waits, not measured."""
+    real, limits = Bounded.call, []
+
+    def call(self, tenant, ask, *args, timeout_s=None):
+        return real(self, tenant, ask, *args, timeout_s=timeout_s if tenant == A and hangs(ask) else LONG)
+
+    class Answer(threading.Event):
+        def wait(self, timeout=None):
+            limits.append(timeout)
+            return super().wait(timeout)
+    monkeypatch.setattr(Bounded, "call", call)
+    monkeypatch.setattr(desk, "threading", SimpleNamespace(**vars(threading) | {"Event": Answer}))
+    monkeypatch.setattr(kill_switch, "LOOKUP_TIMEOUT_S", LONG)
+    ticks = threading.Thread(target=lambda: [(world.host.tick(), world.later()) for _ in range(times)], daemon=True)
+    ticks.start()
+    ticks.join(2 * LONG)
+    assert not ticks.is_alive(), "one company holds up the clock of all"
+    return [s for s in limits if s != LONG]
+
+
+def test_a_company_whose_system_hangs_does_not_hold_up_another(world, monkeypatch):
     world.host = world.another_host(call_timeout_s=0.3)
     go = threading.Event()
     a, b = world.pilot(), world.pilot(WHO_B)
-    world.engine.before = lambda tenant, tool, args: tenant == A and go.wait(WAIT)
+    world.engine.before = lambda tenant, tool, args: tenant == A and go.wait()
     try:
-        for _ in range(5):
-            world.host.tick()
-            assert last(world, b, WHO_B)["outcome"] == "completed"
-            assert last(world, a)["code"] in ("platform_unavailable", "roles_unavailable")
-            assert "our side" in last(world, a)["text"] and last(world, a)["drafts"] == 0
-            world.later()
-        assert len(world.tools_asked(A)) <= 3, "a company that hangs holds its own few calls only"
+        waited = ticks_beside_a_hang(world, monkeypatch, lambda ask: ask.__name__ == "_call", 5)
+        assert [r["outcome"] for r in world.host.status(WHO_B, b.id, "en")["runs"]] == ["completed"] * 5
+        runs = world.host.status(WHO, a.id, "en")["runs"]
+        assert [r["code"] for r in runs] == ["platform_unavailable"] * 3 + ["roles_unavailable"] * 2
+        assert all("our side" in r["text"] and r["drafts"] == 0 for r in runs)
+        assert waited == [0.3] * 3, "each call ends at the host's limit, and after three A has no place left"
+        assert len(world.tools_asked(A)) <= CALLS_PER_COMPANY == 3
         assert world.host.status(WHO, a.id, "en")["state"] == "on", "an outage is not held against the agent"
     finally:
         go.set()
 
 
 @pytest.mark.parametrize("port", ["roles_of", "tool_defs", "market_for", "person_class"])
-def test_a_store_that_hangs_for_one_company_does_not_hold_up_another(world, port):
+def test_a_store_that_hangs_for_one_company_does_not_hold_up_another(world, monkeypatch, port):
     go, real, hang = threading.Event(), world.ports[port], []
 
     def slow(tenant, *more):
         if hang and tenant == A:
-            go.wait(WAIT)
+            go.wait()
         return real(tenant, *more)
     world.host = world.another_host(call_timeout_s=0.3, **{port: slow})
     a, b = world.pilot(), world.pilot(WHO_B)
     hang.append(1)
-    ticks = threading.Thread(target=lambda: [(world.host.tick(), world.later()) for _ in range(4)], daemon=True)
     try:
-        ticks.start()
-        ticks.join(WAIT / 2)
-        assert not ticks.is_alive(), "one company holds up the clock of all"
+        waited = ticks_beside_a_hang(world, monkeypatch, lambda ask: ask is slow, 4)
         assert [r["outcome"] for r in world.host.status(WHO_B, b.id, "en")["runs"]] == ["completed"] * 4
         runs = world.host.status(WHO, a.id, "en")["runs"]
         assert len(runs) == 4 and all(r["outcome"] != "completed" and r["drafts"] == 0 for r in runs)
+        assert waited == [0.3] * 3, "each call ends at the host's limit, and after three A has no place left"
         assert world.tools_asked(A) == [], "no answer counts as a no"
         world.host.stop(WHO_B, b.id)
     finally:
         go.set()
-        ticks.join(WAIT)
 
 
 @pytest.mark.parametrize("error", [ConnectionError("x"), SystemExit(1)], ids=str)
@@ -886,7 +944,7 @@ def test_a_store_that_cannot_be_asked_reads_nothing(world, store):
         world.grants.current = down
     else:
         twin = world.another_host(**ports[store])
-        twin._scheduler._s.update(world.host._scheduler._s)
+        give(twin, sch)
         world.host = twin
     world.host.tick()
     run = last(world, sch)

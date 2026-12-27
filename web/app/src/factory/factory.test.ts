@@ -15,6 +15,13 @@ describe('plainText', () => {
     expect(out).toBe('a<U+202E>b<U+0000>c<U+200F>d<U+2066>e<U+FEFF>');
     expect(out).not.toMatch(/[\u202a-\u202e\u2066\u200f\ufeff]/);
   });
+  it('marks every character that is drawn as nothing or turns the text, by the Unicode lists', () => {
+    // one of each run in Default_Ignorable_Code_Point and Bidi_Control, then the ones that are in neither
+    const unseen = [0xad, 0x34f, 0x61c, 0x115f, 0x17b4, 0x180e, 0x200b, 0x202a, 0x2064, 0x2069, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xfff0, 0x1bca0, 0x1d173, 0xe0001, 0xe0100, 0x0, 0x7f, 0x85, 0x2028, 0x2029, 0xfff9, 0xfffb];
+    for (const cp of unseen) expect(plainText(`a${String.fromCodePoint(cp)}b`)).toBe(`a<U+${cp.toString(16).toUpperCase().padStart(4, '0')}>b`);
+    const seen = 'a\tb\nc \u00a0é ضريبة ١٢٪ \u{1F4C4} 中 \ufffd';
+    expect(plainText(seen)).toBe(seen);
+  });
   it('keeps markup as text and Arabic untouched, cuts long text, tolerates odd values', () => {
     expect(plainText('<script>alert(1)</script>')).toBe('<script>alert(1)</script>');
     expect(plainText('سجل الزيارات')).toBe('سجل الزيارات');

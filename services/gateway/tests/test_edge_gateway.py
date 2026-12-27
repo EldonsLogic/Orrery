@@ -72,7 +72,31 @@ def request(path="/v1/ping", method="GET", headers=None, body=b""):
 
 
 def blob(resp) -> str:
-    return (resp.body.decode("utf-8", "replace") + "\n" + "\n".join(f"{n}: {v}" for n, v in resp.headers)).lower()
+    """Body and headers, lowercased, for the engine-word scan. The per-request audit id is masked first, as `wire` in
+    test_qa_023_no_engine_asset_routes.py does: its random Crockford letters can spell "desk" (a flake, #1098), and it is
+    our own id, never engine text. An empty id masks nothing."""
+    aid = getattr(resp, "audit_id", "") or ""
+
+    def mask(text: str) -> str:
+        return text.replace(aid, "<id>") if aid else text
+
+    return (mask(resp.body.decode("utf-8", "replace")) + "\n"
+            + "\n".join(f"{n}: {mask(v)}" for n, v in resp.headers)).lower()
+
+
+class BlobTests(unittest.TestCase):
+    """PLT-028 slice 2b-6i: an audit id that spells DESK passes the scan; a real "desk" elsewhere still fails it."""
+
+    def test_the_audit_id_is_masked_and_nothing_else(self):
+        from types import SimpleNamespace
+        aid = "aud_01JDESK7Q9ZX3V5N8M2W4T6R0Y"
+        resp = SimpleNamespace(audit_id=aid, body=json.dumps({"audit_id": aid}).encode(),
+                               headers=[("X-Audit-Id", aid)])
+        self.assertEqual([m for m in FORBIDDEN if m in blob(resp)], [])
+        resp.body = json.dumps({"audit_id": aid, "url": "/desk"}).encode()
+        self.assertEqual([m for m in FORBIDDEN if m in blob(resp)], ["desk"])
+        resp.audit_id, resp.body = "", b'{"url": "/desk"}'
+        self.assertEqual([m for m in FORBIDDEN if m in blob(resp)], ["desk"])
 
 
 class PathPolicyTests(unittest.TestCase):

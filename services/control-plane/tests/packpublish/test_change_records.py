@@ -37,7 +37,7 @@ def sign_change(w, c):
 
 
 def apply(w, c, rid="chg-1", sos=None, actor=None):
-    return w.pub.apply_change(rid, c, sos or sign_change(w, c), actor or Actor(FDR, "tok:2"))
+    return w.pub.apply_change(rid, c, sos or sign_change(w, c), actor or Actor(FDR, "tok-2"))
 
 
 def withdraw(w, version="0.2.0"):
@@ -61,6 +61,16 @@ def test_withdrawal_happy_path_validates_and_chains():
     assert sorted(s["role"] for s in rec["signOffs"]) == ["founder", "market_accountant"]
     assert w.store.indexes["SA"] == canonical(new) and r["auditId"] in w.audit.entries
     assert w.audit.entries[r["auditId"]]["action"] == "country_pack.change.withdrawal"
+
+
+@pytest.mark.parametrize("token_id, ok", [("-aZ_9", True), ("_x", True), ("jti:a", False), ("", False)])
+def test_a_change_writes_a_bare_token_id_as_a_ref(token_id, ok):
+    w, idx, _ = two_versions()
+    c, actor = floor(w), Actor(FDR, token_id)
+    if not ok:
+        assert code(apply, w, c, actor=actor) == "PP-001" and json.loads(w.store.indexes["SA"]) == idx
+        return
+    assert w.audit.entries[apply(w, c, actor=actor)["auditId"]]["actor"]["tokenId"] == f"jti:{token_id}"
 
 
 def test_withdrawal_refusals():
@@ -122,7 +132,7 @@ def test_two_person_rule_and_signoff_checks():
     forged[0]["signerId"] = FDR
     forged[0]["mfa"]["boundTo"]["signerId"] = FDR
     assert code(apply, w, c, sos=forged) == "PP-011"
-    assert code(apply, w, c, actor=Actor(FDR2, "tok:9")) == "PP-012"  # actor must be one of the signers
+    assert code(apply, w, c, actor=Actor(FDR2, "tok-9")) == "PP-012"  # actor must be one of the signers
     assert json.loads(w.store.indexes["SA"])["withdrawn"] == [] and w.store.change_records == {}
 
 

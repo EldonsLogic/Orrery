@@ -14,10 +14,10 @@ from typing import Iterator, Optional
 from reports.errors import ReportError
 
 from .allowlist import Allowlist
-from .errors import firewall_exception, map_tool_error
+from .errors import both_languages, firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
                      ToolRequest, ToolResponse, Usage)
-from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
+from .ports import CHARGE_UNCONFIRMED, BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
 from privacy.fields import filter_result
 from privacy.market import MarketRefused
 from privacy.mask import mask_value
@@ -52,6 +52,12 @@ def check_reply(reply) -> ModelReply:
     return reply
 
 
+def _same_question(later: dict, earlier: dict) -> bool:
+    """The same arguments again, or with the month or the day that was left out. Every other new argument narrows the
+    figure (a branch, a customer), so the wider one that was refused was still not given."""
+    return later == {**{k: later[k] for k in ("period", "as_of") if k in later}, **earlier}
+
+
 def idempotency_key(run_id: str, step: int, tool: str, args: dict) -> str:
     """Same (run, step, tool, canonical args) gives the same key, so a replayed step is de-duplicated (M2)."""
     return "idem_" + sha(canonical([run_id, step, tool, args]))[7:39]
@@ -68,6 +74,17 @@ class AgentLoop:
         self.hash_salt = hash_salt  # per-tenant key for args hashes; None: no hash is written
 
     # ---- helpers -------------------------------------------------------------------------------------------
+    def _tool_end(self, cid: str, name: str, args: dict, status: str, said=None, **data) -> RunEvent:
+        """`replaces`: the earlier refused tries this one settles, so the person reads one line per answer. Only a try of
+        the same tool with the same question (`_same_question`): a new or a dropped branch or another month settles
+        nothing, nor does an error without a reason, and a figure that was given is never settled away."""
+        settled = [c for c, n, a in self._refused if (said or status != "error") and n == name and _same_question(args, a)]
+        self._refused = [r for r in self._refused if r[0] not in settled]
+        if said and status == "error":
+            self._refused.append((cid, name, args))
+        return RunEvent("tool_end", {"call_id": cid, "status": status, **data, **({"said": said} if said else {}),
+                                     **({"replaces": settled} if settled else {})})
+
     def _ms(self) -> int:
         return int(round((self.clock() - self._t0) * 1000))
 
@@ -130,6 +147,7 @@ class AgentLoop:
         self.tainted = bool(self.taint.tainted)
         self.usage_in, self.usage_out, self.usage_cached = 0, 0, 0
         self.approvals, self.needs = [], []
+        self._refused = []  # (call id, tool, arguments) of refusals the person is told about and no later try settled
         history, data, seen = [], [], {}
         answer, run_started = "", self._ms()
         self._event("agent.run_started", {})
@@ -150,6 +168,9 @@ class AgentLoop:
                 try:
                     reply = check_reply(self.model.complete(req))
                 except BudgetStop as e:
+                    if e.kind == CHARGE_UNCONFIRMED:  # not a used-up budget: no `agent.budget_exceeded` (OPR-045)
+                        self._span("model", m0, "charge_unconfirmed", error_code="ai_charge_unconfirmed")
+                        raise _Stop("stopped", "charge_unconfirmed", "ai_charge_unconfirmed")
                     self._span("model", m0, "budget_stop", error_code="budget_exceeded")
                     raise _Stop("stopped", "budget", "budget_exceeded", str(getattr(e, "kind", "") or "cost")[:64])
                 except MarketRefused as e:  # OPR-026: no model call on this tenant's market; a policy stop, not a fault
@@ -297,7 +318,7 @@ class AgentLoop:
             resp = self.tools.call(req)
             status = resp.status
         except ReportError as e:  # a coded refusal: class and retry come from the catalog, not the firewall
-            resp, status = ToolResponse(status="error", error={"code": e.code}), "error"
+            resp, status = ToolResponse(status="error", error={"code": e.code}, said=e.said), "error"
         except Exception as e:
             err = firewall_exception(e)
             self._span("tool", t0, "error", error_code=err["code"], **base)
@@ -312,7 +333,7 @@ class AgentLoop:
                 return "error: internal_error", None, None
             self._span("tool", t0, "pending_approval", approval_id=aid, audit_id=audit, **base)
             yield RunEvent("approval", {"approval_id": aid, "tool": name})
-            yield RunEvent("tool_end", {"call_id": cid, "status": "pending_approval", "approval_id": aid})
+            yield self._tool_end(cid, name, args, "pending_approval", approval_id=aid)
             return "pending human approval; the run stops here", None, aid
         if status == "ok":
             if propose:  # tripwire only: the pre-flight above and the Tool API itself are the controls (Q-232)
@@ -329,12 +350,15 @@ class AgentLoop:
             if "instruction_like" in item.flags:
                 self._event("agent.output_flagged", {"reason_code": "instruction_like"})
             self._span("tool", t0, "ok", flags=item.flags, audit_id=audit, **{**base, "tainted": True})
-            yield RunEvent("tool_end", {"call_id": cid, "status": "ok"})
+            yield self._tool_end(cid, name, args, "ok", resp.said if both_languages(resp.said) else None)
             return f"ok: result in data item {item.content_id}", item, None
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
         told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
-        yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
+        # The person reads the reason itself (of the report code where it holds names, which are for the person only), and the
+        # model gets the catalog's sentence, so it need not guess one.
+        said = resp.said if {"said", "domain"} <= set(err) and both_languages(resp.said) else err.get("said")
+        yield self._tool_end(cid, name, args, "error", said, code=err["code"], **told)
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")
         elif err["code"] == "rate_limited":  # retrying inside this run only spends model steps (SEC-009)
@@ -345,4 +369,6 @@ class AgentLoop:
         if err.get("params"):
             self._taint(f"error:{name}")  # domain params carry engine record values: L3
             extra = f" {canonical(err['params'])}"
+        elif "said" in err:  # fixed text of our catalog
+            extra = f" {err['said']['en']}"
         return f"error: {err['code']} retryable={str(err['retryable']).lower()}{extra}", None, None

@@ -128,6 +128,7 @@ function Live({ dept }: { dept: DepartmentId }) {
       <section className={styles.page} aria-labelledby="departments-title">
         <h1 id="departments-title" className={styles.heading}>{t(`names.${dept}`)}</h1>
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t('errors.denied')}</p>
         </Alert>
       </section>

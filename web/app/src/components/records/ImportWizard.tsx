@@ -65,7 +65,7 @@ export function ImportWizard({ data, entityId, caller, save = submitAction, rule
   const back = entity ? (
     <a className={styles.back} href={recordHref(entityId)}><Icon name="back" />{pick(entity.pluralLabels, locale, entityId)}</a>
   ) : null;
-  if (!plan) return <p role="alert">{t('noAccess')}</p>; // deny by default: no create tool for this caller
+  if (!plan) return <p role="alert"><span hidden data-page-state="error" />{t('noAccess')}</p>; // deny by default: no create tool for this caller
   const heading = t('title', { entity: entity ? pick(entity.pluralLabels, locale, entityId) : plan.title });
   if (!canRunImport(plan)) {
     return (

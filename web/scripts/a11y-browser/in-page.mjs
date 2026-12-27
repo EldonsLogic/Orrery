@@ -164,7 +164,9 @@ export function install() {
       const el = document.querySelector(`[data-qa014opener="${i}"]`);
       if (!el) return { gone: true };
       if (focus) el.focus();
-      return { popup: el.hasAttribute('aria-haspopup'), expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, lost: !document.activeElement || document.activeElement === document.body, last: !tabbables().some((other) => el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING && !el.contains(other)), now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
+      // Where the next Tab starts: a popup may have taken the focus in.
+      const from = document.activeElement && document.activeElement !== document.body ? document.activeElement : el;
+      return { popup: el.hasAttribute('aria-haspopup'), expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, lost: !document.activeElement || document.activeElement === document.body, last: !tabbables().some((other) => from.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING && !from.contains(other)), now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
     },
   };
 }

@@ -58,7 +58,7 @@ function Blocked({ message, list }: { message: 'denied' | 'notFound'; list?: boo
   return (
     <div className={list ? own.page : styles.page}>
       {list ? <header className={own.header}>{title}</header> : title}
-      <Alert tone="warning">{t(message)}</Alert>
+      <Alert tone="warning"><span hidden data-page-state={message === 'notFound' ? 'not-found' : 'error'} />{t(message)}</Alert>
     </div>
   );
 }

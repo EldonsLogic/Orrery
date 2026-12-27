@@ -36,7 +36,7 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{title}</h1>
-      <Alert tone="warning">{t(message)}</Alert>
+      <Alert tone="warning"><span hidden data-page-state={message === 'notFound' ? 'not-found' : 'error'} />{t(message)}</Alert>
     </div>
   );
 }

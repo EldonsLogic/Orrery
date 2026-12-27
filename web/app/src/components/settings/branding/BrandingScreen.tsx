@@ -38,6 +38,7 @@ export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => Br
       <section aria-labelledby="branding-title" className={styles.page}>
         <h1 id="branding-title" className={styles.title}>{t('title')}</h1>
         <Alert tone="info" title={t('noAccess.title')}>
+          <span hidden data-page-state="error" />
           {t('noAccess.body')}
         </Alert>
       </section>
@@ -228,7 +229,7 @@ export function BrandingEditor({ port, initial, workspaceName = '' }: { port: Br
                 {logo ? <Alert tone="info">{onlineDemo() ? tg('notSent', { name: plainText(logo.fileName, 80) }) : t('logo.pending', { name: plainText(logo.fileName, 80) })}</Alert> : null}
               </div>
             </div>
-            {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
+            {loaded === 'loading' ? <Alert tone="info"><span hidden data-page-state="loading" />{t('loading')}</Alert> : null}
             {loaded === 'failed' ? <Alert tone="danger"><span hidden data-page-state="error" />{t('loadFailed')}</Alert> : null}
             <div className={styles.actions}>
               {loaded === 'ready' && !valid ? <span className={styles.note}>{t('fixBeforeSave')}</span> : null}

@@ -106,7 +106,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
           </p>
         </>
       ) : (
-        <Alert tone="warning" title={t('unreadable')} />
+        <Alert tone="warning" title={t('unreadable')}><span hidden data-page-state="error" /></Alert>
       )}
     </div>
   );

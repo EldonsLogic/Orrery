@@ -80,6 +80,7 @@ describe('a refused list', () => {
         expect(host!.textContent).not.toContain(c.errors.network);
         expect(host!.textContent).not.toContain('list' in c ? c.list.error : c.listError);
         expect(host!.querySelector('button')).toBeNull();
+        expect(host!.querySelector('[data-page-state]')?.getAttribute('data-page-state')).toBe('error'); // QA-014
       });
     }
     it(`${name}: a server fault still offers to try again`, async () => {

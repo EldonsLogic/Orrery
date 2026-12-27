@@ -228,6 +228,7 @@ export function AppShell({ children, brand, updatesPort, demoNotice }: { childre
             ) : null}
             {noWorkspace ? (
               <Alert tone="warning" title={t('state.noWorkspace.title')}>
+                <span hidden data-page-state="error" />
                 {t('state.noWorkspace.body')}
               </Alert>
             ) : (

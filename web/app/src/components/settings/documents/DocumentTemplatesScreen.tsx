@@ -180,7 +180,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
             </Card>
           ) : null}
           <VisuallyHidden role="status">{status === 'saved' ? saved : ''}</VisuallyHidden>
-          {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
+          {loaded === 'loading' ? <Alert tone="info"><span hidden data-page-state="loading" />{t('loading')}</Alert> : null}
           {loaded === 'failed' ? <Alert tone="danger"><span hidden data-page-state="error" />{t('loadFailed')}</Alert> : null}
           {loaded === 'session' ? <Alert tone="danger"><span hidden data-page-state="signed-out" />{t('errors.session')}</Alert> : null}
           {loaded === 'ready' && !mayChange ? (

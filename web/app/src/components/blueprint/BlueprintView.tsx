@@ -54,6 +54,7 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
       <section aria-labelledby="bp-title" className={styles.page}>
         <h1 id="bp-title" className={styles.title}>{t('title')}</h1>
         <Alert tone="info" title={t('noAccess.title')}>
+          <span hidden data-page-state="error" />
           {t('noAccess.body')}
         </Alert>
       </section>

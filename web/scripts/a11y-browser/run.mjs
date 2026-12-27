@@ -20,6 +20,7 @@ const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
 const DESKTOP = { width: 1280, height: 800 };
 const ZOOMED = { width: 320, height: 256 }; // 1280 x 1024 at 400 %
+const PHONE = { width: 360, height: 640 }; // a small phone: what sticks to the foot can cover a whole field (A-35)
 const RAIL = { width: 853, height: 533 }; // 1280 x 800 at 150 %: the side navigation is a rail there
 const RAIL_PAGES = ['/home/', '/records/customer/', '/departments/accounting/'];
 const LOCALES = ['en', 'ar'];
@@ -78,7 +79,7 @@ const TARGETS = {
     const demoServer = await serve((path, request) =>
       path === '/v1/demo/session' && !request.headers.get('referer')?.endsWith('/demo/') ? Response.json({ signedIn: true }) : demoFiles(path));
     const visits = LOCALES.flatMap((locale) => {
-      const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true };
+      const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true, phone: true };
       return [
         ...pages.map((path) => ({ ...app, path, rail: RAIL_PAGES.includes(path) })),
         ...demoPages.map((path) => ({ ...app, path: path === '/login/preview/' ? `${path}?tenant=sample-trading` : path, origin: demoServer.origin, demo: true })),
@@ -162,6 +163,7 @@ async function visit(browser, origin, v, undecided) {
   await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource, undecided), (p) => keyboard(p, v), openers]);
   await on(DESKTOP, 'dark', 'dark', [(p) => axe(p, axeSource, undecided)]);
   await on(ZOOMED, 'light', '320px', [reflow, (p) => keyboard(p, v), openers]);
+  if (v.phone) await on(PHONE, 'light', 'phone', [(p) => keyboard(p, v)]);
   if (v.rail) await on(RAIL, 'light', 'rail', [(p) => keyboard(p, v)]);
   return { found: [...new Set(found)], shown };
 }

@@ -69,6 +69,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   );
   const failed = titled(
     <Alert tone="danger">
+      <span hidden data-page-state="error" />
       {online ? td('error') : t('live.error')} {online ? <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{td('retry')}</Button> : null}
     </Alert>,
   );
@@ -90,6 +91,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   if (state.status === 'error') return failed;
   return titled(
     <Alert tone="info">
+      {state.status === 'loading' ? <span hidden data-page-state="loading" /> : null}
       {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>,
   );

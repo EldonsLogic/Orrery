@@ -50,6 +50,12 @@ const PAGES = {
   '/date': page('<main><label>Date <input type="date"></label><button>after</button></main>'),
   // Tab after the last control leaves the page: the focus is not lost.
   '/last': page('<main><button>before</button><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\')" onblur="this.setAttribute(\'aria-expanded\',\'false\')">last</button></main>'),
+  // A popup that closes on Tab before the focus moves in: what followed the opener is gone by then.
+  '/drops-last': page('<main><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\'); document.getElementById(\'pop\').hidden = false" onkeydown="if (event.key === \'Tab\' && this.getAttribute(\'aria-expanded\') === \'true\') { event.preventDefault(); this.setAttribute(\'aria-expanded\',\'false\'); document.getElementById(\'pop\').hidden = true; this.blur(); }">last</button><div id="pop" hidden><a href="#">in the popup</a></div></main>'),
+  // The popup took the focus in, onto the last stop of the page: Tab rightly leaves.
+  '/last-in-popup': page('<main><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\'); const a = document.getElementById(\'in\'); a.hidden = false; a.focus()">opens</button><button id="in" hidden onblur="this.hidden = true; document.querySelector(\'[aria-haspopup]\').setAttribute(\'aria-expanded\',\'false\')">in the popup</button></main>'),
+  // A select and a field that are on the screen but wholly behind a box at its foot.
+  '/under-foot': page('<main><div style="position:absolute;top:520px"><select aria-label="covered select"><option>All</option></select> <input aria-label="covered field"></div><div style="position:fixed;inset:auto 0 0 0;height:160px;background:#fff">box</div></main>'),
   '/nothing-in-main': page('<header><a href="#main">skip</a><a href="#x">menu</a></header><main id="main" tabindex="-1"><p>No access.</p></main><a href="#y">footer</a>'),
 };
 
@@ -106,6 +112,21 @@ export async function control(browser, axeSource) {
         await page.goto(server.origin + path);
         loud.push(...(await keyboard(page, { skipLink })).filter((f) => /trap|reach|skip link/.test(f)).map((f) => `${path}: ${f}`));
         loud.push(...(await openers(page)).map((f) => `${path}: ${f}`));
+      } finally {
+        await page.close();
+      }
+    }
+    for (const [path, check, says] of [
+      ['/drops-last', openers, [/drops focus to the page/]],
+      ['/under-foot', (p) => keyboard(p, { skipLink: false }), [/focus obscured: select/, /focus obscured: input/]],
+      ['/last-in-popup', openers, []],
+    ]) {
+      const page = await openPage(browser, { width: 360, height: 640, scheme: 'light' });
+      try {
+        await page.goto(server.origin + path);
+        const said = await check(page);
+        for (const pattern of says) if (!said.some((f) => pattern.test(f))) throw new Error(`Control failed: no finding ${pattern} on ${path} (${said.join('; ') || 'none'}).`);
+        if (!says.length) loud.push(...said.map((f) => `${path}: ${f}`));
       } finally {
         await page.close();
       }

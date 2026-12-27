@@ -42,7 +42,7 @@ export function ChatView() {
     return () => abort.abort();
   }, [online]);
   if (session.status !== 'ready' || (online && before === 'loading')) return null;
-  if (online && before === 'signed_out') return <ChatError code={before} demo />;
-  if (online && before === null) return <Alert tone="danger" title={td('error')} />; // an empty chat would look like lost words
+  if (online && before === 'signed_out') return <><span hidden data-page-state="signed-out" /><ChatError code={before} demo /></>;
+  if (online && before === null) return <Alert tone="danger" title={td('error')}><span hidden data-page-state="error" /></Alert>; // an empty chat would look like lost words
   return <ChatScreen port={port} roles={session.claims.roles} demo={online && before && typeof before === 'object' ? before : undefined} />;
 }

@@ -21,13 +21,40 @@ import { DemoGate } from '../../demo/DemoArea';
 import { fixturePort } from '../../factory/port';
 import { DEFAULT_TEMPLATES, LoadRefused, createFakeDocumentTemplatesPort, type DocumentTemplatesPort } from '../../settings/documents/port';
 import { AppShell } from './AppShell';
+import { LiveApproval } from '../../approval/LiveApproval';
+import { fixtureData } from '../../records/fixture/rows';
+import { fixtureSession, type SessionState } from '../../lib/session';
+import { TemplateScreen } from '../../modules/_template/Screen';
+import { fixturePort as packPort } from '../../packpublish/port';
+import { LiveBlueprint } from '../blueprint/LiveBlueprint';
+import { BlueprintView } from '../blueprint/BlueprintView';
+import { ChatView } from '../chat/ChatView';
+import { AuditGate } from '../console/AuditGate';
+import { ConsoleShell } from '../console/ConsoleShell';
+import { CrmScreen } from '../crm/CrmScreens';
+import { EmailScreen } from '../email-builder/EmailScreens';
+import { InboxScreen } from '../inbox/InboxScreens';
+import { ManufacturingScreen } from '../manufacturing/ManufacturingScreens';
+import { MarketingScreen } from '../marketing/MarketingScreens';
+import { PackPublishScreen } from '../packpublish/PackPublishScreen';
+import { PayrollScreen } from '../payroll/PayrollScreens';
+import { ProjectsScreen } from '../projects/ProjectsScreen';
+import { ExportDialog } from '../records/ExportDialog';
+import { ImportWizard } from '../records/ImportWizard';
+import { RecordForm } from '../records/RecordForm';
+import { RecordList } from '../records/RecordList';
+import { DocumentSamples } from '../samples/DocumentSamples';
+import { FileCheck } from '../samples/FileCheck';
+import { SampleCases } from '../samples/SampleCases';
+import { BrandingScreen } from '../settings/branding/BrandingScreen';
+import { UsersScreen } from '../settings/users/UsersScreen';
 import { SessionProvider } from './SessionProvider';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/home/', useRouter: () => ({ push() {}, replace() {}, refresh() {} }) }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
-afterEach(() => { act(() => { for (const root of roots.splice(0)) root.unmount(); }); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+afterEach(() => { act(() => { for (const root of roots.splice(0)) root.unmount(); }); document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const stateOf = (child: React.ReactNode) => /data-page-state="([^"]+)"/.exec(renderToString(<Providers>{child}</Providers>))?.[1];
 const reset = () => {};
@@ -122,5 +149,85 @@ describe('document templates: a button that goes away gives its focus on (2.4.3)
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === t.save)!.click(); });
     await press(host, t.loadNewest);
     expect(document.activeElement).toBe(host.querySelector('h1'));
+  });
+});
+
+if (fixtureSession.status !== 'ready') throw new Error('fixture');
+const ready = fixtureSession;
+const nobody: SessionState = { ...ready, claims: { ...ready.claims, roles: [] } };
+const staff = { realm: 'staff' as const, staffId: 'staff-fixture-1', roles: ['owner'], mfaSatisfied: true, sessionVersion: 1 };
+const inSession = (node: React.ReactNode, session: SessionState = nobody) => <SessionProvider initial={session}>{node}</SessionProvider>;
+const inConsole = (node: React.ReactNode, claims = staff) => <ConsoleProvider claims={claims} currentSessionVersion={1} assumeAudited now={FIXTURE_NOW}>{node}</ConsoleProvider>;
+const caller = { ...ready.claims, roles: [], roleIds: [] } as never;
+
+describe('refused and failed screens of the product (QA-014)', () => {
+  it.each([
+    ['crm', <CrmScreen view="pipeline" />],
+    ['inbox', <InboxScreen />],
+    ['manufacturing', <ManufacturingScreen view="workOrders" />],
+    ['marketing', <MarketingScreen view="consent" />],
+    ['payroll', <PayrollScreen view="runs" />],
+    ['email', <EmailScreen />],
+    ['blueprint', <BlueprintView />],
+    ['branding', <BrandingScreen />],
+    ['users', <UsersScreen />],
+  ])('%s without access', async (_, node) => {
+    expect(marksOf(await drawn(inSession(node)))).toEqual(['error']);
+  });
+  it('a record that is not there', async () => {
+    expect(marksOf(await drawn(inSession(<CrmScreen view="lead" id="nope" />, ready)))).toEqual(['not-found']);
+  });
+  it('projects without a view, and the screen a new module is copied from', async () => {
+    expect(marksOf(await drawn(<ProjectsScreen t={((k: string) => k) as never} locale="en" data={{ views: [] } as never} views={[]} />))).toEqual(['error']);
+    expect(marksOf(await drawn(<TemplateScreen t={((k: string) => k) as never} allowed={false} rows={[]} />))).toEqual(['error']);
+  });
+  it.each([
+    ['list', <RecordList data={fixtureData} entityId="customer" caller={caller} />],
+    ['form', <RecordForm data={fixtureData} entityId="customer" caller={caller} />],
+    ['export', <ExportDialog data={fixtureData} entityId="customer" caller={caller} />],
+    ['import', <ImportWizard data={fixtureData} entityId="customer" caller={caller} />],
+  ])('a record %s without access', async (_, node) => {
+    expect(marksOf(await drawn(node))).toEqual(['error']);
+  });
+  it('the example pages whose file could not be read', async () => {
+    const words = { title: 'a', intro: 'a', choose: 'a', came: 'a', did: 'a', unreadable: 'a', first: 'a' };
+    for (const node of [<FileCheck data={null} />, <DocumentSamples data={null} />, <SampleCases {...words} cases={null as never} />])
+      expect(marksOf(await drawn(node))).toEqual(['error']);
+  });
+  it('the console, refused or not yet audited', async () => {
+    expect(stateOf(<AuditGate state="failed" />)).toBe('error');
+    expect(stateOf(<AuditGate state="pending" />)).toBe('loading');
+    expect(marksOf(await drawn(inConsole(<ConsoleShell>x</ConsoleShell>, { ...staff, mfaSatisfied: false })))).toEqual(['error']);
+    const none = { ...staff, roles: ['support'] };
+    expect(marksOf(await drawn(inConsole(<PackPublishScreen />, none)))).toEqual(['error']);
+    expect(marksOf(await drawn(inConsole(<FactoryScreen />, none)))).toEqual(['error']);
+  });
+  it('pack publishing: loading, then the list refused; the requests: loading', async () => {
+    const waiting = () => new Promise<never>(() => {});
+    expect(marksOf(await drawn(inConsole(<PackPublishScreen port={{ ...packPort, list: waiting }} />)))).toEqual(['loading']);
+    expect(marksOf(await drawn(inConsole(<FactoryScreen port={{ ...fixturePort, list: waiting }} />)))).toEqual(['loading']);
+    const refused = { ...packPort, list: async () => ({ ok: false as const, code: 'unavailable' }) } as typeof packPort;
+    expect(marksOf(await drawn(inConsole(<PackPublishScreen port={refused} />)))).toEqual(['error']);
+  });
+  it('a company the person is no longer in', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} }));
+    expect(marksOf(await drawn(inSession(<AppShell>x</AppShell>, { ...ready, memberships: [] })))).toEqual(['error']);
+  });
+  it('users and branding while loading', () => {
+    const port = { list: () => new Promise<never>(() => {}), load: () => new Promise<never>(() => {}) } as never;
+    for (const node of [<UsersScreen portFor={() => port} />, <BrandingScreen portFor={() => port} />]) expect(stateOf(inSession(node, ready))).toBe('loading');
+    expect(stateOf(<DocumentTemplatesEditor port={port} initial={null} />)).toBe('loading');
+  });
+  it.each([[401, 'signed-out'], [500, 'error']] as const)('the online chat, answer %s: %s', async (status, mark) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status })));
+    expect(marksOf(await drawn(inSession(<ChatView />, ready)))).toEqual([mark]);
+  });
+  it('the live plan and its review: loading, then did not load', async () => {
+    const services = { url: '', token: '', online: true };
+    const nodes = [<LiveBlueprint services={services} roles={['owner']} locale="en" />, <LiveApproval services={services} />];
+    for (const node of nodes) expect(stateOf(node)).toBe('loading');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })));
+    for (const node of nodes) expect(marksOf(await drawn(node))).toEqual(['error']);
   });
 });

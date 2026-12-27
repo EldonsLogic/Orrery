@@ -53,6 +53,10 @@ describe('browser pass fixes held in the style sheets (QA-014)', () => {
     expect(shell).toMatch(/\(max-height: 30rem\)\s*{[\s\S]{0,400}?\.root \.navInner\s*{\s*inset-block-start: 0;\s*block-size: 100dvh/);
   });
 
+  it('the box on the demo files page leaves room for the select above the rows too (2.4.11)', () => {
+    expect(css('samples/Samples.module.css')).toMatch(/\.choose select,\s*\.ask,\s*\.stopped\s*{\s*scroll-margin-block-end: 12rem/);
+  });
+
   it('the date grid only narrows where seven full days no longer fit', () => {
     expect(css('../ui/DatePicker.module.css')).toContain('@media (max-width: 23rem)');
   });

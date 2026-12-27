@@ -88,7 +88,7 @@ export function RecordList({ data, entityId, caller, initialQuery, arrange = (c)
   const [query, setQuery] = useState<ListQuery>({ ...defaultQuery, pageSize: LIST_PAGE_SIZE, ...initialQuery });
   const all = buildListModel(data, entityId, caller, locale, query);
   const model = all && { ...all, columns: arrange(all.columns) };
-  if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default: no list tool for this caller
+  if (!model) return <p role="alert"><span hidden data-page-state="error" />{t('noAccess')}</p>; // deny by default: no list tool for this caller
   const set = (patch: Partial<ListQuery>) => setQuery({ ...model.query, ...patch });
   const sortBy = (field: string) =>
     set({ sort: { field, direction: model.query.sort?.field === field && model.query.sort.direction === 'asc' ? 'desc' : 'asc' }, page: 1 });

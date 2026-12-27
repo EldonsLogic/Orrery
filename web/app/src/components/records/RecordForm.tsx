@@ -122,7 +122,7 @@ export function RecordForm({ data, entityId, caller, recordId, scope, save = sub
   useEffect(() => {
     if (result) answer.current?.focus();
   }, [result]);
-  if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default
+  if (!model) return <p role="alert"><span hidden data-page-state="error" />{t('noAccess')}</p>; // deny by default
 
   const entity = data.entities.find((e) => e.id === entityId)!;
   const plural = pick(entity.pluralLabels, locale, entityId);

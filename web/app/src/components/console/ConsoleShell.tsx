@@ -64,6 +64,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         <Realm />
         <main id="main" tabIndex={-1} className={styles.main}>
           <Alert tone="danger" title={t('denied.title')}>
+            <span hidden data-page-state="error" />
             <p>{t(`denied.reason.${session.reason}`)}</p>
           </Alert>
         </main>

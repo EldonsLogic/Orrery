@@ -72,12 +72,14 @@ export async function openers(page) {
       found.push(`dialog: Enter does not open ${who}`);
       continue;
     }
+    // Read before the Tab: a popup that closes on the way takes what followed the focus with it.
+    const { last } = now;
     await page.press('Tab');
     await sleep(80);
     now = await at();
     if (now.expanded !== 'true') {
       // Behind the last control of the page, Tab rightly leaves the page.
-      if (now.lost && !now.last) found.push(`dialog: leaving ${who} drops focus to the page`);
+      if (now.lost && !last) found.push(`dialog: leaving ${who} drops focus to the page`);
       continue;
     }
     await page.press('Escape');

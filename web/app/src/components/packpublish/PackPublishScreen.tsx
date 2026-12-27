@@ -53,14 +53,15 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
   }, [allowed, gate, loader]);
 
   if (session.status !== 'ready') return null;
-  if (!allowed) return <Alert tone="danger" title={t('noAccess.title')}>{t('noAccess.body')}</Alert>;
+  if (!allowed) return <Alert tone="danger" title={t('noAccess.title')}><span hidden data-page-state="error" />{t('noAccess.body')}</Alert>;
   if (gate !== 'ok') return <AuditGate state={gate} />;
 
   const body = () => {
-    if (load === 'loading') return <LoadingMark label={t('loading')} />;
+    if (load === 'loading') return <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>;
     if (!load.ok)
       return (
         <Alert tone="danger" title={t('error.title')}>
+          <span hidden data-page-state="error" />
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
           <Button variant="secondary" onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>{t('error.retry')}</Button>
         </Alert>

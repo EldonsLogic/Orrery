@@ -33,6 +33,7 @@ export function UsersScreen({ portFor }: { portFor?: (tenantId: string) => Users
         <People key={tenantId} port={port} selfId={session.claims.personId} />
       ) : (
         <Alert tone="info" title={t('noAccess.title')}>
+          <span hidden data-page-state="error" />
           {t('noAccess.body')}
         </Alert>
       )}
@@ -60,7 +61,7 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
     return () => void (live = false);
   }, [port, attempt]);
 
-  if (members === 'loading') return <Alert tone="info">{t('loading')}</Alert>;
+  if (members === 'loading') return <Alert tone="info"><span hidden data-page-state="loading" />{t('loading')}</Alert>;
   if (members === 'failed') {
     return (
       <div className={styles.stack}>

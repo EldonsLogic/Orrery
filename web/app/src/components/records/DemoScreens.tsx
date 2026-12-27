@@ -184,7 +184,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     }
     if (page === 'export') return <ExportDialog data={data} entityId={type} caller={caller} />;
     const toList = <a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a>;
-    if ((page === 'new' || page === 'import') && !usable(create, caller)) return says(pick(entity.pluralLabels, locale, type), <Alert tone="info" title={tf('noAccess')} />, toList);
+    if ((page === 'new' || page === 'import') && !usable(create, caller)) return says(pick(entity.pluralLabels, locale, type), <Alert tone="info" title={tf('noAccess')}><span hidden data-page-state="error" /></Alert>, toList);
     const save: Save = async (request) => {
       const by = plan.roles.find((r) => caller.roleIds.includes(r.id))?.labels ?? {};
       const done = saveVisit(plan, visit, request, locale, by, new Date().toISOString());

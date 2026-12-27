@@ -271,10 +271,9 @@ def test_restricted_changes_need_role_store_role_and_step_up(w):
     w.idn.staff_roles = Boom()
     assert code(lambda: w.idn.request_staff_link(plain, "s-2", "s-3")) == "IDN-071"
     assert "reason=staff_role_store_error" in w.audit.events()[-1].detail
-    # stale MFA step-up is refused even for the role holder
+    # the role holder needs a ticket for exactly this too (SEC-026)
     w.idn.staff_roles = Roles({"s-2": frozenset({"platform_admin"})})
-    w.clock.advance(400)
-    assert code(lambda: w.idn.request_staff_link(plain, "s-2", "s-3")) == "IDN-013"
+    assert code(lambda: w.idn.request_staff_link(plain, "s-2", "s-3", None)) == "IDN-065"
 
 
 def test_unlink_and_set_founder_by_non_admin_are_refused(w):

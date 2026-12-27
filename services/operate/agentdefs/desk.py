@@ -3,9 +3,9 @@
 Opening a run asks, in this order and before any record is read: is the company made up, is there a grant for this agent
 and this person, does `check_run` let it start, and does the usage store give it a share of the day. After that each
 read is one call of the Tool API as the person the agent works for, marked as an agent's and tainted, so their rights
-are looked up on every call. The desk counts the calls and the rows itself, also those of a run that ends badly, and
-sets the row limit of a list, so nothing is fetched above the cap. Answers go through the field filter of that person's
-role, and only the few fields a reminder needs are handed on. Right before the drafts are kept, one more read with every
+are looked up on every call; the desk looks up their role itself before each one. The desk counts the calls and the
+rows itself, also those of a run that ends badly, and sets the row limit of a list, so nothing is fetched above the cap.
+Answers go through the field filter of that person's role, and only the few fields a reminder needs are handed on. Right before the drafts are kept, one more read with every
 tool the run used asks whether the person still has that right; those calls are set aside from the start.
 Whatever lies outside (stores, Tool API) is asked in a thread of its own with a time limit, a few at a time for one
 company, so one that hangs uses up its own share. A call past its time no longer takes the place of others."""
@@ -154,7 +154,7 @@ class Session:
         if tool not in self._grant["tools"]:
             raise ReadRefused("tool_not_in_grant")
         args, rows = self._take(tool, args)
-        answer = self._ask.call(self.tenant, self._call, tool, args)
+        answer = self._as_owner(tool, args)
         if answer.get("status") != "ok":
             raise ReadRefused(answer["error"]["code"])
         got = filter_result(self._tools[tool], self._roles, answer["result"])
@@ -178,7 +178,7 @@ class Session:
         record it read a moment ago was deleted or closed to this person, so either way no draft is kept."""
         for tool, args in self._again.items():
             go_on()
-            answer = self._ask.call(self.tenant, self._call, tool, args)
+            answer = self._as_owner(tool, args)
             if answer.get("status") != "ok":
                 code = answer["error"]["code"]
                 raise ReadRefused("record_gone" if code == "engine_error" else code)
@@ -199,6 +199,19 @@ class Session:
             self.used["tool_calls"] += 1
             self.used["rows_read"] += rows
         return args, rows
+
+    def _as_owner(self, tool: str, args: dict) -> dict:
+        """Every call goes out here: first the desk itself looks up that the person still has the role of the schedule.
+        The call names that role only, whatever others they have."""
+        try:
+            held = self._ports.roles_of(self.tenant, self.owner)  # has its own time limit
+        except Exception:
+            held = None
+        if not isinstance(held, tuple):
+            raise ReadRefused("roles_unavailable")
+        if not self._roles or not set(self._roles) <= set(held):
+            raise ReadRefused("owner_permission_lost")
+        return self._ask.call(self.tenant, self._call, tool, args)
 
     def _call(self, tool: str, args: dict) -> dict:
         return self._ports.service_of(self.tenant).call(CallRequest(
@@ -249,7 +262,8 @@ class Session:
 
 
 class Desk:
-    """`ports`: defn, is_practice, tool_defs, service_of, grants, flags, usage, time_zone_of, last_drafted, now."""
+    """`ports`: defn, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, time_zone_of, last_drafted,
+    now."""
 
     def __init__(self, ports: SimpleNamespace, ask: Bounded):
         self._ports, self._ask = ports, ask

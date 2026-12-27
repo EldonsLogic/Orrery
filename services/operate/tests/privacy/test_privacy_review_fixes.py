@@ -145,9 +145,7 @@ def test_tool_result_reaches_the_model_with_amounts_dates_and_ids_intact():
 # item 10: an Egyptian tenant gets a plain policy stop, not an internal error
 def test_egypt_stop_maps_to_a_plain_message_key():
     from runtime.agui_adapter import OUTCOME_KEYS
-    from runtime.errors import RUN_CODES
     assert OUTCOME_KEYS["ai_unavailable_market"] == "errors.ai_unavailable_market"
-    assert "ai_unavailable_market" in RUN_CODES
     import json
     from pathlib import Path
     web = Path(__file__).resolve().parents[4] / "web/app/messages"

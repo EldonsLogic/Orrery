@@ -651,6 +651,69 @@ def test_who_lost_the_role_or_stopped_the_agent_sees_that_on_older_drafts(world)
 
 
 # -- two runs at once ------------------------------------------------------------------------------------------------------
+def _no_store(*_):
+    raise ConnectionError("down")
+
+
+@pytest.mark.parametrize("answer, code", [
+    (lambda t, u: "C1", "owner_permission_lost"), (lambda t, u: None, "data_class_missing"),
+    (lambda t, u: "secret", "data_class_missing"), (_no_store, "platform_unavailable")])
+def test_older_drafts_open_only_while_the_person_may_read_their_data_class(world, answer, code):
+    held = {"class": lambda t, u: "C2"}
+    world.host = world.another_host(person_class=lambda t, u: held["class"](t, u))
+    sch = world.pilot()
+    world.host.tick()
+    assert len(items(world, sch)) == 4
+    held["class"] = answer
+    with pytest.raises(ScheduleRefused) as e:
+        items(world, sch)
+    assert e.value.code == code
+    held["class"] = lambda t, u: "C2"
+    assert len(items(world, sch)) == 4, "it asks what is so now"
+
+
+@pytest.mark.parametrize("nth", [1, 2, 3])
+@pytest.mark.parametrize("roles, detail", [
+    (("sales_rep",), "owner_permission_lost"), ((), "owner_permission_lost"), (None, "roles_unavailable"),
+    ("accountant", "roles_unavailable")])
+def test_no_call_goes_out_for_a_person_who_lost_the_role(world, nth, roles, detail):
+    """The authorizer here would still say yes: the desk asks for the role itself, before each call."""
+    sch, calls = world.pilot(), []
+
+    def before(tenant, tool, args):
+        calls.append(tool)
+        if len(calls) == nth:
+            world.roles[(A, "u_owner")] = roles
+    world.engine.before = before
+    world.host.tick()
+    assert said(last(world, sch)) == ("failed", "port_refused", detail, 0)
+    assert len(calls) == len(world.rights.seen) == nth
+    world.roles[(A, "u_owner")] = ("accountant",)
+    assert items(world, sch) == []
+
+
+def test_a_role_lost_after_the_schedulers_last_look_stops_the_hand_over_before_its_first_call(world):
+    sch = world.pilot()
+    real, asked = world.host._put, []
+
+    def put(rec, session):
+        world.roles[(A, "u_owner")] = ("sales_rep",)
+        asked.append(len(world.tools_asked()))
+        return real(rec, session)
+    world.host._put = put
+    world.host.tick()
+    assert said(last(world, sch)) == ("failed", "port_refused", "owner_permission_lost", 0)
+    assert asked == [len(world.tools_asked())], "no read went out after the role was gone"
+
+
+def test_a_call_carries_the_role_of_the_schedule_and_none_of_the_others_the_person_has(world):
+    world.roles[(A, "u_owner")] = ("general_manager", "accountant", "sales_manager")
+    sch = world.pilot()
+    world.host.tick()
+    assert last(world, sch)["drafts"] == 4
+    assert {r.role_ids for r in world.rights.seen} == {("accountant",)}
+
+
 def test_two_hosts_on_one_store_run_a_slot_once(world, tmp_path):
     store = ScheduleStore.create(tmp_path / "schedules.db")
     world.host, twin = world.another_host(store=store), world.another_host(store=ScheduleStore(tmp_path / "schedules.db"))

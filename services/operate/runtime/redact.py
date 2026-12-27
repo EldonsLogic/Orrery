@@ -9,10 +9,15 @@ Posture: default deny, and when in doubt the item stays PD.
   closed set of strings or an `ord_`/`inv_` reference), so a short free string such as a first name is refused. Every
   other key is not kept (a number anywhere that looks like an identifier still refuses the step).
   Arrays are refused, so an identifier cannot be split across elements.
+- Every number field has reviewed bounds (`Num`), and the number fields of one document hold at most
+  MAX_NUMBER_DIGITS digits together before their decimal points, so those digits cannot spell an identifier across
+  number fields. Outside this count: digits after the point (Eldon, PR 490 item 12; a `Num` bounds how many) and the
+  digits of a reference or a date.
 - If a kept value still looks like an identifier (email, IBAN, phone, national or Emirates id, card number, any long
   digit run) the step refuses; it never masks and then clears. Masked output would still be PD.
 - The output item records its lineage (`transform: redact`, `parents` holding the source item, the profile id in
   `source`) and carries `pd_none`, meaning no direct identifier found by this step; it does not mean anonymised.
+  The copied `source` is scanned too; one value shaped like the platform's audit id is left out of that scan.
   `data_class` and `trust` are unchanged: redaction clears the PD tag only, never the data class.
 `verify_redacted` is the gateway-side residual check of the same rules; labels stay caller-asserted, so it is a
 backstop and not proof."""
@@ -25,6 +30,7 @@ import re
 import unicodedata
 from collections.abc import Mapping
 from types import MappingProxyType
+from typing import NamedTuple
 
 MAX_INPUT_CHARS = 65_536
 MAX_DEPTH = 8
@@ -32,17 +38,26 @@ MAX_KEPT_VALUES = 256
 MAX_PARENTS = 32
 MAX_FLAGS = 16
 MAX_SAFE_INT = 2 ** 53
+MAX_NUMBER_DIGITS = 7        # before the decimal point, all number fields of a document together; identifiers start at 8
 REASONS = ("not_json", "too_large", "too_deep", "too_many_values", "duplicate_key", "bad_number", "residual_identifier",
            "untyped_value", "unknown_profile", "bad_item", "lineage_full")
 
-# Reviewed profiles: profile id -> {field: spec}. spec is "number", "bool", "date" (ISO YYYY-MM-DD), "ref" (an
+
+class Num(NamedTuple):
+    """A number field: lowest and highest value allowed, and how many digits may follow the decimal point."""
+    low: float
+    high: float
+    decimals: int
+
+
+# Reviewed profiles: profile id -> {field: spec}. spec is a `Num`, "bool", "date" (ISO YYYY-MM-DD), "ref" (an
 # internal order or invoice reference such as ord_1042), a frozenset of allowed strings, or a nested mapping of specs.
 # Read-only at run time (tests swap it with monkeypatch). Adding or widening a profile is a Tier 3 change with fixtures.
 PROFILES = MappingProxyType({
     "order_summary.v1": MappingProxyType({
         "id_ref": "ref", "status": frozenset({"draft", "open", "paid", "cancelled"}),
-        "currency": frozenset({"SAR", "AED", "EGP", "QAR"}), "total": "number",
-        "due_date": "date", "line_count": "number"}),
+        "currency": frozenset({"SAR", "AED", "EGP", "QAR"}), "total": Num(-9_999_999.99, 9_999_999.99, 2),
+        "due_date": "date", "line_count": Num(0, 9999, 0)}),
 })
 _REF = re.compile(r"(?:ord|inv)_[0-9]{1,7}")
 # The only fields a redacted item may carry (contract conversation item); anything else on the input is not copied.
@@ -50,14 +65,21 @@ ITEM_FIELDS = ("content_id", "trust", "role", "turn", "text", "data_class", "sou
                "content_hash")
 
 # Arabic-Indic (U+0660..9) and extended Arabic-Indic (U+06F0..9) digits; NFKC does not fold them to ASCII.
-_DIGITS = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)}}
+# The Arabic comma, thousands and decimal signs become the separators they stand for; the tatweel only stretches a line.
+_FOLD = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)},
+         0x060C: ",", 0x066C: ",", 0x066B: ".", 0x0640: None}
+# Letters and symbols that show nothing: Hangul fillers (NFKC folds U+3164 and U+FFA0 to U+1160), the Braille blank, the
+# hieroglyph blanks, the null notehead. Every other character that shows nothing is of category C, M or Z.
+_BLANKS = frozenset("\u115f\u1160\u2800\U00013441\U00013442\U0001d159")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
-_SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015](?=[\s\-.()/_,\u00a0\u2010-\u2015]*\d)")
+_SEP = re.compile(r"(?<=\d)[\s\-.()/_,\u00a0\u2010-\u2015]+(?=\d)")      # also several in a row: `055 - 123 - 4567`
 _LONG_DIGITS = re.compile(r"\d{8,}")          # covers phones (8 digits in Qatar), Iqama, national ids, Emirates id, cards
 _PHONE = re.compile(r"\+\d{8,}")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_FLAG = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# `aud_` + uuid4 hex, as toolapi/calls.py makes it: random, no person. The shape does not prove who made the value.
+_AUDIT_ID = re.compile(r"(?<![A-Za-z0-9_])aud_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}(?![A-Za-z0-9_])")
 PROFILE_SOURCE_RE = re.compile(r"(?:^| )redact:([a-z0-9_.]{1,64})$")
 
 
@@ -65,13 +87,17 @@ class RedactionRefused(Exception):
     """The item cannot be cleared; it stays PD. `reason` is one of REASONS (closed, never carries the content)."""
 
     def __init__(self, reason: str):
-        assert reason in REASONS
+        if reason not in REASONS:               # not an assert: `python -O` drops those
+            raise ValueError("unknown redaction refusal reason")
         super().__init__(reason)
         self.reason = reason
 
 
 def _fold(s: str) -> str:
-    return unicodedata.normalize("NFKC", s).translate(_DIGITS)
+    """The copy that is scanned (the text itself is never changed): one form per digit, and no character that shows
+    nothing or only marks another one (controls, format, private and unassigned characters, all marks, blanks)."""
+    s = unicodedata.normalize("NFKC", s).translate(_FOLD)
+    return "".join(c for c in s if unicodedata.category(c)[0] not in "CM" and c not in _BLANKS)
 
 
 def find_identifiers(s: str) -> list[str]:
@@ -90,6 +116,22 @@ def find_identifiers(s: str) -> list[str]:
     if _PHONE.search(compact):
         kinds.add("phone")
     return sorted(kinds)
+
+
+def _scan_source(source: str) -> None:
+    """`source` is copied to the cleared item, so it must hold no identifier. A random audit id often looks like one."""
+    if find_identifiers(_AUDIT_ID.sub("", source, count=1)):
+        raise RedactionRefused("residual_identifier")
+
+
+def _check_labels(item: dict, flags: list) -> None:
+    """The other labels copied to the cleared item are the closed types of the contract and hold no number. `parents`
+    are not scanned: they are ids the host makes, and a random id often looks like a number."""
+    turn = item["turn"]
+    if (item["role"] not in ("user", "assistant", "tool") or item["data_class"] not in ("C0", "C1", "C2", "C3")
+            or type(turn) is not int or not 0 <= turn <= 1023
+            or any(not _FLAG.fullmatch(f) or find_identifiers(f) for f in flags)):
+        raise RedactionRefused("bad_item")
 
 
 def _no_dupes(pairs):
@@ -111,7 +153,8 @@ def _int(tok):
 
 
 def _float(tok):
-    if "e" in tok or "E" in tok or find_identifiers(tok):     # exponents hide digits; scan the raw token
+    # exponents hide digits; scan the raw token up to the decimal point (what may follow it is bounded per kept field)
+    if "e" in tok or "E" in tok or find_identifiers(tok.partition(".")[0]):
         raise RedactionRefused("bad_number")
     return float(tok)
 
@@ -139,8 +182,9 @@ def _typed(v, spec) -> None:
     """The kept value must match its type; strings are only dates or members of a closed set."""
     if spec == "bool":
         ok = isinstance(v, bool)
-    elif spec == "number":
-        ok = isinstance(v, (int, float)) and not isinstance(v, bool)
+    elif isinstance(spec, Num):
+        ok = (isinstance(v, (int, float)) and not isinstance(v, bool) and spec.low <= v <= spec.high
+              and len(str(v).partition(".")[2].rstrip("0")) <= spec.decimals)
     elif spec == "date":                     # a real calendar date: no digit scan, so no 8-digit number passes as one
         ok = isinstance(v, str) and bool(_DATE.match(v)) and _real_date(v)
         if not ok:
@@ -217,8 +261,10 @@ def redact_item(item: dict, profile_id: str, new_content_id: str) -> dict:
     flags = [f for f in old_flags if f not in ("pd", "pd_none")] + ["pd_none"]
     if len(parents) > MAX_PARENTS or len(flags) > MAX_FLAGS:
         raise RedactionRefused("lineage_full")
+    _check_labels(item, flags)
     text = redact_json(item["text"], profile_id)
     source = PROFILE_SOURCE_RE.sub("", old_source).strip()
+    _scan_source(source)
     out = {k: item[k] for k in ITEM_FIELDS if k in item}
     out.update(content_id=new_content_id, text=text, transform="redact", parents=parents, flags=flags,
                source=f"{source} redact:{profile_id}".strip(),
@@ -226,17 +272,23 @@ def redact_item(item: dict, profile_id: str, new_content_id: str) -> dict:
     return out
 
 
-def _conforms(doc, profile) -> None:
+def _conforms(doc, profile) -> int:
+    """Every key and value fits the profile. Returns the digits its number fields hold; too many together refuse."""
     if not isinstance(doc, dict):
         raise RedactionRefused("untyped_value")
+    digits = 0
     for k, x in doc.items():
         spec = profile.get(k)
         if spec is None:
             raise RedactionRefused("untyped_value")        # a key outside the profile: forged or widened
         if isinstance(spec, Mapping):
-            _conforms(x, spec)
+            digits += _conforms(x, spec)
         else:
             _typed(x, spec)
+            digits += len(str(abs(int(x)))) if isinstance(spec, Num) else 0
+    if digits > MAX_NUMBER_DIGITS:
+        raise RedactionRefused("residual_identifier")
+    return digits
 
 
 def verify_redacted(item: dict) -> bool:
@@ -255,6 +307,8 @@ def verify_redacted(item: dict) -> bool:
         if profile is None or _canon(_parse(text)) != text:
             return False
         _conforms(_parse(text), profile)
+        _check_labels(item, flags)
+        _scan_source(item["source"])
         return True
     except (RedactionRefused, AttributeError, KeyError, TypeError):
         return False

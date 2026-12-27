@@ -16,7 +16,7 @@ from .constants import (
     MALFORMED_PLACEHOLDER, MARKER_RETRY_SECONDS, OWNER_DIFFERS, STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING,
     STATE_SERVING, STOP_MARKER_INFIX, STOP_REASONS,
 )
-from .errors import SpoolNotServing
+from .errors import MainFileUnseen, SpoolNotServing, error_name
 
 _monotonic = time.monotonic
 
@@ -117,7 +117,7 @@ class WriteStops:
             if reason in self._undeleted_stops:
                 return None
             self._undeleted_stops.add(reason)
-            return "stop_marker_undeleted", f"{self.stream}: {reason}: {exc}"
+            return "stop_marker_undeleted", f"{self.stream}: {reason}: {error_name(exc)}"
         self._call_hook(f"{reason}.after_delete")
         self._undeleted_stops.discard(reason)
         with self._ledger.mutex:
@@ -134,11 +134,17 @@ class WriteStops:
     def _read_stop_markers(self) -> None:
         """4.4 step 2: the reason of each marker holds from the start; an unknown one stops write-through too."""
         prefix = os.path.basename(self.path) + STOP_MARKER_INFIX
-        found = {name[len(prefix):] for name in os.listdir(self.directory) if name.startswith(prefix)}
+        try:
+            names = os.listdir(self.directory)
+        except OSError as exc:  # item 17 of #947: ends the start with one page and no marker, as any failing look
+            raise MainFileUnseen.of("the folder", exc) from exc
+        found = {name[len(prefix):] for name in names if name.startswith(prefix)}
         if found:
             with self._ledger.mutex:
-                self._ledger.stop_reasons |= found
-            self._page("write_through_stopped", f"{self.stream}: marker {', '.join(sorted(found))}")
+                self._ledger.stop_reasons |= found  # an unknown reason stops write-through too
+            unknown = len(found - set(STOP_REASONS))  # a planted name is never paged word for word (#1034 item 15)
+            named = sorted(found & set(STOP_REASONS)) + ([f"{unknown} unknown"] if unknown else [])
+            self._page("write_through_stopped", f"{self.stream}: marker {', '.join(named)}")
 
     def _write_marker(self, suffix: str, reason: str) -> None:
         """Created exclusively, file and directory fsynced, reason and time only (section 1). An OSError means it may
@@ -189,7 +195,7 @@ class WriteStops:
             ledger.unwritten_markers[suffix] = reason
         if first:
             kind = "stop" if suffix.startswith(STOP_MARKER_INFIX) else suffix[1:]  # failed, corrupt
-            self._page(f"{kind}_marker_unwritten", f"{reason}: {exc}")
+            self._page(f"{kind}_marker_unwritten", f"{reason}: {error_name(exc)}")
 
     def _lock_file_is_ours(self) -> bool:
         """The lock file at the path is the one `_lock_fd` holds: same device and inode, or no lock file at all (Eldon's

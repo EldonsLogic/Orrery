@@ -24,12 +24,13 @@ judges a row better (a key that loads now, a late file read now) hands it under 
 Routing (6.8): `security` rows, rows with `tenant_id = ''` and every `preauth` row go to the platform stream; other
 verified rows to the tenant's audit, late rows flagged as late.
 
-Stricter readings where the spec is silent (questions in the slice 4 result): a `.corrupt` file is not drained (7.3
-keeps it for forensics); after a 4.7 mismatch late rows are evidence too (they have no `seq` under the watermark); a
-local chain at the store's watermark that differs leaves nothing verifiable; the run is audited to the platform stream
-by a verified spool-admin with step-up, as `reconcile_missing` (6.8), and refused if the start cannot be told. The last
-three, and "keep both, linked, show the better one" for the store: partner yes (2026-12-27), Eldon open; the `.corrupt`
-file is still asked.
+Stricter readings where the spec is silent (the questions: docs/runbooks/gateway-audit-spool-markers.md, "Leaving
+`failed_closed`", the paragraph after step 7): a `.corrupt` file is not drained (7.3 keeps it for forensics); after a
+4.7 mismatch late rows are evidence too (they have no `seq` under the watermark); a local chain at the store's
+watermark that differs leaves nothing verifiable; the run is audited to the platform stream by a verified spool-admin
+with step-up, as `reconcile_missing` (6.8), and refused if the start cannot be told. The last three, and "keep both,
+linked, show the better one" for the store: partner yes (2026-12-27), Eldon open (late rows after a mismatch are read
+as part of the partner's rule (a), an inference not yet confirmed); the `.corrupt` file is still asked.
 """
 from __future__ import annotations
 
@@ -107,6 +108,9 @@ class DrainReport:
     stopped: str = ""  # why the run stopped before its last item; "" if it handed every item
     finish_audited: bool = False
     tail: str = ""  # the file's -wal: ends_at_commit, unread_bytes, no_commit or not_walked (M3)
+    late_tail: str = ""  # the late -wal, the same words; "" if the late file was not read (slice 5)
+    late_limit: str = ""  # reached (rows at or over the 7.4 bound) or not_reached; "" if the late file was not read
+    store: str = ""  # the 4.7 comparison: agrees, no_store_checkpoint, mismatch_now, marker or not_compared
 
     def summary(self) -> str:
         handed = ", ".join(f"{self.handed[k]} {k}" for k in ("record", "late", "unknown", "evidence"))
@@ -122,6 +126,8 @@ class DrainReport:
                      "store can)")
         if self.late not in ("", "absent", "rows"):
             text += f"; the late file was NOT read ({self.late}): no late outcome is in this run"
+        if self.late_tail == "ends_at_commit":
+            text += "; the late -wal ends at a readable commit (a late log cut exactly at a commit would not show)"
         text += f"; STOPPED: {self.stopped}" if self.stopped else \
             f"; every row read was handed on or is counted as held back, {self.handed['evidence']} as unverified " \
             "evidence only"
@@ -176,7 +182,9 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
             with contextlib.suppress(Exception):  # 6.8: the missing intents go to the platform stream (bounded)
                 told(outcome="stopped" if report.stopped else "finished",
                      **{f"handed_{k}": n for k, n in report.handed.items()}, held_back=sum(report.held_back.values()),
-                     verified_through=report.verified_through, log_tail=report.tail,
+                     verified_through=report.verified_through, log_tail=report.tail, store=report.store,
+                     late_file=report.late or "not_for_this_stream", late_log_tail=report.late_tail or "not_read",
+                     late_rows_limit=report.late_limit or "not_read",
                      missing_intents=len(report.missing),
                      missing_ids=[a[:MISSING_PAGE_ID_CHARS] for a in report.missing[:MISSING_PAGE_IDS]])
                 report.finish_audited = True
@@ -307,7 +315,7 @@ def _collect(path: str, stream: str, instance_id: str, cause: str, ring: KeyRing
         raise DrainRefused("drain_every_key_loads")  # nothing is lost: the instance can start again
     good, why = _walk(cp, records, used, ring, instance_id, stream)
     bound = _limit(cp, records, good, why, answer, marked)
-    report.verified_through, report.limit = bound.limit, bound.reason
+    report.verified_through, report.limit, report.store = bound.limit, bound.reason, bound.store
     return _items(stream, instance_id, records, open_rows, used, ring, late, cp[0] if cp else 0, bound, report), report
 
 
@@ -337,6 +345,14 @@ def _late(tenant_path: str, ring: KeyRing, instance_id: str, report: DrainReport
     report.late = check.status
     if check.status == "rows" and check.tenant_unread:
         raise DrainRefused("drain_file_unread")
+    if check.status != "rows":
+        return check
+    report.late_tail = ("not_walked" if check.wal_unread is None else "unread_bytes" if check.wal_unread else
+                        "no_commit" if not check.wal_commit else "ends_at_commit")  # as the tenant's, same order
+    report.late_limit = "reached" if check.capped else "not_reached"
+    if check.capped:
+        report.notes.append("the late file holds rows at or over the 7.4 bound: outcomes past it were not read or "
+                            "never written")
     if check.wal_unread is None or check.wal_unread or not check.wal_commit:
         report.notes.append("the late -wal " + ("is too large to walk" if check.wal_unread is None else
                                                  f"holds {check.wal_unread} bytes after its last readable commit"
@@ -462,6 +478,7 @@ class _Bound:
     reason: str
     mismatch: bool = False  # a 4.7 mismatch, by its marker or found now
     wm: int | None = None  # the store's watermark, after a mismatch
+    store: str = ""  # what the comparison found, in fixed words (`DrainReport.store`)
 
 
 def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: Any, marked: bool) -> _Bound:
@@ -470,7 +487,8 @@ def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: 
     2), and only a chain the walk verified (or the anchor) counts there."""
     if cp is None:  # nothing verifies; a mismatch by its marker still holds (late rows, open rows: evidence only)
         return _Bound(0, why + ("; the store_mismatch marker" if marked else ""), marked,
-                      (0 if answer is None else answer.wm_seq) if marked else None)
+                      (0 if answer is None else answer.wm_seq) if marked else None,
+                      "marker" if marked else "not_compared")
     pt, pc, hs, hc = cp[:4]
     stored = {r[0]: r[6] for r in records if isinstance(r[6], bytes)}
     if not marked:
@@ -478,7 +496,8 @@ def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: 
         if ok:  # M3: a -wal cut exactly at a commit leaves a shorter file that verifies; only the store's head shows it
             return _Bound(good, f"verified from the anchor to {why}; " + (
                 "the store has no checkpoint for this instance, so nothing outside the file confirms the head"
-                if answer is None else f"the store checkpoint compared (its head {answer.head_seq})"))
+                if answer is None else f"the store checkpoint compared (its head {answer.head_seq})"),
+                store="no_store_checkpoint" if answer is None else "agrees")
         reason = f"4.7 mismatch now ({found})"
     else:
         reason = "the store_mismatch marker"
@@ -486,8 +505,9 @@ def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: 
     at = pc if wm == pt else stored.get(wm) if pt < wm <= good else None
     if at is None or not hmac.compare_digest(at, wm_chain):  # stricter reading; partner yes, Eldon open
         return _Bound(0, f"{reason}; the local chain at the store's watermark {wm} differs or is not verified: "
-                         "nothing is verifiable", True, wm)
-    return _Bound(min(good, wm), f"{reason}; verifiable ends at the store's watermark {wm} (walk: {why})", True, wm)
+                         "nothing is verifiable", True, wm, "marker" if marked else "mismatch_now")
+    return _Bound(min(good, wm), f"{reason}; verifiable ends at the store's watermark {wm} (walk: {why})", True, wm,
+                  "marker" if marked else "mismatch_now")
 
 
 def _route(stream: str, audit_class: Any, tenant_id: Any) -> str:
@@ -536,7 +556,7 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
     late_items, closed, demoted = [], set(), set()
     for row in late.good if late is not None else ():
         key = _row(instance_id, stream, "late", row.raw)
-        if mismatch:  # a late row has no `seq` at or under the watermark (stricter reading; partner yes, Eldon open)
+        if mismatch:  # no `seq` at or under the watermark (stricter reading; partner's rule (a) by inference)
             demoted.add((row.audit_id, row.tenant_id))
             evidence.append(_item("evidence", key, "platform", flags=("late_after_store_mismatch",), raw=row.raw))
             continue
@@ -557,6 +577,12 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             report.held_back["late_rows_over_the_7_4_bound"] += late.rows - len(late.good) - len(late.bad_rows)
     not_read = (() if report.late in ("", "absent", "rows") else (f"late_file_not_read:{report.late}",)) + \
         (() if report.tail in ("", "ends_at_commit") else (f"log_tail:{report.tail}",))  # M3: its outcome may be lost
+    # Slice 5 (#1119 M1): a late outcome may be lost in the late -wal tail or past the bound. The lost rows cannot be
+    # named, so every unknown gets the mark but one whose late row was read with its MAC verified (`demoted`: the
+    # key (audit_id, phase) holds one outcome row); a late row read but not believed is said by its audit id.
+    late_lost = (() if report.late_tail in ("", "ends_at_commit") else (f"late_log_tail:{report.late_tail}",)) + \
+        (("late_rows_limit_reached",) if report.late_limit == "reached" else ())
+    not_believed = {_text(raw[0]) for _, raw in late.bad_rows} - {None} if late is not None else set()
     unknowns, open_ids = [], set()
     for raw in open_rows:
         key = _row(instance_id, stream, "open", raw)
@@ -573,7 +599,8 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             report.held_back["open_row_closed_by_late_row"] += 1
         else:
             flags = (("intent_not_verified",) if row["seq"] > limit else ()) + not_read + \
-                (("late_outcome_in_evidence",) if (row["audit_id"], row["tenant_id"]) in demoted else ()) + \
+                (("late_outcome_in_evidence",) if (row["audit_id"], row["tenant_id"]) in demoted else late_lost) + \
+                (("late_outcome_not_believed",) if row["audit_id"] in not_believed else ()) + \
                 (("outcome_not_verified",) if {(row["audit_id"], "outcome"), (row["audit_id"], "reconcile")} & seen
                  else ())  # Low 1: an outcome row that did not verify
             body = canonical_body({"audit_id": row["audit_id"], "tenant_id": row["tenant_id"], "intent_seq": row["seq"],

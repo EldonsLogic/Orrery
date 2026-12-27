@@ -45,3 +45,8 @@ The fix-check (Claude Sonnet 5.5): F2 to F7 closed; F1 open only because of N1 (
 - Words: `close()` and drain docstrings, README condition 11: the counts are one TX4 per company, with no deadline.
 - B6 and B7 of the fix-check pinned (simulated COMMITs).
 - Tests: new `test_plt_028_audit_spool_slice2b9_fix2.py` (8 tests, 5 red on 4579b45; the 2 pins red by their break; one more break, the window start of a skipped company, red too).
+
+## CI red on ad14176a: a test read the real clock (coordinator, Claude Opus 5.6)
+- `python-tests` failed on `test_the_counts_step_starts_no_tx4_after_close_begins` (0 starts, expected 1). Cause: the test sets the last 60 s step to 900 on the fake clock, but `aggregates._monotonic` was not patched, so the step compared it with the machine's own uptime; a CI machine up for under 16 minutes had no step due. Shown by running the file with a clock of 200 s after boot: the same one failure; with the machine's clock 8 of 8 pass.
+- Fix, test file only: the fake clock is also given to `aggregates`. No product code changed. In the same run `test_eight_slow_tx4_at_close_lose_no_outcome_and_no_record` now really does its first write in the join on every machine.
+- Checked: all 25 `test_plt_028_audit_spool*.py` files with the machine's clock and with the clock of 200 s after boot: all pass.

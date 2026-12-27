@@ -20,7 +20,7 @@ import test_plt_028_audit_spool_slice2b9_fix1 as fix1  # noqa: E402
 from test_plt_028_audit_spool_checks import _FailingConn  # noqa: E402
 
 from gateway.spool import SpoolNotServing  # noqa: E402
-from gateway.spool import buffer  # noqa: E402
+from gateway.spool import aggregates, buffer  # noqa: E402
 
 FIELDS, OK, FULL, BUSY, IOERR = s2b9.FIELDS, s2b9.OK, s2b9.FULL, s2b9.BUSY, s2b9.IOERR
 TENANTS = [f"t{i}" for i in range(8)]
@@ -38,6 +38,12 @@ class _Join:
 
 
 class Case(fix1.Case):
+    def setUp(self) -> None:
+        super().setUp()  # the 60 s step reads the fake clock too: a machine up for under 15 minutes had no step due
+        patch = mock.patch.object(aggregates, "_monotonic", lambda: self.now[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def counting(self, s) -> None:
         """One refusal count for each of 8 tenants, due for the 60 s step; the wall clock moves with the fake one."""
         s._clock = lambda: f"w{self.now[0]:.1f}"

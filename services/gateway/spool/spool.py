@@ -188,6 +188,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._aggregated_at = time.monotonic()
         self._aggregates_lock = threading.Lock()  # taken before the writer lock, never inside it
         self._windows: dict[str, str] = {}  # window starts of refused aggregates, by tenant
+        self._last_counts = False  # #1114 N1: set by the stop drain; before it no TX4 starts once `_stopping` is set
         self._marker_tried_at = 0.0
         self.stream_guard = threading.Lock()  # 6.1; taken before the writer lock, never inside it
         self._read_lock = threading.Lock()  # the read connection; after `stream_guard`, before the writer lock
@@ -218,7 +219,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._kept: dict[str, Any] = {}  # 4.2: audit_id: `Kept`, in arrival order; under the mutex (`outcomes.py`)
         self._kept_failed: set[str] = set()  # the kept outcomes that failed at least once; under the mutex
         self._kept_due, self._kept_delay = 0.0, OUTCOME_RETRY_MIN_SECONDS  # the next retry; under the mutex
-        self._kept_unknown: set[str] = set()  # kept outcomes whose COMMIT raised an I/O error; under the mutex
+        self._kept_unknown: set[str] = set()  # kept outcomes whose COMMIT took or may have taken; under the mutex
+        self._buffer_unknown = 0  # slice 2b-9: the first records of the buffer, whose TX9 COMMIT took or may have
+        # taken (unresolved, or into a file that then left the path); under the mutex
+        self._in_commit: str | None = None  # slice 2b-9: the TX whose COMMIT this writer runs now; writer lock
+        # #1114 F4: what that transaction carries, if a stop during its COMMIT must mark it: TX9's batch size, or the
+        # audit_id of a kept outcome's TX2 (never a direct `write_outcome`, F6); reset at each BEGIN; writer lock
+        self._commit_carries: int | str | None = None
         self._init_late()  # TX10 (`late.py`)
         self._init_confirmation()  # 6.5: nothing counts as confirmed in a new run (`confirm.py`)
 
@@ -836,7 +843,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
             conn = self._conn
             self._check_main_file(name)  # Q-927 (5): before every write, in this one place
-            fail_reason = corrupt_reason = None
+            fail_reason = corrupt_reason = self._commit_carries = None
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 epoch = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
@@ -871,6 +878,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._stop_writer(STATE_CORRUPT, corrupt_reason)
                 raise SpoolCorrupt(corrupt_reason)
             commit_error: BaseException | None = None
+            self._in_commit = name  # a stop from here on may follow a COMMIT that took (its pages say so)
             try:
                 try:
                     conn.execute("COMMIT")
@@ -898,6 +906,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             finally:
                 # Slice 2b-8 (open Low L6 of 2b-7): also when an interrupt lands right after COMMIT returned, so a
                 # committed outcome is never left kept (TX10 would write it a second time).
+                self._in_commit = None
                 if commit_error is None and self.state == allow and self._conn is conn and not conn.in_transaction:
                     self._ledger.committed()
             self._call_hook(f"{name}.after_commit")
@@ -905,6 +914,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _commit_failed(self, name: str, conn: sqlite3.Connection, exc: BaseException) -> None:
         """Raises for an error raised by COMMIT (F7, 7.2, 7.3). `commit_unknown`: whether it took is not known."""
+        was_open = conn.in_transaction  # #1114 F3: "did not take" needs a transaction that our ROLLBACK then ended
         if is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
             self._fail_closed(f"{name}_commit_io_error")
             failed = SpoolFailedClosed(f"{name}: I/O error on COMMIT")
@@ -912,8 +922,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             raise failed from exc
         self._rollback(conn)
         if is_corrupt(exc):
+            failed = SpoolCorrupt(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}")
+            if was_open and not conn.in_transaction:
+                self._in_commit = None  # rolled back: it did not take
+            else:  # #1114 F3: no transaction left (it may have committed), or the ROLLBACK failed: not known
+                failed.commit_unknown = True
             self._stop_writer(STATE_CORRUPT, f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
-            raise SpoolCorrupt(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}") from exc
+            raise failed from exc
         if conn.in_transaction:  # the rollback did not take, so whether COMMIT took is unknown: fail closed
             self._fail_closed(f"{name}_commit_unresolved")
             failed = SpoolFailedClosed(f"{name}: COMMIT failed and ROLLBACK did not end the transaction")
@@ -990,10 +1005,25 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                      suffix: str = FAILED_MARKER_SUFFIX) -> None:
         """Stop in this order (review M1): state set, connection closed, the marker (`.failed`, or `suffix`) written,
         then the page."""
+        # Slice 2b-9 (N1 of the fix-check of #1112): a stop during a COMMIT (an I/O error on it, a ROLLBACK that did
+        # not end it, or the look after it) may follow a COMMIT that took: never "in memory only" then. #1114 F2, F6:
+        # only about what that COMMIT carries (TX9's batch; a kept outcome's TX2). F4: marked here, with the state,
+        # so no page and no other thread's TX10 comes before the mark.
+        name, carries = self._in_commit, self._commit_carries if self._in_commit else None
         with self._ledger.mutex:
             self.state, self.reason = state, reason
+            tx9_maybe = name == "tx9" and isinstance(carries, int) and carries > 0
+            tx2_maybe = name == "tx2" and isinstance(carries, str) and carries in self._kept
+            if tx9_maybe:  # the batch stays first in the buffer, which no longer changes
+                self._buffer_unknown = max(self._buffer_unknown, carries)
+            if tx2_maybe:
+                self._kept_unknown.add(carries)
             buffer_page = self._settle_buffer_of_stopped_file()
             held = len(self._kept)  # 4.2 F4: no longer retried; held for the late file (TX10, `late.py`)
+        maybe = f"; the {name} COMMIT that stopped the file may have written" if name else ""
+        if tx9_maybe and buffer_page is not None and buffer_page[0] == "buffered_records_held":
+            buffer_page = (buffer_page[0], buffer_page[1].replace(" in memory only", " in memory") +
+                           f"{maybe} up to one batch of them to the tenant file")
         conn, self._conn = self._conn, None
         if conn is not None:
             try:
@@ -1006,16 +1036,19 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         if buffer_page is not None:
             self._page(*buffer_page)
         if held:
-            self._page("outcomes_held", f"{self.stream}: {held} outcomes in memory only")
+            how = f"{maybe} one of them to the tenant file" if tx2_maybe else " only"
+            self._page("outcomes_held", f"{self.stream}: {held} outcomes in memory{how}")
 
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
     def close(self) -> None:
-        """Flush what is buffered and retry the kept outcomes for at most 30 s, then TX10 (4.1, 4.2): in a stopped file
-        for everything held, in a serving file only if records are left in the buffer (then with the kept outcomes too,
-        since the next start fails closed on the late file and never runs TX6). Then close. Only what is left after that
-        is paged: records counted as dropped, outcomes as lost (their open rows stay for TX6 or the 7.4 drain).
+        """Flush what is buffered and retry the kept outcomes for 30 s from now, and at least 25 s after the flusher's
+        last operation (plus one attempt; #1114 F1, N1), then the last counts (one TX4 per tenant) and TX10
+        (4.1, 4.2): in a stopped file for everything held, in a serving file only if records are left in the buffer
+        (then with the kept outcomes too, since the next start fails closed on the late file and never runs TX6). Then
+        close. Only what is left after that is paged: records counted as dropped, outcomes as lost (their open rows
+        stay for TX6 or the 7.4 drain).
 
         While this writer still holds the file lock, each marker that could not be written is tried once more, except in
         a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the check of
@@ -1062,21 +1095,37 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self.audit_drop_count += lost
                 counts = (self._ledger.refused - self._ledger.written).total() if self._lock_fd is not None else 0
                 left = len(self._kept) if self._lock_fd is not None else 0  # 7.2: their rows stay open for TX6
+                lost_main = min(lost, self._buffer_unknown)  # slice 2b-9: these may be in the tenant file
+                left_main = len(self._kept_unknown) if left else 0
                 if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
                     unwritten = dict(self._ledger.unwritten_markers)
             self._lock_fd = None
-        # Review L2: after a late COMMIT whose result is not known, some of them may be in the late file after all.
-        how = "not confirmed written; some may be in spool-late.db" if self._late_unresolved else "never written"
         if lost:
-            self._page("buffered_records_lost", f"{self.stream}: {lost} records were {how}")
+            self._page("buffered_records_lost", f"{self.stream}: {lost} records were "
+                                                f"{self._unconfirmed(lost_main) or 'never written'}")
         if counts:
             self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
         if left:
-            self._page("outcomes_lost", f"{self.stream}: {left} outcomes were {how}; their rows stay open")
+            rows_open = "; their rows stay open" + (", except where that COMMIT took" if left_main else "")
+            self._page("outcomes_lost", f"{self.stream}: {left} outcomes were "
+                                        f"{self._unconfirmed(left_main) or 'never written'}{rows_open}")
         for suffix, reason in unwritten.items():
             self._page("marker_unwritten_at_close", f"{self.stream}: {suffix[1:]}: {reason}")
         if main_file is not None:
             self._page("main_file_lost", f"{self.stream}: {main_file}")
+
+    def _unconfirmed(self, in_main: int) -> str | None:
+        """Words for rows still in memory that may be written after all; None if none can be. Review L2: after a late
+        COMMIT whose result is not known, in the late file. Slice 2b-9 (N1): `in_main` of them after a TX2 or TX9
+        COMMIT that took or may have taken, in the tenant file (also one that then left its path)."""
+        if not in_main and not self._late_unresolved:
+            return None
+        words = "not confirmed written"
+        if in_main:
+            words += f"; {in_main} may be in the tenant file (their COMMIT took or may have taken)"
+        if self._late_unresolved:
+            words += "; some may be in spool-late.db"
+        return words
 
     # ------------------------------------------------------------------ the file at the path (Q-927 (5))
     def _main_file_now(self) -> str | None:

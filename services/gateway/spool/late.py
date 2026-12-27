@@ -166,9 +166,9 @@ class LateWrites:
         field but `seq` and `key_id` equal to the late row's): settled as written, no late row, not lost. Anything else
         there (another result, or a row planted in the stopped file, whose chain is not checked here): the held outcome
         is still written late, so the store gets both and flags the id (4.2 F4, 7.4 step 2, residual F9); paged. Not
-        looked for: an outcome whose own COMMIT was unresolved (4.2 sends it to the late file with the same result; F7
-        trusts no read back), and a `corrupt` file (damaged); those are written late, and a file that cannot be read is
-        paged. True if any outcome was settled here."""
+        looked for: an outcome whose own COMMIT was unresolved, or took in a file that then left its path (4.2 sends it
+        to the late file with the same result; F7 trusts no read back), and a `corrupt` file (damaged); those are
+        written late, and a file that cannot be read is paged. True if any outcome was settled here."""
         ledger = self._ledger
         with ledger.mutex:
             ids = [(a, k, self._intents.get(a)) for a, k in self._kept.items()
@@ -193,7 +193,11 @@ class LateWrites:
                     ledger.in_flight.pop(audit_id, None)
             if same:
                 settled = True
-                self._page("outcome_in_main_file", f"{self.stream}: {audit_id}")
+                # Slice 2b-9 (M1 residual of the fix-check of #1112): say what is known and what is not.
+                self._page("outcome_in_main_file", f"{self.stream}: {audit_id}: the same row is in the stopped tenant "
+                                                   "file, so it is not written late; that row's chain is not checked "
+                                                   "here: if it was planted there, the result the gateway saw is in no "
+                                                   "file")
             elif body is not None:
                 self._page("outcome_differs_from_main_file", f"{self.stream}: {audit_id}: another result is in the "
                                                              "tenant file; the held one goes to the late file too")
@@ -243,10 +247,12 @@ class LateWrites:
             with contextlib.suppress(sqlite3.Error):
                 self._late_conn.close()
             self._late_conn = None
-        if first:  # review L2: after a COMMIT whose result is not known, some may be in the late file after all
-            how = "in memory, not confirmed written; some may be in spool-late.db" if self._late_unresolved else \
-                "in memory only"
-            self._page("late_file_refused", f"{self.stream}: {reason}; {waiting} rows {how}")
+        if first:  # review L2 and slice 2b-9 (N1): some may be in the late file, or in the tenant file, after all
+            with self._ledger.mutex:
+                in_main = len(self._kept_unknown) + self._buffer_unknown
+            how = self._unconfirmed(in_main)
+            self._page("late_file_refused", f"{self.stream}: {reason}; {waiting} rows " +
+                       (f"in memory, {how}" if how else "in memory only"))
 
     def _late_path(self) -> str:
         return os.path.join(self.directory, LATE_FILE_NAME)
@@ -423,6 +429,8 @@ class LateWrites:
         records = sum(row.kind == "record" for row in done)
         with ledger.mutex:
             unknown = len(self._kept_unknown & set(outcomes))
+            unknown_records = min(records, self._buffer_unknown)  # TX10 takes the buffer from the front, as TX9 did
+            self._buffer_unknown -= unknown_records
             for audit_id in outcomes:
                 self._forget(audit_id)
                 self._intents.pop(audit_id, None)
@@ -431,7 +439,11 @@ class LateWrites:
             self._late_written += len(done)
         detail = f"{self.stream}: {len(outcomes)} outcomes, {records} records"
         if unknown:
-            detail += f"; {unknown} after an unresolved COMMIT, so maybe also in the tenant file with the same result"
+            detail += f"; {unknown} after a COMMIT that took or may have taken, so maybe also in the tenant file with " \
+                      "the same result"
+        if unknown_records:  # slice 2b-9 (N1)
+            detail += f"; {unknown_records} records after a TX9 COMMIT that took or may have taken, so maybe also in " \
+                      "the tenant file"
         self._page("late_rows_written", detail)
 
     def _close_late(self) -> None:

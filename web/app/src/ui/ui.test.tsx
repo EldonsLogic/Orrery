@@ -48,6 +48,13 @@ describe('TextField', () => {
 });
 
 describe('Select and Checkbox', () => {
+  it('Select draws its own arrow, as far from the edge as its text, on the end side in both directions', () => {
+    const out = html(<Select label="l"><option>a</option></Select>);
+    expect(out).toMatch(/<\/select><svg[^>]*data-icon="chevronDown"/);
+    const css = readFileSync(join(__dirname, 'Select.module.css'), 'utf8');
+    expect(css).toMatch(/\.select \{[^}]*appearance: none/);
+    expect(css).toMatch(/\.arrow \{[^}]*inset-inline-end: var\(--space-1_5\)[^}]*pointer-events: none/);
+  });
   it('Select is a native select with the same wiring', () => {
     const out = html(
       <Select id="s" label="Terms" error="Pick one">

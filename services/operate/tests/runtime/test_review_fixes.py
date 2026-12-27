@@ -33,7 +33,7 @@ def test_two_tenants_interleaved_meter_and_budget_on_their_own_tenant():
     model_for = gateway_model_for(_router(meter, seen), est_input_tokens=10, est_output_tokens=10)
     runs = {}
     for tenant, user in (("t_acme", "u_a"), ("t_beta", "u_b")):
-        p = Principal(tenant, user, ("sales",), f"s_{tenant}")
+        p = Principal(tenant, user, ("sales",), f"s_{tenant}", f"tok_{user}", "human")
         loop = AgentLoop(model=model_for(p, f"run_{tenant}"), tools=FakeTools(),
                          allow=resolve_allowlist(DEFS, ("sales",)), limits=Limits(max_steps=4), clock=TickClock(),
                          ids=SequentialIds(), traces=MemoryTraceStore())
@@ -55,7 +55,8 @@ def test_two_tenants_interleaved_meter_and_budget_on_their_own_tenant():
 
 def test_port_bound_to_another_tenant_fails_closed():
     meter, seen = GatewayMeter(), []
-    port = gateway_model_for(_router(meter, seen))(Principal("t_beta", "u_b", ("sales",)), "r")
+    port = gateway_model_for(_router(meter, seen))(
+        Principal("t_beta", "u_b", ("sales",), "s_b", "tok_b", "human"), "r")
     loop = AgentLoop(model=port, tools=FakeTools(), allow=resolve_allowlist(DEFS, ("sales",)), limits=Limits(),
                      clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     r = loop.run(caller=CALLER, run_id="r", user_text="x")
@@ -71,7 +72,7 @@ def test_precheck_uses_request_size_and_cost_is_projected(env):
     meter, seen = GatewayMeter(), []
     meter.set_tenant_budget("t_acme", BudgetPolicy(max_total_tokens=5_000))
     port = gateway_model_for(_router(meter, seen), est_input_tokens=10, est_output_tokens=10)(
-        Principal("t_acme", "u_1", ("sales",)), "r")
+        Principal("t_acme", "u_1", ("sales",), "s1", "tok_1", "human"), "r")
     loop = AgentLoop(model=port, tools=FakeTools(), allow=resolve_allowlist(DEFS, ("sales",)), limits=Limits(),
                      clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     assert loop.run(caller=CALLER, run_id="r", user_text="x" * 30_000).stop_reason == "budget" and seen == []
@@ -158,7 +159,7 @@ class _Approvals:
 
 def _stream(rt, tenant="t_acme"):
     store = MemoryStore()
-    deps = Dependencies(verifier=_Verifier(Principal(tenant, "u_1", ("sales",), "s1")), runtime=rt,
+    deps = Dependencies(verifier=_Verifier(Principal(tenant, "u_1", ("sales",), "s1", "tok_1", "human")), runtime=rt,
                         approvals=_Approvals(), auditor=Auditor(store, rt), resolve_tenant=lambda h: tenant)
     body = json.dumps({"threadId": "th1", "runId": "r1", "messages": [{"id": "1", "role": "user", "content": "hi"}],
                        "state": {}, "tools": [], "context": [], "forwardedProps": {}}).encode()

@@ -10,6 +10,7 @@ from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, not
 
 from conftest import collect, make  # noqa: F401  (make is a fixture)
 from test_updates import KEY, ROLES, allow_all, note, notes, updates
+from test_updates_alerts import soon
 
 OWNER, BOSS, COLLEAGUE = "u_1", "u_2", "u_3"
 
@@ -33,7 +34,7 @@ class Company:
         deps, _ = make()
         deps.verifier.tokens["tok-x"] = Principal(tenant, user, roles, "s9")
         cfg = UpdatesConfig(feed=OutboxNotificationFeed(self.store, lambda t, e: None), cursor_key=KEY, authorize=allow_all,
-                            surface_roles=ROLES | {"agents": ("sales", "admin")})
+                            product_domain="example.test", surface_roles=ROLES | {"agents": ("sales", "admin")})
         answer = updates(deps, cfg=cfg, token="tok-x", data={"surfaces": list(surfaces)}, headers={"accept-language": locale})
         return notes(collect(answer)[0])
 
@@ -118,4 +119,5 @@ def test_a_notice_that_cannot_be_read_is_counted_and_the_next_one_arrives(make):
     lost = []
     feed = OutboxNotificationFeed(c.store, lambda t, e: None, on_alert=lambda *a: lost.append(a))
     shown = feed.read(Principal("t_acme", OWNER, ("sales",), "s1"), ("agents",), None, 10)
-    assert [n.kind for n in shown] == ["run_capped"] and lost == [("resolve_failed", "t_acme")]
+    assert [n.kind for n in shown] == ["run_capped"] and feed.resolve_failure_count == 1
+    assert soon(lambda: lost == [("resolve_failed", "t_acme")])

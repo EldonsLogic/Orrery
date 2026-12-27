@@ -87,7 +87,7 @@ Tenant-scoped audit events for the component-request lifecycle (the platform-lev
 | Type | When |
 |---|---|
 | `component_request.created` | A gap analysis stored a request |
-| `component_request.approved`, `component_request.rejected` | A reviewer decided (the approval record is re-verified by digest before use) |
+| `component_request.approved`, `component_request.rejected` | Approved: the second of two different approvers, one of them a founder, approved (the approval record is re-verified by digest before use). Rejected: one reviewer refused it |
 | `component_request.superseded` | A later gap-analysis run found the component in the library; data field `superseded_by` is the component id and version. Nobody edits the record |
 
 ### Amendment relationship (0.4.0, Q-308)

@@ -54,18 +54,18 @@ class PilotHost:
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
-        self._roles_of, self._inbox, self._clock, self._emit = self._ask.lookup(roles_of), inbox, clock, emit
+        self._inbox, self._clock, self._emit, roles_of = inbox, clock, emit, self._ask.lookup(roles_of)
         self._desk = Desk(SimpleNamespace(
-            defn=self.definition, is_practice=is_practice, tool_defs=tool_defs, service_of=service_of, grants=grants,
-            flags=flags, usage=usage, time_zone_of=time_zone_of, last_drafted=inbox.last_drafted,
-            now=lambda: datetime.fromtimestamp(clock(), timezone.utc)), self._ask)
+            defn=self.definition, is_practice=is_practice, roles_of=roles_of, tool_defs=tool_defs,
+            service_of=service_of, grants=grants, flags=flags, usage=usage, time_zone_of=time_zone_of,
+            last_drafted=inbox.last_drafted, now=lambda: datetime.fromtimestamp(clock(), timezone.utc)), self._ask)
         # places of their own: a system that hangs must not hide the switch, nor a switch that hangs the rest
         self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants, Bounded(call_timeout_s)))
         self._scheduler = Scheduler(
-            self._ask.lookup(tool_defs), self._roles_of, NoModel, clock, emit,
+            self._ask.lookup(tool_defs), roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
-            notifier=AppNotifier(self._ask.lookup(admins_of), self._roles_of, emit), tool_port=self._open,
+            notifier=AppNotifier(self._ask.lookup(admins_of), roles_of, emit), tool_port=self._open,
             own_drafts=frozenset({KIND}), store=store, on_alert=on_alert)
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
         self._turns: dict = {}                # agent id -> what it remembers from run to run
@@ -106,14 +106,9 @@ class PilotHost:
                 "trouble": self._trouble and explain(self._trouble, "", locale)}
 
     def drafts(self, who: Principal, schedule_id: str) -> list:
-        """Their drafts, when they still have the role; each says whether the agent is stopped right now."""
-        sch = self._scheduler.get(who, schedule_id)
-        try:
-            roles = tuple(self._roles_of(sch.tenant_id, sch.owner_id))
-        except Exception:
-            raise ScheduleRefused("roles_unavailable") from None
-        if sch.agent_role not in roles:
-            raise ScheduleRefused("owner_permission_lost")
+        """Their drafts, when they still have the role and may still read the data class the agent works with; each
+        says whether the agent is stopped right now."""
+        sch = self._scheduler.get_for_reading(who, schedule_id)
         stop = RunGate(self._kill, sch.tenant_id, gateway_agent_id(sch.id)).check(self._clock())
         return [d | {"agent_stopped": stop and stop[0]} for d in self._inbox.items(sch)]
 

@@ -103,11 +103,11 @@ def test_v030_sources_conflicts_and_open_points_are_recorded():
                  "instagram-platform/instagram-api-with-instagram-login/messaging-api"):
         assert base + page in DOC, page
     for needle in ("2026-12-24", "36 hours", "1000 bytes", "escaped", "UNVERIFIED which of the two",
-                   "ids are strings on the wire"):
+                   "ids are strings on the wire", "still revokes for its sender, its own repeat adds nothing"):
         assert needle in DOC, needle
     for needle in ("message_deletion", "whatever its time", "before it looks for the message", "never lifts a revoke",
                    "UTF-8", "is_echo", "MSG-017", "the channel of the account", "compared and keyed as text",
-                   "blank id names nobody"):
+                   "blank id names nobody", "an opt-out in such a message still revokes for its sender"):
         assert needle in RULES, needle
 
 

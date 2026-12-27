@@ -1,5 +1,6 @@
 """connector-messaging 0.3.0 (WEB-035, ADR-0149): Instagram through the connector's own entry points. Signature over the
 raw bytes, repeats and age, echoes, a person's withdrawal of a message in either arrival order, and the reply limits.
+And on every channel: a message id that names nothing, and the STOP beside it.
 Made-up data and test accounts only."""
 import copy
 import hashlib
@@ -9,7 +10,7 @@ import sqlite3
 
 import pytest
 
-from msg_world import FB_PSID, NOW, OTHER, T, World, fx
+from msg_world import FB_PSID, INBOUND, NOW, OTHER, SMS_NUMBER, T, WA_NUMBER, World, fx
 from messaging_connector import Refused, withdrawal
 from messaging_connector.contract import inbound_dedup_key, instant, schema_ok, withdrawal_mark
 from messaging_connector.durable import DurableStore, StoreUnavailable
@@ -17,6 +18,7 @@ from messaging_connector.send import auto_reply_refusal
 
 CAP_IG, REPLY = fx("capability-instagram"), fx("send-instagram-reply")
 ACCOUNT, IGSID, REF = CAP_IG["credentialCheck"]["providerAccountId"], "880000000000060", "ca_ig_test_1"
+SOMEBODY = "880000000000099"                              # never wrote before
 MIN, HOUR = 60 * 1000, 3600 * 1000
 NOW_MS = int(NOW.timestamp() * 1000)
 
@@ -41,6 +43,16 @@ def body(*items):
 
 def post(w, *items):
     return w.post_meta(body(*items), endpoint="meta-ig")
+
+
+META = {"instagram": ("instagram", "meta-ig", ACCOUNT, IGSID), "messenger": ("page", "meta-fb", "100200300500", FB_PSID)}
+
+
+def meta_post(w, channel, entry_id, **kw):
+    obj, endpoint, ours, person = META[channel]
+    sent = {**body(item(**{"sender": person, "recipient": ours, **kw})), "object": obj}
+    sent["entry"][0]["id"] = entry_id
+    return w.post_meta(sent, endpoint=endpoint)
 
 
 def withdraw(w, mid="ig_mid.1", **kw):
@@ -164,6 +176,259 @@ def test_v030_an_instagram_stop_revokes_and_no_opt_in_can_grant(w):
     assert len([r for r in mine if r["channel"] == "instagram"]) == 8
     assert {r["purpose"] for r in mine if r["channel"] != "instagram"} == {"marketing"}
     assert refused(w.send, reply(w)) == "MSG-006"
+
+
+# --- a message id that names nothing, on every channel --------------------------------------------------------------
+MISSING = object()
+NO_ID = [MISSING, None, "", " \t", 0, ["ig_mid.1"], True, 1234.0, {"id": "x"}]
+PERSON = {"instagram": IGSID, "messenger": FB_PSID, "whatsapp": WA_NUMBER, "sms": SMS_NUMBER}
+STRANGER = {"instagram": SOMEBODY, "messenger": SOMEBODY, "whatsapp": "+966500000098", "sms": "+966500000098"}
+every_channel = pytest.mark.parametrize("channel", list(PERSON))
+no_id = pytest.mark.parametrize("bad", NO_ID)
+
+
+def without_id(w, channel="instagram", bad=None, at=NOW_MS - MIN, notified=NOW_MS, sender=None, **message):
+    """One message whose id is ``bad``. ``at`` is in milliseconds; an SMS of this provider carries no time."""
+    sender = PERSON[channel] if sender is None else sender
+    if channel in META:
+        obj, endpoint, ours, _ = META[channel]
+        one = item(bad, ts=at, sender=sender, recipient=ours, **message)
+        holder, key = one["message"], "mid"
+        send = lambda: w.post_meta({"object": obj, "entry": [{"id": ours, "time": notified, "messaging": [one]}]},
+                                   endpoint=endpoint)
+    elif channel == "whatsapp":
+        one = holder = {**w.wa_text(message["text"], mid=bad, sender=sender),
+                        "timestamp": str(at // 1000) if isinstance(at, int) else at}
+        if "quick_reply" in message:
+            one.update(type="button", button={"text": message["text"], "payload": message["quick_reply"]["payload"]})
+        key, send = "id", lambda: w.post_meta(w.wa_body([one]))
+    else:
+        one = holder = {"type": "message", "id": bad, "from": sender, "text": message["text"],
+                        **({"timestamp": at} if isinstance(at, str) else {})}
+        key, send = "id", lambda: w.post_sms({"accountId": "SMSTEST0001", "events": [one]})
+    if bad is MISSING:
+        del holder[key]
+    return send()
+
+
+def revoked(w, channel, handle):
+    reg = w.conn.registry
+    contact = reg.contact_by_handle.get((T, channel, reg.handle_key(channel, handle)))
+    return {(r["channel"], r["country"], r["purpose"]) for r in w.conn.ledger.records
+            if contact and r["contactRef"] == contact and r["state"] == "revoked"}
+
+
+def kept(w):
+    """Everything a repeat must leave as it is."""
+    reg, db = w.conn.registry, w.conn.durable._db
+    return copy.deepcopy([w.conn.ledger.records, reg.inbound, reg.conversations, reg.contacts, reg.keyword_match,
+                          *(db.execute("SELECT * FROM " + t).fetchall() for t in ("dedup", "stop_evidence", "parked"))])
+
+
+def sources(w, channel):
+    """The records of STOPs without an id: the made-up world holds one WhatsApp message of its own."""
+    return [m for m in w.conn.registry.inbound.values() if m["channel"] == channel and m["messageId"] != INBOUND["messageId"]]
+
+
+@every_channel
+@no_id
+def test_v030_a_message_without_a_usable_id_is_refused_on_every_channel(w, channel, bad):
+    """Two people, one account, both ids name nothing: neither message is taken for a repeat of the other."""
+    before = kept(w)
+    for person in (PERSON[channel], STRANGER[channel]):
+        r = without_id(w, channel, bad, sender=person, text="words")
+        assert (r.http, r.objects, r.drops) == (200, [], ["MSG-013"]) and kept(w) == before
+        assert w.conn.alerts[-1]["code"] == "MSG-013" and w.conn.audit_log[-1]["event"] == "webhook.dropped"
+
+
+@every_channel
+@no_id
+@pytest.mark.parametrize("words", [{"text": "STOP"}, {"text": "إلغاء"},
+                                   {"text": "My name is Huda", "quick_reply": {"payload": "STOP"}}])
+def test_v030_a_stop_without_a_usable_message_id_still_revokes_for_its_sender(w, channel, bad, words):
+    """The id names the message; the STOP is about the person. The message itself is dropped as any other without an id."""
+    if channel == "sms":
+        words = {"text": words["text"].replace("My name is Huda", "الغاء الاشتراك")}      # an SMS has no buttons
+    person = STRANGER[channel]
+    r = without_id(w, channel, bad, sender=person, **words)
+    assert (r.http, r.objects, r.drops) == (200, [], ["MSG-013"]) and [a["code"] for a in w.conn.alerts] == ["MSG-013"]
+    assert w.conn.audit_log[-1]["event"] == "webhook.dropped" and w.conn.audit_log[-1]["tenantId"] == T
+    assert len(revoked(w, channel, person)) == 8 + 3 * 4
+    (source,) = sources(w, channel)
+    assert schema_ok(source) and source["content"]["flags"] == ["opt_out_keyword"]
+    contact = w.conn.registry.conversations[(T, source["conversationId"])]["contactRef"]
+    revokes = [c for c in w.conn.ledger.records if c["contactRef"] == contact]
+    assert {c["sourceMessageId"] for c in revokes} == {source["messageId"]}
+    assert not {"text", "payload"} & set(source["content"])
+    assert "message.received" not in [a["event"] for a in w.conn.audit_log]
+    assert words["text"] not in json.dumps([source, w.conn.audit_log, w.conn.alerts, revokes], ensure_ascii=False)
+    before = kept(w)
+    w.tick(minutes=5)
+    assert without_id(w, channel, bad, sender=person, **words).drops == ["MSG-013"] and kept(w) == before
+
+
+def test_v030_after_a_stop_without_an_id_nothing_goes_out_to_that_person(w):
+    post(w, item(text="hi"))
+    assert w.send(reply(w))["messageId"]
+    without_id(w, text="STOP")
+    assert refused(w.send, reply(w, idempotencyKey="01J8ZK3QW5V6X7Y8Z9A0B1C261")) == "MSG-006"
+    assert conv(w)["windowOpenUntil"] == "2026-01-02T11:59:00Z"      # the STOP itself opens and moves nothing
+
+
+@every_channel
+@pytest.mark.parametrize("at,why", [(NOW_MS - MIN, None), (None, "missing"), ("soon", "malformed"),
+                                    (1000000000000, "implausible")])
+def test_v030_two_stops_without_an_id_are_never_one(w, channel, at, why):
+    """Two people, the same words, the same time, or none: each STOP counts, whatever else came without an id."""
+    without_id(w, channel, at=at, text="words", sender=STRANGER[channel])
+    for person in (STRANGER[channel], PERSON[channel]):
+        assert "MSG-013" in without_id(w, channel, at=at, text="STOP", sender=person).drops
+        assert len({k for k in revoked(w, channel, person) if k[0] == channel}) == 8
+    found = sources(w, channel)
+    assert len({m["webhook"]["dedupKey"] for m in found}) == 2 and all(schema_ok(m) for m in found)
+    assert {m.get("providerTimeRejected") for m in found} == {why if channel != "sms" or at == "soon" else None}
+
+
+def opt_in_on_whatsapp(w, at, number=WA_NUMBER):
+    """The keyword grants marketing in the number's country."""
+    r = w.post_meta(w.wa_body([w.wa_text("yes offers", mid="wamid.in", sender=number, ts=str(int(at.timestamp())))]))
+    assert r.drops == [] and len(r.objects) == 1
+
+
+def may_market(w, contact="ct_0042"):
+    mine = [r for r in w.conn.ledger.records if (r["contactRef"], r["channel"], r["country"], r["purpose"])
+            == (contact, "whatsapp", "SA", "marketing")]
+    return bool(mine) and mine[-1]["state"] == "granted"
+
+
+@pytest.fixture
+def later(w):
+    w.tick(days=60)                                       # past the consent records of the made-up world
+    return w
+
+
+@pytest.mark.parametrize("channel", ["messenger", "whatsapp"])       # ct_0042 writes on both
+@pytest.mark.parametrize("at", ["its own", None, "soon", 1000000000000])
+@pytest.mark.parametrize("minutes", [1, 10])                         # inside and outside the allowed clock skew
+def test_v030_a_stop_without_an_id_counts_again_after_the_persons_own_opt_in(later, channel, at, minutes):
+    """Without an id or a usable time the second STOP looks like the first one's repeat. It still counts."""
+    w = later
+    now = lambda: int(w.clock[0].timestamp() * 1000)
+    stop = lambda: without_id(w, channel, text="STOP", at=now() if at == "its own" else at)
+    stop()
+    assert not may_market(w)
+    w.tick(minutes=minutes)
+    opt_in_on_whatsapp(w, w.clock[0])
+    assert may_market(w)
+    w.tick(minutes=minutes)
+    stop()
+    assert not may_market(w)
+
+
+def test_v030_an_sms_stop_without_an_id_counts_again_for_everybody_with_that_number(later):
+    """The opt-in may be another contact's: one number, one contact on SMS and one on WhatsApp."""
+    w, number = later, "+966500000097"
+    w.conn.registry.add_contact(T, "ct_s", "sms", number, "SA")
+    w.conn.registry.add_contact(T, "ct_w", "whatsapp", number, "SA")
+    without_id(w, "sms", text="STOP", sender=number)
+    w.tick(minutes=10)
+    opt_in_on_whatsapp(w, w.clock[0], number)
+    assert may_market(w, "ct_w")
+    w.tick(minutes=10)
+    without_id(w, "sms", text="STOP", sender=number)
+    assert not may_market(w, "ct_w")
+
+
+@pytest.mark.parametrize("channel", ["messenger", "whatsapp"])
+def test_v030_an_old_stop_without_an_id_does_not_end_a_later_opt_in(later, channel):
+    """Its own time says that it is the older one (rule 16), also long after the repeat list is emptied."""
+    w = later
+    sent = int(w.clock[0].timestamp() * 1000)
+    without_id(w, channel, text="STOP", at=sent)
+    w.tick(minutes=10)
+    opt_in_on_whatsapp(w, w.clock[0])
+    for hours in (1, 24 * 30):
+        w.tick(hours=hours)
+        w.conn.purge()
+        without_id(w, channel, text="STOP", at=sent)
+        assert may_market(w)
+
+
+def test_v030_an_opt_in_sent_between_two_stops_without_id_or_time_lifts_nothing(later):
+    """The opt-in is delivered after both. The time of the notification tells the second STOP from the first."""
+    w = later
+    stop = lambda: without_id(w, "messenger", text="STOP", at=None, notified=int(w.clock[0].timestamp() * 1000))
+    stop()
+    w.tick(minutes=5)
+    between = w.clock[0]
+    w.tick(minutes=5)
+    stop()
+    opt_in_on_whatsapp(w, between)
+    assert not may_market(w)
+
+
+@every_channel
+def test_v030_a_failure_while_a_stop_without_an_id_is_applied_is_finished_by_the_repeat(w, monkeypatch, channel):
+    fail_once(monkeypatch, w.conn.ledger, "append", lambda rec, *_: rec["country"] == "QA")
+    stop = lambda: without_id(w, channel, text="STOP", at=None, sender=STRANGER[channel])
+    broken = stop()
+    assert broken.http == 500 and broken.objects == []
+    again = stop()
+    assert (again.http, again.objects) == (200, []) and again.drops == ["MSG-013"]
+    assert len(revoked(w, channel, STRANGER[channel])) == 20 and len(sources(w, channel)) == 1
+
+
+@every_channel
+@no_id
+@pytest.mark.parametrize("words", [{"text": "yes offers"}, {"text": "نعم عروض"}, {"text": "START"},
+                                   {"text": "words", "quick_reply": {"payload": "yes offers"}}])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_v030_a_word_that_gives_consent_opens_nothing_without_a_message_id(w, channel, bad, words, stopped):
+    if stopped:
+        without_id(w, channel, text="STOP")
+        w.tick(minutes=5)
+    before = kept(w)
+    for person in (PERSON[channel], STRANGER[channel]):
+        r = without_id(w, channel, bad, sender=person, at=NOW_MS + stopped * 4 * MIN, **words)
+        assert (r.http, r.objects, r.drops) == (200, [], ["MSG-013"]) and kept(w) == before
+
+
+@every_channel
+@pytest.mark.parametrize("nobody", ["", 0, "the account"])
+def test_v030_a_stop_without_an_id_from_nobody_or_from_the_account_itself_revokes_nothing(w, channel, nobody):
+    if nobody == "the account":
+        nobody = META[channel][2] if channel in META else "SMSTEST0001"
+    before = kept(w)
+    r = without_id(w, channel, text="STOP", sender=nobody)
+    assert (r.http, r.objects) == (200, []) and len(r.drops) == 1 and kept(w) == before
+
+
+def test_v030_a_deleted_or_marked_item_without_an_id_is_no_stop(w):
+    before = kept(w)
+    for mark in ("is_deleted", "is_echo", "is_self"):
+        assert without_id(w, text="STOP", **{mark: True}).drops == ["MSG-013"] and kept(w) == before
+
+
+@pytest.mark.parametrize("channel", ["whatsapp", "sms"])
+def test_v030_a_delivery_notice_without_a_usable_id_is_refused_and_the_good_one_beside_it_counts(w, channel):
+    account = "ca_wa_test_1" if channel == "whatsapp" else "ca_sms_test_1"
+    w.conn.durable.register_send("msg_ours_1", T, channel, account, "71", "2026-01-01T11:59:00Z")
+    before = kept(w)
+    if channel == "whatsapp":
+        notices = [{"id": x, "status": "delivered", "timestamp": str(NOW_MS // 1000)} for x in (*NO_ID[1:], 71)]
+        r = w.post_meta(w.wa_body(statuses=notices))
+    else:
+        notices = [{"type": "status", "id": "ev", "messageId": x, "status": "delivered"} for x in (*NO_ID[1:], 71)]
+        r = w.post_sms({"accountId": "SMSTEST0001", "events": notices})
+    assert r.http == 200 and r.drops == ["MSG-013"] * len(NO_ID[1:]) and [o["messageId"] for o in r.objects] == ["msg_ours_1"]
+    assert kept(w)[-1] == before[-1] == []                # nothing without an id is parked
+
+
+@pytest.mark.parametrize("channel", ["whatsapp", "sms"])
+def test_v030_a_number_and_its_text_are_one_message_on_every_channel(w, channel):
+    assert len(without_id(w, channel, 71, text="hi").objects) == 1
+    again = without_id(w, channel, "71", text="hi")
+    assert (again.objects, again.drops) == ([], [])
 
 
 # --- a person withdraws a message --------------------------------------------------------------------------------

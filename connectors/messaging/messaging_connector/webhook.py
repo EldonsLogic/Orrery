@@ -14,8 +14,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from .contract import (FUTURE_SKEW_SECONDS, Refused, inbound_dedup_key, instant, iso, parse_provider_time,
-                       require_schema, status_dedup_key, withdrawal_mark)
+from .contract import (FUTURE_SKEW_SECONDS, Refused, canonical, inbound_dedup_key, instant, iso, parse_provider_time,
+                       require_schema, sha, status_dedup_key, withdrawal_mark)
 from .consent import head_of, standing_revoke
 from .durable import StoreUnavailable
 from .sanitise import sanitise, scrub
@@ -67,12 +67,18 @@ def _clean(value):
 
 
 def _id(value):
-    """An id of a Page or Instagram item, always as text, so 1234 and "1234" are one account, one person and one message
+    """An id in a provider's body, always as text, so 1234 and "1234" are one account, one person and one message
     in every comparison and key (rule 53). A missing, null or blank id (empty, or only white space) is None and names
     nobody, so two messages without an id are never one message; anything else is MALFORMED."""
     if value is None or isinstance(value, str):
         return _clean(value) if value and value.strip() else None
     return str(value) if type(value) is int and value > 0 else MALFORMED   # a boolean is no int here
+
+
+def _message_id(value):
+    """The id of a message on any channel, as text, or None when it names no message: missing, null, blank or no id."""
+    found = _id(value)
+    return None if found is MALFORMED else found
 
 
 def _events_meta(body):
@@ -112,7 +118,7 @@ def _events_meta_object(body):
                 yield {"type": "unknown"}
                 continue
             for m in items:
-                yield from _page_item(m, obj, _id(entry.get("id")))
+                yield from _page_item(m, obj, _id(entry.get("id")), entry.get("time"))
     else:
         yield {"type": "unknown"}
 
@@ -138,8 +144,9 @@ def _wa_change(change):
         label, payload = _wa_button(m)
         is_button = isinstance(label, str) or isinstance(payload, str)   # a payload alone still revokes (review M1)
         ctype = "text" if is_text else "button_reply" if is_button else "unsupported"
-        yield {"type": "message", "account": account, "eventId": _clean(m.get("id")),
-               "providerMessageId": _clean(m.get("id")), "from": _clean(m.get("from")), "raw": m.get("timestamp"),
+        mid = _message_id(m.get("id"))
+        yield {"type": "message", "account": account, "eventId": mid,
+               "providerMessageId": mid, "from": _clean(m.get("from")), "raw": m.get("timestamp"),
                "text": text if is_text else (label if isinstance(label, str) else "") if is_button else None,
                "contentType": ctype,
                "payload": payload if ctype == "button_reply" else None}
@@ -147,7 +154,7 @@ def _wa_change(change):
         if not isinstance(st, dict):
             yield {"type": "unknown"}
             continue
-        sid, status = _clean(st.get("id")), st.get("status")
+        sid, status = _message_id(st.get("id")), st.get("status")
         yield {"type": "status", "account": account, "providerMessageId": sid,
                "status": WA_STATUS.get(status) if isinstance(status, str) else None, "raw": st.get("timestamp"),
                "eventId": "%s:%s" % (sid, _clean(status))}
@@ -177,15 +184,15 @@ def _quick_reply_payload(msg):
     return _clean(qr["payload"]) if isinstance(qr, dict) and isinstance(qr.get("payload"), str) else None
 
 
-def _page_item(m, obj, entry_id):
+def _page_item(m, obj, entry_id, notified):
     """One messaging item of a Page or an Instagram account (0.3.0: the same shape, with the marks below)."""
     if not isinstance(m, dict):
         yield {"type": "unknown"}
         return
     account = _id(m["recipient"].get("id")) if isinstance(m.get("recipient"), dict) else None
     sender = _id(m["sender"].get("id")) if isinstance(m.get("sender"), dict) else None
-    mid = _id(m["message"].get("mid")) if isinstance(m.get("message"), dict) else None
-    if MALFORMED in (account, sender, entry_id, mid):
+    mid = _message_id(m["message"].get("mid")) if isinstance(m.get("message"), dict) else None
+    if MALFORMED in (account, sender, entry_id):
         yield {"type": "unknown"}
         return
     msg = m["message"] if obj == "instagram" and isinstance(m.get("message"), dict) else {}
@@ -206,10 +213,11 @@ def _page_item(m, obj, entry_id):
         yield {"type": "message", "account": account, "eventId": mid,
                "providerMessageId": mid, "from": sender, "raw": m.get("timestamp"),
                "text": _clean(msg.get("text")) if has_text else None,
-               "contentType": "text" if has_text else "unsupported", "optOutOnly": _quick_reply_payload(msg)}
+               "contentType": "text" if has_text else "unsupported", "optOutOnly": _quick_reply_payload(msg),
+               "notified": notified}
     elif obj == "page" and isinstance(m.get("delivery"), dict) and isinstance(m["delivery"].get("mids"), list):
         for mid in m["delivery"]["mids"]:
-            mid = _id(mid)              # a malformed one is refused on its own (MSG-013)
+            mid = _message_id(mid)      # a bad one is refused on its own (MSG-013)
             yield {"type": "status", "account": account, "providerMessageId": mid, "status": "delivered",
                    "raw": m.get("timestamp"), "eventId": "%s:delivered" % mid}
     else:
@@ -223,12 +231,13 @@ def _events_sms(body):
         if not isinstance(e, dict) or e.get("type") not in ("message", "status"):
             yield {"type": "unknown"}
         elif e["type"] == "message":
-            yield {"type": "message", "account": account, "eventId": _clean(e.get("id")),
-                   "providerMessageId": _clean(e.get("id")), "from": _clean(e.get("from")), "raw": e.get("timestamp"),
+            mid = _message_id(e.get("id"))
+            yield {"type": "message", "account": account, "eventId": mid,
+                   "providerMessageId": mid, "from": _clean(e.get("from")), "raw": e.get("timestamp"),
                    "text": _clean(e.get("text")), "contentType": "text" if isinstance(e.get("text"), str) else "unsupported"}
         else:
             status = e.get("status")
-            yield {"type": "status", "account": account, "providerMessageId": _clean(e.get("messageId")),
+            yield {"type": "status", "account": account, "providerMessageId": _message_id(e.get("messageId")),
                    "status": SMS_STATUS.get(status) if isinstance(status, str) else None, "raw": e.get("timestamp"),
                    "eventId": _clean(e.get("id"))}
 
@@ -367,11 +376,12 @@ def _tenant_event(conn, tenant, cap, method, ev, now):
     except Refused:
         # fail towards revoking (0.2.0, ADR-0123): an opt-out with a missing or malformed time is still recorded,
         # undated; a deletion is honoured whatever its time (rule 49); every other such event is dropped (rule 27)
-        if ev["type"] != "message_deletion" and (
-                ev["type"] != "message" or "opt_out_keyword" not in _content(ev, cap, None)[0]["flags"]):
+        if ev["type"] != "message_deletion" and not _opts_out(ev, cap):
             raise Refused("bad_timestamp")
         sent_at, rejected = None, "missing" if ev.get("raw") is None else "malformed"
     if not isinstance(ev.get("eventId"), str) or not isinstance(ev.get("providerMessageId"), str):
+        if _opts_out(ev, cap):     # the message is dropped, its sender's STOP counts (rule 53)
+            _message(conn, tenant, cap, method, ev, sent_at, now, rejected)
         raise Refused("MSG-013")
     # an id outside the contract's pattern is replaced by its hash, so a signed STOP is never lost to its id format;
     # dedup keeps using the raw event id, which is what the provider resends
@@ -382,6 +392,10 @@ def _tenant_event(conn, tenant, cap, method, ev, now):
     if ev["type"] == "message_deletion":
         return record_deletion(conn, tenant, cap, method, ev, now, rejected)
     return _message(conn, tenant, cap, method, ev, sent_at, now, rejected)
+
+
+def _opts_out(ev, cap):
+    return ev["type"] == "message" and "opt_out_keyword" in _content(ev, cap, None)[0]["flags"]
 
 
 def _content(ev, cap, opt_in_keywords):
@@ -408,6 +422,23 @@ def _safe_id(value):
     if re.fullmatch(r"[A-Za-z0-9_.:=+/-]{1,128}", value):
         return value
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _stop_id(conn, tenant, channel, content, ev, dated):
+    """Our own id for an opt-out without a usable message id: a hash of its sender, words and time. So it is never
+    taken for a repeat of another message, and its own repeat adds nothing. Without a usable time, Meta's time of the
+    notification and the last own opt-in of whoever holds the number stand in, so after that opt-in it counts again."""
+    reg, handle = conn.registry, ev["from"]
+    hkey = reg.handle_key(channel, handle)
+    times = [ev.get("raw")] if dated else [ev.get("raw"), ev.get("notified")]
+    parts = [hkey, content["contentHash"], *(t if isinstance(t, (str, int, float)) else None for t in times)]
+    if not dated:
+        holders = {reg.contact_by_handle.get((tenant, channel, hkey)),
+                   *reg.contacts_with_number(tenant, channel, handle)}
+        parts.append([r["consentId"] for r in conn.ledger.records
+                      if r["tenantId"] == tenant and r["contactRef"] in holders
+                      and (r["state"], r["capturedBy"]) == ("granted", "contact")][-1:])
+    return sha(canonical(["opt-out without a message id", *parts]))
 
 
 def _age_refusal(cap, sent_at, now):
@@ -441,12 +472,20 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
     hkey = reg.handle_key(channel, handle)
     if (ref, hkey) in reg.staff:
         raise Refused("MSG-010")   # rule 3: a staff binding is never a customer contact on the same account
+    no_id = "raw_event_id" not in ev   # only an opt-out comes here without a message id
     content, matched = _content(ev, cap, reg.opt_in_keywords.get(tenant))
     flags = content["flags"]
     opt_out = "opt_out_keyword" in flags
-    dkey = inbound_dedup_key(cap["connectorId"], ref, ev["raw_event_id"])
+    event_id = _stop_id(conn, tenant, channel, content, ev, sent_at is not None) if no_id else ev["raw_event_id"]
+    dkey = inbound_dedup_key(cap["connectorId"], ref, event_id)
     if opt_out and sent_at is not None and _implausible(conn, cap, sent_at, dkey, now):
         sent_at, rejected = None, "implausible"   # Low b (0.2.0, ADR-0123): revoked undated, never skipped as stale
+        if no_id:
+            event_id = _stop_id(conn, tenant, channel, content, ev, False)
+            dkey = inbound_dedup_key(cap["connectorId"], ref, event_id)
+    if no_id:                      # the record that the revokes name: hash and flags, no words
+        ev = dict(ev, eventId=event_id, providerMessageId=event_id)
+        content = {**{k: v for k, v in content.items() if k not in ("text", "payload")}, "type": "unsupported"}
     age = _age_refusal(cap, sent_at, now)
     if age and not opt_out:
         raise Refused(age)         # rule 25; an opt-out is still processed as a revoke
@@ -483,7 +522,7 @@ def _message(conn, tenant, cap, method, ev, sent_at, now, rejected=None):
         # two nor a restart that lost the in-memory ledger can turn a provider retry into a lost STOP (review M6);
         # its revokes are keyed on the provider event, so a repeat appends nothing new
         seen = conn.durable.seen_inbound(dkey)
-        obj = _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now)
+        obj = _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now, not no_id)
         conn.durable.claim_inbound(dkey, received)
         return None if seen else obj
     if not conn.durable.claim_inbound(dkey, received):
@@ -504,7 +543,7 @@ def _earlier_record(reg, tenant, new):
                  and m["content"]["contentHash"] == new["content"]["contentHash"]), None)
 
 
-def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now):
+def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_out, matched, now, handed_on=True):
     reg, channel = conn.registry, cap["channel"]
     # both looked up again here: another delivery may have made the contact, or this record of a STOP, in the meantime
     known = reg.contact_by_handle.get((tenant, channel, reg.handle_key(channel, handle)))
@@ -526,7 +565,9 @@ def _record_message(conn, tenant, cap, msg, contact, handle, sent_at, age, opt_o
             conv["windowOpenUntil"] = iso(t + timedelta(hours=cap["serviceWindowHours"]))
     if conn.durable.is_withdrawn(withdrawal_mark(cap["channelAccountRef"], msg["providerMessageId"], handle)):
         erase(reg, tenant, cap, msg)   # rule 50: its deletion came first
-    conn.audit("message.received", tenant, {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
+    if handed_on:                  # a dropped message is never announced; its STOP is, by the consent events
+        conn.audit("message.received", tenant,
+                   {"messageId": msg["messageId"], "contentHash": chash, "channel": channel})
     if opt_out:
         conn.durable.keep_stop_evidence(dkey, received)   # every opt-out, dated or not (rule 37, Low b)
         # every contact of the tenant holding this number, on either numbered channel, is revoked (review H2)

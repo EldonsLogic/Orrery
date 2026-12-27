@@ -890,6 +890,7 @@ def test_a_newer_list_that_moves_the_registered_domain_gives_no_second_allowance
     wait = timedelta(hours=22)  # the clock of the send is an hour ahead of the check
     assert [campaign(w, provider, n, later) for n in (name, sibling) for later in (timedelta(0), wait)] == [("EML-007", 0)] * 4
     assert send(w, domain=name) is None and send(w, domain=sibling, idempotencyKey=next(KEYS)) is None  # invoices go on
+    assert campaign(w, provider, name, timedelta(hours=23)) == ("EML-007", 0)  # a day after the check, to the second
     assert campaign(w, provider, name, DAY) == (None, 3)
 
 
@@ -901,7 +902,11 @@ def test_a_name_that_joins_before_the_old_one_is_checked_again_shares_its_allowa
     provider = SandboxProvider()
     assert campaign(w, provider, old) == (None, 3)
     renewed(**change)
-    assert w.verified(sibling)["warmupDomain"] != before
+    after = w.verified(sibling)["warmupDomain"]
+    assert after != before
+    for name in (old, sibling):  # each mail counts at both places
+        limits = send_limits(w.store, from_domain(w, base(mode="campaign_batch"), name), CONFIG["clock"]())
+        assert {scope: n for scope, _, n in limits if scope[0] == "warmup_domain"} == {("warmup_domain", T, p): 4 for p in (before, after)}
     assert campaign(w, provider, sibling) == ("EML-007", 1) and campaign(w, provider, old) == ("EML-007", 0)
     assert send(w, domain=old) is None and send(w, domain=sibling, idempotencyKey=next(KEYS)) is None  # invoices go on
     assert campaign(w, provider, sibling, DAY) == (None, 3) and campaign(w, provider, old, DAY) == ("EML-007", 1)

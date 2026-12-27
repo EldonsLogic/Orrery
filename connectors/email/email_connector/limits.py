@@ -34,8 +34,9 @@ def _domain_warmup(store, send, now):
 
     When a newer public suffix list has moved that parent for one name (``warmup_moves``), the tenant's names at the
     old and at the new place send no campaign for a day: by then every mail counted before the move is a day old.
-    Until that name is checked again its parent is still the old one, so one parent lies under another, which one list
-    never says. A mail then counts for both, under the lowest number of both.
+    Until that name is checked again its parent is still the old one, so one parent can lie under another. A list can
+    say so by itself too (a private ending under a domain that a company owns). A mail then counts for both, under the
+    lowest number of both.
     """
     tenant, name = send["tenantId"], send["fromDomain"].lower()
     own = store.get("domains", (tenant, send["senderDomainRef"]))

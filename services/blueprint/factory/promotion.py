@@ -53,7 +53,7 @@ REVIEW_KEYS = {"draft", "manifest_sha256", "files_sha256"}
 REVIEWER_ROLE = "component_reviewer"                 # `factory.review` maps to this role only (Q-470)
 MAX_DRAFT_JSON_BYTES = 256_000
 # What must still be true of the approval. Not the seal or key id: a reseal under a new key changes both, not the approval.
-APPROVAL_KEYS = ("id", "version", "draft_digest", "approved_by", "approved_at")
+APPROVAL_KEYS = ("id", "version", "draft_digest", "approved_by", "approved_at", "decided_by_event")
 STALE_TMP_SECONDS = 3600
 
 

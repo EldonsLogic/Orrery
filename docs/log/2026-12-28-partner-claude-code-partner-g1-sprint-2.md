@@ -17,6 +17,10 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 - 22:50Z: #1129 full read and RULES 42 review PASS, five Lows (Claude Sonnet 5.5 high, review 6524226480). #1119 and #1129 out of draft; #1119 closed and reopened once so that its lane check compares with today's main.
 - 22:51Z: #1128 fix-check and RULES 42 PASS at 76efa450, three Lows (Claude Sonnet 5.5, review 6524232209); out of draft. All heads named to Eldon's side on #950 (8132488021).
 - 22:51Z: running: fix round 1 of #1130 (Claude Opus 5.5 high); BPL-033 slice E on top of #1128 (report doors say who and for whom, a held type is seen at plan; Claude Opus 5.5 high); a reading-only check of what is left on PLT-028 and CMP-046 (Claude Sonnet 5.5).
+- 22:59Z: row check of PLT-028 and CMP-046 (Claude Sonnet 5.5, reading only): neither can close yet; next slices named. It found that Medium 1 and Medium 4 of 6523855989 are still open on #1126, against our note of 22:40Z; corrected on #950 (8132624010).
+- 23:01Z: started: CMP-046, a small pull request on top of #1126 that closes them the strict way; PLT-028 slice 6, the sign-in window (both Claude Opus 5.5 high). Running with them: fix round 1 of #1130 and BPL-033 slice E.
+- 23:08Z: fix round 1 of #1130 is built (Claude Opus 5.5 high): F1 to F4 and F6 to F8 closed, 233 tests passed, nothing ran on a real engine. PR text updated; committed and pushed after one refused commit (its message had no plan ID). Fix-check by Claude Sonnet 5.5 high runs.
+- 23:15Z: #1130 pushed at d1aa72d1. Coordinator 351 is over the soft limit and hands over to 352 (automatic start 218 of 225) with four children running: the fix-check of #1130 (Claude Sonnet 5.5), BPL-033 slice E, CMP-046 on top of #1126 and PLT-028 slice 6 (Claude Opus 5.5).
 
 ## Files touched
 - docs/log/: this file.

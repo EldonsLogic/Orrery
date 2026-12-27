@@ -237,8 +237,12 @@ class PinRegistry:
         return pack
 
     def _accepts(self, tenant_id, country, pack) -> None:
-        """The company's own settings of today must still be allowed by the pack (the loader's override rules)."""
-        _need(_read(self.settings.accepted, tenant_id, country, pack) is True, "overrides_not_allowed")
+        """The company's own settings of today must still be allowed by the pack (the loader's override rules). Only a
+        plain False says that they are not; a roll-back ends for the company on that answer (Q-980), so any other one
+        is an unreadable store."""
+        fits = _read(self.settings.accepted, tenant_id, country, pack)
+        _need(isinstance(fits, bool), "registry_unavailable")
+        _need(fits, "overrides_not_allowed")
 
     def _replay(self, request_id, fingerprint):
         prior = _read(self.store.get_request, request_id)

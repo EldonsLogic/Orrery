@@ -135,18 +135,20 @@ def test_another_pack_under_the_same_version_number_is_refused(r, back):
 
 # --- the company's own settings ----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("answer", [False, None, "yes", 1])
-def test_settings_the_target_does_not_allow_stop_a_move_until_they_change(r, answer):
+@pytest.mark.parametrize("answer, code", [(False, "overrides_not_allowed"), (None, "registry_unavailable"),
+                                          ("yes", "registry_unavailable"), (1, "registry_unavailable"),
+                                          (0, "registry_unavailable")])
+def test_settings_the_target_does_not_allow_stop_a_move_until_they_change(r, answer, code):
     r.settings.answers["tenant-c1"] = answer
     before = world(r)
-    refused(r.up("req:up-1"), "overrides_not_allowed", False)
+    refused(r.up("req:up-1"), code, False)
     nothing_written(r, before)
     del r.settings.answers["tenant-c1"]
     assert r.up("req:up-1")["status"] == "moved"
     assert r.settings.asked[-1] == ("tenant-c1", "SA", "0.3.0")
 
 
-def test_settings_are_checked_against_the_older_version_on_a_roll_back_and_hold_it(r):
+def test_settings_are_checked_against_the_older_version_on_a_roll_back(r):
     r.up("req:up-1")
     r.settings.answers["tenant-c1"] = False
     refused(r.back("req:back-1"), "overrides_not_allowed", False)

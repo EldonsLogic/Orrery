@@ -599,7 +599,7 @@
   "question": "record_state",
   "title": "حالة هذا المستند",
   "figure": {
-   "text": "مُصدرة"
+   "text": "تم سداد جزء منها"
   },
   "text": "المبالغ شاملة الضريبة.",
   "how": "مأخوذة من سجل هذا المستند.",
@@ -875,6 +875,44 @@
    {
     "about": "CUST-009",
     "label": "Gulf Harbour Foods LLC"
+   }
+  ]
+ },
+ "chosen_which": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "which",
+  "by": "ai",
+  "planDigest": "fce474ac0a2d8d36f5964587e982c8693603e170fbb7a40fb0083800373f0ec6",
+  "question": "record_state",
+  "text": "Which document do you mean? Type its number, or choose one.",
+  "options": [
+   {
+    "about": "BILL-0001",
+    "label": "BILL-0001"
+   },
+   {
+    "about": "INV-0001",
+    "label": "INV-0001"
+   },
+   {
+    "about": "INV-0002",
+    "label": "INV-0002"
+   }
+  ],
+  "near": [
+   {
+    "question": "sales_month"
+   },
+   {
+    "question": "waiting"
+   },
+   {
+    "question": "receivables"
    }
   ]
  },

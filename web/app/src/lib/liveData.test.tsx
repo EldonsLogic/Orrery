@@ -91,6 +91,14 @@ describe('reports over HTTP', () => {
     await expect(createHttpReportsPort({ fetch: reply({ reports: [{ id: '../x' }] }) }).list()).rejects.toThrow();
     await expect(createHttpReportsPort({ fetch: reply({}, 401) }).list()).rejects.toThrow();
   });
+  it('says that the list is cut only when the server says so', async () => {
+    const cut = vi.fn();
+    await createHttpReportsPort({ fetch: reply({ reports: fixtureDefinitions }) }).list(cut);
+    expect(cut).not.toHaveBeenCalled();
+    await createHttpReportsPort({ fetch: reply({ reports: fixtureDefinitions, more: true }) }).list(cut);
+    expect(cut).toHaveBeenCalledTimes(1);
+    await expect(createHttpReportsPort({ fetch: reply({ reports: fixtureDefinitions, more: 'yes' }) }).list()).rejects.toThrow();
+  });
 });
 
 const mountAt = async (el: ReactElement) => {
@@ -108,6 +116,20 @@ const inDepartments = (port: DepartmentsPort, locale: 'en' | 'ar' = 'en') => (
 );
 const retryBtn = (label: RegExp) => [...host!.querySelectorAll('button')].find((b) => label.test(b.textContent ?? ''))!;
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+describe('a cut list of reports', () => {
+  it.each([['en', 'This list shows the first 2 reports; there are more.'], ['ar', 'تعرض هذه القائمة أول 2 من التقارير، وهناك تقارير أخرى.']] as const)('is said above the list in %s, and only then', async (locale, words) => {
+    vi.useFakeTimers();
+    const run = async () => ({ ok: false as const, code: 'other' });
+    await mountAt(inReports({ list: async (onCut) => { onCut?.(); return fixtureDefinitions; }, run }, locale));
+    expect(host!.querySelector('nav')?.textContent).toContain(words);
+    await act(async () => root!.unmount());
+    host!.remove();
+    await mountAt(inReports({ list: async () => fixtureDefinitions, run }, locale));
+    expect(host!.querySelectorAll('nav li')).toHaveLength(2);
+    expect(host!.querySelector('nav')?.textContent).not.toContain(words);
+  });
+});
 
 describe('retry button after a rate limit', () => {
   const rate = { ok: false as const, code: 'rate_limited', retryAfter: 3 };

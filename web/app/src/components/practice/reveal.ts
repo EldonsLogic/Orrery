@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SEEN } from '../../demo/visit';
 
-const SEEN = 'seshna.practice.seen';
 const WHOLE_MS = 3200;
 
 /** True once per plan and browser; false too when motion is reduced or nothing can be remembered. */

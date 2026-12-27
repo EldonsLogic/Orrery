@@ -36,6 +36,7 @@ export type PeriodOption = { period: string; as_of: string };
 
 /** The only way the screens reach figures. The live adapter is httpPort.ts; no engine call happens here. */
 export interface ReportsPort {
-  list(): Promise<ReadonlyArray<ReportDefinition>>;
+  /** `onCut` is called when the caller may see more reports than the list holds. */
+  list(onCut?: () => void): Promise<ReadonlyArray<ReportDefinition>>;
   run(reportId: string, params: ReportParams): Promise<RunAnswer>;
 }

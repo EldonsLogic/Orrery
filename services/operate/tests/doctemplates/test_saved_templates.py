@@ -308,6 +308,31 @@ def test_an_event_the_event_store_refuses_waits_and_holds_up_no_other(deps):
     assert relay(d.store.outbox("t_acme"), sink, lambda *a: pytest.fail(str(a))) == 1 and events(d) == []
 
 
+def test_a_run_of_the_relay_sends_at_most_100_events_and_refused_ones_starve_no_other(deps):
+    sys.path.insert(0, str(REPO / "services/control-plane"))
+    from reconciliation.outbox import relay
+    store, tried = deps().store, []
+
+    class Refused(Exception):
+        code = "EVS-TYPE-001"
+
+    class Refusing:
+        def append(self, event):
+            tried.append(event["event_id"])
+            if event["event_id"] != "e249":
+                raise Refused()
+            return {**event, "sequence": 1}
+    for n in range(250):
+        store.record("t_acme", {"tenant_id": "t_acme", "event_id": f"e{n}"})
+    runs = []
+    for _ in range(3):
+        before = len(tried)
+        sent = relay(store.outbox("t_acme"), Refusing(), lambda *a: None)
+        runs.append((len(tried) - before, sent))
+    assert runs == [(100, 0), (100, 0), (100, 1)]
+    assert tried == [f"e{n}" for n in range(250)] + [f"e{n}" for n in range(50)]  # each once, then the oldest again
+
+
 def test_one_relay_at_a_time_for_a_company(deps):
     store = deps().store
     with store.outbox("t_acme").relaying:

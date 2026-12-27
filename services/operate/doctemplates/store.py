@@ -21,8 +21,8 @@ CREATE TABLE IF NOT EXISTS template_versions (
     sha256 TEXT NOT NULL, changed_by TEXT NOT NULL, changed_at TEXT NOT NULL, PRIMARY KEY (tenant_id, version));
 CREATE TABLE IF NOT EXISTS template_audit (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, event TEXT NOT NULL,
-    sent INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS template_audit_waiting ON template_audit (tenant_id, seq) WHERE sent = 0;
+    sent INTEGER NOT NULL DEFAULT 0, refusals INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS template_audit_waiting ON template_audit (tenant_id, refusals, seq) WHERE sent = 0;
 CREATE TRIGGER IF NOT EXISTS template_versions_kept BEFORE UPDATE ON template_versions
     BEGIN SELECT RAISE(ABORT, 'a saved version is never changed'); END;
 CREATE TRIGGER IF NOT EXISTS template_audit_kept BEFORE UPDATE OF seq, tenant_id, event ON template_audit
@@ -133,8 +133,11 @@ class TemplateStore:
 class Outbox:
     """One company's audit events that the event store has not taken yet, in the shape the relay of PLT-038 reads
     (services/control-plane/reconciliation/outbox.py). An event that the event store refuses waits here and is sent
-    again at each run, with the relay's alert each time; it holds up no other event and is never given up. Dead letters
-    and the report for R-OUTBOX come with the host of the routes (ADR-0162 item 7)."""
+    again at a later run, with the relay's alert each time; it holds up no other event and is never given up. A run
+    takes at most `BATCH` events, the least refused first and then the oldest. Dead letters and the report for R-OUTBOX
+    come with the host of the routes (ADR-0162 item 7)."""
+
+    BATCH = 100
 
     def __init__(self, store: TemplateStore, tenant_id: str):
         self._store, self.service, self.tenant_id = store, store.service, tenant_id
@@ -142,13 +145,16 @@ class Outbox:
 
     def unsent(self) -> list:
         with self._store._open() as db:
-            rows = db.execute("SELECT seq, event FROM template_audit WHERE tenant_id = ? AND sent = 0 ORDER BY seq",
-                              (self.tenant_id,)).fetchall()
+            rows = db.execute("SELECT seq, event FROM template_audit WHERE tenant_id = ? AND sent = 0 "
+                              "ORDER BY refusals, seq LIMIT ?", (self.tenant_id, self.BATCH)).fetchall()
         events = [(seq, json.loads(event)) for seq, event in rows]  # none has a subject, so each is a record of its own
         return [{"seq": seq, "event": e, "record": ("", e["event_id"]), "status": "pending"} for seq, e in events]
 
     def refuse(self, row: dict, reason: str) -> bool:
-        return False  # not a dead letter: it waits
+        with self._store._open(write=True) as db:
+            db.execute("UPDATE template_audit SET refusals = refusals + 1 WHERE seq = ? AND tenant_id = ?",
+                       (row["seq"], self.tenant_id))
+        return False  # not a dead letter: it waits, behind the events refused less often
 
     def mark_sent(self, row: dict) -> None:
         with self._store._open(write=True) as db:

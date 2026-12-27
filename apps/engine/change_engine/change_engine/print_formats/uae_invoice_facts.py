@@ -558,8 +558,9 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
-    that date cannot be found; when those pass, its lines against its original's (VAT rate, currency,
-    and for a credit note what is left of the original; ``compare_refusals``, ADR-0179)."""
+    that date cannot be found; when those pass, its lines against its original's (VAT rate and
+    amount, currency, and for a credit note what is left of the original; ``compare_refusals``,
+    ADR-0179)."""
     fm = frappe_module or _frappe()
     note = _is_note(doc)
     if (note and not pinned_signed()) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):

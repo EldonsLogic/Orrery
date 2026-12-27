@@ -65,12 +65,37 @@ def _matches(row, filters):
                for key, want in filters.items())
 
 
+class LockNotHadAtOnce(Exception):
+    """As the engine's ``QueryTimeoutError``: MariaDB error 1205, also given at once for ``NOWAIT``."""
+
+
+class Deadlock(Exception):
+    """As the engine's ``QueryDeadlockError``."""
+
+
+# The column a read is looked up by: an index, which a locking read scans, locking every row it meets
+# (drafts too) before the other filters drop it.
+_INDEXED = ("name", "return_against", "customer", "parent")
+
+
+def _scanned(row, filters):
+    key = next((key for key in _INDEXED if key in filters), None)
+    return key is None or _matches(row, {key: filters[key]})
+
+
 def _books(engine, invoices=(), lines=None, country="United Arab Emirates", broken=False, taxes=None, precision=2):
     """``engine`` with stored invoices, their lines and tax rows; ``broken``: every such read fails.
     Each original has one line, ``L1`` for SYNTH-AE-1 and ``L-<name>`` otherwise, and one 5 % VAT row;
     ``lines`` (name -> line, filled from ``_line``) adds lines or replaces them, ``taxes`` all tax rows.
     ``engine.reads`` lists every record read: ``get_value`` as (doctype, name),
-    ``get_values`` as (doctype, filters, for_update), ``get_precision`` as ("precision", field)."""
+    ``get_values`` as (doctype, filters, for_update), ``get_precision`` as ("precision", field);
+    ``engine.waits`` the ``wait`` of each locking read, in order.
+    Two sessions: ``engine.other_holds`` names the invoices (and so their lines and tax rows) another
+    session holds locked, as a note being posted holds its own row from the engine's
+    ``check_if_latest``. A locking read whose scan meets one fails at once with ``wait=False``
+    (``LockNotHadAtOnce``), and with ``wait=True`` ends in ``Deadlock``: the other session waits for
+    this one's lock on the original. ``engine.after_snapshot`` names invoices committed after this
+    transaction's snapshot: a plain read does not see them or their rows, a locking read does."""
     invoices = list(invoices)
     held = {row["name"]: row for row in invoices}
     known = {("L1" if row["name"] == "SYNTH-AE-1" else f"L-{row['name']}"): {"parent": row["name"]}
@@ -78,7 +103,8 @@ def _books(engine, invoices=(), lines=None, country="United Arab Emirates", brok
     stored_lines = {name: _line(name, **row) for name, row in {**known, **(lines or {})}.items()}
     stored_taxes = list(taxes) if taxes is not None else [
         _tax(row["name"]) for row in invoices if not (row.get("is_return") or row.get("is_debit_note"))]
-    engine.reads = []
+    engine.reads, engine.waits, engine.other_holds, engine.after_snapshot = [], [], set(), set()
+    engine.QueryTimeoutError, engine.QueryDeadlockError = LockNotHadAtOnce, Deadlock
     tables = {"Sales Invoice": lambda: list(held.values()), "Sales Invoice Item": lambda: list(stored_lines.values()),
               "Sales Taxes and Charges": lambda: stored_taxes}
 
@@ -91,11 +117,19 @@ def _books(engine, invoices=(), lines=None, country="United Arab Emirates", brok
         row = held.get(name) if doctype == "Sales Invoice" else stored_lines.get(name)
         return dict(row) if row else None
 
-    def get_values(doctype, filters, fields, as_dict=False, for_update=False):
+    def get_values(doctype, filters, fields, as_dict=False, for_update=False, wait=True, order_by=None):
         engine.reads.append((doctype, tuple(sorted(filters)), for_update))
+        if for_update:
+            engine.waits.append(wait)
         if broken or doctype not in tables:
             raise RuntimeError("read failed")
-        return [{field: row.get(field) for field in fields} for row in tables[doctype]() if _matches(row, filters)]
+        owner = (lambda row: row.get("name")) if doctype == "Sales Invoice" else (lambda row: row.get("parent"))
+        rows = [row for row in tables[doctype]() if _scanned(row, filters)]
+        if for_update and any(owner(row) in engine.other_holds for row in rows):
+            raise (Deadlock if wait else LockNotHadAtOnce)("a row another session holds")
+        if not for_update:
+            rows = [row for row in rows if owner(row) not in engine.after_snapshot]
+        return [{field: row.get(field) for field in fields} for row in rows if _matches(row, filters)]
 
     def get_precision(doctype, field, currency=None):
         engine.reads.append(("precision", field))
@@ -265,8 +299,14 @@ class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
         several = _note(items=[_credit_line(-1.0, -100.0), line("L3")])
         self.assertIn(_words(compare.ORIGINALS_SEVERAL),
                       _post(several, _books(print_tests._Engine(), [_original(), same], lines)) or "")
-        self.assertIsNone(_post(_note(return_against=None, items=[line("L3")]),  # every line linked
-                                _books(print_tests._Engine(), [same], lines)))
+        # Turned again (round 1 fix of ADR-0179): a credit note names its invoice itself, even with every
+        # line linked, so that later notes find it by that indexed field; a debit note need not.
+        self.assertIn(_words(compare.ORIGINAL_MISSING),
+                      _post(_note(return_against=None, items=[line("L3")]),  # every line linked
+                            _books(print_tests._Engine(), [same], lines)) or "")
+        debit = _note(KINDS[1], return_against=None, items=[_credit_line(1.0, 100.0, "L3")], net_total=100.0,
+                      total_taxes_and_charges=5.0, grand_total=105.0, taxes=[_vat_row(5.0, 5.0, tax_amount=5.0)])
+        self.assertIsNone(_post(debit, _books(print_tests._Engine(), [same], lines)))
         self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), _post(_note(), _engine(broken=True)) or "")
 
     def test_every_original_is_judged_not_only_one(self):

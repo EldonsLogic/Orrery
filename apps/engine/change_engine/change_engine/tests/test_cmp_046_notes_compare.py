@@ -19,6 +19,8 @@ from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIE
 from change_engine.tests import test_cmp_046_vat_rate_print as print_tests
 from change_engine.tests.test_cmp_046_notes_posting import (
     KINDS,
+    Deadlock,
+    LockNotHadAtOnce,
     _books,
     _credit_line,
     _engine,
@@ -32,7 +34,8 @@ from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, VAT_ACC
 from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
 NEW_CODES = (compare.LINE_UNMATCHED, compare.VAT_DIFFERS, compare.ORIGINALS_SEVERAL, compare.CURRENCY_DIFFERS,
-             compare.WRONG_DIRECTION, compare.EXCEEDS, compare.EARLIER_UNUSABLE)
+             compare.WRONG_DIRECTION, compare.EXCEEDS, compare.EARLIER_UNUSABLE, compare.VAT_AMOUNT_DIFFERS,
+             compare.TRY_AGAIN)
 DEBIT = KINDS[1]
 ZERO_ON_VAT = '{"%s": 0}' % VAT_ACCOUNT  # a line at 0 % under the VAT account's key
 
@@ -176,10 +179,17 @@ class TestOpen2ACreditNoteTakesBackNoMoreThanIsLeft(_Signed):
         loose = _earlier("SYNTH-AE-DN-0", qty=1.0, net=100.0, vat=5.0, link=None, is_return=0, is_debit_note=1)
         self.assertPosts(_note(), _site(loose))
 
-    def test_a_return_without_return_against_gets_the_same_limit(self):
-        self.assertPosts(_credit(-1.0, -100.0, -5.0, return_against=None), _site(_earlier(return_against=None)))
-        self.assertRefused(compare.EXCEEDS, _note(return_against=None), _site(_earlier(return_against=None)))
-        self.assertRefused(compare.EXCEEDS, _note(return_against=None), _site(_earlier()))
+    def test_a_credit_note_names_its_invoice_and_older_notes_that_do_not_still_count(self):
+        # Round 1 fix (B1): later notes find a credit note by return_against only, so it must be set.
+        for site in (_site(), _site(_earlier(return_against=None))):
+            self.assertRefused(compare.ORIGINAL_MISSING, _credit(-1.0, -100.0, -5.0, return_against=None), site)
+        # A credit note from before the signature that names no invoice is found by a plain read.
+        older = lambda: _site(_earlier(return_against=None))
+        self.assertPosts(_credit(-1.0, -100.0, -5.0), older())
+        self.assertRefused(compare.EXCEEDS, _note(), older())
+        engine = older()
+        self.assertIsNone(_post(_credit(-1.0, -100.0, -5.0), engine))
+        self.assertIn(("Sales Invoice", ("customer", "docstatus", "is_return"), False), engine.reads)
 
     def test_an_earlier_note_that_cannot_be_matched_line_by_line_refuses(self):
         cases = {
@@ -252,6 +262,104 @@ class TestOpen2ACreditNoteTakesBackNoMoreThanIsLeft(_Signed):
             lines={"L1": {"stock_qty": 0.3}}))
 
 
+class TestRound1TheAllowanceDoesNotGrowWithLinesOrNotes(_Signed):
+    """Round 1 fix (B2): half a unit per figure of the original and per original line this note names,
+    however many of its lines name it; an earlier note earns nothing."""
+
+    def test_a_hundred_lines_on_one_original_line_do_not_widen_it(self):
+        lines = [_credit_line(-0.02, -2.01) for _ in range(50)] + [_credit_line(-0.02, -2.0) for _ in range(50)]
+        # The reviewer's run: 50 lines of -2.01 and 50 of -2.00 on L1, VAT as on the original.
+        self.assertRefused(compare.EXCEEDS, _note(items=lines, net_total=-200.5, grand_total=-210.5))
+        fine = [_credit_line(-0.02, -2.0) for _ in range(100)]
+        self.assertPosts(_note(items=fine))
+
+    def test_forty_thousand_lines_of_one_fils_do_not_take_back_twice_the_line(self):
+        lines = [_credit_line(0.0, -0.01) for _ in range(40000)]
+        # The reviewer's run: no quantity, -400.00 in all, VAT as on the original.
+        self.assertRefused(compare.EXCEEDS, _note(items=lines, net_total=-400.0, grand_total=-410.0))
+
+    def test_after_a_full_credit_one_more_unit_at_most(self):
+        full = _earlier(qty=-2.0, net=-200.0, vat=-10.0)
+        fils = lambda name=None: _credit(0.0, -0.01, 0.0, **({"name": name} if name else {}))
+        self.assertPosts(fils(), _site(full))  # half a unit of the original line, half of this note's
+        once = _earlier("SYNTH-AE-CN-00", qty=0.0, net=-0.01, vat=0.0)
+        self.assertRefused(compare.EXCEEDS, fils(), _site(full, once))
+        self.assertRefused(compare.EXCEEDS, _credit(0.0, -0.02, 0.0), _site(full))
+
+    def test_each_line_is_held_to_one_unit_when_the_invoice_has_room(self):
+        twice = lambda *earlier: _site(*earlier, lines={"L2": {}}, taxes=[_tax(amount=20.0)],
+                                       original=_original(net_total=400.0, grand_total=420.0))
+        lines = [_credit_line(-0.02, -2.01) for _ in range(50)] + [_credit_line(-0.02, -2.0) for _ in range(50)]
+        vat = dict(total_taxes_and_charges=-10.03, taxes=[_vat_row(5.0, -10.03, tax_amount=-10.03)])
+        self.assertRefused(compare.EXCEEDS, _note(items=lines, net_total=-200.5, grand_total=-210.53, **vat),
+                           twice())  # L1's own limit: 100 lines name it, one half counts
+        full = _earlier(qty=-2.0, net=-200.0, vat=-10.0)
+        once = _earlier("SYNTH-AE-CN-00", qty=0.0, net=-0.01, vat=0.0)
+        self.assertPosts(_credit(0.0, -0.01, 0.0), twice(full))
+        # The earlier note earns nothing.
+        self.assertRefused(compare.EXCEEDS, _credit(0.0, -0.01, 0.0), twice(full, once))
+
+    def test_an_invoice_total_is_held_by_the_lines_named_not_the_lines_typed(self):
+        fine = [_credit_line(-0.02, -2.0) for _ in range(100)]  # 200.00 on L1, a net total typed 0.50 higher
+        self.assertRefused(compare.EXCEEDS, _note(items=fine, net_total=-200.5, grand_total=-210.5))
+
+    def test_piece_by_piece_returns_that_round_up_are_refused_at_the_end(self):
+        # Six pieces at 10.10: VAT 3.03 on the invoice, 0.505 stored as 0.51 on each return of one piece.
+        back = lambda n: _earlier(f"SYNTH-AE-R{n}", qty=-1.0, net=-10.1, vat=-0.51)  # earlier returns of one piece
+        site = lambda count: _site(*[back(n) for n in range(count)],
+                                   lines={"L1": {"stock_qty": 6.0, "net_amount": 60.6}}, taxes=[_tax(amount=3.03)],
+                                   original=_original(net_total=60.6, grand_total=63.63))
+        self.assertPosts(_credit(-1.0, -10.1, -0.51), site(4))  # the fifth: 2.55 of 3.03
+        self.assertRefused(compare.EXCEEDS, _credit(-1.0, -10.1, -0.51), site(5))  # the sixth: 3.06 of 3.03
+        self.assertPosts(_credit(-1.0, -10.1, -0.5), site(5))  # the sixth with 0.50: 3.05, within one unit
+
+    def test_small_tax_rows_do_not_widen_the_vat(self):
+        freight = lambda amount: _record(rate=0.0, account_head="Freight - SC", charge_type="Actual", tax_amount=amount,
+                                         tax_amount_after_discount_amount=amount, description="Freight")
+        rows = [freight(0.01) for _ in range(6)] + [freight(-0.01) for _ in range(4)]  # 0.02 in all
+        earlier = _earlier(qty=-1.0, net=-100.0, vat=-5.02)  # stored before the signature
+        note = _note(items=[_credit_line(-1.0, -100.0)], net_total=-100.0, total_taxes_and_charges=-4.99,
+                     grand_total=-104.99, taxes=[_vat_row(5.0, -5.01, tax_amount=-5.01), *rows])
+        self.assertRefused(compare.EXCEEDS, note, _site(earlier))  # VAT 10.03 of 10.00; grand total 210.01
+
+    def test_many_small_tax_rows_do_not_widen_the_grand_total(self):
+        freight = lambda amount: _record(rate=0.0, account_head="Freight - SC", charge_type="Actual", tax_amount=amount,
+                                         tax_amount_after_discount_amount=amount, description="Freight")
+        rows = [freight(-0.01) for _ in range(30)] + [freight(sign * 0.01) for _ in range(35) for sign in (1, -1)]
+        self.assertRefused(compare.EXCEEDS, _note(taxes=[_vat_row(5.0, -10.0, tax_amount=-10.0), *rows],
+                                                  grand_total=-210.3))
+        self.assertPosts(_note(taxes=[_vat_row(5.0, -10.0, tax_amount=-10.0), *rows[30:]]))
+
+
+class TestRound1TheVatAmountIsNetTimesRate(_Signed):
+    """Round 1 fix (B3): each note's VAT is its lines' net amounts times their rates."""
+
+    def test_a_credit_note_with_all_the_vat_on_half_the_goods_or_too_little_vat(self):
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-1.0, -100.0, -10.0))
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-2.0, -200.0, -5.0))
+        self.assertPosts(_credit(-1.0, -100.0, -5.0))
+        self.assertPosts(_credit(-2.0, -200.0, -10.01))  # one unit: the VAT row's and the line's half
+
+    def test_a_debit_note_with_net_10_and_vat_1000_or_with_no_vat(self):
+        raise_by = lambda net, vat: _note(DEBIT, items=[_credit_line(0.0, net)], net_total=net,
+                                          total_taxes_and_charges=vat, grand_total=net + vat,
+                                          taxes=[_vat_row(5.0, vat, tax_amount=vat)])
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, raise_by(10.0, 1000.0))
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, raise_by(10.0, 0.0))
+        self.assertPosts(raise_by(10.0, 0.5))
+
+    def test_a_mixed_note_counts_each_lines_own_rate(self):
+        site = lambda: _site(lines={"L2": {"item_code": "ITEM-2", "item_tax_rate": ZERO_ON_VAT, "stock_qty": 1.0,
+                                           "net_amount": 100.0}},
+                             original=_original(net_total=300.0, grand_total=310.0))
+        items = [_credit_line(-1.0, -100.0), _credit_line(-1.0, -100.0, "L2", item_code="ITEM-2",
+                                                          item_tax_rate=ZERO_ON_VAT)]
+        both = lambda vat: dict(net_total=-200.0, total_taxes_and_charges=vat, grand_total=-200.0 + vat,
+                                taxes=[_vat_row(5.0, vat, tax_amount=vat)])
+        self.assertPosts(_note(items=items, **both(-5.0)), site())
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _note(items=items, **both(-10.0)), site())
+
+
 class TestOpen2DebitNotes(_Signed):
     def test_a_debit_note_may_raise_the_price_without_a_ceiling(self):
         self.assertPosts(_note(DEBIT))
@@ -280,14 +388,48 @@ class TestOpen2DebitNotes(_Signed):
 
 
 class TestReadsLocksAndFailures(_Signed):
-    def test_the_original_and_the_earlier_notes_are_read_with_a_lock(self):
+    def test_the_original_is_locked_first_and_only_it_is_waited_for(self):
         engine = _site(_earlier())
         self.assertIsNone(_post(_credit(-1.0, -100.0, -5.0), engine))
-        locked = [read for read in engine.reads if len(read) == 3]
-        self.assertTrue(locked)
-        self.assertTrue(all(read[2] is True for read in locked), locked)  # every list read takes the lock
-        self.assertIn(("Sales Invoice", ("customer", "docstatus"), True), locked)  # found by the indexed customer
-        self.assertIn(("Sales Invoice", ("name",), True), locked)  # the original itself, first
+        locked = [read[:2] for read in engine.reads if len(read) == 3 and read[2] is True]
+        self.assertEqual(locked[0], ("Sales Invoice", ("name",)))  # the original itself, first
+        self.assertEqual(engine.waits, [True] + [False] * (len(locked) - 1))  # then nothing waits
+        self.assertIn(("Sales Invoice", ("docstatus", "return_against")), locked)  # found by the indexed link
+        self.assertFalse([read for read in locked if "customer" in read[1]])  # no other invoice is locked
+
+    def test_two_notes_of_one_customer_at_once(self):
+        # Another session posts a note on the same invoice: it holds its own row and waits for ours.
+        same = _earlier("SYNTH-AE-CN-2", docstatus=0)
+        engine = _site(same)
+        engine.other_holds.add("SYNTH-AE-CN-2")
+        self.assertRefused(compare.TRY_AGAIN, _credit(-1.0, -100.0, -5.0), engine)
+        # On another invoice of the same customer: nothing it holds is read with a lock.
+        other = _earlier("SYNTH-AE-CN-3", docstatus=0, return_against="SYNTH-AE-2")
+        engine = _site(other)
+        engine.other_holds.add("SYNTH-AE-CN-3")
+        self.assertPosts(_credit(-1.0, -100.0, -5.0), engine)
+
+    def test_a_note_committed_after_the_snapshot_is_counted(self):
+        engine = _site(_earlier(qty=-2.0, net=-200.0, vat=-10.0))
+        engine.after_snapshot.add("SYNTH-AE-CN-0")  # a plain read would not see it
+        self.assertRefused(compare.EXCEEDS, _credit(-1.0, -100.0, -5.0), engine)
+        # Its lines too: the invoice has room, only L1's own limit can refuse.
+        engine = _site(_earlier(qty=-2.0, net=-200.0, vat=-10.0), lines={"L2": {}}, taxes=[_tax(amount=20.0)],
+                       original=_original(net_total=400.0, grand_total=420.0))
+        engine.after_snapshot.add("SYNTH-AE-CN-0")
+        self.assertRefused(compare.EXCEEDS, _credit(-1.0, -100.0, -5.0), engine)
+
+    def test_a_lock_not_had_or_a_deadlock_says_try_again_and_any_other_failure_does_not(self):
+        for error in (LockNotHadAtOnce, Deadlock):
+            with self.subTest(error=error.__name__):
+                engine = _site()
+                engine.db.get_values = lambda *a, **k: (_ for _ in ()).throw(error("lock"))
+                self.assertRefused(compare.TRY_AGAIN, _note(), engine)
+        engine = _site()
+        engine.db.get_values = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("read failed"))
+        words = _post(_note(), engine)
+        self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), words)
+        self.assertNotIn(_words(compare.TRY_AGAIN), words)
 
     def test_the_original_is_judged_again_under_the_lock(self):
         engine = _site()
@@ -320,6 +462,7 @@ class TestNothingChangesWhileUnsigned(unittest.TestCase):
 class TestTheNewWords(unittest.TestCase):
     def test_both_languages_marked_for_the_native_reader_and_no_engine_name(self):
         self.assertEqual(compare.UNUSABLE, facts.NOTE_ORIGINAL_UNUSABLE)
+        self.assertEqual(compare.ORIGINAL_MISSING, facts.NOTE_ORIGINAL_MISSING)
         for code in NEW_CODES:
             arabic, english = DOCUMENT_LABELS[code]
             with self.subTest(code=code):

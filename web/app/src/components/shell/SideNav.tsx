@@ -15,8 +15,6 @@ import { DEMO_GROUPS, DEMO_PAGES, demoPageOf } from '../../lib/demoPages';
 import { canDecideBlueprint, canViewBlueprint } from '../../blueprint/access';
 import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
-import { canManageUsers } from '../../settings/users/access';
-import { membersLive } from '../../settings/users/httpPort';
 import { fixtureBlueprint } from '../../blueprint/fixture';
 import { fixtureData } from '../../records/fixture/rows';
 import { maySee as maySeeCrm } from '../crm/fixture';
@@ -150,8 +148,6 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     // the decision screen exists only against the local demo host (WEB-062); fixture builds keep the link back
     if (liveServices() && canDecideBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'approval', label: t('approval'), href: '/approval/' });
-    // on the real port the server decides who gets the list, so everybody signed in finds the entry (ADR-0159 item 8)
-    if (membersLive() || canManageUsers(fixtureBlueprint, caller)) extra.push({ id: 'users', label: t('users'), href: '/settings/users/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
     return { ...s, items: [...s.items, ...extra] };

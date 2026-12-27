@@ -143,7 +143,7 @@ describe('menu', () => {
     await mount(<SessionProvider><SideNav claims={c} onNavigate={() => undefined} /></SessionProvider>);
     expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual(['Workspace', 'Records']);
     expect(links()).toEqual([
-      '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/users/', '/settings/branding/', '/settings/documents/',
+      '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/branding/', '/settings/documents/',
       '/records/customer/', '/records/item/', '/records/sales_order/', '/records/sales_invoice/',
     ]);
   });

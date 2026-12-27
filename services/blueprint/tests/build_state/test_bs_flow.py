@@ -62,7 +62,7 @@ def test_no_state_skipping_and_nothing_automatic():
     assert w.state() == "draft"
     public = [n for n, f in inspect.getmembers(BuildStateMachine, inspect.isfunction) if not n.startswith("_")]
     for n in public:
-        if n not in ("status", "verify_tenant"):
+        if n not in ("status", "verify_tenant", "live_release"):  # these only read
             assert "claims" in inspect.signature(getattr(BuildStateMachine, n)).parameters, n  # every change needs a principal
     for n in public:
         assert not {"now", "at", "decided_at", "evidence", "records", "verdict", "state"} & set(inspect.signature(getattr(BuildStateMachine, n)).parameters)

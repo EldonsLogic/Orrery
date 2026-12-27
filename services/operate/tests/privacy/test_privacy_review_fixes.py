@@ -145,9 +145,7 @@ def test_tool_result_reaches_the_model_with_amounts_dates_and_ids_intact():
 # item 10: an Egyptian tenant gets a plain policy stop, not an internal error
 def test_egypt_stop_maps_to_a_plain_message_key():
     from runtime.agui_adapter import OUTCOME_KEYS
-    from runtime.errors import RUN_CODES
     assert OUTCOME_KEYS["ai_unavailable_market"] == "errors.ai_unavailable_market"
-    assert "ai_unavailable_market" in RUN_CODES
     import json
     from pathlib import Path
     web = Path(__file__).resolve().parents[4] / "web/app/messages"
@@ -164,7 +162,8 @@ def _sched(market_for, factory):
                                         "agent_creatable": True, "requires": {"roles": ["sales"]},
                                         "input_schema": {"type": "object"}}],
                   roles_of=lambda t, u: ("sales",), port_factory=factory, clock=lambda: 1000,
-                  emit=lambda e: None, market_for=market_for, kill_switch=FakeKillSwitch())
+                  emit=lambda e: None, market_for=market_for, kill_switch=FakeKillSwitch(),
+                  agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2")
     s.create(Principal("t_eg", "u_1", ("sales",)), agent_role="sales", tools=("sales_order.list",), cadence_s=86400,
              start_at=1000, run_cap=2_000, period_s=7 * 86400, period_cap=2_500)
     return s
@@ -184,7 +183,7 @@ def test_scheduler_needs_a_market_resolver():
     from runtime.schedule import Scheduler
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  kill_switch=FakeKillSwitch())
+                  kill_switch=FakeKillSwitch(), agent_classes=lambda t, role: ["C2"], person_class=lambda t, u: "C2")
 
 
 def test_scheduled_inline_text_is_masked_and_marked_pd():

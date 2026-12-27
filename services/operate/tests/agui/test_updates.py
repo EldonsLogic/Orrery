@@ -1,6 +1,7 @@
 """OPR-027: notifications and live updates for boards, the inbox and HR, on the agent stream's auth and wire gate."""
 import json
 import os
+import re
 
 import pytest
 
@@ -169,7 +170,8 @@ def test_no_colours_or_markup_fields(make):
     deps, _ = make()
     evs, raw = collect(updates(deps, FakeFeed([note(1, severity="urgent")])))
     assert notes(evs)[0]["severity"] == "urgent"
-    assert "#" not in raw and "color" not in raw.lower() and "rgb" not in raw.lower()
+    shown = re.sub(r"c1\.[\w-]+", "", raw)  # the sealed cursor is random text and can hold `rgb` by chance
+    assert "#" not in shown and "color" not in shown.lower() and "rgb" not in shown.lower()
 
 
 def test_cursor_resumes_and_forged_cursor_fails_closed(make):

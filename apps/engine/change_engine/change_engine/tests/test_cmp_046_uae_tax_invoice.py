@@ -32,6 +32,7 @@ from change_engine.print_formats import (
 from change_engine.print_formats.brand_tokens import BrandingError
 from change_engine.print_formats.bilingual_tax_invoice import (
     CompanyCountryMissing,
+    InvoiceReadRefused,
     _country_key,
     _names_uae,
 )
@@ -771,9 +772,13 @@ def _posted(**changes) -> SimpleNamespace:
 # The company's VAT output account on the synthetic site, found by the number the (test-only signed)
 # account file names; its name carries the company's abbreviation, as the engine names accounts.
 VAT_ACCOUNT = "2210 - Output VAT - SC"
+# The synthetic company's accounts by type, for a typed tax row (Eldon's item 3 on #1027). "VAT 5% - SC"
+# is a tax account without the number, as the engine's own UAE set-up makes one.
+CHART = {VAT_ACCOUNT: "Tax", "VAT 5% - SC": "Tax", "Freight - SC": "Chargeable", "Fees - SC": "Chargeable"}
 
 
 def _vat_row(rate=5.0, amount=10.0, **fields) -> SimpleNamespace:
+    fields.setdefault("charge_type", "On Net Total")
     return _record(rate=rate, account_head=VAT_ACCOUNT, tax_amount_after_discount_amount=amount, **fields)
 
 
@@ -799,6 +804,10 @@ class _Site:
                 return row_rounding
             return "Asia/Dubai"
         def accounts(doctype, filters, fields):
+            if doctype == "Account" and set(filters) == {"name", "company"}:  # an account's type
+                kind = CHART.get(filters["name"])
+                return [] if kind is None or filters["company"] != "Synthetic Co" else [
+                    {"name": filters["name"], "company": "Synthetic Co", "account_type": kind}]
             return [{"name": VAT_ACCOUNT, "company": "Synthetic Co", "account_number": "2210",
                      "account_type": "Tax", "root_type": "Liability", "is_group": 0}
                     ] if (doctype, filters) == ("Account", {"company": "Synthetic Co",
@@ -931,6 +940,32 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertEqual(self._codes(_posted(**{field: 1}, custom_uae_supply_date=None)),
                                  ("uae_tax_note_unsupported",))
+
+    def test_a_hidden_filled_field_only_the_uae_page_reads_is_refused(self):
+        """#965 review, point 1: the UAE page reads these fields itself, after the converter, so only the
+        invoice check at the print's entry point stops them for a person whose field levels hide them."""
+        class _LevelledSite(_Site):
+            session = _record(user="accounts.user@example.test")
+
+            def __init__(self, hidden):
+                super().__init__()
+                self.hidden = hidden
+
+            def get_meta(self, doctype):
+                levels = (self.hidden,) if doctype == "Sales Invoice" else ()
+                return _record(fields=[_record(fieldname=f, permlevel=1) for f in levels],
+                               get_table_fields=lambda: [])
+
+        for field, changes in (("terms", {}), ("rounding_adjustment", {}),  # 0.0 counts as filled
+                               ("custom_uae_reverse_charge", {}),
+                               (routing.SUPPLY_DATE_FIELD, {"is_return": 1})):  # a credit note
+            with self.subTest(field=field):
+                doc = _posted(**changes)
+                self.assertNotIn(getattr(doc, field), (None, ""))
+                doc.get_permlevel_access = lambda ptype: [0] if ptype == "read" else [0, 1]
+                with self.assertRaises(InvoiceReadRefused) as caught:
+                    self._print(doc, _LevelledSite(field))
+                self.assertEqual(caught.exception.code, "invoice_field_not_readable")
 
     def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
         source = Path(routing.__file__).with_name("uae_tax_invoice.py").read_text(encoding="utf-8")

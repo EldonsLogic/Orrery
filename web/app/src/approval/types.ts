@@ -24,7 +24,7 @@ export type CostSection = {
   unpriced: ReadonlyArray<{ requirement: string }>; validUntil: string; quoteState: string; noticeKey: string; notes: ReadonlyArray<string>;
 };
 export type GapsSection = {
-  id: 'gaps'; labelKey: string; counts: { covered: number; partial: number; uncovered: number };
+  id: 'gaps'; labelKey: string; counts: { covered: number; partial: number; uncovered: number; not_analysed?: number };
   items: ReadonlyArray<{ kindKey: string; status: string; statusKey: string; ref: string; /** DSC-032: the ref was shortened. */ cut?: boolean }>; moreItems: number; noneKey: string | null;
   /** BPL-071: set when something in the gap report keeps the plan from going live. */
   blocksProductionKey?: string | null;

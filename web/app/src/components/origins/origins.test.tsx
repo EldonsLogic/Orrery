@@ -75,7 +75,7 @@ describe('where each line came from', () => {
   });
   it('marks what nobody said, what a person must add and what is still missing', async () => {
     const el = await mount(<PlanOrigins origins={origins} />);
-    expect(line(el, T.line.q_po_threshold)).toContain(T.assumed);
+    expect(line(el, T.line.q_po_threshold)).toBe(`${T.line.q_po_threshold}100,000`); // the badge above the list says it for all
     expect(line(el, T.line.q_currency)).toContain(T.countryUsual);
     expect(line(el, T.line.q_roles)).toContain('In the plan now: Owner / Accountant');
     expect(line(el, T.line.q_roles)).toContain(T.held);
@@ -106,19 +106,67 @@ describe('where each line came from', () => {
     });
 });
 
+describe('the assumed lines', () => {
+  const group = (el: HTMLElement) => el.querySelector<HTMLElement>('section[aria-labelledby="origins-assumed"]')!;
+  const toggle = (el: HTMLElement) => group(el).querySelector<HTMLButtonElement>('button')!;
+  it.each([['en', '2 assumed lines to confirm'], ['ar', 'بندان مفترضان للتأكيد']] as const)('are folded behind their count on the plan page, and a button opens them and says so (%s)', async (l, words) => {
+    const m = messages[l].planOrigins;
+    const el = await mount(<PlanOrigins origins={origins} fold />, l);
+    const list = group(el).querySelector('ul')!;
+    expect(toggle(el).textContent).toBe(words);
+    expect(toggle(el).getAttribute('aria-controls')).toBe(list.id);
+    for (const open of [false, true, false]) {
+      expect([toggle(el).getAttribute('aria-expanded'), list.hidden]).toEqual([`${open}`, !open]);
+      expect(toggle(el).textContent).toBe(words); // the count is there whether they are open or not
+      await act(async () => toggle(el).click());
+    }
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([`${m.line.q_po_threshold}100,000`, `${m.line.q_currency}${m.countryUsual}`]);
+  });
+  it.each(['en', 'ar'] as const)('carry the badge once, above the list, with how to confirm them and a link to the chat (%s)', async (l) => {
+    const m = messages[l].planOrigins;
+    for (const fold of [true, false]) {
+      const el = await mount(<PlanOrigins origins={origins} fold={fold} />, l);
+      expect(el.textContent!.split(m.assumed)).toHaveLength(2);
+      expect(group(el).querySelector('h3')!.textContent).toContain(m.assumed);
+      expect(el.textContent!.split(m.correct)).toHaveLength(2); // once on the page, and here
+      const how = [...group(el).querySelectorAll('p')].find((p) => p.textContent!.includes(m.correct))!;
+      expect(how.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+      for (const row of group(el).querySelectorAll('li')) expect(row.children).toHaveLength(1); // nothing stands empty beside the line
+      expect(Boolean(how.compareDocumentPosition(group(el).querySelector('ul')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  });
+  it('are the only lines that fold: what a person must add or what is missing stays open', async () => {
+    const el = await mount(<PlanOrigins origins={origins} fold />);
+    expect(el.querySelectorAll('button')).toHaveLength(1);
+    const shut = [...el.querySelectorAll('[hidden]')];
+    expect(shut).toHaveLength(1);
+    for (const id of ['q_roles', 'q_cr_number', 'q_vat_filing', 'q_country'] as const) expect([...el.querySelectorAll('li')].find((li) => li.textContent!.includes(T.line[id]))!.closest('[hidden]'), id).toBeNull();
+  });
+  it('without any, says how to correct a line above the list, and nothing folds', async () => {
+    const el = await mount(<PlanOrigins origins={{ ...origins, rows: origins.rows.filter((r) => r.status === 'said') }} fold />);
+    expect(el.textContent).toContain(T.correct);
+    expect(el.querySelector('a')!.getAttribute('href')).toMatch(/^\/chat\/?$/);
+    expect(el.querySelector('button')).toBeNull();
+  });
+});
+
 describe('on the plan screens', () => {
   const services = { url: 'http://127.0.0.1:8766', token: 't'.repeat(32) };
   const serve = (body: object) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...body, origins: origins.rows, canCorrect: true }))));
   it('is on the approval screen, with a reminder to check the assumed lines', async () => {
     serve({ status: 'review', view: fixtureReview });
     const el = await mount(<LiveApproval services={services} />);
-    expect(line(el, T.line.q_po_threshold)).toContain(T.assumed);
+    // the owner decides here, so every assumed line stays on the page
+    expect([...el.querySelectorAll('li')].find((li) => li.textContent!.includes(T.line.q_po_threshold))!.closest('[hidden]')).toBeNull();
     expect(el.textContent).toContain(T.approving);
   });
   it('is on the Blueprint screen for the owner and never for a department', async () => {
     serve({ status: 'draft', blueprint: fixtureBlueprint });
     const el = await mount(<LiveBlueprint services={services} roles={['owner']} locale="en" />);
-    expect(line(el, T.line.q_po_threshold)).toContain(T.assumed);
+    expect([...el.querySelectorAll('li')].find((li) => li.textContent!.includes(T.line.q_po_threshold))!.closest('[hidden]')).not.toBeNull();
+    expect(el.querySelector('button[aria-expanded="false"]')!.textContent).toBe('2 assumed lines to confirm');
     act(() => root?.unmount());
     host?.remove();
     const other = await mount(<LiveBlueprint services={services} roles={['sales_rep']} locale="en" />);

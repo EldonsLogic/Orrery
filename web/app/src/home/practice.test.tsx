@@ -6,6 +6,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import axe from 'axe-core';
+import { BUSY_GAPS } from '../demo/patient';
 import { messages, type Locale } from '../i18n';
 import ReportsPage from '../app/(app)/reports/page';
 import { DepartmentPage } from '../components/departments/DepartmentPage';
@@ -60,6 +61,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal('scrollTo', () => undefined);
+  Element.prototype.scrollIntoView = () => undefined; // jsdom has none
   fetched = vi.fn(async () => answer(data));
   vi.stubGlobal('fetch', fetched);
   replace.mockReset();
@@ -153,7 +155,8 @@ describe('the three pages of the practice company', () => {
     await press();
     expect(fetched.mock.calls.length).toBe(before + 1);
     expect(host.textContent).toContain('1,234.56');
-    expect(host.textContent).toContain('Nothing waits for a person.');
+    expect(host.textContent).toContain(messages.en.practiceHome.line);
+    expect(host.textContent).not.toContain(messages.en.practiceHome.call.go);
     fetched.mockImplementation(async () => answer({}, 500));
     await press();
     expect(host.querySelector('[role="alert"], [role="status"]')).toBeTruthy();
@@ -202,7 +205,7 @@ describe('the three pages of the practice company', () => {
     expect(out).toContain(p.states.no_approval);
     expect(host.querySelector('table')!.textContent).not.toContain(p.states.entered); // the latest five are orders, and an order is never entered
     if (locale === 'en') expect(out).toContain(shown(kpi('sales_month')));
-    expect(host.querySelector('a[href^="/records"]')).toBeNull();
+    expect(host.querySelector('section[aria-labelledby$="-attention"] a, table a')).toBeNull(); // only the quick links lead to lists
     onlyFigures();
     expect(await axeClean()).toEqual([]);
     const buying = await mount(<DepartmentPage dept="purchasing" />, locale);
@@ -310,8 +313,8 @@ describe('when there are no figures', () => {
       await pass(2100);
       expect(fetched).toHaveBeenCalledTimes(2);
       expect(host.textContent).not.toContain(words);
-      await pass(8000);
-      expect(fetched).toHaveBeenCalledTimes(4);
+      for (const gap of BUSY_GAPS.slice(1)) await pass(gap);
+      expect(fetched).toHaveBeenCalledTimes(BUSY_GAPS.length + 1);
       expect(host.textContent).toContain(words);
       expect(host.textContent).not.toContain(messages[locale].practiceHome.refused);
       expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toContain(messages[locale].practiceHome.retry);

@@ -1,0 +1,18 @@
+{
+ "schema": "price-book/0.1.0",
+ "id": "planned-price-v0",
+ "status": "placeholder",
+ "validity_days": 90,
+ "markets": {
+  "SA": {"currency": "AED", "currency_override": true, "tax": {"rate_bp": 0}},
+  "AE": {"currency": "AED", "tax": {"rate_bp": 0}},
+  "EG": {"currency": "AED", "currency_override": true, "tax": {"rate_bp": 0}},
+  "QA": {"currency": "AED", "currency_override": true, "tax": {"rate_bp": 0}}
+ },
+ "currencies": {
+  "AED": {"base_platform_monthly": 200000, "module_default_monthly": 0, "configuration_one_off": 0,
+          "build_one_off": {"configurable": 0, "rigid": 0},
+          "allowances": {"ai_actions_monthly": 0, "overage_pack_size": 1, "overage_pack_price": 0},
+          "components": {}}
+ }
+}

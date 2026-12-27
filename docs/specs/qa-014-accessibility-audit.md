@@ -91,12 +91,12 @@ Open:
 
 ### Two answers
 **The marketing 404 page:** one 404 page for each language, with its own `lang` (built; which of the two the host serves for an unknown address is in the open table).
-> Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
-> Partner: pending.
+> Eldon, 2026-12-26, about 23:09Z, asked "Do these nine points stand as they are?", answered "Yes to all 9" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105903731)). Point 6 of that table: "The website has its own 'page not found' page in each language." What it means: "An unknown Arabic address may still show the English page."
+> Partner: open.
 
 **The home pipeline animation:** it plays once and then stands still, and does not move with reduced motion (built).
-> Eldon's side, 2026-12-24, on his general word ("accept what needs accepting"): the recommended option. Eldon did not go through this point one by one and can still change it.
-> Partner: pending.
+> Eldon, 2026-12-26, about 23:09Z, asked "Do these nine points stand as they are?", answered "Yes to all 9" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105903731)). Point 7 of that table: "The animation on the home page plays once and then stops." What it means: "Easier for people who are bothered by movement." The table does not name reduced motion: open for Eldon.
+> Partner: open.
 
 ## Screen-reader script (for a person; open)
 Run with VoiceOver and Safari, or NVDA and Firefox, once in English and once in Arabic (set the language in the app, or open `/ar/` and `/en/`). Write what was heard next to each line; the full app tasks, devices and results template are in the [protocol](../runbooks/screen-reader-test-protocol.md). These are the steps for what this audit changed or could not judge.

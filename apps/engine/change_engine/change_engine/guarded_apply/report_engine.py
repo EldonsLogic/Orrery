@@ -26,6 +26,7 @@ except ImportError:
 from .safety_guardrails import ZONE_2_LOCKED_DOCTYPES, is_locked_doctype
 from .schema_reconciler import (
     TIMEOUT_NOT_EFFECTIVE,
+    DurableEvidenceError,
     IdempotencyConflictError,
     acquire_scoped_locks,
     begin_fresh_read_view_checked,
@@ -48,8 +49,7 @@ AUTHORIZED_REPORT_ROLES: Set[str] = {
     "System Manager",
     "Finance Director",
     "Operations Director",
-    "Sales Manager",
-}
+}  # Q-962 (both founders, option 1): not Sales Manager
 
 # DocTypes prohibited from report generation
 PROHIBITED_REPORT_DOCTYPES: Set[str] = set(ZONE_2_LOCKED_DOCTYPES).union({
@@ -570,6 +570,7 @@ def execute_report_deployment(
                     f"IDEMPOTENCY_CONFLICT: Key '{idempotency_key}' was already used with a different payload."
                 )
             cached_outcome = dict(existing["outcome"])
+            cached_outcome.pop("reverted_by", None)  # a later revert's user is not told to a retry (#979 Low 15)
             cached_outcome["execution_time_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
             return cached_outcome
 
@@ -624,6 +625,19 @@ def execute_report_deployment(
                 adapter_report = by_adapter(site_id, asked)
                 if adapter_report is not True and adapter_report is not False:
                     raise LookupError("the adapter-deployment lookup gave no clear answer")
+                # ADR-0161 (slice D, must-close): a plan's report step held with no report named may be this report
+                # on another record type, past the hold check above; refused while one exists on the site.
+                unnamed = adapter_report or db.adapter_report_held_unnamed(site_id)
+                if unnamed is not True and unnamed is not False:
+                    raise LookupError("the held plan step lookup gave no clear answer")
+            except DurableEvidenceError:
+                # slice D: a stored record that cannot be read (one plan row of the site) refuses every call until
+                # it is repaired; the text says so, and that sending the call again will not help.
+                logger.exception("a deployment record of the site cannot be read (%s)", deployment_id)
+                return engine_refusal({**blocked_response("report ownership"), "reason": (
+                    "A stored deployment record of this site cannot be read; the engine owner must repair it (runbook "
+                    "adapter-recovery-required). Sending the call again will not help. Nothing was written.")},
+                    deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
             except Exception:
                 logger.exception("the adapter-deployment lookup failed for %s", deployment_id)
                 return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
@@ -640,6 +654,22 @@ def execute_report_deployment(
                     "reason_code": "report_plan_only",
                     "reason": ("This report was made or changed through a plan; change it through a new plan and its "
                                "approval. Nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+            if unnamed is True:
+                logger.warning("report deployment %s refused before any write: recovery_hold (%s)", deployment_id,
+                               doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "PLAN_REPORT_STEP_HELD",
+                    "reason_code": "recovery_hold",
+                    "reason": ("A report step of a plan on this site is in progress or held and its record names no "
+                               "report; nothing was written. Try again when it has finished or been recovered."),
                     "doctype": doctype,
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),

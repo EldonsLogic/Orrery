@@ -362,7 +362,7 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
 
     def test_two_updates_in_a_row_go_back_newest_first_and_the_older_one_first_is_refused(self) -> None:
         self.deploy("dep_rep_v3", self.V3)
-        self.assert_refused_and_left("dep_rep_v2", "report_changed", self.V3)
+        self.assert_refused_and_left("dep_rep_v2", "report_newer_deployment", self.V3)  # slice D: named first
         self.assertEqual(execute_rollback("dep_rep_v3", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
         self.assertEqual(self.roles(), sorted(self.V2))
         self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
@@ -419,7 +419,7 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
         self.deploy("dep_rep_v3", self.V3)
         self.deploy("dep_rep_v2b", self.V2)
         self.assert_refused_and_left("dep_rep_v2", "report_newer_deployment", sorted(self.V2))
-        self.assert_refused_and_left("dep_rep_v3", "report_changed", sorted(self.V2))
+        self.assert_refused_and_left("dep_rep_v3", "report_newer_deployment", sorted(self.V2))  # slice D: named first
         for dep, roles in (("dep_rep_v2b", self.V3), ("dep_rep_v3", self.V2), ("dep_rep_v2", self.V1)):
             out = execute_rollback(dep, caller_roles=ADMIN, db=self.adapter)
             self.assertEqual((out["status"], out["disposition"]), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), out)
@@ -561,19 +561,18 @@ class TestLiveLookups(unittest.TestCase):
         return sql, sent
 
     def test_later_deployments_name_this_report_and_come_after_this_one(self) -> None:
-        sql, sent = self._sql([(T0,)], [("dep_a", json.dumps({"status": "APPLIED", "report_name": NAME})),
-                                        ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}))])
+        sql, sent = self._sql([(T0,)], [("dep_a", json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED"),
+                                        ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}), "APPLIED")])
         self.assertEqual(self.adapter(sql).later_report_deployments("site_a", NAME, "dep_x"), ["dep_a"])
-        query, params = sent[-1]
-        self.assertIn("status = 'APPLIED' AND deployment_id <> %s AND created_at >= %s", query)
+        query, params = sent[-1]  # the statuses it reads: test_bpl_033_direct_reports.TestDStatusListsOnSqlite
         self.assertNotIn("doctype", query)
         self.assertEqual(params, ("site_a", "dep_x", T0))
 
     def test_a_missing_time_or_an_unreadable_outcome_raises(self) -> None:
         from change_engine.guarded_apply.schema_reconciler import DurableEvidenceError
 
-        for own, rows in (([], []), ([(None,)], []), ([(T0,)], [("dep_a", "not json")]), ([(T0,)], [("dep_a", None)]),
-                          ([(T0,)], [("dep_a",)])):
+        for own, rows in (([], []), ([(None,)], []), ([(T0,)], [("dep_a", "not json", "APPLIED")]),
+                          ([(T0,)], [("dep_a", None, "APPLIED")]), ([(T0,)], [("dep_a", "{}")])):
             with self.subTest(own=own, rows=rows), self.assertRaises(DurableEvidenceError):
                 self.adapter(self._sql(own, rows)[0]).later_report_deployments("site_a", NAME, "dep_x")
 

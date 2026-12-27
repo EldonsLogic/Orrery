@@ -7,16 +7,23 @@ B (#1042 review, question 2; #1064 round 1): the direct endpoint refuses a repor
 adapter id names (applied, or held with a stored outcome naming it: `report_plan_only`); the direct undo of an adapter's
 change stays refused (`adapter_rollback_only`).
 E (fix-check of #1042, New Low): the outcome status check and the Custom Role readers of `report_differs_from_last_write`.
+D (slice D): Q-962 (no Sales Manager at either door), an unnamed held plan step refuses both doors, the undo counts a
+held later deployment, a lost earlier copy, the order of the undo's refusals and the host-name row (Low 4), who and
+which version a revert keeps (Low 15), the owner text of an unreadable record, and the audit table's status lists run
+on SQLite.
 
 Offline, in-memory adapter plus one fake of the audit table's SQL. Synthetic data.
 """
 from __future__ import annotations
 
 import json
+import sqlite3
 import types
 import unittest
+from unittest import mock
 
 from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_report_change, revert_configuration_change
+from change_engine.guarded_apply import rollback_engine
 from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
 
 ADMIN = ["System Manager"]
@@ -173,12 +180,17 @@ class TestBANameThePlanUsedIsNotMadeAgainDirectly(_Memory):
 
     def test_a_held_adapter_row_on_another_type_counts_when_its_outcome_names_the_report(self) -> None:
         """Low 2 (hand-set state): a failed adapter apply stores its outcome, name included, as RECOVERY_REQUIRED; the
-        hold covers its own type only. An intent row (PREPARED, no outcome) or a held row with no name is passed over."""
+        hold covers its own type only. Slice D (ADR-0161 must-close): an intent row (PREPARED, no outcome) or a held row
+        with no name refuses every call of the site (`recovery_hold`) until it is recovered."""
         self.assertEqual(self.direct("dep_rep_h1")["status"], "APPLIED")
         journal = self.adapter.audit_journal
-        journal["dep_rep_00000077"] = {"status": "PREPARED", "site_id": "site_a", "doctype": "Item", "outcome": None}
-        journal["dep_rep_00000078"] = {"status": "RECOVERY_REQUIRED", "site_id": "site_a", "doctype": "Item",
-                                       "outcome": {"status": "RECOVERY_REQUIRED", "reason": "finalize"}}
+        for dep, status, outcome in (("dep_rep_00000077", "PREPARED", None), ("dep_rep_00000078", "RECOVERY_REQUIRED",
+                                     {"status": "RECOVERY_REQUIRED", "reason": "finalize"})):
+            journal[dep] = {"status": status, "site_id": "site_a", "doctype": "Item", "outcome": outcome}
+            out = self.direct("dep_rep_h2", roles=("Auditor",))
+            self.assert_refused(out, "recovery_hold", self.state())
+            self.assertEqual(out["disposition"], "PLAN_REPORT_STEP_HELD")
+            del journal[dep]
         self.assertEqual(self.direct("dep_rep_h2", roles=("Auditor",))["status"], "APPLIED")
         journal["dep_rep_00000079"] = {"status": "RECOVERY_REQUIRED", "site_id": "site_a", "doctype": "Item",
                                        "outcome": {"status": "RECOVERY_REQUIRED", "report_name": NAME}}
@@ -207,8 +219,8 @@ class TestBTheDirectUndoOfAnAdapterChange(_Memory):
         self.unguarded(ADAPTER_ID, roles=("Sales User",))
         before = self.state()
         rb = revert_configuration_change("dep_rep_c2", adapter=self.adapter, caller_roles=ADMIN)
-        self.assertEqual(rb["status"], "REJECTED", rb)
-        self.assertIn(rb["reason_code"], ("report_changed", "report_newer_deployment"), rb)
+        # slice D: the later deployment is named first (it also changed the report)
+        self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_newer_deployment"), rb)
         self.assertEqual(self.state(), before)
 
     def test_undoing_an_older_direct_change_of_an_adapter_report_puts_the_approved_version_back(self) -> None:
@@ -241,12 +253,9 @@ class TestBTheLiveLookup(_Live):
         named = json.dumps({"status": "APPLIED", "report_name": NAME})
         adapter, sent = self.adapter([("dep_rep_0123456789ab", "{not json", "APPLIED"), (ADAPTER_ID, named, "APPLIED")])
         self.assertIs(adapter.report_named_by_adapter("site_a", NAME), True)
-        query, params = sent[-1]
-        self.assertIn("status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED')", query)
-        self.assertIn("COALESCE(fieldname, '') = ''", query)
-        self.assertEqual(params, ("site_a", "dep_rep_%"))
+        self.assertEqual(sent[-1][1], ("site_a", "dep_rep_%"))  # the status list: TestDStatusListsOnSqlite
 
-    def test_a_direct_row_another_kind_another_name_or_another_spelling_does_not(self) -> None:
+    def test_a_direct_row_another_kind_another_name_or_a_held_row_naming_none_does_not(self) -> None:
         for rows in ([("dep_rep_0123456789ab", json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED")],
                      [("dep_wf_0123456789abcdef0123456789abcdef", "{not json", "APPLIED")],
                      [(ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": "other"}), "APPLIED")],
@@ -298,6 +307,191 @@ class TestEOurLastWriteCompare(_Live):
         self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_changed"), out)
         memory.adapter.report_custom_roles[NAME] = []
         self.assertEqual(memory.direct("dep_rep_e3", roles=("Auditor",))["status"], "APPLIED")
+
+
+HOST, TENANT = "t-alpha.localhost", "t_alpha"  # a tenant site's host name: the legacy spelling of its id
+
+
+class _D(_Memory):
+    def revert(self, dep: str, roles=ADMIN) -> dict:
+        return revert_configuration_change(dep, adapter=self.adapter, caller_roles=list(roles))
+
+    def hold(self, dep: str, status: str = "PREPARED", outcome=None, doctype: str = "Item") -> None:
+        self.adapter.audit_journal[dep] = {"deployment_id": dep, "status": status, "site_id": "site_a",
+                                           "doctype": doctype, "outcome": outcome}
+
+
+class TestDQ962NoSalesManager(_D):
+    def test_sales_manager_alone_may_neither_change_nor_undo_a_report(self) -> None:
+        self.assertEqual(self.direct("dep_rep_q1")["status"], "APPLIED")
+        before = self.state()
+        out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_q2", report_def=definition(
+            roles=("Auditor",)), adapter=self.adapter, user_roles=["Sales Manager"], site_id="site_a")
+        rb = self.revert("dep_rep_q1", roles=["Sales Manager"])
+        engine = execute_report_deployment(self.adapter, "dep_rep_q3", "site_a", "Sales Invoice", definition(),
+                                           user_roles=["Sales Manager"])
+        for answer in (out, rb, engine):
+            self.assertEqual((answer["status"], answer["disposition"]), ("REJECTED", "UNAUTHORIZED_ROLE"), answer)
+        self.assertIn("does not possess any authorized report deployment role", out["reason"], "the endpoint's own set")
+        self.assertEqual(self.state(), before)
+        for i, role in enumerate(("Finance Director", "Operations Director")):
+            self.assertEqual(apply_report_change(doctype="Sales Invoice", deployment_id=f"dep_rep_q{4 + i}",
+                                                 report_def=definition(roles=(role,)), adapter=self.adapter,
+                                                 user_roles=[role], site_id="site_a")["status"], "APPLIED")
+        self.assertEqual(self.revert("dep_rep_q5", roles=["Operations Director"])["status"], "ROLLED_BACK")
+
+
+class TestDAnUnnamedHeldPlanStep(_D):
+    def test_the_undo_refuses_while_one_exists_on_the_site(self) -> None:
+        self.assertEqual(self.direct("dep_rep_u1")["status"], "APPLIED")
+        self.hold("dep_rep_00000081")
+        before = self.state()
+        rb = self.revert("dep_rep_u1")
+        self.assertEqual((rb["status"], rb["reason_code"], rb["disposition"]),
+                         ("REJECTED", "recovery_hold", "PLAN_REPORT_STEP_HELD"), rb)
+        self.assertEqual(self.state(), before)
+        # a held direct row, or a plan step that names another report, does not count
+        del self.adapter.audit_journal["dep_rep_00000081"]
+        self.hold("dep_rep_00000082", outcome={"status": "RECOVERY_REQUIRED", "report_name": "other"})
+        self.hold("dep_held_direct")
+        self.assertEqual(self.revert("dep_rep_u1")["disposition"], "REPORT_DISABLED")
+
+
+class TestDTheUndoCountsAHeldLaterDeployment(_D):
+    def test_a_later_held_deployment_on_another_type_is_named(self) -> None:
+        self.assertEqual(self.direct("dep_rep_l1")["status"], "APPLIED")
+        for dep in ("dep_later_direct", "dep_rep_00000083"):
+            with self.subTest(dep=dep):
+                self.hold(dep, "RECOVERY_REQUIRED", {"status": "RECOVERY_REQUIRED", "report_name": NAME})
+                before = self.state()
+                rb = self.revert("dep_rep_l1")
+                self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_newer_deployment"), rb)
+                self.assertIn("held", rb["reason"])
+                self.assertEqual(self.state(), before)
+                del self.adapter.audit_journal[dep]
+        self.assertEqual(self.revert("dep_rep_l1")["disposition"], "REPORT_DISABLED")
+
+
+class TestDALostEarlierCopy(_D):
+    def test_a_record_that_lost_its_report_copy_is_not_undone_as_a_new_report(self) -> None:
+        self.assertEqual(self.direct("dep_rep_c3")["status"], "APPLIED")
+        self.assertEqual(self.direct("dep_rep_c4", roles=("Auditor",))["status"], "APPLIED")
+        rec = self.adapter.audit_journal["dep_rep_c4"]
+        for lost in ({"had_existing_report": True, "previous_report_data": None}, {"previous_report_data": {}}):
+            with self.subTest(lost=lost):
+                rec["baseline_snapshot"] = {"deployed_report_name": NAME, **lost}
+                before = self.state()
+                rb = self.revert("dep_rep_c4")
+                self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_unverifiable"), rb)
+                self.assertEqual(self.state(), before)
+                self.assertEqual(self.adapter.reports[NAME].get("disabled"), 0, "switched off as if new")
+
+
+class TestDTheUndoOnALegacyHostRow(_D):
+    def test_a_row_under_the_host_name_sees_a_later_deployment_under_the_tenant_id(self) -> None:
+        """Low 4: the later deployment wrote the same content, so only the later-deployment check refuses."""
+        self.adapter._frappe = types.SimpleNamespace(local=types.SimpleNamespace(site=HOST))
+        for dep, site in (("dep_rep_h7", HOST), ("dep_rep_h8", TENANT)):
+            self.assertEqual(execute_report_deployment(self.adapter, dep, site, "Sales Invoice", definition(),
+                                                       user_roles=ADMIN)["status"], "APPLIED")
+        rb = self.revert("dep_rep_h7")
+        self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_newer_deployment"), rb)
+
+
+class TestDANewNameInAnotherLetterCase(_D):
+    def test_a_plan_report_s_name_in_another_case_is_plan_only_existing_or_deleted(self) -> None:
+        self.unguarded(ADAPTER_ID)
+        for deleted in (False, True):
+            with self.subTest(deleted=deleted):
+                if deleted:
+                    self.adapter.reports.pop(NAME)
+                before = self.state()
+                out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_n1", report_def={
+                    **definition(), "report_name": f" {NAME.upper()}"}, adapter=self.adapter, user_roles=ADMIN,
+                    site_id="site_a")
+                self.assert_refused(out, "report_plan_only", before)
+
+
+class TestDWhoAndWhichVersion(_D):
+    def test_a_finished_revert_keeps_the_user_and_the_version_and_a_retry_is_not_told_the_user(self) -> None:
+        self.assertEqual(self.direct("dep_rep_w1")["status"], "APPLIED")
+        written = self.adapter.audit_journal["dep_rep_w1"]["outcome"]["written_report"]
+        session = types.SimpleNamespace(session=types.SimpleNamespace(user="owner@example.test"))
+        with mock.patch.object(rollback_engine, "frappe", session):
+            rb = self.revert("dep_rep_w1")
+        stored = self.adapter.audit_journal["dep_rep_w1"]["outcome"]
+        self.assertEqual((stored["reverted_by"], stored["taken_back_report"]), ("owner@example.test", written))
+        self.assertNotIn("reverted_by", rb)
+        # the live replay reads the row's own payload hash and its stored outcome (the memory store drops the hash)
+        stored_hash = self.adapter.audit_journal["dep_rep_w1"]["payload_hash"]
+        self.adapter.get_existing_deployment_by_idempotency = lambda *_a: {"payload_hash": stored_hash,
+                                                                           "outcome": dict(stored)}
+        replay = self.direct("dep_rep_w1")
+        self.assertEqual(replay["status"], "ROLLED_BACK", replay)
+        self.assertNotIn("reverted_by", replay)
+
+
+class TestDAnUnreadableRecord(_D):
+    def test_the_refusal_names_the_owner_and_says_a_retry_will_not_help(self) -> None:
+        self.adapter.audit_journal[ADAPTER_ID] = {"deployment_id": ADAPTER_ID, "status": "APPLIED",
+                                                  "site_id": "site_a", "doctype": "Item", "outcome": None}
+        before = self.state()
+        out = self.direct("dep_rep_r1")
+        self.assert_refused(out, "engine_unavailable", before)
+        self.assertIn("engine owner must repair", out["reason"])
+        self.assertIn("will not help", out["reason"])
+
+
+class TestDStatusListsOnSqlite(unittest.TestCase):
+    """The audit table's queries run on SQLite (``%s`` as ``?``), so their status lists are tested by what they
+    return, not by their text."""
+
+    def adapter(self, rows):
+        con = sqlite3.connect(":memory:")
+
+        def sql(query, params=(), **_k):
+            return [] if "CREATE TABLE" in query else con.execute(query.replace("%s", "?"), tuple(params)).fetchall()
+
+        module = types.SimpleNamespace(db=types.SimpleNamespace(sql=sql), local=types.SimpleNamespace(site=None))
+        adapter = FrappeDeploymentAdapter(frappe_module=module, in_memory=False, use_shared_state=False)
+        con.execute(f"CREATE TABLE `{adapter.audit_table}` (deployment_id, site_id, doctype, fieldname, status, "
+                    "outcome_json, created_at)")
+        con.executemany(f"INSERT INTO `{adapter.audit_table}` VALUES (?, 'site_a', 'Item', ?, ?, ?, ?)", rows)
+        return adapter
+
+    def test_which_statuses_name_a_report_for_the_door(self) -> None:
+        named = json.dumps({"status": "X", "report_name": NAME})
+        for status, counts in (("APPLIED", True), ("PREPARED", True), ("RECOVERY_REQUIRED", True),
+                               ("ROLLED_BACK", False), ("FAILED_CLEAN", False), ("EVIDENCE_BASELINE", False)):
+            with self.subTest(status=status):
+                adapter = self.adapter([(ADAPTER_ID, None, status, named, "1")])
+                self.assertIs(adapter.report_named_by_adapter("site_a", NAME), counts)
+
+    def test_which_held_plan_steps_name_no_report(self) -> None:
+        reason = json.dumps({"status": "RECOVERY_REQUIRED", "reason": "x"})
+        for row, held in (((ADAPTER_ID, None, "PREPARED", None, "1"), True),
+                          ((ADAPTER_ID, None, "RECOVERY_REQUIRED", reason, "1"), True),
+                          ((ADAPTER_ID, None, "RECOVERY_REQUIRED", json.dumps({"status": "X", "report_name": NAME}),
+                           "1"), False),
+                          (("dep_rep_0123456789ab", None, "PREPARED", None, "1"), False),
+                          ((ADAPTER_ID, "posting_date", "PREPARED", None, "1"), False),
+                          ((ADAPTER_ID, None, "APPLIED", None, "1"), False)):
+            with self.subTest(row=row):
+                self.assertIs(self.adapter([row]).adapter_report_held_unnamed("site_a"), held)
+
+    def test_which_later_deployments_the_undo_counts(self) -> None:
+        own = ("dep_own", None, "APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME}), "2")
+        named = json.dumps({"status": "X", "report_name": NAME})
+        for row, later in ((("dep_x", None, "RECOVERY_REQUIRED", named, "3"), ["dep_x"]),
+                           (("dep_x", None, "PREPARED", named, "3"), ["dep_x"]),
+                           (("dep_x", None, "PREPARED", None, "3"), []),
+                           (("dep_x", None, "FAILED_CLEAN", named, "3"), []),
+                           (("dep_x", None, "APPLIED", named, "1"), [])):
+            with self.subTest(row=row):
+                self.assertEqual(self.adapter([own, row]).later_report_deployments("site_a", NAME, "dep_own"), later)
+        with self.assertRaises(Exception):
+            self.adapter([own, ("dep_x", None, "APPLIED", "{bad", "3")]).later_report_deployments("site_a", NAME,
+                                                                                                    "dep_own")
 
 
 if __name__ == "__main__":

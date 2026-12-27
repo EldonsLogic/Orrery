@@ -864,8 +864,8 @@ def hold(store, *versions):
     store.hash_key_current[T] = versions[-1] if versions else "key_v1"
 
 
-def mailed_under_the_first_key():
-    s = unrecorded(SES)
+def mailed_under_the_first_key(scheme=SES, recorded=False):
+    s = wh_store(scheme) if recorded else unrecorded(scheme)
     for version in ("key_v2", "key_v3"):
         record_key_check(s, T, version, KEYS[version])
     return s

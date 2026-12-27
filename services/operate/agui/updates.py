@@ -22,7 +22,8 @@ from .calls import BoundedCalls, CallRefused, NotAsked
 from .connects import Connects
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
-from .notifications import SURFACES, Notification, NotificationFeed, Unresolved, check, message_for
+from .notifications import SURFACES, NameChanged, Notification, NotificationFeed, Unresolved, check, message_for
+from .ports import RolesUnread
 from .steps import Share, Steps
 from .streaming import Pause, UpdatesStream
 from .tries import Tries
@@ -40,7 +41,8 @@ MAX_UNDECIDED_AUDITS = 20  # audit records one stream writes about items it gave
 @dataclass
 class UpdatesConfig:
     feed: NotificationFeed
-    surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
+    surface_roles: object  # tenant_id -> {surface: roles it is open to}, asked each time, since role ids are the tenant's
+    # own (`rights.FeedRights.surface_roles`); a surface not listed is never served
     cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
     authorize: object = None  # REQUIRED record and field gate: (principal, notification) -> frozenset of param names the
     # principal may see, or None to deny. Called per item with the roles in force now. Without it the endpoint is off.
@@ -59,19 +61,20 @@ class UpdatesConfig:
     deadline_seconds: float = 300.0
     batch: int = 50
     max_events: int = 500
-    step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    step_workers: int = 16  # threads that run the steps of async streams; separate from the pool the chat stream uses
     max_steps_per_tenant: int = 4  # of them one company uses at the same moment, and never all; its further steps wait in
-    # a line of their own
+    # a line of their own. So only four companies with slow services at the same moment hold every thread
     max_connects_per_tenant: int = 10  # requests to open a stream that are being answered at the same moment, on threads
     max_connects_total: int = 40  # of their own (`connects.py`): all streams of a company can come back at once, and
     # one company never takes every place
     call_seconds: float = 2.0  # the longest wait for one answer of the verifier, the authorizer or the audit store
     feed_seconds: float = 5.0  # the same for one read of the feed; above the feed's own `read_seconds`
-    page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll. The four together stay
-    # under the 30 s of silence after which the web client gives a stream up (`ssePort.ts`)
-    undecided_tries: int = 15  # polls that ask about an item nobody could decide, before it is given up. The count goes
-    # on when a client reconnects and ends with an answer (`tries.py`); undecided items directly behind a given-up one
-    # get one poll each
+    page_seconds: float = 5.0  # a page that takes longer to check is continued on the next poll
+    alive_seconds: float = 10.0  # with no bytes for so long while a step waits in its company's line or for a service, a
+    # comment line goes out. The web client gives a stream up after 30 s of silence (`ssePort.ts`)
+    undecided_tries: int = 15  # polls in which a person asks about an item nobody could decide, before it is given up for
+    # that person. The count goes on when a client reconnects and ends with a decision (`tries.py`); undecided items
+    # directly behind a given-up one get one poll each
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids. It
     # runs on a thread of its own and is limited in number (`alerts.py`)
     tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
@@ -125,6 +128,13 @@ class UpdatesConfig:
         log.error("agui alert name=item_given_up tenant=%s", tenant_id)
         self._alerts.send("item_given_up", tenant_id)
 
+    def checks_not_recorded(self, tenant_id: str, person: str, screens, minute: int, count: int, error) -> None:
+        """The number of a stream's repeated identity checks may be missing from the audit log: all of it is in this
+        line. The hook is told the company only."""
+        log.error("agui alert name=checks_not_recorded tenant=%s person=%s screens=%s minute=%s count=%s error=%s",
+                  tenant_id, person, ",".join(screens), minute, count, type(error).__name__)
+        self._alerts.send("checks_not_recorded", tenant_id)
+
     def connect_refused(self, host: str) -> None:
         """No place for a connect. Nobody has signed in yet, so the hook is given no name, as in `look_up`."""
         with self._lock:
@@ -167,10 +177,53 @@ class UpdatesConfig:
 class _TimedVerifier:
     def __init__(self, cfg, verifier, calls):
         self._cfg, self._verifier, self._calls = cfg, verifier, calls
+        # both or neither: a yes that is not recorded by itself must be counted
+        self.counts = all(callable(getattr(verifier, name, None)) for name in ("verify_again", "record_count"))
 
     def verify(self, token: str, tenant_id: str):
         return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, self._verifier.verify, token, tenant_id,
                              calls=self._calls)
+
+    def verify_again(self, token: str, tenant_id: str):
+        again = self._verifier.verify_again if self.counts else self._verifier.verify
+        return self._cfg.ask("verify", tenant_id, self._cfg.call_seconds, again, token, tenant_id, calls=self._calls)
+
+    def record_count(self, p, *args) -> None:
+        if self.counts:
+            self._cfg.ask("count", p.tenant_id, self._cfg.call_seconds, self._verifier.record_count, p, *args,
+                          calls=self._calls)
+
+
+class _Checks:
+    """The repeated identity checks of one stream that said yes, in one audit record per person, screen and minute
+    (ADR-0097 item 11). A number that cannot be written ends the stream, as a check that cannot be recorded does."""
+
+    def __init__(self, cfg, verifier, p, screens):
+        self._cfg, self._verifier, self._p, self._screens = cfg, verifier, p, sorted(screens)
+        self._minute = self._count = 0
+
+    def add(self) -> None:
+        minute, before = int(self._cfg.now()) // 60 * 60, (self._minute, self._count)
+        if minute == self._minute:
+            self._count += 1
+            return
+        self._minute, self._count = minute, 1
+        self._write(*before)
+
+    def close(self) -> None:
+        try:
+            self._write(self._minute, self._count)
+        except Exception:  # logged and alerted; the stream is over already
+            pass
+
+    def _write(self, minute: int, count: int) -> None:
+        if not count:
+            return
+        try:
+            self._verifier.record_count(self._p, self._screens, minute, count)
+        except Exception as exc:
+            self._cfg.checks_not_recorded(self._p.tenant_id, self._p.subject, self._screens, minute, count, exc)
+            raise
 
 
 class _TimedAuditor:
@@ -250,8 +303,12 @@ def _parse(body: bytes):
     return tuple(dict.fromkeys(s)), cursor
 
 
-def _permitted(cfg, principal, surfaces) -> tuple:
-    return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
+def _screens(cfg, tenant_id: str, calls: BoundedCalls | None = None) -> dict:
+    return cfg.ask("surfaces", tenant_id, cfg.call_seconds, cfg.surface_roles, tenant_id, calls=calls)
+
+
+def _permitted(screens: dict, principal, surfaces) -> tuple:
+    return tuple(s for s in surfaces if set(principal.role_ids) & set(screens.get(s, ())))
 
 
 def _valid_seq(x, least: int = 1) -> bool:
@@ -260,14 +317,18 @@ def _valid_seq(x, least: int = 1) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and least <= x <= MAX_SEQ
 
 
-UNDECIDED, NOT_ASKED = object(), object()
+UNDECIDED, NOT_ASKED, RENAMED = object(), object(), object()
+NO_DECISION = (UNDECIDED, NOT_ASKED, RENAMED)
 
 
 def _fields(cfg, principal, n):
     """The record and field grant in force now: a frozenset of param names, None to deny, UNDECIDED when the authorizer
-    raised or did not answer, or NOT_ASKED (`calls.NotAsked`). Only a set of names shows anything."""
+    raised or did not answer, NOT_ASKED (`calls.NotAsked`), or RENAMED (`NameChanged`). Only a set of names shows
+    anything."""
     try:
         fields = cfg.ask("authorize", principal.tenant_id, cfg.call_seconds, cfg.authorize, principal, n)
+    except NameChanged:
+        return RENAMED
     except Exception as exc:
         cfg.authorize_failed(principal.tenant_id, exc)
         return NOT_ASKED if isinstance(exc, NotAsked) else UNDECIDED
@@ -320,13 +381,14 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
         return Response(405, (("allow", "POST"),), iter([b""]))
     cfg = getattr(deps, "updates", None)
     if (cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES
-            or not callable(getattr(cfg, "authorize", None)) or not _domain_ok(cfg.product_domain)):
+            or not callable(getattr(cfg, "authorize", None)) or not callable(cfg.surface_roles)
+            or not _domain_ok(cfg.product_domain)):
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
     streaming, deps = _timed(cfg, deps, cfg._calls), _timed(cfg, deps, cfg._connecting)
     try:
         principal = authenticate(deps, headers, host)
         surfaces, cursor = _parse(body)
-        allowed = _permitted(cfg, principal, surfaces)
+        allowed = _permitted(_screens(cfg, principal.tenant_id, cfg._connecting), principal, surfaces)
         if not allowed:
             deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -350,7 +412,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
     return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep,
-                                                    lambda: cfg.executor(principal.tenant_id)))
+                                                    lambda: cfg.executor(principal.tenant_id), cfg.alive_seconds))
 
 
 def _frame(out):
@@ -363,7 +425,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     deps.auditor.run_event(p, run_id, "started")
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
-    requested = frozenset(surfaces)
+    requested, person = frozenset(surfaces), (p.tenant_id, p.subject)
+    checks = _Checks(cfg, deps.verifier, p, requested)
     held_item, tries, in_run, given_up = None, None, False, 0  # the item this stream waits at and the polls that asked
     # about it in vain; whether the item before was given up; how many were
 
@@ -375,20 +438,24 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         nonlocal held_item, tries
         if item != held_item:  # in a run the tries are used up but for one, else a long run would hold for hours
             held_item, tries = item, cfg.undecided_tries - 1 if in_run else None
-        tries = cfg._tries.add(p.tenant_id, item, tries, asked, clock(), cfg.poll_seconds)
+        tries = cfg._tries.add(person, item, tries, asked, clock(), cfg.poll_seconds)
         return not asked or tries < cfg.undecided_tries  # never given up on a question that was not put
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
         try:
-            fresh = deps.verifier.verify(_bearer(headers), p.tenant_id)
+            fresh = deps.verifier.verify_again(_bearer(headers), p.tenant_id)
         except CallRefused:  # not a sign-out: the stream ends as failed, and the client comes back with its cursor
             raise
+        except RolesUnread:
+            checks.add()
+            raise AuthFailure(401)
         except Exception:
             raise AuthFailure(401)
+        checks.add()
         if (fresh.tenant_id, fresh.subject, fresh.session_id) != (p.tenant_id, p.subject, p.session_id):
             raise AuthFailure(401)
-        allowed = frozenset(_permitted(cfg, fresh, requested))
+        allowed = frozenset(_permitted(screens, fresh, requested))
         if not allowed:  # permission to every requested surface was withdrawn: end, do not idle on a slot
             deps.auditor.denied(p.tenant_id, "surface_not_permitted")
             raise AuthFailure(403)
@@ -398,6 +465,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
         for poll in range(max_polls):
             if clock() > deadline:
                 break
+            # once per poll: it changes only when a new Blueprint revision is applied, and the authorizer reads the
+            # definitions again for every item. The person's roles are asked for in `current`, every time.
+            screens = _screens(cfg, p.tenant_id)
             fresh, allowed = current()  # the roles in force now, not those from connect time
             emitted, scanned = False, 0
             read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned
@@ -439,6 +509,10 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                 # few again would push it out as soon as newer ones arrive
                 at = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
                 seq = at if _valid_seq(at, 0) else None
+            if held_item is not None and seq < held_item:  # it waits; if this page goes past it, it is for nobody here
+                past = next((n.seq - 1 for n in items if _valid_seq(getattr(n, "seq", None))), scanned)
+                if _valid_seq(past) and past >= held_item:
+                    cfg._tries.answered(person, held_item)
             first, began, held = seq, clock(), False
             for n in items:
                 if clock() - began > cfg.page_seconds:  # the rest waits: the heartbeat below saves how far this got
@@ -461,15 +535,14 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                         reason = "audience_mismatch"
                     if reason == "ok":  # current record and field authorization, per principal, not just per role
                         fields = _fields(cfg, fresh, n)
-                        if fields is UNDECIDED or fields is NOT_ASKED:
-                            reason, asked = "undecided", fields is UNDECIDED
+                        if fields is not UNDECIDED and fields is not NOT_ASKED:
+                            in_run = False  # an answer: the next question without one gets all its tries
+                        if fields in NO_DECISION:
+                            reason, asked = "undecided", fields is not NOT_ASKED
+                        elif fields is None:
+                            reason = "record_not_authorized"
                         else:
-                            in_run = False  # an answer: the next item without one gets all its tries
-                            cfg._tries.answered(p.tenant_id, nseq)
-                            if fields is None:
-                                reason = "record_not_authorized"
-                            else:
-                                value["params"] = {k: v for k, v in value["params"].items() if k in fields}
+                            value["params"] = {k: v for k, v in value["params"].items() if k in fields}
                     frames = None
                     if reason == "ok":
                         cur = _sign(cfg, fresh, sorted(allowed), nseq)
@@ -483,16 +556,22 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                             reason = "engine_marker"
                 except Exception:
                     reason, frames = "malformed", None
+                if reason not in ("ok", "undecided"):
+                    cfg._tries.answered(person, nseq)
                 item_sent = 0
                 for f in frames if reason == "ok" else ():
                     # before every frame, the first included: the record grant again, and last the identity. The grant
                     # takes time; roles or a session withdrawn meanwhile end the stream, and a grant that was revoked
                     # or narrowed stops the rest of this item
                     now_fields = _fields(cfg, fresh, n)
+                    if now_fields is RENAMED and item_sent:
+                        now_fields = fields  # the second frame has no name. The rename has an event of its own
+                    unsure = now_fields in NO_DECISION
+                    if not unsure:  # here and not after the frames: the stream can end at each of them, or at the next line
+                        cfg._tries.answered(person, nseq)
                     again, now_allowed = current()
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)
-                    unsure = now_fields is UNDECIDED or now_fields is NOT_ASKED
                     if unsure or now_fields is None or not fields <= now_fields:
                         # an item shown in part is not asked about again: its first frame carried the cursor past it
                         reason = "undecided" if unsure and not item_sent else "record_not_authorized"
@@ -511,8 +590,6 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     if given_up <= MAX_UNDECIDED_AUDITS:
                         deps.auditor.denied(p.tenant_id, reason)
                     break
-                if nseq == held_item:  # it waited here and is decided now, maybe without a question to the authorizer
-                    cfg._tries.answered(p.tenant_id, nseq)
                 if reason != "ok" and reason not in denied:  # once per reason per stream, own tenant, no foreign ids
                     denied.add(reason)
                     deps.auditor.denied(p.tenant_id, reason)
@@ -541,5 +618,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     except Exception as exc:
         yield _error_frame(exc, locale, p, run_id, deps)
         return
+    finally:
+        checks.close()
     deps.auditor.run_event(p, run_id, "completed")
     yield ev.sse_frame(ev.run_finished(f"updates_{run_id}", run_id))

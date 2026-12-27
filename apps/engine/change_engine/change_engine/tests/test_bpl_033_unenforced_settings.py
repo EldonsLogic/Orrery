@@ -18,7 +18,7 @@ from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
     entity, role, setUpModule, tearDownModule)
 from change_engine.tests.test_bpl_033_nothing_ignored import (
-    UNDO_PHASE, UndoSite, artifact, engine_view, full_step, revision)
+    UNDO_PHASE, UndoSite, artifact, child_lines, engine_view, full_step, revision)
 
 UNDO_PHASE.setdefault("field.quarantine", 15)  # the compiler's phase (services/blueprint/compiler/steps.py)
 
@@ -147,38 +147,429 @@ class TestOldSiteWithAnUnenforcedField(_Site):
         self.assertEqual(engine_view(self.eng)["fields"], self.before["fields"])
 
 
-# Every Blueprint property of these elements is written, refused, metadata, or named by `not_written_settings`.
+LIMITS = ("branch", "warehouse", "department")
+
+
+def scoped(role_id: str, scope: str, *hidden: str) -> dict:
+    out = role(role_id, "customer", *hidden, scope=scope)
+    if scope in LIMITS:
+        out["scope"]["values"] = ["wh_a"]
+    return out
+
+
+def reads(eng, role_name: str, doctype: str = "Customer", fieldname: str = "custom_secret") -> bool:
+    """Read on the engine: a rule of the role reads the field on the permission level the field sits on."""
+    level = int(getattr(eng.get_meta(doctype).get_field(fieldname), "permlevel", 0) or 0)
+    return any(r.get("role") == role_name and r.get("parent") == doctype and int(r.get("permlevel") or 0) == level
+               and int(r.get("read") or 0) for r in eng.current_site_db().rows.get("tabCustom DocPerm", {}).values())
+
+
+def perm_rows(eng) -> list:
+    """Every rule that gives something, without its generated name."""
+    flags = ("read", "write", "create", "delete", "submit", "cancel", "amend", "export", "if_owner")
+    return sorted((r.get("role"), r.get("parent"), int(r.get("permlevel") or 0), *(int(r.get(k) or 0) for k in flags))
+                  for r in eng.current_site_db().rows.get("tabCustom DocPerm", {}).values() if int(r.get("read") or 0))
+
+
+VIEWER_HIDES = role("viewer", "customer", "secret")
+
+
+class TestWideningARole(_Site):
+    """Fix round 1, M1: a role kept from every record (a branch, warehouse or department limit, or a hidden field the
+    engine cannot keep from it) counts as a reader. On a site from before this slice, where such a role reads a field
+    outside its rule, a role step that would give it its first real read of that field is refused at plan, preview and
+    apply; a step that gives it nothing new passes, and every undo runs."""
+
+    def fresh(self, built: list, old: bool = True) -> None:
+        self.setUp()
+        self.site(built, old=old)
+
+    def rollback(self, fwd: dict, key: str) -> dict:
+        """A rollback of a role step: the gate approval as well (role steps are gated)."""
+        return self.call("rollback", {"idempotencyKey": key, "forwardArtifact": fwd, "reason": "owner_request",
+                                      "approvals": {"rollbackApproved": "01J00000000000000000000060",
+                                                    "gateApproved": "01J00000000000000000000061"}})
+
+    def assert_refused_everywhere(self, steps: list) -> None:
+        art = artifact(steps, base=revision(self.revision), target=self.revision + 1)
+        self.assertEqual(self.call("preview", {"artifact": art})["verdict"], "rejected")
+        rules = perm_rows(self.eng)
+        self.assert_refused_at_plan(art)
+        self.assertEqual(perm_rows(self.eng), rules)
+
+    def test_a_limited_role_widened_to_records_is_refused(self) -> None:
+        for limit in LIMITS:  # `assigned_records` is refused when a role is written, so no site holds such a role
+            for wider in ("company", "own_records"):
+                with self.subTest(limit=limit, wider=wider):
+                    self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, scoped("mgr", limit))])
+                    self.assertFalse(reads(self.eng, "bp-mgr"))
+                    self.assert_refused_everywhere([role_up(1, scoped("mgr", wider))])
+                    self.assertFalse(reads(self.eng, "bp-mgr"))
+
+    def test_own_records_widened_to_the_company_is_refused(self) -> None:
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, scoped("mgr", "own_records"))])
+        self.assertTrue(reads(self.eng, "bp-mgr"))  # the old gap: its own records
+        self.assert_refused_everywhere([role_up(1, scoped("mgr", "company"))])  # every record: more than it had
+
+    def test_a_grant_withheld_for_an_unmaskable_hidden_field_cannot_drop_it(self) -> None:
+        clerk = role("clerk", "customer", "customer_name", scope="company")  # a native field on level 0: grant withheld
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, clerk)])
+        self.assertFalse(reads(self.eng, "bp-clerk"))
+        self.assert_refused_everywhere([role_up(1, role("clerk", "customer", scope="company"))])
+        self.assertEqual(self.blocked([role_up(1, role("clerk", "customer", "customer_name", "vat_number",
+                                                       scope="company"))]), [])  # one more hidden field gives nothing
+
+    def test_a_hidden_field_that_gains_its_place_later_cannot_open_the_field(self) -> None:
+        """The advisor's sequence: a company role hides a field the type does not have yet, so its grant is withheld;
+        the field is added; writing the role again with an unrelated change would give it its first read of `secret`.
+        Judged on the engine's rules (`role_gives_first_read`), not on the definition, which did not widen."""
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, role("mgr", "customer", "later", scope="company"))])
+        later = {"id": "later", "type": "string", "labels": {"en": "later"}}
+        self.assertEqual(self.run_artifact(artifact([field_add(1, later)], base=revision(self.revision),
+                                                    target=self.revision + 1), "idemp_c341_later")["status"], "applied")
+        self.revision += 1
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+        mgr = role("mgr", "customer", "later", scope="company")
+        mgr["permissions"].append({"entity": "item", "actions": ["read"]})
+        self.assert_refused_everywhere([role_up(1, mgr)])
+        self.assertFalse(reads(self.eng, "bp-mgr"))
+        self.assertEqual(self.blocked([role_up(1, role("mgr", "customer", "later", "secret", scope="company"))]), [])
+
+    def test_on_a_new_site_a_limited_role_counts_as_a_reader(self) -> None:
+        for limit in LIMITS:
+            with self.subTest(limit=limit):
+                self.fresh([role_up(1, scoped("mgr", limit))], old=False)
+                self.assertEqual(self.blocked([field_add(1), role_up(2, VIEWER_HIDES)]), [(1, "unsupported_value_type")])
+                self.assertEqual(self.blocked([field_add(1), role_up(2, VIEWER_HIDES),
+                                               role_up(3, scoped("mgr", limit, "secret"))]), [])
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES)], old=False)
+                self.assert_refused_everywhere([role_up(1, scoped("mgr", limit))])
+
+    def test_what_gives_no_new_read_passes_and_every_undo_runs(self) -> None:
+        for limit in LIMITS:
+            other = next(x for x in LIMITS if x != limit)
+            with self.subTest(limit=limit):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, scoped("mgr", limit))])
+                elsewhere = scoped("mgr", limit)
+                elsewhere["permissions"].append({"entity": "item", "actions": ["read"]})  # a grant on another entity
+                for step in (scoped("mgr", limit), scoped("mgr", other), scoped("mgr", "company", "secret"), elsewhere):
+                    self.assertEqual(self.blocked([role_up(1, step)]), [], step["scope"])
+                fwd = self.forward(role_up(1, scoped("mgr", "company", "secret")), role_up(2, scoped("mgr", limit)))
+                self.assertEqual(self.run_artifact(fwd, "idemp_c341_widen_hidden")["status"], "applied")
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+                out = self.rollback(fwd, "idemp_c341_widen_back")
+                self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, scoped("mgr", limit))])
+                rules = perm_rows(self.eng)
+                self.adapter.fault("execute", step_seq=2)
+                out = self.run_artifact(self.forward(role_up(1, scoped("mgr", "company", "secret")),
+                                                     role_up(2, scoped("mgr", limit))), "idemp_c341_widen_comp")
+                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                self.assertEqual(perm_rows(self.eng), rules)
+
+    def assert_applies_and_undoes(self, fwd: dict, key: str) -> None:
+        """Applied then rolled back, and (on a copy of the same site) compensated when its second step fails: each ends
+        ready, and the rules on the engine are what they were before."""
+        rules = perm_rows(self.eng)
+        self.assertEqual(self.run_artifact(fwd, key)["status"], "applied")
+        out = self.rollback(fwd, key + "_back")  # an undo is never judged
+        self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+        self.assertEqual(perm_rows(self.eng), rules)
+
+    def test_narrowing_a_real_reader_passes_and_its_undo_widens_it_back(self) -> None:
+        built = [field_add(1), role_up(2, VIEWER_HIDES), role_up(3, scoped("clerk", "company"))]
+        for limit in LIMITS:
+            with self.subTest(limit=limit):
+                self.fresh(built)
+                self.assertTrue(reads(self.eng, "bp-clerk"))
+                elsewhere = scoped("clerk", "company")
+                elsewhere["permissions"].append({"entity": "item", "actions": ["read"]})
+                self.assertEqual(self.blocked([role_up(1, elsewhere)]), [])  # the old gap left as it was
+                narrow = self.forward(role_up(1, scoped("clerk", limit)), role_up(2, scoped("clerk", "company")))
+                self.assert_applies_and_undoes(narrow, "idemp_c341_narrow")
+                self.assertTrue(reads(self.eng, "bp-clerk"))  # widened back by the rollback, as the site held it
+                self.fresh(built)
+                rules = perm_rows(self.eng)
+                self.adapter.fault("execute", step_seq=2)
+                out = self.run_artifact(narrow, "idemp_c341_narrow_comp")
+                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                self.assertEqual(perm_rows(self.eng), rules)
+
+    def test_on_a_new_site_a_limited_role_that_hides_the_field_applies_and_undoes(self) -> None:
+        for limit in LIMITS:
+            with self.subTest(limit=limit):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES)], old=False)
+                fwd = self.forward(role_up(1, scoped("mgr", limit, "secret")),
+                                   full_step(2, "role.disable", "/roles/mgr", scoped("mgr", limit, "secret"), 14,
+                                             impact="access"))
+                self.assertEqual(self.blocked(fwd["steps"]), [])
+                self.assert_applies_and_undoes(fwd, "idemp_c341_new_limited")
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES)], old=False)
+                rules = perm_rows(self.eng)
+                self.adapter.fault("execute", step_seq=2)
+                out = self.run_artifact(fwd, "idemp_c341_new_limited_comp")
+                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                self.assertEqual(perm_rows(self.eng), rules)
+
+
+class TestReadWidens(unittest.TestCase):
+    def test_each_way_a_step_can_give_a_read(self) -> None:
+        from change_engine.adapter.frappe_backend import read_widens
+
+        cfg = {"entities": [{"id": "customer", "relations": [{"id": "l", "kind": "child_table", "target": "lines"}]},
+                            {"id": "lines", "kind": "child"}, {"id": "item"}]}
+
+        def grants(scope: str, *perms: tuple) -> dict:
+            return {"id": "r", "scope": {"type": scope},
+                    "permissions": [{"entity": e, "actions": list(a), "hiddenFields": list(h)} for e, a, h in perms]}
+
+        cust = ("customer", ["read"], ["customer_name"])
+        for before, after, widens in (
+                (grants("branch", cust), grants("company", cust), True),
+                (grants("own_records", cust), grants("company", cust), True),
+                (grants("company", cust), grants("department", cust), False),
+                (grants("company", cust), grants("company", ("customer", ["read"], [])), True),  # a hidden field dropped
+                (grants("company", cust), grants("company", ("customer", ["read"], ["customer_name", "x"])), False),
+                (grants("company", ("customer", ["create"], [])), grants("company", ("customer", ["read"], [])), True),
+                (grants("company", cust), grants("company", cust, ("item", ["read"], [])), False),  # unrelated
+                (grants("company", ("lines", ["create"], [])), grants("company", ("lines", ["read"], [])), True),
+                (grants("company", cust, ("lines", ["read"], [])), grants("company", cust), True),  # a child grant gone
+                (grants("company", cust, ("item", ["read"], [])), grants("company", cust), False),
+                (None, grants("branch", cust), True)):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(read_widens(before, after, cfg, {"lines"}), widens)
+
+
+class TestFixRoundLows(_Site):
+    def test_low_1_a_malformed_rule_is_a_refusal_never_a_retry(self) -> None:
+        self.site()
+        for bad in ([["owner"]], [{"id": "owner"}], "owner", ["owner", 3]):
+            with self.subTest(value=bad):
+                self.assertEqual(self.blocked([field_add(1, {**SECRET, "visibleToRoles": bad})]),
+                                 [(1, "unsupported_value_type")])
+                widget = {**entity("widget", ("note", "string")), "fields": [{**SECRET, "visibleToRoles": bad}]}
+                self.assertEqual(self.blocked([ent_add(1, widget)]), [(1, "unsupported_value_type")])  # no reader
+
+    def test_low_1_a_site_that_holds_one_is_not_stuck(self) -> None:
+        self.site([field_add(1, {**SECRET, "visibleToRoles": [["owner"]]}), role_up(2, VIEWER_HIDES)], old=True)
+        self.assertEqual(self.blocked([full_step(1, "location.upsert", "/locations/wh_b", WH_B, 3)]), [])
+        self.assertEqual(self.blocked([role_up(1, VIEWER_HIDES)]), [])
+
+    def test_low_5_a_child_field_rule_is_refused_whatever_holds_it(self) -> None:
+        self.site()
+        lines = {**entity("lines", ("qty", "integer")), "kind": "child", "fields": [SECRET]}
+        supplier = {**entity("supplier", ("memo", "string")), "relations": [child_lines("lines")]}
+        self.assertIn((1, "unsupported_value_type"), self.blocked([ent_add(1, lines), ent_add(2, supplier)]))
+
+    def test_low_6_preview_is_judged(self) -> None:
+        self.site()
+        art = artifact([field_add(1)], base=revision(self.revision), target=self.revision + 1)
+        self.assertEqual(self.call("preview", {"artifact": art})["verdict"], "rejected")
+        hidden = artifact([field_add(1), role_up(2, VIEWER_HIDES)], base=revision(self.revision), target=self.revision + 1)
+        self.assertNotEqual(self.call("preview", {"artifact": hidden})["verdict"], "rejected")
+
+
+# Fix round 1 (M2 of the RULES 42 review on #1118): every setting of the Blueprint schema a step can carry is written,
+# refused, metadata, or named by `not_written_settings`; a new setting fails `test_every_schema_setting_is_classified`.
+# Paths are schema paths with arrays left out ("/transitions/guards" is every transition's guards). Written (or refused at
+# plan or readiness when not held), each read in the backend's code:
+SCHEMA = json.loads((Path(__file__).resolve().parents[5] / "contracts" / "blueprint.schema.json").read_text())
+DEFS = SCHEMA["$defs"]
+_FIELD_WRITTEN = {"/id", "/type", "/labels", "/required", "/unique", "/readOnly", "/default", "/options/value", "/target",
+                  "/precision", "/maxLength", "/visibleToRoles"}  # labels: the English one; visibleToRoles: by the roles
 WRITTEN = {
-    "field": {"id", "type", "labels", "required", "unique", "readOnly", "default", "options", "target", "precision",
-              "maxLength", "visibleToRoles"},  # labels: the English one; options: the values; visibleToRoles: roles
-    "relation": {"id", "target", "cardinality", "kind", "required", "onDelete", "labels"},  # non-defaults refused
-    "entity": {"id", "fields", "provenance"},
-    "report": {"id", "entity", "visibleToRoles", "provenance"},
-    "location": {"id", "kind"},
+    "field": _FIELD_WRITTEN,
+    "relation": {"/id", "/target", "/cardinality", "/kind", "/required", "/onDelete", "/labels"},  # non-defaults refused
+    "entity": {"/id", "/provenance", *("/fields" + p for p in _FIELD_WRITTEN)},
+    "report": {"/id", "/entity", "/visibleToRoles", "/metrics/groupBy", "/provenance"},  # groupBy: the columns
+    "location": {"/id", "/kind"},
+    "role": {"/id", "/scope/type", "/permissions/entity", "/permissions/actions", "/permissions/hiddenFields",
+             "/permissions/readOnlyFields", "/provenance"},  # actions: those `rule_flags` gives (the rest listed)
+    "workflow": {"/id", "/entity", "/states/id", "/states/kind", "/transitions/id", "/transitions/from", "/transitions/to",
+                 "/transitions/actionLabels", "/transitions/allowedRoles", "/provenance"},  # actionLabels: the English one;
+    # the ids are identifiers (a transition's id names the action only when it has no English name)
+    "option": {"/value"},
 }
-STEP = {"field": ("field.add", "/entities/widget/fields/x"), "relation": ("relation.add", "/entities/customer/relations/x"),
-        "entity": ("entity.add", "/entities/customer"), "report": ("report.upsert", "/reports/x"),
-        "location": ("location.upsert", "/locations/x")}
-SAMPLE = {"labels": {"en": "e", "ar": "a"}, "options": [{"value": "a", "labels": {"en": "a"}}], "relations": [{"id": "r"}],
-          "metrics": [{"ref": "a.b"}], "kind": "warehouse"}
+WRITTEN_SETTINGS = {("i18n", "/defaultLocale"), ("compliance", "/country")}
+ELEMENT_OF = {"entity.add": "entity", "field.add": "field", "relation.add": "relation", "location.upsert": "location",
+              "role.upsert": "role", "workflow.upsert": "workflow", "report.upsert": "report", "option.add": "option"}
+POINTER_OF = {"entity.add": "/entities/customer", "field.add": "/entities/widget/fields/x",
+              "relation.add": "/entities/customer/relations/x", "option.add": "/entities/widget/fields/x/options/x"}
+BASE = {"location": {"kind": "warehouse"}, "report": {"entity": "customer"},
+        "role": {"scope": {"type": "company"}, "permissions": [{"entity": "x", "actions": ["read"]}]}}
+DESCEND = {"field", "relation", "scope"}  # element types held inside another; any other `$ref` is one setting
+
+
+def _node(node: dict) -> dict:
+    name = node.get("$ref", "").rsplit("/", 1)[-1]
+    return DEFS[name] if name in DESCEND else node
+
+
+def schema_paths(node: dict, prefix: str = "") -> list[str]:
+    node = _node(node)
+    if node.get("type") == "array" and isinstance(node.get("items"), dict):
+        return schema_paths(node["items"], prefix)
+    if isinstance(node.get("properties"), dict) and not node.get("$ref"):
+        return [p for k, sub in node["properties"].items() for p in schema_paths(sub, f"{prefix}/{k}")] or [prefix]
+    return [prefix]
+
+
+def sample(node: dict):
+    """A value of the setting that is not its default, so a setting listed only when set is listed."""
+    name = node.get("$ref", "").rsplit("/", 1)[-1]
+    if name and name not in DESCEND:
+        return {"localizedText": {"en": "e", "ar": "a"}, "guard": {"field": "x", "op": "eq", "value": 1}}.get(name, "x")
+    node = _node(node)
+    if "enum" in node:
+        return node["enum"][-1]
+    kind = node.get("type")
+    if kind == "array":
+        return [sample(node["items"])] if isinstance(node.get("items"), dict) else ["x"]
+    if kind == "boolean":
+        return not node.get("default", False)
+    if kind in ("integer", "number"):
+        return 1
+    if kind == "object":
+        return {k: sample(v) for k, v in (node.get("properties") or {}).items()} or {"x": 1}
+    return "x"
+
+
+def holding(node: dict, segs: list[str], value):
+    """`value` at `segs` inside a definition of `node`, every list holding one item and every object an id of "x"."""
+    node = _node(node)
+    if node.get("type") == "array":
+        return [holding(node["items"], segs, value)]
+    if not segs:
+        return value
+    out = {k: "x" for k in ("id", "entity") if k in (node.get("properties") or {})}
+    out[segs[0]] = holding(node["properties"][segs[0]], segs[1:], value)
+    return out
+
+
+def element_def(element: str) -> dict:
+    return DEFS["field"]["properties"]["options"]["items"] if element == "option" else DEFS[element]
+
+
+def listed_paths(step: dict) -> set[str]:
+    """Each note of `step` as a schema path: the element below the step's pointer, then the setting, ids of "x" left out."""
+    out = set()
+    for where, setting, _ in not_written_settings(step):
+        rel = where[len(step["pointer"]):] if where.startswith(step["pointer"]) else where
+        out.add("/" + "/".join(s for s in (rel + setting).split("/") if s and s != "x"))
+    return out
+
+
+def covered(path: str, listed: set[str]) -> bool:
+    return any(n == path or path.startswith(n + "/") or n.startswith(path + "/") for n in listed)
 
 
 class TestTheOneList(unittest.TestCase):
-    def test_every_schema_property_is_classified(self) -> None:
-        schema = json.loads((Path(__file__).resolve().parents[5] / "contracts" / "blueprint.schema.json").read_text())
-        for name, written in WRITTEN.items():
-            kind, pointer = STEP[name]
-            for prop in schema["$defs"][name]["properties"]:
-                defn = {"id": "x", "type": "string", "kind": "warehouse", prop: SAMPLE.get(prop, 1)}
-                if name == "report" and prop == "kind":
-                    defn["kind"] = "report"
-                setting = {"metrics": "/metrics/ref", "labels": "/labels/ar"}.get(prop, "/" + prop)
-                if name in ("entity", "report", "location") and prop == "labels":
-                    setting = "/labels"
-                notes = {s for _, s, _ in not_written_settings({"kind": kind, "pointer": pointer,
-                                                                "params": {"definition": defn}})}
-                with self.subTest(element=name, property=prop):
-                    self.assertTrue(prop in written or setting in notes, (prop, notes))
+    def test_every_schema_setting_is_classified(self) -> None:
+        """Walks the Blueprint schema from its root: a section no step kind may point at carries nothing a plan answers;
+        each step kind of a section is a no-write kind (listed whole), an element kind (every setting written or
+        listed), a property kind (written, held only, refused or listed), or a removal or reorder (no setting)."""
+        from change_engine.adapter.engine import ALLOWED_POINTER_ROOTS, KIND_ROOTS, SETTINGS
+        from change_engine.adapter.frappe_backend import (
+            ENGINE_NO_WRITE_KINDS, HELD_ONLY_PROPERTIES, WRITTEN_PROPERTIES, engine_accepts_step_kind,
+            unbuilt_definition_reason)
+
+        for element, written in WRITTEN.items():  # no stale entry: each written path is a setting of the schema
+            self.assertEqual(written - set(schema_paths(element_def(element))), set(), element)
+        skipped = {root for root in SCHEMA["properties"] if root not in ALLOWED_POINTER_ROOTS}
+        # no step kind may point there (SEC-022), so no plan answers them; a new section must be classified here
+        self.assertEqual(skipped, {"$schema", "meta", "integrations", "branding", "assistants", "modules"})
+        for root in SCHEMA["properties"]:
+            if root in skipped:
+                continue
+            if root in SETTINGS:
+                for path in schema_paths(DEFS[root]):
+                    step = {"kind": "settings.set", "pointer": f"/{root}", "params": {"property": path, "after": 1}}
+                    with self.subTest(root=root, setting=path):
+                        self.assertEqual(not not_written_settings(step), (root, path) in WRITTEN_SETTINGS)
+                continue
+            for kind in sorted(k for k, roots in KIND_ROOTS.items() if roots == {root}):
+                if not engine_accepts_step_kind(kind, production=False):
+                    continue
+                pointer = POINTER_OF.get(kind, f"/{root}/x")
+                if kind in ENGINE_NO_WRITE_KINDS:
+                    step = {"kind": kind, "pointer": pointer, "params": {"definition": {"id": "x"}}}
+                    with self.subTest(kind=kind):
+                        self.assertIn("nothing_written", [c for _, _, c in not_written_settings(step)])
+                elif kind in ELEMENT_OF:
+                    element = ELEMENT_OF[kind]
+                    for path in schema_paths(element_def(element)):
+                        segs = path.strip("/").split("/")
+                        leaf = element_def(element)
+                        for seg in segs:
+                            leaf = _node(leaf)
+                            leaf = (leaf.get("items") if leaf.get("type") == "array" else leaf)
+                            leaf = _node(leaf)["properties"][seg]
+                        defn = holding(element_def(element), segs, sample(leaf))
+                        for k, v in BASE.get(element, {}).items():
+                            defn.setdefault(k, v)
+                        step = {"kind": kind, "pointer": pointer, "params": {"definition": defn}}
+                        with self.subTest(kind=kind, setting=path):
+                            self.assertTrue(path in WRITTEN[element] or covered(path, listed_paths(step)),
+                                            (path, listed_paths(step)))
+                elif kind in WRITTEN_PROPERTIES:
+                    element = kind.split(".")[0]
+                    for prop in DEFS[element]["properties"]:
+                        value = sample(DEFS[element]["properties"][prop])
+                        step = {"kind": kind, "pointer": f"/entities/customer/{element}s/x",
+                                "params": {"property": f"/{prop}", "before": value, "after": value}}
+                        with self.subTest(kind=kind, setting=prop):
+                            self.assertTrue(f"/{prop}" in WRITTEN_PROPERTIES[kind] or f"/{prop}" in HELD_ONLY_PROPERTIES
+                                            or unbuilt_definition_reason(step) or not_written_settings(step), prop)
+                else:
+                    with self.subTest(kind=kind):
+                        self.assertTrue(kind.endswith((".quarantine", ".disable", ".reorder")), kind)
+
+    def test_workflow_and_role_settings_not_written_are_named(self) -> None:
+        """M2: a guard, an approval, people to notify, a step kind and an editing lock on a workflow; a role's name,
+        function, home view, admin mark, chat restriction, the right to approve, and the rights a masked grant drops."""
+        wf = {"id": "wf", "entity": "customer", "labels": {"en": "w", "ar": "w"},
+              "states": [{"id": "a", "labels": {"en": "a"}, "kind": "initial", "locksEditing": True},
+                         {"id": "b", "labels": {"en": "b"}, "kind": "final"}],
+              "transitions": [{"id": "go", "from": "a", "to": "b", "actionLabels": {"en": "Go", "ar": "g"},
+                               "allowedRoles": ["viewer"], "guards": [{"field": "vat_number", "op": "eq", "value": 1}],
+                               "approval": "big", "notify": ["viewer"], "kind": "approve"}]}
+        step = {"kind": "workflow.upsert", "pointer": "/workflows/wf", "params": {"definition": wf}}
+        got = {(w, s, c) for w, s, c in not_written_settings(step)}
+        for want in (("/workflows/wf/transitions/go", "/guards", "workflow_guards"),
+                     ("/workflows/wf/transitions/go", "/approval", "workflow_approval"),
+                     ("/workflows/wf/transitions/go", "/notify", "workflow_notify"),
+                     ("/workflows/wf/transitions/go", "/kind", "workflow_step_kind"),
+                     ("/workflows/wf/transitions/go", "/actionLabels/ar", "arabic_label"),
+                     ("/workflows/wf/states/a", "/locksEditing", "workflow_locks_editing"),
+                     ("/workflows/wf", "/labels", "workflow_names")):
+            self.assertIn(want, got)
+        self.assertNotIn("/workflows/wf/states/b", {w for w, s, _ in got if s == "/locksEditing"})
+        clerk = {**role("clerk", "customer", "vat_number", scope="company"), "function": "sales",
+                 "homeView": {"layout": "task_list"}, "isAdmin": True, "canUseChatActions": False}
+        clerk["permissions"][0]["actions"] = ["read", "create", "update", "approve", "export"]
+        notes = {(s, c) for _, s, c in not_written_settings({"kind": "role.upsert", "pointer": "/roles/clerk",
+                                                             "params": {"definition": clerk}})}
+        for want in (("/labels", "role_details"), ("/function", "role_details"), ("/homeView", "role_details"),
+                     ("/isAdmin", "role_details"), ("/canUseChatActions", "role_details"),
+                     ("/permissions/customer/actions/approve", "role_action_not_given"),
+                     ("/permissions/customer/actions/create", "role_action_not_given"),
+                     ("/permissions/customer/actions/update", "role_action_not_given")):
+            self.assertIn(want, notes)
+        self.assertNotIn(("/permissions/customer/actions/export", "role_action_not_given"), notes)
+        plain = {**clerk, "isAdmin": False, "canUseChatActions": True}
+        self.assertFalse({s for _, s, _ in not_written_settings({"kind": "role.upsert", "pointer": "/roles/clerk",
+                                                                 "params": {"definition": plain}})}
+                         & {"/isAdmin", "/canUseChatActions"})
+        for text in NOT_WRITTEN_SETTINGS.values():
+            self.assertFalse("frappe" in text.lower() or "erpnext" in text.lower(), text)
+        self.assertIn("does not check", NOT_WRITTEN_SETTINGS["workflow_guards"])
+        self.assertIn("does not ask", NOT_WRITTEN_SETTINGS["workflow_approval"])
+
+    def test_malformed_items_never_crash_the_list(self) -> None:
+        for defn in ({"id": "r", "scope": "company", "permissions": ["read", {"entity": ["x"], "actions": "read"}]},
+                     {"id": "w", "states": ["a", {"id": 1}], "transitions": [None, {"guards": 1}]}):
+            kind = "role.upsert" if defn["id"] == "r" else "workflow.upsert"
+            not_written_settings({"kind": kind, "pointer": "/x/y", "params": {"definition": defn}})
 
     def test_the_plan_list_names_what_the_fixture_carries_in_plain_words(self) -> None:
         art = bpl027.compile_for_adapter(bpl027.load_fixture())
@@ -203,7 +594,7 @@ class TestTheOneList(unittest.TestCase):
         self.assertEqual(not_written_settings(locale), [])
         for scope, codes in (("branch", ["role_scope_withheld"]), ("company", [])):
             step = {"kind": "role.upsert", "pointer": "/roles/clerk", "params": {"definition": role("clerk", "item", scope=scope)}}
-            self.assertEqual([c for _, _, c in not_written_settings(step)], codes)
+            self.assertEqual([c for _, _, c in not_written_settings(step) if c != "role_details"], codes)
         for filters, codes in (([{"field": "vat_number", "type": "text"}], ["report_filters"]), ([], [])):
             step = {"kind": "report.upsert", "pointer": "/reports/r",
                     "params": {"definition": {"id": "r", "entity": "customer", "filters": filters}}}

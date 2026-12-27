@@ -1329,21 +1329,29 @@ class ChangeEngineAdapter:
             "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic},
         }
 
-    @staticmethod
-    def _refuse_unenforced(site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+    def _refuse_unenforced(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
                            trial: SiteRecord | None) -> None:
         """BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): on a forward run (plan, preview, and the apply's own
         plan check before readiness and before any write; never a rollback or a compensation, which put back what the
         record held before) block, as `unsupported_value_type`, an access rule nothing enforces, judged on the site as
         the whole artifact leaves it (`trial`; a role step comes after the field): a `field.add` or `entity.add` whose
         field a role outside its `visibleToRoles` would read, and a `role.upsert` that opens such a gap (one the site
-        already had before this artifact does not block it, so a site from before this slice is not stuck). With no
-        trial the verdict is already rejected. Not asked again in the backend's `check_ready`: it is not given the
-        Blueprint's roles; this check runs inside the apply before readiness and before any write."""
-        from change_engine.adapter.frappe_backend import visibility_gaps
+        already had before this artifact does not block it, so a site from before this slice is not stuck, unless the
+        step gives the role its first real read or a wider one: fix round 1, M1, `read_widens`, judged on the step's own
+        definition against the role as the site holds it, and the backend's `role_gives_first_read`, judged on the
+        engine's rules, for a field that is not of a child entity). With no trial the verdict is already rejected. Not asked again
+        in the backend's `check_ready`: it is not given the Blueprint's roles; this check runs inside the apply before
+        readiness and before any write."""
+        from change_engine.adapter.frappe_backend import read_widens, visibility_gaps
 
         before = visibility_gaps(site.config)
         after = visibility_gaps(trial.config) if trial is not None else set()
+        held_roles = {r.get("id"): r for r in site.config.get("roles") or [] if isinstance(r, dict)}
+        ents = [e for c in (site.config, trial.config if trial is not None else {}) for e in c.get("entities") or []
+                if isinstance(e, dict)]
+        children = {e.get("id") for e in ents if e.get("kind") == "child"} | {
+            r.get("target") for e in ents for r in e.get("relations") or [] if isinstance(r, dict)
+            and r.get("kind") == "child_table"}  # read through a holder: judged by `read_widens` only
         for index, step in enumerate(art_steps):
             if steps[index]["disposition"] not in ("ok", "gated"):
                 continue
@@ -1353,11 +1361,22 @@ class ChangeEngineAdapter:
             elif kind == "entity.add" and len(segs) > 1:
                 gap = any(e == segs[1] for _, e, _ in after)
             elif kind == "role.upsert" and len(segs) > 1:
-                gap = any(r == segs[1] for r, _, _ in after - before)
+                mine = {g for g in after if g[0] == segs[1]}
+                defn = step.get("params", {}).get("definition") if isinstance(step.get("params"), dict) else None
+                gap = bool(mine - before) or (bool(mine) and (
+                    read_widens(held_roles.get(segs[1]), defn, site.config, {e for _, e, _ in mine})
+                    or self._gives_first_read(site, segs[1], defn, {(e, f) for _, e, f in mine if e not in children})))
             else:
                 gap = False
             if gap:
                 steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "unsupported_value_type"}
+
+    def _gives_first_read(self, site: SiteRecord, role_id: str, defn: Any, fields: set[tuple[str, str]]) -> bool:
+        """The engine backend's `role_gives_first_read` (read only); a backend that cannot say gives it (fail closed)."""
+        if not fields:
+            return False
+        ask = getattr(self.frappe_backend, "role_gives_first_read", None)
+        return True if not callable(ask) else bool(ask(site.tenant_id, role_id, defn, fields))
 
     def unwritten_settings(self, artifact: dict[str, Any]) -> list[dict[str, Any]]:
         """BPL-033 slice C (Q-961 option 1): each setting the artifact's steps carry that the engine backend answers

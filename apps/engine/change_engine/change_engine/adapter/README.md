@@ -333,8 +333,9 @@ slice C, Q-961 option 1, both founders 2026-12-24). The one list is code: `NOT_W
 `not_written_settings` in `frappe_backend.py`, read for a plan by `ChangeEngineAdapter.unwritten_settings(artifact)` (step,
 element, setting, code, one plain English sentence). The plan contract has no place for it yet (`plan.schema.json` is closed),
 so nothing shows it to the owner until a contract version adds one; the Arabic sentences belong to that owner screen (S4b).
-`tests/test_bpl_033_unenforced_settings.py` walks every Blueprint property of a field, relation, entity, report and location
-and fails when one is neither written, refused, metadata nor in the list. The list today:
+`tests/test_bpl_033_unenforced_settings.py` walks the Blueprint schema from its root (fix round 1, M2): for every step kind
+a section allows, every setting its element carries, workflows and roles included, must be written, refused, metadata or
+in the list, so a new setting fails the test until it is classified. The list today:
 - a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, the Arabic label (only the English label is written,
   the Arabic one only when no English one is given), and the labels of a select field's choices (only the values are kept);
   the same for `/options` and `/labels` set later; the Arabic label of a relation;
@@ -347,12 +348,23 @@ and fails when one is neither written, refused, metadata nor in the list. The li
 - a `field.reorder` on a built-in type: the engine's own fields keep the engine's order (#985 item 29);
 - a `settings.set` other than `i18n/defaultLocale` and `compliance/country` (the two `_sync_settings` writes);
 - a `role.upsert` whose scope is a branch, warehouse or department (or none): every grant is withheld, so the role gets no
-  access (`_role_grants`, ADR-0051).
-`provenance` is metadata, written nowhere. Workflow definitions and role settings other than the scope were not compared
-with this list. The `field.reorder` note stands on every reorder of a built-in type, not only on a real swap.
+  access (`_role_grants`, ADR-0051);
+- a `role.upsert` (fix round 1): the role's `labels`, `function` and `homeView`, `isAdmin` when true and
+  `canUseChatActions` when false (none is written to the engine; other layers may read them from the Blueprint), the
+  action `approve` (never given), and `create` and `update` (with `submit` and `cancel`) on a grant that has hidden or
+  read-only fields (RM-018);
+- a `workflow.upsert` (fix round 1): the workflow's and its stages' `labels`, a stage's `locksEditing` when true, and on a
+  transition its `guards` and its `approval` (the engine does not check them: anyone allowed to take the step takes it),
+  `notify`, `kind` and the Arabic action name;
+- an `option.add` (dev and test only): the choice's labels; and every step of a kind with no engine write
+  (`ENGINE_NO_WRITE_KINDS`: components, approvals, `entity.set_property`; dev and test only, refused elsewhere).
+`provenance` is metadata, written nowhere. `meta`, `integrations`, `branding`, `assistants` and `modules` are carried by
+no step kind (a plan cannot point there), so the list cannot name them. Not in the list because they need an engine read: `submit` and `cancel` on a
+type that cannot be submitted, and a grant withheld because a hidden field cannot be masked or a child table is involved
+(`_role_grants`). The `field.reorder` note stands on every reorder of a built-in type, not only on a real swap.
 
-**Refused when nothing enforces it** (slice C, Q-961 option 1), as `unsupported_value_type`, on a forward run only: at plan
-and at the apply's own plan check (before readiness and before any write). A rollback or a compensation is never refused
+**Refused when nothing enforces it** (slice C, Q-961 option 1), as `unsupported_value_type`, on a forward run only: at plan,
+at preview and at the apply's own plan check (before readiness and before any write). A rollback or a compensation is never refused
 for it: it puts back what the record held before.
 - A field's `visibleToRoles` (in `field.add` or `entity.add`, mapped or not) that a role outside the list would read,
   judged on the site as the whole artifact leaves it (`visibility_gaps`): the one thing that keeps a field from a role on
@@ -361,15 +373,25 @@ for it: it puts back what the record held before.
   results (services/operate/toolapi/generate.py `field_access`), but the record path through this adapter
   (`_execute_as_caller`) does not pass there, so that is no enforcement here. Not refused: an empty list (every reader),
   and a field every reading role outside the list hides (the template's `item.cost_price`, hidden by `sales_rep`,
-  `branch_sales_manager` and `warehouse_keeper`). Fail closed: a field of a child entity, for every role outside the list
-  that reads it or an entity holding it, and always when no entity holds it; a role whose grant is withheld for its scope
-  still counts as a reader. A `role.upsert` that would open such a gap is refused too; a gap the site already had before
-  the artifact blocks neither it nor any other plan. Also refused, on purpose: a forward restore of such a field (the way
+  `branch_sales_manager` and `warehouse_keeper`). Fail closed: a field of a child entity, always (this backend writes no
+  child table, so a holder named in the Blueprint proves nothing; fix round 1, Low 5); a rule that is not a list of role
+  ids (refused, never a retryable error; fix round 1, Low 1); a role whose grant is withheld (its scope, or a hidden field
+  the engine cannot keep from it) still counts as a reader. A `role.upsert` that would open such a gap is refused too. A
+  gap the site already had before the artifact (a site from before this slice) blocks no other plan and no role step
+  that gives nothing new, but a role step is refused when it would give that role its first real read of the field or a
+  wider one (fix round 1, M1, `read_widens`): its scope reaches further (a branch, warehouse or department limit reads
+  nothing, own records some, the company all), a hidden field goes away, a grant on the field's entity or one holding it
+  gains `read`, or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
+  would give the role a read of the field it does not have today (`role_gives_first_read`, read only at plan: a hidden
+  field that had no place on the type withholds the grant until the field is added). A hidden field dropped on another
+  entity is refused too, on purpose (it may free a withheld grant); the way on is to hide the ruled field in the same
+  step. Adding hidden fields, taking actions away and narrowing the scope pass, and every undo runs. Own records to the
+  whole company counts as wider. Also refused, on purpose: a forward restore of such a field (the way
   on is a role step that hides it in the same plan). Checked at plan and at the apply's own plan check, not in
   `check_ready`: the backend is not given the Blueprint's roles.
 
-**A report's `filters`: refusal decided, built, not switched on.** The founders decided to refuse them too (Q-961 option 1):
-the engine gets them written empty and our own report builder refuses a filter. The refusal is built and kept as a ready
-patch (slice C2). It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
+**A report's `filters`: refusal decided, not in this code.** The founders decided to refuse them too (Q-961 option 1):
+the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept
+outside this repository (slice C2); nothing in this code refuses a filter. It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
 example's `sales_overview` and all six reports of the template (and of its fixture copy) have them, so switching it on now
 would refuse them. Until then the list above names them.

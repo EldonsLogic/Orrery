@@ -3,12 +3,13 @@ nobody else's. From the notifier through the company's event stream to the frame
 import pytest
 
 from agui import Principal, UpdatesConfig
-from agui.notifications import AGENT_KINDS, KINDS_OF, check, message_for
+from agui.notifications import AGENT_KINDS, KINDS_OF, Unresolved, check, message_for
 from agui.outbox import OutboxNotificationFeed
 from evstream import Context, MemoryStore, build_event, validate_event
 from runtime.admin_notice import PAUSES, RUN_ENDS, AgentNotice, AppNotifier, notice_for
 
 from conftest import collect, make  # noqa: F401  (make is a fixture)
+from test_outbox_feed import emit, resolve
 from test_updates import KEY, ROLES, allow_all, note, notes, updates
 from test_updates_alerts import soon
 
@@ -121,3 +122,23 @@ def test_a_notice_that_cannot_be_read_is_counted_and_the_next_one_arrives(make):
     shown = feed.read(Principal("t_acme", OWNER, ("sales",), "s1"), ("agents",), None, 10)
     assert [n.kind for n in shown] == ["run_capped"] and feed.resolve_failure_count == 1
     assert soon(lambda: lost == [("resolve_failed", "t_acme")])
+
+
+def test_a_notice_is_read_without_a_look_up_and_is_not_passed_over_while_look_ups_fail():
+    c, asked, down = Company(), [], [True]
+    c.end("run_drafts", drafts=2)
+    emit(c.store, "card")
+    c.end("run_done", run=2)
+
+    def lookup(tenant, event):
+        asked.append(event["type"])
+        if down[0]:
+            raise ConnectionError("down")
+        return resolve(tenant, event)
+    feed, owner = OutboxNotificationFeed(c.store, lookup), Principal("t_acme", OWNER, ("sales",), "s1")
+    shown, scanned = feed.read_page(owner, ("agents", "board"), None, 10)
+    assert [getattr(n, "kind", None) for n in shown] == ["run_drafts", None] and shown[1] == Unresolved(2) and scanned == 1
+    down[0] = False
+    shown, scanned = feed.read_page(owner, ("agents", "board"), str(scanned), 10)
+    assert [n.kind for n in shown] == ["item_updated", "run_done"] and scanned == 3
+    assert set(asked) == {"card.updated"}

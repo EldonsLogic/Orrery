@@ -69,3 +69,19 @@ def test_a_company_whose_admins_cannot_be_read_holds_back_nobody(world):
 def test_the_admins_are_a_required_port(world):
     with pytest.raises(TypeError, match="admins_of"):
         type(world.host)(**{k: v for k, v in world.ports.items() if k != "admins_of"})
+
+
+@pytest.mark.parametrize("roles", [(), None, ("viewer",)])
+def test_a_role_lost_while_the_drafts_are_handed_over_keeps_none_and_announces_none(world, roles):
+    """The scheduler's last look said yes; the desk asks again before each read of the hand-over."""
+    sch, real = world.pilot(), world.host._put
+
+    def put(rec, session):
+        assert len(rec.drafts) == 4
+        world.roles[(A, "u_owner")] = roles
+        return real(rec, session)
+    world.host._put = put
+    world.host.tick()
+    assert told(world) == []
+    world.roles[(A, "u_owner")] = ("accountant",)
+    assert items(world, sch) == []

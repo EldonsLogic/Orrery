@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from email_connector.gate import SendRefused, suppressed  # noqa: E402
+from email_connector.gate import SendRefused, mail_ref, suppressed  # noqa: E402
 from email_connector.key_rotation import rehash_suppressions, rows_per_version  # noqa: E402
 from email_connector.memory_store import StoreUnavailable  # noqa: E402
 from email_connector.suppression import record_lift  # noqa: E402
@@ -128,7 +128,7 @@ def test_a_lifted_bounce_leaves_the_complaint_about_the_same_mail_closed(eid):
     assert answer(s) == "closed"
 
 
-@pytest.mark.parametrize("change", ["another mail", "another connection", "another company"])
+@pytest.mark.parametrize("change", ["another mail", "another connection", "another time", "another company"])
 def test_a_lift_that_belongs_to_something_else_leaves_the_wait_closed(change):
     s = waiting(ACTIVE, "complained")
     hold(s, "key_v1")
@@ -136,9 +136,10 @@ def test_a_lift_that_belongs_to_something_else_leaves_the_wait_closed(change):
     lift_all(s, "complaint")
     hold(s, *KEYS)
     assert answer(s) == "open"
-    [event] = s.delivery_events
-    event.update({"another mail": {"providerMessageId": "sbx_other"}, "another connection": {"connectionRef": "con_two"},
-                  "another company": {"tenantId": OTHER}}[change])
+    [((tenant, entry), record)] = s.entered_events.items()  # which event the entry was written for
+    s.entered_events = {(OTHER if change == "another company" else tenant, entry): dict(record, **{
+        "another mail": {"mail": mail_ref("con_main", "sbx_other")}, "another connection": {"mail": mail_ref("con_two", LOST)},
+        "another time": {"occurred": OLD}, "another company": {}}[change])}
     rehash_suppressions(s, T)
     assert answer(s) == "closed" and waits(s)
 
@@ -332,10 +333,10 @@ def test_a_newer_bounce_that_does_not_count_yet_keeps_its_place_too():
     hold(s, "key_v2", "key_v1")
     assert receive(s, older) == 200 and waits(s)["key_v2"][:2] == (NOW, UNPROVED)
     [row] = s.events_waiting_for_key.values()
-    assert row["occurred"] == LATE
+    assert [waiting["occurred"] for waiting in row["events"]] == [OLD, LATE]
 
 
-def test_two_deliveries_at_once_keep_the_time_of_the_newer_event():
+def test_two_deliveries_at_once_keep_both_events():
     s = mailed_under_the_first_key()
     hold(s, "key_v2")
     old, new = [lost_event(SES, "complained", eid=eid, when=when) for eid, when in (("ev_old", OLD), ("ev_new", LATE))]
@@ -349,7 +350,7 @@ def test_two_deliveries_at_once_keep_the_time_of_the_newer_event():
         return claim(table, *args)
     s.claim = newer_first
     assert receive(s, old) == 503 and done
-    assert [row["occurred"] for row in s.events_waiting_for_key.values()] == [LATE]
+    assert [waiting["occurred"] for row in s.events_waiting_for_key.values() for waiting in row["events"]] == [OLD, LATE]
 
 
 # --- an event that names no mail: only its own id ties its wait to its entry ---------------------------------------

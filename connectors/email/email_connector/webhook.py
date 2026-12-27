@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import sns
 from .errors import Unverified, VerificationUnavailable
-from .gate import (address_hash, canonical_json, event_ref, held_keys, mail_ref, message_key, same_address, same_event, sha256_of,
+from .gate import (address_hash, answers, canonical_json, event_ref, held_keys, mail_ref, message_key, same_address, same_event, sha256_of,
                    single_address)
 from .suppression import when
 
@@ -438,30 +438,38 @@ def _waits(ctx, ev, dkey):
     """
     own, mail = [mail_ref(ctx["connection"], message) for message in (dkey, ev["providerMessageId"] or dkey)]
     return [(key, row) for key, row in ctx["store"].items("events_waiting_for_key")
-            if key[0] == ctx["tenant"] and (row["mail"] == mail or (row["dedupKey"] == dkey and own in (row["mail"], mail)))]
+            if key[0] == ctx["tenant"] and (row["mail"] == mail or (
+                own in (row["mail"], mail) and any(e["dedupKey"] == dkey for e in row["events"])))]
 
 
 def _end_waits(ctx, ev, dkey, ours):
-    """The event was answered: the waits it stands for end, under every key held now and under whatever event id.
+    """The event was answered: its own wait ends, for each address it names, under every key held now.
 
-    A wait stays if it is for another address, or under a key that is lost, as nobody can compare its address then
-    (the list still decides for the address it was applied to: gate.settled_waits). It also stays if an event that
-    happened later waits in it: a late, older one says nothing about that one, and may have written no entry. An event
-    without a time, or with one still to come, fits no send for that reason alone, so it ends nothing. A wait that
-    another delivery of this event wrote with, or without, the message id ends only if ``ours``, the address of the
-    send of ours the event is about, is one it names.
+    Nothing else ends (gate.answers): not the wait of another address, or of one under a key that is lost, as nobody can
+    compare its address then (the list still decides for the address it was applied to: gate.settled_waits), and not
+    that of another event about the same mail, older or newer. An event without a time, or with one still to come, fits
+    no send for that reason alone, so it ends nothing. A wait that another delivery of this event wrote with, or
+    without, the message id ends only if ``ours``, the address of the send of ours the event is about, is one it names.
+    In a row without an address nobody can compare that, so there id, time and mail are all the same.
     """
     if ev["occurred"] is None or ev["occurred"] > ctx["now"] + FUTURE_SKEW:
         return
-    named = _waiting_rows(ctx, ev, dkey)
-    places = set(named.values())
-    if ours in named:
-        places |= {key for key, row in _waits(ctx, ev, dkey) if row["dedupKey"] == dkey and row["type"] == ev["type"]
-                   and (row["addressHashKeyId"], row["addressHash"]) in named}
-    for key in places:
-        row = ctx["store"].get("events_waiting_for_key", key)
-        if row is not None and row["occurred"] <= ev["occurred"]:
-            ctx["store"].release("events_waiting_for_key", key, row)  # not one a delivery has written since
+    named, content = _waiting_rows(ctx, ev, dkey), _content(ctx, ev, dkey)
+    for key, row in _waits(ctx, ev, dkey):
+        place = (row["addressHashKeyId"], row["addressHash"])
+        if place in named and row["type"] == ev["type"]:
+            _leave(ctx["store"], key, lambda waits: waits == content or (
+                place != (None, None) and answers(content, waits, later=True) and (waits["mail"] == content["mail"] or ours in named)))
+
+
+def _leave(store, key, ended):
+    """The events that ``ended`` leave their waiting row, and the row goes with the last one. Not if a delivery has written it since."""
+    row = store.get("events_waiting_for_key", key)
+    left = [waits for waits in row["events"] if not ended(waits)] if row is not None else None
+    if left:
+        store.claim("events_waiting_for_key", key, dict(row, events=left), lambda found: found == row)
+    elif row is not None:
+        store.release("events_waiting_for_key", key, row)
 
 
 def _process(ctx, ev, dkey):
@@ -529,6 +537,8 @@ def _process(ctx, ev, dkey):
             event["smtpStatus"] = ev["smtpStatus"]
     if hard or etype in REVOKES:
         reason, scope, revoked_by = REVOKES.get(etype, ("hard_bounce", "all", None))
+        for other in sent.get("otherAddresses", ()):
+            _suppress(store, tenant, other, reason, scope, "sup_" + suffix, event["eventId"], now, _content(ctx, ev, dkey))
         event["suppressionId"] = _suppress(store, tenant, sent, reason, scope, "sup_" + suffix, event["eventId"], now,
                                            _content(ctx, ev, dkey))
         if revoked_by:
@@ -590,11 +600,10 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     somebody in ``gone`` has that address: until then it may be about a mail Seshna never sent.
 
     When the keys change, the row for the new key takes over ``since``, the time of the first delivery, and ``closed``,
-    that this event counted already. A row under a key that is lost stays, as nobody can compare its address. ``seen``
-    is the last delivery that counted, and ``events`` is what every delivery here brought: gate.settled_waits compares
-    both with the entries of the address it is asked about. No entry is read here: the key that would tell whose it is
-    may be the lost one. ``occurred`` is the time of the newest event that waits in the row: an older one does not end
-    it (_end_waits).
+    that this event counted already. A row under a key that is lost stays, as nobody can compare its address. ``events``
+    is each event that waits in the row, and ``seen`` its last delivery, whether that one counted or not:
+    gate.settled_waits compares both with the entries of the address it is asked about. No entry is read here: the key
+    that would tell whose it is may be the lost one.
     """
     store, tenant, current = ctx["store"], ctx["tenant"], ctx["store"].get("hash_key_current", ctx["tenant"])
     rows = _waiting_rows(ctx, ev, dkey)
@@ -605,7 +614,7 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     content = _content(ctx, ev, dkey)
     for (v, hashed), key in rows.items():
         if v == version:
-            row = {"at": since, "seen": ctx["now"], "occurred": ev["occurred"], "events": [content],
+            row = {"at": since, "seen": ctx["now"], "events": [content],
                    "state": "active" if counts else "unproved", "addressHash": hashed, "addressHashKeyId": v,
                    "type": ev["type"], "dedupKey": dkey, "scope": scope,
                    "mail": mail_ref(ctx["connection"], ev["providerMessageId"] or dkey)}
@@ -617,25 +626,27 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
             old = store.get("events_waiting_for_key", key) or row
             if counts and old["state"] != "active":  # it did not count until now
                 store.append("audit", dict(audit, code="optout_wait_counts"))
-            new = dict(row, seen=max(old["seen"], row["seen"])) if counts else dict(old)
-            new["occurred"] = max(old["occurred"], ev["occurred"])
-            new["events"] = old["events"] + ([content] if content not in old["events"] else [])
+            new = dict(row if counts else old, seen=max(old["seen"], row["seen"]),
+                       events=old["events"] + ([content] if content not in old["events"] else []))
             if not store.claim("events_waiting_for_key", key, new, lambda found: found == old):
                 raise Retry()  # another delivery wrote it meanwhile: this one comes again
-    if version is not None:
-        store.release("events_waiting_for_key", rows[None, None])
+    if version is not None:  # it waits under a key now
+        _leave(store, rows[None, None], lambda waits: waits == content)
 
 
 def _unrecorded_send(ctx, ev, dkey, claims):
     """A suppressing event whose message id we never recorded: the send of its claim, else an alert.
 
+    One contact with several addresses the event names: ``otherAddresses`` holds a claim for each further one.
     Several contacts on one address: the address itself is suppressed (contactRef null), no consent is revoked, and
     it is alerted. No match: a platform-level unmatched row and an alert (EML-002), so nothing is dropped silently.
     """
     store, tenant, connection, now = ctx["store"], ctx["tenant"], ctx["connection"], ctx["now"]
     contacts = {c["contactRef"] for c in claims}
-    if len(contacts) == 1:
-        return claims[-1]  # the latest such send of that contact
+    if len(contacts) == 1:  # the latest such send of that contact, and the latest to each other address
+        keys = held_keys(store, tenant)
+        latest = {a.lower(): c for c in claims for a in ev["recipients"] if c["addressHash"] == address_hash(keys[c["addressHashKeyId"]], a)}
+        return dict(claims[-1], otherAddresses=[c for c in latest.values() if c is not claims[-1]])
     suffix = dkey[len("sha256:"):][:32]
     code = "EML-002"
     if claims:

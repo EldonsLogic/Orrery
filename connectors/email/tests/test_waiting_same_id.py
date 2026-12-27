@@ -1,5 +1,5 @@
-"""DSC-026: one event id that names two people, two mails or two times. A waiting row is settled for one address only by an
-entry of that address, made after the row's last delivery or for exactly the event that waits (gate.settled_waits).
+"""DSC-026: one event id that names two people, two mails, two types or two times. An event that waits is settled for one
+address only by an entry of that address and type that was written for that same event (gate.answers).
 
 Everybody was mailed under key_v1. A delivery is cut off after it wrote an entry; a later one with the same id waits.
 """
@@ -73,8 +73,13 @@ def cut_off(s, request, now=NOW, entries=1):
 
 def lift(s, address, at=LIFTED):
     """A valid lift of every entry of one person."""
+    lift_each(s, address, [e for e in active(s) if e["contactRef"] == WHO[address]], at)
+    assert answer(s, address) == "open"
+
+
+def lift_each(s, address, entries, at):
     contact = WHO[address]
-    for i, entry in enumerate([e for e in active(s) if e["contactRef"] == contact]):
+    for i, entry in enumerate(entries):
         ref = "%s_%d_%d" % (contact, at.timestamp(), i)
         row = {k: entry[k] for k in ("tenantId", "addressHash", "addressHashKeyId", "contactRef", "reason", "scope")}
         row.update(kind="suppression_entry", suppressionId="sup_l_" + ref, supersedes=entry["suppressionId"], state="lifted",
@@ -85,7 +90,6 @@ def lift(s, address, at=LIFTED):
                                "recordedAt": iso(at), "capturedBy": "contact", "capturedAt": iso(at)})
             row.update(liftBasis="contact_opt_in", liftedBy=contact, liftConsentRef="cr_" + ref)
         record_lift(s, T, row, row["liftedBy"], at)
-    assert answer(s, address) == "open"
 
 
 def closed_while_it_waits(s, address):
@@ -179,6 +183,30 @@ def test_an_event_about_two_people_waits_for_both_while_the_key_of_one_send_is_l
     hold(s, *KEYS)
     assert receive(s, naming([A_ADDR, B_ADDR], etype), now=WAITS) == 200 and s.events_waiting_for_key == {}
     assert (answer(s), answer(s, B_ADDR)) == ("closed", "closed") and len(active(s)) == 2
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+@pytest.mark.parametrize("first", [("key_v2",), None])  # it waits first, or it is applied at once
+def test_an_event_about_two_addresses_of_one_contact_closes_both(etype, first):
+    s = mailed_under_the_first_key(SES)
+    s.contacts[(T, "ct_a")]["address"] = NEW_ADDR
+    unrecorded(SES, key="01JF0000000000000000000002", store=s, claimed=NOW - timedelta(minutes=90))
+    if first:
+        hold(s, *first)
+        assert receive(s, naming([A_ADDR, NEW_ADDR], etype)) == 503
+        assert (answer(s), answer(s, NEW_ADDR)) == ("closed", "closed")
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, naming([A_ADDR, NEW_ADDR], etype), now=FIRST) == 200 and s.events_waiting_for_key == {}
+    assert (answer(s), answer(s, NEW_ADDR)) == ("closed", "closed")
+    assert [e["contactRef"] for e in active(s, REASON[etype])] == ["ct_a", "ct_a"]
+    assert [c["contactRef"] for c in s.consents if c["status"] == "revoked"] == (["ct_a"] if etype == "complained" else [])
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_address_that_is_named_twice_is_one_address(etype):
+    s = two_people(SES)
+    assert receive(s, naming([A_ADDR, A_ADDR.upper()], etype)) == 200
+    assert [e["contactRef"] for e in active(s, REASON[etype])] == ["ct_a"]
 
 
 # --- (c) the same event id about another mail, or at another time ---------------------------------------------------
@@ -296,6 +324,120 @@ def test_no_entry_is_written_without_the_record_of_its_event():
     s = two_people(SES)
     s.fail_tables = {"entered_events"}
     assert receive(s, event(SES, "complained", NOW)) == 503 and s.suppressions == []
+
+
+# --- an event has its answer only from itself ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("then", ["bounced", "unsubscribed"])
+def test_an_older_event_whose_id_comes_back_with_another_type_says_nothing_about_a_newer_complaint(then):
+    """ev_1 was a complaint, cut off after all but its last write, and lifted. ev_2 is a newer complaint about the same mail."""
+    s = two_people(SENDGRID)
+    put, s.put = s.put, lambda *row: (_ for _ in ()).throw(StoreUnavailable("stopped here"))
+    assert receive(s, event(SENDGRID, "complained", NOW)) == 503 and len(s.delivery_events) == 1
+    s.put = put
+    lift(s, A_ADDR)
+    hold(s, "key_v2")
+    assert receive(s, event(SENDGRID, "complained", WAITS, eid="ev_2", when=NEW), now=WAITS) == 503
+    before = dict(s.events_waiting_for_key)
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, event(SENDGRID, then, AGAIN, mid="sbx_new", when=NEW), now=AGAIN) == 200
+    assert [e["reason"] for e in active(s)] == ["complaint", {"bounced": "hard_bounce", "unsubscribed": "unsubscribe"}[then]]
+    if then == "bounced":  # a user of the company may lift this one, but not the complaint
+        lift_each(s, A_ADDR, active(s, "hard_bounce"), AGAIN + timedelta(hours=1))
+    closed_while_it_waits(s, A_ADDR)
+    assert s.events_waiting_for_key == before
+
+
+@pytest.mark.parametrize("held", [("key_v1",), ("key_v2", "key_v1")])  # the row's key is lost, or it is held
+@pytest.mark.parametrize("answered,left", [(LATE, NEW), (NEW, LATE)])
+@BOTH
+def test_of_two_events_about_one_mail_each_waits_for_its_own_answer(scheme, etype, answered, left, held):
+    s = two_people(scheme)
+    hold(s, "key_v2")
+    ids = {LATE: "ev_1", NEW: "ev_2"}
+    for when, eid in ids.items():
+        assert receive(s, event(scheme, etype, WAITS, eid=eid, when=when), now=WAITS) == 503
+    hold(s, *held)
+    assert receive(s, event(scheme, etype, AGAIN, eid=ids[answered], when=answered), now=AGAIN) == 200
+    [row] = s.events_waiting_for_key.values()
+    assert left in [waits["occurred"] for waits in row["events"]] and len(row["events"]) == (1 if len(held) == 2 else 2)
+    hold(s, "key_v2", "key_v1")
+    lift_each(s, A_ADDR, active(s), AGAIN + timedelta(hours=1))
+    closed_while_it_waits(s, A_ADDR)
+    later = AGAIN + timedelta(hours=2)
+    assert receive(s, event(scheme, etype, later, eid=ids[left], when=left), now=later) == 200
+    lift_each(s, A_ADDR, active(s), later + timedelta(hours=1))
+    assert answer(s) == "open"
+    rehash_suppressions(s, T)
+    assert answer(s) == "open" and s.events_waiting_for_key == {}
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_that_shares_its_row_is_found_by_its_id_when_its_mail_goes_missing(etype):
+    s = two_people(SENDGRID)
+    hold(s, "key_v2")
+    for eid in ("ev_1", "ev_2"):
+        assert receive(s, event(SENDGRID, etype, NOW, eid=eid)) == 503
+    hold(s, "key_v2", "key_v1")
+    later = NOW + timedelta(hours=100)  # out of the window, unless it is counted from the first delivery
+    assert receive(s, event(SENDGRID, etype, later, mid=None), now=later) == 200 and len(active(s, REASON[etype])) == 1
+    [row] = s.events_waiting_for_key.values()
+    assert len(row["events"]) == 1 and answer(s) == "closed"
+
+
+def test_a_bounce_that_does_not_count_is_not_answered_by_an_entry_from_before_it():
+    """The person has another address by then. The bounce still is the last delivery of its row."""
+    s = two_people(SES)
+    hold(s, "key_v2")
+    assert receive(s, event(SES, "bounced", NOW), now=NOW) == 503
+    hold(s, "key_v1")
+    assert receive(s, event(SES, "bounced", FIRST, eid="ev_2"), now=FIRST) == 200
+    hold(s, "key_v2", "key_v1")
+    lift(s, A_ADDR)
+    s.contacts[(T, "ct_a")]["address"] = NEW_ADDR
+    hold(s, "key_v2")
+    assert receive(s, event(SES, "bounced", WAITS, eid="ev_3"), now=WAITS) == 503
+    [row] = s.events_waiting_for_key.values()
+    assert (row["state"], row["seen"]) == ("active", WAITS)
+    closed_while_it_waits(s, A_ADDR)
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_the_same_event_ends_no_wait_while_our_own_clock_runs_behind_it(etype):
+    """Its time then lies too far ahead to fit a send of ours, so it writes no entry."""
+    s = two_people(SENDGRID)
+    ahead, behind = NOW + timedelta(minutes=4), NOW - timedelta(minutes=10)
+    hold(s, "key_v2")
+    assert receive(s, event(SENDGRID, etype, NOW, when=ahead)) == 503
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, event(SENDGRID, etype, behind, when=ahead), now=behind) == 200 and active(s) == []
+    closed_while_it_waits(s, A_ADDR)
+
+
+@pytest.mark.parametrize("change,ends", [({}, True), ({"mid": "sbx_new"}, False), ({"when": NEW}, False), ({"etype": "bounced"}, False)])
+@pytest.mark.parametrize("held", [("key_v1",), ("key_v2",)])
+def test_the_stop_of_the_company_without_any_key_ends_only_with_the_same_event(held, change, ends):
+    s = two_people(SES)
+    hold(s)
+    assert receive(s, event(SES, "complained", NOW)) == 503
+    hold(s, *held)
+    again = dict({"etype": "complained"}, **change)
+    assert receive(s, event(SES, now=WAITS, **again), now=WAITS) == (200 if held == ("key_v1",) else 503)
+    assert ((None, None) in [(r["addressHashKeyId"], r["addressHash"]) for r in s.events_waiting_for_key.values()]) != ends
+    assert answer(s, "nobody@inbox.example.test") == ("open" if ends else "unavailable")
+
+
+@pytest.mark.parametrize("first,then,ends", [(LOST, LOST, True), (None, None, True), (LOST, None, False), (None, LOST, False)])
+@pytest.mark.parametrize("held", [("key_v1",), ("key_v2",)])
+def test_a_stop_without_an_address_takes_no_event_for_the_same_one_if_its_mail_comes_or_goes(held, first, then, ends):
+    """Nobody can say whether it is about the same person, so everything else has to be the same."""
+    s = two_people(SENDGRID)
+    hold(s)
+    assert receive(s, event(SENDGRID, "complained", NOW, to=B_ADDR, mid=first)) == 503
+    hold(s, *held)
+    receive(s, event(SENDGRID, "complained", WAITS, to=B_ADDR if ends else A_ADDR, mid=then), now=WAITS)
+    hold(s, "key_v1", "key_v2")
+    assert (answer(s, "nobody@inbox.example.test"), answer(s, B_ADDR)) == (("open", "closed") if ends else ("unavailable", "unavailable"))
 
 
 def test_a_second_contact_with_the_address_adds_no_entry_for_the_same_event():

@@ -9,12 +9,14 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 from pathlib import Path
 import signal
 import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -304,10 +306,9 @@ class DeliveryTests(Case):
         report = self.run_drain()
         self.assertEqual(report.verified_through, 0)
         self.assertEqual([(i.kind, i.audit_id, i.flags) for i in self.sender.items if i.kind != "evidence"],
-                         [("late", "w1", ("late", "twin_not_verified"))])
-        evidence = [i for i in self.sender.items if i.kind == "evidence"]
-        self.assertEqual(([i.seq for i in evidence], {i.route for i in evidence}), ([1, 2, 3, None], {"platform"}))
-        self.assertEqual(evidence[-1].flags, ("open_row:intent_not_verified",))  # w0's open row: no unknown
+                         [("late", "w1", ("late", "twin_not_verified")), ("unknown", "w0", ("intent_not_verified",))])
+        evidence = [i for i in self.sender.items if i.kind == "evidence"]  # fix round 1, Low 1: w0's open row verifies
+        self.assertEqual(([i.seq for i in evidence], {i.route for i in evidence}), ([1, 2, 3], {"platform"}))
         self.assertIn("chain at seq 1", report.limit)
 
     def test_rows_after_the_first_that_fails_are_evidence_only(self) -> None:
@@ -318,9 +319,11 @@ class DeliveryTests(Case):
         self.assertEqual([(i.seq, i.flags) for i in self.sender.items if i.kind == "evidence" and i.seq],
                          [(3, ("not_verified_from_the_anchor",)), (4, ("not_verified_from_the_anchor",))])
         opens = [i for i in self.sender.items if i.kind == "evidence" and i.flags[0].startswith("open_row:")]
-        self.assertEqual([i.flags for i in opens], [("open_row:intent_not_verified",)] * 2)  # w2, w1: no unknown
-        self.assertEqual([i.kind for i in self.sender.items if i.audit_id == "w2"], [])
+        self.assertEqual(opens, [])  # fix round 1, Low 1 (7.4 step 2): an open row whose own MAC verifies is unknown
+        self.assertEqual([(i.kind, i.route, i.flags) for i in self.sender.items if i.audit_id == "w2"],
+                         [("unknown", "tenant", ("intent_not_verified",))])
         self.assertIn("w1", [i.audit_id for i in self.sender.items if i.kind == "late"])
+        self.assertEqual(report.held_back["open_row_closed_by_late_row"], 1)
         self.assertEqual(report.verified_through, 2)
 
     def test_a_late_row_that_does_not_verify_is_evidence_and_its_open_row_unknown(self) -> None:
@@ -357,7 +360,7 @@ class DeliveryTests(Case):
         self.tamper("DELETE FROM open_intents WHERE audit_id = 'w2'")
         report = self.run_drain()
         self.assertEqual(report.missing, ["w2"])
-        self.assertIn("1 verified write-through intents have no outcome", report.summary())
+        self.assertIn("verified write-through intents with no outcome, open row or late row: 'w2'", report.summary())
 
 
 class WatermarkTests(Case):
@@ -421,15 +424,18 @@ class AnchorAndMismatchTests(Case):
         self.assertEqual((report.verified_through, sorted({i.kind for i in self.sender.items})), (0, ["evidence"]))
         self.assertIn("4.7 mismatch now", report.limit)
 
-    def test_a_row_keeps_its_key_when_a_key_loads_again(self) -> None:
+    def test_a_row_keeps_its_row_and_gets_a_new_key_when_a_key_loads_again(self) -> None:
+        """Fix round 1, M1: `row` stays, `key` carries the verdict, so a store that drops a key it holds keeps the
+        record that was evidence before."""
         self.failed_with_open_rows()
         self.run_drain(keys=base.FakeKeys(unloadable=("k1",)))
         missing = self.sender.items
         self.assertEqual({i.kind for i in missing}, {"evidence"})
         report = self.run_drain()
-        before, after = {i.key for i in missing}, {i.key for i in self.sender.items}
-        self.assertTrue(after <= before)  # the same row, the same key, record now where it was evidence
-        # one key less: w1's open row, now closed by its late row
+        before, after = {i.row for i in missing}, {i.row for i in self.sender.items}
+        self.assertTrue(after <= before)  # the same row on both runs, record now where it was evidence
+        self.assertFalse({i.key for i in missing} & {i.key for i in self.sender.items})  # never under the old key
+        # one row less: w1's open row, now closed by its late row
         self.assertEqual((len(before - after), report.held_back["open_row_closed_by_late_row"]), (1, 1))
 
     def test_a_mismatch_found_now_makes_late_rows_evidence(self) -> None:
@@ -593,6 +599,242 @@ drain(sys.argv[1], stream="tenant", instance_id=base.INSTANCE, cause="failed_clo
         again = {i.key: i for i in self.sender.items}
         self.assertEqual(again, clean)
         self.assertTrue(set(handed) <= set(again))
+
+
+class RuleStore:
+    """The store rule of runbook "Leaving `failed_closed`" step 6 (fix round 1, M1), as small as it can be: (a) a key
+    it holds is dropped; (b) a record fills its (instance, stream, seq) slot of ADR-0069 2.8, and one with the same
+    bytes there is a duplicate; evidence never fills a slot; (c) for one `row` the best kind wins, whatever came first,
+    and the same kind keeps one entry; (d) an outcome (a verified outcome record or a late row) closes an `unknown` of
+    the same tenant and audit id; (e) a verified outcome record wins over an equal late row. `row` falls back to `key`
+    so the test runs against the code before the fix too (and is red there)."""
+    RANK = {"record": 3, "late": 2, "unknown": 1, "evidence": 0}
+
+    def __init__(self) -> None:
+        self.keys, self.best, self.slots, self.new = set(), {}, {}, 0
+
+    def hand(self, item) -> None:
+        if item.key in self.keys:
+            return
+        self.keys.add(item.key)
+        if item.kind == "record":
+            if self.slots.get(item.seq) == item.body:
+                return  # (b) the original receipt, nothing new
+            self.slots.setdefault(item.seq, item.body)
+        self.new += 1
+        row = getattr(item, "row", item.key)
+        if row not in self.best or self.RANK[item.kind] > self.RANK[self.best[row].kind]:
+            self.best[row] = item
+
+    def tenant_view(self) -> set[tuple]:
+        items = list(self.best.values())
+        outcomes = [i for i in items if i.kind == "late" or
+                    (i.kind == "record" and json.loads(i.body)["phase"] in ("outcome", "reconcile"))]
+        closed = {(i.tenant_id, i.audit_id) for i in outcomes}
+        view = set()
+        for i in items:
+            if i.route != "tenant" or (i.kind == "unknown" and (i.tenant_id, i.audit_id) in closed):
+                continue
+            if i.kind == "late" and any(o.kind == "record" and (o.tenant_id, o.audit_id) == (i.tenant_id, i.audit_id)
+                                        and drain_mod._same_row(o.body, i.body) for o in outcomes):
+                continue
+            view.add((i.kind, i.audit_id, i.tenant_id, i.seq, i.body))
+        return view
+
+
+class FixRound1Tests(Case):
+    """Fix round 1 of #1119: M1 (a better verdict is never lost), M2 (the run's audit names the instance), M3 (a cut
+    tenant -wal is said, and its open rows' outcomes are named as possibly lost)."""
+
+    def test_a_better_verdict_in_a_later_run_is_never_lost_and_a_plain_rerun_sends_nothing_twice(self) -> None:
+        self.failed_with_open_rows()
+        clean = RuleStore()
+        self.run_drain(sender=clean)
+        wal = self.late_path() + "-wal"
+        late_wal = Path(wal).read_bytes()
+
+        def late_unread() -> None:
+            os.truncate(wal, 0)
+
+        def late_back() -> None:
+            Path(wal).write_bytes(late_wal)
+
+        lost_key = {"keys": base.FakeKeys(unloadable=("k1",))}
+        for name, first, second in (("key loads again", lost_key, {}), ("key lost later", {}, lost_key)):
+            with self.subTest(name):
+                store = RuleStore()
+                self.run_drain(sender=store, **first)
+                self.run_drain(sender=store, **second)
+                self.assertEqual(store.tenant_view(), clean.tenant_view())
+                sent = store.new
+                self.run_drain(sender=store, **second)
+                self.assertEqual(store.new, sent)  # a plain rerun: every key is held, nothing new
+        for name, steps in (("late file read later", (late_unread, late_back)),
+                            ("late file unread later", (late_back, late_unread))):
+            with self.subTest(name):
+                store = RuleStore()
+                for step in steps:
+                    step()
+                    self.run_drain(sender=store)
+                late_back()
+                self.assertEqual(store.tenant_view(), clean.tenant_view())
+        record = next(i for i in clean.best.values() if i.kind == "record")
+        self.assertEqual((record.chain, record.row in record.key), (self.chain_at(record.seq), True))
+
+    def test_every_audit_event_names_the_instance_the_stream_and_its_time(self) -> None:
+        self.failed_with_open_rows()
+        self.run_drain()  # the default clock
+        self.assertEqual([(f["outcome"], f.get("instance_id"), f.get("stream"), bool(f.get("ts")))
+                          for _, f in self.told],
+                         [("started", base.INSTANCE, "tenant", True), ("finished", base.INSTANCE, "tenant", True)])
+        with self.assertRaises(DrainRefused) as cm:
+            self.run_drain(stream=["tenant"])  # unhashable: refused and told, never raised before the audit
+        self.assertEqual((cm.exception.reason, self.told[-1][1]["stream"]),
+                         ("drain_stream_unknown", drain_mod.MALFORMED_PLACEHOLDER))
+        told, ticks = [], iter(range(100))
+
+        def run(instance_id=base.INSTANCE, sender=None, operator=ADMIN, clock=None):
+            return drain(self.dir, stream="tenant", instance_id=instance_id, cause="failed_closed",
+                         keys=base.FakeKeys(), store=Store(), sender=sender or Sender(), operator=operator,
+                         platform_stream=lambda event, fields: told.append(dict(fields)),
+                         clock=clock or (lambda: f"t{next(ticks)}"))
+
+        run()
+        run(sender=Sender(fail_at=0))
+        with self.assertRaises(DrainRefused):
+            run(operator="op-7")
+        with mock.patch.object(drain_mod, "_walk", side_effect=RuntimeError("no rule names this")), \
+                self.assertRaises(RuntimeError):
+            run()
+        self.assertEqual([f["outcome"] for f in told],
+                         ["started", "finished", "started", "stopped", "refused", "started", "failed"])
+        self.assertEqual({(f["instance_id"], f["stream"]) for f in told}, {(base.INSTANCE, "tenant")})
+        self.assertEqual([f["ts"] for f in told], [f"t{n}" for n in range(7)])  # the time of each event
+        self.assertTrue(all(type(v) in (str, int, list) for f in told for v in f.values()))  # no body, no bytes
+        with self.assertRaises(DrainRefused) as cm:
+            run(instance_id="g" * 65)
+        self.assertEqual((cm.exception.reason, told[-1]["instance_id"]),
+                         ("drain_instance_id_required", drain_mod.MALFORMED_PLACEHOLDER))
+        self.tamper("DELETE FROM open_intents WHERE audit_id = 'w2'")
+        run()
+        self.assertEqual((told[-1]["missing_intents"], told[-1]["missing_ids"], told[-1]["log_tail"]),
+                         (1, ["w2"], "ends_at_commit"))
+
+        def broken_clock():
+            raise OSError("no clock")
+
+        sender = Sender()
+        with self.assertRaises(DrainRefused) as cm:
+            run(sender=sender, clock=broken_clock)
+        self.assertEqual((cm.exception.reason, sender.items), ("drain_unaudited", []))
+
+    def cut_copy(self, cut) -> str:
+        """w0 closed and checkpointed into the main file; then w2 open, w1 open and closed, in the -wal; failed
+        closed. Copied to a fresh folder (no connection has seen it), its -wal cut by `cut(wal_path, commit_ends)`."""
+        if not os.path.exists(self.db + ".failed"):
+            s = self.start()
+            s.write_intent("w0", "t1", FIELDS)
+            s.write_outcome("w0", OK)
+            s._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            s.write_intent("w2", "t2", FIELDS)
+            s.write_intent("w1", "t1", FIELDS)
+            s.write_outcome("w1", OK)
+            s.fail_closed("from_plt_032")
+            s.close()
+        fresh = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, fresh, True)
+        for name in os.listdir(self.dir):
+            if not name.endswith(".lock"):
+                shutil.copy2(os.path.join(self.dir, name), os.path.join(fresh, name))
+        wal = os.path.join(fresh, os.path.basename(self.db) + "-wal")
+        data = Path(wal).read_bytes()
+        page = struct.unpack(">I", data[8:12])[0]
+        ends = [off + 24 + page for off in range(32, len(data) - 24 - page + 1, 24 + page)
+                if struct.unpack(">I", data[off + 4:off + 8])[0]]
+        cut(wal, ends)
+        return fresh
+
+    def drain_at(self, folder: str):
+        self.told, self.sender = [], Sender()
+        return drain(folder, stream="tenant", instance_id=base.INSTANCE, cause="failed_closed", keys=base.FakeKeys(),
+                     store=Store(), sender=self.sender, operator=ADMIN,
+                     platform_stream=lambda event, fields: self.told.append(dict(fields)))
+
+    def test_a_tenant_wal_cut_to_nothing_is_said_never_verified_to_the_head(self) -> None:
+        report = self.drain_at(self.cut_copy(lambda wal, ends: os.truncate(wal, 0)))
+        self.assertEqual((report.tail, self.told[-1]["log_tail"]), ("no_commit", "no_commit"))
+        self.assertIn("the -wal holds no readable commit: records, open rows and outcomes written after the last "
+                      "checkpoint may be missing", report.summary())
+        self.assertIn("the head this file holds; the store has no checkpoint for this instance, so nothing outside "
+                      "the file confirms the head", report.limit)
+        self.assertEqual([i.seq for i in self.sender.items if i.kind == "record"], [1, 2])
+
+    def test_a_tenant_wal_cut_inside_a_transaction_names_open_rows_as_possibly_closed(self) -> None:
+        report = self.drain_at(self.cut_copy(lambda wal, ends: os.truncate(wal, ends[-1] - 100)))
+        self.assertEqual(report.tail, "unread_bytes")
+        self.assertRegex(report.summary(), r"the -wal holds \d+ bytes after its last readable commit: records, open "
+                                           r"rows and outcomes written there may be missing")
+        self.assertEqual(sorted((i.audit_id, i.flags) for i in self.sender.items if i.kind == "unknown"),
+                         [("w1", ("log_tail:unread_bytes",)), ("w2", ("log_tail:unread_bytes",))])
+
+    def test_a_tenant_wal_cut_at_a_commit_is_not_called_complete(self) -> None:
+        """Locally it looks whole: the summary says so, and the report never says more than the file holds."""
+        for name, cut in (("cut at a commit", lambda wal, ends: os.truncate(wal, ends[-2])),
+                          ("whole", lambda wal, ends: None)):
+            with self.subTest(name):
+                report = self.drain_at(self.cut_copy(cut))
+                self.assertEqual(report.tail, "ends_at_commit")
+                self.assertIn("a log cut exactly at a commit would not show: only the store can", report.summary())
+                self.assertIn("the head this file holds", report.limit)
+                self.assertIn("every row read was handed on or is counted as held back, 0 as unverified evidence "
+                              "only", report.summary())
+
+    def test_the_mismatch_marker_holds_when_the_checkpoint_row_is_unreadable(self) -> None:
+        """Advisor's read of fix round 1: with no checkpoint row nothing verifies, and after a 4.7 mismatch (its marker)
+        late rows and open rows go as evidence only, never to a tenant (7.4 step 2)."""
+        self.failed_with_open_rows()
+        self.tamper("DELETE FROM checkpoint")
+        Path(self.db + drain_mod.STOP_MARKER_INFIX + drain_mod.MISMATCH).write_bytes(b"")
+        report = self.run_drain(cause=drain_mod.MISMATCH)
+        self.assertEqual({i.kind for i in self.sender.items}, {"evidence"})
+        self.assertEqual({i.route for i in self.sender.items}, {"platform"})
+        self.assertIn("the store_mismatch marker", report.limit)
+
+    def test_a_tenant_wal_too_large_to_walk_is_said(self) -> None:
+        self.failed_with_open_rows()
+        with mock.patch.object(file_guard, "WAL_WALK_MAX_BYTES", 64):
+            report = self.run_drain()
+        self.assertEqual(report.tail, "not_walked")
+        self.assertIn("the -wal is too large to walk: records, open rows and outcomes after its last readable commit "
+                      "may be missing", report.summary())
+        self.assertEqual([i.flags for i in self.sender.items if i.kind == "unknown"], [("log_tail:not_walked",)])
+
+    def test_an_open_row_whose_outcome_row_did_not_verify_says_so(self) -> None:
+        s = self.start()
+        s.write_intent("w0", "t1", FIELDS)
+        saved = self.rows("SELECT * FROM open_intents WHERE audit_id = 'w0'")[0]
+        s.write_outcome("w0", OK)
+        s.fail_closed("from_plt_032")
+        s.close()
+        names = list(saved.keys())
+        self.tamper(f"INSERT INTO open_intents ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
+                    [saved[n] for n in names])
+        self.tamper("UPDATE records SET body = CAST(CAST(body AS BLOB) || x'20' AS BLOB) WHERE seq = 2")
+        report = self.run_drain()
+        self.assertEqual(report.verified_through, 1)
+        self.assertEqual([(i.audit_id, i.flags) for i in self.sender.items if i.kind == "unknown"],
+                         [("w0", ("outcome_not_verified",))])
+
+    def test_the_summary_says_what_went_as_evidence_and_an_unread_late_file(self) -> None:
+        """Low 3: "every item handed on" with nothing verified, or with the late file not read, said too much."""
+        self.failed_with_open_rows()
+        os.truncate(self.late_path() + "-wal", 0)
+        report = self.run_drain(keys=base.FakeKeys(unloadable=("k1",)))
+        self.assertEqual(report.handed["record"], 0)
+        self.assertIn(f"every row read was handed on or is counted as held back, {report.handed['evidence']} as "
+                      "unverified evidence only", report.summary())
+        self.assertIn("the late file was NOT read (late_file_empty): no late outcome is in this run", report.summary())
+        self.assertNotIn("every item handed on", report.summary())
 
 
 class LateWalkFlagTests(Case):

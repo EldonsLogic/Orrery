@@ -6,9 +6,11 @@ same two, in the same order); either one held: refused by name. It opens nothing
 (through `late_start`), reads with `readonly_shm=1` too, and writes nothing to either file or any side file (7.4 step 1,
 preserve). Every read comes first; only then is anything handed to the sender, so a read that fails hands nothing.
 
-What it hands on (7.4 step 2), each item with a key that is the same on every run for the same row, whatever the row
-is judged to be in that run (instance, stream, source table, `seq` for `records`, a digest of every column read), so a
-run that was killed and run again hands on nothing the store cannot recognise as the same:
+What it hands on (7.4 step 2). Each item names its row with `row`, the same on every run whatever the row is judged to
+be (instance, stream, source table, `seq` for `records`, a digest of every column read), and has a `key` that adds the
+verdict (kind and flags): a run killed and run again hands each item again under the same key, and a later run that
+judges a row better (a key that loads now, a late file read now) hands it under a new key the store has not seen, with
+`row` linking the two (fix round 1, M1; what the store matches on: runbook "Leaving `failed_closed`" step 6):
 - `record`: the rows of `records` verified from the anchor, up to the last verifiable `seq` (the prefix walk below),
   never a row at or under the anchor; the anchor is compared with the store's checkpoint (4.7), and after a mismatch,
   by its marker or found now, only rows up to the store's watermark;
@@ -42,8 +44,9 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .compare import LocalSnapshot, compare_snapshot
 from .constants import (
-    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, KEY_ROTATION_NEW_KEY_FIELD, LATE_FILE_NAME,
-    LOCK_SUFFIX, MALFORMED_PLACEHOLDER, STOP_MARKER_INFIX,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INSTANCE_ID_MAX_BYTES,
+    KEY_ROTATION_NEW_KEY_FIELD, LATE_FILE_NAME, LOCK_SUFFIX, MALFORMED_PLACEHOLDER, MISSING_PAGE_ID_CHARS,
+    MISSING_PAGE_IDS, STOP_MARKER_INFIX,
 )
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, key_id_ok
 from .errors import MainFileUnseen, StartInterrupted, sqlite_primary
@@ -80,11 +83,14 @@ class DrainItem:
     body: bytes | None = None
     flags: tuple[str, ...] = ()
     raw: tuple = ()  # evidence only: the columns as read
+    row: str = ""  # the row, whatever the verdict: links the items of one row across runs (M1)
+    chain: bytes | None = None  # records only: the store matches them on instance, stream, seq, bytes (ADR-0069 2.8)
 
 
 class DrainSender(Protocol):
     def hand(self, item: DrainItem) -> None:
-        """Takes one item, or raises: the run stops there, and a rerun hands every item again with the same key."""
+        """Takes one item, or raises: the run stops there, and a rerun hands every item again with the same key (the
+        same key is the same item; a better verdict on the same `row` comes under another key)."""
 
 
 @dataclass
@@ -98,6 +104,7 @@ class DrainReport:
     notes: list[str] = field(default_factory=list)
     stopped: str = ""  # why the run stopped before its last item; "" if it handed every item
     finish_audited: bool = False
+    tail: str = ""  # the file's -wal: ends_at_commit, unread_bytes, no_commit or not_walked (M3)
 
     def summary(self) -> str:
         handed = ", ".join(f"{self.handed[k]} {k}" for k in ("record", "late", "unknown", "evidence"))
@@ -105,24 +112,45 @@ class DrainReport:
         text = (f"handed on: {handed}; held back: {held}; records verified through seq {self.verified_through} "
                 f"({self.limit}); late file: {self.late}")
         if self.missing:
-            text += f"; {len(self.missing)} verified write-through intents have no outcome, open row or late row"
+            text += f"; verified write-through intents with no outcome, open row or late row: {_shown(self.missing)}"
         if self.notes:
             text += "; " + "; ".join(self.notes)
-        text += f"; STOPPED: {self.stopped}" if self.stopped else "; every item handed on"
+        if self.tail == "ends_at_commit":
+            text += ("; the -wal ends at a readable commit (a log cut exactly at a commit would not show: only the "
+                     "store can)")
+        if self.late not in ("", "absent", "rows"):
+            text += f"; the late file was NOT read ({self.late}): no late outcome is in this run"
+        text += f"; STOPPED: {self.stopped}" if self.stopped else \
+            f"; every row read was handed on or is counted as held back, {self.handed['evidence']} as unverified " \
+            "evidence only"
         return text + ("" if self.finish_audited else "; the end of the run was NOT told to the platform stream")
+
+
+def _shown(ids: list[str]) -> str:
+    """Bounded as the page of the missing list (4.4 step 7); the report's `missing` has every id."""
+    shown = ", ".join(repr(a[:MISSING_PAGE_ID_CHARS]) for a in ids[:MISSING_PAGE_IDS])
+    return shown + (f" and {len(ids) - MISSING_PAGE_IDS} more" if len(ids) > MISSING_PAGE_IDS else "")
 
 
 def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, cause: str, keys: KeyProvider,
           store: AuditStore, sender: DrainSender, operator: PlatformOperator,
-          platform_stream: Callable[[str, Mapping[str, Any]], None]) -> DrainReport:
+          platform_stream: Callable[[str, Mapping[str, Any]], None],
+          clock: Callable[[], str] | None = None) -> DrainReport:
     """One drain run. Raises `DrainRefused` with nothing handed on; else returns the report (`stopped` if the sender
-    refused an item). Every run, refused or not, goes to `platform_stream` with its operator; a start that cannot be
-    told is refused."""
+    refused an item). Every run, refused or not, goes to `platform_stream` with its operator, instance, stream and time
+    (`clock`, UTC text as the spool's; M2, as `reconcile_missing`); a start that cannot be told is refused."""
     if not callable(platform_stream):
         raise DrainRefused("drain_unaudited")
-    op_id = getattr(operator, "operator_id", None)
-    told = {"operator": op_id if _staff_subject(op_id) else MALFORMED_PLACEHOLDER, "stream": str(stream)[:16],
+    from .spool import _utc_ms  # noqa: PLC0415 - the spool's clock, as `reconcile_missing` gets it
+    op_id, now = getattr(operator, "operator_id", None), clock if callable(clock) else _utc_ms
+    base = {"operator": op_id if _staff_subject(op_id) else MALFORMED_PLACEHOLDER,
+            "instance_id": instance_id if _instance_ok(instance_id) else MALFORMED_PLACEHOLDER,
+            "stream": stream if isinstance(stream, str) and stream in FILE_NAMES else MALFORMED_PLACEHOLDER,
             "cause": cause if cause in CAUSES else MALFORMED_PLACEHOLDER}
+
+    def told(**fields: Any) -> None:
+        platform_stream(AUDIT_EVENT, {**base, **fields, "ts": now()})  # the time of each event, not of the run
+
     try:
         why = _why_not(operator, stream, instance_id, cause, sender)
         if why is not None:
@@ -130,7 +158,10 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
         path = os.path.join(os.fspath(directory), FILE_NAMES[stream])
         with _locked(path, stream == "tenant"):
             marked = _entry(path, cause)
-            _tell(platform_stream, {**told, "outcome": "started"})
+            try:
+                told(outcome="started")
+            except Exception as exc:  # noqa: BLE001 - an unaudited run hands on nothing
+                raise DrainRefused("drain_unaudited") from exc
             items, report = _collect(path, stream, instance_id, cause, KeyRing(keys), store, marked)
             for item in items:
                 try:
@@ -140,21 +171,33 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
                                      f"{len(items)}: {type(exc).__name__}"
                     break
                 report.handed[item.kind] += 1
-            with contextlib.suppress(Exception):
-                platform_stream(AUDIT_EVENT, {**told, "outcome": "stopped" if report.stopped else "finished",
-                                              **{f"handed_{k}": n for k, n in report.handed.items()},
-                                              "held_back": sum(report.held_back.values())})
+            with contextlib.suppress(Exception):  # 6.8: the missing intents go to the platform stream (bounded)
+                told(outcome="stopped" if report.stopped else "finished",
+                     **{f"handed_{k}": n for k, n in report.handed.items()}, held_back=sum(report.held_back.values()),
+                     verified_through=report.verified_through, log_tail=report.tail,
+                     missing_intents=len(report.missing),
+                     missing_ids=[a[:MISSING_PAGE_ID_CHARS] for a in report.missing[:MISSING_PAGE_IDS]])
                 report.finish_audited = True
             return report
     except DrainRefused as exc:
         if exc.reason != "drain_unaudited":
             with contextlib.suppress(Exception):
-                platform_stream(AUDIT_EVENT, {**told, "outcome": "refused", "reason": exc.reason})
+                told(outcome="refused", reason=exc.reason)
         raise
     except Exception as exc:  # an error no rule names: told too, never silent; the locks are released
         with contextlib.suppress(Exception):
-            platform_stream(AUDIT_EVENT, {**told, "outcome": "failed", "reason": type(exc).__name__})
+            told(outcome="failed", reason=type(exc).__name__)
         raise
+
+
+def _instance_ok(instance_id: Any) -> bool:
+    """As a start checks it (`SpoolFile.open`): text, not empty, at most `INSTANCE_ID_MAX_BYTES` written in a body."""
+    if not isinstance(instance_id, str) or not instance_id:
+        return False
+    try:
+        return len(canonical_body([instance_id])) - 4 <= INSTANCE_ID_MAX_BYTES
+    except ValueError:  # a lone surrogate
+        return False
 
 
 def _why_not(operator: Any, stream: Any, instance_id: Any, cause: Any, sender: Any) -> str | None:
@@ -162,22 +205,15 @@ def _why_not(operator: Any, stream: Any, instance_id: Any, cause: Any, sender: A
         return "drain_no_verified_operator"
     if operator.spool_admin is not True or operator.step_up is not True:
         return "drain_operator_not_spool_admin_with_step_up"
-    if stream not in FILE_NAMES:
+    if not isinstance(stream, str) or stream not in FILE_NAMES:
         return "drain_stream_unknown"
     if cause not in CAUSES:
         return "drain_cause_unknown"
-    if not isinstance(instance_id, str) or not instance_id:
+    if not _instance_ok(instance_id):
         return "drain_instance_id_required"
     if not callable(getattr(sender, "hand", None)):
         return "drain_no_sender"
     return None
-
-
-def _tell(platform_stream: Callable[[str, Mapping[str, Any]], None], fields: Mapping[str, Any]) -> None:
-    try:
-        platform_stream(AUDIT_EVENT, dict(fields))
-    except Exception as exc:  # noqa: BLE001 - an unaudited run hands on nothing
-        raise DrainRefused("drain_unaudited") from exc
 
 
 @contextlib.contextmanager
@@ -321,10 +357,19 @@ def _read_tenant(path: str, instance_id: str, report: DrainReport) -> tuple[tupl
             raise DrainRefused("drain_wal_header_unreadable")
         raise DrainRefused(f"drain_file_unread:{why}")
     try:
-        if scratch.tenant_wal_unread:
-            report.notes.append(f"the -wal holds {scratch.tenant_wal_unread} bytes after its last readable commit")
-        elif scratch.tenant_wal_unread is None:
-            report.notes.append("the -wal is too large to walk")
+        # M3, in the order of `LateCheck.summary`: what the -wal tail may have taken with it is said, never hidden
+        lost = "records, open rows and outcomes {} may be missing"
+        report.tail, note = (("not_walked", "the -wal is too large to walk: " + lost.format("after its last readable "
+                                                                                             "commit"))
+                             if scratch.tenant_wal_unread is None else
+                             ("unread_bytes", f"the -wal holds {scratch.tenant_wal_unread} bytes after its last "
+                                              "readable commit: " + lost.format("written there"))
+                             if scratch.tenant_wal_unread else
+                             ("no_commit", "the -wal holds no readable commit: " + lost.format("written after the last "
+                              "checkpoint") + " (a log emptied by a checkpoint and a log that was cut look the same)")
+                             if not scratch.tenant_wal_commit else ("ends_at_commit", ""))
+        if note:
+            report.notes.append(note)
         if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
             raise DrainRefused("drain_file_corrupt")
         schema = {tuple(v.decode() if isinstance(v, bytes) else v for v in row) for row in conn.execute(SCHEMA_SQL)}
@@ -406,7 +451,7 @@ def _walk(cp: tuple | None, records: list[tuple], used: set[str], ring: KeyRing,
         return good, f"rows missing below the head {head_seq}"
     if not hmac.compare_digest(prev_chain, cp[3]):
         return good, "the head chain differs from the last row's"
-    return good, "the head"
+    return good, "the head this file holds"
 
 
 @dataclass(frozen=True)
@@ -421,14 +466,17 @@ def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: 
     """4.7 against the store's checkpoint (the local anchor is not authenticated locally), with every chain the file
     holds, as step 5 compares. A mismatch, now or by its marker: "verifiable" ends at the store's watermark (7.4 step
     2), and only a chain the walk verified (or the anchor) counts there."""
-    if cp is None:
-        return _Bound(0, why)
+    if cp is None:  # nothing verifies; a mismatch by its marker still holds (late rows, open rows: evidence only)
+        return _Bound(0, why + ("; the store_mismatch marker" if marked else ""), marked,
+                      (0 if answer is None else answer.wm_seq) if marked else None)
     pt, pc, hs, hc = cp[:4]
     stored = {r[0]: r[6] for r in records if isinstance(r[6], bytes)}
     if not marked:
         ok, found = compare_snapshot(LocalSnapshot(pt, pc, hs, hc, stored), answer)
-        if ok:
-            return _Bound(good, f"verified from the anchor to {why}; the store checkpoint compared")
+        if ok:  # M3: a -wal cut exactly at a commit leaves a shorter file that verifies; only the store's head shows it
+            return _Bound(good, f"verified from the anchor to {why}; " + (
+                "the store has no checkpoint for this instance, so nothing outside the file confirms the head"
+                if answer is None else f"the store checkpoint compared (its head {answer.head_seq})"))
         reason = f"4.7 mismatch now ({found})"
     else:
         reason = "the store_mismatch marker"
@@ -453,9 +501,15 @@ def _digest(raw: tuple) -> str:
     return h.hexdigest()[:32]
 
 
-def _key(instance_id: str, stream: str, source: str, raw: tuple) -> str:
+def _row(instance_id: str, stream: str, source: str, raw: tuple) -> str:
     """The same for the same row on every run, whatever it is judged to be in that run (a key that loads later)."""
     return f"{instance_id}:{stream}:{source}:{raw[0] if source == 'records' else ''}:{_digest(raw)}"
+
+
+def _item(kind: str, row: str, route: str, *args: Any, flags: tuple[str, ...] = (), **kw: Any) -> DrainItem:
+    """M1: the key is the row and the verdict (kind and flags): the same key is the same item on every run, and a
+    better verdict for a row the store holds comes under a key it does not hold (flags are fixed names)."""
+    return DrainItem(kind, f"{row}|{kind}|{','.join(flags)}", route, *args, flags=flags, row=row, **kw)
 
 
 def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[tuple], used: set[str],
@@ -463,12 +517,12 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
     limit, mismatch = bound.limit, bound.mismatch
     rec, evidence, outcomes, intents, by_id, seen = [], [], set(), {}, {}, set()
     for raw in records:
-        key = _key(instance_id, stream, "records", raw)
+        key = _row(instance_id, stream, "records", raw)
         phase, audit_id, tenant_id, audit_class = (_text(raw[i]) for i in (1, 2, 3, 5))
         seen.add((audit_id, phase))
         if anchor < raw[0] <= limit:  # verified by the walk: every text column decoded there
-            rec.append(DrainItem("record", key, _route(stream, audit_class, tenant_id), audit_id, tenant_id, raw[0],
-                                 raw[7]))
+            rec.append(_item("record", key, _route(stream, audit_class, tenant_id), audit_id, tenant_id, raw[0],
+                             raw[7], chain=raw[6]))
             by_id[(audit_id, phase)] = raw
             if phase in ("outcome", "reconcile"):
                 outcomes.add(audit_id)
@@ -476,13 +530,13 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
                 intents[raw[0]] = (audit_id, tenant_id, raw[7])
         else:
             flag = "above_watermark" if mismatch and raw[0] > (bound.wm or 0) else "not_verified_from_the_anchor"
-            evidence.append(DrainItem("evidence", key, "platform", seq=raw[0], flags=(flag,), raw=raw))
+            evidence.append(_item("evidence", key, "platform", seq=raw[0], flags=(flag,), raw=raw))
     late_items, closed, demoted = [], set(), set()
     for row in late.good if late is not None else ():
-        key = _key(instance_id, stream, "late", row.raw)
+        key = _row(instance_id, stream, "late", row.raw)
         if mismatch:  # a late row has no `seq` at or under the watermark (stricter reading, asked)
             demoted.add((row.audit_id, row.tenant_id))
-            evidence.append(DrainItem("evidence", key, "platform", flags=("late_after_store_mismatch",), raw=row.raw))
+            evidence.append(_item("evidence", key, "platform", flags=("late_after_store_mismatch",), raw=row.raw))
             continue
         closed.add((row.audit_id, row.tenant_id))
         twin = by_id.get((row.audit_id, row.phase))
@@ -491,23 +545,24 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             continue
         flags = ("late", "differs_from_verified_record") if twin is not None else \
             ("late", "twin_not_verified") if (row.audit_id, row.phase) in seen else ("late",)
-        late_items.append(DrainItem("late", key, _route(stream, None, row.tenant_id), row.audit_id, row.tenant_id,
-                                    None, row.body, flags))
+        late_items.append(_item("late", key, _route(stream, None, row.tenant_id), row.audit_id, row.tenant_id, None,
+                                row.body, flags=flags))
     if late is not None:
         for why, raw in late.bad_rows:
-            evidence.append(DrainItem("evidence", _key(instance_id, stream, "late", raw), "platform",
-                                      flags=(f"late_row_not_believed:{why}",), raw=raw))
+            evidence.append(_item("evidence", _row(instance_id, stream, "late", raw), "platform",
+                                  flags=(f"late_row_not_believed:{why}",), raw=raw))
         if late.rows > len(late.good) + len(late.bad_rows):  # 7.4 item 4: never read past the bound
             report.held_back["late_rows_over_the_7_4_bound"] += late.rows - len(late.good) - len(late.bad_rows)
-    not_read = () if report.late in ("absent", "rows") else (f"late_file_not_read:{report.late}",)
+    not_read = (() if report.late in ("", "absent", "rows") else (f"late_file_not_read:{report.late}",)) + \
+        (() if report.tail in ("", "ends_at_commit") else (f"log_tail:{report.tail}",))  # M3: its outcome may be lost
     unknowns, open_ids = [], set()
     for raw in open_rows:
-        key = _key(instance_id, stream, "open", raw)
+        key = _row(instance_id, stream, "open", raw)
         row = dict(zip(("audit_id", "seq", "tenant_id", "key_id", "chain", "intent_body", "reserved_units", "row_mac"),
                        (_text(v) if i in (0, 2, 3) else v for i, v in enumerate(raw))))
-        why = _open_row_fault(row, used, ring, instance_id, stream, anchor, limit, intents)
+        why = _open_row_fault(row, used, ring, instance_id, stream, anchor, limit, intents, mismatch)
         if why is not None:
-            evidence.append(DrainItem("evidence", key, "platform", flags=(f"open_row:{why}",), raw=raw))
+            evidence.append(_item("evidence", key, "platform", flags=(f"open_row:{why}",), raw=raw))
             continue
         open_ids.add(row["audit_id"])
         if row["audit_id"] in outcomes:
@@ -515,20 +570,25 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
         elif (row["audit_id"], row["tenant_id"]) in closed:
             report.held_back["open_row_closed_by_late_row"] += 1
         else:
-            flags = not_read + (("late_outcome_in_evidence",) if (row["audit_id"], row["tenant_id"]) in demoted else ())
+            flags = (("intent_not_verified",) if row["seq"] > limit else ()) + not_read + \
+                (("late_outcome_in_evidence",) if (row["audit_id"], row["tenant_id"]) in demoted else ()) + \
+                (("outcome_not_verified",) if {(row["audit_id"], "outcome"), (row["audit_id"], "reconcile")} & seen
+                 else ())  # Low 1: an outcome row that did not verify
             body = canonical_body({"audit_id": row["audit_id"], "tenant_id": row["tenant_id"], "intent_seq": row["seq"],
                                    "instance_id": instance_id, "reason": UNKNOWN_AFTER_FAILED_CLOSED})
-            unknowns.append(DrainItem("unknown", key, _route(stream, None, row["tenant_id"]), row["audit_id"],
-                                      row["tenant_id"], None, body, flags))
+            unknowns.append(_item("unknown", key, _route(stream, None, row["tenant_id"]), row["audit_id"],
+                                  row["tenant_id"], None, body, flags=flags))
     report.missing = sorted(a for a, t, _ in intents.values()
                             if a not in outcomes and a not in open_ids and (a, t) not in closed | demoted)
     return rec + late_items + unknowns + evidence
 
 
 def _open_row_fault(row: dict[str, Any], used: set[str], ring: KeyRing, instance_id: str, stream: str, anchor: int,
-                    limit: int, intents: dict[int, tuple]) -> str | None:
-    """None: a verified open row whose intent was handed on (a verified record) or acknowledged (pruned, at or under
-    the anchor, while that is not above the limit); else why it is evidence."""
+                    limit: int, intents: dict[int, tuple], mismatch: bool) -> str | None:
+    """None: a verified open row (its own binding and MAC) whose intent was handed on (a verified record),
+    acknowledged (pruned, at or under the anchor, while that is not above the limit) or, with no 4.7 mismatch, lies
+    past the verified prefix (Low 1, 7.4 step 2: each open row with no late outcome is unknown; flagged
+    `intent_not_verified` by the caller); else why it is evidence."""
     if None in (row["audit_id"], row["tenant_id"], row["key_id"]):
         return "text_not_utf8"
     try:
@@ -543,8 +603,8 @@ def _open_row_fault(row: dict[str, Any], used: set[str], ring: KeyRing, instance
         return "key_missing"
     except (_Fail, TypeError):
         return "row_mac"
-    if row["seq"] > limit:
-        return "intent_not_verified"  # above the verified prefix or the watermark
+    if row["seq"] > limit:  # after a 4.7 mismatch every row above the watermark is evidence only (7.4 step 2)
+        return "intent_not_verified" if mismatch else None
     if row["seq"] <= anchor:
         return None
     if intents.get(row["seq"]) != (row["audit_id"], row["tenant_id"], row["intent_body"]):

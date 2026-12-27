@@ -592,7 +592,7 @@ def test_an_event_under_a_lost_key_stays_open_and_is_applied_once_the_key_is_bac
     assert row.pop("events") == [{"dedupKey": alert["dedupKey"], "occurred": LATE, "mail": row["mail"]}]
     assert row.pop("mail").startswith("sha256:") and row.pop("dedupKey") == alert["dedupKey"]
     assert row == {
-        "at": NOW, "seen": NOW, "occurred": LATE, "type": etype, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",
+        "at": NOW, "seen": NOW, "type": etype, "state": "active", "addressHash": address_hash(ROTATED, A_ADDR), "addressHashKeyId": "key_v2",
         "scope": "all" if invoices else "marketing"}
     assert active(s) == [] and s.unmatched_email_events == [] and s.dedup == {}
 

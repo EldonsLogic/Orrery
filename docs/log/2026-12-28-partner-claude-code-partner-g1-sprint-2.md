@@ -27,6 +27,12 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 - 23:36Z: the live SEC-004 run of #1130 (ERP-022) is green (52187649564); head d1aa72d1 named to Eldon's side (8133308142). One question of its text goes to both founders.
 - 23:36Z: three heads of Eldon's side had moved since our last reads. Fix-checks started: #1090 at de043e25 and #1098 at c9cd1286 (Claude Sonnet 5.5 high, security), #1100 at 0fdca5a2 (Claude Haiku 5.5, the join only).
 - 23:36Z: BPL-033 slice E committed at f5091a70 (push running). Slice F started on top of it (Claude Opus 5.5 high): an undo that wrote nothing gives its hold back, for every kind of undo.
+- 23:40Z: #1100 (BPL-025, Eldon's side): join read PASS (Claude Haiku 5.5), approval renewed at 0fdca5a2. #1132 (BPL-033 slice E) opened as a draft at f5091a70 on top of #1128; its security read started (Claude Sonnet 5.5 high).
+- 23:42Z: #1090 (CMP-047, Eldon's side): fix-check and RULES 42 PASS at de043e25 (Claude Sonnet 5.5, review 6524472526), one new Low; it waits for Eldon on the two limits of a missed test window, then for the partner's card.
+- 23:43Z: #1131 (CMP-046): full read PASS at 13a4da1b (Claude Sonnet 5.5 high, review 6524476502), three Lows for the next slice; out of draft. Both heads, #1126 babf0d4d and #1131, named to Eldon's side on #950.
+- 23:47Z: #1132 (BPL-033 slice E): read and RULES 42 PASS at f5091a70 (Claude Sonnet 5.5, review 6524494874), two Mediums that are founders' choices (readers named "All"; an undo that puts back open readers): asked of both founders. #1098 (OPR-013, Eldon's side): fix-check and RULES 42 PASS at c9cd1286 (review 6524496637); it conflicts with main in the decision index only.
+- 23:58Z: the partner answered all open cards (12 to 21), verbatim: "answers are as recommended for all opened cards" (typed ~23:56Z). Approved for our side at their heads: #1007 cad8946a, #1051 acca5735, #1070 dd8b466e, #1038 4ed3a46b, #1040 bea97bc2 (reviews 6524541347, 6524541346, 6524541351, 6524541337, 6524541338). The other answers are on #950; the open-questions rows follow in one plan-edit PR. Slice F of BPL-033 also builds the answer on reports everybody can read.
+- 23:58Z: PLT-028 slice 6, the sign-in window, is built (Claude Opus 5.5 high; 845 tests passed); commit and push running. 352 is over the soft limit and hands over to 353 (automatic start 219 of 275); BPL-033 slice F still runs.
 
 ## Files touched
 - docs/log/: this file.

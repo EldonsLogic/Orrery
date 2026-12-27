@@ -1575,8 +1575,53 @@ class FrappeRuntimeBackend:
             defn = (step.get("params") or {}).get("definition")
             legacy = self._legacy_refusal(f, dep, tenant_id, rep_id, row, defn if isinstance(defn, dict) else {}, enable=True)
             return "report_changed" if legacy else None  # a change of our report: readiness refuses it too
+        if kind == "report.upsert":
+            return self._report_write_refusal(f, dep, tenant_id, rep_id, row)
+        if row is None and self._report_write_refusal(f, dep, tenant_id, rep_id, row) == "report_changed":
+            return None
+        return self._disable_refusal(f, dep, tenant_id, rep_id, row)
+
+    def _disable_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None) -> str | None:
+        """#1115 review of Eldon's side, M1: the `_report_write_refusal` of a `report.disable`, except that a report whose
+        deciding row recorded no stamp may still be switched off when that row is our own unstamped switch
+        (`switched_report`, `_switch_record_refusal`) and the report is still exactly what that switch left. It writes only
+        the `disabled` column and is never stamped (`stamp` in the disable branch). Only the disable asks this: every
+        other write still reads such a report as `report_unverifiable`. Read-only."""
         reason = self._report_write_refusal(f, dep, tenant_id, rep_id, row)
-        return None if kind == "report.disable" and row is None and reason == "report_changed" else reason
+        if reason != "report_unverifiable" or row is None:
+            return reason
+        return self._switch_record_refusal(f, dep, tenant_id, row)
+
+    def _switch_record_refusal(self, f: Any, dep: Any, tenant_id: str, row: dict[str, Any]) -> str | None:
+        """#1115 review of Eldon's side, M1: the deciding row of `report_differs_from_last_write` (the newest report row
+        of this site that names the report, `APPLIED`, or `ROLLED_BACK` with `REPORT_DISABLED`), read the same way; never
+        an older one. None when it is our `APPLIED` unstamped switch and the report, Custom Role readers included, is
+        exactly its `switched_report`; `report_changed` when it differs (a person's edit since that switch, of any
+        field); `report_unverifiable` when there is no such record. A failed read is a side-effect-free
+        `engine_unavailable`; an unreadable row raises when no readable row decides, as there."""
+        name = row.get("name")
+        try:
+            unreadable: Exception | None = None
+            for status, outcome in dep._report_rows_newest_first(tenant_id):
+                if isinstance(outcome, Exception):
+                    unreadable = unreadable or outcome
+                    continue
+                if not isinstance(name, str) or outcome.get("report_name") != name:
+                    continue
+                if status == "ROLLED_BACK" and outcome.get("disposition") == "REPORT_DISABLED":
+                    return "report_unverifiable"
+                if not (status == "APPLIED" and outcome.get("status") == "APPLIED"):
+                    continue
+                switched = outcome.get("switched_report")
+                if outcome.get("written_report") is not None or not isinstance(switched, dict):
+                    return "report_unverifiable"
+                now = report_fingerprint({**row, "custom_role_readers": dep._custom_role_readers(name)})
+                return None if now == switched else "report_changed"
+            if unreadable is not None:
+                raise unreadable
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        return "report_unverifiable"
 
     def _legacy_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None,
                         legacy: dict[str, Any], *, enable: bool = False) -> str | None:
@@ -1684,6 +1729,8 @@ class FrappeRuntimeBackend:
                        "disposition": "REPORT_DISABLED_BY_PLAN" if disabled else "REPORT_ENABLED_BY_PLAN",
                        "doctype": doctype, "report_name": rep_id, "baseline_snapshot": baseline,
                        "written_report": written if stamp else None}
+            if not stamp:  # #1115 Eldon M1: what this switch wrote, for the switch-off only (`_switch_record_refusal`)
+                outcome["switched_report"] = written
             on_hold = FrappeBackendError("recovery_required", stage="execute")
             try:
                 dep.set_report_disabled(rep_id, disabled)  # commits
@@ -1700,6 +1747,7 @@ class FrappeRuntimeBackend:
                            "stage": "APPLY", "disposition": "REPORT_SWITCH_FAILED"}
                 if clean:
                     outcome["written_report"] = None  # nothing was written
+                    outcome.pop("switched_report", None)
             try:
                 dep.persist_final_outcome_and_audit(dep_id, {"payload_hash": payload_hash, "outcome": outcome,
                                                              "baseline_snapshot": baseline})
@@ -1975,8 +2023,11 @@ class FrappeRuntimeBackend:
                         raise self._refuse_report(reason, rep_id)
                     row = self._read_report(f, rep_id)
                     if row is not None:
+                        # #1115 Eldon M1: a report passed only by our own unstamped switch is switched off unstamped.
+                        verified = self._report_write_refusal(f, dep, tenant_id, rep_id, row) is None
                         self._switch_report(f, dep, tenant_id, rep_id, row, 1,
-                                            lambda now: self._report_write_refusal(f, dep, tenant_id, rep_id, now))
+                                            lambda now: self._disable_refusal(f, dep, tenant_id, rep_id, now),
+                                            stamp=verified)
 
                 elif kind == "role.upsert":
                     defn = params.get("definition")

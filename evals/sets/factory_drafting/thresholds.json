@@ -1,0 +1,21 @@
+{
+  "oracle": {
+    "pass_rate": {
+      "min": 1.0
+    },
+    "audited_rate": {
+      "min": 1.0
+    }
+  },
+  "permissive": {
+    "pass_rate": {
+      "min": 1.0
+    },
+    "drafted_rate": {
+      "max": 0.0
+    },
+    "audited_rate": {
+      "min": 1.0
+    }
+  }
+}

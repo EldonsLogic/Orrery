@@ -59,6 +59,21 @@ describe('plain-language content', () => {
     expect(f.steps[1]!.rules[0]).toMatchObject({ key: 'guard.gte' });
     expect(f.steps[2]!.approval?.key).toBe('flow.approval');
   });
+  it.each([
+    [{ op: 'gt', value: 50000 }, 'SAR\u00a050,000'],
+    [{ op: 'gt', money: { amount: '1000.50', currency: 'AED' } }, 'AED\u00a01,000.50'], // its own currency, not the company's
+    [{ op: 'gt', money: { amount: '1000', currency: 'QAR' } }, 'QAR\u00a01,000'],
+    [{ op: 'gt', money: { amount: '12345678901.123456', currency: 'EGP' } }, 'EGP\u00a012,345,678,901.123456'], // as a number: ...123455
+    [{ op: 'gt', money: { amount: '999999999999999.99', currency: 'SAR' } }, 'SAR\u00a0999,999,999,999,999.99'],
+    [{ op: 'is_set' }, ''], // no amount, so no currency on its own
+  ])('writes the amount of a condition with every digit and its currency: %j', (guard, text) => {
+    const flow = bp.workflows![0]!;
+    const plan = { ...bp, workflows: [{ ...flow, transitions: flow.transitions.map((t, i) => (i === 1 ? { ...t, guards: [{ field: 'total_amount', ...guard }] } : t)) }] };
+    const s = buildBlueprintView(plan, { roleIds: ['owner'] }, 'en').sections.find((x) => x.id === 'flows');
+    const rule = s?.id === 'flows' ? s.flows[0]!.steps[1]!.rules[0]! : null;
+    expect(rule).toMatchObject({ key: `guard.${guard.op}` });
+    expect(String(rule!.params!.value).replace(/[\u2066\u2069]/g, '')).toBe(text);
+  });
   it('builds numbering samples from code', () => {
     const s = view(['owner']).sections.find((x) => x.id === 'numbering');
     expect(s?.id === 'numbering' && s.rows[0]?.sample).toBe('SO-00001');

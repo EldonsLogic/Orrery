@@ -1,7 +1,7 @@
 'use client';
 
 // WEB-047: one payslip, readable in Arabic or English whatever the interface language is.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
 import { createTranslator } from 'next-intl';
 import { Button, Card } from '../../ui';
@@ -10,7 +10,7 @@ import en from '../../../messages/en.json';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { runFor, type PayrollAccess } from './access';
 import { employer, runs, type Component } from './fixture';
-import { Blocked, Code, Frame, runHref, useText } from './parts';
+import { Blocked, Code, CodedAmount, Frame, runHref, useText } from './parts';
 import styles from './Payroll.module.css';
 
 const DOCUMENTS = { ar, en } as const;
@@ -18,6 +18,7 @@ const DOCUMENTS = { ar, en } as const;
 export function Payslip({ access, runId, employeeId, initialLanguage }: { access: PayrollAccess; runId: string; employeeId: string; initialLanguage?: 'ar' | 'en' }) {
   const { t, locale, period, employee } = useText();
   const [chosen, setChosen] = useState<'ar' | 'en' | null>(initialLanguage ?? null);
+  const heading = useId();
   if (!access.salaries) return <Blocked title={t('payslip.title')} message={access.view ? 'deniedSalaries' : 'denied'} />;
   const found = runs.find((r) => r.id === runId);
   const run = found ? runFor(found, access) : undefined;
@@ -69,11 +70,11 @@ export function Payslip({ access, runId, employeeId, initialLanguage }: { access
         </div>
       }
     >
-      <Card as="article" className={styles.slip} lang={lang} dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+      <Card as="article" className={styles.slip} lang={lang} dir={lang === 'ar' ? 'rtl' : 'ltr'} aria-labelledby={heading}>
         <header className={styles.slipHead}>
           <div>
             <p className={styles.cardTitle}><bdi>{employer[lang]}</bdi></p>
-            <p className={styles.muted}>{doc('payslip.documentTitle', { period: periodText(run.period, lang) })}</p>
+            <h2 id={heading} className={`${styles.muted} ${styles.slipTitle}`}>{doc('payslip.documentTitle', { period: periodText(run.period, lang) })}</h2>
           </div>
           {run.status === 'approved' ? null : <p className={styles.draft}>{doc('payslip.notFinal')}</p>}
         </header>
@@ -91,7 +92,7 @@ export function Payslip({ access, runId, employeeId, initialLanguage }: { access
         </div>
         <p className={styles.netPay}>
           <span>{doc('fields.net')}</span>
-          <strong>{figure(pay.net)} <bdi dir="ltr" className={styles.unit}>{run.currency}</bdi></strong>
+          <strong><CodedAmount lang={lang} code={run.currency} amount={figure(pay.net)} /></strong>
         </p>
         <p className={styles.muted}>{doc('payslip.sample')}</p>
       </Card>

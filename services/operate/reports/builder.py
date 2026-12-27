@@ -3,17 +3,19 @@
 `drafter(principal, request_text, catalog) -> dict` is an injected port. It sees the caller's metric catalog
 (ids, label keys, units, grains) and the user's request as data, never the events. Its output is untrusted:
 it is checked against the Blueprint `report` shape and the caller's own permissions before anything is returned.
+A drafter carries a filter, split or schedule the person asked for into the draft, so it is refused in clear words
+(RPT-009) and never dropped in silence.
 """
 from __future__ import annotations
 
 import copy
 import re
-import unicodedata
 
 from metrics import MetricError, Principal
 from metrics.registry import MINOR_UNITS
 
 from .errors import ReportError
+from .names import NUMBER_WORDS, WORDS, digits, name_ok
 
 _ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
 _REF = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
@@ -26,14 +28,6 @@ PROVENANCE = {"source": "interview", "ref": "report_builder", "humanEdited": Fal
 # A number token: optional sign (only at a word start), then digits with comma thousands groups only, then decimals.
 _NUM = re.compile(r"(?<![\w.,])([-\u2212]?)([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]+))?(?![\w])")
 _DATE = re.compile(r"(?<![\w-])[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?(?![\w-])")
-_WORDS = re.compile(r"[^\W\d_]+")
-# Best-effort list; "one" alone is left out (too common). The guarantee is for digits; humans review prose.
-_NUMBER_WORDS = frozenset("""zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
-sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million
-billion half double doubled triple tripled twice thrice dozen percent
-صفر اثنان اثنين ثلاثة ثلاث اربعة أربعة اربع أربع خمسة خمس ستة ست سبعة سبع ثمانية ثماني تسعة تسع عشرة عشر مئة مائة
-ألف الف آلاف مليون ملايين نصف ضعف أضعاف اضعاف بالمئة بالمائة""".split())
-_LABEL_NUM = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 _CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Za-z]{3})\s*$")
 _CODE_AFTER = re.compile(r"^\s*([A-Za-z]{3})(?![A-Za-z])")
 _SYMBOLS = "$€£¥﷼"
@@ -50,21 +44,6 @@ _SYMBOL_CURRENCIES = {
     "¥": frozenset({"JPY", "CNY"}),
     "﷼": frozenset({"SAR", "QAR", "OMR", "YER", "IRR"}),
 }
-
-
-def _text(v) -> bool:
-    """A model-written label: bounded, and no figures. Small whole numbers ("Top 10") are fine; anything
-    larger, decimal, grouped or a percentage could pass for a computed figure and is refused."""
-    if not (isinstance(v, str) and 1 <= len(v) <= 200):
-        return False
-    if any(w in _NUMBER_WORDS for w in _WORDS.findall(v.lower())):  # same number-word policy as narratives
-        return False
-    d = _digits(v)
-    for m in _LABEL_NUM.finditer(d):
-        t = m.group()
-        if not t.isdigit() or len(t) > 2 or d[m.end():m.end() + 1] == "%":
-            return False
-    return "%" not in d and "٪" not in v
 
 
 class ReportBuilder:
@@ -91,7 +70,26 @@ class ReportBuilder:
         if not isinstance(raw, dict):
             raise ReportError("RPT-006")
         report = {k: copy.deepcopy(v) for k, v in raw.items() if k != "provenance"}
+        if _asks_more(report):
+            raise ReportError("RPT-009")
         self._shape(report, _DRAFT_KEYS)
+        self._permitted(p, report, allowed)
+        report["provenance"] = dict(PROVENANCE)
+        return report
+
+    def check_save(self, principal, report) -> None:
+        """The checks of `draft()` once more on a definition about to be saved, with the rights `principal` has now."""
+        p = self._principal(principal)
+        r = self.check_definition(report)
+        if report.get("provenance") != PROVENANCE:
+            raise ReportError("RPT-001")
+        try:
+            allowed = {m["id"] for m in self._svc.catalog(p)}
+        except Exception:
+            raise ReportError("RPT-007") from None
+        self._permitted(p, r, allowed)
+
+    def _permitted(self, p, report, allowed) -> None:
         for m in report["metrics"]:
             # unknown and unreadable look the same, so a caller cannot probe which metric ids exist
             if m["ref"] not in allowed:
@@ -100,8 +98,6 @@ class ReportBuilder:
         for ref in (m["ref"] for m in report["metrics"]):
             if not set(report["visibleToRoles"]) <= self._definition(p, ref)["roles"]:
                 raise ReportError("RPT-005")
-        report["provenance"] = dict(PROVENANCE)
-        return report
 
     # ---- run ---------------------------------------------------------------------------------------------
     def run(self, principal, report, params, *, events=None, cache=True, checkpoint=None) -> dict:
@@ -165,13 +161,13 @@ class ReportBuilder:
                         dates.add(v)
         except (KeyError, TypeError, AttributeError, ValueError):
             raise ReportError("RPT-008") from None
-        body = _digits(text)
+        body = digits(text)
         for d in _DATE.findall(body):
             if d not in dates:
                 raise ReportError("RPT-008")
         body = _DATE.sub(" ", body)
-        for w in _WORDS.findall(body.lower()):
-            if w in _NUMBER_WORDS:
+        for w in WORDS.findall(body.lower()):
+            if w in NUMBER_WORDS:
                 raise ReportError("RPT-008")
         spans = []
         for m in _NUM.finditer(body):
@@ -233,7 +229,7 @@ class ReportBuilder:
         if not isinstance(r["id"], str) or not _ID.fullmatch(r["id"]) or r["kind"] not in ("report", "dashboard"):
             raise ReportError("RPT-001")
         lab = r["labels"]
-        if not isinstance(lab, dict) or set(lab) != {"ar", "en"} or not all(_text(v) for v in lab.values()):
+        if not isinstance(lab, dict) or set(lab) != {"ar", "en"} or not all(name_ok(v) for v in lab.values()):
             raise ReportError("RPT-001")
         ms = r["metrics"]
         if not isinstance(ms, list) or not ms or len(ms) > 20:
@@ -251,29 +247,21 @@ class ReportBuilder:
             raise ReportError("RPT-001")
 
 
+def _asks_more(draft) -> bool:
+    """A filter, a split or a schedule: well meant, but a saved report cannot hold it yet (README, Limits)."""
+    metrics = draft.get("metrics")
+    return bool(draft.get("filters") or draft.get("schedule")
+                or any(isinstance(m, dict) and m.get("groupBy") for m in (metrics if isinstance(metrics, list) else ())))
+
+
 def _refusal(code) -> str:
     """The report code for the `code` of a MetricError. A code that is not plain text is never compared."""
     return "RPT-004" if type(code) is str and code in ("MET-001", "MET-002") else "RPT-007"
 
 
-def _digits(s: str) -> str:
-    """Arabic-Indic digits and separators to ASCII. Signs and hyphens are left alone."""
-    out = []
-    for ch in s:
-        if ch == "٫":
-            out.append(".")
-        elif ch == "٬":
-            out.append(",")
-        elif ch.isdigit() and unicodedata.digit(ch, None) is not None:
-            out.append(str(unicodedata.digit(ch)))
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
 def _canon(value: str) -> str:
     """A computed figure as the exact string a narrative must use (sign kept, no thousands commas)."""
-    v = _digits(value).replace("\u2212", "-")
+    v = digits(value).replace("\u2212", "-")
     if not re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", v):
         raise ValueError("figure")
     return v

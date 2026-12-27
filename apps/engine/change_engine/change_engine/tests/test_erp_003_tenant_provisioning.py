@@ -946,13 +946,13 @@ class TestERP022RegionalSettings(unittest.TestCase):
     NEW_SITE_USERS = {"Administrator": ("Asia/Kolkata", "Asia/Kolkata"), "Guest": ("Asia/Kolkata", "Asia/Kolkata")}
 
     def _run_program(self, singles, defaults=None, conf=None, records=(), commit_works=True, expected="",
-                     tables=None, engine_zone=None, apps=None, users=None, user_writes_work=True):
+                     tables=None, engine_zone=None, apps=None, users=None, user_writes_work=True, lost=()):
         """Run REGIONAL_SETTINGS_PY against a stand-in frappe. Like a database, one connection sees its own uncommitted
         writes (System Settings, defaults, users) and loses them when it is released; only a commit keeps them, so a
         lost commit shows only on a new connection. `records` are the tables holding rows (a submittable doctype:
         submitted rows); the cached table list is stale (empty), only a database read sees `tables`. `users` maps a user
         to (own zone, own default row zone; '' = none); the state after the run is in self.users, the number of cache
-        clears in self.cleared."""
+        clears in self.cleared. `lost` holds (user, "zone") or (user, "row") writes that never reach the database."""
         stored, pending, destroyed = dict(singles), {}, []
         dflt = dict(defaults if defaults is not None else singles)
         own = {u: d for u, (_z, d) in (self.NEW_SITE_USERS if users is None else users).items() if d}
@@ -991,7 +991,8 @@ class TestERP022RegionalSettings(unittest.TestCase):
             pend_users.clear()
 
         def set_default(key, value, parent="__default"):
-            pend_dflt[(parent, key)] = value
+            if (parent, "row") not in lost:
+                pend_dflt[(parent, key)] = value
 
         def get_default(key, parent="__default"):
             committed = dflt.get(key) if parent == "__default" else (own.get(parent) if key == "time_zone" else None)
@@ -999,7 +1000,7 @@ class TestERP022RegionalSettings(unittest.TestCase):
 
         def set_value(doctype, name, field, value, update_modified=True):
             self.assertEqual((doctype, field, update_modified), ("User", "time_zone", False))
-            if user_writes_work:
+            if user_writes_work and (name, "zone") not in lost:
                 pend_users[name] = value
         db = types.SimpleNamespace(sql=sql, commit=commit, get_tables=get_tables, set_value=set_value,
                                    table_exists=lambda doctype, cached=True: f"tab{doctype}" in get_tables(cached),
@@ -1141,6 +1142,29 @@ class TestERP022RegionalSettings(unittest.TestCase):
         _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", user_writes_work=False)
         self.assertIn("Administrator time_zone 'Asia/Kolkata'", error or "")
 
+    def test_a_chosen_zone_is_kept_when_only_its_default_row_is_the_install_zone(self):
+        """Review item 16 and N2 (A): a user who chose another zone keeps it; only the default row on Asia/Kolkata is
+        fixed, to the user's own zone, not the country's (the engine's own setup screen leaves such a row)."""
+        users = {**self.NEW_SITE_USERS, "dubai@example.invalid": ("Asia/Dubai", "Asia/Kolkata")}
+        _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", users=users)
+        self.assertIsNone(error)
+        self.assertEqual(self.users["dubai@example.invalid"], ("Asia/Dubai", "Asia/Dubai"))
+
+    def test_a_lost_write_for_a_second_user_is_caught_on_the_new_connection(self):
+        """Review item 16 and N2 (E): Administrator's writes stick, another user's zone or own default row does not;
+        only the read-back of every user catches it, and no user name is printed."""
+        users = {**self.NEW_SITE_USERS, "second@example.invalid": ("Asia/Kolkata", "Asia/Kolkata")}
+        for kind in ("zone", "row"):
+            with self.subTest(kind):
+                _stored, _dflt, out, error = self._run_program(self.EMPTY, expected="SA", users=users,
+                                                               lost={("second@example.invalid", kind)})
+                self.assertIn("1 user(s) still with zone '' or 'Asia/Kolkata'", error or "")
+                self.assertEqual(self.users["Administrator"], ("Asia/Riyadh", "Asia/Riyadh"))
+                self.assertNotIn("example.invalid", f"{out}{error}")
+        # Administrator's own default row lost while its zone sticks: caught by the same read-back.
+        _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", lost={("Administrator", "row")})
+        self.assertIn("user(s) still with zone", error or "")
+
     def test_on_a_site_with_records_only_users_are_repaired_and_a_needed_settings_change_writes_nothing(self):
         """Review item 10: a user's zone relabels no stored time, so a site with records whose System Settings and
         defaults are right gets its users repaired; when the settings need a change too, nothing is written."""
@@ -1212,6 +1236,37 @@ class TestERP022RegionalSettings(unittest.TestCase):
                     self.assertTrue(json.loads(creds.read_text(encoding="utf-8"))["admin_password"])
                     self.assertIn(f"credentials are kept in {creds}", json.loads(out.getvalue())["error"])
 
+
+    def test_without_a_credentials_file_a_later_failure_names_the_site_and_never_prints_the_password(self):
+        """Review item 13: the site exists, the message says so and what to do; a generated password is lost, never
+        printed; with a password the operator gave, the repair modes are advised after step 4 or 5."""
+        password = "test-erp022-" + secrets.token_hex(8)
+
+        def run(cmd, **kwargs):
+            text = " ".join(cmd)
+            failed = (step == "config" and "set-config" in text) or (step == "regional" and REGIONAL_SETTINGS_PY in cmd)
+            if "list-apps" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": self.APPS}), "")
+            return subprocess.CompletedProcess(cmd, 1 if failed else 0, *(("", "boom") if failed else _bench_ok(cmd)[1:]))
+        cases = (("config", {}, "generated admin password was not kept; remove the site and start again"),
+                 ("regional", {}, "generated admin password was not kept; remove the site and start again"),
+                 ("config", {"ADMIN_PASSWORD": password}, "(the site t-cairo.localhost exists; remove the site"),
+                 ("regional", {"ADMIN_PASSWORD": password}, "--regional-settings-only t-cairo.localhost"))
+        for step, env, advice in cases:
+            for as_json in (True, False):
+                with self.subTest(step=step, supplied=bool(env), as_json=as_json):
+                    out, err = StringIO(), StringIO()
+                    with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
+                            mock.patch("provision_tenant_site.secrets.token_urlsafe", return_value=password), \
+                            mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root", **env}), \
+                            redirect_stdout(out), redirect_stderr(err):
+                        code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project",
+                                         "platform-test", *(["--json"] if as_json else [])])
+                    shown = out.getvalue() + err.getvalue()
+                    self.assertEqual(code, 1)
+                    self.assertIn("the site t-cairo.localhost exists", shown)
+                    self.assertIn(advice, shown)
+                    self.assertNotIn(password, shown)
 
     def test_the_two_repair_modes_are_advised_only_after_a_failure_of_step_4_or_5(self):
         """Review item 13: the repair modes run no index sync, site config or app install, so after an earlier failure

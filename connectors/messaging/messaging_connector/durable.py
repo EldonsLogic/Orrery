@@ -2,10 +2,10 @@
 
 SQLite file store. ``dedup.dedupKey`` is a PRIMARY KEY, so a double apply fails on the constraint (the backstop the
 contract requires because in-transaction re-reads can miss each other under READ COMMITTED). The sends registry, the
-parked statuses and the undated-STOP evidence live in the same file, so the park/register/apply steps are single
-transactions. An in-memory database is refused (``dedupStore: durable``). The file is made only by the explicit setup
-step ``DurableStore.create``; opening a missing file is refused, so a lost store stops inbound processing, also after a
-restart (review M5).
+idempotency keys of the sends, the parked statuses, the undated-STOP evidence and the withdrawn-message marks live in
+the same file, so the park/register/apply steps are single transactions. An in-memory database is refused
+(``dedupStore: durable``). The file is made only by the explicit setup step ``DurableStore.create``; opening a missing
+file is refused, so a lost store stops inbound processing, also after a restart (review M5).
 """
 import os
 import sqlite3
@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS parked (id INTEGER PRIMARY KEY AUTOINCREMENT, channel
   providerMessageId TEXT NOT NULL, tenantId TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL,
   dedupKey TEXT NOT NULL UNIQUE, costMicroUsd INTEGER, parkedAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
 """
+# 0.3.0: marks of withdrawn messages (rule 50, contract.withdrawal_mark), for a message that comes after its deletion;
+# and the idempotency key of every send (section 3), one key space per tenant, never purged
+SQL_0_3_0 = """
+CREATE TABLE IF NOT EXISTS withdrawn (mark TEXT PRIMARY KEY, firstReceivedAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS send_keys (tenantId TEXT NOT NULL, idempotencyKey TEXT NOT NULL, payloadHash TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('in_progress', 'outcome_unknown', 'done')), messageId TEXT,
+  providerMessageId TEXT, claimedAt TEXT NOT NULL, PRIMARY KEY (tenantId, idempotencyKey));
+PRAGMA user_version = 1;
+"""
 MAX_PARKED_PER_ACCOUNT = 1000
 
 
@@ -63,7 +72,7 @@ class DurableStore:
             raise Refused("store_exists")
         db = sqlite3.connect(str(p), isolation_level=None)
         try:
-            db.executescript(SCHEMA_SQL)
+            db.executescript(SCHEMA_SQL + SQL_0_3_0)
         finally:
             db.close()
         return cls(p)
@@ -75,9 +84,13 @@ class DurableStore:
             # mode=rw never creates the file: a missing store is refused instead of silently starting empty
             self._db = sqlite3.connect(p.as_uri() + "?mode=rw", uri=True, isolation_level=None)
             tables = {r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if (self._db.execute("PRAGMA user_version").fetchone()[0] == 0
+                    and {"dedup", "stop_evidence", "sends", "parked"} <= tables):
+                self._db.executescript(SQL_0_3_0)   # a complete file made before 0.3.0 gets the new tables once
+                tables |= {"withdrawn", "send_keys"}
         except sqlite3.Error:
             raise StoreUnavailable("dedup store missing")
-        if not {"dedup", "stop_evidence", "sends", "parked"} <= tables:
+        if not {"dedup", "stop_evidence", "sends", "parked", "withdrawn", "send_keys"} <= tables:
             raise StoreUnavailable("dedup store incomplete")
         self.applied = []   # (messageId, status) in apply order, for audit and tests
         self.dropped = []   # (channelAccountRef, providerMessageId, status) dropped as MSG-013 after expiry
@@ -129,10 +142,20 @@ class DurableStore:
             row = db.execute("SELECT firstReceivedAt FROM stop_evidence WHERE dedupKey = ?", (dedup_key,)).fetchone()
             return row[0]
 
+    def keep_withdrawal(self, mark, received_at):
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO withdrawn VALUES (?, ?)", (mark, fixed(received_at)))
+
+    def is_withdrawn(self, mark):
+        self._check()
+        return self._db.execute("SELECT 1 FROM withdrawn WHERE mark = ?", (mark,)).fetchone() is not None
+
     def purge_dedup(self, older_than):
-        """Evict keys first received before ``older_than`` (now minus dedupRetentionHours); STOP evidence stays."""
+        """Evict dedup keys and withdrawal marks first received before ``older_than`` (now minus dedupRetentionHours,
+        see ``Connector.purge``); STOP evidence stays."""
         with self.tx() as db:
             db.execute("DELETE FROM dedup WHERE firstReceivedAt < ?", (fixed(older_than),))
+            db.execute("DELETE FROM withdrawn WHERE firstReceivedAt < ?", (fixed(older_than),))
 
     # --- sends registry and statuses -----------------------------------------------------------------------------
     def _apply(self, db, message_id, status, dedup_key, cost, at_text):
@@ -149,11 +172,36 @@ class DurableStore:
         self.applied.append((message_id, status))
         return True
 
-    def register_send(self, message_id, tenant, channel, account, provider_message_id, now_text):
-        """Records the provider's id; in the same transaction reads and applies parked rows under the same key."""
+    def claim_send(self, tenant, key, payload_hash, now_text):
+        """None when the key is new and is now claimed for one send; else what is known of the send that holds it."""
+        with self.tx() as db:
+            row = db.execute("SELECT payloadHash, state, messageId, providerMessageId FROM send_keys WHERE tenantId = ? "
+                             "AND idempotencyKey = ?", (tenant, key)).fetchone()
+            if row is not None:
+                return dict(zip(("payloadHash", "state", "messageId", "providerMessageId"), row))
+            db.execute("INSERT INTO send_keys (tenantId, idempotencyKey, payloadHash, state, claimedAt) "
+                       "VALUES (?, ?, ?, 'in_progress', ?)", (tenant, key, payload_hash, fixed(now_text)))
+            return None
+
+    def release_send(self, tenant, key):
+        """Free a claimed key, only when it is certain that nothing was sent under it."""
+        with self.tx() as db:
+            db.execute("DELETE FROM send_keys WHERE tenantId = ? AND idempotencyKey = ? AND state = 'in_progress'",
+                       (tenant, key))
+
+    def mark_unknown(self, tenant, key):
+        with self.tx() as db:
+            db.execute("UPDATE send_keys SET state = 'outcome_unknown' WHERE tenantId = ? AND idempotencyKey = ? AND "
+                       "state = 'in_progress'", (tenant, key))
+
+    def register_send(self, message_id, tenant, channel, account, provider_message_id, now_text, key=None):
+        """Records the provider's id and closes the send's idempotency key (left open when none is named); in the same
+        transaction reads and applies parked rows under the same provider id."""
         with self.tx() as db:
             db.execute("INSERT INTO sends (messageId, tenantId, channel, channelAccountRef, providerMessageId) "
                        "VALUES (?, ?, ?, ?, ?)", (message_id, tenant, channel, account, provider_message_id))
+            db.execute("UPDATE send_keys SET state = 'done', messageId = ?, providerMessageId = ? WHERE tenantId = ? AND "
+                       "idempotencyKey = ?", (message_id, provider_message_id, tenant, key))
             self._release(db, account, provider_message_id, now_text)
 
     def _release(self, db, account, pmid, at_text):

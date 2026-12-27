@@ -145,7 +145,8 @@ class SliceTwoWrites:
             seq = self._append(conn, "key_rotation", None, "", "band", {KEY_ROTATION_NEW_KEY_FIELD: new_key_id})
             conn.execute("INSERT INTO used_keys (key_id) VALUES (?)", (new_key_id,))  # Q-925 (a)
             conn.execute("UPDATE checkpoint SET active_key_id = ? WHERE one = 1", (new_key_id,))
-            self._ledger.on_commit(lambda: setattr(self, "_source_key", pair[1]))
+            self._ledger.on_commit(lambda: (setattr(self, "_source_key", pair[1]),
+                                            setattr(self, "_active_key_id", new_key_id)))
             return seq
 
         try:

@@ -31,3 +31,10 @@ Unknown.
 
 ## Next step
 - ERP-025: the partner's yes on founder questions 3 (contract file) and 4 (logo); reviews of this change under ADR-0164 point 1 (a model other than Opus, and a fresh RULES 42 read at the final head); both founders' acceptance of ADR-0145; the contract file's hand-back format merged; then 7b.
+
+## Fix round 1 (RULES 42 read of `caf8c6aa`: M1, M2, L1 to L6)
+Same author (claude-opus-5-5, high effort), two advisor calls. Only ADR-0145 and this log changed. Status stays Proposed; no founder answer added, moved or strengthened.
+- Corrects two points of "Files touched" above: the partner's answer was not "on a card that listed them" (the comment does not say which cards were answered by letter; the words after "yes" are coordinator 269's table text), and `DENY-38` does not test a hidden field in a ledger row (it is a write).
+- M1 (:71): the outside check now asks at least what ADR-0164 point 2 asks: the security expert on sign-in, customer separation, secrets and the ledger parts the route uses; the accountant on every money figure of the receipt and the statement; the result names its versions; point 2 holds if the text says less.
+- M2 (:42, :71, 7c row, tests): the reader applies no field rights to ledger rows; today only "nobody may read the ledger" protects a hidden field there; no DENY case tests it; 7c adds the check (refusal, no bytes) and its real-engine test before switch-on, and RM-018 and the DENY list need it (other paths).
+- L1 (:95) the stops in ADR-0039, ADR-0040 and ADR-0087 named; L2 (:31, tests, Consequences) the public test key refused by value, key-id tests, provisioning step 2 named; L3 (:5, :48, :74, :75, :78, :79) quotes and qualifiers; L4 (:50, 7b row, tests, Consequences) the held-back count can be lost; L5 (:71, :109) payment entry, company and account all unmapped, mapping examples; L6 (:19) the session-roles line cited.

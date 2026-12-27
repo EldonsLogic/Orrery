@@ -578,7 +578,7 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("today") and has("sales", "sell", "buy", "vat"):
         return None, "other_time"
     if has("cash") and not has("customer", "supplier", "owe", "to_us", "by_us"):
-        return (None if has("sales", "sell", "buy", "invoice", "order", "flow", "branch") else "bank_balance"), None
+        return (None if has("sales", "sell", "buy", "paid", "invoice", "order", "flow", "branch") else "bank_balance"), None
     if has("flow"):   # a loan, a fee: no question of the list
         return None, None
     if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
@@ -747,7 +747,8 @@ def find(text: str, month: dict) -> Found:
     if question is None and (papers or missing):
         unknown = unknown or ("document",)
     # The one check of whose money it is: what is open on an invoice of ours comes from a customer, on a supplier's it goes to him.
-    whose = sides.signs(*_spelled(line.split(), about, _to_a_customer(typed, month)), document=bool(papers))
+    spelled = _spelled(line.split(), about, _to_a_customer(typed, month))
+    whose = sides.signs(*spelled, document=bool(papers))
     if ours := question == "receivables" and whose == {sides.OUT}:   # "unpaid purchase invoices"
         question = "payables"
     of_document = {{"sales_invoice": "receivables", "purchase_invoice": "payables"}.get(kind) for kind, docs in month["documents"].items() if any(d["id"] in papers for d in docs)} if money else set()
@@ -791,7 +792,7 @@ def find(text: str, month: dict) -> Found:
         masked = _without(masked, month[part], word)
     # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
     how_much = question is None and re.search(r"\bكم (\w+)", line)   # «كم للموردين عندنا»
-    kept = other or ours or len(whose) > 1 or any(s in FORMS for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTS) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    kept = other or ours or len(whose) > 1 or sides.issued(*spelled) or any(s in FORMS for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTS) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
     readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
 

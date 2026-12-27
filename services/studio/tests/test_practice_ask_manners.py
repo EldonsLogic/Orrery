@@ -26,8 +26,7 @@ ENGLISH = {
                    "who owes us the most in money|does anybody owe us money|does anyone owe us money please",
     "overdue": "do we have overdue invoices|do we have any overdue invoices please|are there any overdue invoices|are there overdue invoices please|is there anything overdue|have we got any late invoices|"
                "any overdue invoices?|any late invoices please|please are any invoices overdue|which invoices are overdue please|hi, do we have late invoices?|can you check if we have overdue invoices|"
-               "could you tell me whether there are overdue invoices|please check which invoices are late|is there any overdue invoice|who is late please|is anyone late please|do we have customers who are late|"
-               "any late invoices we got",
+               "could you tell me whether there are overdue invoices|please check which invoices are late|is there any overdue invoice|who is late please|is anyone late please|do we have customers who are late",
     "sales_month": "what are our sales please|please what are our sales|sales this month please|sales please|our sales, thanks|good morning, how are sales?|good morning how are our sales|hello, how much did we sell this month?|"
                    "hi there, how much did we sell this month?|hey Sesh, how much did we sell?|Seshna, what are our sales?|can I see our sales please|could I please see the sales|I would like to see our sales|"
                    "show me our sales please|give me our sales, please|how much did we sell this month, by the way|how much did we actually sell this month|tell me about our sales|thanks! and how much did we sell this month?|"

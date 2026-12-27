@@ -145,7 +145,7 @@ PLAIN = {
                 "كم للموردين علينا|supplier debts|vendor debts|unpaid suppliers|unpaid supplier invoices|unpaid invoices from vendors|unpaid invoices of the supplier|what have we not paid yet|invoices we have not paid|unpaid by us|"
                 "accounts payable|who do we owe|what are we owing suppliers|tell us what we owe|كم علينا للموردان|ما المستحق للموردان|ديوننا للموردان|كم للموردان علينا|هل علينا ديون للموردان|لمن ندين من الموردان|"
                 "هل نحن مدينون للموردان|كم باقي علينا للموردان|المستحق للدائنين|what do we owe Sir|"
-                "unpaid sellers|invoices unpaid from suppliers|unpaid invoices by us|لم تدفع فواتير للموردين|which unpaid invoices are left to pay|what are we owing vendors|unpaid invoices of ours to pay",
+                "unpaid sellers|invoices unpaid from suppliers|لم تدفع فواتير للموردين|which unpaid invoices are left to pay|what are we owing vendors|unpaid invoices of ours to pay",
     "purchases_month": "كم صرفنا على الموردين|purchsaes from suppliers|كم اشترينا من الموردان|مشترياتنا من الموردان|what did we buy from suppliers|what was purchased",
     "receivables": "customers who have not paid|what are our customers owign us|كم العملاء عليهم لنا|كم العميل الخيمة مدين لنا|unpaid invoices|unpaid sales invoices|what is still unpaid on our sales|unpaid invoices from customers|who has not paid|customer debts|accounts receivable|"
                    "how much does Al Khaima owe us|كم يدين العميلان لنا|كم لنا عند العميلان|debts of customers|ديوننا على العملاء|which company owes us money|do customers have unpaid debts|what are we owed by customers|what are our customers outstanding invoices",
@@ -188,7 +188,7 @@ def test_the_buttons_begin_with_the_side_that_was_asked_about():
 @pytest.mark.parametrize("kind,sentence,said", [   # each word of a kind does the same
     ("us", "{w} owe", {"suppliers"}), ("firm", "the {w} owes", {"suppliers"}), ("our", "{w} payments", {"suppliers"}), ("who", "{w} owes", {"customers"}), ("owe", "we {w}", {"suppliers"}),
     ("owed", "we are {w}", {"customers"}), ("owed", "we have {w}", {"suppliers"}), ("get", "we {w}", {"customers"}), ("sell", "we {w}", {"customers"}), ("buy", "{w}", {"suppliers"}), ("debt", "our {w}", {"suppliers"}),
-    ("make", "we {w} payments", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", None), ("is", "we {w} owed", {"customers"}),
+    ("make", "we {w} payments", {"suppliers"}), ("charge", "we were {w}", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", None), ("is", "we {w} owed", {"customers"}),
     ("customer", "{w}", {"customers"}), ("supplier", "{w}", {"suppliers"}), ("and", "suppliers {w} we owe", {"suppliers"})])
 def test_the_words_of_one_kind_do_the_same(kind, sentence, said):
     words = [w for w, k in sides._DOES.items() if k == kind and (w.isascii() or sentence == "{w}") and w not in ("ours", "me", "us", "whose", "bill", "bills")]

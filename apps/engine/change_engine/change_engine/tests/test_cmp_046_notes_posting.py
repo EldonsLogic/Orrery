@@ -15,6 +15,7 @@ from datetime import date
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_vat_account as account
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
+from change_engine.print_formats.uae_vat_rates import UNAVAILABLE
 from change_engine.tests import test_cmp_046_vat_rate_print as print_tests
 from change_engine.tests.test_cmp_046_draft_warning import NEW_VAT, _two_numbers_site
 from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, _item, _record, _vat_row
@@ -46,13 +47,13 @@ def _original(name="SYNTH-AE-1", **changes):
 
 def _books(engine, invoices=(), lines=None, country="United Arab Emirates", broken=False):
     """``engine`` with Sales Invoice and Sales Invoice Item records; ``broken``: every such read fails.
-    ``engine.reads`` lists the records read, to show that nothing new is read where nothing changes."""
+    ``engine.reads`` lists every record read by ``get_value``, the Company's country included."""
     held, engine.reads = {row["name"]: row for row in invoices}, []
 
     def get_value(doctype, name, field, as_dict=False):
+        engine.reads.append((doctype, name))
         if doctype not in ("Sales Invoice", "Sales Invoice Item"):
             return country
-        engine.reads.append((doctype, name))
         if broken:
             raise RuntimeError("read failed")
         row = held.get(name) if doctype == "Sales Invoice" else (lines or {}).get(name)
@@ -102,7 +103,7 @@ class TestNothingChangesWhileUnsignedOrAbroad(unittest.TestCase):
             engine = _engine(broken=True, country="Saudi Arabia")
             with self.subTest(kind=kind):
                 self.assertIsNone(_post(_note(kind, 15.0, return_against=None), engine))
-                self.assertEqual(engine.reads, [])
+                self.assertEqual(engine.reads, [("Company", "Synthetic Co")])  # its country; no invoice
 
 
 class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
@@ -166,9 +167,11 @@ class TestTheOriginalInvoicesDateOfSupplyCounts(unittest.TestCase):
             {"account_number": "2210", "valid_from": "2018-01-01"},
             {"account_number": "2211", "valid_from": "2026-12-09"}]))
         on_new = _note(taxes=[_record(rate=5.0, account_head=NEW_VAT, charge_type="On Net Total",
-                                      tax_amount_after_discount_amount=-10.0)])
+                                      tax_amount_after_discount_amount=-10.0)], **{SUPPLY: "2026-12-10"})
         self.assertIsNone(_post(_note(), engine))  # 2210, in force on 2026-12-08
-        self.assertIn(_words(account.ROW_MISSING), _post(on_new, engine) or "")
+        words = _post(on_new, engine) or ""  # the message names the original's account, not the note's
+        self.assertIn(_words(account.ROW_MISSING), words)
+        self.assertIn(_words("uae_vat_account_number") + " 2210", words)
 
 
 class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
@@ -208,6 +211,19 @@ class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
                                 _books(print_tests._Engine(), [same], lines)))
         self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), _post(_note(), _engine(broken=True)) or "")
 
+    def test_every_original_is_judged_not_only_one(self):
+        lines = {"L2": {"parent": "SYNTH-AE-2", "parenttype": "Sales Invoice"}}
+        two = {"items": [_item(), _item(qty=-1.0, net_amount=-100.0, sales_invoice_item="L2")]}
+        for name, second in (("another company", {"company": "Other Co"}), ("another customer", {"customer": "CUST-2"}),
+                             ("a debit note", {"is_debit_note": 1}), ("same date, usable", {})):
+            with self.subTest(name=name):  # the same date as SYNTH-AE-1, so only the second's flaw refuses
+                words = _post(_note(**two), _books(print_tests._Engine(), [_original(), _original("SYNTH-AE-2",
+                                                                                                    **second)], lines))
+                if second:
+                    self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), words or "")
+                else:
+                    self.assertIsNone(words)
+
     def test_the_new_words_are_in_both_languages_and_name_no_engine(self):
         for code in NOTE_CODES:
             arabic, english = DOCUMENT_LABELS[code]
@@ -216,6 +232,28 @@ class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
                 self.assertIn(code, UNREVIEWED_ARABIC_LABELS)
                 for name in ("frappe", "erpnext"):
                     self.assertNotIn(name, (arabic + english).lower())
+
+
+class TestEveryInvoiceCodeReachesANote(unittest.TestCase):
+    def setUp(self):
+        self.path = use_signed_vat_copy(self)
+
+    def test_a_note_as_a_dict_is_judged_on_its_originals_date(self):
+        for rate, posts in ((5.0, True), (15.0, False)):
+            with self.subTest(rate=rate):
+                words = _post(dict(vars(_note(rate=rate))))  # no date of supply of its own
+                self.assertEqual(words is None, posts)
+
+    def test_untyped_other_tax_and_an_unusable_rate_file(self):
+        fee = {"rate": 0.0, "charge_type": "Actual", "tax_amount": -30.0, "tax_amount_after_discount_amount": -30.0}
+        cases = {account.UNTYPED: _record(account_head="Unknown - SC", description="Fee", **fee),
+                 account.OTHER_TAX: _record(account_head="VAT 5% - SC", charge_type="On Net Total", rate=7.0,
+                                            tax_amount=-14.0, tax_amount_after_discount_amount=-14.0)}
+        for code, row in cases.items():  # beside a right VAT row, so this code is the only one
+            with self.subTest(code=code):
+                self.assertIn(_words(code), _post(_note(taxes=[_vat_row(5.0, -10.0, tax_amount=-10.0), row])) or "")
+        self.path.unlink()  # signed pin, rate file gone
+        self.assertIn(_words(UNAVAILABLE), _post(_note()) or "")
 
 
 if __name__ == "__main__":

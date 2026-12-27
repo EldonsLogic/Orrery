@@ -22,3 +22,8 @@ A UAE credit or debit note now gets the invoice's VAT account, VAT row and rate 
 - UNVERIFIED: that a note's rate and VAT account are those of the original's date of supply. For the accountant and the lawyer (ADR-0178).
 - Once signed, a credit note made from a goods return names no original and is refused (ADR-0178, option E).
 - Not checked: whether the engine limits who may tick the debit-note box.
+
+## Fix round 1 (Claude Opus 5.5, answers the round 1 review by Claude Sonnet 5.5)
+- M1 (tax): the gap is named, not built. A signed note is judged on the rate table, never on its original's VAT, so a note with no VAT row or at 0 % posts. ADR-0178 and the compliance doc now say so as OPEN, with the accountant question. The line-by-line comparison is the next slice.
+- L1: tests for every original being judged, a debit-note original, the account number in the message, a note as a dict, and UNTYPED, OTHER_TAX and UNAVAILABLE on a note. Each was proved red by a one-line breakage in a scratch copy.
+- L2, L3, L5: the words now match the code: what is read and when, the full cases of the two refusal codes (English and Arabic, Arabic still unreviewed), and which ADR-0148 lines are amended. L4 and L6 are answered in the result, with no code change.

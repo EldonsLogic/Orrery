@@ -481,8 +481,11 @@ def _rate_refusals(doc: Any, fm: Any) -> tuple[list[str], tuple[Rows, Rows, Rows
 
 
 # A note's date of supply (CMP-046 notes slice, UNVERIFIED reading for the accountant and the lawyer).
-NOTE_ORIGINAL_MISSING = "uae_note_original_missing"  # names no original invoice
-NOTE_ORIGINAL_UNUSABLE = "uae_note_original_unusable"  # absent, a draft or cancelled, another party, a note
+# No original named: no ``return_against`` and no line linked, or no ``return_against`` and a line unlinked.
+NOTE_ORIGINAL_MISSING = "uae_note_original_missing"
+# Not found, a draft or cancelled, another company or customer, itself a note (a return or a debit
+# note), a line link that is not a Sales Invoice line or is not found, or any read that failed.
+NOTE_ORIGINAL_UNUSABLE = "uae_note_original_unusable"
 NOTE_ORIGINAL_NO_SUPPLY_DATE = "uae_note_original_supply_date_missing"
 NOTE_ORIGINALS_DISAGREE = "uae_note_originals_disagree"  # several originals with different dates of supply
 _ORIGINAL_FIELDS = ["name", "docstatus", "company", "customer", "is_return", "is_debit_note", SUPPLY_DATE_FIELD]
@@ -550,8 +553,11 @@ def _on_supply_day(doc: Any, day: date) -> Any:
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
     """``before_submit`` hook: refuse posting with every reason. Nothing is filled here. A note:
-    nothing while the rate pin says unsigned (as before); once signed, only the VAT checks, on the
-    original invoice's date of supply, and a refusal when that date cannot be found."""
+    nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
+    company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
+    gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
+    that date cannot be found. OPEN (ADR on notes at posting): the note's VAT is judged on the rate
+    file only, never against its original's VAT, so a note with no VAT row or at 0 % posts."""
     fm = frappe_module or _frappe()
     note = _is_note(doc)
     if (note and not pinned_signed()) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):

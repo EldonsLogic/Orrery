@@ -27,7 +27,9 @@ verified rows to the tenant's audit, late rows flagged as late.
 Stricter readings where the spec is silent (questions in the slice 4 result): a `.corrupt` file is not drained (7.3
 keeps it for forensics); after a 4.7 mismatch late rows are evidence too (they have no `seq` under the watermark); a
 local chain at the store's watermark that differs leaves nothing verifiable; the run is audited to the platform stream
-by a verified spool-admin with step-up, as `reconcile_missing` (6.8), and refused if the start cannot be told.
+by a verified spool-admin with step-up, as `reconcile_missing` (6.8), and refused if the start cannot be told. The last
+three, and "keep both, linked, show the better one" for the store: partner yes (2026-12-27), Eldon open; the `.corrupt`
+file is still asked.
 """
 from __future__ import annotations
 
@@ -75,7 +77,7 @@ class DrainRefused(Exception):
 @dataclass(frozen=True)
 class DrainItem:
     kind: str  # record, late, unknown or evidence
-    key: str  # the same on every run for the same row
+    key: str  # the same on every run for the same row and verdict: `row`, kind and flags
     route: str  # tenant or platform (6.8)
     audit_id: str | None = None
     tenant_id: str | None = None
@@ -482,7 +484,7 @@ def _limit(cp: tuple | None, records: list[tuple], good: int, why: str, answer: 
         reason = "the store_mismatch marker"
     wm, wm_chain = (0, CHAIN_ZERO) if answer is None else (answer.wm_seq, answer.wm_chain)
     at = pc if wm == pt else stored.get(wm) if pt < wm <= good else None
-    if at is None or not hmac.compare_digest(at, wm_chain):  # stricter reading, asked
+    if at is None or not hmac.compare_digest(at, wm_chain):  # stricter reading; partner yes, Eldon open
         return _Bound(0, f"{reason}; the local chain at the store's watermark {wm} differs or is not verified: "
                          "nothing is verifiable", True, wm)
     return _Bound(min(good, wm), f"{reason}; verifiable ends at the store's watermark {wm} (walk: {why})", True, wm)
@@ -534,7 +536,7 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
     late_items, closed, demoted = [], set(), set()
     for row in late.good if late is not None else ():
         key = _row(instance_id, stream, "late", row.raw)
-        if mismatch:  # a late row has no `seq` at or under the watermark (stricter reading, asked)
+        if mismatch:  # a late row has no `seq` at or under the watermark (stricter reading; partner yes, Eldon open)
             demoted.add((row.audit_id, row.tenant_id))
             evidence.append(_item("evidence", key, "platform", flags=("late_after_store_mismatch",), raw=row.raw))
             continue

@@ -6,6 +6,7 @@ drain). Real files on disk; a fake sender and a fake store; no network. A kill t
 """
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import json
 import os
@@ -605,13 +606,27 @@ class RuleStore:
     """The store rule of runbook "Leaving `failed_closed`" step 6 (fix round 1, M1), as small as it can be: (a) a key
     it holds is dropped; (b) a record fills its (instance, stream, seq) slot of ADR-0069 2.8, and one with the same
     bytes there is a duplicate; evidence never fills a slot; (c) for one `row` the best kind wins, whatever came first,
-    and the same kind keeps one entry; (d) an outcome (a verified outcome record or a late row) closes an `unknown` of
-    the same tenant and audit id; (e) a verified outcome record wins over an equal late row. `row` falls back to `key`
-    so the test runs against the code before the fix too (and is red there)."""
+    and the same kind keeps one entry with both sets of flags, but (fix round 2, L1) a row judged under a 4.7 mismatch
+    is never lifted: not when its held item has a mismatch flag, and not when `checkpoint` (the store's own, set by the
+    test before a run; nothing here moves it) changed at any time since the row's first item; (d) an outcome (a
+    verified outcome record or a late row) closes an `unknown` of the same tenant and audit id; (e) a verified outcome
+    record wins over an equal late row. `row` falls back to `key` so the test runs against the code before the fix
+    too (and is red there)."""
     RANK = {"record": 3, "late": 2, "unknown": 1, "evidence": 0}
+    MISMATCH_FLAGS = frozenset({"above_watermark", "late_after_store_mismatch", "open_row:intent_not_verified"})
 
     def __init__(self) -> None:
-        self.keys, self.best, self.slots, self.new = set(), {}, {}, 0
+        self.keys, self.best, self.slots, self.new, self.first = set(), {}, {}, 0, {}
+        self._checkpoint, self.changes = None, 0
+
+    @property
+    def checkpoint(self):
+        return self._checkpoint
+
+    @checkpoint.setter
+    def checkpoint(self, answer) -> None:
+        self.changes += answer != self._checkpoint  # lost or changed: counted, whatever was handed meanwhile
+        self._checkpoint = answer
 
     def hand(self, item) -> None:
         if item.key in self.keys:
@@ -623,8 +638,16 @@ class RuleStore:
             self.slots.setdefault(item.seq, item.body)
         self.new += 1
         row = getattr(item, "row", item.key)
-        if row not in self.best or self.RANK[item.kind] > self.RANK[self.best[row].kind]:
+        held = self.best.get(row)
+        if held is None:
+            self.best[row], self.first[row] = item, self.changes
+        elif item.kind == held.kind:
+            self.best[row] = dataclasses.replace(held, flags=tuple(dict.fromkeys(held.flags + item.flags)))
+        elif self.RANK[item.kind] > self.RANK[held.kind] and self.lifts(held, row):
             self.best[row] = item
+
+    def lifts(self, held, row: str) -> bool:
+        return not set(held.flags) & self.MISMATCH_FLAGS and self.first[row] == self.changes
 
     def tenant_view(self) -> set[tuple]:
         items = list(self.best.values())

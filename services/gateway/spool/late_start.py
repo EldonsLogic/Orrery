@@ -70,6 +70,8 @@ class LateCheck:
     wal_unread: int | None = 0  # bytes of the `-wal` after its last readable commit (M2); None: not walked
     wal_commit: bool = True  # the `-wal` holds a readable commit (a late file with rows and none was cut)
     tenant_unread: str = ""  # why the tenant file was not read (its keys and twins then unknown); "" if it was
+    tenant_wal_unread: int | None = 0  # N1: bytes of the tenant `-wal` after its last readable commit; None: not walked
+    tenant_wal_commit: bool = True  # N1: the tenant `-wal` holds a readable commit
     not_compared: int = 0  # believed rows not compared: the read of the tenant file failed half way (M1)
     lock_fd: int | None = None
     pin: int | None = None
@@ -90,6 +92,15 @@ class LateCheck:
                 f"out or whose chain does not verify); rows not believed: {bad}")
         if self.tenant_unread:
             text += f"; the tenant file was not read ({self.tenant_unread}), so no row could be believed"
+        elif self.tenant_wal_unread is None:  # N1: twins (and used keys) in a commit SQLite could not read are not seen
+            text += ("; the tenant -wal is too large to walk: twins and used keys after its last readable commit may be "
+                     "missing")
+        elif self.tenant_wal_unread:
+            text += (f"; the tenant -wal holds {self.tenant_wal_unread} bytes after its last readable commit: twins and "
+                     "used keys there may be missing")
+        elif not self.tenant_wal_commit:
+            text += ("; the tenant -wal holds no commit, so twins were looked for in its main file only (a log emptied "
+                     "by a checkpoint and a log that was cut look the same)")
         if self.not_compared:
             text += (f"; the read of the tenant file failed half way: {self.not_compared} verified rows were not "
                      "compared with it")
@@ -242,7 +253,7 @@ def _classify(raw: list[tuple], check: LateCheck, tenant_path: str, ring: KeyRin
     read that fails half way leaves each row counted, as not compared."""
     if check.rows > LATE_ROWS_CAP:  # 7.4 item 4 (L1): the true number past the bound
         check.bad["over_the_7_4_bound"] = check.rows - LATE_ROWS_CAP
-    conn, check.tenant_unread = _tenant_view(tenant_path, set_pragmas)
+    conn, check.tenant_unread = _tenant_view(tenant_path, set_pragmas, check)
     try:
         used = None if conn is None else _used_keys(conn)
         if conn is not None and used is None:
@@ -296,11 +307,13 @@ def _row_fault(values: tuple, used: set[str] | None, ring: KeyRing, instance_id:
     return None, LateRow(audit_id, phase, tenant_id, key_id, body)
 
 
-def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None]) -> tuple[sqlite3.Connection | None, str]:
+def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None],
+                 check: LateCheck) -> tuple[sqlite3.Connection | None, str]:
     """The tenant file, read-only, and ""; or None and why it was not read (H3: twins and keys then stay unknown). It
     runs before the start's own guards of the tenant file (and after a `.failed` marker, instead of them), so it makes
     the same ones and more first: every file plain, one name, owner-only, no `-journal`, a `-wal` there; nothing is
-    opened before they pass, and nothing that can block."""
+    opened before they pass, and nothing that can block. Fix round 2 (N1): its `-wal` is walked as the late file's, in
+    the same bound (`WAL_WALK_MAX_BYTES`, above it not walked and said), with an older log's frames counted as read."""
     from .spool import _under_one_page  # noqa: PLC0415
     try:
         main, sides = look_all(path, "the tenant file")
@@ -317,6 +330,13 @@ def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None]) -
                 return None, "it is under one page"
         finally:
             os.close(pin)  # before SQLite opens the file: closing it later would end SQLite's locks
+        wal = os.open(path + "-wal", _RO)  # passed the checks above; `before_first` sees that SQLite reads this one
+        try:
+            if identity(os.fstat(wal)) != identity(sides["-wal"]):
+                return None, "file replaced"
+            check.tenant_wal_unread, check.tenant_wal_commit = wal_walk(wal, older_frames_read=True)
+        finally:
+            os.close(wal)
 
         def before_first() -> None:
             again = changed(path, "the tenant file", main, sides)

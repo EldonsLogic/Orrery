@@ -19,6 +19,14 @@ COMMIT; frames of an older generation after a checkpoint started the log again) 
 rows there may be missing, so the page says "may be missing", never "damaged". A late file with rows whose `-wal` holds
 no commit was cut (TX10 never checkpoints on close, and the log keeps its frames after a checkpoint until the next
 write). A `-wal` cut exactly at a commit cannot be seen this way.
+
+Fix round 2 of #1116 (N1): the tenant file's `-wal` is walked too, with `older_frames_read`. A log that SQLite started
+again after a checkpoint keeps the older frames behind the new ones, and the tenant file checkpoints as it serves, so
+those bytes are the usual state of an honest stopped file: they were in the main file before the log started again
+(SQLite adds 1 to the first salt and the sequence number each time, and draws a new second salt). A tail whose every
+frame has a second salt not the log's and a first salt 1 to `sequence` below the log's is such an older log and counts
+0; any other tail (salts of this log, one half equal, too short to hold its salts) counts in full. A last commit that
+never reached the disk over older bytes looks like them (it was not durable, unless the disk lied about a sync).
 """
 from __future__ import annotations
 
@@ -93,10 +101,10 @@ def _checksum(data: bytes, s0: int, s1: int, order: str) -> tuple[int, int]:
     return s0, s1
 
 
-def wal_walk(fd: int) -> tuple[int | None, bool]:
+def wal_walk(fd: int, *, older_frames_read: bool = False) -> tuple[int | None, bool]:
     """Bytes of the `-wal` at `fd` after the last commit SQLite can read (all of them if its header does not hold), and
     whether any commit was read; None bytes if it is over `WAL_WALK_MAX_BYTES` and was not walked (nothing known). An
-    `OSError` is a failing look for the caller."""
+    `OSError` is a failing look for the caller. `older_frames_read`: a tail that is all an older log's counts 0 (N1)."""
     size = os.fstat(fd).st_size
     if size == 0:
         return 0, False
@@ -105,7 +113,7 @@ def wal_walk(fd: int) -> tuple[int | None, bool]:
     head = os.pread(fd, 32, 0)
     if len(head) < 32:
         return size, False
-    magic, version, page, _, salt1, salt2, c0, c1 = struct.unpack(">8I", head)
+    magic, version, page, seq, salt1, salt2, c0, c1 = struct.unpack(">8I", head)
     if magic not in _WAL_MAGIC or version != _WAL_VERSION or not 512 <= page <= 65536 or page & (page - 1):
         return size, False
     order = ">" if magic & 1 else "<"  # SQLite: the low bit of the magic says the checksums are big-endian
@@ -126,4 +134,18 @@ def wal_walk(fd: int) -> tuple[int | None, bool]:
         offset += frame
         if commit:
             good = offset
+    if older_frames_read and _older_log(fd, good, size, frame, seq, salt1, salt2):
+        return 0, good > 32
     return size - good, good > 32
+
+
+def _older_log(fd: int, start: int, size: int, frame: int, seq: int, salt1: int, salt2: int) -> bool:
+    """True if every frame from `start` to the end (the last one may be cut) has the salts of an older log (N1)."""
+    for offset in range(start, size, frame):
+        head = os.pread(fd, 16, offset)
+        if len(head) < 16:
+            return False
+        s1, s2 = struct.unpack(">2I", head[8:16])
+        if s2 == salt2 or not 1 <= (salt1 - s1) % 2**32 <= seq:
+            return False
+    return True

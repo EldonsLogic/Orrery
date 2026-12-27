@@ -235,6 +235,7 @@ TWINS = {  # (the draft that is published, the one that is not): one version and
     "evidence": ({}, {"evidence_refs": OTHER_EVIDENCE, "notes": {OTHER_EVIDENCE[0]["id"]: "Fictional notice B"}}),
     "evidence file": ({}, {"evidence_refs": [{**EVIDENCE[0], "sha256": "sha256:" + "cd" * 32}]}),
 }
+SAME_STATEMENT = ("review", "evidence", "evidence file")  # the signed statement does not cover these (ADR-0150)
 
 
 def two_drafts(what):
@@ -244,7 +245,10 @@ def two_drafts(what):
     twin = w.second_row(**theirs)
     assert w.row(twin).draft.content_digest == w.row().draft.content_digest
     w.both_sign()
-    w.both_sign(twin)
+    if what in SAME_STATEMENT:  # the first sign-off fixed the references: nobody signs the other one
+        assert [code(w.sign_as, sid, role, twin) for sid, role in ((ACC, "market_accountant"), (FDR, "founder"))] == ["PP-023"] * 2
+    else:
+        w.both_sign(twin)
     return w, twin
 
 
@@ -322,7 +326,13 @@ def test_the_audit_entries_name_the_person_the_step_up_and_the_content(w):
     refs = [s.record["mfa"]["assertionRef"] for s in w.row().sign_offs]
     assert [(e["actor"]["subject"], e["role"], e["stepUpRef"]) for e in signed] == [
         (ACC, "market_accountant", refs[0]), (FDR, "founder", refs[1])]
-    assert all(e["statementDigest"] == w.row().draft.statement_digest and e["draftId"] == D for e in signed)
+    d = w.row().draft
+    for e in signed:  # one entry for one sign-off, with everything there is to know about it
+        assert set(e) == {"action", "at", "draftId", "countryCode", "packId", "version", "role", "statementDigest",
+                          "contentDigest", "reviewRef", "evidenceRefs", "stepUpRef", "requestedAuditId", "actor"}
+        assert (e["draftId"], e["countryCode"], e["packId"], e["version"]) == (D, "SA", "sa", "0.2.0")
+        assert (e["statementDigest"], e["contentDigest"]) == (d.statement_digest, d.content_digest)
+        assert (e["reviewRef"], e["evidenceRefs"]) == (None, EVIDENCE) and set(e["actor"]) == {"kind", "subject", "tokenId"}
     pub = next(e for e in w.audit.entries.values() if e["action"] == "country_pack.publish")
     assert pub["draftId"] == D and pub["actor"]["subject"] == FDR and pub["stepUpRef"].startswith("stepup:") and pub["stepUpRef"] not in refs
 
@@ -339,7 +349,7 @@ def test_every_token_id_identity_can_make_signs_and_publishes(w, first, monkeypa
         w.sign_as(sid, role, claims=c)
     w.publish_as(FDR, claims=c)
     named = [(e["actor"]["subject"], e["actor"]["tokenId"]) for e in w.audit.entries.values() if e["action"] != "country_pack.draft_saved"]
-    assert named == [(ACC, ids[ACC]), (FDR, ids[FDR]), (FDR, ids[FDR])]
+    assert named == [(ACC, ids[ACC])] * 2 + [(FDR, ids[FDR])] * 3  # a sign-off is requested, then counts; one publish
 
 
 def test_every_refusal_is_noted_once_and_a_dead_log_changes_no_answer(w):

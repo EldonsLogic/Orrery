@@ -350,6 +350,47 @@ def test_a_sign_off_without_an_audit_entry_does_not_count():
     assert len(trail(w)["counts"]) == 2
 
 
+def test_every_entry_of_a_sign_off_names_the_session_and_the_draft():
+    w = World()
+    d, other = w.draft(), dataclasses.replace(w.draft(), **OTHER["another evidence id"])
+
+    def sign(draft, who):
+        return w.pub.sign_off(draft, role=WHO[who], signer_id=who, mfa=w.mfa(who), actor=Actor(who, "_t-" + who[-1]), draft_id="sa-020")
+    sign(d, ACC)
+    refused("PP-023", lambda: sign(other, FDR))
+    assert [len(entries) for entries in trail(w).values()] == [2, 1, 1]
+    for e in w.audit.entries.values():
+        who = e["actor"]["subject"]
+        assert e["draftId"] == "sa-020" and e["actor"] == {"kind": "staff", "subject": who, "tokenId": "jti:_t-" + who[-1]}
+
+
+@pytest.mark.parametrize("actor", [Actor(FDR, "tok-1"), Actor(ACC, "jti:tok-1"), Actor(ACC, ""), {"subject": ACC}])
+def test_nobody_signs_with_the_session_of_another_person(actor):
+    w = World()
+    refused("PP-001", lambda: w.pub.sign_off(w.draft(), role=WHO[ACC], signer_id=ACC, mfa=w.mfa(ACC), actor=actor))
+    assert w.store.bindings == {} and w.audit.entries == {}
+
+
+def test_the_check_before_a_publish_gives_the_refusals_of_the_publish():
+    """The desk asks `check_publish` before it takes a step-up, so what cannot work costs nobody a code."""
+    w = World()
+    d = w.draft()
+    sos = w.signed(d)
+    before = state(w)
+    w.pub.check_publish(d, sos, ACTOR)
+    other = dataclasses.replace(d, **OTHER["another evidence id"])
+    refused("PP-023", lambda: w.pub.check_publish(other, sos, ACTOR))
+    assert state(w) == before and w.pub.signers_on_record(d) == [ACC, FDR]
+    refused("PP-023", lambda: w.pub.signers_on_record(other))
+    during(w.store, "draft_binding", down)
+    refused("PP-031", lambda: w.pub.check_publish(d, sos, ACTOR))
+    refused("PP-031", lambda: w.pub.signers_on_record(d))
+    w = World()
+    late = w.pub._signoff(d, "signoff:x", WHO[ACC], ACC, w.mfa(ACC), None)  # made, but not on record in the store
+    refused("PP-026", lambda: w.pub.check_publish(d, [late, w.sign(d, FDR, "founder")], ACTOR))
+    assert w.pub.signers_on_record(w.draft(version="0.3.0")) == []
+
+
 def test_the_two_messages_tell_the_person_what_to_do():
     from packpublish.errors import CODES
     assert "sign the draft again" in CODES["PP-026"] and "new version" in CODES["PP-023"]

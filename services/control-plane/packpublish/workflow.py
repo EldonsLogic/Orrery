@@ -192,15 +192,30 @@ class PackPublisher:
 
     # 2. sign-off --------------------------------------------------------------------------------------------
     @_closed
-    def sign_off(self, draft: Draft, *, role: str, signer_id: str, mfa: dict, signature: dict | None = None) -> dict:
+    def sign_off(self, draft: Draft, *, role: str, signer_id: str, mfa: dict, signature: dict | None = None,
+                 actor: Actor | None = None, draft_id: str | None = None) -> dict:
         """One sign-off in the record's format. mfa: {assertionRef, method, authTime} from the step-up. The first one
-        fixes the evidence and the review reference of the draft; to correct one after that takes a new version."""
+        fixes the evidence and the review reference of the draft; to correct one after that takes a new version. `actor`
+        is the signer's own session and `draft_id` the desk's draft: the audit trail names both."""
         draft = self._recheck_draft(draft)
+        if actor is not None:
+            self._check_actor(actor)
+            _check(actor.subject == signer_id, "PP-001")
         so = self._signoff(draft, f"signoff:{draft.pack_id}:{draft.version}:{signer_id}", role, signer_id, mfa, signature)
-        self._bind_references(draft, so)
+        self._bind_references(draft, so, actor, draft_id)
         return so
 
-    def _bind_references(self, d: Draft, so: dict) -> None:
+    @_closed
+    def signers_on_record(self, draft: Draft) -> list:
+        """Whose sign-offs of this draft the store counts, and nothing written. PP-023 when the first sign-off fixed other
+        references: nobody can sign this draft any more, and the desk asks before it takes a step-up (ADR-0150)."""
+        held = _port("PP-031", self.store.draft_binding, draft.statement_digest)
+        if held is None:
+            return []
+        self._check_binding(held, _references(draft), [])
+        return held["signers"]
+
+    def _bind_references(self, d: Draft, so: dict, actor: Actor | None, draft_id: str | None) -> None:
         """Comes after every check of the sign-off, so a refused signer fixes nothing. Three writes, in this order: the
         store fixes the references, the audit trail gets its entry `country_pack.sign_off`, and only then the store counts
         the signer. So a sign-off without that entry never counts, and `publish` refuses it. What was asked for
@@ -211,6 +226,10 @@ class PackPublisher:
         entry = {"action": "country_pack.sign_off.requested", "countryCode": d.country, "packId": d.pack_id,
                  "version": d.version, "statementDigest": d.statement_digest, **want, "role": so["role"],
                  "stepUpRef": so["mfa"]["assertionRef"], "actor": {"kind": "staff", "subject": sid}}
+        if actor is not None:
+            entry["actor"]["tokenId"] = actor.token_ref
+        if draft_id is not None:
+            entry["draftId"] = draft_id
         request = "audit:" + _derive_id(digest(canonical(entry)), "signoff")  # without the time: a retry is one entry
 
         def outcome(tag, **more):
@@ -354,8 +373,12 @@ class PackPublisher:
         return now
 
     def _check_request_actor(self, request_id, actor):
-        _check(isinstance(request_id, str) and REF_RE.match(request_id) and isinstance(actor, Actor)
-               and SUBJECT_RE.match(actor.subject) and TOKEN_ID_RE.match(actor.token_id), "PP-001")
+        _check(isinstance(request_id, str) and REF_RE.match(request_id), "PP-001")
+        self._check_actor(actor)
+
+    @staticmethod
+    def _check_actor(actor):
+        _check(isinstance(actor, Actor) and SUBJECT_RE.match(actor.subject) and TOKEN_ID_RE.match(actor.token_id), "PP-001")
 
     def _replay(self, request_id, fp):
         prior = _port("PP-031", self.store.get_request, request_id)

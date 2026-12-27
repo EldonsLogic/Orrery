@@ -75,6 +75,32 @@ describe('messages', () => {
 });
 
 
+// CMP-047: what the person at the desk reads after a refusal of the server
+import { createHttpPort } from './httpPort';
+
+describe.each(['en', 'ar'] as const)('the sentence for a refused act in %s', (l) => {
+  const errors = messages[l].console.packs.errors as Record<string, string>;
+  const read = async (kind: 'sign' | 'publish', refusal: { status: number; body: unknown }) => {
+    const answers = [{ status: 200, body: { ticket: 'a'.repeat(64) } }, refusal];
+    const fetch = (async () => {
+      const a = answers.shift()!;
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }) as unknown as typeof globalThis.fetch;
+    const out = await performAction(createHttpPort({ fetch }), fixtureDrafts[0], kind === 'sign' ? { kind, role: 'founder' } : { kind }, '123456');
+    return out.kind === 'error' ? errors[outcomeMessageKey(out.code, errors)] : out.kind;
+  };
+  it.each(['sign', 'publish'] as const)('is the one of its own code, never "not known" (%s)', async (kind) => {
+    for (const code of ['PP-023', 'PP-026']) {
+      const text = await read(kind, { status: 409, body: { code } });
+      expect(text, code).toBe(errors[code]);
+      expect([errors['PP-041'], errors.other, undefined]).not.toContain(text);
+    }
+  });
+  it.each(['sign', 'publish'] as const)('says "not known" for an answer the client does not know (%s)', async (kind) => {
+    for (const body of [{ code: 'PP-999' }, { code: 7 }, {}, null]) expect(await read(kind, { status: 409, body })).toBe(errors['PP-041']);
+  });
+});
+
 // partner review of PR 504: running the confirm action (items 3, 6, 9)
 import { performAction, outcomeMessageKey } from './model';
 import type { PackPublishPort } from './port';

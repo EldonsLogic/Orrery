@@ -1,12 +1,13 @@
 """WEB-050, ADR-0150: who may see, sign and publish a pack, over the real workflow and the real step-up tickets."""
+import copy
 import dataclasses
 import json
 
 import pytest
 from desk_support import ACC, ACC2, D, FDR, FDR2, NOTES, OTHER, DeskWorld
-from pp_support import EDITS, HAVE_SCHEMA, schema_errors
+from pp_support import EDITS, EVIDENCE, HAVE_SCHEMA, schema_errors
 
-from identity import PrincipalKind, Realm
+from identity import IdentityError, PrincipalKind, Realm
 from packpublish import PublishError
 from packpublish.desk import PackDesk
 from packpublish.stepup import publish_binding, sign_off_binding
@@ -34,7 +35,8 @@ def test_two_people_sign_with_their_own_code_and_one_of_them_publishes(w):
     assert out["status"] == "published" and out["publishId"] == w.index()["published"][0]["publishId"]
     rec = w.store.records[out["publishId"]]
     assert [(s["role"], s["signerId"]) for s in rec["signOffs"]] == [("founder", FDR), ("market_accountant", ACC)]
-    assert w.actions() == ["country_pack.draft_saved", "country_pack.sign_off", "country_pack.sign_off", "country_pack.publish"]
+    signed = ["country_pack.sign_off.requested", "country_pack.sign_off"]
+    assert w.actions() == ["country_pack.draft_saved", *signed, *signed, "country_pack.publish"]
     if HAVE_SCHEMA:
         assert schema_errors("record", rec) == [] and schema_errors("index", w.index()) == []
 
@@ -209,8 +211,102 @@ def test_a_changed_pack_voids_the_sign_offs(w, what):
     w.save(seq=before.seq, **CHANGED[what])
     assert w.row().sign_offs == () and w.view(FDR)["signOffs"] == []
     assert code(w.desk.publish, c, D, old[2], ticket) == "PP-012"
-    w.sign_as(ACC, "market_accountant")
+    if what == "evidence":  # fixed at the first sign-off: nobody signs this version with other evidence (ADR-0152)
+        assert code(w.sign_as, ACC, "market_accountant") == "PP-023"
+    else:
+        w.sign_as(ACC, "market_accountant")
     assert code(w.publish_as, FDR) == "PP-012" and w.index() is None
+
+
+REFERENCES = {  # what the first person signed, and a correction with the same version and content
+    "evidence": ({}, CHANGED["evidence"]),
+    "evidence file": ({}, dict(evidence_refs=[{**EVIDENCE[0], "sha256": "sha256:" + "cd" * 32}])),
+    "review": (dict(change_kind="urgent", review_ref="review:sa:01"), dict(change_kind="urgent", review_ref="review:sa:02")),
+}
+
+
+def first_signed(what):
+    first, other = REFERENCES[what]
+    w = DeskWorld()
+    w.save(**first)
+    w.sign_as(ACC, "market_accountant")
+    return w, first, other
+
+
+@pytest.mark.parametrize("what", sorted(REFERENCES))
+def test_a_corrected_reference_is_refused_before_the_code_is_spent(what):
+    """Evidence and review are fixed at the first sign-off (ADR-0152). The desk says so before it takes the code."""
+    w, first, other = first_signed(what)
+    c, b = w.claims(FDR), sign_off_binding(w.row(), "founder")
+    ticket = w.ticket(c, b)  # for the draft as the first person signed it
+    w.save(seq=w.row().seq, **other)
+    tried, held = w.actions(), copy.deepcopy(w.store.bindings)
+    w.refused.clear()
+    assert w.routes.sign_off(c, D, body(digest=b[2], ticket=ticket)) == (409, {"code": "PP-023"})
+    assert code(w.sign_as, ACC, "market_accountant") == "PP-023"  # nor the one who signed first, with a code for this one
+    assert [(n["code"], n["stepUpSpent"]) for n in w.refused] == [("PP-023", False)] * 2
+    assert w.actions() == tried and w.store.bindings == held and w.row().sign_offs == ()
+    w.save(seq=w.row().seq, **first)  # the references of the first sign-off again: the same code signs
+    assert w.desk.sign_off(c, D, b[2], ticket) == {"status": "signed"} and w.signed_by() == [("founder", FDR)]
+    with pytest.raises(IdentityError):
+        w.mfa.svc.redeem_step_up(c, ticket, *b)  # and now it is spent
+
+
+@pytest.mark.parametrize("what", sorted(REFERENCES))
+def test_a_new_version_takes_the_corrected_reference(what):
+    w, _, other = first_signed(what)
+    w.save(draft_id="sa-030", new_version="0.3.0", **other)
+    w.both_sign("sa-030")
+    out = w.publish_as(FDR, "sa-030")
+    rec = w.store.records[out["publishId"]]
+    assert (rec["version"], rec["evidenceRefs"], rec["followUp"].get("reviewRef")) == (
+        "0.3.0", list(w.row("sa-030").draft.evidence_refs), other.get("review_ref"))
+
+
+@pytest.mark.parametrize("what", sorted(REFERENCES))
+@pytest.mark.parametrize("moment", ["while the code is checked", "at the last write"])
+def test_a_reference_changed_between_the_check_and_the_signature_is_refused(what, moment):
+    """The accountant signs a twin of this draft, with other references, just after the desk looked."""
+    first, other = REFERENCES[what]
+    w = DeskWorld()
+    w.save(**first)
+    twin = w.second_row(**other)
+    port, name = (w.desk.step_up, "spend") if moment == "while the code is checked" else (w.store, "bind_draft")
+    real = getattr(port, name)
+
+    def then(*a):
+        setattr(port, name, real)
+        out = real(*a) if port is w.desk.step_up else None
+        w.sign_as(ACC, "market_accountant", twin)
+        return out or real(*a)
+    setattr(port, name, then)
+    w.refused.clear()
+    assert code(w.sign_as, FDR, "founder") == "PP-023" and w.refused[0]["stepUpSpent"] is True
+    assert w.row().sign_offs == () and w.signed_by(twin) == [("market_accountant", ACC)]
+    counted = [e["actor"]["subject"] for e in w.audit.entries.values() if e["action"] == "country_pack.sign_off"]
+    assert counted == [ACC] and code(w.publish_as, FDR) == "PP-012" and w.index() is None
+
+
+def test_a_draft_re_saved_with_other_evidence_while_the_code_is_checked_is_not_signed(w):
+    spend = w.desk.step_up.spend
+
+    def then(*a):
+        out = spend(*a)
+        w.save(seq=w.row().seq, **CHANGED["evidence"])
+        return out
+    w.desk.step_up.spend = then
+    assert code(w.sign_as, ACC, "market_accountant") == "PP-025"
+    assert w.row().sign_offs == () and w.store.bindings == {}
+
+
+def test_a_sign_off_that_the_store_does_not_count_is_not_shown_and_can_be_made_again(w):
+    """The store counts a signer only after the entry in the audit trail. Without that count nobody publishes, and the
+    screen offers the sign-off again."""
+    w.both_sign()
+    w.store.bindings.clear()
+    assert w.view(FDR)["signOffs"] == [] and code(w.publish_as, FDR) == "PP-012" and w.index() is None
+    w.both_sign()
+    assert w.signed_by() == [("founder", FDR), ("market_accountant", ACC)] and w.publish_as(FDR)["status"] == "published"
 
 
 @pytest.mark.parametrize("what", sorted(CHANGED))

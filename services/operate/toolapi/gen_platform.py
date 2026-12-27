@@ -48,8 +48,15 @@ class PlatformTools:
         visible = {k: v for k, v in rroles.items() if v}
         if visible:
             fsch: dict[str, list] = {}
+            places = any(x.get("kind") == "branch" for x in bp.get("locations") or [])
             for r in reports:
                 if r.get("id") not in visible:
+                    continue
+                refs = [m.get("ref") for m in r.get("metrics") or []]
+                if places and refs and "entity" not in r and all(
+                        x in self.metric_defs and "branch_id" in self.metric_defs[x].dimensions for x in refs):
+                    # Figures counted per branch (ADR-0168). The person's words, so no id or name of a branch stands here.
+                    fsch["branch"] = [{"type": "string", "maxLength": 200}]
                     continue
                 for f in r.get("filters") or []:
                     s = {"date_range": object_schema({"from": {"type": "string", "format": "date"},
@@ -70,12 +77,21 @@ class PlatformTools:
             ids = sorted(visible)
             self.add("report.run", "read", None, sorted({x for v in visible.values() for x in v}),
                      {"entity": None, "action": "report.run"}, P.PLATFORM_RISK["report.run"], dict(none), P.platform_approval("report.run"),
-                     object_schema({"report_id": {"type": "string", "enum": ids}, "filters": object_schema(fprops, [])}, ["report_id"]),
+                     object_schema({"report_id": {"type": "string", "enum": ids}, "filters": object_schema(fprops, []),
+                                    "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+                                    "as_of": {"type": "string", "format": "date"}}, ["report_id"]),
                      object_schema({"report_id": {"type": "string"}, "columns": {"type": "array", "items": {"type": "string"}},
-                                    "rows": {"type": "array", "items": {"type": "object"}}}, ["report_id", "rows"]),
+                                    "rows": {"type": "array", "items": {"type": "object"}},
+                                    "counting": object_schema({"ar": {"type": "string"}, "en": {"type": "string"}}, [])},
+                                   ["report_id", "rows"]),
                      {"ar": "تشغيل تقرير", "en": "Run a report"},
-                     "Run a Blueprint report by id. Rows are limited to the caller's scope.", "report.run",
-                     {"requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})
+                     "Run a saved report by id. `period` is one calendar month (YYYY-MM). `as_of` is a day (YYYY-MM-DD) for "
+                     "balances; left out, the last day of that month, or today. If no month or day was named, ask which one. "
+                     "`filters.branch` limits it to one branch: the person's own words for it, unchanged. Never leave a named "
+                     "branch out; code finds it or asks back. Code computes every figure and shows it to the person. Say which "
+                     "time the figures cover and by which rule, as in `counting`.",
+                     "report.run",
+                     {"version": 2, "requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})
             metrics: dict[str, set] = {}
             group_fields: set[str] = set()
             for r in reports:

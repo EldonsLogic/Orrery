@@ -15,6 +15,8 @@ from .contract import Refused, instant, iso, require_schema
 
 TENANT_SEGMENT = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/msg/[a-z0-9_-]+")
 OPEN_LEGAL = ("LEG-003", "LEG-012")  # production hold (section 11) until both are answered and a later version lifts it
+# and, for one channel, until its own points are closed (ADR-0149): lost events compared after an outage; a keyed hash
+OPEN_BEFORE_LIVE = {"instagram": ("Q-MT-17", "Q-MT-18")}
 
 
 class Registry:
@@ -69,7 +71,7 @@ class Registry:
         return self._hmac("%s|%s" % (channel, canon))
 
     def number_key(self, channel, handle):
-        """The channel-free key of a WhatsApp or SMS number (review H2); None for Messenger."""
+        """The channel-free key of a WhatsApp or SMS number (review H2); None for Messenger and Instagram."""
         canon = self.canonical_handle(channel, handle) if channel in ("whatsapp", "sms") else None
         return None if canon is None else self._hmac("number|" + canon)
 
@@ -106,7 +108,8 @@ class Registry:
         return cap
 
     def add_contact(self, tenant, contact_ref, channel, handle, number_country, verified=True):
-        """``number_country`` is the country of this channel's number (review M4); None for Messenger."""
+        """``number_country`` is the country of this channel's number (review M4); None for Messenger and
+        Instagram."""
         key = self.handle_key(channel, handle)
         if (tenant, channel, key) in self.contact_by_handle:
             raise Refused("handle_already_bound")
@@ -148,7 +151,7 @@ class Registry:
             raise Refused("MSG-011")
         if bound[1] != cap["credentialCheck"]["providerAccountId"]:
             raise Refused("MSG-016")
-        if cap["siteClass"] == "production" and OPEN_LEGAL:
+        if cap["siteClass"] == "production" and (OPEN_LEGAL or OPEN_BEFORE_LIVE.get(cap["channel"])):
             raise Refused("production_hold")
         wh = cap["webhook"]
         if wh["maxEventAgeHours"] is not None and wh["dedupRetentionHours"] < wh["maxEventAgeHours"] + 1:

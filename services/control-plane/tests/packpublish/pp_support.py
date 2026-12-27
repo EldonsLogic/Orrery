@@ -72,6 +72,6 @@ class World:
 
     def publish(self, d=None, rid="req-1", actor=None, sos=None):
         d = d or self.draft()
-        r = self.pub.publish(rid, d, sos or self.signed(d), actor or Actor(FDR, "tok:1"))
+        r = self.pub.publish(rid, d, sos or self.signed(d), actor or Actor(FDR, "tok-1"))
         self.last, self.last_files = r, d.files  # the published files are the base of the next draft
         return d, r

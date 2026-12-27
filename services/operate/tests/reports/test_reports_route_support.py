@@ -2,11 +2,12 @@
 per run, no cache writes from a run, and a checkpoint the run calls before each metric."""
 import pytest
 
-from metrics import MetricError, MetricService, Principal, default_registry
+from metric_people import reads_all
+from metrics import MetricError, MetricService, default_registry
 from reports import ReportBuilder, ReportError
 
 T = "t_abc"
-OWNER = Principal(tenant_id=T, user_id="u1", role_ids=frozenset({"owner"}))
+OWNER = reads_all(T, "u1", "owner")
 GOOD = {"id": "monthly_sales", "kind": "report", "labels": {"ar": "المبيعات الشهرية", "en": "Monthly sales"},
         "metrics": [{"ref": "sales.revenue", "display": "kpi"}, {"ref": "sales.order_count"}],
         "visibleToRoles": ["owner"]}
@@ -16,7 +17,7 @@ PARAMS = {"period": "2026-11", "currency": "SAR"}
 def inv(seq, tenant=T):
     return {"event_id": f"E{seq}", "type": "document.issued", "tenant_id": tenant, "sequence": seq,
             "occurred_at": "2026-11-02T10:00:00Z", "data": {"document_id": f"INV-{seq}",
-                                                           "document_type": "invoice", "total": "5.00",
+                                                           "document_type": "invoice", "total": "5.00", "posting_date": "2026-11-02",
                                                            "currency": "SAR"}}
 
 

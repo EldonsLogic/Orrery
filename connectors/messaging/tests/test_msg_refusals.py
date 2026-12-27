@@ -1,4 +1,4 @@
-"""DSC-024: every MSG-001 to MSG-016 refusal of connector-messaging 0.2.0, driven through the connector's own entry
+"""DSC-024: every MSG-001 to MSG-016 refusal of connector-messaging (MSG-017: test_msg_instagram.py), driven through the connector's own entry
 points (webhook receiver, send gate, connect and binding). Synthetic data and test accounts only."""
 import copy
 import json
@@ -208,7 +208,7 @@ def test_msg_012_not_on_allowlist(w):
 
 
 # MSG-013: unknown webhook event or object type; a status that matches no send of its tenant and account.
-@pytest.mark.parametrize("body", [{"object": "instagram", "entry": []}, {"object": "whatsapp_business_account",
+@pytest.mark.parametrize("body", [{"object": "threads", "entry": []}, {"object": "whatsapp_business_account",
                                   "entry": [{"changes": [{"field": "account_update", "value": {}}]}]}])
 def test_msg_013_unknown_event_types(w, body):
     r = w.post_meta(body)
@@ -484,7 +484,7 @@ def test_v020_a_messenger_quick_reply_stop_is_scanned_as_text(w):
 
 def test_v020_the_connector_pins_the_contract_version_it_implements():
     from messaging_connector.contract import CONTRACT_VERSION, SCHEMA
-    assert CONTRACT_VERSION == SCHEMA["version"] == "0.2.0"
+    assert CONTRACT_VERSION == SCHEMA["version"] == "0.3.0"
 
 
 # security review of 5ae5d925 (Sonnet): M1 a button with no label, M2 a Messenger quick-reply payload, L3 payload flags

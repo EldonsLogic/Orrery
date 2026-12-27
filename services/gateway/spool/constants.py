@@ -108,6 +108,13 @@ FLUSH_INTERVAL_SECONDS = 0.2
 FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
+# Section 4.2: a failed TX2 is retried in memory, 0.1 s to 5 s (the delay doubles, as for TX9). (P) At most 256 writes
+# in flight per file, so at most 256 outcomes are kept: the number of 7.4 item 4 (one outcome per in-flight request,
+# 256 per instance, ADR-0069 4), enforced at TX1 so that an outcome is never refused for room.
+OUTCOME_RETRY_MIN_SECONDS, OUTCOME_RETRY_MAX_SECONDS = 0.1, 5.0
+WRITES_IN_FLIGHT_CAP = 256
+# Sections 5.2 step 2 and 6.5: no confirmed report for 30 s raises `spool_unconfirmed`; a page after 300 s (P).
+UNCONFIRMED_ALERT_SECONDS, UNCONFIRMED_PAGE_SECONDS = 30.0, 300.0
 
 # Sections 6.4 (the defaults, and here also the most a caller may ask for) and 3 (M6).
 READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2

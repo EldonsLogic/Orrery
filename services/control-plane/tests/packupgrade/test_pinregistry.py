@@ -43,6 +43,7 @@ class Reg:
                                key_env="production", scheduler_subjects={"svc:pack-scheduler"},
                                clock=lambda: self.now, schedules=FakeUpgradeStore(), stepups=FakeStepUps(),
                                packs=self.packs, settings=self.settings)
+        self.store.schedules = self.reg.schedules
         assert self.reg.raise_floor("req:floor-1", country="SA", min_index_seq=3, actor=FOUNDER)["status"] == "written"
         for t, cohort in (("t_co_c1", "canary"), ("t_co_g1", "general")):
             sched = SCHED if cohort == "canary" else None
@@ -374,6 +375,7 @@ def _wired():
     w, r = World(), Reg()
     r.reg.clock = lambda: w.now
     r.reg.schedules, r.reg.stepups, r.reg.trusted = w.store, w.stepups, w.trusted
+    r.store.schedules = w.store
     w.sched = UpgradeScheduler(trusted=w.trusted, audit=w.audit, store=w.store, index=r.index, registry=r.reg,
                                mover=r.reg, stepups=w.stepups, clock=lambda: w.now)
     return w, r

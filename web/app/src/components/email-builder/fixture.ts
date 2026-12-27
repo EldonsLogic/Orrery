@@ -1,6 +1,7 @@
 // WEB-037: synthetic email data shaped by the BPL-066 contract (Blueprint 0.9.0 and later: contracts/blueprint.schema.json
 // `$defs/email*`, contracts/blueprint-modules.md "Email"). The `monthly_offer` template, saved header, sender, send window
 // and subject test mirror contracts/examples/blueprint-modules-minimal.json (a test checks it). Invented data only.
+import { messages } from '../../i18n';
 import type { Labels } from '../marketing/fixture';
 
 export type Lang = 'ar' | 'en';
@@ -51,7 +52,10 @@ export const sender = {
 
 export const sendWindows = [{ country: 'SA' as const, from: '10:00', to: '20:00' }];
 
-export const subjectTest = { templateId: 'monthly_offer', testAudiencePercent: 20, variants: 2, metric: 'clicks' as const, decideAfterHours: 24 };
+export const subjectTest = {
+  templateId: 'monthly_offer', testAudiencePercent: 20, variants: 2, metric: 'clicks' as const, decideAfterHours: 24,
+  subjects: [{ ar: 'عرض هذا الشهر', en: "This month's offer" }, { ar: 'خصم لك وحدك', en: 'A discount just for you' }] as Labels[],
+};
 
 /** Sample catalogue record for the product block: a person picks the real one on the campaign draft. */
 export const sampleProduct: Labels = { ar: 'باقة الصيانة الشهرية', en: 'Monthly maintenance package' };
@@ -129,11 +133,11 @@ export function newBlock(type: BlockType, blocks: readonly Block[], locale: Lang
   let n = 1;
   while (blocks.some((b) => b.id === `${type}_${n}`)) n += 1;
   const id = `${type}_${n}`;
-  const ar = locale === 'ar';
+  const words = messages[locale].emailBuilder.newBlock;
   switch (type) {
-    case 'text': return { id, type, text: ar ? 'نص جديد' : 'New text', textStyle: 'body', tone: 'text' };
-    case 'image': return { id, type, asset: sampleAsset, alt: ar ? 'وصف الصورة' : 'Describe the picture' };
-    case 'button': return { id, type, label: ar ? 'اطلب الآن' : 'Order now', href: 'https://example.com/offer', tone: 'primary' };
+    case 'text': return { id, type, text: words.text, textStyle: 'body', tone: 'text' };
+    case 'image': return { id, type, asset: sampleAsset, alt: words.alt };
+    case 'button': return { id, type, label: words.button, href: 'https://example.com/offer', tone: 'primary' };
     case 'product': return { id, type, entity: 'item', fields: ['item_name'] };
     case 'divider': return { id, type };
   }
@@ -167,7 +171,10 @@ export const httpsPattern =
 
 export const headerOk = (s: string): boolean =>
   !new RegExp(controlChars).test(s) && !new RegExp(hiddenChars).test(s) && new RegExp(visibleChar).test(s);
-export const linkOk = (s: string): boolean => s.length <= 2000 && !new RegExp(controlChars).test(s) && new RegExp(httpsPattern).test(s);
+/** The schema's `maxLength` values; a test compares them with contracts/blueprint.schema.json. */
+export const limits = { text: 2000, alt: 200, label: 60, link: 2000, subject: 150, preheader: 150, plainText: 20000 };
+
+export const linkOk = (s: string): boolean => s.length <= limits.link && !new RegExp(controlChars).test(s) && new RegExp(httpsPattern).test(s);
 
 export type Issue = {
   code: 'subject' | 'preheader' | 'plainText' | 'blocks' | 'text' | 'label' | 'link' | 'alt';
@@ -181,15 +188,15 @@ const within = (s: string, max: number) => s.trim().length > 0 && s.length <= ma
 export function issuesOf(v: Variant): Issue[] {
   const out: Issue[] = [];
   const add = (code: Issue['code'], blockId?: string) => out.push({ code, locale: v.locale, blockId });
-  if (!headerOk(v.subject) || v.subject.length > 150) add('subject');
-  if (v.preheader && (!headerOk(v.preheader) || v.preheader.length > 150)) add('preheader');
-  if (!within(v.plainText, 20000)) add('plainText');
+  if (!headerOk(v.subject) || v.subject.length > limits.subject) add('subject');
+  if (v.preheader && (!headerOk(v.preheader) || v.preheader.length > limits.preheader)) add('preheader');
+  if (!within(v.plainText, limits.plainText)) add('plainText');
   if (v.blocks.length < 1 || v.blocks.length > MAX_BLOCKS) add('blocks');
   for (const b of v.blocks) {
-    if (b.type === 'text' && !within(b.text, 2000)) add('text', b.id);
-    if (b.type === 'button' && !within(b.label, 60)) add('label', b.id);
+    if (b.type === 'text' && !within(b.text, limits.text)) add('text', b.id);
+    if (b.type === 'button' && !within(b.label, limits.label)) add('label', b.id);
     if (b.type === 'button' && !linkOk(b.href)) add('link', b.id);
-    if (b.type === 'image' && !within(b.alt, 200)) add('alt', b.id);
+    if (b.type === 'image' && !within(b.alt, limits.alt)) add('alt', b.id);
     if (b.type === 'image' && b.href !== undefined && !linkOk(b.href)) add('link', b.id);
   }
   return out;

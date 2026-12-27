@@ -142,7 +142,7 @@ class ChatService:
             raise ChatFailure("chat_message_too_long")
         session = self.open_session(p, session_id)
         lang = language.detect(text, session.locale)
-        thash, run_id, refused = _sha(text), self.ids.new_id("run"), None
+        thash, run_id = _sha(text), self.ids.new_id("run")
         with self._lock:  # dedup and the one-run rule are decided together
             rec = self.store.get_message(session, message_id)
             if rec is not None and rec.text_hash != thash:
@@ -151,21 +151,20 @@ class ChatService:
             if replay is None:
                 if not self.store.begin_run(session, run_id, self.clock(), self.limits.run_ttl_s):
                     raise ChatFailure("chat_run_in_progress")  # second message is rejected, not queued
-                try:  # only an accepted turn counts; a replay is free (SEC-009)
-                    self._admit(p, "turn")
-                except Exception as exc:
-                    self.store.end_run(session, run_id)  # same lock: undo the accepted run before refusing
-                    refused = exc
-                else:
-                    self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
-                    token = CancelToken()
-                    self._active[(session.tenant_id, session.session_id)] = (run_id, token)
-        if refused is not None:  # audited after the lock is released, so a flood cannot serialise other sends
-            self._audit_refusal(p, refused)
-            raise refused
+                token, active = CancelToken(), (session.tenant_id, session.session_id)
+                self._active[active] = (run_id, token)
         if replay is not None:
             yield from self._replay(session, replay, lang.locale)
             return
+        try:  # only an accepted turn counts; a replay is free (SEC-009)
+            self._admit(p, "turn")  # may wait for the shared count: the run is claimed, the lock is free
+            self.store.put_message(session, MessageRecord(message_id, thash, "running", "", run_id))
+        except Exception as exc:
+            with self._lock:
+                self._active.pop(active, None)
+            self.store.end_run(session, run_id)
+            self._audit_refusal(p, exc)
+            raise
         final = {"status": "cancelled"}
         try:
             yield from self._run(p, session, message_id, text, thash, lang, run_id, token, final)
@@ -327,7 +326,8 @@ class ChatService:
         except Exception as exc:  # noqa: BLE001
             yield from self._text(self._refusal_text(exc, locale))
             return
-        lines = [pv.text] + [f"- {o['pointer']}: {o['before']} -> {o['after']}" for o in pv.ops]
+        plain = getattr(pv, "lines", ())  # a report is shown in words (OPR-008)
+        lines = [pv.text] + [f"- {x}" for x in plain or [f"{o['pointer']}: {o['before']} -> {o['after']}" for o in pv.ops]]
         events = self._text("\n".join(lines))
         # the output gate may drop the preview (engine markers in tenant-typed values): then it was not shown
         if any(self._scrub(e) != e for e in events):

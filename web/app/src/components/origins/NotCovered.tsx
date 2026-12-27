@@ -36,6 +36,7 @@ export function NotCovered({ data }: { data: Data | null | 'bad' }) {
           ) : null}
         </>
       ) : null}
+      <p className={styles.muted}>{t('notPriced')}</p>
     </section>
   );
 }

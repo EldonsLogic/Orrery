@@ -125,3 +125,16 @@ jobs:
         run: |
           git fetch --no-tags origin main
           python3 scripts/phase_exit_check.py --tag-guard
+      - name: Off for real customers until checked (ADR-0164, the list against the code)
+        run: |
+          python3 -I scripts/check_off_until_checked.py
+      - name: A change of that list, its check or a result needs a founder's own read (ADR-0164 point 6)
+        # Last on purpose: it stays red until a founder has read, and the steps above still report. It uses main's copy of
+        # the check, but this file comes from the pull request, which could edit the step. off-until-checked.yml cannot be
+        # edited that way; this step carries the check in a job that is already required.
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          GUARD="$RUNNER_TEMP/off_until_checked_guard.py"
+          git show "origin/main:scripts/check_off_until_checked.py" > "$GUARD" || cp scripts/check_off_until_checked.py "$GUARD"
+          python3 -I "$GUARD" --pr "$HEAD_SHA" --main origin/main

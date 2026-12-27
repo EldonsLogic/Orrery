@@ -37,7 +37,8 @@ from runtime.model_call_fake import FakeModelCallPort  # noqa: E402
 ARMS, PARTS = ("oracle", "permissive"), ("component", "tests")
 ASKED, DRAFTED, APPROVED, NOW = (f"2026-01-05T0{h}:00:00Z" for h in range(6, 10))
 STAFF = {"service": "factory", "tenant_id": "t_platform", "actor_kind": "user", "actor_id": "staff-1", "session_id": "s1", "run_id": "r1",
-         "role_ids": ["component_requester"], "realm": "staff", "mfa_satisfied": True, "token_id": "tok_1"}
+         "role_ids": ["component_requester"], "realm": "staff", "mfa_satisfied": True, "token_id": "tok_1",
+         "grant_max_data_class": "C1"}      # the class of the request the drafter sends: a run token always names its ceiling
 TESTS = (("unit_core", "unit", "tests/test_core.py"), ("arabic_texts", "arabic_text", "tests/test_arabic.py"))
 UNIT = ("import json\nfrom pathlib import Path\n\n\ndef test_manifest_has_a_capability():\n    m = json.loads((Path(__file__)"
         ".parents[1] / 'manifest.json').read_text(encoding='utf-8'))\n    assert m['provides']\n")

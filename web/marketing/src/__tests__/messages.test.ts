@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import ar from '../../messages/ar.json';
 import en from '../../messages/en.json';
+import { LEGAL_SLUGS } from '../site/legal-state';
 import { PAGES } from '../site/pages';
 
 const keys = (o: unknown, prefix = ''): string[] =>
@@ -19,15 +20,16 @@ describe('messages', () => {
     for (const m of [en, ar]) expect(strings(m).filter((s) => s.trim() === '')).toEqual([]);
   });
 
-  it('has a title and description for every page in the map', () => {
+  it('has a title and description for every page in the map and every legal page waiting to be switched on', () => {
+    const ids = [...new Set([...PAGES.map((p) => p.id), 'legal', ...LEGAL_SLUGS.map((s) => `legal-${s}`)])];
     for (const m of [en, ar]) {
       const pages = m.pages as Record<string, { title?: string; description?: string }>;
-      for (const p of PAGES) {
-        expect(pages[p.id]?.title, `${p.id} title`).toBeTruthy();
-        expect(pages[p.id]?.description, `${p.id} description`).toBeTruthy();
+      for (const id of ids) {
+        expect(pages[id]?.title, `${id} title`).toBeTruthy();
+        expect(pages[id]?.description, `${id} description`).toBeTruthy();
       }
     }
-    expect(Object.keys(en.pages).sort()).toEqual(PAGES.map((p) => p.id).sort());
+    expect(Object.keys(en.pages).sort()).toEqual(ids.sort());
   });
 
   it('never names the engine or uses claims the rules forbid', () => {

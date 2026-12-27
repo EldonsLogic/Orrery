@@ -70,3 +70,9 @@ Tool and model: claude-code / claude-opus-5-6.
 - No text of a request may hold a character that its approvers do not see. The rule and the ways in are in `component_request/README.md` of #1018. Here `withdraw` is one more action that brings no text (tested).
 - An approved request with such a text has a way on here: withdraw the approval, open the request again, have a new draft approved. The text a person reads (`FDR-017`, `hidden_text`) says so.
 - It is no warning before an approval, because the store refuses that approval and nobody can confirm it away.
+
+## 2026-12-27: `main` with #1018 joined in, and the founders' answers written down
+Tool and model: claude-code / claude-opus-5-6.
+- **Answers:** Q-1003 (a), (b) and (c) and Q-1008 are answered by both founders, each with the words and the link in `docs/open-questions.md`; ADR-0065 items 3 and 5 say the same and stay Proposed. Q-1003 (c), taking back one yes, is not built. Rejecting and opening again without a time limit was not in the words shown to either founder, so that part of Q-1008 stays open.
+- **Joined by hand, documents:** ADR-0065 item 7, Q-1003, Q-1008, `component_request/README.md`.
+- **Joined by hand, web:** `ReviewActions.tsx`, `FactoryScreen.tsx`, `port.ts` and both message files. The warnings, `seen`, withdraw and open again stay as they were here; the words of the online demo and the names of the requests come from `main`. The words "tenants" became "customers" as on `main`; the quotes around `<U+XXXX>` stay. The two sample requests that this PR adds got names in both languages (`room_booking`, `tool_loans`), which a test from `main` asks for.

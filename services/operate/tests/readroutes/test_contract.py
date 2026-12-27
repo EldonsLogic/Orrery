@@ -26,6 +26,13 @@ def test_schema_is_valid():
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
 
 
+def test_the_contract_has_one_version():
+    version = SCHEMA["version"]
+    assert SCHEMA["$id"].endswith(f":{version}") and VECTORS["contractVersion"] == version
+    assert f"\nVersion: {version}\n" in (CONTRACTS / "report-routes.md").read_text(encoding="utf-8")
+    assert f"[report-routes.md](report-routes.md) | {version} |" in (CONTRACTS / "README.md").read_text(encoding="utf-8")
+
+
 def kind_of(doc):
     return next((kind for key, kind in MARKS.items() if key in doc), None)
 
@@ -42,6 +49,16 @@ def test_examples_match_the_schema(path):
     check(doc, name)
 
 
+def test_a_cut_list_matches_the_schema(make_deps, world):
+    first = world.reports["t_acme"][0]
+    world.reports["t_acme"] = [dict(first, id=f"r_{i:03d}") for i in range(101)]
+    doc = json.loads(call(make_deps()).body)
+    assert doc["more"] is True and len(doc["reports"]) == 100
+    check(doc, "reportsList")
+    with pytest.raises(jsonschema.ValidationError):
+        check({**doc, "more": False}, "reportsList")  # said only when there are more
+
+
 def test_schema_refuses_extra_keys_and_bad_units():
     with pytest.raises(jsonschema.ValidationError):
         check({"report_id": "x", "period": "2026-11", "as_of": "2026-11-21", "currency": "SAR"}, "runRequest")
@@ -51,7 +68,10 @@ def test_schema_refuses_extra_keys_and_bad_units():
 
 
 @pytest.mark.parametrize("vec", VECTORS["vectors"], ids=[v["name"] for v in VECTORS["vectors"]])
-def test_conformance_vector(make_deps, vec):
+def test_conformance_vector(make_deps, world, vec):
+    if "given" in vec:
+        first = world.reports["t_acme"][0]
+        world.reports["t_acme"] = [dict(first, id=f"r_{i:03d}") for i in range(vec["given"]["reports"])]
     host = HOST if vec["host"] == "tenant" else OTHER_HOST
     raw = json.dumps(vec["body"]).encode() if "body" in vec else b""
     res = call(make_deps(), vec["method"], vec["path"], who=TOKENS[vec["caller"]], host=host, body=raw,
@@ -64,3 +84,5 @@ def test_conformance_vector(make_deps, vec):
         check(body, "error")
     if "schema" in exp:
         check(body, exp["schema"])
+    if "more" in exp:
+        assert body.get("more", False) is exp["more"] and len(body["reports"]) == exp.get("count", len(body["reports"]))

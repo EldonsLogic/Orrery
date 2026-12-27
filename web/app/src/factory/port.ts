@@ -17,8 +17,8 @@ export type ListResult =
 export type ActResult = { ok: true } | { ok: false; code: ActCode };
 
 export type FactoryReviewPort = {
-  /** The records are made up; the page says so. */
-  sample?: boolean;
+  /** Made-up requests: the page says so, and their names are ours, from the message files. */
+  sample?: true;
   list: () => Promise<ListResult>;
   act: (cmd: ReviewCommand) => Promise<ActResult>;
 };

@@ -16,6 +16,12 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 
+class _Step:
+    def __init__(self, company: str, fn, args):
+        self.company, self.fn, self.args, self.work = company, fn, args, Future()
+        self.taken = False  # by the thread that runs it, or by whoever found that no thread will
+
+
 class Steps:
     def __init__(self, per_company: int, total: int):
         self.share = max(1, min(per_company, total - 1))
@@ -29,31 +35,41 @@ class Steps:
             return len(self._lines.get(company, ()))
 
     def submit(self, company: str, fn, *args) -> Future:
-        work = Future()
+        step = _Step(company, fn, args)
         with self._lock:
             if self._running.get(company, 0) >= self.share:
-                self._lines.setdefault(company, deque()).append((work, fn, args))
-                return work
+                self._lines.setdefault(company, deque()).append(step)
+                return step.work
             self._running[company] += 1
         try:
-            self._pool.submit(self._run, company, work, fn, args)
+            self._pool.submit(self._run, step)
         except BaseException:
-            self._next(company)
-            raise
-        return work
+            if self._take(step):
+                self._next(company)
+                raise
+        return step.work
 
-    def _run(self, company: str, work: Future, fn, args) -> None:
-        if not work.set_running_or_notify_cancel():
-            self._next(company)
+    def _take(self, step: _Step) -> bool:
+        """True once per step. The pool can keep a step in its line although it raised, when it could not start one more
+        thread; a thread that is there already then still finds it."""
+        with self._lock:
+            mine, step.taken = not step.taken, True
+            return mine
+
+    def _run(self, step: _Step) -> None:
+        if not self._take(step):
+            return
+        if not step.work.set_running_or_notify_cancel():
+            self._next(step.company)
             return
         try:
-            result = fn(*args)
+            result = step.fn(*step.args)
         except BaseException as exc:
-            self._next(company)
-            work.set_exception(exc)
+            self._next(step.company)
+            step.work.set_exception(exc)
         else:
-            self._next(company)
-            work.set_result(result)
+            self._next(step.company)
+            step.work.set_result(result)
 
     def _next(self, company: str) -> None:
         """A step has ended: its place goes to the first one in the line of its company."""
@@ -69,11 +85,14 @@ class Steps:
                 if not line:
                     del self._lines[company]
             try:
-                self._pool.submit(self._run, company, *step)
+                self._pool.submit(self._run, step)
                 return
-            except RuntimeError as exc:  # the process is stopping: whoever waits for this step is told
-                if step[0].set_running_or_notify_cancel():
-                    step[0].set_exception(exc)
+            except BaseException as exc:  # the process is stopping, or no thread can start: whoever waits is told, and
+                # the step that has ended still gets its answer (`_run`)
+                if not self._take(step):
+                    return
+                if step.work.set_running_or_notify_cancel():
+                    step.work.set_exception(exc)
 
 
 @dataclass(frozen=True)

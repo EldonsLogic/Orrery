@@ -36,7 +36,9 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    deployment of this site under exactly that name, a non-standard Report Builder report in module "Change Engine"
    (`report_owned_here`); on exactly the call's record type; still what our newest deployment of it left there
    (`report_differs_from_last_write`, Q-960 option 1). A new report or an existing one: named by no deployment the
-   adapter made (item 5).
+   adapter made (item 5), and with at least one reader role in the call (slice E: `roles` left out, empty or blank is
+   refused before any lock as `invalid_report_definition`, a change too, because the definition's default is "All" and
+   the engine opens a report with no reader to everyone; an explicit "All" is still taken).
 3. **Which deployments the undo door may take back.** Only an applied deployment that the direct doors made (never an
    id of the adapter's shape or a field order record: `adapter_rollback_only`, #979 M3, Eldon's option 1 of
    2026-12-24), whose report is still the row it wrote, with no later applied or held deployment of the same report
@@ -95,6 +97,13 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    session or a lost lock, and a hold that cannot be given back. Every code and text is fixed and names no stored value. A failed or missing read
    of the deployment records refuses (`engine_unavailable`); only an exact "no" from the adapter check, and an exact
    "ours" from the ownership check, let a call go on.
+7. **Who (slice E, #1120 points 1 and 5).** What either door stores names the engine session's signed-in user, never a
+   value from the request: `requested_by` (the report call: its intent row, which holds the held answer with it as its
+   outcome until the final one replaces it, so a crash, a discarded session or a lost final record still says who; then
+   applied, failed clean or held), `revert_started_by` (the hold before an undo and its update), `reverted_by` (a
+   finished undo, which also keeps `requested_by`) and `failed_revert` (a try given back). No answer shows them, and a
+   replay of the apply key removes them all. Whether the user is the person or a service account depends on how the
+   gateway signs in to the engine (UNVERIFIED).
 
 | Code | Door | Means |
 |---|---|---|
@@ -112,6 +121,7 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
 | `not_revertible`, `recovery_hold` | undo | not applied, or a hold on the deployment or its type |
 | `recovery_hold` (`PLAN_REPORT_STEP_HELD`) | both | a plan's report step is held or running and names no report |
 | `engine_unavailable` | both | the records could not be read; "must repair it": a stored record cannot be read |
+| `invalid_report_definition` | report | (slice E) also: the call names no reader role |
 
 ## Alternatives rejected
 - Let the report door change an adapter report and record it: the plan's approval and the owner's export would no
@@ -144,10 +154,12 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); before the older-Mediums pull request the adapter's own `_report_ours` counted any applied `dep_rep_`
   row, the report door's own ids included, so a plan could change a report the report door made; since that pull request it
   counts only rows of the adapter's own id shape, so the plan refuses such a report, and does not make it again after a
-  person deleted it. Open between the founders: the
+  person deleted it, whether the door used its default id or the caller's own (slice E, #1120 point 2: the same answer for both). Open between the founders: the
   partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
   the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The refusal
   stays only if that is the founders' answer; the texts are English only until a screen shows them.
+- Slice E leaves open: a report call with an explicit "All" is taken; only the door's intent row carries an outcome
+  before its final one (other kinds of change keep an intent with none).
 - After an engine upgrade that adds a field to the report record, every direct change and undo of an older report
   answers `report_changed` for good; the way out is a new report under a new name (runbook adapter-recovery-required).
 - Plan row BPL-033 (no new row).

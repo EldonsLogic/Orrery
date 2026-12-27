@@ -213,6 +213,16 @@ save is ours). A hand change, or a report a person deleted and made again under 
 and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). A report this adapter made or changed is
 refused before all of this (`report_plan_only`, ADR-0161), also under a name a person deleted or renamed away: it changes only through a plan.
 The adapter's own report steps keep their own check (`_report_ours`).
+**Readers and who** (BPL-033 slice E, #1120 points 1, 4 and 5). The endpoint refuses a call whose `roles` are left out,
+empty or blank, for a new report and for a change (`invalid_report_definition`, before any lock): the definition's
+default is "All" and the engine opens a report with no reader to everyone. An explicit "All" is still taken. What
+either door stores names the engine session's signed-in user: `requested_by` (the call: its intent row, whose outcome is
+the held answer with that user until the final one replaces it, so a crash, a discarded session or a lost final record
+still says who; then applied, failed clean or held), `revert_started_by` (an undo's hold), `reverted_by` (a finished
+undo, which keeps `requested_by`) and `failed_revert` (a try given back). No answer and no replay shows them. Whether
+that user is the person or a service account depends on how the gateway signs in to the engine (UNVERIFIED here). A
+plan's report step on a record type held for recovery, the legacy fix in place too, is blocked at plan
+(`recovery_required`), and readiness refuses it before step 1 (`failed_clean`, site `ready`), as for `field.add`.
 
 **The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
 `field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the
@@ -462,7 +472,8 @@ rule, R a role that reads its type, H a field with no rule.
   the run can fail before its role steps). Those roles then carry the limits of a masked grant (no create or update on
   that type; run: a role with read, create and update keeps only read) that the record does not show, as any role kept
   from a put-aside field; code before this did the same at the next plan that wrote the role, and nothing lifts it while
-  the field stays put aside. A failed write ends `recovery_required`.
+  the field stays put aside. Nothing tells the owner; applying the same change again, or a plan that writes each such
+  role, puts the engine back in line with the record (L-a of the #1128 fix-check). A failed write ends `recovery_required`.
 - A field with a rule whose id is a native field of the type on level 0 (`customer_name` on Customer), or one the
   contract keeps on another record, can only be kept from a role by withholding the role's whole grant on that type
   (`_hidden_fields` never moves a native field). A first-time `field.add` of such a field is refused at plan

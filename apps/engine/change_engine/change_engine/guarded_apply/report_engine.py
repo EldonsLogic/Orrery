@@ -372,6 +372,27 @@ _CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield
                                     "modified_by", "owner", "docstatus", "doctype"})
 
 
+# BPL-033 slice E (#1120 point 5, ADR-0161 item 6): the stored outcome's keys that name a signed-in user: the user who sent
+# the door call, who started an undo, who finished one, and who tried one and was given back. Kept on record, never told:
+# an answer leaves them out and a replay of the apply key drops them all.
+USER_KEYS = ("requested_by", "revert_started_by", "reverted_by", "failed_revert")
+
+
+def signed_in_user(engine: Any) -> Optional[str]:
+    """The signed-in user of the engine's server session (``engine``: the engine module as the caller imported it), or
+    ``None`` (#979 Low 15). Never taken from the request. Whether it is a person or a service account depends on how the
+    gateway signs in (adapter README)."""
+    try:
+        user = getattr(getattr(engine, "session", None), "user", None) if engine else None
+    except Exception:
+        user = None
+    return user if isinstance(user, str) and user else None
+
+
+def _untold(outcome: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in outcome.items() if k not in USER_KEYS}
+
+
 class ReportWriteNotStarted(Exception):
     """A guarded report write stopped before it wrote anything: its locking read failed, timed out or deadlocked, or
     (`ReportChangedSinceCheck`) found another row. Raised only before the write (slice D2, #979 M1)."""
@@ -529,6 +550,27 @@ def execute_report_deployment(
             "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
         }
 
+    # BPL-033 slice E (#1120 point 4): the direct endpoint never makes or changes a report everybody can read. Its roles
+    # left out (the definition's default is "All"), empty or blank (the engine opens a report with no reader to all) are
+    # refused before any lock or intent, for a new report as for an update, as the plan path refuses a report with none.
+    door = kwargs.get("refuse_unowned_report") is True
+    if door and not ("roles" in rd.model_fields_set and any(isinstance(r, str) and r.strip() for r in rd.roles)):
+        logger.warning("report deployment %s refused before any lock: no reader role (%s)", deployment_id, doctype)
+        return {
+            "deployment_id": deployment_id,
+            "status": "REJECTED",
+            "success": False,
+            "stage": "VALIDATE",
+            "disposition": "INVALID_REPORT_DEFINITION",
+            "reason_code": "invalid_report_definition",
+            "reason": "The report definition names no reader role; nothing was written.",
+            "doctype": doctype,
+            "report_name": rd.report_name,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
+    # Slice E (#1120 point 5): every outcome the door stores after its intent names the signed-in user; answers do not.
+    requested_by = {"requested_by": signed_in_user(frappe)} if door else {}
+
     # Step 3: Site-scoped idempotency lock, then the target lock (both <= 64 chars, §7.2), a fresh read view
     # after them, and a lookup that fails blocks (CE-SEC-011: the single-field path's discipline).
     lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
@@ -574,9 +616,8 @@ def execute_report_deployment(
                 raise IdempotencyConflictError(
                     f"IDEMPOTENCY_CONFLICT: Key '{idempotency_key}' was already used with a different payload."
                 )
-            cached_outcome = dict(existing["outcome"])
-            cached_outcome.pop("reverted_by", None)  # a later revert's user is not told to a retry (#979 Low 15)
-            cached_outcome.pop("failed_revert", None)  # nor a failed revert's user and time (#1127 round 2 N1)
+            # no user is told to a retry: the door's, nor a later revert's (#979 Low 15, #1127 round 2 N1, slice E)
+            cached_outcome = _untold(dict(existing["outcome"]))
             cached_outcome["execution_time_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
             return cached_outcome
 
@@ -792,7 +833,11 @@ def execute_report_deployment(
             return engine_refusal(TIMEOUT_NOT_EFFECTIVE, deployment_id, "LOCK_TIMEOUT_NOT_EFFECTIVE", start_time,
                                   doctype=doctype)
 
-        # Fail-closed prepare audit
+        # Fail-closed prepare audit. Slice E: the door's intent row names its user (`_insert_audit_row`; in memory the
+        # record keeps it), so a crash or a lost final record before its outcome still says who.
+        if requested_by.get("requested_by"):
+            prepare_record["requested_by"] = requested_by["requested_by"]
+            db.intent_requested_by = requested_by["requested_by"]
         try:
             db.persist_prepare_and_audit_intent(prepare_record)
         except Exception:
@@ -895,10 +940,12 @@ def execute_report_deployment(
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
                 }
                 try:
-                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": outcome})
+                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash,
+                                                                       "outcome": {**outcome, **requested_by}})
                 except Exception:
                     logger.exception("finalization of %s failed after a refused write", deployment_id)
-                    outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+                    outcome = _untold(hold_failed_finalization(db, deployment_id, payload_hash,
+                                                               {**outcome, **requested_by}))
                 return outcome
 
         # Step 7: Create or update Report document
@@ -981,13 +1028,16 @@ def execute_report_deployment(
         try:
             db.persist_final_outcome_and_audit(
                 deployment_id,
-                {"payload_hash": payload_hash, "outcome": outcome, "baseline_snapshot": baseline_snapshot},
+                {"payload_hash": payload_hash, "outcome": {**outcome, **requested_by},
+                 "baseline_snapshot": baseline_snapshot},
             )
         except Exception:
             logger.exception("finalization of %s failed after the apply ran", deployment_id)
-            outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+            outcome = _untold(hold_failed_finalization(db, deployment_id, payload_hash, {**outcome, **requested_by}))
 
         return outcome
 
     finally:
+        if requested_by.get("requested_by"):
+            db.intent_requested_by = None
         release_scoped_locks(db, held)

@@ -22,7 +22,7 @@ except ImportError:
     frappe = None
 
 from .property_setter_engine import FIELD_ORDER_PROPERTY, _refuse_options_on_virtual_field
-from .report_engine import ReportChangedSinceCheck, ReportWriteNotStarted, report_fingerprint
+from .report_engine import ReportChangedSinceCheck, ReportWriteNotStarted, report_fingerprint, signed_in_user
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
     acquire_scoped_locks,
@@ -50,7 +50,8 @@ REVERTIBLE_STATUSES = frozenset({"APPLIED"})
 
 # What the revert reads from the record, kept in its hold so the held row still says what it was (CE-SEC-016).
 _REVERT_CONTEXT_KEYS = ("deployment_type", "fieldname", "property_name", "property_type", "baseline_value",
-                        "baseline_snapshot", "report_name", "workflow_name", "written_report")
+                        "baseline_snapshot", "report_name", "workflow_name", "written_report",
+                        "requested_by")  # slice E: who made it, kept in the hold
 
 _HELD_REASONS = {
     "revert_in_progress": "A revert of this deployment started and did not finish; it is held for recovery.",
@@ -110,14 +111,15 @@ def inspection_failed(deployment_id: Any, start_time: float) -> Dict[str, Any]:
     }
 
 
-def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
+def _revert_hold(record: Dict[str, Any], reason_code: str, named: bool = False) -> Dict[str, Any]:
     """The RECOVERY_REQUIRED outcome that holds a deployment whose revert started: fixed text and the record's own
-    revert inputs only, never an exception's text."""
+    revert inputs only, never an exception's text. ``named`` (a report revert; slice E, #1120 point 1): it also names the
+    signed-in user who started it (`revert_started_by`), so a hold left by a failure or a crash says who."""
     prior = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
     kept = {k: record[k] for k in _REVERT_CONTEXT_KEYS if record.get(k) is not None}
     return {**prior, **kept, "status": "RECOVERY_REQUIRED", "success": False, "stage": "REVERT", "disposition": "REVERT_HELD",
             "reason_code": reason_code, "reason": _HELD_REASONS[reason_code],
-            "held_from_status": record.get("status")}
+            "held_from_status": record.get("status"), **({"revert_started_by": _session_user()} if named else {})}
 
 
 def _report_name(record: Dict[str, Any]) -> Any:
@@ -198,11 +200,17 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
 
 def _session_user() -> Optional[str]:
     """The signed-in user of the server session, or ``None`` (#979 Low 15). Never taken from the request."""
+    return signed_in_user(frappe)
+
+
+def _stored_outcome(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The deployment's stored outcome as read under the lock (its text column, else the in-memory dict), or None."""
+    original = record.get("outcome_json")
     try:
-        user = getattr(getattr(frappe, "session", None), "user", None) if frappe else None
-    except Exception:
-        user = None
-    return user if isinstance(user, str) and user else None
+        original = json.loads(original) if isinstance(original, str) else record.get("outcome")
+    except ValueError:
+        original = None
+    return original if isinstance(original, dict) else None
 
 
 def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str, code: str) -> bool:
@@ -594,7 +602,7 @@ def execute_rollback(
         if not callable(persist):
             return engine_refusal(HOLD_NOT_RECORDED, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
         try:
-            persist(deployment_id, {"outcome": _revert_hold(record, "revert_in_progress")})
+            persist(deployment_id, {"outcome": _revert_hold(record, "revert_in_progress", is_report)})
         except Exception:
             logger.exception("could not record the revert hold for %s", deployment_id)
             settled = settle_apply(db, failed=True)
@@ -653,7 +661,10 @@ def execute_rollback(
             # keeps the version it took back and the signed-in user who did it (never a caller's value).
             progress = "finalize"
             stored = {**outcome, "written_report": written} if disposition == "REPORT_DISABLED" and written else outcome
-            persist(deployment_id, {"outcome": {**stored, "taken_back_report": written, "reverted_by": _session_user()}})
+            # Slice E: it also keeps who made the change (`requested_by`, #1120 point 1).
+            maker = (_stored_outcome(record) or {}).get("requested_by")
+            persist(deployment_id, {"outcome": {**stored, **({"requested_by": maker} if maker else {}),
+                                                "taken_back_report": written, "reverted_by": _session_user()}})
 
             return outcome
 
@@ -834,7 +845,7 @@ def execute_rollback(
             return cleared
         else:
             try:
-                persist(deployment_id, {"outcome": _revert_hold(record, code)})
+                persist(deployment_id, {"outcome": _revert_hold(record, code, is_report)})
             except Exception:
                 # The UPDATE may have been sent before the failure: it is rolled back before the lock is released,
                 # and a session that cannot roll it back is discarded (CE-SEC-016 review). The hold committed before

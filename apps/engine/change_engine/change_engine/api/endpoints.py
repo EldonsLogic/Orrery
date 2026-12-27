@@ -1483,7 +1483,20 @@ class FrappeDeploymentAdapter:
         self, *, name: str, deployment_id: str, idempotency_key: str, payload_hash: str, site_id: str,
         doctype: str, fieldname: str, base_revision_hash: str, blob: str, status: str, sql: Any = None,
     ) -> None:
-        """A strict INSERT (no upsert) into the audit table; the caller commits."""
+        """A strict INSERT (no upsert) into the audit table; the caller commits. BPL-033 slice E: while the direct report
+        door names its signed-in user (`intent_requested_by`, set by the report engine around its intent only), the main
+        row also gets the held answer with that user as its outcome, so an intent left by a crash, a discarded session or
+        a lost final record still says who (a replay drops the user); every other row is written as before."""
+        user = getattr(self, "intent_requested_by", None)
+        if isinstance(user, str) and user and "#" not in name:
+            (sql or self._frappe.db.sql)(f"""
+                INSERT INTO `{self.audit_table}` (
+                    name, deployment_id, idempotency_key, payload_hash, site_id, doctype,
+                    fieldname, base_revision_hash, ddl_plan_statements, status, created_at, updated_at, outcome_json
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(6), NOW(6), %s)
+            """, (name, deployment_id, idempotency_key, payload_hash, site_id, doctype, fieldname,
+                  base_revision_hash, blob, status, json.dumps({**self._hold_outcome(), "requested_by": user})))
+            return
         (sql or self._frappe.db.sql)(f"""
             INSERT INTO `{self.audit_table}` (
                 name, deployment_id, idempotency_key, payload_hash, site_id, doctype,

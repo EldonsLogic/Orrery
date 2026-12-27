@@ -222,6 +222,14 @@ def drafts(defn, grant, rows, **kw):
     return build_drafts(defn, grant, invoices, customers, **args)
 
 
+@pytest.mark.parametrize("name", ["", " \n ", "\u200f", "--", None, 7])
+def test_a_customer_without_a_readable_name_gets_no_letter(defn, grant, rows, name):
+    invoices, customers = rows
+    unnamed = {cid: c | {"customer_name": name} for cid, c in customers.items()}
+    run = drafts(defn, grant, (invoices, unnamed))
+    assert run.drafts == () and "customer_unnamed" in {why for _, why in run.skipped}
+
+
 def test_overdue_drafts_numbers_from_code(defn, grant, rows):
     r = drafts(defn, grant, rows)
     got = [(d["invoice"], d["days_overdue"], d["amount"], d["currency"], d["locale"]) for d in r.drafts]

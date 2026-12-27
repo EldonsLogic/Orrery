@@ -424,13 +424,15 @@ def _waiting_rows(ctx, ev, dkey):
 
 
 def _end_waits(ctx, ev, dkey):
-    """The event is applied: its own rows end, under any key, and so do those of the same event under another id.
+    """The event was answered: the waits it stands for end, under every key held now and under whatever event id.
 
-    A row of another id under a key that is lost stays: nobody can compare its address (gate.settled_waits).
+    A wait stays if it is for another address, or under a key that is lost, as nobody can compare its address then
+    (the list still decides for the address it was applied to: gate.settled_waits). It also stays if an event that
+    happened later waits in it: a late, older one says nothing about that one, and may have written no entry.
     """
-    here = _waiting_rows(ctx, ev, dkey).values()
-    for key, row in ctx["store"].items("events_waiting_for_key"):
-        if key in here or (key[0], row["dedupKey"], row["type"]) == (ctx["tenant"], dkey, ev["type"]):
+    for key in _waiting_rows(ctx, ev, dkey).values():
+        row = ctx["store"].get("events_waiting_for_key", key)
+        if row is not None and ev["occurred"] is not None and row["occurred"] <= ev["occurred"]:
             ctx["store"].release("events_waiting_for_key", key, row)  # not one a delivery has written since
 
 
@@ -558,6 +560,7 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     When the keys change, the row for the new key takes over ``since``, the time of the first delivery, and ``closed``,
     that this event counted already. A row under a key that is lost stays, as nobody can compare its address. ``seen``
     is the last delivery that counted: an entry made before it does not answer for this row (gate.settled_waits).
+    ``occurred`` is the time of the newest event that waits in the row: an older one does not end it (_end_waits).
     """
     store, tenant, current = ctx["store"], ctx["tenant"], ctx["store"].get("hash_key_current", ctx["tenant"])
     rows = _waiting_rows(ctx, ev, dkey)
@@ -566,8 +569,9 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
     counts = closed or ev["type"] in REVOKES or any(same_address(m, a) for m in mailed for a in ev["recipients"])
     for (v, hashed), key in rows.items():
         if v == version:
-            row = {"at": since, "seen": ctx["now"], "state": "active" if counts else "unproved", "addressHash": hashed,
-                   "addressHashKeyId": v, "type": ev["type"], "dedupKey": dkey,
+            row = {"at": since, "seen": ctx["now"], "occurred": ev["occurred"],
+                   "state": "active" if counts else "unproved", "addressHash": hashed, "addressHashKeyId": v,
+                   "type": ev["type"], "dedupKey": dkey,
                    "scope": REVOKES.get(ev["type"], ("hard_bounce", "all", None))[1],
                    "mail": mail_ref(ctx["connection"], ev["providerMessageId"] or dkey)}
             audit = {"event": "email.webhook_event", "tenantId": tenant, "connectionRef": ctx["connection"],
@@ -575,10 +579,12 @@ def _keep_open(ctx, ev, dkey, gone, since, closed):
                      "waitingKey": key[1], "addressHashKeyId": v,
                      "addressHashKeyIds": sorted({c.get("addressHashKeyId") for c in gone}, key=str), "alert": True}
             store.append_once("audit", audit, "events_waiting_for_key", key, row)
-            if counts:
-                if store.get("events_waiting_for_key", key)["state"] != "active":  # it did not count until now
-                    store.append("audit", dict(audit, code="optout_wait_counts"))
-                store.put("events_waiting_for_key", key, row)
+            old = store.get("events_waiting_for_key", key) or row
+            if counts and old["state"] != "active":  # it did not count until now
+                store.append("audit", dict(audit, code="optout_wait_counts"))
+            new = dict(row if counts else old, occurred=max(old["occurred"], ev["occurred"]))
+            if not store.claim("events_waiting_for_key", key, new, lambda found: found == old):
+                raise Retry()  # another delivery wrote it meanwhile: this one comes again
     if version is not None:
         store.release("events_waiting_for_key", rows[None, None])
 

@@ -126,6 +126,14 @@ def action_statement(op, schedule_id, request_id, **refs) -> str:
     return digest(canonical({"op": f"{op}_approval", "schedule": schedule_id, "requestId": request_id, **refs}))
 
 
+def emergency_statement(tenant_id, country, from_version, to_version, reason_ref, approval_ref, request_id) -> str:
+    """The digest a founder's step-up approves for a roll-back without a schedule (Q-948): one company, one market, both
+    versions, one request."""
+    return digest(canonical({"op": "emergency_rollback_approval", "tenantId": tenant_id, "countryCode": country,
+                             "from": from_version, "to": to_version, "reasonRef": reason_ref,
+                             "approvalRef": approval_ref, "requestId": request_id}))
+
+
 def founder_rollback(stored: dict) -> dict:
     """Exactly the five fields the pin contract takes, from the schedule's roll-back record."""
     return {k: stored[k] for k in FOUNDER_ROLLBACK}
@@ -134,16 +142,17 @@ def founder_rollback(stored: dict) -> dict:
 def approval_refusal(s, schedule_id, *, stepups, trusted):
     """None when schedule `s` holds a founder approval given for this schedule and unchanged since, else a code. The
     statement is computed again from the record and compared with what the step-up service says this founder's step-up
-    was spent on, never with the record's own `statementDigest`: whoever changes the record can change that too."""
+    was spent on, never with the record's own `statementDigest`: whoever changes the record can change that too.
+    `approval_invalid` says one thing only: a founder gave this approval, and is no longer a founder (Q-947)."""
     a = s.get("rollback") if isinstance(s, dict) else None
     if not isinstance(a, dict) or a.get("kind") != "founder_rollback" or not all(
             isinstance(a.get(k), str) for k in (*FOUNDER_ROLLBACK, "requestId")):
         return "approval_missing"
-    if not trusted.founder_login(a["approvedBy"]):
-        return "approval_invalid"
     statement = action_statement("rollback", schedule_id, a["requestId"], reasonRef=a["reasonRef"],
                                  approvalRef=a["ref"])
-    return None if stepups.spent_on(a["stepUpRef"], a["approvedBy"]) == statement else "approval_not_bound"
+    if stepups.spent_on(a["stepUpRef"], a["approvedBy"]) != statement:
+        return "approval_not_bound"
+    return None if trusted.founder_login(a["approvedBy"]) else "approval_invalid"
 
 
 def move_refusal(s, approval, *, tenant_id, country, to_version, expected_version):
@@ -158,3 +167,15 @@ def move_refusal(s, approval, *, tenant_id, country, to_version, expected_versio
     if s.get("state") == "held":
         return "rollback_held"
     return "approval_used" if s.get("state") != "rolling_back" or m["status"] == "rolled_back" else None
+
+
+def open_schedule_refusal(s, leaves):
+    """Code or None: may a company leave version `leaves` without a schedule while `s` is its market's open one? Not
+    while `s` still moves companies to that version: it would count the company as tested, or move it forward again. A
+    roll-back that runs or holds is no obstacle, unless a person has put the hold on it. Asked by `emergency.py`, and by
+    the pin store again inside the write."""
+    if s["targetVersion"] != leaves or s["state"] == "rolling_back":
+        return None
+    if s["state"] != "held" or s.get("heldFrom") != "rolling_back":
+        return "in_open_schedule"
+    return "rollback_held" if s.get("holdReason") == "staff" else None

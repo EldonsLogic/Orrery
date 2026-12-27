@@ -6,7 +6,8 @@ and S and the 5.3 guard (`admission.py`); slice 2b-2 adds path R, the buffer and
 mirror, the in-flight cap and the FIFO writer lock (`ledger.py`); slice 2b-3 adds path S before the lock
 (`security.py`), the 60 s aggregates (`aggregates.py`) and the 4.8 stops (`stops.py`); slice 2b-4 adds recovery step 5
 (`store.py`); slice 2b-5 adds step 7, path X and TX11 (`reconcile.py`); slice 2b-6b adds the read calls and the WAL
-truncation (`reads.py`); slice 2b-6c adds TX5 (`prune.py`) and the ids that the spool issues itself (Q-925, option (a)).
+truncation (`reads.py`); slice 2b-6c adds TX5 (`prune.py`) and the ids that the spool issues itself (Q-925, option (a));
+slice 2b-7 adds the retry of a failed TX2 (`outcomes.py`) and `report_confirmed` (`confirm.py`).
 Not built: TX10, the late file and a real store. This module is not wired into the edge
 gateway; the PLT-024 in-memory audit sink is unchanged.
 """
@@ -28,7 +29,7 @@ import uuid
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
     ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_SYMLINK, OPEN_ROW_RESERVED_UNITS,
-    OPEN_ROW_UNITS,
+    OPEN_ROW_UNITS, OUTCOME_RETRY_MIN_SECONDS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
     TEST_ENVIRONMENTS, UNKNOWN_AFTER_RESTART, UNRECORDED_PAGE_NS,
@@ -37,6 +38,7 @@ from .constants import (
 from .admission import PhysicalGuard, admit
 from .aggregates import AggregateLoop
 from .buffer import BufferWrites
+from .confirm import Confirmation
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, open_row_mac
 from .ledger import AuditIdsExhausted, FifoLock, Ledger
 from .recovery import (
@@ -52,6 +54,7 @@ from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
 from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
+from .outcomes import OutcomeRetry
 from .prune import Pruning
 from .stops import WriteStops
 from .store import AuditStore, StoreComparison
@@ -160,7 +163,7 @@ def _create_pinned(path: str) -> int:
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                ReadCalls, Pruning, SliceTwoWrites):
+                ReadCalls, Pruning, OutcomeRetry, Confirmation, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -210,6 +213,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._hook: Callable[[str], None] | None = None
         self._open_ids: tuple[str, ...] = ()
         self.receipt_rejected_total = 0  # 6.3: `rejected` and `conflict` receipts applied by TX5; under the mutex
+        self._kept: dict[str, Any] = {}  # 4.2: audit_id: `Kept`, in arrival order; under the mutex (`outcomes.py`)
+        self._kept_failed: set[str] = set()  # the kept outcomes that failed at least once; under the mutex
+        self._kept_due, self._kept_delay = 0.0, OUTCOME_RETRY_MIN_SECONDS  # the next retry; under the mutex
+        self._init_confirmation()  # 6.5: nothing counts as confirmed in a new run (`confirm.py`)
 
     # ------------------------------------------------------------------ start
     @classmethod
@@ -735,15 +742,20 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """TX2: close the open row with the real outcome. Returns its `seq`.
 
         Identity, tenant and route fields come from the verified open row, never from the caller. An absent row,
-        a bad `row_mac` or a broken binding fails the file closed (F4; the late path TX10 is slice 2).
+        a bad `row_mac` or a broken binding fails the file closed (F4; the late path TX10 is slice 2). One attempt,
+        and any failure is raised: the wiring calls `record_outcome` (4.2), which keeps and retries. Refused for an id
+        whose outcome `record_outcome` keeps, checked under the writer lock, so the two never both write.
         """
         self._check_audit_id(audit_id)
-        fields = rows.outcome_fields(outcome)
-        if fields.get("reason") == UNKNOWN_AFTER_RESTART:
-            raise RecordRefused("unknown_after_restart is written by recovery only")
-        return self._transaction(
-            "tx2", lambda conn: self._close_open_row(conn, audit_id, lambda intent: fields, recovery=False)
-        )
+        fields = self._tx2_fields(outcome)
+
+        def tx2(conn: sqlite3.Connection) -> int:
+            with self._ledger.mutex:
+                if audit_id in self._kept:
+                    raise RecordRefused(f"an outcome for audit_id {audit_id!r} is already kept")
+            return self._close_open_row(conn, audit_id, lambda intent: fields, recovery=False)
+
+        return self._transaction("tx2", tx2)
 
     def _close_open_row(
         self,
@@ -752,8 +764,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         outcome_for: Callable[[Mapping[str, Any]], Mapping[str, Any]],
         *,
         recovery: bool,
+        ts: str | None = None,
     ) -> int:
-        """Shared by TX2 and TX6: verify the open row, append the outcome, delete the row, usage -1."""
+        """Shared by TX2 and TX6: verify the open row, append the outcome, delete the row, usage -1. `ts`: when a
+        retried TX2 first began (4.2); else now."""
         row = conn.execute(
             "SELECT audit_id, seq, tenant_id, key_id, chain, intent_body, reserved_units, row_mac "
             "FROM open_intents WHERE audit_id = ?",
@@ -783,7 +797,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
         head_seq, head_chain, key_id = self._head(conn)
         seq = head_seq + 1
-        body = self._outcome_body(intent, audit_id, row["tenant_id"], seq, key_id, outcome_for(intent))
+        body = self._outcome_body(intent, audit_id, row["tenant_id"], seq, key_id, outcome_for(intent), ts)
         k_chain, _ = self._ring.derived(key_id)
         chain = chain_next(k_chain, head_chain, body)
         self._insert_record(conn, seq, "outcome", audit_id, row["tenant_id"], key_id, chain, body)
@@ -874,7 +888,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             # Settled only if the file still serves after the look, so no other error can undo a commit that stands.
             try:
                 self._check_main_file(name)
-            except SpoolNotServing:
+            except SpoolNotServing as exc:
+                exc.after_commit = True  # slice 2b-7: committed in the file opened at start; TX2 must not hold it
                 raise
             except SpoolError:  # not to be looked at: paged once (L3); the commit stands, the next write refuses
                 pass
@@ -908,12 +923,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _outcome_body(
         self, intent: Mapping[str, Any], audit_id: str, tenant_id: str, seq: int, key_id: str,
-        outcome: Mapping[str, Any],
+        outcome: Mapping[str, Any], ts: str | None = None,
     ) -> bytes:
         """Outcome bytes for TX2 and TX6: identity and route fields from the intent, then the outcome fields."""
         record = {k: intent[k] for k in IDENTITY_FIELDS + ROUTE_FIELDS if k in intent}
         record.update(outcome)
         record.update(self._spool_fields(seq, key_id, "outcome", audit_id, tenant_id))
+        if ts is not None:
+            record["ts"] = ts
         return self._encode(record)
 
     def _spool_fields(self, seq: int, key_id: str, phase: str, audit_id: str | None, tenant_id: str,
@@ -950,6 +967,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         with self._ledger.mutex:
             self.state, self.reason = state, reason
             buffer_page = self._settle_buffer_of_stopped_file()
+            held = len(self._kept)  # 4.2 F4: no longer retried; held for the late file (TX10, slice 2)
         conn, self._conn = self._conn, None
         if conn is not None:
             try:
@@ -961,13 +979,16 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._page(state, reason)
         if buffer_page is not None:
             self._page(*buffer_page)
+        if held:
+            self._page("outcomes_held", f"{self.stream}: {held} outcomes in memory only")
 
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
     def close(self) -> None:
-        """Flush what is buffered for at most 30 s, then close. Records left over are paged and counted as dropped:
-        TX10, which would save them in the late file, is not built.
+        """Flush what is buffered and retry the kept outcomes for at most 30 s, then close. Records left over are paged
+        and counted as dropped, and outcomes left over are paged (their open rows stay for TX6): TX10, which would save
+        them in the late file, is not built.
 
         While this writer still holds the file lock, each marker that could not be written is tried once more, except in
         a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the check of
@@ -1011,6 +1032,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 lost = len(self._ledger.buffer) if self._lock_fd is not None else 0  # counted by the first close only
                 self.audit_drop_count += lost
                 counts = (self._ledger.refused - self._ledger.written).total() if self._lock_fd is not None else 0
+                left = len(self._kept) if self._lock_fd is not None else 0  # 7.2: their rows stay open for TX6
                 if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
                     unwritten = dict(self._ledger.unwritten_markers)
             self._lock_fd = None
@@ -1018,6 +1040,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were never written")
         if counts:
             self._page("refusal_counts_lost", f"{self.stream}: {counts} refusals are in no aggregate")
+        if left:
+            self._page("outcomes_lost", f"{self.stream}: {left} outcomes were never written; their rows stay open")
         for suffix, reason in unwritten.items():
             self._page("marker_unwritten_at_close", f"{self.stream}: {suffix[1:]}: {reason}")
         if main_file is not None:

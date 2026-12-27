@@ -27,3 +27,7 @@ A UAE credit or debit note now gets the invoice's VAT account, VAT row and rate 
 - M1 (tax): the gap is named, not built. A signed note is judged on the rate table, never on its original's VAT, so a note with no VAT row or at 0 % posts. ADR-0178 and the compliance doc now say so as OPEN, with the accountant question. The line-by-line comparison is the next slice.
 - L1: tests for every original being judged, a debit-note original, the account number in the message, a note as a dict, and UNTYPED, OTHER_TAX and UNAVAILABLE on a note. Each was proved red by a one-line breakage in a scratch copy.
 - L2, L3, L5: the words now match the code: what is read and when, the full cases of the two refusal codes (English and Arabic, Arabic still unreviewed), and which ADR-0148 lines are amended. L4 and L6 are answered in the result, with no code change.
+
+## Fix-check (Claude Sonnet 5.5, read-only) at `32d72dc0`
+- PASS (RULES 42): every finding of round 1 is closed, 11 breakages turned a named test red, 817 tests passed. One new Low on words, ADR-0178 point 2: corrected in the commit that follows (Claude Opus 5.6, words only).
+- For the next slice: nothing in code stops the rate file from being signed while the OPEN item stands; the file the signer opens needs a pointer or a test.

@@ -55,7 +55,7 @@ def test_waiting_streams_hold_no_worker_thread(make):
     async def run():
         tasks = [asyncio.create_task(consume(r)) for r in responses]
         await until(lambda: len(pinged) >= n)
-        workers = len(cfg.executor()._threads)  # every thread this stream's pool ever started
+        workers = len(cfg.steps._pool._threads)  # every thread this stream's pool ever started
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

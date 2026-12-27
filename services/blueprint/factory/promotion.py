@@ -8,11 +8,12 @@ candidates root outside the repo, never `components/` or the library. Fail close
 - the reviewer is not the requester, compared after NFKC, trimming and casefold; the requester comes from the trusted
   `drafted` audit record (looked up by the caller in the audit store), never from `draft.json`, which sits in the
   writable sandbox and must equal that record;
+- the reviewer is a third person: neither of the two who approved the request (Q-420), read from the sealed record;
 - the review names the manifest and file hashes the reviewer saw; the draft is copied once into a fresh folder with
   `scan.copy_component` (no symlinks, special files or traversal), hashed there, and that same copy is moved into
   place, so a change after review (an edited, added or removed file) is refused and nothing is copied blindly;
-- the approval behind the draft is read again from the host's BPL-016 store just before the `pending` record and it
-  must be the one the draft names (`PRM-009`); the copy of it in the audit record is never enough;
+- the approval behind the draft is read again from the host's BPL-016 store just before the `pending` record, just before
+  the move and right after it, and it must be the one the draft names (`PRM-009`); the copy of it in the audit record is never enough;
 - order: a `pending` audit record before anything is placed, then the move, then the final `candidate` record; if the
   sink fails the candidate is removed; if the sink is down altogether, `promote()` raises.
 A draft is promoted at most once per candidates root: an existing target is refused before the move, and the move
@@ -31,17 +32,19 @@ import secrets
 import shutil
 import stat
 import time
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from component_request import ComponentRequests
 
-from .drafting import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _no_duplicates, _raise, _safe, _sha,
-                       approved_record, check_now, record_version)
+from .approval import (CLOCK_RE, DELEGATION_KEYS, REPO, STAFF_REALM, Refused, _raise, _safe, approved_record, check_now,
+                       person, record_version)
+from .drafting import COMPONENT, TESTS, _sha
 from .errors import FacError
+from .labels import labels_for
 from .scan import copy_component
+from .vet import _no_duplicates
 
 (NO_REVIEWER, SELF_REVIEW, CHANGED, NOT_FOUND, EXISTS, SANDBOX, INVALID, INTERNAL, NO_APPROVAL) = (
     f"PRM-{i:03d}" for i in range(1, 10))
@@ -62,15 +65,10 @@ class Outcome:
     record: dict
     candidate_dir: Path | None = None
 
-
-def _norm(actor) -> str:
-    """NFKC, invisible (Cf) characters dropped, trimmed, casefolded, then NFKC again (dropping a character can leave a
-    sequence that composes): near-identical ids compare equal."""
-    if not isinstance(actor, str):
-        return ""
-    s = unicodedata.normalize("NFKC", actor)
-    s = "".join(c for c in s if unicodedata.category(c) != "Cf").strip().casefold()
-    return unicodedata.normalize("NFKC", s)
+    @property
+    def labels(self) -> dict:
+        """What to show: {"en": ..., "ar": ...}, the problem and the way out."""
+        return labels_for(self.status, self.code, self.reason)
 
 
 def manifest_sha(component: Path) -> str:
@@ -134,7 +132,8 @@ def _sweep(root: Path) -> None:
 @dataclass
 class Promoter:
     """`principal` is the verified reviewer identity the host builds from live claims. `drafted(name)` returns the final
-    `drafted` audit record of that draft from the audit store (None if unknown). `audit` receives one record per
+    `drafted` audit record of that draft from the audit store (None if unknown, or if a later record of the same
+    `call_id` refused it). `audit` receives one record per
     outcome. `source` is the host's BPL-016 store, as for the drafter. The host builds one Promoter per request from live
     claims, so staff and MFA status are current.
     A consumer trusts a candidate only when the latest `factory.promotion` record of the draft is `candidate`: a sink
@@ -157,10 +156,12 @@ class Promoter:
         if any(d["approved_record"].get(k) != want[k] for k in APPROVAL_KEYS) \
                 or name.rsplit("-", 1)[0] != f"crq_{live['request_key']}":
             raise Refused(NO_APPROVAL, "approval_not_for_this_draft")
+        if person(self.principal["actor_id"]) in {person(a) for a in want["approved_by"]}:
+            raise Refused(SELF_REVIEW, "reviewer_is_approver")
 
     def promote(self, review, now: str) -> Outcome:
         p = self.principal if isinstance(self.principal, dict) else {}
-        rec = {"type": "factory.promotion", "at": _safe(now, CLOCK_RE), "draft": None, "record_id": None, "approved_record": None,
+        rec = {"type": "factory.promotion", "at": _safe(now, CLOCK_RE), "draft": None, "part": None, "record_id": None, "approved_record": None,
                "request_id": None, "component_id": None,
                "requester": None, "reviewer": None, "reviewer_role": None, "reviewer_tenant_id": None, "manifest_sha256": None,
                "files_sha256": None, "candidate_dir": None, "promoted": False, "level": "draft", "hits": []}
@@ -168,7 +169,7 @@ class Promoter:
         try:
             rec.update(reviewer=p.get("actor_id") if isinstance(p.get("actor_id"), str) else None,
                        reviewer_tenant_id=p.get("tenant_id") if isinstance(p.get("tenant_id"), str) else None)
-            if not _norm(p.get("actor_id")) or p.get("realm") != STAFF_REALM or p.get("actor_kind") != "user" \
+            if not person(p.get("actor_id")) or p.get("realm") != STAFF_REALM or p.get("actor_kind") != "user" \
                     or p.get("mfa_satisfied") is not True or any(p.get(k) is not None for k in DELEGATION_KEYS):
                 raise Refused(NO_REVIEWER, "verified_staff_reviewer_required")
             roles = p.get("role_ids")
@@ -185,15 +186,16 @@ class Promoter:
             d = self.drafted(name)
             if not isinstance(d, dict) or d.get("type") != "factory.draft" or d.get("status") != "draft" \
                     or d.get("outcome") != "drafted" or not isinstance(d.get("draft_dir"), str) \
-                    or Path(d["draft_dir"]).name != name or not _norm(d.get("requester")) \
+                    or d.get("part") not in (COMPONENT.name, TESTS.name) \
+                    or Path(d["draft_dir"]).name != name or not person(d.get("requester")) \
                     or not all(isinstance(d.get(k), str) for k in ("manifest_sha256", "files_sha256", "record_id")) \
                     or not isinstance(d.get("approved_record"), dict) or d["approved_record"].get("id") != d["record_id"]:
                 raise Refused(NOT_FOUND, "no_drafted_record")
-            rec.update(record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
+            rec.update(part=d["part"], record_id=d.get("record_id"), approved_record=d.get("approved_record"),   # the approval behind the draft
                        request_id=d.get("request_id"), component_id=d.get("component_id"), requester=d["requester"],
                        manifest_sha256=d["manifest_sha256"], files_sha256=d["files_sha256"])
             check_now(now, d["at"], INVALID)
-            if _norm(p["actor_id"]) == _norm(d["requester"]):
+            if person(p["actor_id"]) == person(d["requester"]):
                 raise Refused(SELF_REVIEW, "reviewer_is_requester")
             if (review["manifest_sha256"], review["files_sha256"]) != (d["manifest_sha256"], d["files_sha256"]):
                 raise Refused(CHANGED, "review_not_for_this_draft")
@@ -236,6 +238,7 @@ class Promoter:
             except OSError:
                 raise Refused(EXISTS, "already_promoted")
             tmp, placed = None, final
+            self._check_approval(d, name)               # once it is in place: a change just before the move takes it back
             self.audit(copy.deepcopy(rec))              # a failing sink removes the candidate (finally below)
             placed = None
             return Outcome("promoted", None, None, rec, final)

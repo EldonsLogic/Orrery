@@ -13,12 +13,13 @@ import unittest
 from datetime import date
 
 from change_engine.print_formats import uae_invoice_facts as facts
+from change_engine.print_formats import uae_note_compare as compare
 from change_engine.print_formats import uae_vat_account as account
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.print_formats.uae_vat_rates import UNAVAILABLE
 from change_engine.tests import test_cmp_046_vat_rate_print as print_tests
 from change_engine.tests.test_cmp_046_draft_warning import NEW_VAT, _two_numbers_site
-from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, _item, _record, _vat_row
+from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, VAT_ACCOUNT, _item, _record, _vat_row
 from change_engine.tests.test_cmp_046_vat_rate_file import (
     period,
     signed_account_copy,
@@ -42,23 +43,65 @@ def tearDownModule():
 
 def _original(name="SYNTH-AE-1", **changes):
     return {"name": name, "docstatus": 1, "company": "Synthetic Co", "customer": "CUST", "is_return": 0,
-            "is_debit_note": 0, SUPPLY: "2026-12-08", **changes}
+            "is_debit_note": 0, SUPPLY: "2026-12-08", "return_against": None, "currency": "AED",
+            "conversion_rate": 1.0, "net_total": 200.0, "grand_total": 210.0, **changes}
 
 
-def _books(engine, invoices=(), lines=None, country="United Arab Emirates", broken=False):
-    """``engine`` with Sales Invoice and Sales Invoice Item records; ``broken``: every such read fails.
-    ``engine.reads`` lists every record read by ``get_value``, the Company's country included."""
-    held, engine.reads = {row["name"]: row for row in invoices}, []
+def _line(name="L1", parent="SYNTH-AE-1", **changes):
+    """A stored invoice line (``Sales Invoice Item``); a note's line names one in ``sales_invoice_item``."""
+    return {"name": name, "parent": parent, "parenttype": "Sales Invoice", "item_code": "ITEM-1",
+            "item_tax_rate": None, "stock_qty": 2.0, "net_amount": 200.0, "sales_invoice_item": None, **changes}
 
-    def get_value(doctype, name, field, as_dict=False):
+
+def _tax(parent="SYNTH-AE-1", rate=5.0, amount=10.0, **changes):
+    """A stored VAT row (``Sales Taxes and Charges``) on the synthetic VAT account."""
+    return {"parent": parent, "parenttype": "Sales Invoice", "account_head": VAT_ACCOUNT,
+            "charge_type": "On Net Total", "rate": rate, "tax_amount": amount,
+            "tax_amount_after_discount_amount": amount, **changes}
+
+
+def _matches(row, filters):
+    return all(row.get(key) in want[1] if isinstance(want, list) and want[:1] == ["in"] else row.get(key) == want
+               for key, want in filters.items())
+
+
+def _books(engine, invoices=(), lines=None, country="United Arab Emirates", broken=False, taxes=None, precision=2):
+    """``engine`` with stored invoices, their lines and tax rows; ``broken``: every such read fails.
+    Each original has one line, ``L1`` for SYNTH-AE-1 and ``L-<name>`` otherwise, and one 5 % VAT row;
+    ``lines`` (name -> line, filled from ``_line``) adds lines or replaces them, ``taxes`` all tax rows.
+    ``engine.reads`` lists every record read: ``get_value`` as (doctype, name),
+    ``get_values`` as (doctype, filters, for_update), ``get_precision`` as ("precision", field)."""
+    invoices = list(invoices)
+    held = {row["name"]: row for row in invoices}
+    known = {("L1" if row["name"] == "SYNTH-AE-1" else f"L-{row['name']}"): {"parent": row["name"]}
+             for row in invoices if not (row.get("is_return") or row.get("is_debit_note"))}
+    stored_lines = {name: _line(name, **row) for name, row in {**known, **(lines or {})}.items()}
+    stored_taxes = list(taxes) if taxes is not None else [
+        _tax(row["name"]) for row in invoices if not (row.get("is_return") or row.get("is_debit_note"))]
+    engine.reads = []
+    tables = {"Sales Invoice": lambda: list(held.values()), "Sales Invoice Item": lambda: list(stored_lines.values()),
+              "Sales Taxes and Charges": lambda: stored_taxes}
+
+    def get_value(doctype, name, field, as_dict=False, for_update=False):
         engine.reads.append((doctype, name))
-        if doctype not in ("Sales Invoice", "Sales Invoice Item"):
+        if doctype not in tables:
             return country
         if broken:
             raise RuntimeError("read failed")
-        row = held.get(name) if doctype == "Sales Invoice" else (lines or {}).get(name)
+        row = held.get(name) if doctype == "Sales Invoice" else stored_lines.get(name)
         return dict(row) if row else None
-    engine.db.get_value = get_value
+
+    def get_values(doctype, filters, fields, as_dict=False, for_update=False):
+        engine.reads.append((doctype, tuple(sorted(filters)), for_update))
+        if broken or doctype not in tables:
+            raise RuntimeError("read failed")
+        return [{field: row.get(field) for field in fields} for row in tables[doctype]() if _matches(row, filters)]
+
+    def get_precision(doctype, field, currency=None):
+        engine.reads.append(("precision", field))
+        return precision
+    engine.db.get_value, engine.db.get_values, engine.get_precision = get_value, get_values, get_precision
+    engine.held, engine.lines, engine.taxes = held, stored_lines, stored_taxes
     return engine
 
 
@@ -66,12 +109,20 @@ def _engine(*invoices, **kw):
     return _books(print_tests._Engine(), invoices or (_original(),), **kw)
 
 
+def _credit_line(qty=-2.0, net=-200.0, link="L1", **changes):
+    return _item(qty=qty, stock_qty=qty, net_amount=net, sales_invoice_item=link, **changes)
+
+
 def _note(kind=None, rate=5.0, **changes):
-    """A credit note against SYNTH-AE-1: amounts negative, no date of supply of its own."""
+    """A credit note against SYNTH-AE-1 that takes back all of its one line (``L1``): amounts
+    negative, no date of supply of its own, in the original's currency and exchange rate. A debit
+    note (``is_debit_note`` alone) adds as much again: the same amounts, positive."""
+    kind = kind or KINDS[0]
+    sign = 1 if kind.get("is_debit_note") and not kind.get("is_return") else -1
     fields = {"name": "SYNTH-AE-CN-1", "return_against": "SYNTH-AE-1", SUPPLY: None, "posting_date": "2026-12-20",
-              "net_total": -200.0, "total_taxes_and_charges": -10.0, "grand_total": -210.0,
-              "items": [_item(qty=-2.0, net_amount=-200.0)],
-              "taxes": [_vat_row(rate, -2 * rate, tax_amount=-2 * rate)], **(kind or KINDS[0]), **changes}
+              "net_total": sign * 200.0, "total_taxes_and_charges": sign * 10.0, "grand_total": sign * 210.0,
+              "conversion_rate": 1.0, "items": [_credit_line(sign * 2.0, sign * 200.0)],
+              "taxes": [_vat_row(rate, sign * 2 * rate, tax_amount=sign * 2 * rate)], **kind, **changes}
     return print_tests.TestPostingComparesTheRateOnceTheFileIsReviewed._invoice(None, **fields)
 
 
@@ -120,11 +171,10 @@ class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
         fee = _record(rate=0.0, account_head="Freight - SC", charge_type="Actual", tax_amount=-20.0,
                       tax_amount_after_discount_amount=-20.0, description="Freight")
         cases = {  # name: (note, posts at 5 %)
-            "partial return": _note(items=[_item(qty=-1.0, net_amount=-100.0)], net_total=-100.0,
+            "partial return": _note(items=[_credit_line(-1.0, -100.0)], net_total=-100.0,
                                     total_taxes_and_charges=-5.0, grand_total=-105.0,
                                     taxes=[_vat_row(5.0, -5.0, tax_amount=-5.0)]),
             "negative amounts": _note(grand_total=-210.0),
-            "another currency": _note(currency="USD", conversion_rate=3.6725),
             "fee row beside the VAT": _note(taxes=[_vat_row(5.0, -10.0), fee]),
             "rounding": _note(rounding_adjustment=-0.01, grand_total=-210.01,
                               taxes=[_vat_row(5.0, -10.01)]),
@@ -134,6 +184,12 @@ class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
                 self.assertIsNone(_post(doc))
                 doc.taxes[0].rate = 15.0
                 self.assertIn(_words("uae_vat_rate_not_standard"), _post(doc) or "")
+
+    def test_another_currency_or_exchange_rate_than_the_original_is_refused(self):
+        # Turned (ADR-0179): a note in another currency than its original posted here before.
+        for changes in ({"currency": "USD", "conversion_rate": 3.6725}, {"conversion_rate": 1.1}):
+            with self.subTest(changes=changes):
+                self.assertIn(_words(compare.CURRENCY_DIFFERS), _post(_note(**changes)) or "")
 
     def test_a_tax_amount_typed_on_a_tax_account_is_refused_and_named(self):
         typed = _record(rate=0.0, account_head="VAT 5% - SC", charge_type="Actual", tax_amount=-30.0,
@@ -181,12 +237,12 @@ class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
     def test_each_reason(self):
         other = _original("SYNTH-AE-2", **{SUPPLY: "2026-12-01"})
         same = _original("SYNTH-AE-3", **{SUPPLY: date(2026, 12, 8)})  # the database gives a date
-        line = lambda ref: _item(qty=-1.0, net_amount=-100.0, sales_invoice_item=ref)
+        line = lambda ref: _credit_line(-1.0, -100.0, ref)
         lines = {"L2": {"parent": "SYNTH-AE-2", "parenttype": "Sales Invoice"},
                  "L3": {"parent": "SYNTH-AE-3", "parenttype": "Sales Invoice"},
                  "LP": {"parent": "SYNTH-AE-1", "parenttype": "POS Invoice"}}
         cases = [  # (name, invoices on the books, note changes, code)
-            ("names none", [_original()], {"return_against": None}, facts.NOTE_ORIGINAL_MISSING),
+            ("names none", [_original()], {"return_against": None, "items": [_item()]}, facts.NOTE_ORIGINAL_MISSING),
             ("not found", [], {}, facts.NOTE_ORIGINAL_UNUSABLE),
             ("draft", [_original(docstatus=0)], {}, facts.NOTE_ORIGINAL_UNUSABLE),
             ("cancelled", [_original(docstatus=2)], {}, facts.NOTE_ORIGINAL_UNUSABLE),
@@ -205,24 +261,26 @@ class TestANoteWithoutAUsableOriginalIsRefused(unittest.TestCase):
             with self.subTest(name=name):
                 words = _post(_note(**changes), _books(print_tests._Engine(), invoices, lines))
                 self.assertIn(_words(code), words or "")
-        self.assertIsNone(_post(_note(items=[_item(), line("L3")]),
-                                _books(print_tests._Engine(), [_original(), same], lines)))
+        # Turned (ADR-0179, one note for one invoice): two invoices with the same date now refuse.
+        several = _note(items=[_credit_line(-1.0, -100.0), line("L3")])
+        self.assertIn(_words(compare.ORIGINALS_SEVERAL),
+                      _post(several, _books(print_tests._Engine(), [_original(), same], lines)) or "")
         self.assertIsNone(_post(_note(return_against=None, items=[line("L3")]),  # every line linked
                                 _books(print_tests._Engine(), [same], lines)))
         self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), _post(_note(), _engine(broken=True)) or "")
 
     def test_every_original_is_judged_not_only_one(self):
         lines = {"L2": {"parent": "SYNTH-AE-2", "parenttype": "Sales Invoice"}}
-        two = {"items": [_item(), _item(qty=-1.0, net_amount=-100.0, sales_invoice_item="L2")]}
+        two = {"items": [_credit_line(-1.0, -100.0), _credit_line(-1.0, -100.0, "L2")]}
         for name, second in (("another company", {"company": "Other Co"}), ("another customer", {"customer": "CUST-2"}),
                              ("a debit note", {"is_debit_note": 1}), ("same date, usable", {})):
             with self.subTest(name=name):  # the same date as SYNTH-AE-1, so only the second's flaw refuses
                 words = _post(_note(**two), _books(print_tests._Engine(), [_original(), _original("SYNTH-AE-2",
                                                                                                     **second)], lines))
-                if second:
-                    self.assertIn(_words(facts.NOTE_ORIGINAL_UNUSABLE), words or "")
-                else:
-                    self.assertIsNone(words)
+                # Turned (ADR-0179): two usable invoices with the same date are refused too, as one note
+                # corrects one invoice.
+                code = facts.NOTE_ORIGINAL_UNUSABLE if second else compare.ORIGINALS_SEVERAL
+                self.assertIn(_words(code), words or "")
 
     def test_the_new_words_are_in_both_languages_and_name_no_engine(self):
         for code in NOTE_CODES:

@@ -23,8 +23,8 @@ Closes the open Medium of #1036: "what have we been invoiced that is unpaid" ask
 ## Checks
 - The 11,565 forms at 0192fe09b: 96 had a figure of the other side or of an open question, in 9 an AI could have picked one, and 9 had the bank balance. Now 0, 0 and 0. Right figures: 2,568 before, 2,673 now.
 - The 12,954 questions of the last round: the same figures as before. 2,566 sentences of the tests: only the two above lost theirs. 4,344 with one letter wrong: no change. None newly reaches an AI.
-- Rules taken out one at a time: each turns a test red.
-- `services/studio`: STUDIO tests pass. `check_docs`, `check_repo_hygiene`, `check_contracts`, `check_lanes`: clean.
+- Rules taken out one at a time: each turns a test red; those that had none at first got a sentence.
+- `services/studio` with main taken in: 5,125 tests pass. `check_docs`, `check_repo_hygiene`, `check_contracts`, `check_lanes`: clean.
 
 ## Limits
 - Open from the review of 26 December: an AI's pick of the other side is still the first button, without a figure (Low 2); a figure added later without an entry in the table of sides would be shown, only a test catches that (Low 3).

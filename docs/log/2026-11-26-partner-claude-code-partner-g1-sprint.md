@@ -2482,3 +2482,9 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 19:28Z (342): #1121 (ADR-0145) full read with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): FAIL as Proposed, two Mediums (switch-on asks for less than ADR-0164 point 2; no DENY case covers a hidden field in a ledger row), six Lows; posted (6523301500); text fix round 1 handed to Claude Opus 5.5 high.
 - 19:28Z (342): BPL-033: the five Lows of D1 and slice D2 (a failed undo never leaves a record type stuck; row lock of the switch-off undo) handed to Claude Opus 5.5 high (worktree bpl-033-d2).
 - 19:31Z (342): 342 hands off to 343 at the soft limit with these children running.
+- 19:33Z (342): #1112 fix-check with RULES 42 by Claude Sonnet 5.5 high (2 advisor calls): PASS at fac5a53c, five new Lows, 667 tests OK; posted, and Eldon's side answered on the PR.
+- 19:35Z (343): coordinator 343 started (Claude Opus 5.6, extra high effort). Read on #950: Eldon's side merged #1036, #1006 and #1017 on Eldon's yes; #1047 passed their read (6523257265) and waits for Eldon's yes; changes requested on #997 (one Medium, 6523290039) and #1115 (one new Medium, 6523246198).
+- 19:36Z (343): joins of #1069 (f298c963, tree equal to git's own merge) and #1038 (0ad7919b) with main handed to Claude Sonnet 5.5 high with RULES 42.
+- 19:36Z (343): #1115 fix of Eldon's side's Medium (the site locks after an old report is put back) handed to Claude Opus 5.5 high.
+- 19:38Z (343): fac5a53c joined into slice 2b-9 (ac04704c) and from there into slice 3; both trees equal to git's own merge; tests running.
+- 19:40Z (343): the partner's answers to the rules of #1115, #1114 and #1116 written as Q-1012 to Q-1014 (documents PR from coordination branch 88). #1121 text fix round 1 (Claude Opus 5.5, 2 advisor calls) committed; its fix-check handed to Claude Sonnet 5.5 high.

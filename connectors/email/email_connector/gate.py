@@ -116,6 +116,15 @@ def event_ref(dedup):
     return "eev_" + dedup[len("sha256:"):][:32]
 
 
+def same_event(one, other):
+    """Two deliveries of one event: the same event id and time, and the same mail unless one of them names none.
+
+    The id alone does not say so: it can come back with other content (webhook._content makes these records).
+    """
+    return (one["dedupKey"], one["occurred"]) == (other["dedupKey"], other["occurred"]) \
+        and (one["mail"] == other["mail"] or None in (one["mail"], other["mail"]))
+
+
 def _normalised(address):
     return address.strip().lower()
 
@@ -186,9 +195,13 @@ def suppressed(store, tenant, address, purpose):
 def settled_waits(store, tenant, waiting, listed, hashes):
     """The ``waiting`` rows that say nothing more about the address of ``hashes``, whatever key they stand under.
 
-    The same event, or one of the same type about the same mail, was applied to this address after the row's last
-    delivery: its entry on the list decides, with the lift of that entry. For any other address the row still counts.
-    The event id is compared too, as an event may name no mail, and then no delivery_event may say which one it was.
+    An entry of this very address and type decides instead, with its own lift, if it was made
+    - after the row's last delivery, about the same mail or event id (an event may name no mail, and then no
+      delivery_event may say which one it was), or
+    - for exactly what waits: a delivery was cut off after it wrote the entry, and the same event then waited again.
+      Then each event in the row has such an entry.
+    Anything else leaves the address closed. What an event of the same id did to another address, or was about another
+    mail or time, says nothing here. The two are compared here, as only here the address is known.
     """
     entries = [e for e in (listed if waiting else ())
                if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes]
@@ -199,8 +212,12 @@ def settled_waits(store, tenant, waiting, listed, hashes):
     applied += [(e["eventType"], mail_ref(e["connectionRef"], e["providerMessageId"]), entered[e["eventId"]])
                 for e in store.rows("delivery_events") + store.rows("unmatched_email_events")
                 if e.get("tenantId") == tenant and e.get("eventId") in entered]
-    return [w for w in waiting if any(w["type"] == etype and about in (w["mail"], event_ref(w["dedupKey"])) and w["seen"] <= at
-                                      for etype, about, at in applied)]
+    written_for = [(ENTERED_BY.get(e.get("reason")), store.get("entered_events", (tenant, e["suppressionId"]))) for e in entries]
+    return [w for w in waiting
+            if any(w["type"] == etype and about in (w["mail"], event_ref(w["dedupKey"])) and w["seen"] <= at
+                   for etype, about, at in applied)
+            or all(any(etype == w["type"] and event is not None and same_event(event, waits) for etype, event in written_for)
+                   for waits in w["events"])]
 
 
 def _alert_lost_keys(store, tenant, gone):

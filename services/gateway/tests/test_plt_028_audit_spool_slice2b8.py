@@ -586,7 +586,8 @@ class CrashTests(Case):
 
     def test_sigkill_in_the_tx10_of_a_graceful_stop(self) -> None:
         """No `.failed` marker on this path: the late file alone refuses the next start. Killed before the COMMIT, it is
-        empty: slice 3 lets the next start pass 4.4 step 2 ("empty") and adopt it (its question 1)."""
+        empty, and the next start still refuses: an empty file cannot be told from one whose rows were lost (slice 3,
+        fix round 1 of #1116, H1; its question 1)."""
         for point, rows in (("tx10.before_commit", 0), ("tx10.after_commit", 1)):
             with self.subTest(point=point):
                 for name in os.listdir(self.dir):
@@ -597,8 +598,8 @@ class CrashTests(Case):
                 self.assertFalse(os.path.exists(self.db + ".failed"))
                 self.assertEqual(len(self.bodies()), rows)
                 s = self.start()
-                want = ("serving", "", True) if rows == 0 else ("failed_closed", "late_file_present", False)
-                self.assertEqual((s.state, s.reason, s.ready), want)
+                reason = "late_file_empty" if rows == 0 else "late_file_present"
+                self.assertEqual((s.state, s.reason, s.ready), ("failed_closed", reason, False))
                 s.close()
 
 

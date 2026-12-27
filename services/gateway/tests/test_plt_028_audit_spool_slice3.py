@@ -84,9 +84,10 @@ class StartCheckTests(Case):
         before = self.snapshot()
         s = self.start()
         self.assertEqual((s.state, s.reason, s.ready), ("failed_closed", "late_file_present", False))
-        self.assertEqual(self.checked(s), "tenant: 1 rows verified (0 also in the tenant file with the same result, 0 "
-                         "with another result, 0 with a twin whose chain does not verify); rows not believed: none; the "
-                         "file is kept for the 7.4 drain")
+        self.assertEqual(self.checked(s), "tenant: 1 rows in the file, 1 verified (0 also in the tenant file with the same "
+                         "result, 0 with another result, 0 with a twin not ruled out or whose chain does not verify); rows "
+                         "not believed: none; the -wal ends at a readable commit (a log cut exactly at a commit would "
+                         "not show); the file is kept for the 7.4 drain")
         self.assertEqual([r.audit_id for r in s.late_check.good], ["w1"])
         s.close()
         self.assertEqual(self.snapshot(), before)
@@ -95,7 +96,7 @@ class StartCheckTests(Case):
         self.failed_run(unmark=False)
         s = self.start()
         self.assertEqual((s.state, s.reason), ("failed_closed", "failed_marker_present"))
-        self.assertIn("1 rows verified", self.checked(s))
+        self.assertIn("1 rows in the file, 1 verified", self.checked(s))
 
     def test_a_row_that_does_not_hold_is_counted_by_why_and_never_used(self) -> None:
         cases = {
@@ -113,7 +114,7 @@ class StartCheckTests(Case):
                 s = self.start()
                 self.assertEqual((s.state, s.reason), ("failed_closed", "late_file_present"))
                 why = {"row_mac": "row_mac", "key_not_in_used_keys": "key_not_in_used_keys"}.get(name, "binding")
-                self.assertIn(f"0 rows verified", self.checked(s))
+                self.assertIn("1 rows in the file, 0 verified", self.checked(s))
                 self.assertIn(f"rows not believed: 1 {why};", self.checked(s))
                 self.assertEqual(s.late_check.good, [])
                 self.assertNotIn("w1", self.checked(s))  # never echoes a row that does not hold
@@ -212,25 +213,12 @@ class StartCheckTests(Case):
             self.start()
         self.assertFalse(os.path.exists(self.db + ".failed"))
 
-    def test_an_empty_late_file_is_adopted_and_takes_a_later_late_outcome(self) -> None:
-        """4.4 step 2 says "empty" passes (question 1): the run keeps its lock and pin, so TX10 can write there."""
-        fd = os.open(self.late_path(), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)  # TX10's create, then a kill
-        os.close(fd)
-        s = self.start()
-        self.assertEqual((s.state, s.ready), ("serving", True))
-        self.assertIn("late_file_empty", self.events(s))
-        self.failed_mid_request(s)
-        self.assertEqual([b["audit_id"] for b in self.bodies()], ["w1"])
-        self.assertNotIn("late_file_refused", self.events(s))
-
-    def test_an_adopted_file_still_gets_the_corrupt_marker_before_its_first_row(self) -> None:
+    def test_a_late_file_of_0_bytes_fails_closed(self) -> None:
+        """Fix round 1 of #1116 (H1): TX10's create, then a kill. Not adopted: it cannot be told from a file cut to 0."""
         os.close(os.open(self.late_path(), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         s = self.start()
-        with mock.patch.object(late.LateWrites, "_tx10", autospec=True,
-                               side_effect=lambda self_, batch: order.append(os.path.exists(self.db + ".corrupt"))):
-            order: list[bool] = []
-            self.failed_mid_request(s, "w1", s2b9.s2b8.CORRUPT)
-        self.assertEqual((s.state, order), ("corrupt", [True]))
+        self.assertEqual((s.state, s.reason, s.ready), ("failed_closed", "late_file_under_one_page", False))
+        self.assertIsNone(s._late_pin)
 
 
 class SameRecordTests(Case):

@@ -22,3 +22,10 @@ Slice 3 of the gateway audit spool: the start check of `spool-late.db` (4.4 step
 
 ## Next step
 Review of this slice (Eldon's line-by-line, RULES 42); then slice 4: the local half of leaving `failed_closed` (7.4).
+
+## Fix round 1 of #1116 (RULES 42 round 1: 3 High, 2 Medium, 5 Low)
+- H1: an empty late file is no longer adopted: no row that can be read fails closed (`late_file_empty`), since a `-wal` cut to 0 bytes looks the same (question 1 rewritten: refuse, recommended). Adoption removed from `late_start.py` and `late.py`.
+- H2, H3: new `file_guard.py`: every file and side file (late and tenant) plain, one name, owner-only, no `-journal`, by `lstat` before any open and again before SQLite's first statement; also after a `.failed` marker, and in `late.py`'s look in the stopped file before TX10 (probed: a pipe at the `-journal` hung it with the writer lock held; older than this slice). `readonly_shm=1` probed and dropped (a damaged `-wal` became `SQLITE_PROTOCOL`, a start loop).
+- M1, M2, L1, L5: rows judged before any compare; the page says what was read and what is not known (a tenant file not read, a compare stopped half way, the `-wal` bytes after its last readable commit, or none readable beside rows, from a walk of the log); the true count past the 7.4 bound.
+- L2 to L4: README condition 11 and runbook rows (`late_file_empty`, `late_file_sqlite:*`, what the guard checks).
+- Tests: new `test_plt_028_audit_spool_slice3_fix1.py` and `..._fix1_reads.py` (29 tests; pipe cases in a child process with a 60 s limit); the 2b-8 SIGKILL test expects `late_file_empty` again. On HEAD 9e00c1ca1 the first 16 were red (H1 served, H3 hung). 40 one-line breaks of the final code: 39 red by a named test, 1 harmless (see the result file). 738 tests OK.

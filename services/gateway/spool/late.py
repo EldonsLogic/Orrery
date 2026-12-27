@@ -10,8 +10,8 @@ Where (stricter readings, listed as questions): `failed_closed`, and `corrupt`, 
 at its path and is the one this writer holds; never `fenced` (another writer may own the folder now) and never `preauth`
 (no write-through rows; its buffer becomes counts, 4.1). The late file is this run's own: created exclusively (owner
 only) with nothing beside it, under its own `.lock`, its inode pinned and compared before every TX10. Anything else
-there is another writer's, and nothing is written into it, except an empty late file the start checked and adopted
-under its lock (slice 3, `late_start.py`; a start that finds rows fails closed, 4.4 step 2).
+there is another writer's, and nothing is written into it. The start check of the late file is `late_start.py`
+(slice 3): a start that finds one, empty or not, fails closed (4.4 step 2).
 
 TX10 never runs inside another transaction: the wiring's `record_outcome` after its failure, the flusher (every 5 s
 while something waits), `close()`, or `write_late()` call it. It takes the writer lock, which the stopped file no longer
@@ -35,6 +35,7 @@ from .constants import (
 )
 from .crypto import canonical_body, late_row_mac, parse_body
 from .errors import SpoolError, is_corrupt, is_io_error, short_error
+from .file_guard import changed, look_all, why_not_ours
 from .late_start import record_chain_holds
 from .recovery import strict_text
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
@@ -64,8 +65,7 @@ class LateWrites:
     def _init_late(self) -> None:
         self._intents: dict[str, dict[str, Any]] = {}  # audit_id: identity and route fields of a write in flight
         self._active_key_id: str | None = None  # the tenant file's committed `active_key_id` (step 6, TX7)
-        self._late_pin: int | None = None  # a descriptor of the late file this run created (or adopted empty, slice 3)
-        self._late_marked = False  # a `corrupt` file's marker is durable before its first late row
+        self._late_pin: int | None = None  # a descriptor of the late file this run created
         self._late_lock_fd: int | None = None
         self._late_conn: sqlite3.Connection | None = None
         self._late_wal_id: tuple[int, int] | None = None
@@ -211,15 +211,22 @@ class LateWrites:
         """The outcome bodies the stopped file holds for these ids; None if it cannot be read as the file of this run.
         With the writer lock held: the file and its `-wal` are looked at as before every write (`_main_file_now`,
         stricter than the read connection, which does not compare the `-wal`), then read with the pragmas of every
-        read (`trusted_schema` off, `cell_size_check` on)."""
+        read (`trusted_schema` off, `cell_size_check` on). Fix round 1 of #1116: the file and each side file pass
+        `file_guard.why_not_ours` first (by `lstat`: a pipe at the `-journal` hung this look with the writer lock held,
+        and a `-shm` with a second name was rewritten), and again before the first statement; else None (paged
+        `late_outcomes_unchecked`, the outcomes written late). So a hard-link backup of the main file made while it
+        served also sends them to the late file."""
         try:
             if self._main_file_now() is not None:
                 return None  # also: SQLite empties the -wal of a file under one page, also read-only (reads.py)
+            main, sides = look_all(self.path, "the database file")
+            if why_not_ours(main, sides) is not None:
+                return None
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
-                if self._main_file_now() is not None:  # `connect` follows a link put in after the look above
-                    return None
+                if self._main_file_now() is not None or changed(self.path, "the database file", main, sides):
+                    return None  # `connect` follows a link put in after the look above
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
                 found = {}  # no transaction needed: nothing writes a stopped file
@@ -238,12 +245,11 @@ class LateWrites:
         """(P) A `corrupt` file that stopped without its `.corrupt` marker (an SQLite error, 7.3) gets it before its
         first late row, so the next start stays `corrupt` and never reads the late file as `failed_closed` (whose 7.4
         exit destroys the file). Raises, so TX10 is retried, while the marker is not durable."""
-        if self.state != STATE_CORRUPT or self._late_marked:  # slice 3: not the pin, which an adopted empty file has
+        if self.state != STATE_CORRUPT or self._late_pin is not None:
             return
         self._write_marker(CORRUPT_MARKER_SUFFIX, self.reason)
         if CORRUPT_MARKER_SUFFIX in self._ledger.unwritten_markers or not _lexists(self.path + CORRUPT_MARKER_SUFFIX):
             raise OSError("the .corrupt marker is not written yet")
-        self._late_marked = True
 
     def _refuse_late(self, reason: str, waiting: int) -> None:
         first = self._late_refused is None

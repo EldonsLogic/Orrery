@@ -5,9 +5,12 @@ Python cannot end a call from outside. So each call has a thread of its own, and
 after a failure. What the call says later is thrown away, whatever it says. While a call of a company is out past its
 limit, no other call of that company goes out: a hang keeps one thread waiting, however many rounds pass, and a try again
 never runs beside the call that it repeats. Calls that several threads had already made together may all hang, so then it is
-one for each of them, and at most `MOST_OF_ONE`: one company never takes the places of all. Until one is late they do not
-wait for each other, and one more than that number waits for a place, inside its own `limit_s`. So a sink that is slow but
-well refuses nobody as long as it gets through what comes at the same moment within that time.
+one for each of them. `call` has at most `MOST_OF_ONE` of a company out, and the thread that `later` starts can be one more:
+one company never takes the places of all. Until one is late they do not wait for each other. A call above that number waits
+for a place inside its own `limit_s`, and once it goes out it has only what is left of it. So a sink that is slow but well
+refuses nobody as long as it gets through what comes at the same moment within that time. When it does not, the last call
+can be given up although the sink is well: its company counts as late until that call is back, and its record is written
+although whoever asked got a failure. That touches its own company only, lets nothing through, and ends by itself.
 
 A record that says what happened, and was refused for an earlier call that is late, can still be written (`later`): right
 after the last late call of its company is back, in the order in which they came, by the thread of that call. So a record
@@ -27,7 +30,7 @@ from contextlib import contextmanager
 
 log = logging.getLogger("schedule")
 MOST_LATE = 300                         # calls of all companies past their limit, as `desk.CALLS_LATE`
-MOST_OF_ONE = 20                        # calls of one company that are out at the same moment, in time or late
+MOST_OF_ONE = 20                        # calls of one company that `call` has out at the same moment, in time or late
 MOST_KEPT = 1000                        # records of one company that wait until its late calls are back
 LOOK_S = 0.01                           # how often a call that waits for a place looks for one
 
@@ -123,7 +126,7 @@ class Limited:
                     del self._kept[tenant_id]
                 return False
             kept.append((ask, args))
-            self._late[tenant_id] = 1                             # as if it were late: nothing of the company goes beside it
+            self._late[tenant_id] = 1                             # as if it were late: nothing new of the company goes out
         try:
             threading.Thread(target=self._last_words, args=(tenant_id,), name="limited-later", daemon=True).start()
         except BaseException:

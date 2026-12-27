@@ -41,7 +41,8 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
-from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, ELIGIBLE_LEVELS, SITE_STATES
+from change_engine.adapter.contracts_support import is_revision_ref
+from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, CHILDREN, ELIGIBLE_LEVELS, SITE_STATES, _element_key, _segs
 from change_engine.adapter.store_api import is_production
 from change_engine.api.endpoints import FrappeDeploymentAdapter, _read_site_ids
 from change_engine.guarded_apply.property_setter_engine import (
@@ -144,8 +145,33 @@ OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
 LOCATION_KINDS = frozenset({"branch", "warehouse", "department"})  # contracts/blueprint.schema.json location.kind
 _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of the site state
 # ERP-022: the config sections every copy has held since the first writer (storage.SiteRecord). Fixed on purpose: a
-# section added later must not join this list, or every older copy would read as damaged.
+# section added later must not join this list, or every older copy would read as damaged. The config holds exactly
+# these and, once a type change was applied, the adapter's own `_typeChangedPointers`; any other key is one this
+# release does not know (a newer release wrote it), so the copy is damaged (contract 5.6.5).
 _COPY_CONFIG_SECTIONS = ("settings", "components", "locations", "entities", "roles", "workflows", "approvals", "reports")
+_COPY_CONFIG_EXTRA = "_typeChangedPointers"
+_COPY_SETTINGS = ("company", "compliance", "i18n")  # engine.SETTINGS: the only keys settings.set writes
+_COPY_RETAINED_STATES = ("quarantined", "disabled")
+# The lists whose elements hold child lists the adapter walks (engine.CHILDREN), by the list's own name.
+_COPY_CHILD_KIND = {"entities": "entity", "workflows": "workflow", "fields": "field"}
+
+
+def _copy_element_ok(list_name: str, element: Any) -> bool:
+    """ERP-022 (#1047 round 3): one element of a config list as the adapter writes it: an object with the key the
+    adapter finds it by (engine._element_key: `value` for an option, else `id` or `order`), and each child list the
+    adapter walks (engine.CHILDREN) a list of such elements. Field `options` are also taken as text, which the engine's
+    own formatting accepts (engine._options_target_str). Other properties are the Blueprint's and are not judged here."""
+    if not isinstance(element, dict) or _element_key(list_name, element) is None:
+        return False
+    kind = _COPY_CHILD_KIND.get(list_name)
+    for key in CHILDREN.get(kind, {}):
+        if key in element and not (isinstance(element[key], list)
+                                   and all(_copy_element_ok(key, child) for child in element[key])):
+            return False
+    if kind == "field" and "options" in element:
+        opts = element["options"]
+        return isinstance(opts, str) or (isinstance(opts, list) and all(_copy_element_ok("options", o) for o in opts))
+    return True
 
 
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
@@ -1292,28 +1318,49 @@ class FrappeRuntimeBackend:
         def text(v: Any) -> bool:
             return isinstance(v, str) and v != ""
 
-        def applied(v: Any) -> bool:  # what apply and rollback write: {"artifactId", "revision": the target revisionRef}
-            rev = v.get("revision") if isinstance(v, dict) else None
-            num = rev.get("revision") if isinstance(rev, dict) else None
-            whole = (isinstance(num, int) and not isinstance(num, bool)) or (isinstance(num, float) and num.is_integer())
-            return (isinstance(v, dict) and text(v.get("artifactId")) and isinstance(rev, dict) and text(rev.get("hash"))
-                    and whole and num >= 1)
+        def applied(v: Any) -> bool:  # what apply and rollback write: exactly {"artifactId", "revision": a revisionRef}
+            return (isinstance(v, dict) and set(v) == {"artifactId", "revision"} and text(v["artifactId"])
+                    and is_revision_ref(v["revision"]))
 
-        target, version = snap["engine_target"], snap["sync_version"]
+        def config(c: Any) -> bool:  # the sections of storage.SiteRecord with the kinds the adapter walks; no other key
+            if not (isinstance(c, dict) and set(_COPY_CONFIG_SECTIONS) <= set(c)
+                    and set(c) <= {*_COPY_CONFIG_SECTIONS, _COPY_CONFIG_EXTRA}):
+                return False
+            settings, extra = c["settings"], c.get(_COPY_CONFIG_EXTRA, [])
+            return (isinstance(settings, dict) and set(settings) <= set(_COPY_SETTINGS)
+                    and all(isinstance(doc, dict) for doc in settings.values())
+                    and all(isinstance(c[k], list) and all(_copy_element_ok(k, e) for e in c[k])
+                            for k in _COPY_CONFIG_SECTIONS if k != "settings")
+                    and isinstance(extra, list) and all(text(p) for p in extra))
+
+        def held(pointer: Any, v: Any) -> bool:  # one retained element, as a quarantine or a disable writes it
+            index = v.get("index") if isinstance(v, dict) else None
+            segs = _segs(pointer) if text(pointer) and pointer.startswith("/") else []
+            defn = v.get("definition") if isinstance(v, dict) else None
+            # the element was popped from its list by its key, the pointer's last segment (any of the three key names
+            # may match, as keys were read before BPL-050 made `value` an option's key)
+            keys = {str(defn[k]) for k in ("id", "order", "value") if isinstance(defn, dict) and defn.get(k) is not None}
+            return (len(segs) >= 2 and isinstance(v, dict)
+                    and set(v) == {"state", "definition", "index"} and v["state"] in _COPY_RETAINED_STATES
+                    and _copy_element_ok(segs[-2], defn) and segs[-1] in keys
+                    and isinstance(index, int) and not isinstance(index, bool) and index >= 0)
+
+        target, version, ids = snap["engine_target"], snap["sync_version"], snap["applied_ids"]
         if not (
             text(snap["tenant_id"]) and (tenant_id is None or snap["tenant_id"] == tenant_id)
             and text(snap["state"]) and snap["state"] in SITE_STATES
             and text(snap["site_class"]) and snap["site_class"] in ELIGIBLE_LEVELS
-            and isinstance(target, dict) and text(target.get("adapter")) and target["adapter"] in ACCEPTED_ADAPTER_IDS
-            and text(target.get("versionSet"))
+            and isinstance(target, dict) and set(target) == {"adapter", "versionSet"}
+            and text(target["adapter"]) and target["adapter"] in ACCEPTED_ADAPTER_IDS and text(target["versionSet"])
             and text(snap["blueprint_id"]) and text(snap["country_pack"])
             and (row.get("applied_json") is None or applied(snap["applied"]))
-            and isinstance(snap["applied_ids"], list) and all(text(i) for i in snap["applied_ids"])
+            and isinstance(ids, list) and all(text(i) for i in ids) and len(set(ids)) == len(ids)  # written as a set
             and isinstance(snap["history"], list) and all(applied(h) for h in snap["history"])
             and snap["applied"] == (snap["history"][-1] if snap["history"] else None)  # apply appends, rollback pops
+            and {h["artifactId"] for h in snap["history"]} <= set(ids)  # each apply adds its id; nothing removes one
             and isinstance(version, int) and not isinstance(version, bool) and version >= 0
-            and isinstance(snap["config"], dict) and all(k in snap["config"] for k in _COPY_CONFIG_SECTIONS)
-            and isinstance(snap["retained"], dict)
+            and config(snap["config"])
+            and isinstance(snap["retained"], dict) and all(held(p, v) for p, v in snap["retained"].items())
         ):
             raise ValueError("the site state copy holds a value the adapter never writes")
         snap["applied_ids"] = set(snap["applied_ids"])

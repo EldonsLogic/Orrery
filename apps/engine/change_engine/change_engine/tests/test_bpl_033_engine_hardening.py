@@ -404,8 +404,8 @@ class TestStateCopyMirrorsTheStore(Bpl033EngineBase):
         first = {**ChangeEngineAdapter._site_snapshot(site), "write_token": "tok_1"}
         self.backend.persist_site_state(bpl027.TENANT, first)
         stale_entry = {"artifactId": "art_stale", "revision": {"hash": "sha256:" + "0" * 64, "revision": 1}}  # writer's shape
-        stale = {**first, "state": "ready", "applied": stale_entry, "history": [stale_entry], "write_token": "tok_stale",
-                 "expect_token": "tok_0"}
+        stale = {**first, "state": "ready", "applied": stale_entry, "history": [stale_entry], "applied_ids": {"art_stale"},
+                 "write_token": "tok_stale", "expect_token": "tok_0"}
         self.backend.persist_site_state(bpl027.TENANT, stale)
         loaded = self.backend.load_site_state(bpl027.TENANT)
         self.assertEqual(loaded["history"], [], "a writer that expected tok_0 must not replace tok_1")

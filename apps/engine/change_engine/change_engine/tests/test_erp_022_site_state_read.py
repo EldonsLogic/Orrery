@@ -184,6 +184,59 @@ BAD_APPLIED = [
     '{"artifactId": "art_x", "revision": {"hash": "sha256:x", "revision": true}}',
 ]
 SECTIONS = ("settings", "components", "locations", "entities", "roles", "workflows", "approvals", "reports")
+CONFIG = SiteRecord(TENANT, PROVISION).config  # what the writer stores for a new site
+IDS = json.dumps(["art_erp022_one", "art_erp022_two", "art_x"])  # every id the history entries below name
+ENTITY = {"id": "customer", "label": "Customer", "fields": [{"id": "tax_id", "label": "Tax id", "type": "string"}]}
+HELD = {"state": "quarantined", "definition": {"id": "x"}, "index": 0}  # held at /entities/x: its key is the last segment
+OPTION = {"value": "a", "labels": {"en": "A"}}
+
+
+def _with(**sections) -> dict:
+    return {"config_json": json.dumps({**CONFIG, **sections})}
+
+
+def _entry(entry: dict) -> dict:
+    return {"applied_json": json.dumps(entry), "history_json": json.dumps([entry]), "applied_ids_json": IDS}
+
+
+# #1047 round 3 (review High 2, Medium a; #1100 5.6.5): what is inside the parts is checked, not only that they exist.
+DAMAGED_CONTENT = [
+    # a key this release does not know, in a part whose keys the adapter sets
+    {"engine_target_json": json.dumps({**TARGET, "engineId": "x"})},
+    _entry({**APPLIED, "note": "x"}), _entry({**APPLIED, "revision": {**REVISION, "signature": None}}),
+    _with(payroll=[]), _with(**{"_typeChangedPointersV2": []}),
+    {"retained_json": json.dumps({"/entities/x": {**HELD, "reason": "x"}})},
+    # sections of the wrong kind, or null
+    {"config_json": json.dumps(dict.fromkeys(SECTIONS))}, *(_with(**{k: None}) for k in SECTIONS),
+    _with(settings=[]), _with(settings={"payroll": {}}), _with(settings={"company": []}), _with(settings={"company": None}),
+    _with(roles={}), _with(entities=["customer"]), _with(entities=[None]),
+    # elements without the key the adapter finds them by, and child lists the adapter walks that hold junk
+    _with(roles=[{}]), _with(roles=[{"label": "no key"}]),
+    *(_with(**{sec: [{"id": "p", child: junk}]}) for sec, child in (("entities", "fields"), ("entities", "relations"),
+                                                                     ("workflows", "states"), ("workflows", "transitions"))
+      for junk in ("x", {}, ["x"], [None], [{}], [{"label": "no key"}])),
+    *(_with(entities=[{**ENTITY, "fields": [{"id": "f", "type": "select", "options": junk}]}])
+      for junk in ({}, 3, None, ["a"], [None], [{}], [{"id": "a"}], [{"value": 1}])),
+    _with(_typeChangedPointers="/x"), _with(_typeChangedPointers=[1]), _with(_typeChangedPointers=[""]),
+    _with(_typeChangedPointers=None),
+    # junk in retained
+    {"retained_json": '{"/x": 1}'}, {"retained_json": '{"/x": null}'}, {"retained_json": '{"/x": {}}'},
+    {"retained_json": json.dumps({"x": HELD})}, {"retained_json": json.dumps({"": HELD})},
+    {"retained_json": json.dumps({"/x": HELD})},  # a pointer with no list
+    {"retained_json": json.dumps({"/entities/y": HELD})},  # an element held under another element's key
+    {"retained_json": json.dumps({"/entities/x": {**HELD, "definition": {}}})},
+    {"retained_json": json.dumps({"/entities/x": {**HELD, "definition": {"id": "x", "fields": "x"}}})},
+    {"retained_json": json.dumps({"/entities/e/fields/f/options/a": {**HELD, "definition": {"id": "a"}}})},
+    *({"retained_json": json.dumps({"/entities/x": {**HELD, **bad}})} for bad in (
+        {"state": "deleted"}, {"state": None}, {"definition": None}, {"definition": []}, {"definition": "x"},
+        {"index": -1}, {"index": True}, {"index": "0"}, {"index": 1.0}, {"index": None})),
+    *({"retained_json": json.dumps({"/entities/x": {k: v for k, v in HELD.items() if k != gone}})} for gone in HELD),
+    # parts that contradict each other: an id the applied list never got, written twice
+    {"applied_json": GOOD, "history_json": f"[{GOOD}]"},
+    {"applied_json": GOOD, "history_json": "[%s, %s]" % (json.dumps({**APPLIED, "artifactId": "art_erp022_two"}), GOOD),
+     "applied_ids_json": '["art_erp022_one"]'},
+    {"applied_ids_json": '["art_x", "art_x"]'},
+]
 DAMAGED = [
     {"state": "unknown_state"}, {"state": ""}, {"site_class": "staging"}, {"site_class": ""},
     {"engine_target_json": "[]"}, {"engine_target_json": "null"}, {"engine_target_json": '"x"'},
@@ -194,18 +247,21 @@ DAMAGED = [
     {"applied_json": ""}, {"applied_json": "null"},
     *({"applied_json": bad, "history_json": f"[{bad}]", "applied_ids_json": '["art_x"]'} for bad in BAD_APPLIED),
     {"history_json": "null"}, {"history_json": "{}"},
-    *({"history_json": f"[{bad}, {GOOD}]", "applied_json": GOOD} for bad in ["1", '{"op": "x"}'] + BAD_APPLIED),
+    *({"history_json": f"[{bad}, {GOOD}]", "applied_json": GOOD, "applied_ids_json": IDS}
+      for bad in ["1", '{"op": "x"}'] + BAD_APPLIED),
     # applied is the last history entry, and nothing applied means an empty history
-    {"history_json": f"[{GOOD}]"}, {"applied_json": GOOD},
-    {"applied_json": GOOD, "history_json": "[%s]" % json.dumps({**APPLIED, "artifactId": "art_erp022_two"})},
+    {"history_json": f"[{GOOD}]", "applied_ids_json": IDS}, {"applied_json": GOOD, "applied_ids_json": IDS},
+    {"applied_json": GOOD, "history_json": "[%s]" % json.dumps({**APPLIED, "artifactId": "art_erp022_two"}),
+     "applied_ids_json": IDS},
     {"applied_ids_json": "null"}, {"applied_ids_json": '"art_x"'}, {"applied_ids_json": '{"art_x": 1}'},
     {"applied_ids_json": "[1]"}, {"applied_ids_json": '[""]'},
     {"config_json": "null"}, {"config_json": "[]"}, {"config_json": "{}"}, {"config_json": json.dumps(list(SECTIONS))},
-    *({"config_json": json.dumps({k: [] for k in SECTIONS if k != gone})} for gone in SECTIONS),
+    *({"config_json": json.dumps({k: v for k, v in CONFIG.items() if k != gone})} for gone in SECTIONS),
     {"retained_json": "null"}, {"retained_json": '"x"'},
     {"blueprint_id": ""}, {"blueprint_id": None}, {"country_pack": ""},
     {"tenant_id": "t_other"}, {"tenant_id": TENANT.upper()},
     {"sync_version": -1}, {"sync_version": "3"}, {"sync_version": 1.5}, {"sync_version": True},
+    *DAMAGED_CONTENT,
 ]
 
 
@@ -248,17 +304,31 @@ class TestDamagedCopyShapes(unittest.TestCase):
                                 "sync_version": 3, "write_token": "cp_example"}),
             ("after a rollback to nothing", {"applied": None, "history": [], "applied_ids": {"art_erp022_one"}}),
             ("held for a person", {"state": "recovery_required", "applied": APPLIED, "history": [APPLIED],
-                                   "applied_ids": {"art_erp022_one"}, "retained": {"/entities/x": {"state": "quarantined",
-                                                                                           "definition": {}, "index": 0}}}),
+                                   "applied_ids": {"art_erp022_one"}, "retained": {"/entities/x": HELD}}),
             ("production", {"site_class": "production", "config": {**base["config"], "_typeChangedPointers": ["/x"]}}),
             ("revision written as 1.0", {"applied": {**APPLIED, "revision": {**REVISION, "revision": 1.0}},
-                                         "history": [{**APPLIED, "revision": {**REVISION, "revision": 1.0}}]}),
+                                         "history": [{**APPLIED, "revision": {**REVISION, "revision": 1.0}}],
+                                         "applied_ids": {"art_erp022_one"}}),
+            ("a filled config", {"config": {**base["config"], "settings": {"company": {"name": "Example"}, "i18n": {}},
+                                            "entities": [{**ENTITY, "relations": [], "fields": [
+                                                *ENTITY["fields"], {"id": "kind", "type": "select", "options": [OPTION]},
+                                                {"id": "legacy", "type": "select", "options": "a\nb"}]}],
+                                            "workflows": [{"id": "wf", "states": [{"id": "draft"}], "transitions": []}],
+                                            "roles": [{"id": "clerk"}]},
+                                 "retained": {"/entities/customer/fields/old": {**HELD, "state": "disabled", "index": 3,
+                                                                                "definition": {"id": "old"}},
+                                              "/entities/customer/fields/kind/options/b": {**HELD, "definition": {
+                                                  "value": "b", "labels": {"en": "B"}}}}}),
+            ("older ids kept after a rollback", {"applied": APPLIED, "history": [APPLIED],
+                                                 "applied_ids": {"art_erp022_one", "art_erp022_two"}}),
         ] + [(f"state {state}", {"state": state}) for state in sorted(SITE_STATES)]
         for name, change in good:
             with self.subTest(name):
                 snap = {**base, **change}
                 self.assertTrue(self.backend.persist_site_state(TENANT, snap))
                 self.assertEqual(self.backend.load_site_state(TENANT), {**snap, "tenant_id": TENANT})
+                res = _adapter(self.sim).call("site_status", bpl027.ctx(), {})  # an empty store: hydrated from the copy
+                self.assertTrue(res["ok"], res)
         # a copy from before the token column existed: the column is added with NULL
         self.table[TENANT] = {**self.row, "write_token": None}
         self.assertIsNone(self.backend.load_site_state(TENANT)["write_token"])
@@ -424,7 +494,7 @@ class TestCallerCheckedBeforeTheCopyIsRead(unittest.TestCase):
                         with self.subTest(op=op, service=service, who=who, cls=cls):
                             before = len(adapter.store.events(TENANT))
                             try:
-                                adapter._authorize(op, ctx, None)
+                                adapter._authorize_service(op, ctx)
                                 adapter._authorize(op, ctx, site)
                                 allowed = True
                             except AdapterError as exc:
@@ -437,23 +507,59 @@ class TestCallerCheckedBeforeTheCopyIsRead(unittest.TestCase):
                                 want = False  # the one row that changes: fail closed
                             self.assertEqual(allowed, want)
 
-    def test_a_refused_caller_never_reads_the_copy(self) -> None:
+    def test_a_refused_service_never_reads_the_copy(self) -> None:
+        # 5.6.5 step 2: only the calling service comes before the read; a refused one gets permission_denied and its event
         sim = SimulatedFrappeRuntime()
         self.assertTrue(_adapter(sim).call("provision_site", bpl027.ctx(), PROVISION)["ok"])
         for op in sorted(AUTHZ):
             for service in SERVICES:  # the context check refuses an unknown service earlier
-                for who in CALLERS[:-1]:  # and support without a grant
-                    ctx = _caller_ctx(service, who)
-                    if _old_authorize(op, ctx, None):
-                        continue  # allowed without a site: the read is the operation's own
-                    with self.subTest(op=op, service=service, who=who):
-                        second = _adapter(sim)
-                        with mock.patch.object(second.frappe_backend, "load_site_state",
-                                               side_effect=AssertionError("copy read for a refused caller")):
-                            res = second.call(op, ctx, {})
-                        self.assertEqual(res["error"]["code"], "permission_denied", res)
-                        self.assertIsNone(second.store.get_site(TENANT))
-                        self.assertEqual([e["type"] for e in second.store.events(TENANT)], ["permission.denied"])
+                if service in AUTHZ[op][0]:
+                    continue
+                with self.subTest(op=op, service=service):
+                    second = _adapter(sim)
+                    with mock.patch.object(second.frappe_backend, "load_site_state",
+                                           side_effect=AssertionError("copy read for a refused service")):
+                        res = second.call(op, _caller_ctx(service, {"kind": "user", "id": "usr"}), {})
+                    self.assertEqual(res["error"]["code"], "permission_denied", res)
+                    self.assertIsNone(second.store.get_site(TENANT))
+                    self.assertEqual([e["type"] for e in second.store.events(TENANT)], ["permission.denied"])
+
+    def _refused_callers(self):
+        """Every allowed service with an onBehalfOf its rule refuses (no grant: the context check refuses that earlier)."""
+        for op in sorted(AUTHZ):
+            for service in AUTHZ[op][0]:
+                for who in CALLERS[:-1]:
+                    if not _old_authorize(op, _caller_ctx(service, who), SiteRecord(TENANT, PROVISION)):
+                        yield op, service, who
+
+    def test_a_refused_on_behalf_of_on_a_damaged_copy_gets_recovery_required_and_no_event(self) -> None:
+        # 5.6.5 steps 3 and 4 (#1047 review Medium b): the state comes before the onBehalfOf rule; the audit record stays
+        sim = SimulatedFrappeRuntime()
+        backend = _adapter(sim).frappe_backend
+        self.assertTrue(_adapter(sim).call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+        table = sim.ensure_site(backend.site_resolver.resolve(TENANT)).rows[STATE_TABLE]
+        table[TENANT] = {**table[TENANT], "state": "unknown_state"}
+        seen = list(self._refused_callers())
+        self.assertTrue({"provision_site", "sync_members", "apply", "rollback"} <= {op for op, _, _ in seen})
+        for op, service, who in seen:
+            with self.subTest(op=op, service=service, who=who):
+                second = _adapter(sim)
+                res = second.call(op, _caller_ctx(service, who), {})
+                self.assertEqual((res["error"]["code"], res["error"]["stage"]), ("recovery_required", "acquire"), res)
+                self.assertEqual(second.store.events(TENANT), [], "no permission.denied on a damaged copy")
+                audit = second.store.conn.execute("SELECT operation, service, result FROM adapter_audit_log WHERE "
+                                                  "audit_id = ?", (res["auditId"],)).fetchall()
+                self.assertEqual([tuple(a) for a in audit], [(op, service, "recovery_required")])
+
+    def test_a_refused_on_behalf_of_on_a_good_copy_is_refused_after_the_read(self) -> None:
+        sim = SimulatedFrappeRuntime()
+        self.assertTrue(_adapter(sim).call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+        for op, service, who in self._refused_callers():
+            with self.subTest(op=op, service=service, who=who):
+                second = _adapter(sim)
+                res = second.call(op, _caller_ctx(service, who), {})
+                self.assertEqual(res["error"]["code"], "permission_denied", res)
+                self.assertEqual([e["type"] for e in second.store.events(TENANT)], ["permission.denied"])
 
     def test_a_site_of_an_unknown_class_takes_no_change(self) -> None:
         adapter = _adapter(SimulatedFrappeRuntime())
@@ -461,6 +567,128 @@ class TestCallerCheckedBeforeTheCopyIsRead(unittest.TestCase):
         for op in ("apply", "rollback"):
             res = adapter.call(op, bpl027.ctx(), {})
             self.assertEqual(res["error"]["code"], "permission_denied", (op, res))
+
+
+class TestRoundThreeOrderAndDoors(unittest.TestCase):
+    """#1047 round 3: the order of 5.6.5 for capabilities and the input's shape, nested junk, and the writer's doors."""
+
+    def setUp(self) -> None:
+        self.sim = SimulatedFrappeRuntime()
+        self.first = _adapter(self.sim)
+        self.assertTrue(self.first.call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+        self.backend = self.first.frappe_backend
+        self.table = self.sim.ensure_site(self.backend.site_resolver.resolve(TENANT)).rows[STATE_TABLE]
+        self.row = dict(self.table[TENANT])
+
+    def _damage(self) -> None:
+        self.table[TENANT] = {**self.row, "state": "unknown_state"}
+
+    def test_nested_junk_the_export_cannot_read_is_damaged(self) -> None:
+        for name, cfg in (("field list null", {"entities": [{**ENTITY, "fields": None}]}),
+                          ("element without id", {"roles": [{"label": "Clerk"}]}),
+                          ("field list a number", {"entities": [{**ENTITY, "fields": 3}]}),
+                          # each element has its key, but the export cannot sort keys of two kinds: only it catches this
+                          ("ids of two kinds", {"roles": [{"id": 3}, {"id": "clerk"}]})):
+            with self.subTest(name):
+                self.table[TENANT] = {**self.row, **_with(**cfg)}
+                second = _adapter(self.sim)
+                for op, inp in (("site_status", {}), ("export_config", {}), ("provision_site", PROVISION)):
+                    res = second.call(op, bpl027.ctx(), inp)
+                    self.assertEqual((res["error"]["code"], res["error"]["stage"], res["error"]["retryable"]),
+                                     ("recovery_required", "acquire", False), (op, res))
+                self.assertIsNone(second.store.get_site(TENANT), "never hydrated")
+
+    def test_capabilities_never_reads_the_copy(self) -> None:
+        self._damage()
+        second = _adapter(self.sim)
+        with mock.patch.object(second.frappe_backend, "load_site_state",
+                               side_effect=AssertionError("capabilities needs no state")):
+            res = second.call("capabilities", bpl027.ctx(), {})
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(_adapter(self.sim).call("capabilities", bpl027.ctx(), {})["ok"], "a damaged copy blocks nothing")
+
+    def test_an_input_that_is_no_object_comes_after_the_state(self) -> None:
+        for inp in ([], "x", None, 3):
+            with self.subTest(inp=inp):
+                res = _adapter(self.sim).call("site_status", bpl027.ctx(), inp)
+                self.assertEqual((res["error"]["code"], res["error"].get("details")), ("invalid_request",
+                                                                                       {"fields": ["/input"]}), res)
+        self._damage()
+        for op in ("site_status", "provision_site", "plan", "sync_members"):
+            with self.subTest(op=op):
+                res = _adapter(self.sim).call(op, bpl027.ctx(), [])
+                self.assertEqual(res["error"]["code"], "recovery_required", (op, res))
+
+    def test_an_input_that_is_no_object_is_measured_too(self) -> None:
+        from change_engine.adapter.engine import MAX_REQUEST_BYTES
+        res = _adapter(self.sim).call("site_status", bpl027.ctx(), ["x" * MAX_REQUEST_BYTES])
+        self.assertEqual((res["error"]["code"], res["error"]["details"]["limit"]), ("limit_exceeded", "request_bytes"))
+        for value in ({"x"}, float("nan")):  # no JSON value (an in-process caller only): invalid, never retryable
+            res = _adapter(self.sim).call("site_status", bpl027.ctx(), value)
+            self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("invalid_request", False), res)
+
+    def test_provisioning_again_checks_the_tenant_of_the_copy_exactly(self) -> None:
+        # #1047 review Low 4: the database matches the tenant id without regard to case, so the row read back can carry
+        # another spelling; only the reader's exact check refuses it. The guard before it (`tenant_id <> %s`) is passed.
+        same = {k: v for k, v in self.backend.load_site_state(TENANT).items() if k not in ("tenant_id", "write_token")}
+        real = self.sim.db.sql
+
+        def sql(query, params=None, as_dict=False):
+            rows = real(query, params, as_dict=as_dict) if as_dict else real(query, params)
+            if "SELECT * FROM" in query and STATE_TABLE in query:
+                return [{**r, "tenant_id": TENANT.upper()} for r in rows]
+            return rows
+        with mock.patch.object(self.sim.db, "sql", side_effect=sql), \
+                mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule") as rule:
+            with self.assertRaises(FrappeBackendError) as raised:
+                self.backend.provision_tenant_site(TENANT, PROVISION, same)
+        self.assertEqual(raised.exception.code, "engine_unavailable")
+        rule.assert_not_called()
+        with mock.patch("change_engine.adapter.frappe_backend.apply_sales_discount_rule") as rule:
+            self.backend.provision_tenant_site(TENANT, PROVISION, same)  # the exact spelling goes on
+        rule.assert_called_once()
+
+
+class TestTheWriterStoresOnlyWhatTheReaderTakes(unittest.TestCase):
+    """#1047 round 3: the engine image has no schema validator, so its fallback must refuse what the copy reader would
+    refuse; otherwise a provision or an apply would store a copy that blocks its own site once the store is lost."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch("change_engine.adapter.contracts_support._validator_for", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sim = SimulatedFrappeRuntime()
+        self.adapter = _adapter(self.sim)
+
+    def test_provision_input_the_copy_could_not_hold_is_refused_before_any_write(self) -> None:
+        bad = [({"engineTarget": {**TARGET, "engineId": "x"}}, "/input/engineTarget"),
+               ({"engineTarget": {"adapter": ADAPTER_ID}}, "/input/engineTarget"),
+               ({"engineTarget": [ADAPTER_ID]}, "/input/engineTarget"),
+               ({"blueprintId": ""}, "/input/blueprintId"), ({"countryPack": 1}, "/input/countryPack"),
+               ({"siteClass": "staging"}, "/input/siteClass"), ({"extra": 1}, "/input/extra"),
+               ({"idempotencyKey": ""}, "/input/idempotencyKey"), ({"idempotencyKey": 7}, "/input/idempotencyKey")]
+        for change, field in bad:
+            with self.subTest(change=change):
+                res = self.adapter.call("provision_site", bpl027.ctx(), {**PROVISION, **change})
+                self.assertEqual(res["error"]["code"], "invalid_request", res)
+                self.assertIn(field, res["error"]["details"]["fields"])
+                self.assertIsNone(self.adapter.frappe_backend.load_site_state(TENANT), "no copy written")
+        missing = {k: v for k, v in PROVISION.items() if k != "siteClass"}
+        self.assertEqual(self.adapter.call("provision_site", bpl027.ctx(), missing)["error"]["details"]["fields"],
+                         ["/input"])
+        self.assertTrue(self.adapter.call("provision_site", bpl027.ctx(), PROVISION)["ok"])
+
+    def test_an_apply_whose_target_the_copy_could_not_hold_is_refused(self) -> None:
+        from change_engine.adapter.contracts_support import validate_operation_request
+        good = {"idempotencyKey": "idemp_erp022_apply", "planToken": "x", "approvals": [],
+                "artifact": {"blueprint": {"id": "bp-offline", "base": None, "target": REVISION}}}
+        self.assertEqual(validate_operation_request("apply", bpl027.ctx(), good), [])
+        for target in ({**REVISION, "signature": None}, {"hash": "", "revision": 1}, {"hash": "sha256:x", "revision": 0},
+                       {"hash": "sha256:x", "revision": "1"}, None, [REVISION]):
+            with self.subTest(target=target):
+                inp = {**good, "artifact": {"blueprint": {**good["artifact"]["blueprint"], "target": target}}}
+                self.assertEqual(validate_operation_request("apply", bpl027.ctx(), inp),
+                                 ["/input/artifact/blueprint/target"])
 
 
 if __name__ == "__main__":

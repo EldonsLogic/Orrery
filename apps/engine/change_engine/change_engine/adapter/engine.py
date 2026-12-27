@@ -663,6 +663,14 @@ class ChangeEngineAdapter:
         site.sync_version = int(snap["sync_version"])
         site.config = copy.deepcopy(snap["config"])
         site.retained = copy.deepcopy(snap["retained"])
+        try:
+            # ERP-022 (#1047 review High 2): a nested value the adapter's own export cannot read (a field list that is
+            # null, an element with no id) was never written by it: damaged, never hydrated, like a copy that fails the
+            # reader's checks (contract 5.6.5). export_config, plan and preview all read the config this way.
+            self._export(site)
+        except Exception:
+            _LOGGER.warning("state copy of tenant %s refused: its config cannot be exported", tenant_id)
+            raise AdapterError("recovery_required", stage="acquire") from None
         # ADR-0086 item 3: a read only normalises in memory. Save the row as the copy holds it, then report the canonical
         # id; the copy and the row keep agreeing, so the next recovery sweep has nothing to rewrite.
         return self._canonical_site(self.store.hydrate_site(site))
@@ -810,15 +818,22 @@ class ChangeEngineAdapter:
     def _dispatch(self, op: str, context: Any, inp: Any, audit: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         if op not in OPERATIONS:
             raise AdapterError("invalid_request", {"fields": ["/operation"]})
-        size = len(canon({"context": context, "input": inp})) if isinstance(inp, dict) else 0
+        # measured for every input: an input that is no object is refused only after the state read (below), unless it
+        # cannot even be measured (no JSON value; only an in-process caller can send one), which stays invalid_request
+        try:
+            size = len(canon({"context": context, "input": inp}))
+        except (TypeError, ValueError):
+            if isinstance(inp, dict):
+                raise
+            raise AdapterError("invalid_request", {"fields": ["/input"]}) from None
         if size > MAX_REQUEST_BYTES:
             raise AdapterError(
                 "limit_exceeded",
                 {"limit": "request_bytes", "allowed": MAX_REQUEST_BYTES, "actual": size},
             )
         ctx_fields = validate_context(context)
-        if ctx_fields or not isinstance(inp, dict):
-            raise AdapterError("invalid_request", {"fields": ctx_fields or ["/input"]})
+        if ctx_fields:
+            raise AdapterError("invalid_request", {"fields": ctx_fields})
 
         audit.update(
             requestId=context["requestId"],
@@ -829,11 +844,15 @@ class ChangeEngineAdapter:
             inputHash=sha(inp),
         )
         tenant = context["tenantId"]
-        # ERP-022: the caller is checked before the site's saved copy is read (the "no site" rule is implied by every
-        # class rule, so it refuses no caller the check after the read would let through), then again with the site.
-        self._authorize(op, context, None)
-        site = self._get_or_hydrate_site(tenant)
+        # ERP-022, contract 5.6.5 (one order for every operation): the calling service; then the site's state, read
+        # from the saved copy when the store has no record (a damaged copy answers recovery_required here, whoever the
+        # call is made for, and no permission.denied); then the onBehalfOf rule; then every other check, the input's
+        # own shape included. `capabilities` needs no state and never reads the copy.
+        self._authorize_service(op, context)
+        site = None if op == "capabilities" else self._get_or_hydrate_site(tenant)
         self._authorize(op, context, site)
+        if not isinstance(inp, dict):
+            raise AdapterError("invalid_request", {"fields": ["/input"]})
         self._check_contract_version(context["contractVersion"])
         self._prechecks(op, inp, context["contractVersion"])
         req_fields = validate_operation_request(op, context, inp)
@@ -866,6 +885,19 @@ class ChangeEngineAdapter:
         handler = getattr(self, "_op_" + op)
         return handler(context, inp, site, audit)
 
+    def _deny(self, op: str, context: dict[str, Any]) -> None:
+        self._emit(
+            "permission.denied",
+            {"action": op, "resource": "engine_adapter", "reason_code": "service_or_caller_not_allowed"},
+            context["tenantId"],
+        )
+        raise AdapterError("permission_denied", stage="authorize")
+
+    def _authorize_service(self, op: str, context: dict[str, Any]) -> None:
+        """Contract 4.2 and 5.6.5 step 2: only the calling service, before the site's saved copy is read."""
+        if context["caller"]["service"] not in AUTHZ[op][0]:
+            self._deny(op, context)
+
     def _authorize(self, op: str, context: dict[str, Any], site: SiteRecord | None) -> None:
         services, rule = AUTHZ[op]
         who = context["caller"]["onBehalfOf"]
@@ -882,12 +914,7 @@ class ChangeEngineAdapter:
         if ok and rule == "change" and site is not None and site.site_class not in ELIGIBLE_LEVELS:
             ok = False  # ERP-022: a site class no rule names is refused (fail closed)
         if not ok:
-            self._emit(
-                "permission.denied",
-                {"action": op, "resource": "engine_adapter", "reason_code": "service_or_caller_not_allowed"},
-                context["tenantId"],
-            )
-            raise AdapterError("permission_denied", stage="authorize")
+            self._deny(op, context)
 
     def _check_contract_version(self, version: str) -> None:
         mm = ".".join(version.split(".")[:2])

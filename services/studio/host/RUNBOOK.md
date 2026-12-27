@@ -115,7 +115,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A4. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
-- **Expiration:** 17 May 2027, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
+- **Expiration:** 7 June 2027, about a week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
 - Keep the page open until A6, then close it.
 
 **A5. The alert.** The alarms go to a Slack channel that both founders read (Eldon's answer in chat, 2026-12-25). Make the channel, both of you in it, with notifications on the phone. Then its address: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose that channel > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
@@ -315,10 +315,10 @@ gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap --quiet
 On the server:
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 IMAGE_WITH_SHA256_FROM_B6
 ```
 
-The day is the first one on which the demo is closed (UTC): 10 May 2027, Eldon's answer in chat on 2026-12-25. It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
+The day is the first one on which the demo is closed (UTC): 1 June 2027, so the demo stays open until the end of May (#950, 2026-12-27). It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
@@ -326,7 +326,7 @@ Needs the record of A3. Until here the server answers nobody, except Let's Encry
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --agree-tos -m hello@seshna.com --no-eff-email --deploy-hook "systemctl reload nginx"
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 IMAGE_WITH_SHA256_FROM_B6
 sudo certbot renew --dry-run
 ```
 
@@ -348,7 +348,7 @@ Wait up to two minutes for the line with `"event": "started"`, then press Ctrl a
 Every line needs its tick. On the server after `sudo -i`, unless it says otherwise. **Never run `docker inspect demo` without `--format`, and never show `/run/demo/env`: both print the secrets.**
 
 **C1. The start.** `journalctl -u demo -o cat | grep -E '"(rehearsed|started)"' | tail -2`
-Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and `"end_day": "2027-05-10"`.
+Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and `"end_day": "2027-06-01"`.
 
 **C2. The right image, without root, on the lasting disk.**
 
@@ -550,7 +550,7 @@ sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
 ```
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256 &&
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 NEW_IMAGE_WITH_SHA256 &&
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 

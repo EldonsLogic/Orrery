@@ -783,38 +783,47 @@
   "kind": "answer",
   "by": "ai",
   "planDigest": "8d4cbc47460f40a2c7417c4f856735287a0816f12c6c0eb6ea05e1072b47baa9",
-  "question": "sales_month",
-  "title": "Sales this month, before VAT",
+  "question": "vat_month",
+  "title": "VAT on sales less VAT on purchases",
   "figure": {
    "amount": "0.00",
    "currency": "AED"
   },
-  "text": "Only entered invoices count. More sales wait for a person.",
-  "how": "The entered sales invoices of the month, added up. Home shows the same figure.",
+  "text": "Only entered invoices count. More invoices wait for a person.",
+  "how": "The VAT of the entered invoices. Reports shows the same figures. This is not a tax return.",
   "rows": [
    {
     "what": "",
-    "label": "Sales waiting for a person",
+    "label": "VAT on sales",
     "value": {
-     "amount": "9604.68",
+     "amount": "0.00",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "VAT on purchases",
+    "value": {
+     "amount": "0.00",
      "currency": "AED"
     },
     "note": ""
    }
   ],
   "page": {
-   "id": "home"
+   "id": "reports"
   },
   "about": null,
   "near": [
+   {
+    "question": "sales_month"
+   },
    {
     "question": "waiting"
    },
    {
     "question": "receivables"
-   },
-   {
-    "question": "low_stock"
    }
   ]
  },

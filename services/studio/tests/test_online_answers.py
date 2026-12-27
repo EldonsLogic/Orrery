@@ -22,6 +22,7 @@ from test_online_practice import PATH, RECORDS, approved, full, refused, sid, un
 
 REMINDERS, ASK = "/v1/demo/reminders", "/v1/demo/ask"
 OPEN = "how much money do we make"  # the code has each of these words and still finds no question, so the AI may choose
+WAITING = '{"id": "waiting"}'  # a pick of nobody's side gives its figure; a pick of one side, as sales_month, gives buttons
 MORE = ("now", "currently", "altogether", "overall", "monthly", "please")  # words that change nothing, for questions that are not the same
 
 
@@ -152,7 +153,7 @@ def test_a_question_is_short(make):
 
 
 # ---- one question is one pick, and picks have a day's share of their own
-@pytest.mark.parametrize("says", ['{"id": "sales_month"}', '{"id": "none"}', RuntimeError("down")])
+@pytest.mark.parametrize("says", [WAITING, '{"id": "none"}', RuntimeError("down")])
 def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
     b = approved(app := make(ai := Chooser(says)))
     assert b.call("GET", PATH).status == 200
@@ -160,7 +161,7 @@ def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
     assert [refused(asks(b, OPEN), 429, "busy") for _ in range(4)] == [True] * 4
     done()
     out = asks(b, OPEN).json
-    assert len(ai.picked) == 1 and count(b, "picks") == 1 and (out["kind"], out.get("by")) == (("answer", "ai") if "sales" in str(says) else ("unsure", None))
+    assert len(ai.picked) == 1 and count(b, "picks") == 1 and (out["kind"], out.get("by")) == (("answer", "ai") if says == WAITING else ("unsure", None))
     asks(b, f"{OPEN} today or what")  # other words are another question
     assert len(ai.picked) == 2 and count(b, "picks") == 2
 
@@ -178,7 +179,7 @@ def test_a_pick_is_remembered_for_a_short_time_by_one_judge_and_without_the_word
 
 
 def test_after_the_days_picks_the_ready_questions_go_on_and_the_answer_says_so(make):
-    b = approved(make(ai := Chooser(), Limits(picks_per_day=2)))
+    b = approved(make(ai := Chooser(WAITING), Limits(picks_per_day=2)))
     assert b.call("GET", PATH).status == 200
     assert [asks(b, f"{OPEN} {w}").json["kind"] for w in MORE[:2]] == ["answer"] * 2
     out = asks(b, f"{OPEN} {MORE[2]}").json
@@ -189,7 +190,7 @@ def test_after_the_days_picks_the_ready_questions_go_on_and_the_answer_says_so(m
 
 def test_questions_never_take_the_days_room_of_an_approval(make):
     """Eight messages a day: three went to the plan and one to the company, so four approvals are left whatever is asked."""
-    b = approved(make(ai := Chooser(), Limits(messages_per_day=8)))
+    b = approved(make(ai := Chooser(WAITING), Limits(messages_per_day=8)))
     assert b.call("GET", PATH).status == 200 and count(b) == 4
     kinds = [asks(b, f"{OPEN} {w}").json["kind"] for w in MORE]
     assert kinds == ["answer"] * 4 + ["unsure"] * 2 and len(ai.picked) == 4  # messages and picks stay under the day's messages together
@@ -200,9 +201,10 @@ def test_questions_never_take_the_days_room_of_an_approval(make):
 
 
 def test_an_approval_works_while_the_ai_reads_a_question_of_the_same_judge(make):
-    b = approved(make(ai := Chooser()))
+    b = approved(make(ai := Chooser(WAITING)))
     assert b.call("GET", PATH).status == 200
-    first = [i for i in waiting(b) if i.startswith("INV-")][0]
+    ids = waiting(b)
+    first = [i for i in ids if i.startswith("INV-")][0]
     ai.inside.clear()
     ai.gate, out = threading.Event(), []
     t = threading.Thread(target=lambda: out.append(asks(b, OPEN)))
@@ -211,7 +213,7 @@ def test_an_approval_works_while_the_ai_reads_a_question_of_the_same_judge(make)
     assert release(b, first).status == 200 and b.call("GET", REMINDERS).status == 200 and asks(b, question="overdue").status in (200, 429)
     ai.gate.set()
     t.join(60)
-    assert out[0].status == 200 and out[0].json["figure"]["amount"] != "0.00"  # the answer counts the approval made meanwhile
+    assert out[0].status == 200 and out[0].json["figure"] == {"count": len(ids) - 1}  # the answer counts the approval made meanwhile
 
 
 def test_a_judge_is_not_put_away_while_the_ai_reads_their_question(make, monkeypatch):

@@ -18,7 +18,8 @@ from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
     RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING,
 )
-from .errors import AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing
+from .errors import (AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing,
+                     short_error)
 from .ledger import Buffered
 
 _monotonic, _sleep = time.monotonic, time.sleep
@@ -172,7 +173,7 @@ class BufferWrites:
                 delay, failing = self._marker_wait(), True  # or `stop_write_through` may still need the retry
             except Exception as exc:  # noqa: BLE001 - the batch is still buffered: retry, never drop (4.1)
                 if not failing:
-                    self._page("buffer_flush_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
+                    self._page("buffer_flush_failing", f"{self.stream}: {short_error(exc)}")
                 delay = _next_delay(delay) if failing else FLUSH_RETRY_MIN_SECONDS
                 failing = True
             else:
@@ -183,7 +184,7 @@ class BufferWrites:
             except SpoolNotServing:  # the next flush finds it
                 pass
             except Exception as exc:  # noqa: BLE001 - the counts stay; tried again after 60 s
-                self._page("aggregates_failing", f"{self.stream}: {type(exc).__name__}: {exc}")
+                self._page("aggregates_failing", f"{self.stream}: {short_error(exc)}")
 
     def _flusher_wait(self, delay: float, failing: bool) -> bool:
         """False: stop. A full batch ends the wait early, except during the backoff."""

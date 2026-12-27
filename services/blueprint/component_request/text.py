@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
 from exceptions.errors import ExceptionsError  # noqa: E402  (services/blueprint is on the path)
 from exceptions.sanitize import clean, scan  # noqa: E402
 
-__all__ = ["clean", "slug", "injection", "scope_hits", "ar_forms", "per_client", "personal_data", "fold", "tokens", "stems", "foreign_letters", "sensitive_hits"]
+__all__ = ["clean", "hidden", "slug", "injection", "scope_hits", "ar_forms", "per_client", "personal_data", "fold", "tokens", "stems", "foreign_letters", "sensitive_hits"]
 
 _INJECTION = re.compile(
     r"(?i)(ignore (all |any |the )?(previous|prior|above)|disregard|system prompt|you are (now )?an? |new instructions?|"
@@ -18,7 +19,47 @@ _CLIENT_EN = re.compile(r"\b(only for|just for|exclusively|tailored to|specific 
                         r"tenant specific|one off|per client|per tenant|for one client|for our client|"
                         r"for (this|that|the) (client|customer|company|tenant|branch))\b")
 _CLIENT_AR = ("خاص بالعميل", "لعميل واحد", "مخصص لعميل", "خاص بالشركة", "لشركتنا", "لهذا العميل", "لهذه الشركة")
-_URL = re.compile(r"(?i)(https?://|www\.)\S+")
+# A web address: any `scheme://`, `www.`, `//host.end`, a host with a common ending, or with one of the shorter endings when
+# a path or a port follows (`x.app`, `x.me` alone are names in code). Other endings pass: a second line, not a proof.
+_URL = re.compile(
+    r"(?i)[a-z0-9]://\S|www\.\S|(?<![\w)\]:/])//[\w\-]+\.[\w\-]"
+    r"|[\w\-]\.(?:com|net|org|edu|gov|biz)(?![\w(\[]|\s*=)"
+    r"|[\w\-]\.(?:io|ai|co|app|dev|xyz|site|online|shop|store|cloud|info|link|me|sa|ae|eg|qa|uk|us|eu|de|fr|ru|cn|tv|cc)(?:/\w|:\d)")
+
+
+# ---- characters nobody sees -----------------------------------------------------------------------------------------------
+# Default_Ignorable_Code_Point, Unicode 18.0.0: what a screen may leave out, with the ranges Unicode keeps for more of them.
+# Python has no such property, so this is the repo's pinned copy (contracts/tests/test_business_operations_contract.py, with
+# its source); a test compares the two.
+DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+                     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+                     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+# With them: letters and symbols drawn as nothing or as an empty box. Unicode has no property for these (as identity/support.py).
+_UNSEEN = frozenset(chr(n) for lo, hi in DEFAULT_IGNORABLE for n in range(lo, hi + 1)) | set("\u2800\ufffc\U00013441\U00013442\U00016fe4\U0001d159")
+_SEEN_CTRL = frozenset("\n\t ")
+_EMOJI_STYLE = "\ufe0f"
+_EMOJI_SIGNS = frozenset("\u00a9\u00ae\u2194\u25fb\u25fc\u25fd\u25fe")       # emoji that are no other symbol (So) from U+2100 on
+
+
+def hidden(node: Any) -> bool:
+    """True when a person would not see every character of a text, or of any text or key in a dict or list: control, format,
+    private, unassigned or default-ignorable ones, a blank glyph, or any space but the ordinary one, a tab or a line break.
+    One emoji style mark right after a symbol such as a heart is seen (a red heart is two characters). Known over-refusals, by the same rule:
+    the zero-width non-joiner of Persian, the joiner in a family emoji, a number in a box, and a no-break space. Not looked
+    at: how many spaces there are."""
+    if isinstance(node, dict):
+        return any(hidden(k) or hidden(v) for k, v in node.items())
+    if isinstance(node, (list, tuple)):
+        return any(hidden(v) for v in node)
+    before = ""
+    for c in node if isinstance(node, str) else "":
+        cat = unicodedata.category(c)
+        if (cat[0] in "CZ" and c not in _SEEN_CTRL or c in _UNSEEN) and not (
+                c == _EMOJI_STYLE and (before in _EMOJI_SIGNS or before >= "\u2100" and unicodedata.category(before) == "So")):
+            return True
+        before = c
+    return False
 
 
 def injection(text: str) -> bool:
@@ -57,7 +98,7 @@ _CONFUSABLE = str.maketrans({
     "ι": "i", "κ": "k", "χ": "x", "υ": "u", "ε": "e", "ʏ": "y", "ꜱ": "s", "ı": "i"})
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 _CAMEL = re.compile(r"([a-z0-9])([A-Z])")
-_CAMEL2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL2 = re.compile(r"([A-Z])([A-Z][a-z])")         # one letter before is enough, and a long run stays quick
 _SPLIT = re.compile(r"[^a-z0-9ء-ي]+")
 _EN_TOKEN = re.compile(
     r"^(ledgers?|gls?|journals?|tax(es|able|ation|ed|code|codes|rate|rates|id|ids)?|vats?|zakat|zakah|zakaah|zatca|fatoora|einvoic\w*|payrolls?|"

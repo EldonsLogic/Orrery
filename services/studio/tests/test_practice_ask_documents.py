@@ -13,6 +13,7 @@ from test_practice_ask import MONTH, PLAN, Chooser, answer, ask, plans_validated
 from test_practice_records import PLANS, company_records, sample_month
 from services.studio.practice import PracticeError
 from services.studio.practice import ask as A
+from services.studio.practice import sides
 from services.studio.practice.reminders import MONTHS
 from services.studio.practice import reminders as reminders_module
 
@@ -280,3 +281,50 @@ def test_the_words_of_the_open_amount_hold_no_number_and_name_no_engine():
     for text, ident in ALL_MONEY[::5]:
         out = ask(text, PLAN, MONTH, HELD, "en")
         assert out["standIn"] is True and not any(re.search(r"\d", out[k]) for k in ("title", "text", "how")) and "json" not in json.dumps(out)
+
+
+# ----- who pays the document ---------------------------------------------------------------------------------------
+# Words that say who pays have to be a sentence of `sides.OF_DOCUMENT` on the side of that document: a customer pays INV, we pay BILL.
+WHO_PAYS = {
+    "INV-0003": "how much do they still owe us on INV-0003|does the customer owe on INV-0003|what does Al Sahab owe on INV-0003|did they pay us INV-0003|has the customer paid INV-0003 in full|have they paid INV-0003|"
+                "how much did the customer pay on INV-0003|what has Al Sahab paid on INV-0003|how much should they pay on INV-0003|how much does the customer have to pay on INV-0003|how much have we received on INV-0003|"
+                "have we received payment for INV-0003|when must the customer pay INV-0003|how much was paid by the customer on INV-0003|كم لنا في INV-0003|كم دفع لنا العميل من INV-0003|كم دفعوا من INV-0003|كم استلمنا من INV-0003|هل دفع العميل INV-0003",
+    "BILL-0002": "how much do we still owe on BILL-0002|what do we owe Al Mina Imports on BILL-0002|have we paid BILL-0002|did we pay BILL-0002 in full|how much did we pay on BILL-0002|how much must we pay on BILL-0002|when do we have to pay BILL-0002|"
+                 "when must we pay BILL-0002|how much was paid by us on BILL-0002|كم علينا في BILL-0002|كم دفعنا على BILL-0002|هل دفعنا BILL-0002|متى ندفع BILL-0002",
+}
+NO_SENTENCE = ("does the customer owe on INV-0003",)   # the table has it so that a near miss is seen to get the buttons
+
+
+@pytest.mark.parametrize("ident,text", [(ident, text) for ident, texts in WHO_PAYS.items() for text in split(texts)])
+def test_who_pays_a_document_has_to_fit_the_document(ident, text):
+    found = A.find(text, MONTH)
+    assert (found.question, bool(found.money)) == ((None, False) if text in NO_SENTENCE else ("record_state", True)), text
+    other = text.replace(ident, "BILL-0002" if ident == "INV-0003" else "INV-0003")
+    out = ask(other, PLAN, MONTH, HELD, "en", choose := Chooser("record_state"))
+    assert out["kind"] != "answer" and "figure" not in out and out["near"][0]["question"] == "record_state", (other, choose.seen)
+
+
+def test_every_form_about_a_document_is_heard_on_its_own_side_alone():
+    for side, own, other in ((sides.IN, "INV-0003", "BILL-0002"), (sides.OUT, "BILL-0002", "INV-0003")):
+        for sentence in A.OF_DOCUMENT[side]:
+            named = sentence.replace("customer", "Al Sahab") if "the customer" not in sentence else sentence
+            assert A.find(re.sub(r"\bdocument\b", own, named), MONTH).money, sentence
+            assert not A.find(re.sub(r"\bdocument\b", other, sentence), MONTH).money, sentence
+
+
+@pytest.mark.parametrize("text", split("how much do we owe on INV-0003|كم علينا في INV-0003|did we pay INV-0003|when must we pay INV-0003|how much does the supplier owe us on BILL-0002|كم لنا في BILL-0002|how much did we pay on INV-0003|"
+                                       "how much did the customer pay on BILL-0002|when do we get paid for BILL-0002|how much did we receive for BILL-0002|what is due on me on INV-0003|كم المستحق علي على INV-0003|has the company paid INV-0003|"
+                                       "how much do we not owe on BILL-0002|who do we owe on BILL-0002|كم لنا وعلينا في INV-0003"))
+def test_the_money_of_a_document_is_not_turned_round(text):
+    out = ask(text, PLAN, MONTH, HELD, "en", choose := Chooser("record_state"))
+    assert "figure" not in out and out["kind"] != "answer" and out["near"][0]["question"] == "record_state", (text, choose.seen)
+
+
+@pytest.mark.parametrize("text,money", [("when is INV-0003 due", "day"), ("when is the amount due on INV-0003", "day"), ("متى يستحق مبلغ INV-0003", "day"), ("what amount is due on INV-0003", "left"), ("how much is due on INV-0003 to date", "left"),
+                                        ("كم المبلغ المستحق على INV-0003", "left"), ("how much is left to pay on BILL-0002", "left"), ("is bill INV-0003 paid", "left"), ("how much is open on supplier invoice 2", "left")])
+def test_words_that_name_nobody_need_no_form(text, money):
+    assert (A.find(text, MONTH).question, A.find(text, MONTH).money) == ("record_state", money)
+
+
+def test_a_number_the_month_does_not_have_is_said_first():
+    assert A.find("how much do we owe on BILL-0999", MONTH).missing and ask("how much do we owe on BILL-0999", PLAN, MONTH, HELD, "en")["text"] == A.WORDS["en"]["record_state.missing"]

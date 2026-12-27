@@ -1,10 +1,12 @@
 """Ask your practice company (WEB-062, ADR-0141 item 7): a typed question gets a figure of the practice month, how it was worked
 out and the page that shows it. Code works out every answer, with the functions Home, Reports and the records use, and finds the
-question in the visitor's words. A word that no list here has may be a name, a place, a day or a condition: then no figure is
-shown, and the visitor chooses between the three nearest questions. Only when code is unsure may the caller's `choose` name one id
-of the fixed list `IDS`; anything else it says counts as none. It gets the visitor's masked words, without digits, document numbers and the names of the month's
-customers, suppliers and items, and never a figure. A name typed another way, or of anyone else, stays in the words. The visitor's
-words are never part of an answer, and no sentence holds a number: figures stand beside the text.
+question in the visitor's words. A figure of what customers owe and buy, or of what we owe and buy, is for the sentences of `sides`
+alone. For the other questions a word that no list here has may be a name, a place, a day or a condition: then no figure is shown,
+and the visitor chooses between the three nearest questions. Only when code is unsure may the caller's `choose` name one id of the
+fixed list `IDS`: an answer when that figure has no side, a button otherwise; anything else it says counts as none. It gets the
+visitor's masked words, without digits, document numbers and the names of the month's customers, suppliers and items, and never a
+figure. A name typed another way, or of anyone else, stays in the words. The visitor's words are never part of an answer, and no
+sentence holds a number: figures stand beside the text.
 The caller is somebody who may see the whole practice company. Any use outside the demo has to leave out what the person's role may
 not see before it calls this module."""
 from __future__ import annotations
@@ -45,7 +47,7 @@ LEXICON = {
     "to_us": "receivable receivables debtor debtors", "by_us": "payable payables creditor creditors ندين ندفع دائنون",
     "customer": "customer customers client clients buyer buyers عميل عملاء عملائنا زبون زبائن زباين",
     "supplier": "supplier suppliers vendor vendors مورد موردين موردون موردينا", "item": "item items product products goods صنف أصناف منتج منتجات بضاعة سلعة",
-    "order": "order orders ordered طلب طلبات طلبية طلبيات أمر أوامر", "invoice": "invoice invoices فاتورة فواتير", "bill": "bill bills",
+    "order": "order orders ordered طلب طلبات طلبية طلبيات أمر أوامر", "invoice": "invoice invoices فاتورة فواتير فواتيرنا فواتيري فاتورتنا", "bill": "bill bills",
     "paid": "paid pay pays paying payment payments دفع يدفع دفعة دفعات سداد", "unpaid": "unpaid", "vat": "vat tax taxes ضريبة ضرائب", "who": "who whom", "when": "when متى",
     "large": "large big huge high expensive كبير كبيرة كبار", "largest": "largest biggest highest greatest أكبر أعلى أضخم",
     "best": "best top most strongest أفضل أحسن أهم أكثر أقوى", "worst": "worst least lowest smallest fewest أقل أسوأ أصغر أدنى",
@@ -137,7 +139,7 @@ _FOLD = {**{ord(a): b for a, b in zip("أإآٱىیکةؤئ", "ااااييكه�
 
 
 # More forms of words of the lists: "two suppliers", "to the creditors". One letter from a list word may be a name; these are none.
-FORMS = {"موردان": "مورد", "عميلان": "عميل", "زبونان": "زبون", "داين": "داينون", "داينين": "داينون"}
+TWO_OF = {"موردان": "مورد", "عميلان": "عميل", "زبونان": "زبون", "داين": "داينون", "داينين": "داينون"}
 
 
 def _plain(text: str) -> list:
@@ -153,7 +155,7 @@ def _stems(word: str) -> list:
     for start in ("وال", "بال", "فال", "كال", "لل", "ال", "و", "ب", "ل", "ف"):
         if word.startswith(start) and len(word) - len(start) >= 3:
             out.append(word[len(start):])
-    return out + [FORMS[s] for s in out if s in FORMS]
+    return out + [TWO_OF[s] for s in out if s in TWO_OF]
 
 
 SAID = {w: concept for concept, words in LEXICON.items() for w in _plain(words)}
@@ -369,6 +371,17 @@ STILL_TO_COME = re.compile(r"\bto (?:be )?(?:pay|paid|settled?|collect(?:ed)?|re
                            r"\b(?:و|ال|وال)?(?:باقي|باق|متبقي|متبق|بقي|تبقي|يتبقي|يبقي|مفتوح|مفتوحه|رصيد|مستحق|مطلوب|يجب|لازم|علينا|غير|لم)\b")
 
 
+# Beside a document these say who pays, so the whole question has to be a sentence of `sides.OF_DOCUMENT` on the side of that document.
+SAYS_WHO = frozenset(_plain("we i us me my our ours you your they them he she his her their company companys business customer customers client clients buyer buyers supplier suppliers vendor vendors debtor debtors creditor creditors "
+                            "لنا لي علينا علي عليه عليها عليهم له لها لهم عندنا عندي لدينا لدي معنا انا نحن هم شركة شركتنا دفعنا سددنا نسدد ندفع ندين استلمنا قبضنا حصلنا دفعوا دفعوها عميل عملاء عملائنا زبون زبائن زباين مورد موردين موردون موردينا دائنون"))
+DOCUMENT_SIDE = {"sales_invoice": sides.IN, "purchase_invoice": sides.OUT}
+OWN_DOCUMENT = {sides.IN: "customer", sides.OUT: "supplier"}   # "supplier invoice 2" is a supplier's bill
+LISTED, OF_CUSTOMER = (sides.spelled(forms, _plain) for forms in (sides.FORMS, sides.OF_CUSTOMER))
+OF_DOCUMENT = {side: sides.spelled({side: forms}, _plain) for side, forms in sides.OF_DOCUMENT.items()}
+NAMED_NEAR = ("customer_orders", "receivables", "payables")   # "what do we owe Al Khaima", who is a customer
+OF_A_SIDE = frozenset("owe to_us by_us paid unpaid due late aging invoice bill order buy sell".split())   # beside one of these the buttons begin with one of each side
+
+
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
 
 
@@ -438,6 +451,7 @@ NO_NAME_HERE = re.compile("|".join((
 BEHIND_THESE = re.compile(r"\b(we|our|an?|which|who) (\w+)(?= (\w+)|$)")
 CLOSE_HERE = re.compile(r"\b(?:about|is|whos|approves?|clients?|items?|products?|عن|علي|عميل|من|هو|هي) (\w+)(?: (?:الحين|هلق|دلوقتي))?$")
 CONTRACTED, IN_FULL = re.compile(r"\b(we|i)['’`](re|ve|ll|m|d)\b", re.I), {"re": "are", "ve": "have", "ll": "will", "m": "am", "d": "would"}   # "we're" is no "were"
+WHAT_IS = re.compile(r"\b(what|who)['’`]?s\b", re.I)
 CAPITAL = re.compile(r"(?<=\w )[A-Z][a-z]+")   # inside a sentence: "our Snelling"
 # In what an amount is asked for, or sorted by what: no part of a name. "Sales by Money" may be one.
 MEASURE = re.compile(rf"(?:\b(?:(?:ranked|sorted|listed) )?by (?:value|amount|size)|\bin (?:(?:value|money|cash) terms|value|money|amount|cash|figures|numbers|aed|sar|egp|qar|usd|dirhams?|riyals?|pounds?|dollars?))(?= this\b| {_NEXT}|$)")
@@ -529,6 +543,10 @@ def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
     if papers and not money and all(party[p][1] == "payment" for p in papers):   # "the state of payment PAY-0001"
         c.discard("paid")
     asks = bool(money) or not c.isdisjoint(OF_MONEY)
+    sides_of = {DOCUMENT_SIDE[party[p][1]] for p in papers if party[p][1] in DOCUMENT_SIDE}
+    bare = re.sub(r"\bعلي document\b" + "".join(rf"|\b{own} document\b" for side, own in OWN_DOCUMENT.items() if line.isascii() and sides_of == {side}), "document", line.strip())   # «على» is "on" there
+    if asks and any(st in SAYS_WHO for w in bare.split() for st in _stems(w)) and any(line.strip() not in OF_DOCUMENT[side] and bare not in OF_DOCUMENT[side] for side in sides_of):
+        return None, ""   # "how much do we owe on INV-0003", which a customer has to pay
     unknown = [w for w in _unknown(words, month) if w not in money and w not in NAMELESS]
     if not c <= OF_ONE | (OF_MONEY if asks else OF_A_STATE | {"rule"}) or (unknown and papers and (asks or c.isdisjoint(OF_A_STATE))):
         return None, ""
@@ -538,35 +556,22 @@ def _of_document(words: list, papers: list, people: list, month: dict) -> tuple:
     return "record_state", "" if not asks else "paid" if paid else "day" if day else "left"
 
 
-# "How many customers owe us" asks for a number of them. Which questions have it, for each word; all the others answer with an amount or count something else.
+# "How many customers are waiting" asks for a number of them.
 HOW_MANY = re.compile(r"\bhow many(?: of)?(?: our| the)? (\w+)|\bكم (?:من )?(عميلا?|زبونا?|موردا?|فاتوره|طلبا?|طلبيه)\b|\bكم من (ال(?:عملا|زباين|موردين|فواتير|طلبات))\b")   # «كم العملاء عليهم لنا» is how much
-COUNTS = {"customer": (), "supplier": (), "bill": (), "invoice": ("overdue",), "order": ("customer_orders",)}
+COUNTED = frozenset("customer supplier bill invoice order".split())   # no answer says how many of these there are
 # «من ما عليه فلوس لنا»: who does not. «ما» has other meanings elsewhere («ما عليه لنا»), and «من ما دفع» is "unpaid".
 WHO_DOES_NOT = re.compile(r"\b(?:من|مين|الذي|الذين|التي|اللي|(?:ال)?(?:عميل|زبون|عملا|زباين)) ما (?:علي(?:ه|ها|هم)|عند(?:ه|ها|هم)|[يت]دين\w*|مدين\w*|اشتر\w+|[يت]شتر\w+|[يت]?طلب\w*)\b")
 
 
-def _not_asked(question: Optional[str], line: str) -> bool:
-    """Whether the words ask how many there are, or who does not, and the answer to `question` says neither."""
+def _not_asked(line: str) -> bool:
+    """Whether the words ask how many there are, or who does not, which no answer says."""
     many = HOW_MANY.search(line)
-    return bool(WHO_DOES_NOT.search(line)) or bool(many and question not in COUNTS.get(_concept(many[many.lastindex]), (question,)))
-
-
-def _spelled(words: list, about: dict, to_a_customer: bool) -> tuple:
-    """The words as `sides` reads them, and what each is about: a misspelt one as the list has it, and "to" again on a name that had an Arabic one written onto it."""
-    out, of = [], {}
-    for word in words:
-        concept = about.get(word)
-        if word == "customer" and to_a_customer:
-            word = "للعميل"
-        elif concept in ("owe", "to_us", "by_us", "bill", "paid", "unpaid", "buy", "sell", "due", "late") and not any(s in SAID for s in _stems(word)):
-            word = min((known for known, c in LONG if c == concept), key=lambda known: min(_apart(s, known) for s in _stems(word)))
-        out.append(word)
-        of[word] = concept
-    return out, of
+    return bool(WHO_DOES_NOT.search(line)) or bool(many and _concept(many[many.lastindex]) in COUNTED)
 
 
 def _decide(c: set, words: list, person: Optional[str]) -> tuple:
-    """(question, topic), both None when the words fit no question or more than one. The order matters: the narrower one first."""
+    """(question, topic), both None when the words fit no question or more than one. The order matters: the narrower one first. A question of one side is only the
+    first button here: its figure is for the sentences of `sides` alone (see `find`)."""
     def has(*names) -> bool:
         return not c.isdisjoint(names)
 
@@ -642,10 +647,20 @@ def _ids(words: list, records: list) -> set:
     return {ident for i in range(len(words)) if (ident := _named(words, i, names, [*_first(words[i]), *_stems(words[i])])[1])}
 
 
-def _to_a_customer(words: list, month: dict) -> bool:
-    """Whether an Arabic "to" stands on a customer's name."""
-    names = _phrases(month["customers"])
-    return any(w[0] == "ل" and _named(words, i, names, _first(w)[1:])[0] for i, w in enumerate(words))
+def _listed(words: list, line: str, people: list, month: dict) -> Optional[str]:
+    """The question of the sentence in the lists of `sides` that the whole line is, None for any other line. `words` are the words as typed."""
+    number, year = int(month["period"][0][5:7]), month["period"][0][:4]
+    line = " ".join(line.split())
+    for lang, said in (("en", "this month"), ("ar", "هذا الشهر")):   # the month of the practice company by its name
+        name = " ".join(_plain(MONTHS[lang][number - 1]))
+        line = re.sub(rf"(?:\b(?:in|for|during|في|شهر|في شهر|لشهر) )?\b{name}\b(?: {year}\b)?", said, line)
+    line = re.sub(r"^(?:(?:please|pls|plz|kindly|ok|okay|and|من فضلك|لو سمحت) )+|^و(?=(?:كم|ما|من|مين|متي|هل|اي|لمن) )", "", line)   # "pls total sales": `_bare` leaves it before words that ask nothing
+    if not people:
+        return LISTED.get(line)
+    names, line = _phrases(month["customers"]), line.replace("شركه customer", "customer")
+    if len(people) == 1 and not any(_named(words, i, names, [word])[0] for i, word in enumerate(words)):   # «للسحاب»
+        line = re.sub(r"\bcustomer\b", "للعميل", line)
+    return OF_CUSTOMER.get(line) if len(people) == 1 else None
 
 
 def _one_record(words: list, c: set, question: Optional[str], people: list, month: dict) -> Optional[dict]:
@@ -723,7 +738,7 @@ def find(text: str, month: dict) -> Found:
     if not isinstance(text, str) or len(text) > MAX_TEXT or not 0 < len(_plain(text)) <= MAX_WORDS:
         return Found(None, near=_nearest(set(), None))
     asked = _without_manners(text, month)
-    asked = CONTRACTED.sub(lambda said: f"{said[1]} {IN_FULL[said[2].lower()]}", asked)
+    asked = CONTRACTED.sub(lambda said: f"{said[1]} {IN_FULL[said[2].lower()]}", WHAT_IS.sub(r"\1 is", asked))
     typed = _plain(asked)
     words, people, papers, missing = _take_names(typed, month)
     (line, vat), c = _without_vat(words), set()
@@ -736,6 +751,8 @@ def find(text: str, month: dict) -> Found:
     if _other_month(words, month):
         c.add("other_time")
     person = people[0] if len(people) == 1 else None
+    if not (papers or missing) and (listed := _listed(typed, line, people, month)):   # the one way to a figure of one side
+        return Found({"vat_out": "vat_month", "vat_in": "vat_month"}.get(listed, listed), person, near=_nearest(c, person), vat=vat, named=len(people), money={"vat_out": "out", "vat_in": "in"}.get(listed, ""))
     question, topic = _decide(c, words, person)
     one, money = None, ""
     if topic is None and (papers or missing):   # a document is named: only the document answers
@@ -746,19 +763,14 @@ def find(text: str, month: dict) -> Found:
     unknown = _unknown(line.split(), month)
     if question is None and (papers or missing):
         unknown = unknown or ("document",)
-    # The one check of whose money it is: what is open on an invoice of ours comes from a customer, on a supplier's it goes to him.
-    spelled = _spelled(line.split(), about, _to_a_customer(typed, month))
-    whose = sides.signs(*spelled, document=bool(papers))
-    if ours := question == "receivables" and whose == {sides.OUT}:   # "unpaid purchase invoices"
-        question = "payables"
-    of_document = {{"sales_invoice": "receivables", "purchase_invoice": "payables"}.get(kind) for kind, docs in month["documents"].items() if any(d["id"] in papers for d in docs)} if money else set()
-    other = not (missing or sides.fits(question, whose) and all(sides.fits(q, whose) for q in of_document)) or (not papers and not missing and _not_asked(question, line))
+    guess = question if sides.SIDE.get(question) else None
+    other = guess is not None or (not papers and not missing and _not_asked(line))
     if other:
         question, unknown = None, unknown or ("other",)
     if question == "who_approves":
         unknown = tuple(w for w in unknown if not (w.isdigit() or w in AMOUNT_OF_A_RULE))
-    if unknown and question and not (papers or missing):   # `_of_document` has looked at the words beside a document
-        if question in FLOWS and (any(TIME.fullmatch(s) for w in unknown for s in _stems(w)) or (any(w.isdigit() for w in unknown) and _names_month(words))):
+    if unknown and (question or guess) and not (papers or missing):   # `_of_document` has looked at the words beside a document
+        if (question or guess) in FLOWS and (any(TIME.fullmatch(s) for w in unknown for s in _stems(w)) or (any(w.isdigit() for w in unknown) and _names_month(words))):
             topic = "other_time"
         question = None
     two = ("buy" in c and not c.isdisjoint(("sales", "sell"))) or not (c.isdisjoint(("customer", "to_us")) or c.isdisjoint(("supplier", "by_us")))
@@ -767,24 +779,21 @@ def find(text: str, month: dict) -> Found:
     split = [part for part in MARKS.split(asked) if part.strip()]
     parts, owned = ([_without_vat(_take_names(_plain(re.sub(r"['’`]s\b", mark, part, flags=re.I)), month)[0])[0] for part in split] for mark in (" ", " whose "))   # `_plain` drops "'s"
     parts, owned = parts if len(parts) > 1 else [line], [part for line in owned for part in AND.split(f" {MEASURE.sub(' ', line.strip())} ") if part.strip()]
-    both = _asked(parts) if topic is None and one is None and question != "owed_until" else []
+    both = _asked(parts) if topic is None and one is None else []
     if len(both) > 1:   # two questions in one: the visitor says which, neither is dropped silently
         question, unknown = None, unknown or ("two",)
     if topic in (None, "other_time") and one is None and not (papers or missing) and (
             any(map(_somebody, owned)) or any(_maybe_a_name(w, about.get(w)) for m in CAPITAL.finditer(asked) for w in _plain(m[0])) or (len(owned) > 1 and any(rest and not any(_is_plain(w) or w in ALONE for w in rest) for rest in ([w for w in part.split() if w not in manners.SMALL] for part in owned)))):   # a document number: no name is looked for
         question, topic = None, topic or "unknown_name"
-    # An AI's pick is an answer only when a word of the visitor is about it: a greeting or a name alone gets the choice of questions.
+    # An AI's pick is an answer only when a word of the visitor is about it, and never when its figure has a side: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
-    if question == "vat_month" and c.isdisjoint(("owe", "to_us", "by_us")) and c.isdisjoint(("sales", "sell")) != c.isdisjoint(("buy", "supplier", "bill")):
-        money = "in" if c.isdisjoint(("sales", "sell")) else "out"
-    pickable = tuple(q for q in pickable if sides.fits(q, whose))
+    pickable = tuple(q for q in pickable if not sides.SIDE[q])
     near = _nearest(c, person)
-    if other:   # the figures of the side that was asked about come first
-        near = tuple(sorted(near, key=lambda q: sides.SIDE[q] not in whose))
-        if len(whose) > 1:   # the side is open: the nearest question of each comes first
-            first = {next(q for q in near if sides.SIDE[q] == side) for side in whose}
-            near = tuple(sorted(near, key=lambda q: q not in first))
+    near = (guess, *(q for q in near if q != guess)) if guess else near
+    if question is None and topic is None and not (c.isdisjoint(OF_A_SIDE - {"buy", "sell"} if one else OF_A_SIDE) and {"لنا", "علينا"}.isdisjoint(words)):
+        first = NAMED_NEAR if person else {next(q for q in near if sides.SIDE[q] == side) for side in (sides.IN, sides.OUT)}
+        near = tuple(sorted(near, key=lambda q: q not in first))
     if papers or missing:
         near = ("record_state", *(q for q in near if q != "record_state"))
     if len(both) > 1:
@@ -795,7 +804,7 @@ def find(text: str, month: dict) -> Found:
         masked = _without(masked, month[part], word)
     # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
     how_much = question is None and re.search(r"\bكم (\w+)", line)   # «كم للموردين عندنا»
-    kept = other or ours or len(whose) > 1 or sides.issued(*spelled) or any(s in FORMS for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTS) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    kept = other or any(s in TWO_OF for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTED) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
     readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "")
 
@@ -1343,8 +1352,9 @@ def _near(found: Found, month: dict, lang: str, but: str = "") -> list:
 
 def _for_one(found: Found, one: dict, month: dict, lang: str) -> dict:
     """The answer to a question about one record that only the company has a figure for."""
+    near = NAMED_NEAR if one["topic"] == "one_customer" and "payables" in found.near[:NEAREST] else ONE_NEAR[one["topic"]]
     return _out(month, {"kind": "cannot", "question": None, "title": WORDS[lang]["cannot.one"], "text": WORDS[lang][f"cannot.{one['topic']}"], "page": one["page"],
-                        "near": _near(found._replace(near=ONE_NEAR[one["topic"]]), month, lang)})
+                        "near": _near(found._replace(near=near), month, lang)})
 
 
 def _which_amount(out: dict, asked: str, plan: dict, lang: str) -> dict:

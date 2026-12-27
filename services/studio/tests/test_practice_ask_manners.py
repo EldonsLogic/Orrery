@@ -15,23 +15,23 @@ ENGLISH = {
                 "hi, how much do we owe suppliers?|hello how much do we owe our suppliers|good morning, what do we owe suppliers?|can you tell me how much we owe suppliers|could you please tell me what we owe suppliers|"
                 "would you mind telling me what we owe suppliers|I would like to know how much we owe suppliers|I'd like to know what we owe suppliers|do you know how much we owe suppliers|"
                 "how much do we actually owe suppliers|what exactly do we owe suppliers|so how much do we owe suppliers|how much do we owe suppliers if you don't mind|how much do we owe suppliers by any chance|"
-                "how much do we owe right now please|kindly tell me how much we owe suppliers|tell me please how much we owe suppliers|how much do we owe sir|what do we owe suppliers in value|"
-                "what do we owe suppliers in money|what do we owe suppliers in money please|need to know what we owe suppliers|roughly how much do we owe suppliers|exactly how much do we owe suppliers|"
+                "how much do we owe right now please|kindly tell me how much we owe suppliers|tell me please how much we owe suppliers|how much do we owe sir|"
+                "need to know what we owe suppliers|roughly how much do we owe suppliers|exactly how much do we owe suppliers|"
                 "about how much do we owe suppliers|how much do we roughly owe suppliers|do we owe anyone money",
     "receivables": "please who owes us money|who owes us money please|who please owes us money|who owes us money, thank you|who owes us thanks|hi who owes us money|hey, who owes us money?|good evening, who owes us money and how much?|"
                    "can you please tell me who owes us money|could you show me who owes us money|I want to know who owes us money|I just want to know who owes us money|I was wondering who owes us money|"
                    "may I ask who owes us money|do you know who owes us money|who actually owes us money|who exactly owes us money|how much do customers really owe us|how much do customers owe us please|"
                    "excuse me, who owes us money|sorry, who owes us money?|ok so who owes us money|let me know who owes us money|quick question: who owes us money?|quick question who owes us money|"
-                   "receivables please|please show receivables|be so kind and tell me who owes us money|who owes us money, if you please|how much do customers owe us in money|receivables in value please|"
-                   "who owes us the most in money|does anybody owe us money|does anyone owe us money please",
+                   "receivables please|please show receivables|be so kind and tell me who owes us money|who owes us money, if you please|"
+                   "does anybody owe us money|does anyone owe us money please",
     "overdue": "do we have overdue customer invoices|do we have any overdue customer invoices please|are there any overdue customer invoices|are there overdue customer invoices please|"
-               "any overdue customer invoices?|any late customer invoices please|please are any customer invoices overdue|which customer invoices are overdue please|hi, do we have late customer invoices?|can you check if we have overdue customer invoices|"
-               "could you tell me whether there are overdue customer invoices|please check which customer invoices are late|is there any overdue customer invoice|who is late please|is anyone late please|do we have customers who are late",
+               "any overdue customer invoices?|any late customer invoices please|please are any customer invoices overdue|which customer invoices are overdue please|hi, do we have late customer invoices?|"
+               "please check which customer invoices are late",
     "sales_month": "what are our sales please|please what are our sales|sales this month please|sales please|our sales, thanks|good morning, how are sales?|good morning how are our sales|hello, how much did we sell this month?|"
                    "hi there, how much did we sell this month?|hey Sesh, how much did we sell?|Seshna, what are our sales?|can I see our sales please|could I please see the sales|I would like to see our sales|"
                    "show me our sales please|give me our sales, please|how much did we sell this month, by the way|how much did we actually sell this month|tell me about our sales|thanks! and how much did we sell this month?|"
-                   "well, how much did we sell?|dear team, how much did we sell this month?|how much did we sell exactly|pls show sales|kindly show our sales|what were our sales again|how much did we sell in money|"
-                   "sales in value this month|plz sales this month|ok: sales this month|show me-sales this month|pls total sales",
+                   "well, how much did we sell?|dear team, how much did we sell this month?|how much did we sell exactly|pls show sales|kindly show our sales|what were our sales again|"
+                   "plz sales this month|ok: sales this month|pls total sales",
     "bank_balance": "how much money do we have in the bank please|please show the bank balance|what is our bank balance, thank you|do we have money in the bank|can you tell me our bank balance|"
                     "hi what is our bank balance|how much is in the bank exactly",
     "stock_on_hand": "how much stock do we have please|please show stock on hand|can you tell me how much stock we have|do we have stock|hello, how much stock do we have?|do we have anything in stock",
@@ -51,20 +51,20 @@ ENGLISH = {
     "sales_waiting": "which sales are waiting please|do we have sales waiting for approval|are there any sales waiting for approval",
 }
 ARABIC = {
-    "overdue": "هل لدينا فواتير عملاء متأخرة|هل عندنا فواتير عملاء متأخرة|هل يوجد فواتير عملاء متأخرة|هل توجد فواتير عملاء متأخرة|هل هناك فواتير عملاء متأخرة|هل فيه فواتير عملاء متأخرة|هل في فواتير عملاء متأخرة|هل لدينا أي فواتير عملاء متأخرة|"
-               "هل لدينا أي فاتورة عملاء متأخرة|هل توجد لدينا فواتير عملاء متأخرة|هل يوجد عندنا فواتير عملاء متأخرة|لدينا فواتير عملاء متأخرة؟|عندنا فواتير عملاء متأخرة؟|يوجد فواتير عملاء متأخرة؟|فيه فواتير عملاء متأخرة؟|ما هي فواتير العملاء المتأخرة لو سمحت|"
-               "من فضلك ما فواتير العملاء المتأخرة|هل عندنا عملاء متأخرين|هل لدينا عملاء متأخرون|هل يوجد عملاء متأخرون في الدفع|هل ما زال لدينا فواتير عملاء متأخرة|مرحبا، هل لدينا فواتير عملاء متأخرة؟|ممكن أعرف فواتير العملاء المتأخرة|"
-               "هل من فواتير عملاء متأخرة|ايه فواتير العملاء المتأخرة|هل عندي فواتير عملاء متأخرة|هل لدي فواتير عملاء متأخرة",
+    "overdue": "هل لدينا فواتير عملاء متأخرة|هل عندنا فواتير عملاء متأخرة|هل يوجد فواتير عملاء متأخرة|هل توجد فواتير عملاء متأخرة|هل هناك فواتير عملاء متأخرة|هل فيه فواتير عملاء متأخرة|هل لدينا أي فواتير عملاء متأخرة|"
+               "لدينا فواتير عملاء متأخرة؟|عندنا فواتير عملاء متأخرة؟|يوجد فواتير عملاء متأخرة؟|فيه فواتير عملاء متأخرة؟|ما هي فواتير العملاء المتأخرة لو سمحت|"
+               "من فضلك ما فواتير العملاء المتأخرة|هل عندنا عملاء متأخرين|هل لدينا عملاء متأخرون|هل يوجد عملاء متأخرون في الدفع|مرحبا، هل لدينا فواتير عملاء متأخرة؟|ممكن أعرف فواتير العملاء المتأخرة|"
+               "هل لدي فواتير عملاء متأخرة",
     "payables": "كم علينا لو سمحت|كم علينا من فضلك|لو سمحت كم علينا|من فضلك كم علينا للموردين|كم علينا للموردين لو سمحت|كم علينا للموردين، شكرا|كم علينا للموردين شكرا|مرحبا كم علينا للموردين|"
                 "السلام عليكم، كم علينا للموردين؟|السلام عليكم كم علينا للموردين|صباح الخير، كم علينا؟|كم علينا بالضبط|كم علينا تقريبا|ممكن تقول لي كم علينا للموردين|ممكن أعرف كم علينا للموردين|"
                 "أريد أن أعرف كم علينا للموردين|أود أن أعرف كم علينا للموردين|هل يمكنك أن تخبرني كم علينا للموردين|كم علينا للموردين إذا سمحت|كم علينا للموردين لو تكرمت|كم علينا الله يخليك|"
                 "يعطيك العافية كم علينا للموردين|كم علينا بعد إذنك|عفوا، كم علينا للموردين؟|أبغى أعرف كم علينا للموردين|عايز أعرف كم علينا للموردين|بدي أعرف كم علينا للموردين|قل لي كم علينا للموردين|"
-                "أخبرني من فضلك كم علينا للموردين|كم علينا رجاءً|كم علينا الحين للموردين|كم علينا دلوقتي للموردين|ممكن لو سمحت تقول لي كم علينا للموردين|كم علينا هلق للموردين|كم علينا للموردين الحين|"
-                "كم علينا للموردين هلق|كم علينا للموردين دلوقتي|كم بالضبط علينا للموردين|كم تقريبا علينا للموردين",
+                "أخبرني من فضلك كم علينا للموردين|كم علينا رجاءً|ممكن لو سمحت تقول لي كم علينا للموردين|كم علينا للموردين الحين|"
+                "كم علينا للموردين دلوقتي",
     "receivables": "من عليه مبالغ لنا لو سمحت|لو سمحت من عليه مبالغ لنا|من فضلك من عليه مبالغ لنا وكم|من عليه مبالغ لنا من فضلك|كم لنا عند العملاء لو سمحت|كم لنا عند العملاء من فضلك|مرحبا، من عليه مبالغ لنا؟|"
-                   "أهلا، من عليه مبالغ لنا؟|كم مستحقات العملاء من فضلك|كم مستحقات العملاء لو سمحت|مستحقات العملاء لو سمحت|كم مستحقات العملاء بالضبط|أريد أن أعرف من عليه مبالغ لنا|ممكن أعرف من عليه مبالغ لنا|"
+                   "أهلا، من عليه مبالغ لنا؟|أريد أن أعرف من عليه مبالغ لنا|ممكن أعرف من عليه مبالغ لنا|"
                    "هل يمكن أن أعرف كم لنا عند العملاء|شكرا، وكم لنا عند العملاء؟|لدي سؤال: من عليه مبالغ لنا؟|عندي سؤال من عليه مبالغ لنا|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|"
-                   "هل لنا مستحقات عند العملاء|هل لدينا مستحقات عند العملاء|ممكن تعطيني مستحقات العملاء",
+                   "هل لنا مستحقات عند العملاء|هل لدينا مستحقات عند العملاء",
     "sales_month": "كم مبيعاتنا لو سمحت|كم مبيعاتنا من فضلك|من فضلك كم مبيعاتنا|لو سمحت كم بعنا هذا الشهر|كم بعنا هذا الشهر من فضلك|كم بعنا هذا الشهر لو سمحت|صباح الخير، كم مبيعاتنا؟|مساء الخير كم مبيعاتنا|"
                    "مرحبا كم بعنا هذا الشهر|هلا، كم مبيعاتنا؟|كم مبيعاتنا يا سيش|ممكن أعرف مبيعاتنا|ممكن أشوف مبيعاتنا|أريد أن أرى مبيعاتنا|أعطني مبيعاتنا لو سمحت|كم مبيعاتنا بالضبط|كم مبيعاتنا تقريبا|"
                    "طيب، كم مبيعاتنا؟|كم مبيعاتنا شكرا لك|مبيعات الشهر لو سمحت|مبيعاتنا من فضلك|كم مبيعاتنا إذا ممكن|كم بعنا هذا الشهر الله يعطيك العافية|وريني مبيعات الشهر|هات المبيعات|أهلا سيش، كم بعنا؟",
@@ -168,7 +168,7 @@ HIM_OR_HER = ("ما المستحق عليه|ما المستحق عليها|وم�
               "هل هو أفضل عميل|هل هي أكبر عميل|هل هو متأخر|هل هي متأخرة|هل متأخر|هل متأخرة|هل كان متأخرا|ما زال متأخر|ما زالت متأخرة|كم كان مدين لنا|متى كان متأخر|هل ما زال متأخرا|هل تأخر|هل تأخرت|كم هو مدين لنا|كم هو مدين|هل هو مدين لنا|هل مدين لنا|هل هي مدينة لنا|هل ما زال مدينا لنا|كم باع|ممكن أعرف متى يدفع|ممكن أعرف ما المستحق عليه|"
               "من أفضل العملاء|من أكبر عملائنا")
 # With a subject of its own, or about "who", the same question is about nobody the small word may name.
-ABOUT_OTHERS = {"best_item": "ما هو أفضل صنف", "low_stock": "أي أصناف مخزونها منخفض", "who_approves": "متى يحتاج الطلب موافقة", "owed_until": "متى يدفع العملاء|متى يدفع لنا العملاء", "receivables": "من لم يدفع|هل لدينا فواتير عملاء لم تدفع|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|من عليه مبالغ لنا|أي عميل عليه مبالغ لنا|من هو العميل الذي عليه مبالغ لنا", "sales_by_branch": "كم باع كل فرع|أي فرع باع أكثر", "overdue": "هل لدينا فواتير عملاء متأخرة|ما هي فواتير العملاء المتأخرة|هل لدينا فواتير عملاء تجاوزت موعدها",
+ABOUT_OTHERS = {"best_item": "ما هو أفضل صنف", "low_stock": "أي أصناف مخزونها منخفض", "who_approves": "متى يحتاج الطلب موافقة", "owed_until": "متى يدفع العملاء|متى يدفع لنا العملاء", "receivables": "من لم يدفع لنا|هل لدينا فواتير عملاء غير مدفوعة|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|من عليه مبالغ لنا|أي عميل عليه مبالغ لنا", "sales_by_branch": "كم باع كل فرع|أي فرع باع أكثر", "overdue": "هل لدينا فواتير عملاء متأخرة|ما هي فواتير العملاء المتأخرة|هل لدينا فواتير عملاء تجاوزت موعدها",
                 "sales_month": "كم مبيعاتنا|كم هي مبيعاتنا|كم بعنا هذا الشهر", "best_customer": "من هو أفضل عميل|من أفضل عميل لدينا", "purchases_month": "كم اشترينا هذا الشهر", "waiting": "ما الذي ينتظر الموافقة|ما الذي يحتاج موافقتي", "payables": "كم علينا للموردين"}
 
 
@@ -272,9 +272,9 @@ def test_small_words_alone_ask_for_nothing(text):
 
 def test_an_order_stays_an_order_and_the_ai_reads_the_words_as_typed():
     assert heard("hello, please send an email").topic == heard("kindly delete INV-0001").topic == heard("pls delete INV-0001").topic == heard("plz send an email").topic == "act"
-    choose = Chooser("payables")
-    ask("good morning, what about our debts to them, please", PLAN, MONTH, [], "en", choose)
-    assert choose.seen and choose.seen[0][0].startswith("good morning what about our debts")
+    choose = Chooser("who_approves")
+    ask("good morning, what about our orders, please", PLAN, MONTH, [], "en", choose)
+    assert choose.seen and choose.seen[0][0].startswith("good morning what about our orders")
     assert heard("sales )").question == "sales_month"
 
 

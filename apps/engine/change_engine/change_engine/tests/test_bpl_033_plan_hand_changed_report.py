@@ -14,6 +14,7 @@ import unittest
 from unittest import mock
 
 from change_engine.adapter import FrappeBackendError
+from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply.report_engine import execute_report_deployment
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
@@ -499,8 +500,10 @@ class TestFix2LegacyGuardsHaveTests(_Legacy):
         self.assertEqual(int(self.row()["disabled"]), 0)
 
     def test_n2_a_failed_read_refuses_never_passes(self) -> None:
-        for name in ("report_differs_from_last_write", "_custom_role_readers"):
-            with self.subTest(read=name), mock.patch.object(FrappeDeploymentAdapter, name, side_effect=RuntimeError("x")):
+        # slice C (#1115 fix-check N3): the ownership read itself failing is refused too, never taken as ours
+        for owner, name in ((FrappeDeploymentAdapter, "report_differs_from_last_write"),
+                            (FrappeDeploymentAdapter, "_custom_role_readers"), (FrappeRuntimeBackend, "_report_ours")):
+            with self.subTest(read=name), mock.patch.object(owner, name, side_effect=RuntimeError("x")):
                 self.row()["disabled"] = 0
                 with self.assertRaises(FrappeBackendError) as fix:
                     self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT)

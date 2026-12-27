@@ -1185,7 +1185,7 @@ class ChangeEngineAdapter:
         if base != (site.applied["revision"] if site.applied else None):
             raise AdapterError("base_revision_mismatch")
 
-    def _evaluate(self, site: SiteRecord, artifact: dict[str, Any]) -> dict[str, Any]:
+    def _evaluate(self, site: SiteRecord, artifact: dict[str, Any], forward: bool = True) -> dict[str, Any]:
         steps, additive, semantic = [], 0, 0
         # SEC-022 (ADR-0051 item 3): role grants may target entities this Blueprint has or adds in this artifact
         blueprint_entities = {e.get("id") for e in site.config.get("entities", []) if isinstance(e, dict)}
@@ -1300,6 +1300,8 @@ class ChangeEngineAdapter:
             if reason:
                 entry["reasonCode"] = reason
             steps.append(entry)
+        if self.frappe_backend is not None and forward:
+            self._refuse_unenforced(site, artifact["steps"], steps, trial)
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
             steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
@@ -1326,6 +1328,48 @@ class ChangeEngineAdapter:
             "verdict": verdict,
             "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic},
         }
+
+    @staticmethod
+    def _refuse_unenforced(site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+                           trial: SiteRecord | None) -> None:
+        """BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): on a forward run (plan, preview, and the apply's own
+        plan check before readiness and before any write; never a rollback or a compensation, which put back what the
+        record held before) block, as `unsupported_value_type`, an access rule nothing enforces, judged on the site as
+        the whole artifact leaves it (`trial`; a role step comes after the field): a `field.add` or `entity.add` whose
+        field a role outside its `visibleToRoles` would read, and a `role.upsert` that opens such a gap (one the site
+        already had before this artifact does not block it, so a site from before this slice is not stuck). With no
+        trial the verdict is already rejected. Not asked again in the backend's `check_ready`: it is not given the
+        Blueprint's roles; this check runs inside the apply before readiness and before any write."""
+        from change_engine.adapter.frappe_backend import visibility_gaps
+
+        before = visibility_gaps(site.config)
+        after = visibility_gaps(trial.config) if trial is not None else set()
+        for index, step in enumerate(art_steps):
+            if steps[index]["disposition"] not in ("ok", "gated"):
+                continue
+            segs, kind = _segs(step["pointer"]), step["kind"]
+            if kind == "field.add" and len(segs) > 3:
+                gap = any((e, f) == (segs[1], segs[3]) for _, e, f in after)
+            elif kind == "entity.add" and len(segs) > 1:
+                gap = any(e == segs[1] for _, e, _ in after)
+            elif kind == "role.upsert" and len(segs) > 1:
+                gap = any(r == segs[1] for r, _, _ in after - before)
+            else:
+                gap = False
+            if gap:
+                steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "unsupported_value_type"}
+
+    def unwritten_settings(self, artifact: dict[str, Any]) -> list[dict[str, Any]]:
+        """BPL-033 slice C (Q-961 option 1): each setting the artifact's steps carry that the engine backend answers
+        "applied" without writing it (`NOT_WRITTEN_SETTINGS`, the one list): step, element, setting, code and the plain
+        English sentence. The plan contract has no place for it yet (plan.schema.json is closed), so this is where the
+        list is read until a contract version adds one. Empty without an engine backend (nothing is written there)."""
+        if self.frappe_backend is None:
+            return []
+        from change_engine.adapter.frappe_backend import NOT_WRITTEN_SETTINGS, not_written_settings
+
+        return [{"seq": s.get("seq"), "pointer": where, "setting": setting, "code": code, "en": NOT_WRITTEN_SETTINGS[code]}
+                for s in artifact.get("steps") or [] for where, setting, code in not_written_settings(s)]
 
     def _engine_runs(self, kind: str) -> bool:
         accepts = getattr(self.frappe_backend, "accepts_step_kind", None)
@@ -2106,7 +2150,7 @@ class ChangeEngineAdapter:
             self._plan_checks(site, artifact)
         except AdapterError as exc:
             reject(exc.code)
-        result = self._evaluate(site, artifact)
+        result = self._evaluate(site, artifact, forward=operation == "apply")
         if result["verdict"] == "rejected":
             bad = next(s for s in result["steps"] if s["disposition"] in ("blocked", "unsupported"))
             if bad.get("reasonCode") == "unsupported_step_kind" and operation == "apply":

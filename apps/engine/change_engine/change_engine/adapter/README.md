@@ -292,7 +292,8 @@ English and Arabic; this slice does not build it.
   take the fix out of the change. The same holds for any report of ours a person changed, switched off or deleted since our
   last write (slice B).
 - A change that only swaps two of the engine's own fields answers "applied", and the form keeps the engine's order for
-  them (#985 item 29): to show them the other way round needs a layout change on the engine, which this adapter never makes.
+  them (#985 item 29, now in the adapter's list, slice C): to show them the other way round needs a layout change on the
+  engine, which this adapter never makes.
 - A change refused because its undo could not place the fields reads `definition_conflict`, like any other conflict: the
   operator cannot yet see that the way back is the reason. It waits for the contract change of the rest of item 15.
 
@@ -327,17 +328,48 @@ before finalization) is refused for good, like a field with no `APPLIED` row (ru
 `entity.quarantine` now also refuses on an older site whose journaled field has no stored creation, so the rollback of
 that `entity.add` is blocked there too.
 
-**Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; fix round 1 of #966 lists every part this
-backend reads past, for field, relation, entity, report and location definitions; workflow and role definitions were
-not compared; waits on Eldon, because refusing the field parts blocks the trading template):
-- a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, `visibleToRoles`, the Arabic label (only the English
-  label is written, the Arabic one only when no English one is given), and the labels of a new select field's choices (only
-  the values are kept); `/options` when only the labels of the choices change; the same Arabic label for a relation;
+**Still answered "applied" and not written, and listed by the adapter** (Eldon 2, 45 and D3 on #938; fix round 1 of #966;
+slice C, Q-961 option 1, both founders 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and
+`not_written_settings` in `frappe_backend.py`, read for a plan by `ChangeEngineAdapter.unwritten_settings(artifact)` (step,
+element, setting, code, one plain English sentence). The plan contract has no place for it yet (`plan.schema.json` is closed),
+so nothing shows it to the owner until a contract version adds one; the Arabic sentences belong to that owner screen (S4b).
+`tests/test_bpl_033_unenforced_settings.py` walks every Blueprint property of a field, relation, entity, report and location
+and fails when one is neither written, refused, metadata nor in the list. The list today:
+- a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, the Arabic label (only the English label is written,
+  the Arabic one only when no English one is given), and the labels of a select field's choices (only the values are kept);
+  the same for `/options` and `/labels` set later; the Arabic label of a relation;
 - an `entity.add`: inline `relations` on a mapped built-in type (still open, slice 2), and `kind`, `labels`,
-  `pluralLabels`, `numbering`, `components` and `workflow` (none is written; a workflow is written by its own steps);
-- a `report.upsert`: `labels`, `filters` (always written empty), `schedule`, and of each metric only `groupBy` (its `ref`
-  and `display` are not written; a report with no `groupBy` gets only the ID column);
-- a location: branch and department (no engine record), and a warehouse's `labels`, `city` and `parent`;
-- `provenance` (an entity's or a report's) is metadata and is written nowhere.
-In the template, `item.cost_price` is still kept from the three roles outside its `visibleToRoles` by their own hidden
-fields (role steps).
+  `pluralLabels`, `numbering`, `components` and `workflow` (a workflow is written by its own steps);
+- a `report.upsert`: `kind`, `labels`, `schedule`, `filters` (written empty, so nothing applies them; see below), and of
+  each metric only `groupBy` (its `ref` and `display` are not written; a report with no `groupBy` gets only the ID column);
+- a location: branch and department (no engine record, contract open question 11), and a warehouse's `labels`, `city`
+  and `parent`;
+- a `field.reorder` on a built-in type: the engine's own fields keep the engine's order (#985 item 29);
+- a `settings.set` other than `i18n/defaultLocale` and `compliance/country` (the two `_sync_settings` writes);
+- a `role.upsert` whose scope is a branch, warehouse or department (or none): every grant is withheld, so the role gets no
+  access (`_role_grants`, ADR-0051).
+`provenance` is metadata, written nowhere. Workflow definitions and role settings other than the scope were not compared
+with this list. The `field.reorder` note stands on every reorder of a built-in type, not only on a real swap.
+
+**Refused when nothing enforces it** (slice C, Q-961 option 1), as `unsupported_value_type`, on a forward run only: at plan
+and at the apply's own plan check (before readiness and before any write). A rollback or a compensation is never refused
+for it: it puts back what the record held before.
+- A field's `visibleToRoles` (in `field.add` or `entity.add`, mapped or not) that a role outside the list would read,
+  judged on the site as the whole artifact leaves it (`visibility_gaps`): the one thing that keeps a field from a role on
+  the engine is that role's own `hiddenFields` (role.upsert lays the field on a level the role does not read, and a
+  caller's reads run as the caller's own user); `readOnlyFields` does not hide. Our Tool API strips such a field from tool
+  results (services/operate/toolapi/generate.py `field_access`), but the record path through this adapter
+  (`_execute_as_caller`) does not pass there, so that is no enforcement here. Not refused: an empty list (every reader),
+  and a field every reading role outside the list hides (the template's `item.cost_price`, hidden by `sales_rep`,
+  `branch_sales_manager` and `warehouse_keeper`). Fail closed: a field of a child entity, for every role outside the list
+  that reads it or an entity holding it, and always when no entity holds it; a role whose grant is withheld for its scope
+  still counts as a reader. A `role.upsert` that would open such a gap is refused too; a gap the site already had before
+  the artifact blocks neither it nor any other plan. Also refused, on purpose: a forward restore of such a field (the way
+  on is a role step that hides it in the same plan). Checked at plan and at the apply's own plan check, not in
+  `check_ready`: the backend is not given the Blueprint's roles.
+
+**A report's `filters`: refusal decided, built, not switched on.** The founders decided to refuse them too (Q-961 option 1):
+the engine gets them written empty and our own report builder refuses a filter. The refusal is built and kept as a ready
+patch (slice C2). It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
+example's `sales_overview` and all six reports of the template (and of its fixture copy) have them, so switching it on now
+would refuse them. Until then the list above names them.

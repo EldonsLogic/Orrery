@@ -14,6 +14,12 @@ from agui.updates import UPDATES_CUSTOM_NAMES
 from conftest import HOST, body, collect, make  # noqa: F401  (make is a fixture)
 
 ROLES = {"inbox": ("sales",), "board": ("sales",), "hr": ("hr",)}
+
+
+def roles_of(tenant_id):
+    return ROLES
+
+
 KEY = b"k" * 32
 
 
@@ -43,7 +49,8 @@ def allow_all(principal, n):
 
 def cfg_for(feed, **kw):
     kw.setdefault("authorize", allow_all)
-    return UpdatesConfig(feed=feed, surface_roles=ROLES, cursor_key=KEY, **kw)
+    kw.setdefault("product_domain", "example.test")
+    return UpdatesConfig(feed=feed, surface_roles=roles_of, cursor_key=KEY, **kw)
 
 
 def updates(deps, feed=None, data=None, headers=None, token="tok-a", method="POST", cfg=None, polls=2, **kw):
@@ -51,8 +58,8 @@ def updates(deps, feed=None, data=None, headers=None, token="tok-a", method="POS
     h = {"authorization": f"Bearer {token}"}
     h.update(headers or {})
     b = json.dumps(data if data is not None else {"surfaces": ["inbox", "board", "hr"]}).encode()
-    return handle_updates_request(deps, method=method, headers=h, host=HOST, body=b, sleep=lambda s: None,
-                                  max_polls=polls, **kw)
+    kw.setdefault("sleep", lambda s: None)
+    return handle_updates_request(deps, method=method, headers=h, host=HOST, body=b, max_polls=polls, **kw)
 
 
 def data_events(evs):
@@ -225,7 +232,7 @@ def test_not_configured_fails_closed(make):
     args = dict(method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                 body=json.dumps({"surfaces": ["inbox"]}).encode())
     assert handle_updates_request(deps, **args).status == 404  # no config at all
-    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"")
+    deps.updates = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"", product_domain="example.test")
     assert handle_updates_request(deps, **args).status == 404  # no cursor key
 
 
@@ -264,6 +271,20 @@ def test_roles_are_rechecked_on_every_poll(make):
     rest = [json.loads(f[6:]) for f in b"".join(it).decode().split("\n\n") if f.startswith("data: ")]
     assert notes(rest) == [] and feed.calls == []  # no permitted surface left, nothing read or sent
     assert rest[-1]["type"] == "RUN_ERROR" and rest[-1]["code"] == "permission_denied"  # and the stream ends
+
+
+def test_roles_are_read_again_for_an_item_that_shows_nothing(make):
+    """No frame is sent, so only the look before each item can notice. The second item must not be judged with the
+    roles of the first."""
+    deps, _ = make()
+    asked = []
+
+    def denies_and_the_role_is_taken_away(principal, n):
+        asked.append((n.seq, principal.role_ids))
+        deps.verifier.tokens["tok-a"] = Principal("t_acme", "u_1", ("hr",), "s1")
+
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2)]), authorize=denies_and_the_role_is_taken_away)))
+    assert asked == [(1, ("sales",))] and notes(evs) == [] and evs[-1]["code"] == "permission_denied"
 
 
 def test_changed_identity_ends_stream(make):
@@ -546,7 +567,7 @@ def test_cursor_expires_and_future_cursor_is_refused(make):
 
 def test_short_cursor_key_is_off(make):
     deps, _ = make()
-    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"short")
+    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=roles_of, cursor_key=b"short", product_domain="example.test")
     assert updates(deps, cfg=cfg).status == 404
 
 
@@ -612,7 +633,8 @@ def test_field_authorization_removes_fields_the_caller_may_not_see(make):
     assert notes(evs)[0]["params"] == {"name": "Layla"} and "Salary" not in raw
 
 
-def test_authorizer_failure_or_bad_answer_denies_closed(make):
+def test_authorizer_failure_or_bad_answer_shows_nothing(make):
+    """An error leaves the item undecided (tried again, then given up); an answer that is no field set is a denial."""
     deps, store = make()
 
     def boom(p, n):
@@ -620,13 +642,14 @@ def test_authorizer_failure_or_bad_answer_denies_closed(make):
             raise RuntimeError("down")
         return ["name"] if n.seq == 2 else frozenset({"name"})  # a list is not a field set: denied
 
-    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom)))
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom, undecided_tries=2),
+                               polls=3))
     assert [n["refId"] for n in notes(evs)] == ["thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
 
 
 def test_stream_is_off_without_an_authorizer(make):
     deps, _ = make()
-    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=ROLES, cursor_key=KEY)
+    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=roles_of, cursor_key=KEY, product_domain="example.test")
     res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
                                  body=b'{"surfaces":["inbox"]}')
     assert res.status == 404
@@ -834,9 +857,11 @@ def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second)
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
     assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
     assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
-    assert _ping_cursors(evs) == ["1"]  # past the refused item, as within the connection; it is not replayed
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
-    assert reasons == ["record_not_authorized"]
+    if isinstance(second, Exception):  # no answer is not a no: the position stays before the item, to ask again
+        assert _ping_cursors(evs) == ["0"] and reasons == []
+    else:  # past the refused item, as within the connection; it is not replayed
+        assert _ping_cursors(evs) == ["1"] and reasons == ["record_not_authorized"]
 
 
 def test_full_drain_batch_with_no_valid_sequence_is_audited_before_the_fault(make):

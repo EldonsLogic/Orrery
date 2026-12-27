@@ -889,6 +889,9 @@
     },
     "logo": {
       "label": "Logo position",
+      "show": "Show the logo on documents",
+      "own": "Your documents use a logo of their own.",
+      "useBranding": "Use the logo from Branding instead",
       "start": "Start of the header",
       "center": "Centre of the header",
       "end": "End of the header"
@@ -943,34 +946,51 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "demoNote": "This card shows the result of the buyer VAT number check for a made-up buyer.",
-      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
-      "sample": "Sample buyer",
+      "demoNote": "This card shows the check of the buyer's VAT number before a tax invoice is printed. The invoices and the answers here are made up: nothing is checked and nothing is saved.",
+      "demoAnswer": "This is a sample: nothing was checked.",
+      "note": "A standard tax invoice needs a valid VAT number of the buyer. Check an invoice here before you print it.",
+      "sample": "Made-up invoice",
+      "invoice": "Invoice number",
+      "invoiceHint": "As it is written on the invoice.",
       "run": "Check buyer VAT number",
-      "passed": "Check passed",
-      "failed": "Check failed",
+      "passed": "Ready to print",
+      "failed": "This invoice cannot be printed",
       "samples": {
-        "valid": "Sample buyer with a VAT number",
-        "missing": "Sample buyer without a VAT number",
-        "invalid": "Sample buyer with a rejected VAT number"
+        "valid": "Buyer with a VAT number",
+        "missing": "Buyer without a VAT number",
+        "invalid": "Buyer with a wrong VAT number"
       },
       "result": {
-        "ok": "The buyer VAT number check passed.",
+        "ok": "The buyer's VAT number is written correctly.",
+        "not_needed": "It is a simplified tax invoice, so the buyer does not need a VAT number.",
         "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
-        "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
-        "unavailable": "The check did not finish. Try again."
+        "invalid": "The buyer's VAT number is not written correctly. Compare it with the buyer's VAT certificate, correct it on the customer record, then check again.",
+        "type_unknown": "The invoice does not say whether it is a standard or a simplified tax invoice. Set the type on the invoice, then check again.",
+        "country_closed": "Tax invoices with your branding are not available for your company's country yet. Contact support and we will tell you what you can use today.",
+        "unavailable": "The check did not finish. Try again. If it happens again, contact support.",
+        "not_found": "There is no invoice with this number, or you may not open it. Check the number, or ask an administrator for access.",
+        "session": "Your sign-in has ended. Sign in again, then repeat the check.",
+        "wait": "Too many checks in a short time. Wait a minute, then check again."
       }
     },
-    "noAccess": {
-      "title": "Not available",
-      "body": "Only workspace administrators can change document templates."
+    "readOnly": {
+      "title": "You can look, but not change",
+      "body": "Only administrators can change document templates. Ask one of them if something should be different."
     },
     "save": "Save templates",
     "saving": "Saving",
     "saved": "Document templates saved.",
-    "errForbidden": "You do not have permission to change document templates.",
-    "errInvalid": "The settings were refused. Check the footer text.",
-    "errFailed": "Saving failed. Try again.",
+    "errors": {
+      "forbidden": "You do not have permission to change document templates. Ask an administrator. Nothing was saved.",
+      "conflict": "Somebody else saved new settings while you were editing, so yours were not saved. Load the newest version, then make your change again.",
+      "invalid": "The settings were refused and nothing was saved. Check the footer text: one line for each language, without special characters.",
+      "logo": "The logo for documents is no longer available, so nothing was saved. Use the logo from Branding instead, then save again.",
+      "logoType": "The logo for documents must be a PNG or JPEG of at most 2 MB, with sides from 64 to 4096 pixels. Nothing was saved. Use the logo from Branding instead, then save again.",
+      "session": "Your sign-in has ended. Sign in again, then open this page once more.",
+      "wait": "Too many changes in a short time. Nothing was saved. Wait a minute, then save again.",
+      "failed": "Saving did not finish. Your changes are still on this page. Try again."
+    },
+    "loadNewest": "Load the newest version",
     "loading": "Loading your saved templates.",
     "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },
@@ -1314,6 +1334,12 @@
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
+    },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
+      "open": "Open it"
     }
   },
   "console": {
@@ -1502,7 +1528,8 @@
       "title": "Component requests",
       "intro": "Drafts of new components that no library component covers. Agents propose, people decide. Nothing here builds anything: an approval only records your decision.",
       "serverNote": "The buttons below only send your decision to the server. The server decides who may act and enforces the reviewer role, separation of duties (the requester, drafter, submitter and anyone who attested may not approve) and MFA step-up. A button that is on can still be refused.",
-      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
+      "sampleNote": "These requests are made-up samples. The buttons change nothing yet.",
+      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as '<U+XXXX>'.",
       "none": "None",
       "yes": "Yes",
       "no": "No",
@@ -1527,7 +1554,12 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured.",
         "CRQ-023": "A human may not attest plain for a draft with a money field.",
         "CRQ-024": "A human risk-class attestation is needed first.",
-        "CRQ-020": "Not shown to be general: too few customers and no human attestation."
+        "CRQ-020": "Not shown to be general: too few customers and no human attestation.",
+        "CRQ-025": "You have already approved this request. Another person must approve it as well.",
+        "CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve.",
+        "CRQ-027": "The warnings changed since you opened this request. Load the page again, read them, then decide.",
+        "CRQ-028": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+        "CRQ-029": "This is an older copy of the request, so it cannot be used. Ask the platform operator to find out who put it back."
       },
       "filter": {
         "status": "Status",
@@ -1550,7 +1582,8 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "drafting_failed": "Drafting failed"
+        "drafting_failed": "Drafting failed",
+        "withdrawn": "Approval withdrawn"
       },
       "kind": {
         "compliance": "Compliance",
@@ -1576,11 +1609,14 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "reopened": "Reopened"
+        "reopened": "Reopened",
+        "approval_recorded": "First approval recorded",
+        "withdrawn": "Approval withdrawn"
       },
       "decisionOutcome": {
         "approved": "Approved",
-        "rejected": "Rejected"
+        "rejected": "Rejected",
+        "withdrawn": "Approval withdrawn"
       },
       "rejectReason": {
         "not_generalisable": "Not generalisable",
@@ -1594,7 +1630,9 @@
         "requestedBy": "Requested by",
         "drafter": "Drafted by",
         "submitter": "Submitted by",
-        "createdAt": "Created (UTC)"
+        "createdAt": "Created (UTC)",
+        "approvals": "Approvals",
+        "approvalsCount": "{n} of {min}. One of them must be a founder."
       },
       "flags": {
         "title": "Flagged text"
@@ -1730,8 +1768,17 @@
           "separation": "You asked for, drafted, submitted or attested this request, so you may not decide it (separation of duties).",
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
-          "no_generalisation": "Too few customers with evidence and no person attested it is general."
+          "no_generalisation": "Too few customers with evidence and no person attested it is general.",
+          "already_approved": "You have already approved this request. Another person must approve it as well.",
+          "no_check": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+          "stays_closed": "Only a request rejected for quality or another reason can be opened again."
         },
+        "warningsTitle": "AI will refuse this request",
+        "hits": "Words found:",
+        "approveAnyway": "AI will refuse this request even if you approve it. The reasons are listed above.",
+        "withdraw": "Withdraw approval",
+        "withdrawReason": "Reason to withdraw",
+        "reopen": "Open again",
         "demoNote": "A button is off, with the reason under it, when this person may not act."
       },
       "reason": {
@@ -1760,6 +1807,12 @@
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
       },
+      "withdrawReason": {
+        "mistake": "Approved by mistake",
+        "new_facts": "New facts",
+        "not_needed": "No longer needed",
+        "other": "Other"
+      },
       "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
       "sample": {
         "visit_log": "Visit log",
@@ -1772,7 +1825,9 @@
         "complaint_log": "Complaint log",
         "duplicate_register": "Second asset register",
         "payroll_runs": "Payroll runs",
-        "safety_incident": "Safety incident"
+        "safety_incident": "Safety incident",
+        "room_booking": "Room booking",
+        "tool_loans": "Tool loans"
       }
     },
     "realm": {
@@ -1805,7 +1860,10 @@
         "pack": "Pack",
         "from": "Version",
         "kind": "Type of change",
-        "publishedAt": "Published"
+        "publishedAt": "Published",
+        "baseDigest": "Fingerprint of version {version}",
+        "statementDigest": "Fingerprint of this draft",
+        "id": "Draft ID"
       },
       "countries": {
         "SA": "Saudi Arabia",
@@ -1817,7 +1875,8 @@
         "needs_two": "Needs two sign-offs",
         "needs_one": "Needs one more sign-off",
         "ready": "Ready to publish",
-        "published": "Published"
+        "published": "Published",
+        "withdrawn": "Withdrawn"
       },
       "kind": {
         "scheduled": "Scheduled change",
@@ -1829,7 +1888,9 @@
         "review": "Follow-up review reference:"
       },
       "evidence": {
-        "title": "Evidence"
+        "title": "Evidence",
+        "check": "You sign each file with its fingerprint. Before you sign, check that it is the fingerprint of the file you read.",
+        "fingerprint": "File fingerprint:"
       },
       "diff": {
         "title": "What changes",
@@ -1843,7 +1904,9 @@
           "statutory": "Statutory",
           "product_choice": "Product choice"
         },
-        "locked": "Statutory values are locked for every customer. They change only through a new published version."
+        "locked": "Statutory values are locked for every customer. They change only through a new published version.",
+        "none": "Not set",
+        "firstVersion": "This country has no published version yet, so this list only compares with an unpublished pack. Read the whole pack before you sign."
       },
       "roles": {
         "market_accountant": "Market accountant",
@@ -1861,20 +1924,25 @@
           "signed": "Already signed.",
           "published": "This version is already published.",
           "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
-          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person.",
+          "withdrawn": "This version was withdrawn after it was published."
         }
       },
       "stepUp": {
         "title": "Confirm it is you",
         "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
-        "confirm": "Confirm and sign"
+        "confirm": "Confirm and sign",
+        "bodyLive": "You sign exactly the changes and evidence shown here, as {role}.",
+        "code": "Code from your authenticator app",
+        "codeHint": "Every sign-off and every publish needs a new 6-digit code."
       },
       "publish": "Publish version",
       "publishWhy": {
         "published": "This version is already published.",
         "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
         "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
-        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed.",
+        "withdrawn": "This version was withdrawn. Prepare a new version to publish again."
       },
       "publishConfirm": {
         "title": "Publish this version?",
@@ -1894,20 +1962,28 @@
         "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
         "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
         "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
-        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-013": "Your authenticator check is missing, already used or too old. Try again with a new code.",
         "PP-014": "Your signature did not verify. Use your own security key and try again.",
         "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
         "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
         "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
         "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
-        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
-        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-030": "The audit log could not be written, so nothing was signed or published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was signed or published. Try again in a minute.",
         "PP-040": "This request was already used for a different draft. Start again from the draft.",
         "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
         "not_wired": "Publishing is not connected yet. Nothing was changed.",
         "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
         "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
-        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening.",
+        "PP-016": "Another person already signed for this role. The draft needs a sign-off from the other role.",
+        "PP-017": "You cannot see or sign country packs, or your sign-in has ended. Sign in again. If that does not help, ask a founder to add you to the signer list.",
+        "PP-024": "This version is already published. There is nothing left to sign.",
+        "PP-025": "Someone else changed or signed this draft at the same moment, so nothing was saved for you. Read the draft again, then try with a new code.",
+        "PP-032": "We could not check who may sign, so nothing was signed or published. Try again in a minute.",
+        "PP-041": "We could not confirm whether this went through. Look at the draft in the list. If it has not changed, try again: a version is never published twice.",
+        "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was signed or published.",
+        "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was signed or published."
       }
     }
   },
@@ -2342,7 +2418,7 @@
       "component": "Module"
     },
     "kinds": {
-      "entity": "Records",
+      "entity": "Kinds of records and their lines",
       "workflow": "Processes",
       "report": "Reports",
       "role": "Job roles",
@@ -3084,8 +3160,7 @@
     "loading": "Loading the inbox",
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
-    "instagram": "Instagram messages are not available yet.",
-    "demoChannels": "This inbox is for WhatsApp, Facebook Messenger and SMS.",
+    "demoChannels": "This inbox is for WhatsApp, Instagram, Facebook Messenger and SMS.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -3100,10 +3175,12 @@
     "messages": "Messages",
     "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",
     "unsupported": "The customer sent something other than text. Only text messages can be shown.",
+    "withdrawn": "The customer deleted this message.",
     "templateSent": "Approved template sent",
     "template": "Approved template: <d>{name}</d>",
     "channel": {
       "whatsapp": "WhatsApp",
+      "instagram": "Instagram",
       "messenger": "Facebook Messenger",
       "sms": "SMS"
     },
@@ -3133,6 +3210,8 @@
     "reply": {
       "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
       "noWindow": "Only an approved template can be sent.",
+      "instagramWindow": "Replies are allowed until {time}. After that, wait until the customer writes again.",
+      "instagramNoWindow": "You can reply once the customer writes again.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
     },
@@ -3400,6 +3479,7 @@
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
+      "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
       "tools": "Actions it can take",
@@ -3540,11 +3620,21 @@
       "sales_order": "Sales order",
       "sales_invoice": "Sales invoice"
     },
+    "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
       "approved": "Approved",
-      "no_approval": "No approval needed",
-      "entered": "Entered"
+      "part_delivered": "Partly delivered",
+      "delivered": "Delivered",
+      "part_received": "Partly received",
+      "received": "Received",
+      "part_invoiced": "Partly invoiced",
+      "invoiced": "Invoiced",
+      "submitted": "Submitted",
+      "part_paid": "Partly paid",
+      "recorded": "Recorded",
+      "paid": "Paid",
+      "no_approval": "No approval needed"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",

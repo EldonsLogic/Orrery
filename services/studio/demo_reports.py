@@ -4,7 +4,9 @@ service. Everything is held in memory.
 
 The demo host is not the gateway: it checks its own bearer token and the app's origin, then hands the call to the
 service as the verified synthetic owner, under an internal session value that never leaves this process. The two report
-definitions are demo data: the draft Blueprint's reports use metrics the service does not serve yet."""
+definitions are demo data: the draft Blueprint's reports use metrics the service does not serve yet. So is the setup the
+service reads the owner's rights from: one role that covers the whole company, reads invoices, credit notes and
+payments, and from which nothing is hidden."""
 from __future__ import annotations
 
 import secrets
@@ -40,6 +42,7 @@ finally:
 
 INNER_HOST = "demo.localhost"  # the tenant host the service sees; nothing listens on it
 _METRICS = ("sales.revenue", "sales.order_count", "finance.receivables_outstanding")
+_RECORDS = ("sales_invoice", "credit_note", "payment")  # what these figures count
 
 
 def _report(rid: str, kind: str, ar: str, en: str, display: str) -> dict:
@@ -58,13 +61,13 @@ def _events(tenant: str) -> list:
                             ("credit_note", "credit_date", data["credit_notes"])):
         for d in docs:
             rows.append((d[day], "document.issued", {
-                "document_id": d["id"], "document_type": kind, "currency": data["meta"]["currency"],
+                "document_id": d["id"], "document_type": kind, "posting_date": d[day], "currency": data["meta"]["currency"],
                 "total": d["expected"]["total"], "tax_total": d["expected"]["vat_amount"],
                 "customer_id": d["customer"]}))
     for p in data["payments"]:
         if p["payment_type"] == "receive":
             rows.append((p["posting_date"], "payment.created",
-                         {"currency": data["meta"]["currency"], "amount": p["amount"]}))
+                         {"posting_date": p["posting_date"], "currency": data["meta"]["currency"], "amount": p["amount"]}))
     return [{"event_id": f"demo-{n}", "type": kind, "tenant_id": tenant, "sequence": n,
              "occurred_at": f"{day}T00:00:00Z", "data": body} for n, (day, kind, body) in enumerate(sorted(
                  rows, key=lambda r: r[0]), start=1)]
@@ -75,6 +78,9 @@ class DemoReports:
         self._cookie = secrets.token_urlsafe(32)
         session = Session(tenant, user, frozenset({role}), "demo")
         events = _events(tenant)
+        setup = {"entities": [{"id": e, "fields": []} for e in _RECORDS],
+                 "roles": [{"id": role, "scope": {"type": "company"},
+                            "permissions": [{"entity": e, "actions": ["read"]} for e in _RECORDS]}]}
 
         class _Sessions:
             def verify(_, token):
@@ -86,6 +92,7 @@ class DemoReports:
         self.deps = Dependencies(
             enabled=True, verifier=_Sessions(), resolve_tenant=lambda h: tenant if h == INNER_HOST else None,
             reports=lambda t: list(REPORTS) if t == tenant else [],
+            blueprint=lambda t: setup if t == tenant else {},
             tenant_profile=lambda t: {"currency": "SAR", "timezone": "Asia/Riyadh"},
             metrics=MetricService(default_registry(), lambda t: events if t == tenant else []),
             limiter=default_limiter(), audit=self.audit, counter=SecurityCounter(),

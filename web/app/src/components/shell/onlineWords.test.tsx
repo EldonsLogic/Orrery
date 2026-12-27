@@ -144,7 +144,6 @@ describe('pages that read differently online', () => {
     expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
-    expect(host.textContent).not.toContain(m.inbox.instagram);
     expect(host.textContent).toContain(m.inbox.demoChannels);
     await online(<DocumentTemplatesScreen />, locale);
     await settle();

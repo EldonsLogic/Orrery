@@ -1440,7 +1440,7 @@ class FrappeRuntimeBackend:
 
     def legacy_report_refusal(self, tenant_id: str, step: dict[str, Any], legacy: dict[str, Any]) -> str | None:
         """BPL-033 slice 3: the plan's read of whether the report this step's pointer names is on the engine exactly as the
-        old code left the record's no-entity definition `legacy` (`legacy_report_refusal`, read-only); None when it is.
+        old code left the record's no-entity definition `legacy`, and ours (`_legacy_refusal`, read-only); None when it is.
         The engine adapter asks it before it lets a `report.upsert` with an entity replace that report in place; the write
         asks it again under the report engine's locks (`_deploy_report`)."""
         with self._site_session(tenant_id) as (f, _):
@@ -1583,15 +1583,19 @@ class FrappeRuntimeBackend:
         """#1115 M4, M5: the one check for the two writes to a legacy report, the fix in place (`legacy` is the record's
         no-entity definition, or the fix's on its way back) and the enable (`enable`, `legacy` the definition the step
         puts back). None, or a reason on the wire. The row must be what the old code wrote for `legacy`
-        (`legacy_report_refusal`), with no Custom Role reader (the old code made none), and, where one of our deployments
-        stamped it, still our last write (`report_differs_from_last_write`). With no stamp, that content compare is
-        what verifies it. The enable ignores the switch-off alone, as accepted on #917 (Eldon's change 1: a report with no
-        entity held disabled on its old type is only enabled): a plan before slice B switched it off with no row, which
-        reads like a person's switch-off. A failed read is a side-effect-free `engine_unavailable`."""
+        (`legacy_report_refusal`), one we made (`_report_ours`: an `APPLIED` `dep_rep_` row of this site names it, as the
+        old code's report deployments did; #1115 N1), with no Custom Role reader (the old code made none), and, where one
+        of our deployments stamped it, still our last write (`report_differs_from_last_write`). With no stamp, the
+        content compare is the only check of its content, and it skips the fields the old code never wrote (description,
+        letter head and the like). The enable ignores the switch-off alone, as accepted on #917 (Eldon's change 1: a
+        report with no entity held disabled on its old type is only enabled): a plan before slice B switched it off with
+        no row, which reads like a person's switch-off. A failed read is a side-effect-free `engine_unavailable`."""
         reason = legacy_report_refusal({**row, "disabled": 0} if enable and isinstance(row, dict) else row, legacy)
         if reason or not isinstance(row, dict):
             return reason or "unsupported_value_type"
         try:
+            if not self._report_ours(f, tenant_id, row):
+                return "protected_subject"
             if dep._custom_role_readers(rep_id):
                 return "protected_subject"
             differs = dep.report_differs_from_last_write(tenant_id, row)
@@ -2504,8 +2508,8 @@ class FrappeRuntimeBackend:
                               else self._disabled_report_id(step))
                     # slice B: a person's change of our report since the plan, before step 1; the first step of the run
                     # on it only (a later one meets what an earlier step wrote). The other reasons stay with the plan and
-                    # the step, as before this slice: a legacy fix in place, which has no stamp and may have no row of
-                    # ours, is judged at its step by `legacy_report_refusal`.
+                    # the step, as before this slice: a legacy fix in place, which may have no stamp, is judged at its
+                    # step by `_legacy_refusal` (ours, as the old code wrote it, no Custom Role reader, the stamp if any).
                     reason = None if rep_id in reports else self._report_step_refusal(f, self._deployment_adapter(f), tenant_id,
                                                                                          step)
                     reports.add(rep_id)

@@ -35,3 +35,10 @@ Builder Claude Opus 5.5, high effort; no git writes, posts or subagents. Advisor
 - M6: a named test per guard; 17 mutations all red. `audit_reads_only` removed: the adapter's constructor already sends the CREATE (as every field plan read does), so it never held. `dep.wrote` removed from the switch: every error after the write is classed explicitly.
 - L1 docs fixed; L2 two apply-level tests back; L3, L4 left (fail closed on the next plan; needs a contract code).
 - Offline: BPL-033 and BPL-027 529 passed, 33 skipped (bench); neighbour suites 401 passed. Bench test_24 extended (failed UPDATE: compensated, `FAILED_CLEAN`, no hold): not run yet; CI's bench job will be its first run.
+
+## Fix round 2 of 2 (#1115 fix-check, coordinator 336)
+Builder Claude Opus 5.5, high effort; no git writes, posts or subagents. Advisor calls: 2.
+- N1: `_legacy_refusal` asks `_report_ours` again (an `APPLIED` `dep_rep_` row of this site names the report), so the legacy enable refuses a report we cannot show to be ours at plan, the step and under the locks, as b328c435 did, and now at readiness too (new: b328c435's readiness let it through to the step); the legacy fix in place now asks it too (the old code's report deployments always wrote that row). On the wire `protected_subject` (probed through plan and rollback). A named test per place.
+- N2: tests for the stamp leg (a stamped report edited in a field the old-code compare skips is refused) and the failed-read leg (refused, never passed).
+- README and runbook "Report switch held" say what the code does now (L-a). L-b and L-c left: skipped fields on an unstamped report, a report a privileged person renamed.
+- Offline: every new refusal test red with its guard taken out (six mutations; the two controls stay green). BPL-033 531 passed; BPL-027 group 127 passed, 33 skipped (bench); docs, secret, hygiene and engine-import checks clean.

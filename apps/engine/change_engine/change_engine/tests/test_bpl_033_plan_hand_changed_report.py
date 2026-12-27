@@ -15,6 +15,7 @@ from unittest import mock
 
 from change_engine.adapter import FrappeBackendError
 from change_engine.api.endpoints import FrappeDeploymentAdapter
+from change_engine.guarded_apply.report_engine import execute_report_deployment
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
     entity,
@@ -338,17 +339,21 @@ class TestFix1AReportThatIsGone(_Site):
         self.assertIsNone(self.row())
 
 
-class TestFix1LegacyReportsAskTheSameCheck(UndoSite):
-    """#1115 M4, M5: the legacy enable and the legacy fix in place compare the row with what the old code wrote, Custom
-    Role readers included; a report with no stamp is never stamped by the enable."""
+class _Legacy(UndoSite):
+    """A report with no entity the old code made (its `dep_rep_` row names it), with no stamp unless `stamped`."""
+    stamped = False
 
     def setUp(self) -> None:
         super().setUp()
         self.legacy_site([[full_step(3, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)]])
-        unstamp([r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
-                 if str(r.get("deployment_id", "")).startswith("dep_rep_")])
+        if not self.stamped:
+            unstamp(self.rep_rows())
         self.restore = full_step(1, "report.upsert", "/reports/stock_on_hand", LEGACY_REPORT, 10)
         self.fix = full_step(1, "report.upsert", "/reports/stock_on_hand", report("customer"), 10)
+
+    def rep_rows(self) -> list:
+        return [r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
+                if str(r.get("deployment_id", "")).startswith("dep_rep_")]
 
     def row(self) -> dict:
         return self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
@@ -365,6 +370,11 @@ class TestFix1LegacyReportsAskTheSameCheck(UndoSite):
         self.assertEqual((err.exception.details.get("reasonCode"), err.exception.side_effect_free), ("protected_subject", True))
         self.assertEqual(json.dumps(self.row(), sort_keys=True, default=str), held, "the person's version was written over")
 
+
+class TestFix1LegacyReportsAskTheSameCheck(_Legacy):
+    """#1115 M4, M5: the legacy enable and the legacy fix in place compare the row with what the old code wrote, Custom
+    Role readers included; a report with no stamp is never stamped by the enable."""
+
     def test_m4_an_unstamped_report_a_person_edited_while_off_is_not_switched_on(self) -> None:
         self.row()["disabled"] = 1
         self.row()["json"] = '{"columns": [["hand", "Sales Order"]]}'
@@ -379,15 +389,126 @@ class TestFix1LegacyReportsAskTheSameCheck(UndoSite):
         self.row()["disabled"] = 1
         self.backend.execute_step(bpl027.TENANT, self.restore)
         self.assertEqual(int(self.row()["disabled"]), 0)
-        rows = [r for r in self.eng.current_site_db().rows["tabChange Engine Audit"].values()
-                if str(r.get("deployment_id", "")).startswith("dep_rep_")]
-        stored = json.loads(max(rows, key=lambda r: r["created_at"])["outcome_json"])
+        stored = json.loads(max(self.rep_rows(), key=lambda r: r["created_at"])["outcome_json"])
         self.assertEqual((stored["disposition"], stored["written_report"]), ("REPORT_ENABLED_BY_PLAN", None))
 
     def test_m5_the_fix_in_place_refuses_a_custom_role_reader(self) -> None:
         with mock.patch.object(FrappeDeploymentAdapter, "_custom_role_readers", lambda dep, name: ["Hand Role"]):
             self.assertEqual(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT), "protected_subject")
             self.refused(self.fix, LEGACY_REPORT)
+
+
+class TestFix2ALegacyReportMustBeOurs(_Legacy):
+    """#1115 N1: a report exactly as the old code would write it, but named by no `dep_rep_` row of this site, is not
+    ours: the enable and the fix in place refuse it (`protected_subject`), at every place the check can be reached."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.row()["disabled"] = 1  # the enable's report: held disabled on its old type
+        self.held, self.count = json.dumps(self.row(), sort_keys=True, default=str), len(self.rep_rows())
+
+    def forget(self) -> None:
+        """No row of ours names the report any more (the audit table stays)."""
+        table = self.eng.current_site_db().rows["tabChange Engine Audit"]
+        for key in [k for k, r in table.items() if str(r.get("deployment_id", "")).startswith("dep_rep_")]:
+            table.pop(key)
+        self.count = 0
+
+    def assert_untouched(self, err: FrappeBackendError) -> None:
+        self.assertEqual((err.details.get("reasonCode"), err.side_effect_free), ("protected_subject", True))
+        self.assertEqual(json.dumps(self.row(), sort_keys=True, default=str), self.held, "a report not ours was written")
+        self.assertEqual(len(self.rep_rows()), self.count, "a report not ours got a deployment row")
+
+    def test_n1_the_enable_is_blocked_at_plan(self) -> None:
+        self.forget()
+        self.assertEqual(self.backend.inspect_report_plan(bpl027.TENANT, self.restore), ("blocked", "protected_subject"))
+
+    def test_n1_the_enable_is_refused_at_readiness(self) -> None:
+        self.forget()
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.check_ready(bpl027.TENANT, [self.restore])
+        self.assertEqual(getattr(err.exception, "report_reason", None), "report_changed")
+        self.assert_untouched(err.exception)
+
+    def test_n1_the_enable_is_refused_at_its_step(self) -> None:
+        self.forget()
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, self.restore)
+        self.assert_untouched(err.exception)
+
+    def test_n1_the_enable_is_refused_under_the_locks(self) -> None:
+        real = self.backend._switch_report
+
+        def switch(*args, **kwargs):
+            self.forget()  # after the step's first check, before the locked one
+            return real(*args, **kwargs)
+
+        with mock.patch.object(self.backend, "_switch_report", side_effect=switch), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, self.restore)
+        self.assert_untouched(err.exception)
+
+    def enabled(self) -> None:
+        """The fix in place's report: enabled, as the old code left it."""
+        self.row()["disabled"] = 0
+        self.held = json.dumps(self.row(), sort_keys=True, default=str)
+
+    def test_n1_the_fix_in_place_is_blocked_at_plan(self) -> None:
+        self.enabled()
+        self.forget()
+        self.assertEqual(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT), "protected_subject")
+
+    def test_n1_the_fix_in_place_is_refused_at_its_step(self) -> None:
+        self.enabled()
+        self.forget()
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+        self.assert_untouched(err.exception)
+
+    def test_n1_the_fix_in_place_is_refused_under_the_locks(self) -> None:
+        self.enabled()
+        real = execute_report_deployment
+
+        def deploy(*args, **kwargs):
+            self.forget()  # after `_deploy_report`'s first check, before the report engine's locked one
+            return real(*args, **kwargs)
+
+        with mock.patch(f"{BACKEND}.execute_report_deployment", side_effect=deploy), \
+                self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, self.fix, legacy_report=LEGACY_REPORT)
+        self.assert_untouched(err.exception)
+
+    def test_n1_control_the_same_report_named_by_our_row_is_enabled(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, self.restore)
+        self.assertEqual(int(self.row()["disabled"]), 0)
+
+
+class TestFix2LegacyGuardsHaveTests(_Legacy):
+    """#1115 N2: the stamp leg and the failed-read leg of `_legacy_refusal`, on a report a deployment of ours stamped."""
+    stamped = True
+
+    def test_n2_a_stamped_report_edited_where_the_content_compare_does_not_look_is_refused(self) -> None:
+        self.row()["description"] = "hand note"  # `legacy_report_refusal` never reads it; the stamp does
+        self.assertEqual(self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT), "protected_subject")
+        self.row()["disabled"] = 1
+        self.refused(self.restore)
+
+    def test_n2_control_the_same_stamped_report_unedited_is_enabled(self) -> None:
+        self.row()["disabled"] = 1
+        self.backend.execute_step(bpl027.TENANT, self.restore)
+        self.assertEqual(int(self.row()["disabled"]), 0)
+
+    def test_n2_a_failed_read_refuses_never_passes(self) -> None:
+        for name in ("report_differs_from_last_write", "_custom_role_readers"):
+            with self.subTest(read=name), mock.patch.object(FrappeDeploymentAdapter, name, side_effect=RuntimeError("x")):
+                self.row()["disabled"] = 0
+                with self.assertRaises(FrappeBackendError) as fix:
+                    self.backend.legacy_report_refusal(bpl027.TENANT, self.fix, LEGACY_REPORT)
+                self.row()["disabled"] = 1
+                with self.assertRaises(FrappeBackendError) as plan:
+                    self.backend.inspect_report_plan(bpl027.TENANT, self.restore)
+                for err in (fix.exception, plan.exception):
+                    self.assertEqual((err.code, err.side_effect_free), ("engine_unavailable", True))
 
 
 class TestFix1EveryGuardHasATest(_Site):

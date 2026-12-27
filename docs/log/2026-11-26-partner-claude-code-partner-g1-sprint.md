@@ -2330,3 +2330,14 @@ Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - 10:43Z (322) Red main (b64c6640) proven: #1018's harness against #1004's rule; told on #950 (8118341905), with a question on #1100.
 - 10:45Z (322) #1064 pushed at b8cd417c (only main joined, no hand edit, no file under apps/engine changed); Eldon's renewed approval asked for on #1064 (8118389313). Cards shown in thread 322: disk clean-up, #1069, the stand-in's name (no name goes here). Children: reads of #1036, #1013, #1008 and #1047, and the fixes of PLT-028 slice 2b-7.
 - 10:48Z (322) Retired at the soft context limit; coordinator 323 started (automatic start 189 of 225).
+- 10:46Z coordinator 323 started (automatic start 189 of 225; 322 retired at its soft limit). Timer 9cc92b57. Threads 316, 318, 321 settled.
+- 10:47Z #1013: our security read of the joined head posted (review 6520778301, Claude Sonnet 5.5, RULES 42 PASS at 6e93ed36; the one Medium, a made-up role without a name in a test, was already fixed by Eldon's side at 1f500926: three files, no product code, compared by the coordinator). The formal approval is held at their request until python-tests can be green. One question asked: must an open stream end too when only the refresh family is revoked or the person signs in anew.
+- 10:47Z #1008: our fix-check is done (Claude Sonnet 5.5, RULES 42 PASS at ea0faab6, three Lows; the open Medium of Q-980 is fixed in code).
+- PLT-028 slice 2b-7: fix round 1 done by the builder (Claude Opus 5.5: M1, M2, L1, L2, L4; 610 tests OK), uncommitted. 10:50Z fix-check started (Claude Sonnet 5.5).
+- 10:50Z started: #1062 fix-check, #1066 fix-check; 10:53Z #1060 check of the joined lines (all Claude Sonnet 5.5 high). Still running from 322: #1036, #1047.
+- #1033: main joined locally, tests running; it clashes with #1064 in the decision index only, so it is pushed after #1064 is in.
+- 10:51Z #1008 formally approved at ea0faab6 (review 6520794660) on the partner's yes of 2026-12-26 23:06:56Z; the merge range before the new code was compared by script; advisor (Opus 5.5) asked first.
+- 10:51Z Fix-checks back, both RULES 42 PASS by Claude Sonnet 5.5, nothing of Medium or more open: PLT-028 slice 2b-7 (commit and PR running) and #1047 (not committed: the log gate wants a cross-lane line, which needs a real agreement).
+- 10:52Z #1107 (Eldon's fix for the red main): first read started (Claude Sonnet 5.5 high).
+- #1033: main joined locally at 431c4021; tests not run (no pytest in the system python); waits for #1064.
+- 10:54Z coordinator 323 retired at its soft limit; 324 = automatic start 190 of 225.

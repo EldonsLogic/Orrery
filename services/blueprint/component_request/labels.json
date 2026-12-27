@@ -33,7 +33,11 @@
   "reason.CRQ-024": "يلزم تصنيف المخاطر من مراجع بشري قبل الاعتماد",
   "status.needs_human_classification": "بانتظار تصنيف المخاطر من مراجع بشري",
   "reason.CRQ-025": "سبق أن وافقت على هذا الطلب، ويلزم أن يوافق عليه شخص آخر أيضًا",
-  "reason.CRQ-026": "يجب أن يكون أحد الموافقَين من المؤسسين. اطلب من أحد المؤسسين الموافقة، وإن تكرر ذلك مع مؤسس فراجع قائمة المؤسسين"
+  "reason.CRQ-026": "يجب أن يكون أحد الموافقَين من المؤسسين. اطلب من أحد المؤسسين الموافقة، وإن تكرر ذلك مع مؤسس فراجع قائمة المؤسسين",
+  "status.withdrawn": "سُحبت الموافقة",
+  "reason.CRQ-027": "سيرفض الذكاء الاصطناعي هذا الطلب بعد موافقتك. اقرأ التنبيهات أولًا، ثم وافق عليه أو أعده",
+  "reason.CRQ-028": "الفحص الذي يسبق الموافقة غير موجود أو تعطّل، فلا يمكن لأحد الموافقة الآن. اطلب من مشغّل المنصة إعادته ثم حاول مرة أخرى",
+  "reason.CRQ-029": "هذه نسخة أقدم من الطلب، فلا يمكن استخدامها. اطلب من مشغّل المنصة معرفة من أعادها"
  },
  "en": {
   "reason.CRQ-001": "This request touches the ledger, tax, e-invoicing, payroll maths or audit. Only an engineer builds it, by hand",
@@ -69,6 +73,10 @@
   "reason.CRQ-024": "A human risk-class attestation is needed before approval",
   "status.needs_human_classification": "Waiting for a human risk classification",
   "reason.CRQ-025": "You have already approved this request. Another person must approve it as well",
-  "reason.CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve. If a founder sees this, check the list of founders"
+  "reason.CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve. If a founder sees this, check the list of founders",
+  "status.withdrawn": "Approval withdrawn",
+  "reason.CRQ-027": "AI would refuse this request after your approval. Read the warnings first, then approve it or send it back",
+  "reason.CRQ-028": "The check that runs before an approval is missing or failed, so nobody can approve now. Ask the platform operator to restore it, then try again",
+  "reason.CRQ-029": "This is an older copy of the request, so it cannot be used. Ask the platform operator to find out who put it back"
  }
 }

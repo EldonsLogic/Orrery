@@ -56,6 +56,8 @@ const base = (id: string, status: ComponentRequestRecord['status'], need: string
   generalisation: { attested_by: null, attested_at: null },
   classification: { need_attested_by: null, need_attested_at: null, draft: null, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
   refusal: null,
+  approvals: [],
+  warnings: status === 'in_review' ? { items: [], seen: `fixture-seen-${id}` } : null,
   decision: null,
   history: [h(1, '2026-11-18T09:00:00Z', 'agent-discovery', 'agent', 'requested', null, 'requested', { detail: { tenant: T1 } })],
   ...over,
@@ -138,5 +140,34 @@ export const fixtureRequests: ReadonlyArray<ComponentRequestRecord> = [
   }),
   base('CR-041526a7b8c9daeb', 'drafting_failed', 'safety_incident', {
     history: [h(1, '2026-11-18T09:00:00Z', 'agent-discovery', 'agent', 'requested', null, 'requested'), h(2, '2026-11-18T09:30:00Z', 'agent-drafter', 'agent', 'drafting_failed', 'requested', 'drafting_failed', { code: 'CRQ-016' })],
+  }),
+  // approved by one person, and the factory would refuse the draft: the warning stands above Approve
+  base('CR-a1526a7b8c9daeb0', 'in_review', 'room_booking', {
+    draft: draft('room_booking'), draft_digest: 'fixture-digest-10', drafted_by: 'agent-drafter', submitted_by: 'agent-drafter',
+    classification: { need_attested_by: null, need_attested_at: null, draft: plain, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
+    approvals: [{ by: 'staff-fixture-9', at: '2026-11-19T12:00:00Z' }],
+    warnings: {
+      seen: 'fixture-seen-warning',
+      items: [{
+        part: 'component', code: 'FDR-003', reason: 'route_to_human', hits: ['price'],
+        labels: {
+          en: 'The text or a name has a word about accounting, tax, payroll, money or access rights. AI does not write those parts. If you approve it, AI will still refuse. A new draft can avoid this: reject the request with the reason quality and open it again.',
+          ar: 'في النص أو في أحد الأسماء كلمة عن المحاسبة أو الضرائب أو الرواتب أو المال أو صلاحيات الدخول. لا يكتب الذكاء الاصطناعي هذه الأجزاء. إن وافقت عليه فسيرفضه الذكاء الاصطناعي. يمكن لمسودة جديدة تجنّب ذلك: ارفض الطلب بسبب الجودة ثم أعد فتحه.',
+        },
+      }],
+    },
+    history: [...reviewHistory('CR-a1526a7b8c9daeb0'), h(5, '2026-11-19T12:00:00Z', 'staff-fixture-9', 'human', 'approval_recorded', 'in_review', 'in_review', { detail: { warnings: ['FDR-003'] } })],
+  }),
+  base('CR-b26a7b8c9daeb0c1', 'withdrawn', 'tool_loans', {
+    draft: draft('tool_loans'), draft_digest: 'fixture-digest-11', drafted_by: 'agent-drafter', submitted_by: 'agent-drafter',
+    classification: { need_attested_by: null, need_attested_at: null, draft: plain, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
+    approvals: [{ by: 'staff-fixture-9', at: '2026-11-19T12:00:00Z' }, { by: 'staff-fixture-8', at: '2026-11-19T12:10:00Z' }],
+    decision: { by: 'staff-fixture-8', at: '2026-11-20T08:00:00Z', outcome: 'withdrawn', reason: 'new_facts' },
+    history: [
+      ...reviewHistory('CR-b26a7b8c9daeb0c1'),
+      h(5, '2026-11-19T12:00:00Z', 'staff-fixture-9', 'human', 'approval_recorded', 'in_review', 'in_review'),
+      h(6, '2026-11-19T12:10:00Z', 'staff-fixture-8', 'human', 'approved', 'in_review', 'approved'),
+      h(7, '2026-11-20T08:00:00Z', 'staff-fixture-8', 'human', 'withdrawn', 'approved', 'withdrawn', { detail: { reason: 'new_facts' } }),
+    ],
   }),
 ];

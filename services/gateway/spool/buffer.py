@@ -164,9 +164,23 @@ class BufferWrites:
 
     def _run_flusher(self) -> None:
         delay, failing = FLUSH_INTERVAL_SECONDS, False
-        while self._flusher_wait(min(delay, self._marker_wait()), failing):  # a marker is retried 5 s after the last
+        left = delay  # until TX9's next attempt; `delay` stays its interval or backoff
+        while True:
+            wait = min(left, self._marker_wait())  # a marker is retried 5 s after the last
+            outcome = self._outcome_wait()  # slice 2b-7: a kept outcome (4.2) on its own schedule
+            early = outcome < wait
+            if not self._flusher_wait(outcome if early else wait, failing):
+                return
             self._retry_markers()
             self._alert_undecided()
+            self._alert_unconfirmed()
+            try:
+                self.retry_outcomes()
+            except Exception as exc:  # noqa: BLE001 - what is kept stays kept
+                self._page("outcome_retry_failing", f"{self.stream}: {short_error(exc)}")
+            if early and not (not failing and len(self._ledger.buffer) >= FLUSH_BATCH_RECORDS):
+                left = max(0.0, left - outcome)  # TX9 keeps its own schedule and backoff
+                continue
             try:
                 self.flush_batch()
             except SpoolNotServing:  # final for this file; `_stop_writer` dealt with the buffer. A later `fail_closed`
@@ -178,6 +192,7 @@ class BufferWrites:
                 failing = True
             else:
                 delay, failing = FLUSH_INTERVAL_SECONDS, False
+            left = delay
             # Also after a failed flush: TX4 has a lower floor than TX9 (5.3), and a crash loses unwritten counts.
             try:
                 self._write_due_aggregates()
@@ -195,17 +210,27 @@ class BufferWrites:
             return not self._stopping
 
     def _stop_flusher_and_drain(self) -> None:
-        """Graceful shutdown (4.1, 7.2): stop the thread, flush for at most 30 s, then write the last refusal counts."""
+        """Graceful shutdown (4.1, 7.2): stop the thread, flush and retry the kept outcomes (4.2) for at most 30 s
+        together, then write the last refusal counts."""
         with self._ledger.mutex:
             self._stopping = True
             self._ledger.mutex.notify_all()
         if self._flusher is not None:
             self._flusher.join()
         deadline, delay = _monotonic() + SHUTDOWN_FLUSH_SECONDS, FLUSH_RETRY_MIN_SECONDS
-        while self._ledger.buffer and self.state == STATE_SERVING and _monotonic() < deadline:
+        while (self._ledger.buffer or self.kept_outcomes()) and self.state == STATE_SERVING \
+                and _monotonic() < deadline:
+            done = True
+            if self._ledger.buffer:
+                try:
+                    self.flush_batch()
+                except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
+                    done = False
             try:
-                self.flush_batch()
-            except Exception:  # noqa: BLE001 - what is left is paged and counted by `close()`
+                done = self.retry_outcomes(due_only=False) and done
+            except Exception:  # noqa: BLE001 - what is left is paged by `close()`
+                done = False
+            if not done:
                 _sleep(min(delay, max(0.0, deadline - _monotonic())))
                 delay = _next_delay(delay)
         try:

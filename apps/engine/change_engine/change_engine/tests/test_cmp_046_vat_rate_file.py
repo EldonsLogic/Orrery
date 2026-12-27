@@ -171,8 +171,8 @@ class TestTheRealFile(unittest.TestCase):
                                  "pin read as signed": False},
                          "The UAE VAT rate file may not be signed while ADR-0178 lists OPEN items for credit "
                          "and debit notes: OPEN 1, a note's VAT against its original invoice's; OPEN 2, a note's "
-                         "amounts and quantities against what is left of its original, earlier notes added up. "
-                         "ADR-0179 builds both as strict readings that wait for the accountant's answers. "
+                         "amounts, quantities, currency and exchange rate against its original's, earlier notes "
+                         "added up. ADR-0179 builds both as strict readings that wait for the accountant's answers. "
                          "Settle them first (the accountant's answers, and ADR-0179 accepted), then remove this "
                          "test in that same PR.")
 

@@ -33,7 +33,7 @@ from change_engine.guarded_apply.policy_enforcer import (
     RuntimePolicy,
     policy_catalog,
 )
-from change_engine.guarded_apply.policy_store import PolicyStore, get_current_site_id, policy_store
+from change_engine.guarded_apply.policy_store import PolicySiteMismatchError, PolicyStore, get_current_site_id, policy_store
 
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
@@ -514,7 +514,12 @@ class TestSiteResolverAndPolicyStoreIsolation(unittest.TestCase):
         self.assertEqual(len(alpha_policies), 1)
 
     def test_policy_store_sql_path_enforces_where_site_id_isolation(self) -> None:
-        """Exercise PolicyStore's live SQL code path (WHERE site_id = %s) across two sites in one table."""
+        """Exercise PolicyStore's live SQL code path (WHERE site_id = %s) with two sites' rows in one table.
+
+        ERP-022: each site has its own database, so another site's rows in this table mean a restore, clone or
+        rename. The other site's rows are never returned, and reads that need a stored rule are refused (fail
+        closed) instead of silently returning this site's subset.
+        """
         db_shim = _SqlDbShim()
         fake_frappe = _fake_frappe("alpha.localhost")
         fake_frappe.db = db_shim
@@ -530,34 +535,27 @@ class TestSiteResolverAndPolicyStoreIsolation(unittest.TestCase):
             required_role="Finance Director",
             error_message="Alpha SQL canary.",
         )
-        pol_b = RuntimePolicy(
-            policy_id="POL_SQL_BETA",
-            doctype="Sales Order",
-            policy_type=PolicyType.FIELD_CONSTRAINT,
-            target_field="discount_percentage",
-            condition_expr="discount_percentage > 10",
-            required_role="Finance Director",
-            error_message="Beta SQL canary.",
-        )
-
         endpoints.frappe = fake_frappe
         store.save_policy(pol_a, actor="alpha_admin")
+        self.assertEqual([p.policy_id for p in store.get_policies()], ["POL_SQL_ALPHA"])
+        self.assertEqual([a["policy_id"] for a in store.get_audit_trail()], ["POL_SQL_ALPHA"])
 
+        # Beta's context over a table holding only Alpha's rows: refused, nothing leaked, nothing written.
         fake_frappe.local.site = "beta.localhost"
-        store.save_policy(pol_b, actor="beta_admin")
-
-        # Beta's SQL reads see only Beta's policy and audit rows, never Alpha's.
-        self.assertIsNone(store.get_policy("POL_SQL_ALPHA"))
-        self.assertEqual([p.policy_id for p in store.get_policies()], ["POL_SQL_BETA"])
-        self.assertEqual([a["policy_id"] for a in store.get_audit_trail()], ["POL_SQL_BETA"])
+        for read in (lambda: store.get_policy("POL_SQL_ALPHA"), lambda: store.get_policies(),
+                     lambda: store.get_policies(doctype="Sales Order")):
+            with self.assertRaises(PolicySiteMismatchError):
+                read()
+        with self.assertRaises(PolicySiteMismatchError):
+            store.save_policy(pol_a, actor="beta_admin")
+        self.assertEqual(store.get_audit_trail(), [])
+        self.assertEqual(store.get_policies(doctype="ToDo"), [])
         with self.assertRaises(PermissionError):
             store.get_policies(site_id="alpha.localhost")
 
-        # Alpha's SQL reads see only Alpha's policy and audit rows, never Beta's.
+        # Alpha still sees only its own rows; addressing Beta from Alpha's context fails closed.
         fake_frappe.local.site = "alpha.localhost"
-        self.assertIsNone(store.get_policy("POL_SQL_BETA"))
         self.assertEqual([p.policy_id for p in store.get_policies()], ["POL_SQL_ALPHA"])
-        self.assertEqual([a["policy_id"] for a in store.get_audit_trail()], ["POL_SQL_ALPHA"])
         with self.assertRaises(PermissionError):
             store.get_policy("POL_SQL_BETA", site_id="beta.localhost")
 

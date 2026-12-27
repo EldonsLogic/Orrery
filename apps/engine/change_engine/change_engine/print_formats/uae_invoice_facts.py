@@ -37,7 +37,7 @@ from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
-from .uae_note_compare import compare_refusals
+from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -572,7 +572,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             return
         view = _on_supply_day(doc, day)
         rate_codes, typed = _rate_refusals(view, fm)
-        _refuse(fm, view, rate_codes or compare_refusals(fm, doc, day), typed)
+        codes, accounts = (rate_codes, []) if rate_codes else compare_refusals(fm, doc, day)
+        _refuse(fm, view, codes, typed, accounts)
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
     rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
@@ -582,8 +583,10 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     _warn_if_late(fm, doc)
 
 
-def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows]) -> None:
-    """Throw every reason in the catalogue's English words, with the names each one needs."""
+def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
+            accounts: list[str] | None = None) -> None:
+    """Throw every reason in the catalogue's English words, with the names each one needs
+    (``accounts``: the note's own accounts named by ``compare_refusals``, quoted and escaped)."""
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -596,6 +599,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows])
             elif code in NUMBERED and (number := named_number(doc)):
                 # The account to look for: the number in force on the date of supply.
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
+            elif code == CHARGE_EXCEEDS and accounts:
+                text += " " + ", ".join(accounts)
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))

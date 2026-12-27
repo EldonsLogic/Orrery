@@ -16,8 +16,12 @@ invoice's checks. Each rule is a strict reading that waits for the accountant (A
   back, with every earlier posted credit note on the same invoice, no more quantity (``stock_qty``,
   no tolerance) and no more amount (``net_amount``, after the invoice discount, before VAT) than
   each original line carries, and no more net total, VAT on the VAT account and grand total than the
-  invoice. Quantity is held on every original line, the amount on the lines the note names (with any
-  amount, 0 too): a line it does not name is not changed by it and does not decide. Each line and
+  invoice. On each account other than VAT on which it carries an amount (a fee, freight), it gives
+  back, with those earlier credit notes, no more than the invoice charged on that account, and
+  nothing on an account the invoice charged nothing on (``uae_note_charge_exceeds_original``, which
+  names the account; a proposal for both founders, ADR-0179 point 3). Quantity is held on every
+  original line, the amount on the lines the note names (with any amount, 0 too): a line it does
+  not name is not changed by it and does not decide. Each line and
   total has the opposite sign to the original's, or is 0. A debit note
   raises: no line, VAT or total below 0, and no line with more quantity than its original line;
   there is no ceiling on its amount, and earlier debit notes are not added up. A posted debit note
@@ -34,7 +38,8 @@ invoice's checks. Each rule is a strict reading that waits for the accountant (A
   invoice: half per original line with an amount, half once per such line this note or an earlier
   credit note took an amount from, and the VAT rows (VAT) or the tax accounts (grand total) of the
   original and of this note. So all credit notes on one line together pass it by at most one unit,
-  whatever their number, and the invoice by at most the sum of its lines' units. The
+  whatever their number, and the invoice by at most the sum of its lines' units (VAT and grand total:
+  and half a unit more per VAT row, or tax account, of the original and of this note). The
   precision is the engine's own for the invoice's currency; a failed read refuses. Quantities have
   no tolerance.
 * **Two notes at once.** The original's row is locked first, and that is the only lock this check
@@ -59,7 +64,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .bilingual_tax_invoice import _doc_num_to_dec, _get_attr_or_key
-from .uae_vat_account import line_rates
+from .uae_vat_account import line_rates, typed_row_names
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"  # as in ``uae_invoice_facts``
 UNUSABLE = "uae_note_original_unusable"  # as in ``uae_invoice_facts`` (a test keeps them equal)
@@ -73,6 +78,7 @@ EXCEEDS = "uae_note_exceeds_original"
 EARLIER_UNUSABLE = "uae_note_earlier_notes_unusable"
 VAT_AMOUNT_DIFFERS = "uae_note_vat_amount_differs"  # the VAT row is not net times rate
 TRY_AGAIN = "uae_note_try_again"  # a lock not had at once, a deadlock: nothing posted, try again
+CHARGE_EXCEEDS = "uae_note_charge_exceeds_original"  # a charge other than VAT beyond the invoice's on its account
 _SI, _SII, _STC = "Sales Invoice", "Sales Invoice Item", "Sales Taxes and Charges"
 _HEAD = ["name", "docstatus", "company", "customer", "is_return", "is_debit_note", "return_against", "currency",
          "conversion_rate", "net_total", "grand_total"]
@@ -151,6 +157,25 @@ def _vat(taxes: list[Any], head: str | None) -> Decimal:
     return sum((_num(row, "tax_amount_after_discount_amount") for row in _on_vat(taxes, head)), Decimal(0))
 
 
+def _charges(taxes: list[Any], head: str | None) -> dict[str, Decimal]:
+    """The amount on each account other than the VAT account (``head``; every account when None)."""
+    out: dict[str, Decimal] = {}
+    for row in taxes:
+        account = _raw(row, "account_head")
+        if head is None or account != head:
+            out[account] = out.get(account, Decimal(0)) + _num(row, "tax_amount_after_discount_amount")
+    return out
+
+
+def _account_names(fm: Any, doc: Any, taxes: list[Any], accounts: list[str]) -> list[str]:
+    """Each account in ``accounts`` as the note's own row names it, quoted and HTML-escaped."""
+    rows = []
+    for account in accounts:
+        index = next(i for i, row in enumerate(taxes, 1) if _raw(row, "account_head") == account)
+        rows.append((index, {"description": account}))
+    return typed_row_names(doc, fm, rows=rows)
+
+
 def _heads(taxes: list[Any]) -> int:
     """How many tax accounts carry an amount that is not 0: one rounded figure each in the grand total."""
     return len({_raw(row, "account_head") for row in taxes if _num(row, "tax_amount_after_discount_amount") != 0})
@@ -172,13 +197,14 @@ def _wrong_way(value: Decimal, original: Decimal, credit: bool) -> bool:
     return value != 0 and (original == 0 or _sign(value) == _sign(original))
 
 
-def compare_refusals(fm: Any, doc: Any, day: date) -> list[str]:
-    """The codes of ADR-0179 for a note whose date of supply ``day`` was found; empty when it may
-    post. Any failed read refuses (fail closed)."""
+def compare_refusals(fm: Any, doc: Any, day: date) -> tuple[list[str], list[str]]:
+    """The codes of ADR-0179 for a note whose date of supply ``day`` was found, empty when it may
+    post, and for ``CHARGE_EXCEEDS`` the accounts it names (the note's own rows only). Any failed
+    read refuses (fail closed)."""
     try:
         return _compare(fm, doc, day)
     except Exception as exc:
-        return [TRY_AGAIN] if isinstance(exc, _lock_errors(fm)) else [UNUSABLE]
+        return ([TRY_AGAIN] if isinstance(exc, _lock_errors(fm)) else [UNUSABLE]), []
 
 
 def _original_name(fm: Any, doc: Any, links: list[str]) -> tuple[str | None, str | None]:
@@ -197,20 +223,20 @@ def _original_name(fm: Any, doc: Any, links: list[str]) -> tuple[str | None, str
     return names.pop(), None
 
 
-def _compare(fm: Any, doc: Any, day: date) -> list[str]:
+def _compare(fm: Any, doc: Any, day: date) -> tuple[list[str], list[str]]:
     items = list(_get_attr_or_key(doc, "items") or [])
     links = [_raw(item, "sales_invoice_item") for item in items]
     name, code = _original_name(fm, doc, links)
     if code:
-        return [code]
+        return [code], []
     credit = _ticked(doc, "is_return")
     if credit and not _raw(doc, "return_against"):
-        return [ORIGINAL_MISSING]  # later notes find it by return_against only
+        return [ORIGINAL_MISSING], []  # later notes find it by return_against only
     heads = _locked(fm, _SI, {"name": name}, _HEAD, wait=True)  # the lock: one note on this invoice at a time
     head = heads[0] if len(heads) == 1 else None
     if (head is None or _raw(head, "docstatus") != "1" or _ticked(head, "is_return") or _ticked(head, "is_debit_note")
             or _raw(head, "company") != _raw(doc, "company") or _raw(head, "customer") != _raw(doc, "customer")):
-        return [UNUSABLE]  # judged again under the lock
+        return [UNUSABLE], []  # judged again under the lock
     same_money = lambda row: (_raw(row, "currency") == _raw(head, "currency")
                               and _num(row, "conversion_rate") == _num(head, "conversion_rate"))
     codes = [] if same_money(doc) else [CURRENCY_DIFFERS]
@@ -221,7 +247,7 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
     taxes = list(_get_attr_or_key(doc, "taxes") or [])
     rates, row = _rates(fm, doc, items, taxes, day)
     if any(link not in lines for link in links):
-        return [UNUSABLE]
+        return [UNUSABLE], []
     if any(_raw(item, "item_code") != _raw(lines[link], "item_code") for item, link in zip(items, links)):
         codes.append(LINE_UNMATCHED)
     if any(rate != o_rate[link] for rate, link in zip(rates, links)):
@@ -251,11 +277,11 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
     if not credit:  # a debit note: no line with more quantity than its original line
         if any(took[link][0] > abs(_num(lines[link], "stock_qty")) for link in lines):
             codes.append(EXCEEDS)
-        return list(dict.fromkeys(codes))
+        return list(dict.fromkeys(codes)), []
     taken = {key: _taken(totals[key], o_totals[key]) for key in _TOTALS}
     earlier = _earlier_credits(fm, doc, name, head, lines, vat_head, same_money)
     if earlier is None:
-        return list(dict.fromkeys(codes + [EARLIER_UNUSABLE]))
+        return list(dict.fromkeys(codes + [EARLIER_UNUSABLE])), []
     for link, qty, amount in earlier["lines"]:
         took[link][0] += max(Decimal(0), _taken(qty, _num(lines[link], "stock_qty")))
         took[link][1] += max(Decimal(0), _taken(amount, _num(lines[link], "net_amount")))
@@ -278,7 +304,25 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
                "grand_total": figures + _heads(o_taxes) + _heads(taxes)}
     if over_line or any(taken[key] > abs(o_totals[key]) + half * allowed[key] for key in _TOTALS):
         codes.append(EXCEEDS)
-    return list(dict.fromkeys(codes))
+    # Each account other than VAT that this note carries an amount on (a fee, freight; ADR-0179
+    # point 3, a proposal for both founders): with the earlier credit notes, no more given back than
+    # the invoice charged on it, and its one unit as a line's; nothing where the invoice charged
+    # nothing, in either direction; and nothing more where the invoice's own amount is below 0 (a
+    # discount row): a note below 0 there gives money back too. An account this note does not carry
+    # does not decide.
+    o_charges, mine = _charges(o_taxes, vat_head), _charges(taxes, vat_head)
+    given = {account: _taken(value, o_charges.get(account, Decimal(0)))
+             for account, value in mine.items() if value != 0}
+    for charges in earlier["charges"]:
+        for account in given:
+            given[account] += max(Decimal(0), _taken(charges.get(account, Decimal(0)),
+                                                     o_charges.get(account, Decimal(0))))
+    over = [account for account, value in given.items()
+            if value > (abs(o_charges[account]) + 2 * half if o_charges.get(account, Decimal(0)) != 0 else 0)
+            or (mine[account] < 0 and o_charges.get(account, Decimal(0)) < 0)]
+    if over:
+        codes.append(CHARGE_EXCEEDS)
+    return list(dict.fromkeys(codes)), _account_names(fm, doc, taxes, over)
 
 
 def _half_unit(fm: Any, head: Any) -> Decimal:
@@ -292,7 +336,8 @@ def _half_unit(fm: Any, head: Any) -> Decimal:
 def _earlier_credits(fm: Any, doc: Any, name: str, head: Any, lines: dict[str, Any], vat_head: str | None,
                      same_money: Any) -> dict[str, Any] | None:
     """The posted credit notes on invoice ``name`` other than ``doc``: each line as (original line,
-    quantity, amount), and each note's totals; None when one cannot be matched line by line.
+    quantity, amount), each note's totals, and its amount on each account other than VAT; None when
+    one cannot be matched line by line.
 
     Those that name the invoice in ``return_against`` (all since the signature) are found by that
     indexed column with locking reads that do not wait, so a note committed after this
@@ -303,7 +348,7 @@ def _earlier_credits(fm: Any, doc: Any, name: str, head: Any, lines: dict[str, A
              if _raw(row, "name") != me and _ticked(row, "is_return")]  # a debit note is not counted
     older = [row for row in _plain(fm, _SI, {"customer": _raw(head, "customer"), "docstatus": 1, "is_return": 1}, _HEAD)
              if _raw(row, "name") != me and _raw(row, "return_against") != name]
-    out: dict[str, Any] = {"lines": [], "net_total": [], "vat": [], "grand_total": []}
+    out: dict[str, Any] = {"lines": [], "net_total": [], "vat": [], "grand_total": [], "charges": []}
     by_note: dict[str, list[Any]] = {}
     for read, notes in ((_locked, named), (_plain, older)):
         if notes:
@@ -328,8 +373,10 @@ def _earlier_credits(fm: Any, doc: Any, name: str, head: Any, lines: dict[str, A
         out["net_total"].append(_num(note, "net_total"))
         out["vat"].append(_vat(note_taxes, vat_head))
         out["grand_total"].append(_num(note, "grand_total"))
+        out["charges"].append(_charges(note_taxes, vat_head))
     return out
 
 
-__all__ = ["CURRENCY_DIFFERS", "EARLIER_UNUSABLE", "EXCEEDS", "LINE_UNMATCHED", "ORIGINAL_MISSING", "ORIGINALS_SEVERAL",
-           "TRY_AGAIN", "UNUSABLE", "VAT_AMOUNT_DIFFERS", "VAT_DIFFERS", "WRONG_DIRECTION", "compare_refusals"]
+__all__ = ["CHARGE_EXCEEDS", "CURRENCY_DIFFERS", "EARLIER_UNUSABLE", "EXCEEDS", "LINE_UNMATCHED", "ORIGINAL_MISSING",
+           "ORIGINALS_SEVERAL", "TRY_AGAIN", "UNUSABLE", "VAT_AMOUNT_DIFFERS", "VAT_DIFFERS", "WRONG_DIRECTION",
+           "compare_refusals"]

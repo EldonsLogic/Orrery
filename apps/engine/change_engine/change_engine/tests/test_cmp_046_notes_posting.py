@@ -216,11 +216,14 @@ class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
             "rounding": _note(rounding_adjustment=-0.01, rounded_total=-210.01,
                               taxes=[_vat_row(5.0, -10.0)]),  # VAT 10.01 would not be 200 x 5 % (fix 2, N2)
         }
+        # The original charged 20 of freight, so the note may give it back (ADR-0179 point 3, fix 3, M1).
+        freight = lambda: _engine(taxes=[_tax(), _tax(account_head="Freight - SC", charge_type="Actual", rate=0.0,
+                                                      amount=20.0)])
         for name, doc in cases.items():
             with self.subTest(name=name):
-                self.assertIsNone(_post(doc))
+                self.assertIsNone(_post(doc, freight()))
                 doc.taxes[0].rate = 15.0
-                self.assertIn(_words("uae_vat_rate_not_standard"), _post(doc) or "")
+                self.assertIn(_words("uae_vat_rate_not_standard"), _post(doc, freight()) or "")
 
     def test_another_currency_or_exchange_rate_than_the_original_is_refused(self):
         # Turned (ADR-0179): a note in another currency than its original posted here before.

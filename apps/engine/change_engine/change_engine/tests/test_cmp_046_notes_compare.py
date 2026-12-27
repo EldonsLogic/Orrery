@@ -544,8 +544,8 @@ class TestReadsLocksAndFailures(_Signed):
         engine = _site()
         real = engine.db.get_values
 
-        def cancelled_meanwhile(doctype, filters, fields, as_dict=False, for_update=False):
-            rows = real(doctype, filters, fields, as_dict=as_dict, for_update=for_update)
+        def cancelled_meanwhile(doctype, filters, fields, **kw):  # takes wait and order_by (fix 3, M3)
+            rows = real(doctype, filters, fields, **kw)
             return [{**row, "docstatus": 2} for row in rows] if set(filters) == {"name"} else rows
         engine.db.get_values = cancelled_meanwhile
         self.assertRefused(facts.NOTE_ORIGINAL_UNUSABLE, _note(), engine)

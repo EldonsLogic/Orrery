@@ -19,6 +19,8 @@ const P = ({ v, max }: { v: unknown; max?: number }) => (
 const Code = ({ v }: { v: unknown }) => (
   <bdi dir="ltr" className={styles.code}>{plainText(v, Infinity)}</bdi>
 );
+/** A fingerprint in full, always after its label: marked as a code, as the screens' word check asks (ui/machineWords). */
+const Fingerprint = ({ v }: { v: string }) => <span data-code><Code v={v} /></span>;
 
 type Pending = PendingAction;
 const CODE = /^[0-9]{6,8}$/;
@@ -124,9 +126,9 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
           <dt>{t('detail.kind')}</dt>
           <dd>{t(`kind.${draft.changeKind}`)}</dd>
           <dt>{t('detail.baseDigest', { version: draft.baseVersion })}</dt>
-          <dd><Code v={draft.baseDigest} /></dd>
+          <dd><Fingerprint v={draft.baseDigest} /></dd>
           <dt>{t('detail.statementDigest')}</dt>
-          <dd><Code v={draft.statementDigest} /></dd>
+          <dd><Fingerprint v={draft.statementDigest} /></dd>
           {draft.publishedAt ? (<><dt>{t('detail.publishedAt')}</dt><dd>{fmt(draft.publishedAt)}</dd></>) : null}
         </dl>
       </header>
@@ -146,7 +148,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
             <li key={e.id} className={styles.evItem}>
               <span><P v={e.note} max={200} /></span>
               <span className={styles.note}><Code v={e.id} /></span>
-              <span className={styles.note}>{t('evidence.fingerprint')} <Code v={e.sha256} /></span>
+              <span className={styles.note}>{t('evidence.fingerprint')} <Fingerprint v={e.sha256} /></span>
             </li>
           ))}
         </ul>

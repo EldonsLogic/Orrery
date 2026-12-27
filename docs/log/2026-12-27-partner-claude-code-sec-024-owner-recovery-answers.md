@@ -8,7 +8,7 @@ Plan IDs: SEC-024
 Cross-lane: none (every file is on a shared path: docs/decisions/, docs/security/, docs/open-questions.md, docs/log/)
 
 ## Summary
-Round 8 of ADR-0087 (status stays Proposed): writes both founders' answers of 2026-12-26 to the three questions on the Owner freeze and the way back as D19 to D21, and closes the points owed from the read on Eldon's side at 1305b3df and from our own fix-check of that head. Text only.
+Round 8 of ADR-0087 (status stays Proposed): writes both founders' answers of 2026-12-26 to the three questions on the Owner freeze and the way back as D19 to D21 (D20 the partner's), and closes the points owed from the read on Eldon's side at 1305b3df and from our own fix-check of that head. Text only.
 
 ## Files touched
 - docs/decisions/ADR-0087-regional-role-assignment-store-design.md: new block "third set" (D19 Owner changes frozen from the first accepted recovery until one succeeds, no time limit; D20 the same after a wrong Owner is removed; D21 a real Owner whose role was taken away comes back through an `owner_gone` recovery that writes the Owner assignment back at completion). The Owner freeze of rule 5 rewritten once: every recovery case, ends only when a recovery becomes `effective`, derived from `owner_recovery`, re-keying works again between tries, cost stated. Rule 1, rule 2 (new fields `restore_owner`, `restore_finding_hash`), rule 5 columns, `complete_recovery`, D9, D14, D15, attack lines, what stays open, step 5, section 3a test, section 8, the tests of section 10, P6 and P8 brought into line. A repeat may change the recovery case (written, not read in).

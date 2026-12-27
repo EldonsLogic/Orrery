@@ -1,11 +1,12 @@
 """GOV-102: the engine-import check gives the same findings in the same order with one worker or several, a worker
 that raises or dies fails the check, and the pre-commit config runs each hook once per commit and once per push (the private-key check also reads the
-commit message)."""
+commit message) and runs the three whole-repo checks even when a commit only deletes files or only adds a symlink."""
 import contextlib
 import importlib.util
 import io
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -230,7 +231,9 @@ def parse_config():
         m = re.match(r"      - id: (\S+)", line)
         if m:
             current = m.group(1)
-            hooks[current] = {"repo": repo, "stages": None}
+            hooks[current] = {"repo": repo, "stages": None, "always_run": False}
+        if current and re.match(r"        always_run: true\s*$", line):
+            hooks[current]["always_run"] = True
         m = re.match(r"        stages: \[(.*)\]", line)
         if m and current:
             hooks[current]["stages"] = [s.strip() for s in m.group(1).split(",")]
@@ -269,6 +272,64 @@ class ConfigStagesTests(unittest.TestCase):
         _default, hooks = parse_config()
         self.assertEqual(hooks["detect-private-key"]["stages"],
                          ["pre-commit", "pre-merge-commit", "pre-push", "commit-msg"])
+
+    def test_whole_repo_checks_run_whatever_the_staged_files_are(self):
+        # GOV-102 round 2: pre-commit skips a hook with no matching staged file ("no files to check"); a deleted file is not
+        # listed and a symlink is not of type file, so without always_run a delete-only or symlink-only commit or clean
+        # merge ran none of them (the commit-message step used to be what caught those).
+        _default, hooks = parse_config()
+        for hook in ("scan-secrets", "repo-hygiene", "no-engine-imports"):
+            self.assertTrue(hooks[hook]["always_run"], hook)
+
+    def test_hooks_with_a_files_filter_keep_it(self):
+        # engine-image-licences and engine-app-imports never ran at the old commit-message step either (the message file
+        # does not match their filter), so they stay filtered; always_run would only slow every commit.
+        _default, hooks = parse_config()
+        for hook in ("engine-image-licences", "engine-app-imports"):
+            self.assertFalse(hooks[hook]["always_run"], hook)
+
+
+@unittest.skipUnless(shutil.which("pre-commit") and shutil.which("git"), "pre-commit or git is not installed")
+class HooksReallyRunTests(unittest.TestCase):
+    """Real pre-commit on a throwaway repo with the real config's local hooks, each entry replaced by a script that logs."""
+
+    def _repo(self, tmp):
+        text = CONFIG.read_text(encoding="utf-8")
+        local = text[text.index("  - repo: local"):]
+        head = text[:text.index("repos:") + len("repos:")]
+        (tmp / "scripts").mkdir()
+        log = tmp / "log.txt"
+        for name in ("scan_secrets", "check_repo_hygiene", "check_no_engine_imports", "check_engine_image_licences",
+                     "check_engine_app_imports", "check_commit_msg", "check_pre_push"):
+            (tmp / "scripts" / f"{name}.py").write_text(
+                f"open({str(log)!r}, 'a').write({name!r} + chr(10))\n", encoding="utf-8")
+        (tmp / ".pre-commit-config.yaml").write_text(head + "\n" + local, encoding="utf-8")
+        for args in (["init", "-q", "-b", "work"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            subprocess.run(["git", *args], cwd=tmp, check=True)
+        (tmp / "gone.py").write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "base"], cwd=tmp, check=True)
+        return log
+
+    def _ran(self, tmp, log, stage):
+        log.write_text("", encoding="utf-8")
+        subprocess.run(["pre-commit", "run", "--hook-stage", stage], cwd=tmp, check=False,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return sorted(set(log.read_text(encoding="utf-8").split()))
+
+    def test_delete_only_and_symlink_only_changes_run_the_three_checks(self):
+        three = ["check_no_engine_imports", "check_repo_hygiene", "scan_secrets"]
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            log = self._repo(tmp)
+            subprocess.run(["git", "rm", "-q", "gone.py"], cwd=tmp, check=True)
+            for stage in ("pre-commit", "pre-merge-commit"):
+                self.assertEqual(self._ran(tmp, log, stage), three, f"deletion only, {stage}")
+            subprocess.run(["git", "reset", "-q", "--hard"], cwd=tmp, check=True)
+            os.symlink("gone.py", tmp / "link.py")
+            subprocess.run(["git", "add", "link.py"], cwd=tmp, check=True)
+            for stage in ("pre-commit", "pre-merge-commit"):
+                self.assertEqual(self._ran(tmp, log, stage), three, f"symlink only, {stage}")
 
 
 if __name__ == "__main__":

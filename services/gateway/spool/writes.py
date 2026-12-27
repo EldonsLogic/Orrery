@@ -15,7 +15,7 @@ from .constants import (
     SECURITY_REFUSALS, STATE_SERVING, UNKNOWN_AFTER_RESTART,
 )
 from .crypto import KeyUnavailable, chain_next, key_id_ok
-from .errors import RecordRefused, SpoolError, SpoolNotServing
+from .errors import RecordRefused, SpoolError, SpoolNotServing, short_error
 
 
 class SliceTwoWrites:
@@ -260,7 +260,8 @@ def rotate_keys(tenant: Any, preauth: Any, new_key_id: str) -> None:
                 state = f"is on {new_key_id}"
             else:
                 state = "kept its key"
-            spool._page("key_rotation_failed", f"{spool.stream} {state}; on {new_key_id}: {rotated}: {exc!r}")
+            spool._page("key_rotation_failed",
+                        f"{spool.stream} {state}; on {new_key_id}: {rotated}: {short_error(exc)}")
             raise
 
 

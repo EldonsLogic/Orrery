@@ -11,7 +11,9 @@ sys.path.insert(0, str(CP.parent / "blueprint"))
 sys.path.insert(0, str(CP / "tests" / "identity"))  # mfa_helpers: the real MfaService with test fakes
 
 from auditstore import FakeAuditStore  # noqa: E402
-from blueprintmigration import InMemoryDocumentStore, InMemoryGrantRecords, MigrationGrantService  # noqa: E402
+from blueprintmigration import (InMemoryDocumentStore, InMemoryGrantRecords, MigrationGrantService,  # noqa: E402
+                                issue_binding)
+from blueprintmigration.fakes import content_sha256  # noqa: E402
 from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, Person,  # noqa: E402
                       Realm, RealmConfig, RoleInfo, StaffIdentity, SupportGrantService, TenantState,
                       TestOnlyHmacSha256Signer, Channel)
@@ -71,6 +73,24 @@ def registry():
     return reg
 
 
+AUTO = object()
+
+
+class Screen(MigrationGrantService):
+    """The real service behind a correct client: unless a test passes `step_up_ticket`, `issue` carries a ticket for
+    exactly the grant it asks for and the revision stored now (SEC-026)."""
+    _world = None
+
+    def issue(self, staff, support_grant_id, tenant_id, blueprint_id, revision, target_version, step_up_ticket=AUTO):
+        if step_up_ticket is AUTO:
+            try:
+                step_up_ticket = self._world.ticket(staff, self._world.binding(
+                    support_grant_id, tenant_id, blueprint_id, revision, target_version))
+            except Exception:
+                step_up_ticket = None  # a bad caller or input: the service must answer it itself
+        return super().issue(staff, support_grant_id, tenant_id, blueprint_id, revision, target_version, step_up_ticket)
+
+
 class World:
     def __init__(self):
         self.clock = Clock()
@@ -97,20 +117,37 @@ class World:
         start = self.mfa.svc.begin_totp_enrolment(claims)
         self.recovery = list(self.mfa.svc.confirm_totp_enrolment(
             Realm.CUSTOMER, "p-owner", start.factor_id, self.mfa.code(start.factor_id), claims=claims))
+        self.staff_codes = {}
+        for sid in ("s-1", "s-2"):
+            start = self.mfa.svc.begin_staff_bootstrap(sid, self.mfa.bootstrap.issue(sid), source="gw-1")
+            self.staff_codes[sid] = list(self.mfa.svc.confirm_totp_enrolment(
+                Realm.STAFF, sid, start.factor_id, self.mfa.code(start.factor_id)))
         self.support = SupportGrantService(self.idn, step_up=self.mfa.svc.redeem_step_up)
         self.audit = FakeAuditStore()
         self.records = InMemoryGrantRecords()
         self.documents = InMemoryDocumentStore()
         STEP.update(value="a", during=None)
-        self.svc = MigrationGrantService(identity=self.idn, support=self.support, audit=self.audit,
-                                         records=self.records, documents=self.documents, registry=registry(),
-                                         validate_result=False)
+        self.svc = Screen(identity=self.idn, support=self.support, audit=self.audit, records=self.records,
+                          documents=self.documents, step_up=self.mfa.svc.redeem_step_up, registry=registry(),
+                          validate_result=False)
+        self.svc._world = self
         self.bp_id = json.loads(FIXTURE.read_text(encoding="utf-8"))["meta"]["id"]
         self.store()
 
     def staff(self, sid="s-1", mfa=True):
         token = self.idn.issue_staff_token(sid, mfa_satisfied=mfa, auth_time=self.clock())
         return self.idn.verify_staff_human_token(token.access_token)
+
+    def binding(self, gid, tenant=TENANT, bp_id=None, revision=1, target="0.2.0"):
+        """What the operator's screen shows and signs, read from the revision stored now."""
+        bp_id = bp_id or self.bp_id
+        doc = self.documents._docs[(tenant, bp_id, revision)]
+        return issue_binding(tenant, gid, bp_id, revision, doc["meta"]["schemaVersion"], target,
+                             doc["meta"]["buildState"], content_sha256(doc))
+
+    def ticket(self, claims, binding):
+        """A single-use step-up ticket for `binding`, minted with a recovery code (the clock stands still)."""
+        return self.mfa.svc.step_up_for(claims, self.staff_codes[claims.subject].pop(), *binding)
 
     def owner(self, tenant=TENANT):
         token = self.idn.issue_customer_token("p-owner", tenant, mfa_satisfied=True, auth_time=self.clock())

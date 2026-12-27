@@ -304,7 +304,8 @@ class CloseTests(Case):
                 before, pages = self.on_disk(), len(s.pages)
                 s.close()
                 self.assertTrue(self.on_disk() == before)  # no diff of the bytes: no checkpoint
-                lost = ("main_file_lost", f"tenant: {found(reason)}; the -wal is left as it is")
+                left = "" if reason == "wal_gone" else "; the -wal is left as it is"  # none to leave (2b-6f, L4)
+                lost = ("main_file_lost", f"tenant: {found(reason)}{left}")
                 self.assertEqual(s.pages[pages:], [(state, reason), lost])
                 self.assertEqual(Path(self.db + ".corrupt").exists(), state == "corrupt")
 

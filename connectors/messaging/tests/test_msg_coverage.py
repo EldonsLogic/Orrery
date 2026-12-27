@@ -134,6 +134,13 @@ RULE_TESTS = {
          "test_v030_a_blank_message_id_is_refused_so_it_never_hides_somebody_elses_message",
          "test_v030_a_blank_id_is_neither_a_person_nor_an_account",
          "test_v030_each_bad_id_in_a_delivery_notice_is_refused_on_its_own",
+         "test_v030_a_delivery_notice_without_a_usable_id_is_refused_and_the_good_one_beside_it_counts",
+         "test_v030_a_message_without_a_usable_id_is_refused_on_every_channel",
+         "test_v030_a_stop_without_a_usable_message_id_still_revokes_for_its_sender",
+         "test_v030_two_stops_without_an_id_are_never_one",
+         "test_v030_a_stop_without_an_id_counts_again_after_the_persons_own_opt_in",
+         "test_v030_an_old_stop_without_an_id_does_not_end_a_later_opt_in",
+         "test_v030_a_word_that_gives_consent_opens_nothing_without_a_message_id",
          "test_v030_a_bad_piece_in_a_batch_never_loses_the_good_ones_beside_it"],
 }
 

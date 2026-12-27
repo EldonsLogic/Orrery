@@ -174,11 +174,8 @@ def perm_rows(eng) -> list:
 VIEWER_HIDES = role("viewer", "customer", "secret")
 
 
-class TestWideningARole(_Site):
-    """Fix round 1, M1: a role kept from every record (a branch, warehouse or department limit, or a hidden field the
-    engine cannot keep from it) counts as a reader. On a site from before this slice, where such a role reads a field
-    outside its rule, a role step that would give it its first real read of that field is refused at plan, preview and
-    apply; a step that gives it nothing new passes, and every undo runs."""
+class _RoleSite(_Site):
+    """The helpers of the role tests, with no test of their own (fix round 2: subclassed twice)."""
 
     def fresh(self, built: list, old: bool = True) -> None:
         self.setUp()
@@ -196,6 +193,13 @@ class TestWideningARole(_Site):
         rules = perm_rows(self.eng)
         self.assert_refused_at_plan(art)
         self.assertEqual(perm_rows(self.eng), rules)
+
+
+class TestWideningARole(_RoleSite):
+    """Fix round 1, M1: a role kept from every record (a branch, warehouse or department limit, or a hidden field the
+    engine cannot keep from it) counts as a reader. On a site from before this slice, where such a role reads a field
+    outside its rule, a role step that would give it its first real read of that field is refused at plan, preview and
+    apply; a step that gives it nothing new passes, and every undo runs."""
 
     def test_a_limited_role_widened_to_records_is_refused(self) -> None:
         for limit in LIMITS:  # `assigned_records` is refused when a role is written, so no site holds such a role
@@ -355,6 +359,12 @@ class TestFixRoundLows(_Site):
         self.assertEqual(self.blocked([full_step(1, "location.upsert", "/locations/wh_b", WH_B, 3)]), [])
         self.assertEqual(self.blocked([role_up(1, VIEWER_HIDES)]), [])
 
+    def test_fix_round_2_low_2_a_role_named_twice_is_a_list_of_ids(self) -> None:
+        self.site()
+        hidden = role_up(2, VIEWER_HIDES)
+        self.assertEqual(self.blocked([field_add(1, {**SECRET, "visibleToRoles": ["owner", "owner"]}), hidden]), [])
+        self.assertEqual(self.blocked([field_add(1, {**SECRET, "visibleToRoles": ["owner", "viewer", "viewer"]})]), [])
+
     def test_low_5_a_child_field_rule_is_refused_whatever_holds_it(self) -> None:
         self.site()
         lines = {**entity("lines", ("qty", "integer")), "kind": "child", "fields": [SECRET]}
@@ -367,6 +377,208 @@ class TestFixRoundLows(_Site):
         self.assertEqual(self.call("preview", {"artifact": art})["verdict"], "rejected")
         hidden = artifact([field_add(1), role_up(2, VIEWER_HIDES)], base=revision(self.revision), target=self.revision + 1)
         self.assertNotEqual(self.call("preview", {"artifact": hidden})["verdict"], "rejected")
+
+
+LATER = {"id": "later", "type": "string", "labels": {"en": "later"}}
+MGR_LATER = role("mgr", "customer", "later", scope="company")  # hides a field the type does not hold: grant withheld
+
+
+def with_read(definition: dict, entity_id: str) -> dict:
+    out = copy.deepcopy(definition)
+    out["permissions"].append({"entity": entity_id, "actions": ["read"]})
+    return out
+
+
+class TestOrdersInOnePlan(_RoleSite):
+    """Fix round 2 (M1 and Low 4 of the RULES 42 review on #1118): a role step is judged on what the plan will have made
+    by then, not on the engine as it stands before the plan; and on its own definition, not on the role the plan ends
+    with. Each order is run through preview, plan and apply on the engine; the README table names every order."""
+
+    def assert_refused_in_one_plan(self, steps: list, blocked: list) -> None:
+        art = artifact(steps, base=revision(self.revision), target=self.revision + 1)
+        rules, held = perm_rows(self.eng), engine_view(self.eng)
+        self.assertEqual(self.call("preview", {"artifact": art})["verdict"], "rejected")
+        plan = self.call("plan", {"artifact": art})
+        self.assertEqual([(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"],
+                         blocked, plan)
+        out = self.run_artifact(art, "idemp_c343_refused")
+        self.assertEqual((out["status"], out["error"]["details"].get("reasonCode")), ("rejected", blocked[0][1]), out)
+        self.assertEqual((perm_rows(self.eng), engine_view(self.eng), self.site_state()), (rules, held, "ready"))
+
+    def applies(self, steps: list, key: str) -> None:
+        art = artifact(steps, base=revision(self.revision), target=self.revision + 1)
+        self.assertEqual(self.run_artifact(art, key)["status"], "applied")
+        self.revision += 1
+
+    def test_a_hidden_field_added_earlier_in_the_same_plan_cannot_open_the_field(self) -> None:
+        """The reader's sequence: on an older site a company role hides a field the type does not hold, so it reads
+        nothing; one plan adds that field (as a field or as a reference) and writes the
+        role again unchanged. Each step passes alone; together they would give the first read of `secret`."""
+        built = [field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_LATER)]
+        ref = {"id": "later", "target": "customer", "cardinality": "one", "kind": "reference", "labels": {"en": "l"}}
+        rel = full_step(1, "relation.add", "/entities/customer/relations/later", ref, 5, impact="data_shape",
+                        ddl="additive", parent="customer")
+        for name, first in (("field", field_add(1, LATER)), ("reference", rel)):
+            with self.subTest(added=name):
+                self.setUp()
+                with OLD_VISIBILITY:  # `customer` with a relation list, so a reference can be added to it
+                    self.legacy_site([[ent_add(3, {**entity("customer", ("vat_number", "string")), "relations": []})],
+                                      built], old_code=False)
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+                self.assert_refused_in_one_plan([first, role_up(2, MGR_LATER)], [(2, "unsupported_value_type")])
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+        with self.subTest(added="another spelling of the hidden field"):  # `later_` and `later`: one engine field
+            self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, role("mgr", "customer", "later_",
+                                                                                scope="company"))])
+            self.assertFalse(reads(self.eng, "bp-mgr"))
+            self.assert_refused_in_one_plan([field_add(1, LATER), role_up(2, role("mgr", "customer", "later_",
+                                                                                  scope="company"))],
+                                            [(2, "unsupported_value_type")])
+            self.assertFalse(reads(self.eng, "bp-mgr"))
+        with self.subTest(added="by disable, add, restore"):
+            self.fresh(built)
+            self.assert_refused_in_one_plan([full_step(1, "role.disable", "/roles/mgr", MGR_LATER, 14, impact="access"),
+                                             field_add(2, LATER), role_up(3, MGR_LATER)], [(3, "unsupported_value_type")])
+            self.assertFalse(reads(self.eng, "bp-mgr"))
+        with self.subTest(way_on="hide secret too"):
+            self.fresh(built)
+            self.applies([field_add(1, LATER), role_up(2, role("mgr", "customer", "later", "secret", scope="company"))],
+                         "idemp_c343_way_on")
+            self.assertFalse(reads(self.eng, "bp-mgr"))
+            self.assertFalse(reads(self.eng, "bp-mgr", fieldname="custom_later"))  # hidden from it too
+
+    def test_a_type_added_under_another_spelling_cannot_give_the_hidden_field_its_place(self) -> None:
+        """`widget_` and `widget` are one engine type: the entity.add of `widget_` with a field `later` gives the place
+        to the field a role hides on `widget`, so it is counted as added there (compared by the engine's names)."""
+        widget = {**entity("widget", ("note", "string")), "fields": [SECRET]}
+        mgr = role("mgr", "widget", "later", scope="company")
+        self.fresh([ent_add(1, widget), role_up(2, role("viewer", "widget", "secret")), role_up(3, mgr)])
+        self.assertFalse(reads(self.eng, "bp-mgr", doctype="Widget"))
+        self.assertEqual(self.blocked([ent_add(1, entity("widget_", ("later", "string"))), role_up(2, mgr)]),
+                         [(2, "unsupported_value_type")])
+
+    def test_a_malformed_hidden_field_is_never_a_retry(self) -> None:
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_LATER)])
+        bad = copy.deepcopy(MGR_LATER)
+        bad["permissions"][0]["hiddenFields"] = [["later"], {"x": 1}, "later"]
+        art = artifact([field_add(1, LATER), role_up(2, bad)], base=revision(self.revision), target=self.revision + 1)
+        res = self.adapter.call("plan", bpl027.ctx(), {"artifact": art})
+        self.assertTrue(res["ok"], res)  # never `engine_unavailable`
+        out = self.run_artifact(art, "idemp_c343_malformed")
+        self.assertIn(out["status"], ("applied", "rejected"), out)
+        self.assertFalse(reads(self.eng, "bp-mgr"))  # whatever the answer, `secret` is not opened
+
+    def test_drop_then_hide_in_one_plan_is_judged_step_by_step(self) -> None:
+        """The first step alone writes the role without the hide; the second puts it back. Judged on its own definition,
+        the first is refused, on a new site and on an older one where the role hid the field; where the role already read
+        it (an older site's gap) nothing new is opened and the plan passes."""
+        hides, plain = role("mgr", "customer", "secret", scope="company"), role("mgr", "customer", scope="company")
+        for old in (False, True):
+            with self.subTest(old=old):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, hides)], old=old)
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+                self.assertEqual(self.blocked([role_up(1, hides), role_up(2, plain)]), [(2, "unsupported_value_type")])
+                self.assert_refused_in_one_plan([role_up(1, plain), role_up(2, hides)], [(1, "unsupported_value_type")])
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, plain)])
+        self.assertTrue(reads(self.eng, "bp-mgr"))
+        self.assertEqual(self.blocked([role_up(1, plain), role_up(2, hides)]), [])
+        self.assertEqual(self.blocked([role_up(1, hides), role_up(2, plain)]), [])  # back to the old gap, nothing new
+
+    def test_a_role_that_drops_the_hide_with_the_field_quarantined_is_not_stuck(self) -> None:
+        """How an owner deletes a ruled field: the hide goes with it. The field is gone from the end state."""
+        self.fresh([field_add(1), role_up(2, VIEWER_HIDES)], old=False)
+        quarantine = full_step(2, "field.quarantine", "/entities/customer/fields/secret", SECRET, 15,
+                               impact="destructive", parent="customer")
+        inverse = artifact([field_add(1), role_up(2, VIEWER_HIDES)], kind="inverse", base=revision(self.revision + 1),
+                           target=self.revision)
+        plan = self.plan([role_up(1, role("viewer", "customer")), quarantine], inverse=inverse)
+        self.assertEqual([s for s in plan["steps"] if s["disposition"] == "blocked"], [], plan)
+
+    def test_a_rule_set_later_on_a_field_is_refused(self) -> None:
+        """`field.set_property /visibleToRoles` is not written by this backend: refused at plan, so it opens nothing."""
+        self.fresh([field_add(1, {**SECRET, "visibleToRoles": []})], old=False)
+        step = full_step(1, "field.set_property", "/entities/customer/fields/secret", {}, 6, parent="customer")
+        step["params"] = {"property": "/visibleToRoles", "before": [], "after": ["owner"]}
+        back = {**copy.deepcopy(step), "params": {"property": "/visibleToRoles", "before": ["owner"], "after": []}}
+        plan = self.plan([step], inverse=artifact([back], kind="inverse", base=revision(self.revision + 1),
+                                                  target=self.revision))
+        self.assertEqual([(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"],
+                         [(1, "unsupported_value_type")])
+
+    def test_a_new_type_and_a_read_on_it_in_one_plan_is_not_refused(self) -> None:
+        """Low 4: the engine question no longer fails on a type an earlier step adds. Applied; a real reader's read of
+        `secret` is unchanged, a withheld one still reads nothing, and the widget grant is written."""
+        widget = entity("widget", ("note", "string"))
+        for held, before in ((role("mgr", "customer", scope="company"), True), (MGR_LATER, False)):
+            with self.subTest(reads_before=before):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, held)])
+                self.assertEqual(reads(self.eng, "bp-mgr"), before)
+                self.applies([ent_add(1, widget), role_up(2, with_read(held, "widget"))], "idemp_c343_widget")
+                self.assertEqual(reads(self.eng, "bp-mgr"), before)
+                self.assertIn(("bp-mgr", "Widget"), {(r[0], r[1]) for r in perm_rows(self.eng)})
+
+    def test_another_roles_step_in_between_opens_nothing(self) -> None:
+        hides = role("mgr", "customer", "secret", scope="company")  # a live grant that hides `secret`
+        clerk = role("clerk", "customer", "secret", "vat_number", scope="company")
+        for steps in ([role_up(1, clerk), role_up(2, hides)],
+                      [full_step(1, "role.disable", "/roles/viewer", VIEWER_HIDES, 14, impact="access"),
+                       role_up(2, with_read(hides, "item"))]):
+            with self.subTest(first=steps[0]["kind"]):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, hides)])
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+                self.applies(steps, "idemp_c343_first")
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+        viewer = role("viewer", "customer", "secret", "vat_number")
+        for steps in ([role_up(1, MGR_LATER), role_up(2, viewer)],
+                      [role_up(1, with_read(MGR_LATER, "item")),
+                       full_step(2, "role.disable", "/roles/viewer", VIEWER_HIDES, 14, impact="access")]):
+            with self.subTest(steps=[s["kind"] for s in steps]):
+                self.fresh([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_LATER)])
+                self.applies(steps, "idemp_c343_between")
+                self.assertFalse(reads(self.eng, "bp-mgr"))
+
+
+class TestTheEngineQuestion(_Site):
+    """Fix round 2, Lows 5 and 6: a role step that reaches the engine question (its gap is old, its definition gives
+    nothing new) on an older site where the role reads nothing of `customer`."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.site([field_add(1), role_up(2, VIEWER_HIDES), role_up(3, MGR_LATER)], old=True)
+        self.art = artifact([role_up(1, MGR_LATER)], base=revision(self.revision), target=self.revision + 1)
+        self.assertEqual(self.blocked([role_up(1, MGR_LATER)]), [])  # the control: nothing opens, it passes
+
+    def test_low_5_an_error_in_the_question_is_retryable_never_allowed(self) -> None:
+        from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend
+
+        token = self.call("plan", {"artifact": self.art})["planToken"]
+        rules = perm_rows(self.eng)
+        with mock.patch.object(FrappeRuntimeBackend, "_role_grants", side_effect=RuntimeError("engine fault")):
+            for op in ("plan", "preview"):
+                res = self.adapter.call(op, bpl027.ctx(), {"artifact": self.art})
+                with self.subTest(op=op):
+                    self.assertFalse(res["ok"], res)
+                    self.assertEqual((res["error"]["code"], res["error"]["retryable"]), ("engine_unavailable", True))
+            out = self.call("apply", {"idempotencyKey": "idemp_c343_fault", "artifact": self.art, "planToken": token,
+                                      "approvals": bpl027_approvals()})
+        self.assertEqual((out["status"], out["error"]["code"], out["site"]["state"]),
+                         ("failed_clean", "engine_unavailable", "ready"), out)
+        self.assertEqual(perm_rows(self.eng), rules)
+        refusal = FrappeBackendError("subject_missing")  # an answer the write would meet as well: refused, fail closed
+        with mock.patch.object(FrappeRuntimeBackend, "_role_grants", side_effect=refusal):
+            self.assertEqual(self.blocked([role_up(1, MGR_LATER)]), [(1, "unsupported_value_type")])
+
+    def test_low_6_a_backend_without_the_question_refuses(self) -> None:
+        from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
+
+        with mock.patch.object(FrappeRuntimeBackend, "role_gives_first_read", None):
+            self.assertEqual(self.blocked([role_up(1, MGR_LATER)]), [(1, "unsupported_value_type")])
+
+
+def bpl027_approvals() -> dict:
+    from change_engine.tests.test_bpl_033_nothing_ignored import APPROVALS
+    return APPROVALS
 
 
 # Fix round 1 (M2 of the RULES 42 review on #1118): every setting of the Blueprint schema a step can carry is written,
@@ -507,6 +719,8 @@ class TestTheOneList(unittest.TestCase):
                         defn = holding(element_def(element), segs, sample(leaf))
                         for k, v in BASE.get(element, {}).items():
                             defn.setdefault(k, v)
+                        if element == "role" and segs[0] == "scope" and segs[1:] != ["type"]:
+                            defn["scope"]["type"] = "company"  # fix round 2, Low 1: not covered by the withheld note
                         step = {"kind": kind, "pointer": pointer, "params": {"definition": defn}}
                         with self.subTest(kind=kind, setting=path):
                             self.assertTrue(path in WRITTEN[element] or covered(path, listed_paths(step)),
@@ -592,6 +806,10 @@ class TestTheOneList(unittest.TestCase):
         self.assertEqual([c for _, _, c in not_written_settings(currency)], ["setting_not_written"])
         locale = {"kind": "settings.set", "pointer": "/i18n", "params": {"property": "/defaultLocale", "after": "ar"}}
         self.assertEqual(not_written_settings(locale), [])
+        values = role("clerk", "item", scope="company")
+        values["scope"]["values"] = ["wh_a"]  # fix round 2, Low 1: a company role reads no places
+        self.assertIn(("/roles/clerk", "/scope/values", "role_scope_values"), not_written_settings(
+            {"kind": "role.upsert", "pointer": "/roles/clerk", "params": {"definition": values}}))
         for scope, codes in (("branch", ["role_scope_withheld"]), ("company", [])):
             step = {"kind": "role.upsert", "pointer": "/roles/clerk", "params": {"definition": role("clerk", "item", scope=scope)}}
             self.assertEqual([c for _, _, c in not_written_settings(step) if c != "role_details"], codes)

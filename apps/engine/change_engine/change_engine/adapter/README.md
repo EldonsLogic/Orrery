@@ -329,7 +329,7 @@ before finalization) is refused for good, like a field with no `APPLIED` row (ru
 that `entity.add` is blocked there too.
 
 **Still answered "applied" and not written, and listed by the adapter** (Eldon 2, 45 and D3 on #938; fix round 1 of #966;
-slice C, Q-961 option 1, both founders 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and
+slice C, Q-961 option 1: both founders' answers of 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and
 `not_written_settings` in `frappe_backend.py`, read for a plan by `ChangeEngineAdapter.unwritten_settings(artifact)` (step,
 element, setting, code, one plain English sentence). The plan contract has no place for it yet (`plan.schema.json` is closed),
 so nothing shows it to the owner until a contract version adds one; the Arabic sentences belong to that owner screen (S4b).
@@ -348,7 +348,8 @@ in the list, so a new setting fails the test until it is classified. The list to
 - a `field.reorder` on a built-in type: the engine's own fields keep the engine's order (#985 item 29);
 - a `settings.set` other than `i18n/defaultLocale` and `compliance/country` (the two `_sync_settings` writes);
 - a `role.upsert` whose scope is a branch, warehouse or department (or none): every grant is withheld, so the role gets no
-  access (`_role_grants`, ADR-0051);
+  access (`_role_grants`, ADR-0051); and a scope's `values` on a company or own-records role (fix round 2, Low 1: not
+  used; the schema walk now gives a scope sample a reaching type, so a new key inside the scope fails the test);
 - a `role.upsert` (fix round 1): the role's `labels`, `function` and `homeView`, `isAdmin` when true and
   `canUseChatActions` when false (none is written to the engine; other layers may read them from the Blueprint), the
   action `approve` (never given), and `create` and `update` (with `submit` and `cancel`) on a grant that has hidden or
@@ -375,22 +376,69 @@ for it: it puts back what the record held before.
   and a field every reading role outside the list hides (the template's `item.cost_price`, hidden by `sales_rep`,
   `branch_sales_manager` and `warehouse_keeper`). Fail closed: a field of a child entity, always (this backend writes no
   child table, so a holder named in the Blueprint proves nothing; fix round 1, Low 5); a rule that is not a list of role
-  ids (refused, never a retryable error; fix round 1, Low 1); a role whose grant is withheld (its scope, or a hidden field
-  the engine cannot keep from it) still counts as a reader. A `role.upsert` that would open such a gap is refused too. A
-  gap the site already had before the artifact (a site from before this slice) blocks no other plan and no role step
+  ids (refused, never a retryable error; fix round 1, Low 1; a role named twice, such as `["owner","owner"]`, is a list of
+  ids and is accepted: fix round 2, Low 2); a role whose grant is withheld (its scope, or a hidden field
+  the engine cannot keep from it) still counts as a reader. A `role.upsert` that would open such a gap is refused too;
+  it is judged on its own definition, not on the role the plan ends with (fix round 2: so a step that drops a hide a later
+  step puts back is refused). A gap the site already had before the artifact (a site from before this slice) blocks no other plan and no role step
   that gives nothing new, but a role step is refused when it would give that role its first real read of the field or a
   wider one (fix round 1, M1, `read_widens`): its scope reaches further (a branch, warehouse or department limit reads
   nothing, own records some, the company all), a hidden field goes away, a grant on the field's entity or one holding it
   gains `read`, or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
   would give the role a read of the field it does not have today (`role_gives_first_read`, read only at plan: a hidden
-  field that had no place on the type withholds the grant until the field is added). A hidden field dropped on another
+  field that had no place on the type withholds the grant until the field is added). That question reads the engine as it
+  is before the plan, so what an earlier step of the same plan adds is taken as already there (fix round 2, M1 and Low 4,
+  `_gives_first_read`, compared by the engine's names, so `later_` and `later` are one field and `widget_` and `widget`
+  one type): a hidden field an earlier `field.add`, `relation.add` or `entity.add` adds is left out of the definition
+  asked (it can only withhold, so leaving it out shows more read: fail closed), and a grant on a type an earlier
+  `entity.add` adds and no entity of the site names is left out (the type does not exist yet; a gap on it is a new gap
+  anyway). An error inside the question is the
+  retryable `engine_unavailable`, never "no read"; an answer the write would meet as well (a missing or protected type, a
+  conflict, too many levels) refuses the step; a backend without the question refuses it (fix round 2, Lows 5 and 6). A hidden field dropped on another
   entity is refused too, on purpose (it may free a withheld grant); the way on is to hide the ruled field in the same
   step. Adding hidden fields, taking actions away and narrowing the scope pass, and every undo runs. Own records to the
   whole company counts as wider. Also refused, on purpose: a forward restore of such a field (the way
   on is a role step that hides it in the same plan). Checked at plan and at the apply's own plan check, not in
   `check_ready`: the backend is not given the Blueprint's roles.
 
-**A report's `filters`: refusal decided, not in this code.** The founders decided to refuse them too (Q-961 option 1):
+**Orders of steps in one plan** (fix round 2). Results on the simulated engine (tests in
+`tests/test_bpl_033_unenforced_settings.py`, `TestOrdersInOnePlan`), or by reading where named. F is a field with a
+rule, R a role that reads its type, H a field with no rule.
+
+| Order in one plan | Result |
+|---|---|
+| `field.add` F, then R hides F | passes (the field step is judged on the end state; the window is below) |
+| `field.add` F, no step hides it from R | the field step is refused |
+| R hides F, then `field.add` F | passes; R's grant is withheld when written (F has no place yet) and `field.add` rewrites no rule, so R reads nothing of the type until a later plan writes it, judged then (by reading) |
+| older site, R hides H the type lacks (reads nothing): `field.add` H or `relation.add` H, then R unchanged | the role step is refused (M1) |
+| the same with H spelled another way that the engine names alike (`later_` hidden, `later` added), or added by an `entity.add` of another id for the same type (`widget_` for `widget`) | the role step is refused |
+| the same with R hiding F too | applied; R does not read F |
+| `role.disable` R, `field.add` H, `role.upsert` R | the role step is refused, as above |
+| `entity.add` of a new type, then R gains read on it (R reads F already, or reads nothing) | applied; R's read of F is unchanged (Low 4) |
+| R hides F, then R without the hide | the second step is refused |
+| R without the hide, then R hides F (R hid F before) | the first step is refused, new and older site |
+| either of the two above where R already read F (an older site's gap) | passes; nothing new is opened |
+| another role's upsert or disable before or after R (R withheld, or R with a live grant that hides F) | passes; R reads nothing new (each role's read hangs on its own grant and hides) |
+| `role.disable` R, then R as before / wider | passes / refused (the reviewer's runs) |
+| R without the hide, then `field.quarantine` F | passes (F is gone from the end state; the window is below) |
+| `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
+
+**What this rule does not cover yet** (said openly; fix round 2, Low 3). Each is for slice D2 of BPL-033.
+- A rollback and a compensation are not judged, so a hand-made inverse (checked by its hash only) can reopen a field: for
+  example an inverse whose role step drops the hide. D2: check that the inverse puts back the stored base configuration.
+- A quarantined field stays on permission level 0 (`[field.quarantine F, R without the hide]` leaves the column readable
+  by R). D2: lay a quarantined ruled field on a protected level when it is quarantined.
+- A role made by hand in the engine (not ours) reads a ruled field: only our own roles' hides protect it. D2: always lay
+  a ruled field on a protected level, proven on the bench.
+- Inside one apply, the steps are written one by one and record reads do not wait for the apply (no site-state check on
+  the record path: `execute_action`, the action policy, `_execute_as_caller`; by reading), so a reader can see the state
+  between two steps. If a later step fails and its compensation fails too, the site stays `recovery_required` and that
+  state stays until a person fixes it. After `field.add` F and before the role
+  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), but a restored
+  field still holds its old values, and a value written in that moment can be read. After R drops the hide and before
+  `field.quarantine` F, R reads the column. D2, with the level-0 items above.
+
+**A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
 the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept
 outside this repository (slice C2); nothing in this code refuses a filter. It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
 example's `sales_overview` and all six reports of the template (and of its fixture copy) have them, so switching it on now

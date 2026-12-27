@@ -27,7 +27,9 @@ from change_engine.adapter.mapping import (
     PROTECTED_ENTITY_IDS,
     SEMANTIC_PROPS,
     SUPPORTED_BLUEPRINT_TYPES,
+    _sanitize_custom_fieldname,
     bounded_site_lock_key,
+    entity_to_doctype,
     grant_plan_reason,
     has_prohibited_expression,
     inspect_field_ddl,
@@ -1331,52 +1333,97 @@ class ChangeEngineAdapter:
 
     def _refuse_unenforced(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
                            trial: SiteRecord | None) -> None:
-        """BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): on a forward run (plan, preview, and the apply's own
-        plan check before readiness and before any write; never a rollback or a compensation, which put back what the
-        record held before) block, as `unsupported_value_type`, an access rule nothing enforces, judged on the site as
-        the whole artifact leaves it (`trial`; a role step comes after the field): a `field.add` or `entity.add` whose
-        field a role outside its `visibleToRoles` would read, and a `role.upsert` that opens such a gap (one the site
-        already had before this artifact does not block it, so a site from before this slice is not stuck, unless the
-        step gives the role its first real read or a wider one: fix round 1, M1, `read_widens`, judged on the step's own
-        definition against the role as the site holds it, and the backend's `role_gives_first_read`, judged on the
-        engine's rules, for a field that is not of a child entity). With no trial the verdict is already rejected. Not asked again
-        in the backend's `check_ready`: it is not given the Blueprint's roles; this check runs inside the apply before
-        readiness and before any write."""
+        """BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): on
+        a forward run (plan, preview, and the apply's own plan check before readiness and before any write; never a
+        rollback or a compensation, which put back what the record held before) block, as `unsupported_value_type`, an
+        access rule nothing enforces. A `field.add` or `entity.add` is judged on the site as the whole artifact leaves it
+        (`trial`): blocked when a role outside the field's `visibleToRoles` would read the field. A `role.upsert` is
+        judged on its own definition (fix round 2: not on the role the artifact ends with, so a step that drops a hide a
+        later step puts back is judged as written), against the end state's entities and against the role as the site
+        held it before the plan. It is blocked when it opens a gap the site did not have (one the site already had does
+        not block it, so a site from before this slice is not stuck), or when it gives the role its first real read of
+        such a field or a wider one: `read_widens` on the definition, and the backend's `role_gives_first_read` on the
+        engine's rules for a field that is not of a child entity. That question reads the engine as it is before the
+        plan; what an earlier step of the same plan adds is taken as already there (`_gives_first_read`: fix round 2,
+        M1 and Low 4). With no trial the verdict is already rejected. Not asked again in the backend's `check_ready`: it
+        is not given the Blueprint's roles; this check runs inside the apply before readiness and before any write."""
         from change_engine.adapter.frappe_backend import read_widens, visibility_gaps
 
         before = visibility_gaps(site.config)
         after = visibility_gaps(trial.config) if trial is not None else set()
         held_roles = {r.get("id"): r for r in site.config.get("roles") or [] if isinstance(r, dict)}
-        ents = [e for c in (site.config, trial.config if trial is not None else {}) for e in c.get("entities") or []
-                if isinstance(e, dict)]
+        end_ents = [e for e in (trial.config.get("entities") or [] if trial is not None else []) if isinstance(e, dict)]
+        ents = [e for e in site.config.get("entities") or [] if isinstance(e, dict)] + end_ents
         children = {e.get("id") for e in ents if e.get("kind") == "child"} | {
             r.get("target") for e in ents for r in e.get("relations") or [] if isinstance(r, dict)
             and r.get("kind") == "child_table"}  # read through a holder: judged by `read_widens` only
+        added: set[tuple[str, str]] = set()  # (engine type, engine field name) an earlier step of this artifact adds
+        new_types: set[str] = set()  # engine types an earlier `entity.add` names
         for index, step in enumerate(art_steps):
-            if steps[index]["disposition"] not in ("ok", "gated"):
-                continue
             segs, kind = _segs(step["pointer"]), step["kind"]
-            if kind == "field.add" and len(segs) > 3:
-                gap = any((e, f) == (segs[1], segs[3]) for _, e, f in after)
+            params = step.get("params") if isinstance(step.get("params"), dict) else {}
+            defn = params.get("definition")
+            if steps[index]["disposition"] in ("ok", "gated"):
+                if kind == "field.add" and len(segs) > 3:
+                    gap = any((e, f) == (segs[1], segs[3]) for _, e, f in after)
+                elif kind == "entity.add" and len(segs) > 1:
+                    gap = any(e == segs[1] for _, e, _ in after)
+                elif kind == "role.upsert" and len(segs) > 1:
+                    mine = {g for g in (visibility_gaps({"entities": end_ents, "roles": [defn]}) if isinstance(defn, dict)
+                                        else after) if g[0] == segs[1]}
+                    gap = bool(mine - before) or (bool(mine) and (
+                        read_widens(held_roles.get(segs[1]), defn, {"entities": ents}, {e for _, e, _ in mine})
+                        or self._gives_first_read(site, segs[1], defn, {(e, f) for _, e, f in mine if e not in children},
+                                                  added, new_types)))
+                else:
+                    gap = False
+                if gap:
+                    steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "unsupported_value_type"}
+            # keyed by the names the engine gives them (fix round 2): `later_` and `later` are one field there, and
+            # `widget_` and `widget` one type, so an earlier step under another spelling still counts
+            if kind in ("field.add", "relation.add") and len(segs) > 3:
+                added.add((entity_to_doctype(segs[1]), _sanitize_custom_fieldname(segs[3])))
             elif kind == "entity.add" and len(segs) > 1:
-                gap = any(e == segs[1] for _, e, _ in after)
-            elif kind == "role.upsert" and len(segs) > 1:
-                mine = {g for g in after if g[0] == segs[1]}
-                defn = step.get("params", {}).get("definition") if isinstance(step.get("params"), dict) else None
-                gap = bool(mine - before) or (bool(mine) and (
-                    read_widens(held_roles.get(segs[1]), defn, site.config, {e for _, e, _ in mine})
-                    or self._gives_first_read(site, segs[1], defn, {(e, f) for _, e, f in mine if e not in children})))
-            else:
-                gap = False
-            if gap:
-                steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "unsupported_value_type"}
+                new_types.add(entity_to_doctype(segs[1]))
+                for key in ("fields", "relations"):
+                    items = defn.get(key) if isinstance(defn, dict) and isinstance(defn.get(key), list) else []
+                    added |= {(entity_to_doctype(segs[1]), _sanitize_custom_fieldname(str(x.get("id"))))
+                              for x in items if isinstance(x, dict)}
 
-    def _gives_first_read(self, site: SiteRecord, role_id: str, defn: Any, fields: set[tuple[str, str]]) -> bool:
-        """The engine backend's `role_gives_first_read` (read only); a backend that cannot say gives it (fail closed)."""
+    def _gives_first_read(self, site: SiteRecord, role_id: str, defn: Any, fields: set[tuple[str, str]],
+                          added: set[tuple[str, str]] = frozenset(), new_types: set[str] = frozenset()) -> bool:
+        """The engine backend's `role_gives_first_read` (read only), asked on the engine as it is before the plan, with
+        what earlier steps of the same artifact add taken as already there (fix round 2, M1 and Low 4 of the RULES 42
+        review on #1118), compared by the engine's names (type, `custom_` field name). A hidden field an earlier step
+        adds is left out of the definition asked: a hidden field with no place on its type only withholds the grant, so
+        leaving it out can only show more read (fail closed). A grant on a type no entity of the site names and an
+        earlier `entity.add` adds is left out too: the type does not exist yet, and a gap on such an entity is already a
+        new gap. A backend that cannot say gives it (fail closed). An error the
+        backend cannot answer is the retryable `engine_unavailable` (fix round 2, Low 5), never "no read"."""
         if not fields:
             return False
         ask = getattr(self.frappe_backend, "role_gives_first_read", None)
-        return True if not callable(ask) else bool(ask(site.tenant_id, role_id, defn, fields))
+        if not callable(ask):
+            return True
+        if isinstance(defn, dict) and isinstance(defn.get("permissions"), list):
+            held = {entity_to_doctype(e["id"]) for e in site.config.get("entities") or []
+                    if isinstance(e, dict) and isinstance(e.get("id"), str)}
+            perms = []
+            for p in defn["permissions"]:
+                doctype = entity_to_doctype(p["entity"]) if isinstance(p, dict) and isinstance(p.get("entity"), str) else None
+                if doctype in new_types and doctype not in held:
+                    continue
+                if doctype and isinstance(p.get("hiddenFields"), list):
+                    p = {**p, "hiddenFields": [h for h in p["hiddenFields"]
+                                               if (doctype, _sanitize_custom_fieldname(str(h))) not in added]}
+                perms.append(p)
+            defn = {**defn, "permissions": perms}
+        try:
+            return bool(ask(site.tenant_id, role_id, defn, fields))
+        except AdapterError:
+            raise
+        except Exception:  # noqa: BLE001 - a read that failed proves nothing: retry, never "allowed"
+            raise AdapterError("engine_unavailable", stage="inspect") from None
 
     def unwritten_settings(self, artifact: dict[str, Any]) -> list[dict[str, Any]]:
         """BPL-033 slice C (Q-961 option 1): each setting the artifact's steps carry that the engine backend answers

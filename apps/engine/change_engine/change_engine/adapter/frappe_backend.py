@@ -758,6 +758,7 @@ NOT_WRITTEN_SETTINGS: dict[str, str] = {
     "workflow_step_kind": "The kind set for this step is kept in the plan only; it is not written to your business system.",
     "workflow_locks_editing": "Your business system does not lock the record at this stage as set; who may edit it there is not changed by this setting.",
     "role_details": "This setting of the role is kept in the plan only; it is not written to your business system.",
+    "role_scope_values": "The places named for this role are not used: it reaches every record of the company, or its own records.",
     "role_action_not_given": "This right is not given in your business system yet: approving is not built, and a role that has hidden or read-only fields on this record type cannot add or change such records.",
     "nothing_written": "This change is kept in the plan only; nothing is written to your business system for it.",
 }
@@ -811,6 +812,8 @@ def _role_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
     if scope not in ("company", "own_records", "assigned_records"):
         notes.append((where, "/scope", "role_scope_withheld"))  # `_role_grants` withholds every grant of such a role
         return notes
+    if defn["scope"].get("values"):  # fix round 2, Low 1: a company or own-records role reads no places
+        notes.append((where, "/scope/values", "role_scope_values"))
     for p in _items(defn.get("permissions")):
         acts = [a for a in p.get("actions") if isinstance(a, str)] if isinstance(p.get("actions"), list) else []
         given = rule_flags(acts, masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")), submittable=True)
@@ -888,7 +891,8 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
     target) is a gap for every role outside the list that reads it or an entity holding it (`_hidden_tables`: a reader of
     the parent reads it), hidden or not, and always a gap of role "*" (fix round 1, Low 5: this backend writes no child
     table, so a holder named in the Blueprint proves nothing); "*" blocks the field and entity steps but no role step. A
-    rule that is not a list of role ids (the schema forbids it) is a gap of "*" too, and only its role ids count as
+    rule that is not a list of role ids (the schema forbids it; a role named twice is a list of ids: fix round 2, Low 2)
+    is a gap of "*" too, and only its role ids count as
     allowed (fix round 1, Low 1: refused, never a retryable error). A role whose grant is withheld (its scope, or a hidden
     field the engine cannot keep from it) still counts as a reader (fail closed); `read_widens` judges a step that would
     give such a role its first real read."""
@@ -917,7 +921,7 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
             if not vis:
                 continue
             allowed = {r for r in vis if isinstance(r, str)} if isinstance(vis, list) else set()
-            if ent.get("id") in children or not (isinstance(vis, list) and len(allowed) == len(vis)):
+            if ent.get("id") in children or not (isinstance(vis, list) and all(isinstance(r, str) for r in vis)):
                 gaps.add(("*", str(ent.get("id")), str(fld.get("id"))))
             for role in roles:
                 if role.get("id") in allowed:
@@ -933,6 +937,7 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
     return gaps
 
 
+_RETRY_CODES = frozenset({"engine_unavailable", "timeout", "concurrent_change", "site_not_ready"})  # engine RETRYABLE
 _REACH = {"own_records": 1, "company": 2}  # `_role_grants`: every other scope withholds every grant (reach 0)
 
 
@@ -3646,7 +3651,11 @@ class FrappeRuntimeBackend:
         engine do not give today. What a role reads depends on the engine as well as on its definition: a hidden field
         that had no place on the type withholds the grant until the field is added, so an unchanged definition can open
         the field when written again. Planned as `_upsert_role` would write it (`_role_grants`, `_plan_rules`): read on
-        the field's level after the write, and no read on its level now. Any error is True (fail closed)."""
+        the field's level after the write, and no read on its level now. It reads the engine as it is now: the engine
+        adapter leaves out of `defn` what an earlier step of the same plan adds (fix round 2, `_gives_first_read`). A
+        refusal the write would meet as well (a type that is protected or missing, a conflict, too many levels) is True:
+        the step is refused at plan, fail closed. A retryable answer and any other error are raised, never False (fix
+        round 2, Low 5): the engine adapter answers `engine_unavailable`."""
         try:
             with self._site_session(tenant_id) as (f, _):
                 name = engine_role_name(role_id)
@@ -3667,7 +3676,9 @@ class FrappeRuntimeBackend:
                         if plan["target"].get((name, after), {}).get("read") and not reads_now:
                             return True
                 return False
-        except Exception:  # noqa: BLE001 - a read that fails proves nothing: the step is refused
+        except FrappeBackendError as exc:
+            if exc.code in _RETRY_CODES:
+                raise
             return True
 
     def can_grant_own_doctype(self, tenant_id: str, entity: str) -> bool:

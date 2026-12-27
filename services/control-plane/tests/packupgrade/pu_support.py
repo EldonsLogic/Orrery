@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from packpublish.canon import canonical, content_digest
 from packpublish.fakes import FakeAuditStore, FakeTrustedSigners
 from packupgrade import Actor, UpgradeError, UpgradeScheduler
 from packupgrade.fakes import FakeIndexSource, FakePinMover, FakeRegistry, FakeStepUps, FakeUpgradeStore
@@ -11,7 +12,22 @@ T0 = 1_900_000_000  # 2030-03-17T17:46:40Z
 HOUR = 3600
 ACC, FDR, FDR2, OTHER = "staff:acct-sa-01", "staff:founder-a", "staff:founder-b", "staff:someone"
 SVC = Actor("svc:pack-scheduler", "tok:svc-01", "service")
-D1, D2, D3 = "sha256:" + "11" * 32, "sha256:" + "22" * 32, "sha256:" + "33" * 32
+PACKS = {}  # content digest -> the stored files of every pack version the tests know
+
+
+def pack(version, low="0.1.0", high=None, migration=False, note="", **fields):
+    """The content digest of a fictional signed pack. It may be upgraded from versions `low` up to, not including,
+    `high` (its own version unless given)."""
+    body = {"packId": "sa", "countryCode": "SA", "version": version, "notes": note,
+            "upgradePolicy": {"compatibilityRange": f">={low} <{high or version}", "migrationRequired": migration},
+            **fields}
+    files = {"pack.json": canonical(body), "manifest.json": b"{}", "evidence.json": b"{}"}
+    cd = content_digest(body["countryCode"], body["packId"], version, files)
+    PACKS[cd] = files
+    return cd
+
+
+D1, D2, D3 = pack("0.1.0", high="0.2.0"), pack("0.2.0"), pack("0.3.0")
 
 
 def stamp(t: int) -> str:
@@ -47,6 +63,7 @@ class World:
             {"tenantId": "tenant-ae", "countryCode": "AE", "cohort": "canary", "siteClass": "production"},
         ])
         self.mover = FakePinMover({t: "0.2.0" for t in ("tenant-c1", "tenant-c2", "tenant-g1", "tenant-g2")})
+        self.registry.mover = self.mover
         self.trusted = FakeTrustedSigners({("SA", ACC): "Fictional Accountant"}, {FDR: "EldonsLogic", FDR2: "sayegh9"})
         self.stepups = FakeStepUps()
         self.sched = UpgradeScheduler(trusted=self.trusted, audit=self.audit, store=self.store, index=self.index,

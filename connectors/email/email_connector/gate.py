@@ -35,6 +35,7 @@ CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-
 # Saudi Arabia (SA) and the UAE (AE) stay out until LEG-011 holds the consent answer for that country and
 # this connector applies it (ADR-0165, DSC-026): add a country here only together with its consent rule.
 MARKETING_COUNTRIES = ("EG", "QA")
+ENTERED_BY = {"complaint": "complained", "unsubscribe": "unsubscribed", "hard_bounce": "bounced"}  # reason: event type
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -110,6 +111,11 @@ def mail_ref(connection, message):
     return sha256_of(canonical_json([connection, message]))
 
 
+def event_ref(dedup):
+    """The id our own records give an event, made from its dedup key."""
+    return "eev_" + dedup[len("sha256:"):][:32]
+
+
 def _normalised(address):
     return address.strip().lower()
 
@@ -180,17 +186,21 @@ def suppressed(store, tenant, address, purpose):
 def settled_waits(store, tenant, waiting, listed, hashes):
     """The ``waiting`` rows that say nothing more about the address of ``hashes``, whatever key they stand under.
 
-    An event of the same type about the same mail was applied to this address after the row's last delivery: its entry
-    on the list decides, with the lift of that entry. For any other address the row still counts.
+    The same event, or one of the same type about the same mail, was applied to this address after the row's last
+    delivery: its entry on the list decides, with the lift of that entry. For any other address the row still counts.
+    The event id is compared too, as an event may name no mail, and then no delivery_event may say which one it was.
     """
-    entered = {e.get("sourceEventId"): when(e["createdAt"]) for e in (listed if waiting else ())
-               if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes}
-    if not entered:
+    entries = [e for e in (listed if waiting else ())
+               if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes]
+    if not entries:
         return []
-    applied = [(e["eventType"], mail_ref(e["connectionRef"], e["providerMessageId"]), entered[e["eventId"]])
-               for e in store.rows("delivery_events") + store.rows("unmatched_email_events")
-               if e.get("tenantId") == tenant and e.get("eventId") in entered]
-    return [w for w in waiting if any((w["type"], w["mail"]) == (etype, mail) and w["seen"] <= at for etype, mail, at in applied)]
+    entered = {e.get("sourceEventId"): when(e["createdAt"]) for e in entries}
+    applied = [(ENTERED_BY.get(e.get("reason")), e.get("sourceEventId"), when(e["createdAt"])) for e in entries]
+    applied += [(e["eventType"], mail_ref(e["connectionRef"], e["providerMessageId"]), entered[e["eventId"]])
+                for e in store.rows("delivery_events") + store.rows("unmatched_email_events")
+                if e.get("tenantId") == tenant and e.get("eventId") in entered]
+    return [w for w in waiting if any(w["type"] == etype and about in (w["mail"], event_ref(w["dedupKey"])) and w["seen"] <= at
+                                      for etype, about, at in applied)]
 
 
 def _alert_lost_keys(store, tenant, gone):

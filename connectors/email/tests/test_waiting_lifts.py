@@ -22,7 +22,7 @@ from email_connector.memory_store import StoreUnavailable  # noqa: E402
 from email_connector.suppression import record_lift  # noqa: E402
 from test_send_gate import OTHER, T  # noqa: E402
 from test_webhooks import (A_ADDR, ACTIVE, AGAIN, B_ADDR, FAKE_ASYM_KEY, KEYS, LATE, NEW_ADDR, NOW, SES, UNPROVED, active, audit_codes,  # noqa: E402
-                           hold, iso, lost_event, mailed_under_the_first_key, receive, sns_string, unrecorded, waits)
+                           hold, iso, lost_event, mailed_under_the_first_key, receive, sendgrid_signed, sns_string, unrecorded, waits)
 
 LIFT_AT = AGAIN + timedelta(hours=1)
 REASON = {"complained": "complaint", "bounced": "hard_bounce"}
@@ -350,3 +350,211 @@ def test_two_deliveries_at_once_keep_the_time_of_the_newer_event():
     s.claim = newer_first
     assert receive(s, old) == 503 and done
     assert [row["occurred"] for row in s.events_waiting_for_key.values()] == [LATE]
+
+
+# --- an event that names no mail: only its own id ties its wait to its entry ---------------------------------------
+
+SENDGRID = "ecdsa_signed_timestamp"
+LOST, OURS = "sbx_lost", "sbx_1"  # the mail of an unrecorded send, and of a recorded one
+IDS = [  # whether the send is recorded, then the message id at the first delivery and at the one that is applied
+    (False, None, None), (True, None, None),  # never there
+    (False, None, LOST), (True, None, OURS),  # arrives later
+    (False, LOST, None),  # goes missing
+]
+
+
+def nameless(etype, eid="ev_1", mid=None, to=A_ADDR, when=LATE, now=NOW):
+    """A signed SendGrid event. Without ``mid`` it names no mail, as a delayed bounce does."""
+    event = json.loads(lost_event(SENDGRID, etype, eid=eid, to=to, when=when)["body"])[0]
+    del event["sg_message_id"]
+    return sendgrid_signed([dict(event, sg_message_id=mid + ".filter0001") if mid else event], at=now)
+
+
+def nameless_waiting(etype, mid=None, recorded=False):
+    """Two people were mailed. The event about the first one waits under key_v2."""
+    s = mailed_under_the_first_key(SENDGRID, recorded)
+    unrecorded(SENDGRID, contact="ct_b", key="01JF0000000000000000000001", store=s, claimed=NOW - timedelta(minutes=120 if recorded else 90))
+    hold(s, "key_v2")
+    assert receive(s, nameless(etype, mid=mid)) == 503 and waits(s)["key_v2"][1] == ACTIVE
+    return s
+
+
+@pytest.mark.parametrize("after", AFTER)
+@pytest.mark.parametrize("at_event", [("key_v1",), ("key_v2", "key_v1")])
+@pytest.mark.parametrize("recorded,first,then", IDS)
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_without_a_message_id_is_closed_until_its_entry_is_lifted_and_open_from_then_on(etype, recorded, first, then, at_event, after):
+    s = nameless_waiting(etype, first, recorded)
+    hold(s, *at_event)
+    assert receive(s, nameless(etype, mid=then, now=AGAIN), now=AGAIN) == 200  # the window still counts from the first delivery
+    assert [e["contactRef"] for e in active(s, REASON[etype])] == ["ct_a"]
+    unread = "key_v2" not in at_event
+    assert (len(s.events_waiting_for_key), answer(s), answer(s, B_ADDR)) == ((1, "closed", "unavailable") if unread else (0, "closed", "open"))
+    lift_all(s, REASON[etype])
+    held, moved = AFTER[after]
+    if moved:
+        hold(s, *KEYS)
+        rehash_suppressions(s, T)
+        assert s.events_waiting_for_key == {}
+    hold(s, *held)
+    if "key_v1" not in held and not moved:  # nobody can read the entry and its lift
+        assert answer(s) in ("closed", "unavailable")
+    else:
+        assert (answer(s), answer(s, B_ADDR)) == ("open", "unavailable" if unread and "key_v2" not in held and not moved else "open")
+    assert "@" not in repr(s.audit) + repr(s.events_waiting_for_key)
+
+
+def test_an_address_two_contacts_share_is_freed_too_if_the_event_names_no_mail():
+    s = mailed_under_the_first_key(SENDGRID)
+    hold(s, "key_v1")
+    s.contacts[(T, "ct_b")]["address"] = A_ADDR
+    unrecorded(SENDGRID, contact="ct_b", key="01JF0000000000000000000001", store=s)
+    hold(s, "key_v2")
+    assert receive(s, nameless("bounced")) == 503
+    hold(s, "key_v1")
+    assert receive(s, nameless("bounced")) == 200 and "ambiguous_recipient" in audit_codes(s)
+    hold(s, "key_v2", "key_v1")
+    assert answer(s) == "closed"
+    lift_all(s, "hard_bounce")
+    assert answer(s) == "open"
+
+
+@pytest.mark.parametrize("held", [("key_v1",), ("key_v2", "key_v1")])
+@pytest.mark.parametrize("etype,eid,to,mid", [
+    ("bounced", "ev_1", A_ADDR, None), ("bounced", "ev_1", A_ADDR, OURS), ("complained", "ev_2", A_ADDR, None), ("complained", "ev_2", A_ADDR, OURS),
+    ("complained", "ev_1", B_ADDR, None), ("complained", "ev_1", B_ADDR, LOST)])
+def test_a_lift_of_something_else_leaves_the_wait_of_an_event_without_a_message_id_closed(etype, eid, to, mid, held):
+    """Another type, another event id or another address, whether or not that delivery names a mail."""
+    s = nameless_waiting("complained", recorded=True)
+    before = dict(s.events_waiting_for_key)
+    hold(s, *held)
+    assert receive(s, nameless(etype, eid=eid, to=to, mid=mid)) == 200
+    [entry] = active(s)
+    if to == A_ADDR:
+        lift_all(s, REASON[etype])
+    assert s.events_waiting_for_key == before and answer(s) == ("closed" if "key_v2" in held else "unavailable")
+    hold(s, *KEYS)
+    rehash_suppressions(s, T)
+    assert answer(s) == "closed" and s.events_waiting_for_key == before
+
+
+def test_an_entry_of_another_company_with_the_same_event_id_says_nothing_about_the_wait():
+    s = nameless_waiting("complained")
+    before = dict(s.events_waiting_for_key)
+    hold(s, "key_v1")
+    assert receive(s, nameless("complained")) == 200
+    [entry] = s.suppressions
+    entry["tenantId"] = OTHER
+    hold(s, *KEYS)
+    rehash_suppressions(s, T)
+    assert answer(s) == "closed" and s.events_waiting_for_key == before
+    s.dedup.clear()
+    hold(s, "key_v2")
+    later = NOW + timedelta(minutes=30)
+    assert receive(s, nameless("complained", now=later), now=later) == 503
+    assert [row["seen"] for row in s.events_waiting_for_key.values()] == [later]
+
+
+# --- the same event once with and once without a message id: a delivery that is about nothing of ours ends nothing ---
+
+@pytest.mark.parametrize("recorded,first,then", IDS)
+def test_a_stale_event_ends_its_own_wait_also_if_its_message_id_comes_or_goes(recorded, first, then):
+    s = nameless_waiting("complained", first, recorded)
+    new_opt_in(s, NOW)
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, nameless("complained", mid=then)) == 200 and audit_codes(s)[-1] == "stale_revoke"
+    assert s.events_waiting_for_key == {} and answer(s) == "open"
+
+
+def test_a_stale_repeat_of_an_event_id_that_names_another_mail_leaves_the_wait():
+    s = nameless_waiting("complained", "sbx_other")
+    before = dict(s.events_waiting_for_key)
+    new_opt_in(s, NOW)
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, nameless("complained", mid=LOST)) == 200 and audit_codes(s)[-1] == "stale_revoke"
+    assert s.events_waiting_for_key == before and answer(s) == "closed"
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+@pytest.mark.parametrize("first,then", [(None, "sbx_unknown"), (None, "sbx_of_b"), ("sbx_other", "sbx_unknown")])
+def test_a_repeat_that_names_a_mail_not_sent_to_the_address_leaves_the_wait(etype, first, then):
+    s = nameless_waiting(etype, recorded=True) if first is None else nameless_waiting(etype, first)
+    hold(s, "key_v2", "key_v1")
+    if first is None:
+        [to_b] = [c for c in s.recipient_claims.values() if c["contactRef"] == "ct_b"]
+        s.provider_messages[(T, "con_main", "sbx_of_b")] = dict(to_b)
+    else:
+        s.recipient_claims.clear()  # nothing fits the repeat any more
+    before = dict(s.events_waiting_for_key)
+    assert receive(s, nameless(etype, mid=then)) == 200
+    assert [e["contactRef"] for e in active(s)] == (["ct_b"] if then == "sbx_of_b" else [])
+    assert ("EML-002" in audit_codes(s)) == (then == "sbx_unknown")
+    assert s.events_waiting_for_key == before and answer(s) == "closed"
+
+
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_from_the_future_ends_no_wait_and_is_alerted(etype):
+    """Its time fits no send of ours, so it writes no entry: that says nothing about the event that waits."""
+    s = waiting(ACTIVE, etype)
+    hold(s, "key_v2", "key_v1")
+    assert receive(s, lost_event(SES, etype, eid="ev_2", when=NOW + timedelta(days=2))) == 200
+    assert active(s) == [] and s.audit[-1]["code"] == "EML-002" and s.audit[-1]["alert"]
+    assert answer(s) == "closed" and waits(s)["key_v2"][1] == ACTIVE
+    assert receive(s, lost_event(SES, etype), now=AGAIN) == 200 and s.events_waiting_for_key == {}
+    lift_all(s, REASON[etype])
+    assert answer(s) == "open"
+
+
+# --- one event applied twice, as the first time was cut off after its entry was written ----------------------------
+
+@pytest.mark.parametrize("mid,cut_off_at", [(None, "audit"), (None, "dedup"), (LOST, "delivery_events"), (LOST, "audit"), (LOST, "dedup")])
+@pytest.mark.parametrize("etype", ["complained", "bounced"])
+def test_an_event_that_waits_again_after_its_entry_was_written_is_freed_by_the_lift_of_that_entry(etype, mid, cut_off_at):
+    s = mailed_under_the_first_key(SENDGRID)
+    hold(s, "key_v1")
+    if cut_off_at == "dedup":
+        s.put = lambda *a: (_ for _ in ()).throw(StoreUnavailable("stopped here"))
+    else:
+        s.fail_tables = {cut_off_at}
+    assert receive(s, nameless(etype, mid=mid)) == 503 and len(active(s)) == 1
+    s.fail_tables = set()
+    s.__dict__.pop("put", None)
+    hold(s, "key_v2")
+    later = NOW + timedelta(hours=1)
+    assert receive(s, nameless(etype, mid=mid, now=later), now=later) == 503 and waits(s)["key_v2"][1] == ACTIVE
+    hold(s, "key_v1")
+    assert receive(s, nameless(etype, mid=mid, now=AGAIN), now=AGAIN) == 200 and len(active(s)) == 1
+    hold(s, *KEYS)
+    assert answer(s) == "closed"
+    lift_all(s, REASON[etype])
+    assert answer(s) == "open"
+
+
+def test_only_an_entry_of_the_same_type_dates_the_event_that_waits_again():
+    s = mailed_under_the_first_key(SENDGRID)
+    hold(s, "key_v1")
+    s.fail_tables = {"audit"}
+    assert receive(s, nameless("bounced", mid=LOST)) == 503
+    s.fail_tables = set()
+    hold(s, "key_v2")
+    later = NOW + timedelta(hours=1)
+    assert receive(s, nameless("complained", mid=LOST, now=later), now=later) == 503
+    assert [(row["type"], row["seen"]) for row in s.events_waiting_for_key.values()] == [("complained", later)]
+
+
+@pytest.mark.parametrize("order", [("ev_1", "ev_2"), ("ev_2", "ev_1")])
+def test_a_newer_event_about_the_same_mail_keeps_the_address_closed_when_the_older_one_waits_again(order):
+    """ev_1 was lifted. ev_2 came after the lift, and only its own entry, or a lift made after it, says more."""
+    s = mailed_under_the_first_key(SENDGRID)
+    hold(s, "key_v1")
+    s.fail_tables = {"audit"}
+    assert receive(s, nameless("bounced", mid=LOST)) == 503 and len(active(s)) == 1
+    s.fail_tables = set()
+    lift_all(s, "hard_bounce", at=NOW + timedelta(minutes=5))
+    assert answer(s) == "open"
+    hold(s, "key_v2")
+    for minutes, eid in zip((30, 40), order):
+        later = NOW + timedelta(minutes=minutes)
+        assert receive(s, nameless("bounced", eid=eid, mid=LOST, when=LATE + timedelta(minutes=30) * (eid == "ev_2"), now=later), now=later) == 503
+    hold(s, *KEYS)
+    assert answer(s) == "closed"

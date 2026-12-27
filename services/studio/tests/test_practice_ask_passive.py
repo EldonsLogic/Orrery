@@ -100,11 +100,11 @@ def test_the_table_has_every_side_in_both_languages():
 
 
 @pytest.mark.parametrize("question,texts", [
-    ("payables", "what have we been invoiced that is unpaid|what have we been invoicd that is unpaid|what have we been invoiced and not paid|unpaid amounts we were invoiced|which unpaid invoices were we invoiced|"
+    ("payables", "unpaid purchase invoices by us|unpaid supplier invoices we got|what have we been invoiced that is unpaid|what have we been invoicd that is unpaid|what have we been invoiced and not paid|unpaid amounts we were invoiced|which unpaid invoices were we invoiced|"
                  "what have suppliers invoiced us that is unpaid|what was invoiced from suppliers that is unpaid|how much did suppliers invoice us that is unpaid|what did our vendor bill us that is unpaid|unpaid invoices to us|what is unpaid by us|what has not been paid by us|what is not paid by us|are we debtors|كم باقي ما سددناه|كم باقي ما سدددناه|كم لم يدفع للموردين"),
-    ("receivables", "what have we invoiced that is unpaid|what has been invoiced by us that is unpaid|what has been invoiced from us that is unpaid|what did we invoice that is unpaid|how much have our customers been invoiced that is unpaid|"
+    ("receivables", "which customers have we invoiced that are unpaid|what have we invoiced that is unpaid|what has been invoiced by us that is unpaid|what has been invoiced from us that is unpaid|what did we invoice that is unpaid|how much have our customers been invoiced that is unpaid|"
                     "unpaid invoices from us|what has not been paid to us|have we got unpaid invoices|unpaid invoices we have got|كم لم يدفع لنا"),
-    ("overdue", "customers we have late payments from|who do we have late payments from|have we got any late invoices"),
+    ("overdue", "late invoices we got paid for|customers we have late payments from|who do we have late payments from|have we got any late invoices"),
     (None, "unpaid amounts invoiced by customers|what has been invoiced by customers that is unpaid|unpaid invoices by us|invoices unpaid from us|unpaid invoices we got|unpaid invoices for us|invoices due from us|are we creditors|هل نحن دائنون|customers we have debts to|"
            "who do we have late payments to|كم باقي ما دفعلنا|how much money is left to be paid by us|how much money is left to be paid to us")])
 def test_a_clear_form_gets_its_figure(question, texts):

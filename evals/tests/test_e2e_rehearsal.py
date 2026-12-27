@@ -595,7 +595,7 @@ def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeyp
 # sale posted on the real bench (BPL-028; gated on ERP-022 bench access), so these events stand in for the engine's feed.
 CHAT_ARGS = {"metric": "sales.revenue", "period": "2026-03", "currency": "SAR"}
 CHAT_EVENTS = [{"event_id": "E1", "type": "document.issued", "tenant_id": T, "sequence": 1, "occurred_at": "2026-03-02T10:00:00Z",
-                "data": {"document_id": "SI-1", "document_type": "invoice", "total": "150.00", "currency": "SAR"}}]
+                "data": {"document_id": "SI-1", "document_type": "invoice", "posting_date": "2026-03-02", "total": "150.00", "currency": "SAR"}}]
 
 
 class _NoInner:
@@ -626,7 +626,7 @@ def chat_turn(w, roles, tenant=T, events=None):
     from runtime import MemoryTraceStore, SequentialIds, TickClock
     from runtime.host import wire_metrics
     evs = CHAT_EVENTS if events is None else events
-    defs_for, port = wire_metrics(copy.deepcopy(w.bps.v), metrics=default_registry(), event_loader=lambda t: [e for e in evs if e["tenant_id"] == t],
+    defs_for, port = wire_metrics(copy.deepcopy(w.bps.v), live=lambda t: w.bps.v, metrics=default_registry(), event_loader=lambda t: [e for e in evs if e["tenant_id"] == t],
                                   inner=_NoInner())
     model, ids, clock = _AskModel(), SequentialIds(), TickClock()
     svc = ChatService(store=MemoryChatStore(),
@@ -655,7 +655,7 @@ def sim_events(port):
     docs = [d for d in port.docs.values() if d["kind"] == "sales_invoice" and d["status"] == "posted"]
     assert docs
     return [{"event_id": f"E{n}", "type": "document.issued", "tenant_id": T, "sequence": n, "occurred_at": "2026-03-02T10:00:00Z",
-             "data": {"document_id": d["number"], "document_type": "invoice", "currency": d["currency"],
+             "data": {"document_id": d["number"], "document_type": "invoice", "posting_date": "2026-03-02", "currency": d["currency"],
                       "total": minor_to_str(sum(ln.get("net_minor", 0) + ln.get("tax_minor", 0) for ln in d["lines"]), d["currency"])}}
             for n, d in enumerate(docs, 1)]
 

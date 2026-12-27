@@ -24,9 +24,9 @@ ENGLISH = {
                    "excuse me, who owes us money|sorry, who owes us money?|ok so who owes us money|let me know who owes us money|quick question: who owes us money?|quick question who owes us money|"
                    "receivables please|please show receivables|be so kind and tell me who owes us money|who owes us money, if you please|how much do customers owe us in money|receivables in value please|"
                    "who owes us the most in money|does anybody owe us money|does anyone owe us money please",
-    "overdue": "do we have overdue invoices|do we have any overdue invoices please|are there any overdue invoices|are there overdue invoices please|have we got any late invoices|"
-               "any overdue invoices?|any late invoices please|please are any invoices overdue|which invoices are overdue please|hi, do we have late invoices?|can you check if we have overdue invoices|"
-               "could you tell me whether there are overdue invoices|please check which invoices are late|is there any overdue invoice|who is late please|is anyone late please|do we have customers who are late",
+    "overdue": "do we have overdue customer invoices|do we have any overdue customer invoices please|are there any overdue customer invoices|are there overdue customer invoices please|"
+               "any overdue customer invoices?|any late customer invoices please|please are any customer invoices overdue|which customer invoices are overdue please|hi, do we have late customer invoices?|can you check if we have overdue customer invoices|"
+               "could you tell me whether there are overdue customer invoices|please check which customer invoices are late|is there any overdue customer invoice|who is late please|is anyone late please|do we have customers who are late",
     "sales_month": "what are our sales please|please what are our sales|sales this month please|sales please|our sales, thanks|good morning, how are sales?|good morning how are our sales|hello, how much did we sell this month?|"
                    "hi there, how much did we sell this month?|hey Sesh, how much did we sell?|Seshna, what are our sales?|can I see our sales please|could I please see the sales|I would like to see our sales|"
                    "show me our sales please|give me our sales, please|how much did we sell this month, by the way|how much did we actually sell this month|tell me about our sales|thanks! and how much did we sell this month?|"
@@ -39,7 +39,7 @@ ENGLISH = {
     "best_customer": "who is our best customer please|please who is our best customer|can you tell me who our best customer is|hi, who is our best customer?|do you know who our best customer is|"
                      "I would like to know who our best customer is|who exactly is our best customer|who is our best customer, sir",
     "best_item": "what is our best item please|please tell me our best item|could you tell me what our best item is",
-    "largest_order": "what is our largest order please|can you show me our largest order|please what is our largest order|I'd like to see our largest order",
+    "largest_order": "what is our largest sales order please|can you show me our largest sales order|please what is our largest sales order|I'd like to see our largest sales order",
     "waiting": "what is waiting for approval please|is there anything waiting for approval|do we have anything waiting for approval|please show me what is waiting for approval|are there orders waiting for approval|"
                "hi, what is waiting for me?",
     "who_approves": "who approves a large order please|please tell me who approves large orders|can you tell me who approves large orders",
@@ -51,10 +51,10 @@ ENGLISH = {
     "sales_waiting": "which sales are waiting please|do we have sales waiting for approval|are there any sales waiting for approval",
 }
 ARABIC = {
-    "overdue": "هل لدينا فواتير متأخرة|هل عندنا فواتير متأخرة|هل يوجد فواتير متأخرة|هل توجد فواتير متأخرة|هل هناك فواتير متأخرة|هل فيه فواتير متأخرة|هل في فواتير متأخرة|هل لدينا أي فواتير متأخرة|"
-               "هل لدينا أي فاتورة متأخرة|هل توجد لدينا فواتير متأخرة|هل يوجد عندنا فواتير متأخرة|لدينا فواتير متأخرة؟|عندنا فواتير متأخرة؟|يوجد فواتير متأخرة؟|فيه فواتير متأخرة؟|ما هي الفواتير المتأخرة لو سمحت|"
-               "من فضلك ما الفواتير المتأخرة|هل عندنا عملاء متأخرين|هل لدينا عملاء متأخرون|هل يوجد عملاء متأخرون في الدفع|هل ما زال لدينا فواتير متأخرة|مرحبا، هل لدينا فواتير متأخرة؟|ممكن أعرف الفواتير المتأخرة|"
-               "هل من فواتير متأخرة|ايه الفواتير المتأخرة|هل عندي فواتير متأخرة|هل لدي فواتير متأخرة",
+    "overdue": "هل لدينا فواتير عملاء متأخرة|هل عندنا فواتير عملاء متأخرة|هل يوجد فواتير عملاء متأخرة|هل توجد فواتير عملاء متأخرة|هل هناك فواتير عملاء متأخرة|هل فيه فواتير عملاء متأخرة|هل في فواتير عملاء متأخرة|هل لدينا أي فواتير عملاء متأخرة|"
+               "هل لدينا أي فاتورة عملاء متأخرة|هل توجد لدينا فواتير عملاء متأخرة|هل يوجد عندنا فواتير عملاء متأخرة|لدينا فواتير عملاء متأخرة؟|عندنا فواتير عملاء متأخرة؟|يوجد فواتير عملاء متأخرة؟|فيه فواتير عملاء متأخرة؟|ما هي فواتير العملاء المتأخرة لو سمحت|"
+               "من فضلك ما فواتير العملاء المتأخرة|هل عندنا عملاء متأخرين|هل لدينا عملاء متأخرون|هل يوجد عملاء متأخرون في الدفع|هل ما زال لدينا فواتير عملاء متأخرة|مرحبا، هل لدينا فواتير عملاء متأخرة؟|ممكن أعرف فواتير العملاء المتأخرة|"
+               "هل من فواتير عملاء متأخرة|ايه فواتير العملاء المتأخرة|هل عندي فواتير عملاء متأخرة|هل لدي فواتير عملاء متأخرة",
     "payables": "كم علينا لو سمحت|كم علينا من فضلك|لو سمحت كم علينا|من فضلك كم علينا للموردين|كم علينا للموردين لو سمحت|كم علينا للموردين، شكرا|كم علينا للموردين شكرا|مرحبا كم علينا للموردين|"
                 "السلام عليكم، كم علينا للموردين؟|السلام عليكم كم علينا للموردين|صباح الخير، كم علينا؟|كم علينا بالضبط|كم علينا تقريبا|ممكن تقول لي كم علينا للموردين|ممكن أعرف كم علينا للموردين|"
                 "أريد أن أعرف كم علينا للموردين|أود أن أعرف كم علينا للموردين|هل يمكنك أن تخبرني كم علينا للموردين|كم علينا للموردين إذا سمحت|كم علينا للموردين لو تكرمت|كم علينا الله يخليك|"
@@ -74,7 +74,7 @@ ARABIC = {
     "low_stock": "ما الأصناف التي أوشكت على النفاد لو سمحت|هل لدينا أصناف أوشكت على النفاد|هل يوجد نواقص|هل عندنا نواقص في المخزون|من فضلك ما الأصناف الناقصة",
     "best_customer": "من أفضل عميل لدينا لو سمحت|من فضلك من أفضل عميل لدينا|من أفضل عميل عندنا من فضلك|ممكن أعرف من أفضل عميل لدينا|مرحبا، من أفضل عميل لدينا؟|لو سمحت من هو أفضل عميل|أريد أن أعرف من أفضل عميل لدينا",
     "best_item": "ما أفضل صنف لدينا لو سمحت|من فضلك ما أفضل صنف عندنا|ممكن أعرف ما أفضل صنف لدينا",
-    "largest_order": "ما أكبر طلب لدينا لو سمحت|من فضلك ما أكبر طلب عندنا|ممكن أعرف أكبر طلب لدينا",
+    "largest_order": "ما أكبر طلب بيع لدينا لو سمحت|من فضلك ما أكبر طلب بيع عندنا|ممكن أعرف أكبر طلب بيع لدينا",
     "waiting": "ما الذي ينتظر الموافقة لو سمحت|هل يوجد شيء ينتظر الموافقة|هل لدينا شيء ينتظر الموافقة|من فضلك ما الذي ينتظر الموافقة|هل هناك طلبات تنتظر الموافقة|هل لدينا أشياء تنتظر الموافقة",
     "who_approves": "من يوافق على الطلب الكبير لو سمحت|من فضلك من يوافق على الطلب الكبير|ممكن أعرف من يوافق على الطلب الكبير",
     "vat_month": "كم ضريبة القيمة المضافة هذا الشهر لو سمحت|كم الضريبة من فضلك|لو سمحت كم الضريبة هذا الشهر",
@@ -128,7 +128,7 @@ def test_every_form_leaves_the_question_as_it_was(form, question, behind):
     assert (found.question, found.topic, found.unknown) == ("sales_month", None, ())
 
 
-@pytest.mark.parametrize("lang,polite,plain", [("en", "how much do we owe please", "how much do we owe"), ("ar", "هل لدينا فواتير متأخرة", "ما الفواتير المتأخرة؟"), ("ar", "كم علينا لو سمحت", "كم علينا")])
+@pytest.mark.parametrize("lang,polite,plain", [("en", "how much do we owe please", "how much do we owe"), ("ar", "هل لدينا فواتير عملاء متأخرة", "ما فواتير العملاء المتأخرة؟"), ("ar", "كم علينا لو سمحت", "كم علينا")])
 def test_the_figure_is_the_one_without_the_small_words(lang, polite, plain):
     got, want = (ask(text, PLAN, MONTH, [], lang) for text in (polite, plain))
     assert got["kind"] == "answer" and got["figure"] == want["figure"] and got["title"] == want["title"]
@@ -168,7 +168,7 @@ HIM_OR_HER = ("ما المستحق عليه|ما المستحق عليها|وم�
               "هل هو أفضل عميل|هل هي أكبر عميل|هل هو متأخر|هل هي متأخرة|هل متأخر|هل متأخرة|هل كان متأخرا|ما زال متأخر|ما زالت متأخرة|كم كان مدين لنا|متى كان متأخر|هل ما زال متأخرا|هل تأخر|هل تأخرت|كم هو مدين لنا|كم هو مدين|هل هو مدين لنا|هل مدين لنا|هل هي مدينة لنا|هل ما زال مدينا لنا|كم باع|ممكن أعرف متى يدفع|ممكن أعرف ما المستحق عليه|"
               "من أفضل العملاء|من أكبر عملائنا")
 # With a subject of its own, or about "who", the same question is about nobody the small word may name.
-ABOUT_OTHERS = {"best_item": "ما هو أفضل صنف", "low_stock": "أي أصناف مخزونها منخفض", "who_approves": "متى يحتاج الطلب موافقة", "owed_until": "متى تستحق الفواتير|متى يدفع العملاء|متى يدفع لنا العملاء", "receivables": "من لم يدفع|هل لدينا فواتير لم تدفع|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|من عليه مبالغ لنا|أي عميل عليه مبالغ لنا|من هو العميل الذي عليه مبالغ لنا", "sales_by_branch": "كم باع كل فرع|أي فرع باع أكثر", "overdue": "هل لدينا فواتير متأخرة|ما هي الفواتير المتأخرة|هل لدينا فواتير تجاوزت موعدها",
+ABOUT_OTHERS = {"best_item": "ما هو أفضل صنف", "low_stock": "أي أصناف مخزونها منخفض", "who_approves": "متى يحتاج الطلب موافقة", "owed_until": "متى يدفع العملاء|متى يدفع لنا العملاء", "receivables": "من لم يدفع|هل لدينا فواتير عملاء لم تدفع|السلام عليكم ورحمة الله وبركاته، من عليه مبالغ لنا؟|من عليه مبالغ لنا|أي عميل عليه مبالغ لنا|من هو العميل الذي عليه مبالغ لنا", "sales_by_branch": "كم باع كل فرع|أي فرع باع أكثر", "overdue": "هل لدينا فواتير عملاء متأخرة|ما هي فواتير العملاء المتأخرة|هل لدينا فواتير عملاء تجاوزت موعدها",
                 "sales_month": "كم مبيعاتنا|كم هي مبيعاتنا|كم بعنا هذا الشهر", "best_customer": "من هو أفضل عميل|من أفضل عميل لدينا", "purchases_month": "كم اشترينا هذا الشهر", "waiting": "ما الذي ينتظر الموافقة|ما الذي يحتاج موافقتي", "payables": "كم علينا للموردين"}
 
 
@@ -211,7 +211,7 @@ def test_a_small_word_before_a_question_about_others_is_none(small):
 
 @pytest.mark.parametrize("please", ["رجاءً", "رجاًء", "رَجاءً", "رجاءًا", "رجاءاً", "لو سمحت", "من فضلك"])
 def test_please_with_its_ending_is_please_wherever_it_stands(please):
-    for text, question in (("كم علينا", "payables"), ("كم مبيعاتنا", "sales_month"), ("كم بعنا هذا الشهر", "sales_month"), ("رصيدنا", "bank_balance"), ("ما الفواتير المتأخرة", "overdue")):
+    for text, question in (("كم علينا", "payables"), ("كم مبيعاتنا", "sales_month"), ("كم بعنا هذا الشهر", "sales_month"), ("رصيدنا", "bank_balance"), ("ما فواتير العملاء المتأخرة", "overdue")):
         for whole in (f"{text} {please}", f"{please} {text}", f"{text}، {please}", f"{please}، {text}"):
             found = heard(whole)
             assert (found.question, found.topic, found.unknown) == (question, None, ()), whole
@@ -236,7 +236,7 @@ def test_a_small_word_behind_a_balance_or_sales_may_be_whose_they_are(small):
         no_figure(f"{of} {small}")
     if small != "رجاء":
         for text, question in (("كم علينا", "payables"), ("كم رصيدنا", "bank_balance"), ("كم المبيعات", "sales_month"), ("كم بعنا هذا الشهر", "sales_month"),
-                               ("مبيعات كل فرع", "sales_by_branch"), ("ما أكبر طلب", "largest_order"), ("من أفضل عميل", "best_customer"), ("هل لدينا مخزون", "stock_on_hand")):
+                               ("مبيعات كل فرع", "sales_by_branch"), ("ما أكبر طلب بيع", "largest_order"), ("من أفضل عميل", "best_customer"), ("هل لدينا مخزون", "stock_on_hand")):
             for whole in (*([] if small == "مشكور" or text.startswith("مبيعات") else [f"{small}، {text}؟", f"{small} {text}"]), *([] if small == "مرحبا" else [f"{text} {small}"])):
                 assert heard(whole).question == question, whole
 

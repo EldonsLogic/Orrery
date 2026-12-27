@@ -147,10 +147,10 @@ PLAIN = {
                 "هل نحن مدينون للموردان|كم باقي علينا للموردان|المستحق للدائنين|what do we owe Sir|"
                 "unpaid sellers|invoices unpaid from suppliers|لم تدفع فواتير للموردين|which unpaid invoices are left to pay|what are we owing vendors|unpaid invoices of ours to pay",
     "purchases_month": "كم صرفنا على الموردين|purchsaes from suppliers|كم اشترينا من الموردان|مشترياتنا من الموردان|what did we buy from suppliers|what was purchased",
-    "receivables": "customers who have not paid|what are our customers owign us|كم العملاء عليهم لنا|كم العميل الخيمة مدين لنا|unpaid invoices|unpaid sales invoices|what is still unpaid on our sales|unpaid invoices from customers|who has not paid|customer debts|accounts receivable|"
+    "receivables": "customers who have not paid|what are our customers owign us|كم العملاء عليهم لنا|كم العميل الخيمة مدين لنا|unpaid customer invoices|unpaid sales invoices|what is still unpaid on our sales|unpaid invoices from customers|who has not paid|customer debts|accounts receivable|"
                    "how much does Al Khaima owe us|كم يدين العميلان لنا|كم لنا عند العميلان|debts of customers|ديوننا على العملاء|which company owes us money|do customers have unpaid debts|what are we owed by customers|what are our customers outstanding invoices",
     "owed_until": "متى تستحق مستحقات العملاء|when do customers have to pay|when are payments from customers due|متى يستحق المبلغ على العملاء|until when must customers pay",
-    "overdue": "do we have customers who are late|overdue invoices|do we have overdue invoices|customers late with payments|overdue sales invoices|فواتير العملاء المتأخرة",
+    "overdue": "do we have customers who are late|overdue customer invoices|do we have overdue customer invoices|customers late with payments|overdue sales invoices|فواتير العملاء المتأخرة",
     "sales_by_customer": "what did customers buy from us|purchases by customers|customer purchases|كم اشترى العميلان", "best_customer": "who bought the most|which customer gives us the most business",
     "best_item": "best sellers|top seller", "vat_month": "VAT on purchases", "sales_month": "Snelling|how much was sold by us|هل لنا مبيعات",
     None: "when are our payments due|when are purchase invoices due|متى تستحق فواتير الشراء|overdue purchase invoices|فواتير المشتريات المتأخرة|do we have debts with customers|which creditors haven't paid|suppliers debt|"
@@ -188,7 +188,7 @@ def test_the_buttons_begin_with_the_side_that_was_asked_about():
 @pytest.mark.parametrize("kind,sentence,said", [   # each word of a kind does the same
     ("us", "{w} owe", {"suppliers"}), ("firm", "the {w} owes", {"suppliers"}), ("our", "{w} payments", {"suppliers"}), ("who", "{w} owes", {"customers"}), ("owe", "we {w}", {"suppliers"}),
     ("owed", "we are {w}", {"customers"}), ("owed", "we have {w}", {"suppliers"}), ("get", "we {w}", {"customers"}), ("sell", "we {w}", {"customers"}), ("buy", "{w}", {"suppliers"}), ("debt", "our {w}", {"suppliers"}),
-    ("make", "we {w} payments", {"suppliers"}), ("charge", "we were {w}", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", {"customers"}), ("is", "we {w} owed", {"customers"}),
+    ("make", "we {w} payments", {"suppliers"}), ("charge", "we were {w}", {"suppliers"}), ("open", "we have {w}", {"customers", "suppliers"}), ("late", "are we {w}", {"suppliers"}), ("paper", "we have outstanding {w}", {"customers", "suppliers"}), ("is", "we {w} owed", {"customers"}),
     ("customer", "{w}", {"customers"}), ("supplier", "{w}", {"suppliers"}), ("and", "suppliers {w} we owe", {"suppliers"})])
 def test_the_words_of_one_kind_do_the_same(kind, sentence, said):
     words = [w for w, k in sides._DOES.items() if k == kind and (w.isascii() or sentence == "{w}") and w not in ("ours", "me", "us", "whose", "bill", "bills")]

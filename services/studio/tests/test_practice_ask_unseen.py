@@ -1,6 +1,6 @@
 """WEB-062: questions written before the fix of 27 December 2026, by its author, without a look at `sides.py` or at the sentences of the other tests, each with the side it asks
 about. Nothing here was changed after the fix. At df5d54560 five had a figure of the wrong side. A question that is not understood gets the buttons, which is no fault here;
-`FIGURES` holds how many got their figure with the fix, so a loss shows."""
+`FIGURES` holds how many get their figure, so a loss shows. Twelve of `OURS` and `OURS_AR` lost it later that day, when "company invoices" stopped being a side."""
 import re
 from itertools import product
 
@@ -48,7 +48,7 @@ THEIRS_AR = """كم على الشركة للموردين|كم علينا للم�
 OPEN_AR = """هل فواتيرهم غير مدفوعة|هل فاتورته مدفوعة|فواتيرها المتأخرة|كم المبلغ المستحق|ما الذي لم يُدفع|ما لنا وما علينا|فواتير العملاء والموردين غير المدفوعة
 هل فواتير شركة الكهرباء غير مدفوعة|فواتير شركة الشحن غير مدفوعة|هل فاتورة شركة التأمين متأخرة|كم على الشركة الأخرى|من يدين لمن|الذمم المدينة والدائنة|ديون الشركة"""
 
-FIGURES = {"OURS": 24, "THEIRS": 16, "OPEN": 0, "OURS_AR": 11, "THEIRS_AR": 11, "OPEN_AR": 0}
+FIGURES = {"OURS": 14, "THEIRS": 16, "OPEN": 0, "OURS_AR": 9, "THEIRS_AR": 11, "OPEN_AR": 0}
 RIGHT = {"OURS": CUSTOMERS, "THEIRS": SUPPLIERS, "OPEN": set()}
 # Expected to be open, but «ديون الشركة» is «ديوننا» to the module, which is what we owe: code gives the buttons, and an AI may pick what we owe.
 READ_AS_OURS_TO_PAY = "ديون الشركة"
@@ -68,13 +68,10 @@ def test_a_question_nobody_had_seen_gets_no_figure_of_the_wrong_side(name):
 
 # ----- written with the fix -----
 @pytest.mark.parametrize("question,texts", [
-    ("receivables", "are the company invoices unpaid|are the business invoices unpaid|is the company invoice unpaid|are the company's invoices unpaid|are the company invocies unpaid|how much are the company invoices that are unpaid|are our unpaid invoices|"
-                    "are the company invoices to customers unpaid|who invoices are unpaid|are we invoices unpaid|who invoices we have not been paid for|unpaid invoices|unpaid orders|طلبات غير مدفوعة"),
-    ("overdue", "are the company invoices overdue|which business invoices are overdue|late invoices"),
-    ("owed_until", "are the company invoices due|when are the business invoices due"),
+    ("receivables", "are the company invoices to customers unpaid|who invoices we have not been paid for"),
     ("payables", "is the company invoicd for amounts that are unpaid|is our company invoicd for amounts that are unpaid|the company has been invoicd and it is unpaid|are the company supplier invoices unpaid|are the company invoices from suppliers unpaid"),
     (None, "the company not paid invoices|the company's not paid invoices|unpaid invoices to and from the company")])
-def test_company_invoices_are_ours_and_invoiced_is_what_we_pay(question, texts):
+def test_a_customer_or_a_supplier_beside_company_invoices_says_whose_they_are(question, texts):
     for text in split(texts):
         assert heard(text).question == question, text
 

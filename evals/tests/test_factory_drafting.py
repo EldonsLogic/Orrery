@@ -43,6 +43,16 @@ def test_a_check_that_is_switched_off_shows_as_a_miss(monkeypatch):
     assert any("drafted_rate" in m for m in fd.misses(report, LIMITS))
 
 
+@pytest.mark.parametrize("ceiling", ["C0", None])
+def test_the_drafting_call_fits_its_ceiling_and_no_lower_one(ceiling, monkeypatch):
+    """C1 is the lowest ceiling that lets the call through; a run token that names none is refused (model-call 0.6.0)."""
+    assert fd.STAFF["grant_max_data_class"] == "C1"
+    monkeypatch.setitem(fd.STAFF, "grant_max_data_class", ceiling)
+    for part in fd.PARTS:
+        row = fd.run_case(next(c for c in CASES if c["part"] == part))
+        assert (row["code"], row["reason"], row["kept_files"]) == ("FDR-005", "invalid_request:data_class_above_grant", 0)
+
+
 def test_the_report_names_the_text_of_each_prompt():
     report = fd.run_cases(CASES[:1])
     assert set(report["prompts"]) == {"factory.drafter.v1", "blueprint.factory.v1"}

@@ -3,9 +3,9 @@
 SQLite file store. ``dedup.dedupKey`` is a PRIMARY KEY, so a double apply fails on the constraint (the backstop the
 contract requires because in-transaction re-reads can miss each other under READ COMMITTED). The sends registry, the
 idempotency keys of the sends, the parked statuses, the undated-STOP evidence and the withdrawn-message marks live in
-the same file, so the park/register/apply steps are single transactions. An in-memory database is refused (``dedupStore: durable``). The
-file is made only by the explicit setup step ``DurableStore.create``; opening a missing file is refused, so a lost
-store stops inbound processing, also after a restart (review M5).
+the same file, so the park/register/apply steps are single transactions. An in-memory database is refused
+(``dedupStore: durable``). The file is made only by the explicit setup step ``DurableStore.create``; opening a missing
+file is refused, so a lost store stops inbound processing, also after a restart (review M5).
 """
 import os
 import sqlite3

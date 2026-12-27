@@ -313,8 +313,8 @@ Every gap above has an entry in `docs/open-questions.md` only when it needs a fo
 | Q-MT-14 | SMS destination-country allowlist per tenant and a platform-wide cost cap | MT-38 | eldon |
 | Q-MT-15 | Quiet hours for the contact inbox | MT-39 | eldon |
 | Q-MT-16 | Expiry of queued sends during an outage; add "no automatic cross-channel fallback" as a contract note | MT-40, MT-41 | eldon |
-| Q-MT-17 | Reconciliation pull after outage (blocks, subscriptions, quality rating; for Instagram also STOPs and withdrawals): possible with Meta and the SMS providers? UNVERIFIED | MT-42, MT-70 | eldon |
-| Q-MT-18 | Erasure request versus append-only consent records and audit minimum; with it, a hash with a key for each company in place of the plain `contentHash` (where the key lives, how long, what happens to old evidence) | MT-46, MT-71 | eldon, counsel |
+| Q-MT-17 | Reconciliation pull after outage (blocks, subscriptions, quality rating; for Instagram also STOPs and withdrawals): possible with Meta and the SMS providers? UNVERIFIED. Q-1009 in [open-questions.md](../open-questions.md) | MT-42, MT-70 | both founders |
+| Q-MT-18 | Erasure request versus append-only consent records and audit minimum; with it, a hash with a key for each company in place of the plain `contentHash` (where the key lives, how long, what happens to old evidence). Q-1010 in [open-questions.md](../open-questions.md) | MT-46, MT-71 | both founders, counsel |
 | Q-MT-19 | Re-check consent per recipient at send time for a batch after approval | MT-35 | eldon |
 | Q-MT-20 | State that message text stays out of application logs and add a log-scrub test | MT-47 | eldon |
 | Q-MT-21 | Facebook Messenger gets its own pass (Instagram's is section 4.11, 2026-12-24), first its `is_echo` mark, which the connector does not read | Section 1, MT-68 | eldon |

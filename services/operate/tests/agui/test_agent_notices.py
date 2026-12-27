@@ -35,7 +35,7 @@ class Company:
         deps, _ = make()
         deps.verifier.tokens["tok-x"] = Principal(tenant, user, roles, "s9")
         cfg = UpdatesConfig(feed=OutboxNotificationFeed(self.store, lambda t, e: None), cursor_key=KEY, authorize=allow_all,
-                            product_domain="example.test", surface_roles=ROLES | {"agents": ("sales", "admin")})
+                            product_domain="example.test", surface_roles=lambda t: ROLES | {"agents": ("sales", "admin")})
         answer = updates(deps, cfg=cfg, token="tok-x", data={"surfaces": list(surfaces)}, headers={"accept-language": locale})
         return notes(collect(answer)[0])
 

@@ -6,8 +6,6 @@ Owner: eldon
 
 The server-sent stream that tells the web client about new items on the board, inbox, HR and agents surfaces. Policy: [ADR-0097](../docs/decisions/ADR-0097-notifications-endpoint-authorization-and-tenancy.md) (Proposed). Consumer: `web/app/src/updates/` (switched on by `NEXT_PUBLIC_LIVE_UPDATES=1`). Producer: `services/operate/agui/updates.py` (OPR-027). Pinned to the code by `services/operate/tests/agui/test_updates_contract.py`.
 
-0.3.0 (additive, [ADR-0169](../docs/decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md), OPR-013): the surface `agents`, its eleven kinds and the `refType` `agent`.
-
 ## 1. Request
 - `POST /v1/agent/updates`, same-origin, behind the gateway. Other methods: 405 with `Allow: POST`. The route answers 404 until it is switched on for the deployment.
 - Identity, tenant and roles come from the verified session and the request host, never from the body.
@@ -32,5 +30,6 @@ The server-sent stream that tells the web client about new items on the board, i
 - No frame carries an engine name or another tenant's id.
 
 ## Changelog
+- 0.3.0 (OPR-013, [ADR-0169](../docs/decisions/ADR-0169-what-people-are-told-about-a-scheduled-agent.md)): the surface `agents`, its eleven kinds and the `refType` `agent`. Additive.
 - 0.2.0 (OPR-027, [ADR-0097](../docs/decisions/ADR-0097-notifications-endpoint-authorization-and-tenancy.md) item 9): a comment line (`:`) can come between frames while the service needs long for the next one (section 2). Backward compatible: a reader of server-sent events skips it.
 - 0.1.0 (OPR-027): first draft.

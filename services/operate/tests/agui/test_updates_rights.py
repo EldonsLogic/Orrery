@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from agui import Principal
-from agui.notifications import message_for
+from agui.notifications import Notification, message_for
 from agui.outbox import OutboxNotificationFeed
 from agui.ports import IdentityAdapter
 from agui.rights import FeedRights, Record
@@ -103,7 +103,15 @@ def test_a_screen_is_open_to_the_roles_that_may_read_something_on_it(tools):
     assert rights_for(tools).surface_roles("t_acme") == {
         "board": frozenset({"staff", "sales"}),  # picker: assigned_records cannot be applied yet
         "inbox": frozenset(),
-        "hr": frozenset({"hr", "hr_lead", "staff", "branch_lead", "auditor"})}
+        "hr": frozenset({"hr", "hr_lead", "staff", "branch_lead", "auditor"}),
+        "agents": frozenset()}  # until an authorizer asks again who may know (ADR-0169 item 2)
+
+
+def test_a_notice_about_an_agent_is_shown_to_nobody_by_these_rights(tools):
+    """Also when a host opens the surface: the record behind it is no record of the Blueprint."""
+    n = Notification(id="srun_1_end", tenant_id="t_acme", surface="agents", kind="run_done", ref_type="agent", ref_id="sch_1",
+                     seq=1, audience_subjects=("u_1",))
+    assert all(rights_for(tools).authorize(person(role), n) is None for role in ("staff", "sales", "hr", "auditor"))
 
 
 def test_another_tenants_roles_open_nothing(tools):

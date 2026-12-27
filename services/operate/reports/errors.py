@@ -1,4 +1,5 @@
-"""Refusal codes. Messages carry no data values; customer text comes from the i18n catalog by `catalog_id`."""
+"""Refusal codes. Codes and messages carry no data values; customer text comes from the i18n catalog by `catalog_id`.
+Only `said` of RPT-013 holds names of branches, for the person."""
 
 CODES = {
     "RPT-001": "invalid_definition",
@@ -12,6 +13,10 @@ CODES = {
     "RPT-009": "option_not_supported",
     "RPT-010": "period_not_valid",
     "RPT-011": "not_for_role",
+    "RPT-012": "branch_not_valid",
+    "RPT-013": "branch_not_clear",
+    "RPT-014": "branch_fixed",
+    "RPT-015": "branch_gone",
 }
 
 
@@ -21,7 +26,8 @@ def catalog_id(code) -> str | None:
 
 
 class ReportError(Exception):
-    def __init__(self, code: str):
-        self.code = code
+    def __init__(self, code: str, said: dict | None = None):
+        """`said` ({"ar", "en"}): the sentence for the person where it holds names of the setup. Never for the model."""
+        self.code, self.said = code, said
         self.reason = CODES[code]
         super().__init__(f"{code} {self.reason}")

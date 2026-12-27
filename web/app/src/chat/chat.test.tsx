@@ -60,7 +60,7 @@ describe('screen in both languages', () => {
 });
 
 describe('what the service says about a figure or a refusal', () => {
-  const said = { ar: 'يشمل الشهر كل ما سُجّل من 2026-11-01 03:00 إلى 2026-12-01 03:00. <b>x</b>\u202e', en: 'The month covers 2026-11-01 03:00 to 2026-12-01 03:00. <b>x</b>' };
+  const said = { ar: 'يشمل الشهر كل ما سُجّل من 2026-11-01 03:00 إلى 2026-12-01 03:00. <b>x</b>\u202e [x](http://e.test)', en: 'The month covers 2026-11-01 03:00 to 2026-12-01 03:00. <b>x</b> [x](http://e.test)' };
   const events: ChatEvent[] = [
     { type: 'tool_call', callId: 'c1', tool: 'report.run', risk: 'R0' },
     { type: 'tool_result', callId: 'c1', outcome: 'ok', said },
@@ -80,6 +80,8 @@ describe('what the service says about a figure or a refusal', () => {
     for (const out of [en, ar]) {
       expect(out).toContain('<bdi dir="ltr">2026-11-01 03:00</bdi>'); // Arabic around it would turn the date round
       expect(out).toContain('&lt;b&gt;');
+      expect(out).toContain('[x](http://e.test)'); // a name from the setup is text, never a link
+      expect(out).not.toContain('<a ');
       expect(out).not.toContain('\u202e');
     }
   });

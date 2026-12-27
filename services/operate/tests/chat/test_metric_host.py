@@ -71,7 +71,8 @@ def told(model):
 def test_the_person_reads_the_computed_figure_from_code_whatever_the_model_writes():
     model = run(("accountant",))
     assert "999.99" in json.dumps(model.stream)  # the model's words stay its own
-    assert told(model) == [{"en": "Sales revenue in 2026-11: SAR 115.01", "ar": "إيرادات المبيعات في 2026-11: SAR 115.01"}]
+    assert told(model) == [{"en": "Sales revenue in 2026-11: SAR 115.01\nThe figures cover the whole company.",
+                            "ar": "إيرادات المبيعات في 2026-11: SAR 115.01\nتشمل الأرقام الشركة كلها."}]
 
 
 def test_non_permitted_role_never_gets_a_value():

@@ -53,7 +53,7 @@ class World:
             if isinstance(draft, Exception):
                 raise draft
             return copy.deepcopy(draft)
-        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter)
+        self.builder = ReportBuilder(MetricService(self.registry, lambda t: []), drafter, blueprint=self.bps.current)
         self.port = wire_report_save(self.builder, blueprints=self.bps, drafter=ScriptedDrafter([]), clock=self.clock,
                                      allowed_roles=set(allowed), audit=self.audit.append,
                                      **(switch or {"save_reports": True}))
@@ -279,15 +279,20 @@ def test_a_role_the_setup_gives_no_figure_drafts_no_report(change):
     assert w.asked == []  # no model call
 
 
+def before_and_now(w, change):
+    """The change service keeps reading the setup of the preview; everybody else reads the one of now."""
+    before = w.bps.current(TENANT)
+    now_is(w, "owner", change)
+    w.port._changes.bp = type("Bp", (), {"current": lambda s, t: copy.deepcopy(before), "submit_change": w.bps.submit_change,
+                                         "validation_context": lambda s, t: None})()
+
+
 @pytest.mark.parametrize("change", NO_RIGHT)
 def test_a_right_the_setup_takes_away_after_the_preview_stops_the_save(change):
     """The report check asks the setup itself, also when the change path still works from the setup of the preview."""
     w = World()
-    pv, before = w.propose(), w.bps.current(TENANT)
-    now_is(w, "owner", change)
-    answers = [before]
-    w.port._changes.bp = type("Bp", (), {"current": lambda s, t: copy.deepcopy(answers[0]), "submit_change": w.bps.submit_change,
-                                         "validation_context": lambda s, t: None})()
+    pv = w.propose()
+    before_and_now(w, change)
     refused("RPT-004", w.confirm, pv)
     assert w.bps.calls == []
 
@@ -318,6 +323,89 @@ def test_the_setup_that_is_asked_is_the_one_of_the_persons_company():
     w.bps.current = lambda t: tenants.append(t) or inner(t)
     w.propose()
     assert tenants and set(tenants) == {TENANT}
+
+
+# ---- a report of one branch (ADR-0168) -----------------------------------------------------------------------------
+HEAD_OFFICE = [{"field": "branch_id", "type": "select", "default": "hq_riyadh"}]
+BRANCH = {**GOOD, "id": "head_office_sales", "labels": {"ar": "مبيعات المقر", "en": "Head office sales"},
+          "metrics": [{"ref": "sales.revenue"}], "filters": {"branch": "Head office Riyadh"}}  # the words of the person
+
+
+def place(bid, en, ar):
+    return {"id": bid, "kind": "branch", "labels": {"ar": ar, "en": en}}
+
+
+TWO = [place("hq_a", "Head office A", "المقر أ"), place("hq_b", "Head office B", "المقر ب")]
+
+
+@pytest.mark.parametrize("ask,parts,absent", [
+    (ASK, ("branch Head office - Riyadh only", "without a branch, or of a branch that is no longer in the setup", "not sent out by itself"), "has no filter"),
+    (ASK_AR, ("تخص فرع المقر الرئيسي - الرياض فقط", "من دون فرع", "لم يعد ضمن إعداد الشركة", "لا يُرسل"), "ليس في التقرير تصفية")])
+def test_a_report_of_one_branch_says_so_before_the_yes_and_is_saved_with_it(ask, parts, absent):
+    w = World(BRANCH)
+    shown = w.say(ask)
+    assert all(p in shown for p in parts) and absent not in shown and "hq_riyadh" not in shown, shown
+    assert w.bps.submitted == []
+    w.say("yes")
+    assert w.bps.submitted[0][1]["ops"][0]["after"]["filters"] == HEAD_OFFICE
+
+
+def test_a_name_that_fits_two_branches_is_asked_about_before_anything_is_drafted_for_a_yes():
+    w = World({**BRANCH, "filters": {"branch": "Head office"}})
+    w.bps.bp["locations"] = TWO
+    shown = w.say(ASK)
+    assert "Head office A" in shown and "Head office B" in shown and "Which one" in shown
+    assert "المقر أ" in w.say(ASK_AR) and w.bps.submitted == []
+
+
+INVOICES = {"permissions": [{"entity": "sales_invoice", "actions": ["read"]}]}  # enough to count them, not for the revenue
+
+
+@pytest.mark.parametrize("now,code", [*((x, "RPT-002") for x in NO_RIGHT), (INVOICES, "RPT-004")])
+def test_who_has_no_right_to_the_figures_learns_no_branch_while_a_report_is_drafted(now, code):
+    """Two branches fit, one does, none does, or they cannot be read: the same sentence, also for the role's own branch."""
+    accountant, said = dataclasses.replace(OWNER, subject="u2", role_ids=("accountant",)), set()
+    for words in ("Head office", "Head office A", "Head office B", "nowhere", None):
+        both = [{"ref": "sales.order_count"}, {"ref": "sales.revenue"}]
+        w = World({**BRANCH, "metrics": both, "filters": {"branch": words}}, allowed=("owner", "accountant"))
+        w.bps.bp["locations"] = copy.deepcopy(TWO) if words else [{"id": "hq_a", "kind": "branch"}]
+        now_is(w, "accountant", now)
+        said.add(refused(code, w.propose, accountant).text("en"))
+        if words == "Head office":
+            assert "Head office B" in refused("RPT-013", w.propose).text("en")  # the owner is asked back
+    assert len(said) == 1 and "ffice" not in said.pop()
+
+
+@pytest.mark.parametrize("now", [*NO_RIGHT, INVOICES])
+def test_a_right_that_is_taken_away_after_the_preview_stops_the_save_of_a_report_of_one_branch(now):
+    """The change path still works from the setup of the preview, where the person had every right."""
+    w = World({**BRANCH, "metrics": [{"ref": "sales.order_count"}, {"ref": "sales.revenue"}]})
+    pv = w.propose()
+    before_and_now(w, now)
+    refused("RPT-004", w.confirm, pv)
+    assert w.bps.calls == []
+
+
+def test_a_branch_that_leaves_the_setup_after_the_preview_stops_the_save():
+    w = World(BRANCH)
+    pv = w.propose()
+    w.builder._blueprint = lambda tenant: {**w.bps.current(tenant), "locations": []}
+    refused("RPT-012", w.confirm, pv)
+    assert w.bps.calls == []
+
+
+def test_a_branch_nobody_can_name_is_not_put_up_for_a_yes():
+    w = World(BRANCH)
+    checks = w.port._changes.reports
+    with pytest.raises(KeyError):
+        checks.describe({**BRANCH, "filters": [{**HEAD_OFFICE[0], "default": "gone"}]}, {"roles": {}, "branches": {}}, "en")
+
+
+@pytest.mark.parametrize("filters", [[], HEAD_OFFICE * 2, [{**HEAD_OFFICE[0], "field": "customer_id"}], [{**HEAD_OFFICE[0], "type": "text"}],
+                                     [{**HEAD_OFFICE[0], "default": None}], [{**HEAD_OFFICE[0], "op": "neq"}], {"branch_id": "hq_riyadh"}, None])
+def test_the_policy_takes_one_branch_and_no_other_filter(filters):
+    check_new_report({"ops": [{**ADDED, "after": {**FULL, "filters": HEAD_OFFICE}}]}, "monthly_sales")
+    refused("change_forbidden_path", check_new_report, {"ops": [{**ADDED, "after": {**FULL, "filters": filters}}]}, "monthly_sales")
 
 
 # ---- the change path's own guards ----------------------------------------------------------------------------------

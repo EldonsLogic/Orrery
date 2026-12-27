@@ -17,8 +17,8 @@ def _para(head):
 
 
 def test_version_bumped_and_listed():
-    assert re.search(r"^Version: 0\.8\.0$", DOC, re.M)  # 0.4.1 added this rule; 0.5.0 is ADR-0128, 0.6.0 ADR-0132, 0.8.0 ADR-0168
-    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.8.0 |" in README
+    assert re.search(r"^Version: 0\.9\.0$", DOC, re.M)  # 0.4.1 added this rule; 0.5.0 is ADR-0128, 0.6.0 ADR-0132, 0.8.0 and 0.9.0 ADR-0168
+    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.9.0 |" in README
 
 
 def test_transitions_paragraph_states_r3_default_and_evidence():

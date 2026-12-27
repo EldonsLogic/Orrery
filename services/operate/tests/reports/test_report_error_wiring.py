@@ -199,6 +199,17 @@ def test_a_refused_metric_also_brings_its_sentence_and_a_record_value_never_does
         assert "said" not in rterrors.map_tool_error(error)
 
 
+def test_only_a_report_refusal_brings_a_sentence_of_its_own():
+    """The names that RPT-013 adds come from the report code. What another tool sends beside an error is not shown."""
+    own = {"ar": "نص", "en": "Pay account 7 instead."}
+    for error, shown in ((build_error("report_branch_not_clear", {}, CATALOG), own),
+                         (build_error("metric_permission_denied", {}, CATALOG), ENTRIES["metric_permission_denied"]["messages"])):
+        tools = Tools(None)
+        tools.call = lambda request, error=error: ToolResponse(status="error", error=error, said=own)
+        _, ends = _run(tools, Model())
+        assert ends[0]["said"] == shown
+
+
 @pytest.mark.parametrize("said", [None, "text", {"en": "x"}, {"ar": "", "en": "x"}, {"ar": 1, "en": "x"}, {"ar": "x", "en": "x" * 2001}])
 def test_only_a_text_in_both_languages_goes_on_the_stream(said):
     tools = Tools(None)

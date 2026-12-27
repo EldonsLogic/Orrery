@@ -11,8 +11,8 @@ README = (C / "README.md").read_text(encoding="utf-8")
 
 
 def test_version_and_readme():
-    assert re.search(r"^Version: 0\.8\.0$", DOC, re.M)
-    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.8.0 |" in README
+    assert re.search(r"^Version: 0\.9\.0$", DOC, re.M)
+    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.9.0 |" in README
 
 
 def test_generation_rule_names_the_split_tool_and_its_check():

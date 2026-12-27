@@ -19,6 +19,7 @@ from metrics import MetricError, Principal
 from metrics.rights import opens, with_rights
 from reports import ReportError
 from reports.builder import ReportBuilder
+from reports.filters import FIELD, branch_of, branches
 from reports.period import DAY, MONTH, company_day, day_ok, fmt, month_ok
 from runtime.ratelimit import RateLimited, RateLimiter, RateRule
 
@@ -237,6 +238,14 @@ def _readable(deps, p: Principal) -> dict:
         raise _Refusal(500, "other") from None
 
 
+def _branches(deps, p: Principal) -> dict:
+    """The branches of the live setup, for a caller whose right to a report of one branch was asked."""
+    try:
+        return branches(deps.blueprint(p.tenant_id))
+    except Exception:
+        raise _Refusal(500, "other") from None
+
+
 def _visible_reports(deps, p: Principal, held: dict) -> list:
     """(definition, caller's matching roles, cleaned labels) for every report the caller may list or run."""
     readable = _readable(deps, p)
@@ -249,7 +258,7 @@ def _visible_reports(deps, p: Principal, held: dict) -> list:
         stored = None
     if stored is None:
         raise _Refusal(500, "other")
-    out, seen = [], set()
+    out, seen, known = [], set(), None
     for raw in stored:
         try:
             r = ReportBuilder.check_definition(raw)
@@ -260,9 +269,14 @@ def _visible_reports(deps, p: Principal, held: dict) -> list:
         roles = list(dict.fromkeys(x for x in r["visibleToRoles"] if x in p.role_ids))
         labels = {k: clean_text(v) for k, v in r["labels"].items()}
         shared = opens(held, r["visibleToRoles"])
-        if shared and all(m["ref"] in readable for m in r["metrics"]) and all(labels.values()):
-            seen.add(r["id"])
-            out.append((r, roles, labels))
+        if not (shared and all(m["ref"] in readable for m in r["metrics"]) and all(labels.values())):
+            continue
+        if "filters" in r:
+            known = _branches(deps, p) if known is None else known  # asked once, and only for a report that is open
+            if branch_of(r) not in known or not all(FIELD in readable[m["ref"]].get("dimensions", ()) for m in r["metrics"]):
+                continue
+        seen.add(r["id"])
+        out.append((r, roles, labels))
     return out
 
 
@@ -313,7 +327,7 @@ def _compute(deps, tenant_id: str, work, template: str, timeout_code: str, metri
         raise _Refusal(status, code) from None
     except ReportError as e:
         status, code = {"RPT-001": (422, "RPT-001"), "RPT-004": (403, "RPT-004"), "RPT-005": (403, "RPT-005"),
-                        "RPT-007": (503, "RPT-007")}.get(e.code, (500, "other"))
+                        "RPT-007": (503, "RPT-007"), "RPT-012": (403, "RPT-005")}.get(e.code, (500, "other"))
         raise _Refusal(status, code) from None
     except (FutureTimeout, TimeoutError):
         raise _Refusal(503, timeout_code) from None
@@ -343,19 +357,24 @@ def _report_run(deps, p: Principal, h: dict, body: bytes, audit: _Audit, templat
     if not isinstance(secret, bytes) or len(secret) < MIN_SECRET_BYTES:
         raise _Refusal(500, "other")
     params = {"period": req["period"], "as_of": req["as_of"], "currency": currency}
+    branch = _branches(deps, p).get(branch_of(report)) if "filters" in report else None
+    if "filters" in report and branch is None:  # it left the setup since the list was made
+        raise _Refusal(403, "RPT-005")
 
     def work(deadline):
         deadline.check()
         snap = deps.metrics.snapshot(p)
         deadline.check()
-        return ReportBuilder(deps.metrics, None).run(p, report, params, events=snap, cache=False,
-                                                     checkpoint=deadline.check)
+        return ReportBuilder(deps.metrics, None, blueprint=deps.blueprint).run(
+            p, report, params, events=snap, cache=False, checkpoint=deadline.check)
     result = _compute(deps, p.tenant_id, work, template, "RPT-007", {})
     rows = []
     for row in result["rows"]:
+        row["params"].pop(FIELD, None)  # the reader gets the branch's name, not its id
         row = dict(row, watermark=watermark(secret, p.tenant_id, row["metric_id"], row["watermark"]))
         rows.append(row)
-    return {"report_id": report["id"], "labels": labels, "rows": rows}, len(rows)
+    names = {k: clean_text(v) for k, v in branch.items()} if branch else None
+    return {"report_id": report["id"], "labels": labels, "rows": rows, **({"branch": names} if names else {})}, len(rows)
 
 
 def _department_home(deps, p: Principal, dept: str, template: str):

@@ -13,7 +13,7 @@ from typing import Callable
 
 from metrics import MetricError, MetricService, Principal
 from metrics.rights import with_rights
-from metrics.words import figure_lines
+from metrics.words import WHOLE, figure_lines
 from toolapi.errors import build_error, internal_error, load_catalog
 
 from .models import ToolRequest, ToolResponse
@@ -57,6 +57,8 @@ class MetricToolPort:
                 raise MetricError("MET-002")
             r = self._svc.get(person, metric, args)
             said = figure_lines([r])
+            if not {"branch_id", "customer_id"} & set(r["params"]):
+                said = {lang: f"{line}\n{WHOLE[lang]}" for lang, line in said.items()}
         except MetricError as e:
             return ToolResponse(status="error", error=build_error(DOMAIN[e.code], {}, self._catalog))
         except Exception:  # noqa: BLE001 - fail closed, no detail

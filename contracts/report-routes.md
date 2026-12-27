@@ -1,6 +1,6 @@
 # Report and department read routes
 
-Version: 0.2.1
+Version: 0.3.1
 Status: draft
 Owner: eldon
 
@@ -40,12 +40,12 @@ Read-only HTTP routes that serve the reports and dashboard screens (WEB-006) and
 - Shared formats: `ID` `^[a-z0-9_]{1,64}$`; `METRIC` `^[a-z0-9_]{1,32}(\.[a-z0-9_]{1,48}){1,3}$`; `MONTH` `^[0-9]{4}-(0[1-9]|1[0-2])$` and `DAY` `^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$` (the adapter's patterns, ASCII digits 0-9 only), each also a real calendar value (2026-02-31 is `bad_request`) not later than today in the tenant's time zone and not more than 10 years back; `CURRENCY` three capital letters; `LABEL_KEY` `^metrics\.[a-z0-9_.]{1,100}$`. A figure is `unit` `money` (value a decimal string, `currency` set) or `count` (value a safe integer, `currency` null).
 
 ## 2. `GET /v1/reports`
-200: `{"reports": [ReportDefinition, ...]}`, at most 100, with `"more": true` beside them when the caller may see more than that and in no other case (since 0.2.0, ADR-0154 item 6): only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list.
+200: `{"reports": [ReportDefinition, ...]}`, at most 100, with `"more": true` beside them when the caller may see more than that and in no other case (since 0.2.0, ADR-0154 item 6): only reports where one of the caller's roles is in `visibleToRoles`, the stored definition is valid and every metric is readable by the caller and on the allow-list. A report with a filter is listed only when the filter is one branch of the live setup and every metric is counted per branch (since 0.3.0, [ADR-0168](../docs/decisions/ADR-0168-running-a-saved-report.md) item 11).
 `ReportDefinition`: `id` (ID), `kind` (`report` or `dashboard`), `labels` (`{"ar": text, "en": text}`, each at most 200 characters, Blueprint text rendered as plain text), `metrics` (at most 20 of `{"ref": METRIC, "display"?: "table"|"kpi"|"line"|"bar"|"pie"}`), `visibleToRoles` (list of ID, only the caller's own matching roles).
 
 ## 3. `POST /v1/reports/run`
 Request `Content-Type` must be `application/json` and `Origin` the tenant host. Body, at most 1 KiB, exactly these keys: `{"report_id": ID, "period": MONTH, "as_of": DAY}`. Any other key (a `currency`, a tenant) is `bad_request`. A report not in the caller's list answers exactly like an unknown one (`RPT-005`), before the builder runs.
-200: `{"report_id": same id, "labels": {"ar", "en"}, "rows": [ResultRow, ...]}`, at most 20 rows, all or none.
+200: `{"report_id": same id, "labels": {"ar", "en"}, "rows": [ResultRow, ...]}`, at most 20 rows, all or none. A report that is limited to one branch adds `"branch": {"ar", "en"}`, the name of that branch (since 0.3.0): the screen shows it with the figures. No answer has a branch id, and the request has no filter.
 `ResultRow`: `metric_id` (METRIC), `label_key` (LABEL_KEY), `unit`, `display`, `params` (only `period` MONTH, `as_of` DAY, `currency` CURRENCY; `period` and `as_of`, when present, equal the request), `currency`, `value`, `watermark` (safe integer, opaque: a keyed hash of tenant, metric and event sequence, equal while the figure's events are unchanged; never the raw sequence; compare for equality only). The currency is the tenant's, chosen by the server.
 Refusals: `RPT-001`, `RPT-004`, `RPT-005`, `RPT-007` as in the map of section 1.
 

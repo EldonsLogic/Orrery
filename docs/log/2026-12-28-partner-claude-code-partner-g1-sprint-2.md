@@ -21,6 +21,12 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 - 23:01Z: started: CMP-046, a small pull request on top of #1126 that closes them the strict way; PLT-028 slice 6, the sign-in window (both Claude Opus 5.5 high). Running with them: fix round 1 of #1130 and BPL-033 slice E.
 - 23:08Z: fix round 1 of #1130 is built (Claude Opus 5.5 high): F1 to F4 and F6 to F8 closed, 233 tests passed, nothing ran on a real engine. PR text updated; committed and pushed after one refused commit (its message had no plan ID). Fix-check by Claude Sonnet 5.5 high runs.
 - 23:15Z: #1130 pushed at d1aa72d1. Coordinator 351 is over the soft limit and hands over to 352 (automatic start 218 of 225) with four children running: the fix-check of #1130 (Claude Sonnet 5.5), BPL-033 slice E, CMP-046 on top of #1126 and PLT-028 slice 6 (Claude Opus 5.5).
+- 23:23Z: #1130 fix-check and RULES 42 PASS at d1aa72d1 (Claude Sonnet 5.5, review 6524392193), out of draft; the live SEC-004 run on its branch started (52187649564). #1131 (CMP-046, fees and the lock test, on top of #1126) opened as a draft at 13a4da1b (Claude Opus 5.5 high, 382 tests).
+- 23:29Z: BPL-033 slice E is built (Claude Opus 5.5 high; 4,026 engine tests passed; items 6 and 7 left out for size). 351 handed over to 352 (automatic start 218 of 225); PLT-028 slice 6 still runs.
+- 23:33Z: 352 started (Claude Opus 5.6, extra high). Read of #1131 (CMP-046, fees and freight on UAE credit notes) given to Claude Sonnet 5.5 high (tax, round 1). BPL-033 slice E is being committed and opened as a draft on top of #1128.
+- 23:36Z: the live SEC-004 run of #1130 (ERP-022) is green (52187649564); head d1aa72d1 named to Eldon's side (8133308142). One question of its text goes to both founders.
+- 23:36Z: three heads of Eldon's side had moved since our last reads. Fix-checks started: #1090 at de043e25 and #1098 at c9cd1286 (Claude Sonnet 5.5 high, security), #1100 at 0fdca5a2 (Claude Haiku 5.5, the join only).
+- 23:36Z: BPL-033 slice E committed at f5091a70 (push running). Slice F started on top of it (Claude Opus 5.5 high): an undo that wrote nothing gives its hold back, for every kind of undo.
 
 ## Files touched
 - docs/log/: this file.

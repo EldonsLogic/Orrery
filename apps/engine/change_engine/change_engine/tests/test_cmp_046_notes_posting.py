@@ -9,8 +9,11 @@ the signed files are test-only copies, the real files stay unsigned drafts.
 
 from __future__ import annotations
 
+import copy
+import random
 import unittest
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_note_compare as compare
@@ -210,8 +213,8 @@ class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
                                     taxes=[_vat_row(5.0, -5.0, tax_amount=-5.0)]),
             "negative amounts": _note(grand_total=-210.0),
             "fee row beside the VAT": _note(taxes=[_vat_row(5.0, -10.0), fee]),
-            "rounding": _note(rounding_adjustment=-0.01, grand_total=-210.01,
-                              taxes=[_vat_row(5.0, -10.01)]),
+            "rounding": _note(rounding_adjustment=-0.01, rounded_total=-210.01,
+                              taxes=[_vat_row(5.0, -10.0)]),  # VAT 10.01 would not be 200 x 5 % (fix 2, N2)
         }
         for name, doc in cases.items():
             with self.subTest(name=name):
@@ -353,6 +356,156 @@ class TestEveryInvoiceCodeReachesANote(unittest.TestCase):
         self.path.unlink()  # signed pin, rate file gone
         self.assertIn(_words(UNAVAILABLE), _post(_note()) or "")
 
+
+_CENT, _HALF = Decimal("0.01"), Decimal("0.005")
+
+
+def _r2(value):
+    return value.quantize(_CENT, rounding=ROUND_HALF_UP)  # half away from 0: "Commercial Rounding", as provisioned
+
+
+class _Walk:
+    """A generated invoice SYNTH-AE-1 (2 to 4 lines at 5 % or 0 %, each a number of pieces whose
+    rounded piece price adds up to its amount or one unit more) and the credit notes posted on it."""
+
+    def __init__(self, rng, count=(2, 4), rates=(Decimal("0.05"), Decimal(0))):
+        self.lines = {}  # link -> (pieces, net amount, VAT rate, rounded piece price)
+        for i in range(1, rng.randint(*count) + 1):
+            pieces, price = rng.randint(2, 7), Decimal(rng.randint(100, 30000)) / 100
+            net = pieces * price - rng.choice((0, _CENT))
+            assert _r2(net / pieces) == price
+            self.lines[f"L{i}"] = (pieces, net, rng.choice(rates), price)
+        self.net = sum(line[1] for line in self.lines.values())
+        self.vat = self.vat_of([(link, 0, line[1]) for link, line in self.lines.items()])
+        self.notes = []  # (name, [(link, quantity, net amount)], VAT), as posted
+
+    def vat_of(self, rows):  # the engine's VAT row: each line's net times its rate, rounded once
+        return _r2(sum((net * self.lines[link][2] for link, _, net in rows), Decimal(0)))
+
+    def _rate(self, link):
+        return None if self.lines[link][2] else '{"%s": 0}' % VAT_ACCOUNT
+
+    def taken(self, link, rows=()):
+        mine = [row for _, note, _ in self.notes for row in note] + list(rows)
+        return (-sum((q for name, q, _ in mine if name == link), Decimal(0)),
+                -sum((n for name, _, n in mine if name == link), Decimal(0)))
+
+    def within_documented_bound(self, rows, vat):
+        """ADR-0179 point 7, by arithmetic on the data: each line within its amount and one unit; each
+        invoice total within half a unit per line, half per line a credit note took from, and the VAT
+        rows (VAT) or tax accounts (grand total) of the original and this note."""
+        if any(self.taken(link, rows)[1] > line[1] + _CENT for link, line in self.lines.items()):
+            return False
+        figures = len(self.lines) + sum(1 for link in self.lines if self.taken(link, rows)[1] > 0)
+        rows_ = (self.vat != 0) + (vat != 0)
+        net = sum(self.taken(link, rows)[1] for link in self.lines)
+        vats = -sum((v for *_, v in self.notes), vat)
+        return (net <= self.net + _HALF * figures and vats <= self.vat + _HALF * (figures + rows_)
+                and net + vats <= self.net + self.vat + _HALF * (figures + rows_))
+
+    def note(self, name, rows, vat):
+        net = sum((n for _, _, n in rows), Decimal(0))
+        return _note(name=name, items=[_credit_line(float(q), float(n), link, item_tax_rate=self._rate(link))
+                                       for link, q, n in rows],
+                     net_total=float(net), total_taxes_and_charges=float(vat), grand_total=float(net + vat),
+                     taxes=[_vat_row(5.0, float(vat), tax_amount=float(vat))])
+
+    def site(self):
+        invoices = [_original(net_total=float(self.net), grand_total=float(self.net + self.vat))]
+        lines = {link: {"stock_qty": float(pieces), "net_amount": float(net), "item_tax_rate": self._rate(link)}
+                 for link, (pieces, net, _, _) in self.lines.items()}
+        taxes = [_tax(amount=float(self.vat))]
+        for name, rows, vat in self.notes:
+            net = sum((n for _, _, n in rows), Decimal(0))
+            invoices.append(_original(name, is_return=1, return_against="SYNTH-AE-1", net_total=float(net),
+                                      grand_total=float(net + vat), **{SUPPLY: None}))
+            lines.update({f"{name}-{j}": {"parent": name, "stock_qty": float(q), "net_amount": float(n),
+                                          "sales_invoice_item": link, "item_tax_rate": self._rate(link)}
+                          for j, (link, q, n) in enumerate(rows)})
+            taxes.append(_tax(name, amount=float(vat)))
+        return _books(print_tests._Engine(), invoices, lines, taxes=taxes)
+
+
+class TestFix2GeneratedReturns(unittest.TestCase):
+    """Fix round 2 (N1, N2), fixed seeds: correct returns piece by piece over several lines post, and
+    greedy notes never take a line past its amount and one unit."""
+
+    def setUp(self):
+        use_signed_vat_copy(self)
+
+    def test_piece_by_piece_returns_in_random_order_all_post(self):
+        rng, kept, at_one_unit = random.Random(1126), 0, 0
+        for case in range(40):
+            walk = _Walk(rng)
+            pieces = [link for link, line in walk.lines.items() for _ in range(line[0])]
+            rng.shuffle(pieces)
+            notes = []  # one or two pieces a note, of one line (named twice) or of two
+            while pieces:
+                size = rng.randint(1, 2)
+                notes.append([(link, Decimal(-1), -walk.lines[link][3]) for link in pieces[:size]])
+                pieces = pieces[size:]
+            plan, fits = copy.copy(walk), True  # the same invoice, its own list of notes
+            plan.notes = []
+            for n, rows in enumerate(notes):  # beyond the documented bound: left out (question 4)
+                fits = fits and plan.within_documented_bound(rows, plan.vat_of(rows))
+                plan.notes.append((f"SYNTH-AE-W{n}", rows, plan.vat_of(rows)))
+            if not fits:
+                continue
+            kept += 1
+            ends = [pieces_ * price - net for pieces_, net, _, price in walk.lines.values()]
+            at_one_unit += ends.count(_CENT) >= 2
+            for n, rows in enumerate(notes):
+                with self.subTest(case=case, note=n):
+                    vat = walk.vat_of(rows)
+                    self.assertIsNone(_post(walk.note(f"SYNTH-AE-W{n}", rows, vat), walk.site()))
+                    walk.notes.append((f"SYNTH-AE-W{n}", rows, vat))
+            for link, (pieces_, net, _, _) in walk.lines.items():
+                self.assertEqual(walk.taken(link)[0], pieces_)
+                self.assertLessEqual(walk.taken(link)[1], net + _CENT)
+        self.assertGreaterEqual(kept, 35)
+        self.assertGreaterEqual(at_one_unit, 10)  # not vacuous: two or more lines end one unit above
+
+    def test_greedy_notes_never_pass_a_line_by_more_than_one_unit(self):
+        rng, posted, refused = random.Random(4611), 0, 0
+        for case in range(25):
+            walk = _Walk(rng)
+            for attempt in range(16):
+                link = rng.choice(list(walk.lines))
+                pieces, net, _, price = walk.lines[link]
+                took_q, took_n = walk.taken(link)
+                kind = rng.choice(("the rest and more", "one fils", "a piece too many"))
+                if kind == "the rest and more":
+                    rows = [(link, took_q - pieces, -(max(net - took_n, 0) + _CENT * rng.randint(0, 3)) or -_CENT)]
+                elif kind == "one fils":
+                    rows = [(link, Decimal(0), -_CENT)]
+                else:
+                    rows = [(link, took_q - pieces - 1, -price)]
+                vat = walk.vat_of(rows) - _CENT * (rng.random() < 0.2)
+                name = f"SYNTH-AE-G{attempt}"
+                if _post(walk.note(name, rows, vat), walk.site()) is not None:
+                    refused += 1
+                    continue
+                posted += 1
+                walk.notes.append((name, rows, vat))
+                with self.subTest(case=case, attempt=attempt):
+                    for each, (pieces_, net_, _, _) in walk.lines.items():
+                        self.assertLessEqual(walk.taken(each)[0], pieces_)
+                        self.assertLessEqual(walk.taken(each)[1], net_ + _CENT)
+                    self.assertLessEqual(-sum(v for *_, v in walk.notes), walk.vat + _HALF * (2 * len(walk.lines) + 2))
+        self.assertGreaterEqual(posted, 100)
+        self.assertGreaterEqual(refused, 200)
+
+    def test_many_line_notes_post_with_the_engines_vat_and_no_other(self):
+        rng = random.Random(179)
+        for case, rates in enumerate([(Decimal("0.05"),), (Decimal(0),), (Decimal("0.05"), Decimal(0))] * 4):
+            walk = _Walk(rng, count=(20, 80), rates=rates)
+            rows = [(link, -Decimal(pieces), -net) for link, (pieces, net, _, _) in walk.lines.items()]
+            vat = walk.vat_of(rows)  # all of the invoice back in one note: the original's own VAT
+            with self.subTest(case=case, rates=rates, lines=len(rows)):
+                self.assertIsNone(_post(walk.note("SYNTH-AE-M", rows, vat), walk.site()))
+                for off in (-_CENT, _CENT):
+                    self.assertIn(_words(compare.VAT_AMOUNT_DIFFERS),
+                                  _post(walk.note("SYNTH-AE-M", rows, vat + off), walk.site()) or "")
 
 if __name__ == "__main__":
     unittest.main()

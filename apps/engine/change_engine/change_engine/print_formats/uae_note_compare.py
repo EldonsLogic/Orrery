@@ -16,20 +16,25 @@ invoice's checks. Each rule is a strict reading that waits for the accountant (A
   back, with every earlier posted credit note on the same invoice, no more quantity (``stock_qty``,
   no tolerance) and no more amount (``net_amount``, after the invoice discount, before VAT) than
   each original line carries, and no more net total, VAT on the VAT account and grand total than the
-  invoice. Each line and total has the opposite sign to the original's, or is 0. A debit note
+  invoice. Quantity is held on every original line, the amount on the lines the note names (with any
+  amount, 0 too): a line it does not name is not changed by it and does not decide. Each line and
+  total has the opposite sign to the original's, or is 0. A debit note
   raises: no line, VAT or total below 0, and no line with more quantity than its original line;
   there is no ceiling on its amount, and earlier debit notes are not added up. A posted debit note
   neither lowers nor raises what a credit note may take back.
 * **The VAT amount.** Every note's VAT on the VAT account is its lines' net amounts times each line's
   rate (``line_rates``, already held to the signed file by ``_rate_refusals``), within half a unit
-  per original line it names and one more for the VAT row (``uae_note_vat_amount_differs``).
+  however many lines: the engine rounds the row once (``round_off_totals``, with ``round_row_wise_tax``
+  off, its default, which provisioning keeps) (``uae_note_vat_amount_differs``).
 * **Rounding.** Every number is read as the database stores it, in ``Decimal`` (``_num``). The
   engine rounds each money figure to the field's precision (``taxes_and_totals.py``, 15.129.2), so
-  a sum may pass the original by half a unit of that precision per rounded figure that is not 0, of
-  the original and of this note only; an earlier note earns nothing. This note counts once per
-  original line it names, however many of its lines name it: per line, the original's amount and
-  this note's; per invoice, those lines, and the VAT rows (VAT) or the tax accounts (grand total).
-  So all credit notes on one line together pass it by at most one unit, whatever their number. The
+  a sum may pass the original by half a unit of that precision per rounded figure that is not 0,
+  counted per original line, never per note or note line. Per line: its amount and one unit, half
+  for the original's figure and half once for all the notes on it, the same for every note. Per
+  invoice: half per original line with an amount, half once per such line this note or an earlier
+  credit note took an amount from, and the VAT rows (VAT) or the tax accounts (grand total) of the
+  original and of this note. So all credit notes on one line together pass it by at most one unit,
+  whatever their number, and the invoice by at most the sum of its lines' units. The
   precision is the engine's own for the invoice's currency; a failed read refuses. Quantities have
   no tolerance.
 * **Two notes at once.** The original's row is locked first, and that is the only lock this check
@@ -223,16 +228,14 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
         codes.append(VAT_DIFFERS)
     vat_head = next((_raw(r, "account_head") for r in (o_row, row) if r is not None), None)
     half = _half_unit(fm, head)
-    # The original lines this note names with an amount that is not 0: one rounded figure each,
-    # however many of its lines name the same original line.
-    named = {link for item, link in zip(items, links) if _num(item, "net_amount") != 0}
     totals = {"net_total": _num(doc, "net_total"), "vat": _vat(taxes, vat_head),
               "grand_total": _num(doc, "grand_total")}
     o_totals = {"net_total": _num(head, "net_total"), "vat": _vat(o_taxes, vat_head),
                 "grand_total": _num(head, "grand_total")}
-    # The VAT row is the lines' net amounts times their rates, for a credit and a debit note.
+    # The VAT row is the lines' net amounts times their rates, for a credit and a debit note, within
+    # half a unit: the engine rounds the row once (``round_row_wise_tax`` off, its default).
     expected = sum((_num(item, "net_amount") * rate for item, rate in zip(items, rates)), Decimal(0))
-    if abs(totals["vat"] - expected) > half * (len(named) + 1):
+    if abs(totals["vat"] - expected) > half:
         codes.append(VAT_AMOUNT_DIFFERS)
     # Per original line: quantity and amount taken back (or added, on a debit note).
     took = {link: [Decimal(0), Decimal(0)] for link in lines}
@@ -250,12 +253,6 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
             codes.append(EXCEEDS)
         return list(dict.fromkeys(codes))
     taken = {key: _taken(totals[key], o_totals[key]) for key in _TOTALS}
-    # Rounded figures of the original and of this note only; an earlier note earns nothing.
-    figures = _figures(list(lines.values()), "net_amount") + len(named)
-    allowed = {"net_total": figures,
-               "vat": figures + _figures(_on_vat(o_taxes, vat_head) + _on_vat(taxes, vat_head),
-                                         "tax_amount_after_discount_amount"),
-               "grand_total": figures + _heads(o_taxes) + _heads(taxes)}
     earlier = _earlier_credits(fm, doc, name, head, lines, vat_head, same_money)
     if earlier is None:
         return list(dict.fromkeys(codes + [EARLIER_UNUSABLE]))
@@ -264,10 +261,21 @@ def _compare(fm: Any, doc: Any, day: date) -> list[str]:
         took[link][1] += max(Decimal(0), _taken(amount, _num(lines[link], "net_amount")))
     for key in _TOTALS:
         taken[key] += sum((max(Decimal(0), _taken(value, o_totals[key])) for value in earlier[key]), Decimal(0))
-    over_line = any(qty > abs(_num(lines[link], "stock_qty"))
-                    or amount > abs(_num(lines[link], "net_amount"))
-                    + half * ((_num(lines[link], "net_amount") != 0) + (link in named))
-                    for link, (qty, amount) in took.items())
+    # Quantity on every original line. The amount on the lines this note names (with any amount, 0
+    # too): a line it does not name is not changed by it. Each line's own ceiling, the same for every
+    # note: its amount and one unit (half for the original's rounding, half for the notes').
+    ceiling = {link: abs(_num(row, "net_amount")) + (2 * half if _num(row, "net_amount") != 0 else 0)
+               for link, row in lines.items()}
+    over_line = (any(qty > abs(_num(lines[link], "stock_qty")) for link, (qty, _) in took.items())
+                 or any(took[link][1] > ceiling[link] for link in set(links)))
+    # Per invoice, what its lines may pass by: half a unit per original line with an amount, and half
+    # once per such line that this note or an earlier credit note takes an amount from.
+    figures = _figures(list(lines.values()), "net_amount") + sum(
+        1 for link, (_, amount) in took.items() if amount > 0 and _num(lines[link], "net_amount") != 0)
+    allowed = {"net_total": figures,
+               "vat": figures + _figures(_on_vat(o_taxes, vat_head) + _on_vat(taxes, vat_head),
+                                         "tax_amount_after_discount_amount"),
+               "grand_total": figures + _heads(o_taxes) + _heads(taxes)}
     if over_line or any(taken[key] > abs(o_totals[key]) + half * allowed[key] for key in _TOTALS):
         codes.append(EXCEEDS)
     return list(dict.fromkeys(codes))

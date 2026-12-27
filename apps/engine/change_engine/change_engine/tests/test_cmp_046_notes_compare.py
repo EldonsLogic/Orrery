@@ -263,8 +263,8 @@ class TestOpen2ACreditNoteTakesBackNoMoreThanIsLeft(_Signed):
 
 
 class TestRound1TheAllowanceDoesNotGrowWithLinesOrNotes(_Signed):
-    """Round 1 fix (B2): half a unit per figure of the original and per original line this note names,
-    however many of its lines name it; an earlier note earns nothing."""
+    """Round 1 fix (B2), as changed by fix round 2 (N1): half a unit per figure of the original and
+    half once per original line a credit note took from, never per note or note line."""
 
     def test_a_hundred_lines_on_one_original_line_do_not_widen_it(self):
         lines = [_credit_line(-0.02, -2.01) for _ in range(50)] + [_credit_line(-0.02, -2.0) for _ in range(50)]
@@ -338,7 +338,9 @@ class TestRound1TheVatAmountIsNetTimesRate(_Signed):
         self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-1.0, -100.0, -10.0))
         self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-2.0, -200.0, -5.0))
         self.assertPosts(_credit(-1.0, -100.0, -5.0))
-        self.assertPosts(_credit(-2.0, -200.0, -10.01))  # one unit: the VAT row's and the line's half
+        # Fix 2 (N2): half a unit, the one rounding of the VAT row; 200 x 5 % is 10.00 exactly.
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-2.0, -200.0, -10.01))
+        self.assertPosts(_credit(-2.0, -200.0, -10.0))
 
     def test_a_debit_note_with_net_10_and_vat_1000_or_with_no_vat(self):
         raise_by = lambda net, vat: _note(DEBIT, items=[_credit_line(0.0, net)], net_total=net,
@@ -358,6 +360,113 @@ class TestRound1TheVatAmountIsNetTimesRate(_Signed):
                                 taxes=[_vat_row(5.0, vat, tax_amount=vat)])
         self.assertPosts(_note(items=items, **both(-5.0)), site())
         self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _note(items=items, **both(-10.0)), site())
+
+
+class TestFix2ALineTheNoteDoesNotNameDoesNotDecide(_Signed):
+    """Fix round 2 (N1): quantity on every original line; the amount on the lines the note names, each
+    held to its own amount and one unit; the invoice totals count once each line any note took from."""
+
+    def _two(self, *earlier):  # L1: 3 pieces, 20.00 (6.67 each, VAT 0.33); L2: 2 pieces, 200.00
+        return _site(*earlier, lines={"L1": {"stock_qty": 3.0, "net_amount": 20.0}, "L2": {}},
+                     original=_original(net_total=220.0, grand_total=231.0), taxes=[_tax(amount=11.0)])
+
+    def test_a_correct_note_on_one_line_posts_after_another_line_passed_by_one_unit(self):
+        piece = lambda n: _earlier(f"SYNTH-AE-P{n}", qty=-1.0, net=-6.67, vat=-0.33)
+        self.assertPosts(_credit(-1.0, -6.67, -0.33), self._two(piece(0), piece(1)))  # L1 reaches 20.01
+        self.assertPosts(_credit(-2.0, -200.0, -10.0, link="L2"), self._two(piece(0), piece(1), piece(2)))
+        full_and_fils = (_earlier(qty=-3.0, net=-20.0, vat=-1.0), _earlier("SYNTH-AE-F", qty=0.0, net=-0.01, vat=0.0))
+        self.assertPosts(_credit(-2.0, -200.0, -10.0, link="L2"), self._two(*full_and_fils))
+        self.assertRefused(compare.EXCEEDS, _credit(0.0, -0.01, 0.0), self._two(*full_and_fils))  # L1: 20.02
+
+    def test_the_invoice_totals_count_each_line_any_note_took_from(self):
+        lines = {f"L{i}": {"stock_qty": 3.0, "net_amount": 20.0} for i in (1, 2, 3)}
+        site = lambda *earlier: _site(*earlier, lines=lines, original=_original(net_total=60.0, grand_total=63.0),
+                                      taxes=[_tax(amount=3.0)])
+        pieces = [_earlier(f"SYNTH-AE-P{n}", qty=-1.0, net=-6.67, vat=-0.33, link=f"L{1 + n // 3}") for n in range(8)]
+        self.assertPosts(_credit(-1.0, -6.67, -0.33, link="L3"), site(*pieces))  # the ninth: each line 20.01
+        ninth = _earlier("SYNTH-AE-P8", qty=-1.0, net=-6.67, vat=-0.33, link="L3")
+        self.assertRefused(compare.EXCEEDS, _credit(0.0, -0.01, 0.0, link="L3"), site(*pieces, ninth))
+
+    def test_the_invoice_totals_do_not_count_a_line_no_note_took_from(self):
+        site = lambda: _site(lines={"L2": {"stock_qty": 1.0, "net_amount": 0.01}},
+                             original=_original(net_total=200.01, grand_total=210.01))
+        typed = lambda net: _note(items=[_credit_line(-2.0, -200.01)], net_total=net, grand_total=net - 10.0)
+        self.assertPosts(typed(-200.02), site())  # half each for L1's and L2's figure, half for L1 taken from
+        self.assertRefused(compare.EXCEEDS, typed(-200.03), site())
+
+    def test_an_unnamed_line_already_beyond_does_not_decide_the_amount(self):
+        three = lambda *earlier: _site(*earlier, lines={"L2": {}, "L3": {}}, taxes=[_tax(amount=30.0)],
+                                       original=_original(net_total=600.0, grand_total=630.0))
+        beyond = _earlier(qty=-1.0, net=-250.0, vat=-12.5)  # stored before the signature: 250 of L1's 200
+        self.assertPosts(_credit(-2.0, -200.0, -10.0, link="L2"), three(beyond))
+        named = _note(items=[_credit_line(-2.0, -200.0, "L2"), _credit_line(0.0, 0.0)])  # L1 named with 0
+        self.assertRefused(compare.EXCEEDS, named, three(beyond))
+
+    def test_quantity_is_held_on_every_line_and_with_amount_0(self):
+        self.assertRefused(compare.EXCEEDS, _note(items=[_credit_line(), _credit_line(-1.0, 0.0)]))
+        nothing = dict(net_total=0.0, total_taxes_and_charges=0.0, grand_total=0.0,
+                       taxes=[_vat_row(5.0, 0.0, tax_amount=0.0)])
+        self.assertRefused(compare.EXCEEDS, _note(items=[_credit_line(-3.0, 0.0)], **nothing))  # 3 of 2, amount 0
+        self.assertPosts(_note(items=[_credit_line(-2.0, 0.0)], **nothing))
+        twice = lambda *earlier: _site(*earlier, lines={"L2": {}}, taxes=[_tax(amount=20.0)],
+                                       original=_original(net_total=400.0, grand_total=420.0))
+        too_many = _earlier(qty=-3.0, net=-100.0, vat=-5.0)  # stored before the signature: 3 of L1's 2 pieces
+        self.assertRefused(compare.EXCEEDS, _credit(-1.0, -100.0, -5.0, link="L2"), twice(too_many))
+        self.assertPosts(_credit(-1.0, -100.0, -5.0, link="L2"), twice(_earlier(qty=-2.0, net=-100.0, vat=-5.0)))
+
+    def test_vat_roundings_on_one_line_can_still_refuse_another_lines_note(self):
+        # The amount limit is per line, the VAT per invoice: L1, 8 pieces at 10.10, each return's 0.505
+        # stored as 0.51 (4.08 of VAT for 4.04), then an exact L2 brings 14.08 of the invoice's 14.04 (limit
+        # 14.04 and six halves). Documented in ADR-0179 point 7 and question 4; per-note allowance would reopen B2.
+        back = lambda n: _earlier(f"SYNTH-AE-R{n}", qty=-1.0, net=-10.1, vat=-0.51)
+        site = lambda count: _site(*[back(n) for n in range(count)], lines={"L1": {"stock_qty": 8.0,
+                                                                                  "net_amount": 80.8}, "L2": {}},
+                                   original=_original(net_total=280.8, grand_total=294.84), taxes=[_tax(amount=14.04)])
+        self.assertPosts(_credit(-1.0, -10.1, -0.51), site(7))
+        self.assertRefused(compare.EXCEEDS, _credit(-2.0, -200.0, -10.0, link="L2"), site(8))
+        self.assertPosts(_credit(-2.0, -200.0, -10.0, link="L2"), site(7))
+
+    def test_seven_pieces_at_14_29_are_refused_at_the_seventh(self):
+        # 100.00 for 7 pieces: 14.29 each, 100.03 in all, past the line's one unit (ADR-0179 question 4).
+        back = lambda n: _earlier(f"SYNTH-AE-S{n}", qty=-1.0, net=-14.29, vat=-0.71)
+        site = lambda count: _site(*[back(n) for n in range(count)], lines={"L1": {"stock_qty": 7.0,
+                                                                                  "net_amount": 100.0}},
+                                   original=_original(net_total=100.0, grand_total=105.0), taxes=[_tax(amount=5.0)])
+        self.assertPosts(_credit(-1.0, -14.29, -0.71), site(5))
+        self.assertRefused(compare.EXCEEDS, _credit(-1.0, -14.29, -0.71), site(6))
+        self.assertPosts(_credit(-1.0, -14.26, -0.71), site(6))  # the rest: 100.00
+
+
+class TestFix2TheVatAmountIsHeldToOneRounding(_Signed):
+    """Fix round 2 (N2): the engine rounds the VAT row once (``round_row_wise_tax`` off, its default and
+    our provisioning's), so a note's VAT is its lines' net times rate within half a unit, however many lines."""
+
+    def test_the_allowance_does_not_grow_with_the_lines(self):
+        many = lambda count, **line: {f"L{i}": dict(stock_qty=1.0, net_amount=1.0, **line) for i in range(count)}
+        raise_by = lambda count, vat, **line: _note(DEBIT, items=[_credit_line(0.0, 0.01, f"L{i}", **line)
+                                                                  for i in range(count)],
+                                                    net_total=count / 100, total_taxes_and_charges=vat,
+                                                    grand_total=count / 100 + vat,
+                                                    taxes=[_vat_row(5.0, vat, tax_amount=vat)])
+        zero = lambda: _site(lines=many(1000, item_tax_rate=ZERO_ON_VAT), taxes=[_tax(amount=0.0)],
+                             original=_original(net_total=1000.0, grand_total=1000.0))
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, raise_by(1000, 5.0, item_tax_rate=ZERO_ON_VAT), zero())
+        self.assertPosts(raise_by(1000, 0.0, item_tax_rate=ZERO_ON_VAT), zero())
+        taxed = lambda: _site(lines=many(200), taxes=[_tax(amount=10.0)],
+                              original=_original(net_total=200.0, grand_total=210.0))
+        credit = lambda vat: _note(items=[_credit_line(-1.0, -1.0, f"L{i}") for i in range(200)], net_total=-200.0,
+                                   total_taxes_and_charges=vat, grand_total=-200.0 + vat,
+                                   taxes=[_vat_row(5.0, vat, tax_amount=vat)])
+        self.assertRefused(compare.VAT_AMOUNT_DIFFERS, credit(-9.99), taxed())
+        self.assertPosts(credit(-10.0), taxed())
+
+    def test_a_tie_may_round_either_way_and_no_further(self):
+        site = lambda: _site(lines={"L1": {"stock_qty": 6.0, "net_amount": 60.6}}, taxes=[_tax(amount=3.03)],
+                             original=_original(net_total=60.6, grand_total=63.63))
+        for vat in (-0.5, -0.51):  # 10.10 x 5 % = 0.505
+            self.assertPosts(_credit(-1.0, -10.1, vat), site())
+        for vat in (-0.49, -0.52):
+            self.assertRefused(compare.VAT_AMOUNT_DIFFERS, _credit(-1.0, -10.1, vat), site())
 
 
 class TestOpen2DebitNotes(_Signed):

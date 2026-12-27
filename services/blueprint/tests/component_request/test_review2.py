@@ -324,7 +324,7 @@ def test_clock_bounds(system):
     s, _ = system(host_now=lambda: T1)
     with pytest.raises(RequestError):                                           # ahead of the host clock
         ask(s, gap(), "2026-11-20T11:00:00Z", TEN)
-    s2, _ = system()
+    s2, _ = system(host_now=None)                                               # no host clock: bounded by what was seen
     rid = ask(s2, gap(), T0, TEN)["request"]["id"]
     for _i in range(3):                                                         # a failed call never moves the clock
         with pytest.raises(RequestError):

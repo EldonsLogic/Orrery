@@ -333,8 +333,12 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
         saudi = _Engine()
         saudi.db.get_value = lambda doctype, name, field: "Saudi Arabia"
         facts.check_before_posting(wrong, frappe_module=saudi)  # other countries: unchanged
-        for field in ("is_return", "is_debit_note"):  # notes: unchanged
-            self._post(self._invoice(taxes=[_vat_row(15.0)], **{field: 1}))
+        for field in ("is_return", "is_debit_note"):
+            # Turned (CMP-046 notes slice): a note posted here; with the rate pin signed it gets the
+            # invoice's checks, and one that names no original invoice is refused.
+            with self.assertRaises(ValueError) as caught:
+                self._post(self._invoice(taxes=[_vat_row(15.0)], **{field: 1}))
+            self.assertIn(DOCUMENT_LABELS["uae_note_original_missing"][1], str(caught.exception))
         use_signed_vat_copy(self)  # both
         self.assertEqual(self._refusals(wrong), ["uae_vat_rate_not_standard"])
         self.assertEqual(self._refusals(right), [])
@@ -511,11 +515,12 @@ class TestPostingComparesTheRateOnceTheFileIsReviewed(unittest.TestCase):
             with self.subTest(raw=raw, signed=True):
                 self.assertEqual(self._refusals(doc), signed)
 
-    def test_notes_skip_the_rate_check_at_posting(self):
-        # Pinned, to close before Art. 60 notes are built: a note at 15% posts with a signed file.
+    def test_notes_no_longer_skip_the_rate_check_at_posting(self):
+        # Turned (CMP-046 notes slice): was test_notes_skip_the_rate_check_at_posting, where a note at
+        # 15% posted with a signed file. It is now refused; the cases are in test_cmp_046_notes_posting.py.
         use_signed_vat_copy(self)
         for field in ("is_return", "is_debit_note"):
-            with self.subTest(field=field):
+            with self.subTest(field=field), self.assertRaises(ValueError):
                 self._post(self._invoice(taxes=[_vat_row(15.0)], **{field: 1}))
 
     def test_lines_without_vat_are_left_alone(self):

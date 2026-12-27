@@ -10,6 +10,7 @@ import pytest
 from runtime import kill_switch as K
 from runtime.kill_switch import FakeKillSwitch, RunGate
 from runtime.schedule import Principal, ScheduleRefused, gateway_agent_id
+from schedule_state import fails
 from test_schedule import OWNER, call, digest_agent
 from test_schedule_kill import RICH, at_day, make, of, runs
 
@@ -315,4 +316,4 @@ def test_a_stop_signal_during_the_look_after_a_failure_still_records_the_end_of_
         at_day(s, clock, 0, agent)
     assert [e["type"] for e in runs(events)] == ["agent.run_started", "agent.run_failed"]
     assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) > 0
-    assert sch.id not in s._fails                                     # it may have been a stop: not counted
+    assert sch.id not in fails(s)                                     # it may have been a stop: not counted

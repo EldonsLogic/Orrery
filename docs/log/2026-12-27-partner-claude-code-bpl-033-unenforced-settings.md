@@ -27,3 +27,10 @@ Slice C of the rest of BPL-033: Q-961 option 1 (both founders, 2026-12-24), in p
 
 ## Tokens or cost
 Unknown. Advisor calls: 4. Next step: slice C2 after the filters leave the template and the example, then slice D.
+
+## Fix round 1 (RULES 42 review round 1 of #1118, head 8f1dc5be)
+Fixer: Claude Opus 5.5 (Claude Code). Advisor calls this round: 2.
+- M1: a role step on a site from before this slice is refused when it would give a role its first real read of a field outside the field's rule, or a wider one: on the definition (`read_widens` in `frappe_backend.py`: the scope reaches further, a hidden field goes away, a grant on the field's entity or a holder gains read, a grant on a child entity goes away) and on the engine's rules (`role_gives_first_read`, read only at plan: a hidden field that had no place on the type withholds the grant until the field is added). Steps that give nothing new pass; every undo runs. Own records to the whole company counts as wider.
+- M2: the list now names workflow labels, a stage's editing lock, a transition's guards, approval, people to notify, kind and Arabic action name; a role's labels, function, home view, admin mark, chat restriction, the right to approve and the rights a masked grant drops; option labels; every no-write kind. The test walks the Blueprint schema from its root, so a new setting fails until classified. Whether an unenforced guard or approval must be refused like the field rule is a founders' question (Q-961 names two kinds only); not decided here.
+- Lows: 1 (a malformed rule is refused, an older site holding one is not stuck), 5 (a child field rule is always refused), 6 (preview and a limited role as reader now tested), 7 (README). Lows 2, 3 and 4 go to slice D2.
+- Tests: the new file 27 passed; test_bpl_033_*.py with test_bpl_027 offline 567 passed, 33 skipped (bench); both conformance suites 385 passed each; eight breakages in one scratch copy, all red. No bench run (CI runs it).

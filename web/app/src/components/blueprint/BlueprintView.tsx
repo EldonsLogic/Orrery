@@ -41,7 +41,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
+export function BlueprintDocument({ view, proposal, origins, locale, decide, canDecide = false, fromAnswers = false, practice, after }: { view: View; proposal?: ProposalView | null; origins?: ReactNode; locale: string; decide?: DecisionPort; canDecide?: boolean; /** The plan was written from the owner's interview answers (WEB-062). */ fromAnswers?: boolean; /** The online demo: the practice company, under the bar, which then says whose it is. */ practice?: ReactNode; /** Closes the document: where to go once it is read. */ after?: ReactNode }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -268,8 +268,10 @@ export function BlueprintDocument({ view, proposal, origins, locale, decide, can
         </div>
         <p className={styles.intro}>{t(view.scope === 'all' ? (view.badges.draft ? 'introDraft' : 'intro') : 'introDept')}</p>
         <div className={styles.journey}>
+          {practice ? <p className={styles.barOf}><Icon name="statusOpen" /> {t('bar.real')}</p> : null}
           {/* After the owner's approval of an interview plan nothing has been built or started (WEB-062). */}
           <ProgressMarks buildState={view.buildState} size={20} started={!(fromAnswers && view.buildState === 'owner_approved')} />
+          {practice}
         </div>
         {p ? (
           <dl className={styles.summary}>

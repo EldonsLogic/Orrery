@@ -30,8 +30,9 @@ from typing import Callable
 
 from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
 
-from .approval import (ROLL_BACK, accountant_boundary, action_statement, approval_refusal, approval_statement,
-                       derive_id as _derive_id, founder_rollback, schedule_id as _schedule_id)
+from .approval import (ROLL_BACK, TENANT_RE, accountant_boundary, action_statement, approval_refusal,
+                       approval_statement, derive_id as _derive_id, founder_rollback, mover_id,
+                       schedule_id as _schedule_id)
 from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
@@ -44,7 +45,6 @@ MIN_CANARY_SECONDS = 86400
 MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
-TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 # Mover refusal codes that may end a roll-back tenant `rollback_blocked` (final) when marked permanent: target causes
 # only (ADR-0093 section 6: target not allowed, or the version the tenant is on does not allow going back to it). Every
@@ -364,7 +364,8 @@ class UpgradeScheduler:
             held_from, was = s["heldFrom"], {"heldFor": s["holdReason"]}
         audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff",
                                     **was)
-        s.update(holdReason="staff", heldFrom=held_from, stoppedAt=_stamp(self.clock()), seq=seq + 1)
+        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1,
+                 stoppedAt=max(_stamp(self.clock()), s.get("stoppedAt") or ""))  # never earlier than a stop before it
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     @_closed
@@ -396,16 +397,51 @@ class UpgradeScheduler:
             return fp
         _check(s.get("heldFrom") != "rolling_back", "PU-020")  # a held roll-back is released, not re-approved
         self._no_other_open(s)  # a completed schedule is not reopened over a newer open one
+        # this stop is later than every completed schedule, also when the clock was set back (`stopped_after`)
+        newest = _port("PU-031", lambda: max(["", *(d["createdAt"] for c in COHORTS if (
+            d := self.store.last_completed(s["countryCode"], c)))]))
         statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
                                                                  reasonRef=reason_ref, approvalRef=approval_ref))
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
-        s.update(seq=seq + 1, stoppedAt=_stamp(self.clock()),
-                 rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                           "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
-                           "statementDigest": statement})
+        s.update(seq=seq + 1, stoppedAt=max(_stamp(self.clock()), newest),
+                 rollback=self._approval(request_id, actor, step_up, reason_ref, approval_ref, statement))
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    @staticmethod
+    def _approval(request_id, actor, step_up, reason_ref, approval_ref, statement) -> dict:
+        return {"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
+                "stepUpRef": step_up["ref"], "reasonRef": reason_ref, "requestId": request_id,
+                "statementDigest": statement}
+
+    @_closed
+    def approve_rollback_again(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict,
+                               reason_ref: str, approval_ref: str) -> dict:
+        """Another founder approves the rest of a running roll-back, when the founder who approved it is no longer one
+        (Q-947): fresh step-up and written reason, as for `rollback`. The new approval replaces the stored one for the
+        companies that are still to move. An approval that still counts is not replaced (`PU-020`), and a missing or
+        changed one is not repaired (`PU-013`). A held roll-back stays held until a founder releases it."""
+        s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "rollback_again",
+                                   {"reasonRef": reason_ref, "approvalRef": approval_ref},
+                                   ("rolling_back", "held"), lambda s: self._founder(actor))
+        if s is None:
+            return fp
+        _check(s["state"] == "rolling_back" or s["heldFrom"] == "rolling_back", "PU-020")
+        code = _port("PU-031", approval_refusal, s, schedule_id, stepups=self.stepups, trusted=self.trusted)
+        _check(code is not None, "PU-020")
+        _check(code == "approval_invalid", "PU-013")
+        statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
+                                                                 reasonRef=reason_ref, approvalRef=approval_ref))
+        old, seq = s["rollback"], s["seq"]
+        audit_id = self._transition(s, request_id, actor, s["state"], "rollback_again", reasonRef=reason_ref,
+                                    approvalRef=approval_ref,
+                                    replaces={"approvalRef": old["ref"], "approvedBy": old["approvedBy"]})
+        for m in s["moves"].values():
+            if m["status"] in ROLL_BACK and "rollbackAttempt" in m:
+                m["rollbackAttempt"] += 1  # the registry keeps the earlier request id for the earlier approval
+        s.update(seq=seq + 1, rollback=self._approval(request_id, actor, step_up, reason_ref, approval_ref, statement))
+        return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------
     @_closed
@@ -447,7 +483,7 @@ class UpgradeScheduler:
 
     @staticmethod
     def _mover_id(s, tenant, direction, attempt):
-        return "pinmove:" + _derive_id(f"{s['id']}\n{tenant}\n{attempt}", direction)
+        return mover_id(s["id"], tenant, attempt, direction)
 
     def _forward_step(self, s, request_id, actor, ids, moved):
         country = s["countryCode"]
@@ -496,7 +532,7 @@ class UpgradeScheduler:
                 failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved, end)
                 if failed:
                     rec = s["moves"].get(tenant) or {}
-                    flag = {"permanent": rec["permanent"]} if failed == "move_failed" and "permanent" in rec else {}
+                    flag = {k: rec[k] for k in ("permanent", "refusalCode") if failed == "move_failed" and k in rec}
                     return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant, **flag)
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
@@ -565,7 +601,7 @@ class UpgradeScheduler:
     def _rows_ok(rows, country, cohort) -> bool:
         if not isinstance(rows, list):
             return False
-        ok = all(isinstance(r, dict) and isinstance(r.get("tenantId"), str) and TENANT_RE.match(r["tenantId"])
+        ok = all(isinstance(r, dict) and isinstance(r.get("tenantId"), str) and TENANT_RE.fullmatch(r["tenantId"])
                  and r.get("countryCode") == country and r.get("cohort") == cohort for r in rows)
         return ok and len({r["tenantId"] for r in rows}) == len(rows)
 
@@ -611,15 +647,7 @@ class UpgradeScheduler:
         self._save(s)  # from here the mover may be called: a record that says so is rolled back like any other
         if self.clock() >= end:  # this save ran past the window: the mover is still not called
             return self._abort_move(s, request_id, actor, tenant, m, before, ids, cohort)
-        try:
-            r = self.mover.check_upgrade(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant,
-                                         country=s["countryCode"], target_version=s["targetVersion"],
-                                         content_digest=s["contentDigest"], publish_id=s["publishId"],
-                                         schedule_ref=s["id"], actor=_who(actor),
-                                         approval=accountant_boundary(s),
-                                         expected_version=m["fromVersion"])  # compare-and-set (CMP-047)
-        except Exception:
-            r = None
+        r = self._forward_call(self.mover.check_upgrade, s, actor, tenant, m)
         s["moves"][tenant].pop("prior", None)
         landed = self.clock()  # the mover has answered: the pin landed no later than now (soak is counted from here)
         status = r.get("status") if isinstance(r, dict) else None
@@ -642,15 +670,26 @@ class UpgradeScheduler:
                     entry["confirmed"] = True
                     moved.append(tenant)
             return None
-        if r is None or (before is not None and before["status"] in ("moving", "unknown")):
-            # unknown: may have moved, so it is rolled back. A refusal on a same-id retry of an ambiguous record says
-            # nothing about the earlier attempt (the registry can refuse before it looks up the replay), so it stays
-            # unknown and a roll-back reads the pin.
+        permanent, refusal_code = _refusal(r)
+        if status != "refused" or (before is not None and before["status"] in ("moving", "unknown")):
+            # unknown: may have moved, so it is rolled back. So may an answer that is neither a move nor a refusal. A
+            # refusal on a same-id retry of an ambiguous record says nothing about the earlier attempt (the registry
+            # can refuse before it looks up the replay), so it stays unknown and a roll-back asks the registry.
             entry["status"] = "unknown"
         else:
-            permanent, refusal_code = _refusal(r)
             entry.update(status="failed", permanent=permanent, refusalCode=refusal_code)
         return "move_failed"
+
+    def _forward_call(self, call, s, actor, tenant, m):
+        """The one forward request of this attempt, for the mover's `check_upgrade` or `cancel_upgrade`; None when it
+        gave no answer. `expected_version` makes the move a compare-and-set (CMP-047)."""
+        try:
+            return call(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant, country=s["countryCode"],
+                        target_version=s["targetVersion"], content_digest=s["contentDigest"],
+                        publish_id=s["publishId"], schedule_ref=s["id"], actor=_who(actor),
+                        approval=accountant_boundary(s), expected_version=m["fromVersion"])
+        except Exception:
+            return None
 
     def _abort_move(self, s, request_id, actor, tenant, m, before, ids, cohort):
         """The window ended before the mover was called: restore the tenant's earlier record and audit it."""
@@ -689,21 +728,23 @@ class UpgradeScheduler:
             self._save(s)
 
     def _roll_back_step(self, s, request_id, actor, ids, moved):
-        """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
-        something else moved it) or rollback_blocked (the earlier version is no longer allowed, the mover refused
-        permanently for a target cause, ROLLBACK_BLOCKING_CODES, or the earlier version does not allow the company's
-        own settings, ROLLBACK_SETTINGS_CODE: it stays on the target and is named, the others go back). Any other refusal or a lost answer holds the schedule, so a roll-back never retries without a
-        person (a founder's release resumes it).
+        """Each tenant ends rolled_back, cancelled (its forward move never happened), rollback_superseded (its pin is
+        on neither version, or it has no pin: something else moved it) or rollback_blocked (the earlier version is no
+        longer allowed, the mover refused permanently for a target cause, ROLLBACK_BLOCKING_CODES, or the earlier
+        version does not allow the company's own settings, ROLLBACK_SETTINGS_CODE: it stays on the target and is
+        named, the others go back). Any other refusal or a lost answer holds the schedule, so a roll-back never
+        retries without a person (a founder's release resumes it).
         The schedule ends rolled_back, or rollback_blocked (final, visible) when any company of the market is still on
         the target, also one that this schedule never moved, such as a first pin (`_left_on_target`).
-        A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
-        target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6).
+        A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until the registry has settled
+        that request: landed, or cancelled for good. Without its answer the schedule holds rollback_outcome_unknown
+        (ADR-0093 section 6).
         Tenants with a confirmed forward outcome come first, and a tenant that only holds (outcome unknown or pin
         unreadable) does not use a batch slot, so an unresolved tenant never keeps a confirmed one from rolling back
         (Sam #527 Low)."""
         todo = sorted((t for t, m in s["moves"].items() if m["status"] in ROLL_BACK),
                       key=lambda t: (s["moves"][t]["status"] in ("moving", "unknown"), t))
-        allowed, failed, outcome_unknown, acted = {}, False, [], 0
+        allowed, failed, refusals, outcome_unknown, acted = {}, False, {}, [], 0
         for tenant in todo:
             if acted >= self.batch:
                 break
@@ -717,24 +758,35 @@ class UpgradeScheduler:
                 allowed[back_to] = hit is not None
             pin_known = False
             if m["status"] in ("moving", "unknown"):
-                # the forward outcome was never confirmed (a lost answer, or a `sent` record whose abort failed) and
-                # the forward call may still be in flight. Only a pin read on the target is a fact (the move landed:
-                # rolled back or blocked below). Any other pin can still change, and the mover port has no query or
-                # cancel by request id (CMP-047), so the tenant is neither rolled back, superseded nor blocked: the
-                # schedule holds for a founder, whether or not the earlier version is still allowed (Sam #527 Medium).
-                try:
-                    pin = self.mover.current_version(tenant, s["countryCode"])
-                except Exception:
-                    pin = UNREAD
-                if pin is UNREAD or not (pin is None or isinstance(pin, str)):
-                    failed = True  # unreadable: hold (`rollback_failed`), a release retries the read
-                    continue
-                if pin != s["targetVersion"]:
+                # The forward call may have moved the pin, or may still be on its way. The registry settles it, and a
+                # cancelled request can never land later, so what follows is a fact. No answer: a founder decides.
+                r = self._forward_call(self.mover.cancel_upgrade, s, actor, tenant, m)
+                settled = r.get("status") if isinstance(r, dict) else None
+                if settled == "landed":
+                    m["status"] = "moved"
+                elif settled == "cancelled":
+                    try:
+                        pin = self.mover.current_version(tenant, s["countryCode"])
+                    except Exception:
+                        pin = UNREAD
+                    if pin is UNREAD or not (pin is None or isinstance(pin, str)):
+                        failed = True  # unreadable: hold (`rollback_failed`), a release retries the read
+                        continue
+                    if pin == back_to:
+                        audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move_cancelled", attempt,
+                                                      fromVersion=back_to, toVersion=s["targetVersion"])
+                        ids.append(audit_id)
+                        m.update(status="cancelled", rollbackAuditId=audit_id)
+                        acted += 1
+                        continue
+                    pin_known = True
+                else:
                     outcome_unknown.append(tenant)
+                    refusals[tenant] = _refusal(r)[1]  # why there is no answer: an outage, or a wrong service name
                     continue
-                pin_known = True
             acted += 1  # from here the tenant ends a state or the mover is called
-            if not allowed[back_to]:
+            m.pop("refusalCode", None)  # of an earlier try
+            if not allowed[back_to] and not (pin_known and pin != s["targetVersion"]):  # never "blocked" off the target
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,
                                               reasonCode="rollback_target_not_allowed")
@@ -766,26 +818,27 @@ class UpgradeScheduler:
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None
-            if status in DONE:  # current: the pin is already on the earlier version (the move never landed)
+            refusal_code = _refusal(r)[1]
+            if status in DONE:  # current: the pin is already on the earlier version
                 m.update(status="rolled_back", rollbackAuditId=audit_id)
                 moved.append(tenant)
             elif _blocked_reason(r):
                 # a target cause that no fix can change, or the company's own settings: the tenant ends blocked
                 # (audited, final) and never keeps the others or the market waiting
-                refusal_code = _refusal(r)[1]
                 blocked_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                                 fromVersion=s["targetVersion"], toVersion=back_to,
                                                 reasonCode=_blocked_reason(r), refusalCode=refusal_code)
                 ids.append(blocked_id)
                 m.update(status="rollback_blocked", rollbackAuditId=blocked_id, refusalCode=refusal_code)
             else:
-                m.update(status="rollback_unknown" if r is None else "rollback_failed", rollbackAuditId=audit_id,
-                         refusalCode=_refusal(r)[1])
-                failed = True
+                m.update(status="rollback_failed" if status == "refused" else "rollback_unknown",
+                         rollbackAuditId=audit_id, refusalCode=refusal_code)
+                failed, refusals[tenant] = True, refusal_code
         if outcome_unknown:  # a founder reconciles with the registry; nothing is recorded as a fact before that
-            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown)
+            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown,
+                                   refusalCodes=refusals)
         if failed:
-            return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
+            return self._auto_hold(s, request_id, actor, "rollback_failed", ids, refusalCodes=refusals)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):
             self._left_on_target(s, request_id, actor, ids)
             blocked = s["leftOnTarget"] or any(m["status"] == "rollback_blocked" for m in s["moves"].values())
@@ -798,7 +851,7 @@ class UpgradeScheduler:
         its own audit entry: a company that got its first pin from this pack, or that another schedule moved. One that
         ended `rollback_blocked` has its entry already. Without a clear answer nothing ends (`PU-031`)."""
         on = _port("PU-031", self.registry.companies_on, s["countryCode"], s["targetVersion"], s["contentDigest"])
-        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.match(t) for t in on), "PU-031")
+        _check(isinstance(on, list) and all(isinstance(t, str) and TENANT_RE.fullmatch(t) for t in on), "PU-031")
         s["leftOnTarget"] = {}
         for tenant in sorted(on):
             if s["moves"].get(tenant, {}).get("status") != "rollback_blocked":

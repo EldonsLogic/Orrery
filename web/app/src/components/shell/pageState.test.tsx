@@ -15,8 +15,10 @@ import { Providers } from '../Providers';
 import { DocumentTemplatesEditor } from '../settings/documents/DocumentTemplatesScreen';
 import { FactoryScreen } from '../factory/FactoryScreen';
 import { ConsoleProvider } from '../console/ConsoleProvider';
+import { TenantList } from '../console/TenantList';
 import { TryPlanPage } from '../../approval/TryPlanPage';
 import { FIXTURE_NOW } from '../../console/fixture';
+import { placeholderPort } from '../../console/port';
 import { DemoGate } from '../../demo/DemoArea';
 import { fixturePort } from '../../factory/port';
 import { DEFAULT_TEMPLATES, LoadRefused, createFakeDocumentTemplatesPort, type DocumentTemplatesPort } from '../../settings/documents/port';
@@ -69,6 +71,8 @@ describe('screens that stand in for a page (QA-014)', () => {
     expect(stateOf(<PracticeStates answer={null} retry={reset} />)).toBe('loading');
     expect(stateOf(<PracticeStates answer={{ kind: 'signedOut' }} retry={reset} />)).toBe('signed-out');
     expect(stateOf(<PracticeStates answer={{ kind: 'error' } as never} retry={reset} />)).toBe('error');
+    expect(stateOf(<PracticeStates answer={{ kind: 'notApproved' }} retry={reset} />)).toBe('error');
+    expect(stateOf(<PracticeState state={{ kind: 'notApproved' }} retry={reset} />)).toBe('error');
     expect(stateOf(<PracticeState state={{ kind: 'loading' }} retry={reset} />)).toBe('loading');
     expect(stateOf(<PracticeState state={{ kind: 'error' } as never} retry={reset} />)).toBe('error');
   });
@@ -122,6 +126,20 @@ describe('screens that stand in for a page once an answer came (QA-014)', () => 
     const port = { ...fixturePort, list: async () => ({ ok: false as const, code: 'unavailable' }) } as typeof fixturePort;
     const host = await drawn(<ConsoleProvider claims={claims} currentSessionVersion={1} assumeAudited now={FIXTURE_NOW}><FactoryScreen port={port} /></ConsoleProvider>);
     expect(marksOf(host)).toEqual(['error']);
+  });
+  it('the console pages keep their title while the view is being recorded, and when it was not or the person may not look', async () => {
+    const claims = { realm: 'staff' as const, staffId: 'staff-fixture-1', roles: ['owner'], mfaSatisfied: true, sessionVersion: 1 };
+    const c = messages.en.console;
+    for (const [screen, title] of [[<TenantList key="t" />, c.tenants.title], [<PackPublishScreen key="p" />, c.packs.title]] as const) {
+      for (const [mark, view] of [['loading', () => new Promise<never>(() => {})], ['error', async () => { throw new Error('x'); }]] as const) {
+        const port = { ...placeholderPort, auditView: view };
+        const host = await drawn(<ConsoleProvider claims={claims} currentSessionVersion={1} port={port} now={FIXTURE_NOW}>{screen}</ConsoleProvider>);
+        expect([marksOf(host), [...host.querySelectorAll('h1')].map((h) => h.textContent)]).toEqual([[mark], [title]]);
+        expect(host.querySelector('table, li')).toBeNull(); // the title only, no data
+      }
+    }
+    const host = await drawn(<ConsoleProvider claims={{ ...claims, roles: ['support'] }} currentSessionVersion={1} assumeAudited now={FIXTURE_NOW}><PackPublishScreen /></ConsoleProvider>);
+    expect([marksOf(host), host.querySelector('h1')?.textContent]).toEqual([['error'], c.packs.title]);
   });
   it.each([['session', 'signed-out'], ['failed', 'error']] as const)('the document templates, answer "%s": %s', async (code, mark) => {
     const port: DocumentTemplatesPort = { ...createFakeDocumentTemplatesPort(), load: async () => { throw code === 'session' ? new LoadRefused('session') : new Error('x'); } };

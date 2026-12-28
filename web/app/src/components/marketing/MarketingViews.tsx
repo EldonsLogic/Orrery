@@ -45,7 +45,7 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
 export function SectionTabs({ current, record }: { current: Section; record?: boolean }) {
   const { t } = useText();
   return (
-    <nav aria-label={t('nav.label')} className={styles.tabs}>
+    <nav aria-label={t('nav.label')} className={`${styles.tabs} ${own.sections}`}>
       {sections.map(([id, href]) => (
         <Link key={id} href={href} className={styles.tab} aria-current={id === current ? (record ? 'true' : 'page') : undefined}>
           {t(`nav.${id}`)}
@@ -72,7 +72,7 @@ function Channels({ campaign }: { campaign: Campaign }) {
   const { t } = useText();
   const on = (['messaging', 'email'] as const).filter((c) => campaign[c]);
   if (on.length === 0) return <span className={styles.muted}>{t('campaigns.noChannel')}</span>;
-  return <>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</>;
+  return <span className={own.marks}>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</span>;
 }
 
 export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readonly Campaign[] }) {
@@ -82,6 +82,7 @@ export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readon
     <Frame section="campaigns" title={t('campaigns.title')} subtitle={t('sampleNotice')}>
       <Alert tone="info">{t('campaigns.approvalNotice')}</Alert>
       <Table
+        className={styles.fit}
         caption={t('campaigns.title')}
         captionHidden
         columns={[
@@ -102,7 +103,7 @@ function Section({ id, title, items }: { id: string; title: string; items: Reado
   return (
     <Card as="section" aria-labelledby={id}>
       <h2 id={id} className={styles.heading}>{title}</h2>
-      <dl className={styles.fields}>
+      <dl className={own.facts}>
         {items.map(([key, value]) => (
           <div key={key} className={styles.field}>
             <dt className={styles.muted}>{t(`fields.${key}`)}</dt>

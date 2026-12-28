@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button } from '../../ui';
 import { useConsole } from '../console/ConsoleProvider';
@@ -15,7 +15,7 @@ import { PackDetail } from './PackDetail';
 import styles from './PackPublish.module.css';
 
 /**
- * Staff screen for publishing country pack versions (WEB-050). Shows nothing until the view audit resolved and nothing for
+ * Staff screen for publishing country pack versions (WEB-050). Shows no data until the view audit resolved and none to
  * a session without the staff view permission (it reuses the factory view permission until a pack-specific one is
  * decided, Q-470). The default port is the in-memory fake: no backend.
  */
@@ -53,8 +53,15 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
   }, [allowed, gate, loader]);
 
   if (session.status !== 'ready') return null;
-  if (!allowed) return <Alert tone="danger" title={t('noAccess.title')}><span hidden data-page-state="error" />{t('noAccess.body')}</Alert>;
-  if (gate !== 'ok') return <AuditGate state={gate} />;
+  // The title stays in every state, so the page always says where the person is.
+  const page = (content: ReactNode) => (
+    <section className={styles.screen} aria-labelledby="packs-h">
+      <h1 id="packs-h" ref={title} tabIndex={-1}>{t('title')}</h1>
+      {content}
+    </section>
+  );
+  if (!allowed) return page(<Alert tone="danger" title={t('noAccess.title')}><span hidden data-page-state="error" />{t('noAccess.body')}</Alert>);
+  if (gate !== 'ok') return page(<AuditGate state={gate} />);
 
   const body = () => {
     if (load === 'loading') return <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>;
@@ -107,12 +114,11 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
     );
   };
 
-  return (
-    <section className={styles.screen} aria-labelledby="packs-h">
-      <h1 id="packs-h" ref={title} tabIndex={-1}>{t('title')}</h1>
+  return page(
+    <>
       <p>{t('intro')}</p>
       <Alert tone="info">{t('sampleNote')}</Alert>
       {body()}
-    </section>
+    </>,
   );
 }

@@ -121,6 +121,8 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
       expect(out).toMatch(new RegExp(`href="/marketing/campaigns/${c.id}/?"`));
     }
     expect(out).toContain(t.campaigns.approvalNotice);
+    // On a phone the status column stands inside the frame (WEB-029): the list takes the fitted table of the CRM screens.
+    expect(out).toMatch(/class="[^"]*\bfit\b|class="[^"]*_fit_/);
   });
   it('shows a campaign with its templates, open tracking off, and says when it has no messages', () => {
     const both = render(locale, <CampaignRecord allowed id="cmp-1" />);

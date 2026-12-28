@@ -125,7 +125,12 @@ def install_fields(fm: Any) -> None:
         held = meta.get_field(row["fieldname"])
         if held is None:
             raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} is missing after install")
-        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only"):
+        # create_custom_fields(update=True) writes print_hide and reqd from the row but leaves a property
+        # the row does not name as it was: the ones that change who may set or see an answer, or fill it,
+        # are checked too, and a difference must be corrected on the field itself (#1160 review Low b).
+        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only", "print_hide",
+                    "reqd", "permlevel", "fetch_from", "depends_on", "read_only_depends_on", "set_only_once",
+                    "ignore_user_permissions"):
             if (getattr(held, key, None) or 0) != (row.get(key) or 0):
                 raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has a different {key}")
         if getattr(held, "default", None) is not None:  # "" too: see field_definitions
@@ -240,6 +245,8 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     billing = _address_in_uae(fm, _get_attr_or_key(doc, "customer_address"))
     delivery = _address_in_uae(fm, _get_attr_or_key(doc, "shipping_address_name"))
     for field in ANSWER_FIELDS:  # the buyer's answer first: the reverse-charge default rests on it
+        if not _has_field(doc, field):
+            continue  # not installed yet (its patch has not run): never read or set; its letter stays as stored
         current = _raw(doc, field)
         if restart:
             current, source[field] = "", _NOBODY
@@ -270,8 +277,9 @@ def _before(doc: Any) -> Any:
 
 
 def _keep_stored_source(doc: Any) -> None:
-    """Every save that skips the defaults stores the record it found, never the one it carries."""
-    if _has_fields(doc):
+    """Every save that skips the defaults stores the record it found, never the one it carries; also
+    while another field is not installed yet (#1160 review M1)."""
+    if _has_field(doc, SOURCE_FIELD):
         before = _before(doc)
         _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
 
@@ -348,8 +356,12 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         _keep_stored_source(doc)
         return
-    if not _has_fields(doc):
-        return  # refused at posting
+    if not _has_field(doc, SOURCE_FIELD):
+        # No column for the record of who answered (the first patch not run, or failed half way): a
+        # suggestion would later read as a person's answer, so nothing is filled. Refused at posting.
+        return
+    # Also while an answer field is not installed yet (a later patch not run): the installed answers
+    # are handled as always and the record keeps who gave them (#1160 review M1); posting is refused.
     _apply_defaults(fm, doc, fill=docstatus == 0)
     if docstatus == 0:
         _warn_if_late(fm, doc)
@@ -357,10 +369,12 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
 
 
 def _has_fields(doc: Any) -> bool:
+    return all(_has_field(doc, field) for field in INSTALLED_FIELDS)
+
+
+def _has_field(doc: Any, field: str) -> bool:
     meta = getattr(doc, "meta", None)
-    if meta is None:
-        return isinstance(doc, dict) and all(field in doc for field in INSTALLED_FIELDS)
-    return all(meta.has_field(field) for field in INSTALLED_FIELDS)
+    return isinstance(doc, dict) and field in doc if meta is None else bool(meta.has_field(field))
 
 
 def _as_date(value: Any) -> date | None:

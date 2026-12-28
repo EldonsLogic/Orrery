@@ -47,3 +47,14 @@ Unknown.
 ## Next step
 - CMP-046: ADR-0142 point 8 (party facts copied at posting, read with the reader's rights).
 - The UAE tax lawyer: the wording Art. 29(7) asks for.
+
+## Advisor (added in fix round 1)
+- "advisor consulted" above names no model: the advisor was Claude Opus 5.5 (the advisor setting on our side). Fix round 1 also used the advisor, Claude Opus 5.5.
+
+## Fix round 1 (review round 1 on PR #1160, 2026-12-29)
+- Medium 1 (a draft saved between the code and the second patch lost who answered): `fill_defaults` no longer returns when any field is missing. It returns only without the record's own column; otherwise `_apply_defaults` handles every installed answer and leaves a missing one's letter as stored ("nobody"). `_keep_stored_source` stores the found record whenever that column exists. New helper `_has_field`, the same as on the stacked branch for point 8. Posting stays refused while any field is missing. Tests: class `TestHalfInstalled` (answers and records saved before the patch, a sent record, a record of the wrong length, notes and other companies, no record column, a sent sixth answer, posting refused).
+- Low a: `docs/compliance/uae-tax-invoice.md` says again that a sale under the scheme left at `No` can print as an ordinary tax invoice with the VAT amount.
+- Low b: `install_fields` also checks `print_hide`, `reqd`, `permlevel`, `fetch_from`, `depends_on`, `read_only_depends_on`, `set_only_once` and `ignore_user_permissions`.
+- Low c: a test that a sixth answer beside a five-letter record counts as a person's.
+- Question 2 (a changed customer gives `No`): not changed; see ADR-0182 point 3.
+- New: [ADR-0182](../decisions/ADR-0182-uae-profit-margin-question-built-early.md) (Proposed, approved by nobody yet), the five points for the founders.

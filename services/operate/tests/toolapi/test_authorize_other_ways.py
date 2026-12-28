@@ -285,8 +285,9 @@ def search_and_feed(w, tools, held, eid, kept):
     user = "-".join(held)
     for f in texts:
         record = Record("t-a", eid, "R", owner=user, places=("main_warehouse",), title_field=f, title="Harbour")
-        rights = FeedRights(lambda tenant: w.plans["t-a"], lambda *asked: record)
-        note = SimpleNamespace(entity=eid, kind="item_updated", ref_id="R", params={"name": "Harbour"})
+        rights = FeedRights(lambda tenant: w.plans["t-a"], lambda *asked: record,
+                            agent=lambda *asked: None, admins_of=lambda tenant: ())
+        note = SimpleNamespace(surface="orders", entity=eid, kind="item_updated", ref_id="R", params={"name": "Harbour"})
         shown_name = rights.authorize(FeedPerson("t-a", user, tuple(held), "s1"), note)
         assert shown_name == (frozenset() if f in kept else {"name"}), (held, eid, f)
 

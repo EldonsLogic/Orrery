@@ -311,9 +311,9 @@ class LateRowsTests(Case):
                 s.late_rows()
             self.assertEqual((s.state, preauth.late_rows()), ("serving", 0))  # it holds `tenant` rows only
             late.unlink()
-        late.touch()
+        late.touch()  # 0644: not one TX10 made (slice 3)
         s = self.restart(s)
-        self.assertEqual(s.reason, "late_file_present")
+        self.assertEqual(s.reason, "late_file_not_ours")
         self.assertRaises(SpoolError, s.late_rows)
 
     def test_in_which_states(self) -> None:

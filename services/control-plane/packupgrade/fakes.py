@@ -6,6 +6,7 @@ from collections import ChainMap
 
 from packpublish.canon import canonical, semver
 
+from .approval import open_schedule_refusal
 from .ports import StoreConflict
 
 
@@ -87,6 +88,7 @@ class FakeStepUps:
 
     def __init__(self):
         self.refs, self.boom, self.used, self.issued = {}, False, {}, {}
+        self.left = set()  # people the identity service has removed: they spend nothing new, what they spent stays
 
     def add(self, ref, subject, auth_time, statement=None):
         """`statement`: the digest bound into the challenge when the step-up was issued (the real verifier always
@@ -99,7 +101,7 @@ class FakeStepUps:
         if self.boom:
             raise OSError("identity down")
         hit = self.refs.get(ref)
-        return hit[1] if hit is not None and hit[0] == subject else None
+        return hit[1] if hit is not None and hit[0] == subject and subject not in self.left else None
 
     def consume(self, ref, subject, statement):
         """Single use: the first statement a verified step-up is used for is the only one it can ever approve
@@ -113,6 +115,8 @@ class FakeStepUps:
             return False  # the step-up approves only the statement it was issued for, and stays unspent
         if ref in self.used:
             return self.used[ref] == statement
+        if subject in self.left:
+            return False
         self.used[ref] = statement
         return True
 
@@ -129,6 +133,7 @@ class FakePinMover:
     def __init__(self, pins: dict):
         self.pins, self.fail, self.boom, self.boom_after = dict(pins), set(), False, set()
         self.calls, self.done, self.moves_applied, self.seq, self.disallowed = [], {}, 0, {}, set()
+        self.cancel_down = set()  # tenants for whom the registry cannot say what became of a forward request
 
     def current_version(self, tenant_id, country):
         return self.pins.get(tenant_id)
@@ -167,6 +172,15 @@ class FakePinMover:
         return self._run(request_id, tenant_id, "upgrade", target_version, expected_version, scheduleRef=schedule_ref,
                          approval=copy.deepcopy(approval),
                          country=country, contentDigest=content_digest, publishId=publish_id, actor=actor)
+
+    def cancel_upgrade(self, request_id, **call):
+        self.calls.append({"op": "cancel", "requestId": request_id, "tenantId": call["tenant_id"]})
+        if self.boom or call["tenant_id"] in self.cancel_down:
+            raise OSError("registry down")
+        if self.done.get(request_id, {}).get("status") == "moved":
+            return {**self.done[request_id], "status": "landed"}
+        self.done[request_id] = {"status": "refused", "code": "request_cancelled", "permanent": True}
+        return {"status": "cancelled", "auditId": "audit:cancel"}
 
     def rollback(self, request_id, *, tenant_id, country, to_version, expected_version, schedule_ref, approval, actor):
         return self._run(request_id, tenant_id, "rollback", to_version, expected=expected_version,
@@ -227,11 +241,14 @@ class FakeRepoPacks:
 
 class FakePinStore:
     """Registry rows, current pins and floors with compare-and-set writes. `on_commit` / `on_put_row` run once just
-    before a write (something else commits first); `lose_answer` applies a pin commit then raises."""
+    before a write (something else commits first); `lose_answer` applies a pin commit then raises. `schedules` is the
+    schedule store that shares its transactions."""
 
     def __init__(self):
         self.rows, self.pins, self.floors, self.requests, self.commits = {}, {}, {}, {}, 0
+        self.history, self.schedules = {}, None
         self.uses, self.schedule_moves = set(), {}  # approval uses and forward moves, stored with their pin move
+        self.events, self.on_put_request, self.lose_request, self.fail_request = [], None, False, False
         self.on_commit = self.on_put_row = None
         self.lose_answer = self.fail_commit = self.fail_reads_after_commit = self.commit_tried = False
         self.lose_put = self.fail_put = self.fail_reads_after_put = self.put_tried = False
@@ -246,6 +263,9 @@ class FakePinStore:
 
     def get_pin(self, tenant_id, country):
         return copy.deepcopy(self.pins.get((tenant_id, country)))
+
+    def pin_history(self, tenant_id, country):
+        return copy.deepcopy(self.history.get((tenant_id, country), []))
 
     def get_floor(self, country, key_env):
         if self.fail_reads_after_put and self.put_tried:
@@ -268,7 +288,11 @@ class FakePinStore:
             "changedBy": {"actorKind": "service", "subject": "svc:seed", "tokenId": "tok:seed"},
             "approval": {"kind": "accountant_boundary", "ref": "appr:seed", "scheduleRef": "sched:seed"},
             "changedAt": "2030-01-01T00:00:00Z", "auditId": "audit:seed"}
+        self._remember(tenant_id, country)
         self.rows[(tenant_id, country)]["pinSeq"] = seq
+
+    def _remember(self, tenant_id, country):
+        self.history.setdefault((tenant_id, country), []).append(copy.deepcopy(self.pins[(tenant_id, country)]))
 
     @staticmethod
     def _hook(owner, name):
@@ -284,7 +308,7 @@ class FakePinStore:
         return copy.deepcopy(self.schedule_moves.get(key))
 
     def commit_pin(self, tenant_id, country, expected_row_seq, row, pin, request_id, fingerprint, result,
-                   approval_use=None, schedule_move=None):
+                   approval_use=None, schedule_move=None, event=None, leaves=None):
         self._hook(self, "on_commit")
         self.commit_tried = True
         if self.fail_commit:
@@ -292,14 +316,30 @@ class FakePinStore:
         cur = self.rows.get((tenant_id, country))
         if cur is None or cur["rowSeq"] != expected_row_seq or request_id in self.requests or approval_use in self.uses:
             raise StoreConflict("conflict")
+        open_id = None if leaves is None else self.schedules.open_schedule(country)
+        if open_id is not None and open_schedule_refusal(self.schedules.get_schedule(open_id), leaves):
+            raise StoreConflict("conflict")
         self.uses |= {approval_use} - {None}
         if schedule_move is not None:
             self.schedule_moves[schedule_move[0]] = copy.deepcopy(schedule_move[1])
         self.rows[(tenant_id, country)], self.pins[(tenant_id, country)] = copy.deepcopy(row), copy.deepcopy(pin)
+        self._remember(tenant_id, country)
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+        self.events += [copy.deepcopy(event)] if event else []
         self.commits += 1
         if self.lose_answer:
             self.lose_answer = False
+            raise TimeoutError("lost answer")
+
+    def put_request(self, request_id, fingerprint, result):
+        self._hook(self, "on_put_request")
+        if self.fail_request:
+            raise OSError("store down")
+        if request_id in self.requests:
+            raise StoreConflict("conflict")
+        self.requests[request_id] = (fingerprint, copy.deepcopy(result))
+        if self.lose_request:
+            self.lose_request = False
             raise TimeoutError("lost answer")
 
     def _lost(self):
@@ -307,7 +347,7 @@ class FakePinStore:
             self.lose_put = False
             raise TimeoutError("lost answer")
 
-    def put_row(self, tenant_id, country, expected_row_seq, row):
+    def put_row(self, tenant_id, country, expected_row_seq, row, event=None):
         self._hook(self, "on_put_row")
         if self.fail_put:
             self.put_tried = True  # reads fail from here on (fail_reads_after_put)
@@ -316,6 +356,7 @@ class FakePinStore:
         if (cur["rowSeq"] if cur else 0) != expected_row_seq:
             raise StoreConflict("conflict")
         self.rows[(tenant_id, country)] = copy.deepcopy(row)
+        self.events += [copy.deepcopy(event)] if event else []
         self._lost()
 
     def put_floor(self, country, key_env, expected_floor_seq, floor):

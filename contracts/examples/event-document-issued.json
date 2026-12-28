@@ -1,0 +1,33 @@
+{
+  "event_id": "01J8ZK3V5N7Q9R1T3W5X7Y9Z1B",
+  "type": "document.issued",
+  "schema_version": 1,
+  "occurred_at": "2026-12-02T09:00:00.000Z",
+  "recorded_at": "2026-12-02T09:00:00.000Z",
+  "tenant_id": "t_example",
+  "sequence": 10234,
+  "actor": {
+    "kind": "user",
+    "id": "u_123",
+    "role_ids": [
+      "accountant"
+    ],
+    "on_behalf_of": null
+  },
+  "source": {
+    "service": "erp",
+    "component": "core.sales_invoice@0.1.0",
+    "blueprint_revision": 12
+  },
+  "correlation_id": "req_8841",
+  "subject": {
+    "entity": "sales_invoice",
+    "id": "INV-00017"
+  },
+  "data": {
+    "document_id": "INV-00017",
+    "einvoice_status": "cleared",
+    "posting_date": "2026-11-30"
+  },
+  "data_class": "financial"
+}

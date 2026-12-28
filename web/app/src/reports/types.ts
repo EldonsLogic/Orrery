@@ -26,7 +26,8 @@ export type ResultRow = {
   watermark: number;
 };
 
-export type ReportResult = { report_id: string; labels: Loc; rows: ReadonlyArray<ResultRow> };
+/** `branch`: the name of the one branch the figures are limited to (contract 0.3.0); without it they cover the company. */
+export type ReportResult = { report_id: string; labels: Loc; rows: ReadonlyArray<ResultRow>; branch?: Loc };
 
 /** Refusal codes of the builder (errors.py). Shown as plain sentences by code; the code itself stays internal. */
 export type ReportCode = 'RPT-001' | 'RPT-002' | 'RPT-003' | 'RPT-004' | 'RPT-005' | 'RPT-007';

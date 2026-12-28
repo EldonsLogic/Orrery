@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import unittest
@@ -24,12 +25,15 @@ import test_plt_028_audit_spool_slice4 as s4  # noqa: E402
 from gateway.spool import PlatformOperator, SpoolFile  # noqa: E402
 from gateway.spool import destroy as destroy_mod  # noqa: E402
 from gateway.spool.destroy import DestroyApproval, DestroyRefused, destroy  # noqa: E402
-from gateway.spool.file_guard import files_digest  # noqa: E402
+from gateway.spool.file_guard import file_digests, files_digest, tombstone_suffix  # noqa: E402
 from gateway.spool import retire as retire_mod  # noqa: E402
 from gateway.spool.retire import SpoolPlace, probe, retire_key  # noqa: E402
 
 FIELDS, OK, ADMIN = s4.FIELDS, s4.OK, s4.ADMIN
 BOTH = frozenset({"tenant", "preauth"})
+GONE = tombstone_suffix(base.INSTANCE)  # #1145 L7: what `.destroying` becomes at the end
+DATA = ("spool-tenant.db", "spool-tenant.db-wal", "spool-tenant.db-shm", "spool-late.db", "spool-late.db-wal",
+        "spool-late.db-shm")
 
 
 class Case(s4.Case):
@@ -274,7 +278,8 @@ class DestroyTests(Case):
             report = self.destroy(stream, reports[stream])
             self.assertEqual((report.gone, report.left, report.stopped), (True, [], ""))
             self.assertEqual([f["outcome"] for _, f in self.told], ["started", "files_gone"])
-        self.assertEqual(sorted(os.listdir(self.dir)), ["spool-late.db.lock", "spool-preauth.db.lock",
+        self.assertEqual(sorted(os.listdir(self.dir)), ["spool-late.db.lock", "spool-preauth.db" + GONE,
+                                                        "spool-preauth.db.lock", "spool-tenant.db" + GONE,
                                                         "spool-tenant.db.lock"])
         self.assertFalse(probe([self.place()], key_id="k1").clear)  # the inventory has not recorded the destroy
         done = self.place(destroyed=BOTH)
@@ -359,15 +364,25 @@ class DestroyTests(Case):
         self.failed_pair()
         Path(self.db + ".wt_stopped.store_mismatch").touch()
         report, seen = self.drained(), []
-        unlink, sync = os.unlink, destroy_mod._sync
+        unlink, sync, rename, fsync = os.unlink, destroy_mod._sync, os.rename, os.fsync
+
+        def file_fsync(fd):  # the marker's own data, before its folder (break B04 of the read)
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                seen.append("fsync:" + os.path.basename(os.readlink(f"/proc/self/fd/{fd}")))
+            fsync(fd)
+
         with mock.patch.object(destroy_mod.os, "unlink", lambda n: (seen.append(os.path.basename(n)), unlink(n))), \
+                mock.patch.object(destroy_mod.os, "rename", lambda a, b: (
+                    seen.append(f"{os.path.basename(a)}>{os.path.basename(b)}"), rename(a, b))), \
+                mock.patch.object(destroy_mod.os, "fsync", file_fsync), \
                 mock.patch.object(destroy_mod, "_sync", lambda f: (seen.append("fsync"), sync(f))):
             self.assertTrue(self.destroy("tenant", report).gone)
-        self.assertEqual(seen, ["fsync", "spool-tenant.db", "fsync", "spool-tenant.db-wal", "spool-tenant.db-shm",
+        self.assertEqual(seen, ["fsync:spool-tenant.db.destroying", "fsync", "spool-tenant.db", "fsync",
+                                "spool-tenant.db-wal", "spool-tenant.db-shm",
                                 "spool-tenant.db-journal", "fsync", "spool-late.db", "fsync", "spool-late.db-wal",
                                 "spool-late.db-shm", "spool-late.db-journal", "fsync",
                                 "spool-tenant.db.failed", "spool-tenant.db.wt_stopped.store_mismatch", "fsync",
-                                "spool-tenant.db.destroying", "fsync"])
+                                "spool-tenant.db.destroying>spool-tenant.db" + GONE, "fsync"])
         folder = os.path.join(self.dir, "again")
         os.makedirs(folder)
         self.dir, self.db = folder, os.path.join(folder, "spool-tenant.db")
@@ -379,15 +394,14 @@ class DestroyTests(Case):
         self.assertTrue(os.path.exists(self.db + ".bak"))
 
     def test_gone_only_when_the_last_listing_finds_nothing(self) -> None:
-        """An unlink that says it took but leaves the name (a remote or faulty file system): never "gone"."""
+        """A rename that says it took but leaves the name (a remote or faulty file system): never "gone"."""
         self.failed_pair()
-        report, unlink = self.drained(), os.unlink
+        report = self.drained()
 
-        def sticky(name):
-            if not name.endswith(".destroying"):
-                unlink(name)
+        def sticky(old, new):
+            shutil.copyfile(old, new)
 
-        with mock.patch.object(destroy_mod.os, "unlink", sticky):
+        with mock.patch.object(destroy_mod.os, "rename", sticky):
             first = self.destroy("tenant", report)
         self.assertEqual((first.gone, first.left), (False, ["spool-tenant.db.destroying"]))
         self.assertEqual(self.told[-1][1]["outcome"], "stopped")
@@ -432,9 +446,12 @@ class DestroyTests(Case):
         self.assertEqual(caught.exception.reason, "destroy_files_changed_since_drain")
 
     def test_a_destroy_stopped_at_any_step_is_safe_and_ends_when_run_again(self) -> None:
-        """Each unlink and each fsync of the folder fails in turn: never "gone"; while a name of the file is there the
-        probe refuses the folder, a start refuses and the next run ends it. At the last fsync nothing is left (the
-        end was told, `.destroying` is unlinked): `stopped` says so, and a run then is refused as nothing there."""
+        """Each unlink, each fsync of the folder and the last rename fail in turn: never "gone". While a name of the
+        file is there the probe refuses the folder and a start refuses; so does a run under another approval, a run
+        after a second name was made to any file still there (#1145 M1), and a run with no drain while the main file
+        is there; the next run ends it, with no drain once the main file is gone. At the last fsync nothing is left but
+        the `.destroyed` marker (the end was told): `stopped` says so, a run then is refused as nothing there, and a
+        start of that instance id refuses."""
         step = 0
         while True:
             self.dir = os.path.join(tempfile.mkdtemp(dir=self.dir), "spool")
@@ -452,6 +469,7 @@ class DestroyTests(Case):
                 return call
 
             with mock.patch.object(destroy_mod.os, "unlink", failing(os.unlink)), \
+                    mock.patch.object(destroy_mod.os, "rename", failing(os.rename)), \
                     mock.patch.object(destroy_mod, "_sync", failing(destroy_mod._sync)):
                 try:
                     first = self.destroy("tenant", report)
@@ -461,26 +479,51 @@ class DestroyTests(Case):
             if first is not None and first.gone:
                 break
             left = [n for n in os.listdir(self.dir) if n.startswith(("spool-tenant.db", "spool-late.db"))
-                    and not n.endswith(".lock")]
+                    and not n.endswith((".lock", GONE))]
             with self.subTest(step=step, left=left):
                 self.assertTrue(first is None or first.stopped)
                 if not left:  # the last fsync of the folder: every name is gone, but that it lasts is not known
                     self.assertEqual(first.stopped, "the last fsync of the folder: OSError")
-                    with self.assertRaises(DestroyRefused):
+                    with self.assertRaises(DestroyRefused) as caught:
                         self.destroy("tenant", report)
+                    self.assertEqual(caught.exception.reason, "destroy_nothing_there")
+                    self.start_refused("instance_destroyed")
                     step += 1
                     continue
                 self.assertFalse(probe([self.place(destroyed=BOTH)], key_id="k1").clear)
-                s = SpoolFile.start(self.dir, stream="tenant", instance_id=base.INSTANCE, keys=base.FakeKeys(),
-                                    clock=lambda: base.TS)
-                self.assertNotEqual(s.state, "serving")
-                s.close()
-                again = self.destroy("tenant", report)
-                self.assertEqual((again.gone, again.left), (True, []))
+                self.start_refused()
+                before, main_there = self.names(), os.path.exists(self.db)
+                refusals = [("destroy_approval_differs", dict(drained=report, approval=self.approval(reference="d-9")))]
+                if main_there:
+                    refusals.append(("destroy_no_drain_of_this_file", dict(drained=None)))
+                refusals += [("destroy_file_not_ours", dict(drained=report, link=n)) for n in DATA if n in left]
+                for why, kw in refusals:
+                    if "link" in kw:
+                        os.link(os.path.join(self.dir, kw["link"]), os.path.join(self.dir, "kept"))
+                    with self.assertRaises(DestroyRefused) as caught:
+                        self.destroy("tenant", **{k: v for k, v in kw.items() if k != "link"})
+                    self.assertEqual(caught.exception.reason, why)
+                    if "link" in kw:
+                        os.unlink(os.path.join(self.dir, "kept"))
+                    self.assertEqual(self.names(), before)
+                again = self.destroy("tenant", report if main_there else None)
+                self.assertEqual((again.gone, again.left, again.resumed), (True, [], True))
                 self.assertTrue(probe([self.place(destroyed=frozenset({"tenant"}))], key_id="k9").clear)
             step += 1
             self.assertLess(step, 40)
-        self.assertGreaterEqual(step, 8)  # the marker and its fsync, 7 unlinks, an fsync after each group
+        self.assertGreaterEqual(step, 9)  # the marker's fsync, 7 unlinks, an fsync after each group, the rename
+
+    def start_refused(self, reason: str | None = None) -> None:
+        before = self.names()
+        s = SpoolFile.start(self.dir, stream="tenant", instance_id=base.INSTANCE, keys=base.FakeKeys(),
+                            clock=lambda: base.TS)
+        try:
+            self.assertNotEqual(s.state, "serving")
+            if reason is not None:
+                self.assertEqual((s.state, s.reason), ("failed_closed", reason))
+        finally:
+            s.close()
+        self.assertEqual(self.names(), before)
 
     def test_an_end_that_cannot_be_told_keeps_the_marker(self) -> None:
         self.failed_pair()
@@ -496,6 +539,266 @@ class DestroyTests(Case):
         self.assertEqual(first.stopped, "the end could not be told to the platform stream")
         again = self.destroy("tenant", None)  # no new drain: the files are gone
         self.assertEqual((again.gone, again.resumed), (True, True))
+        self.assertEqual([f["outcome"] for _, f in self.told], ["started", "files_gone"])
+
+
+class FixRoundTests(Case):
+    """#1145, fix round 1: the Medium, the Lows and the breaks the read found green."""
+
+    def refused(self, why: str, stream: str = "tenant", drained=None, **kw) -> None:
+        before = self.names()
+        with self.assertRaises(DestroyRefused) as caught:
+            self.destroy(stream, drained, **kw)
+        self.assertEqual(caught.exception.reason, why)
+        self.assertEqual(self.told[-1][1]["outcome"], "refused")
+        self.assertEqual(self.names(), before)
+
+    def stop_at(self, report, name: str) -> None:
+        """A first run whose unlink of `name` fails: `.destroying` stays."""
+        unlink = os.unlink
+
+        def failing(n):
+            if os.path.basename(n) == name:
+                raise OSError(5, "I/O error")
+            unlink(n)
+
+        with mock.patch.object(destroy_mod.os, "unlink", failing):
+            self.assertFalse(self.destroy("tenant", report).gone)
+        self.assertTrue(os.path.exists(self.db + ".destroying"))
+
+    def test_a_run_after_a_stop_checks_every_name_still_there(self) -> None:
+        """M1 (runs R2, R14 of the read): a second name made after a stop keeps the data; the run after it refuses,
+        with the drain or without it, before and after the main file is gone."""
+        self.failed_pair()
+        report = self.drained()
+        self.stop_at(report, "spool-tenant.db")  # nothing unlinked
+        os.link(self.db, os.path.join(self.dir, "kept"))
+        self.refused("destroy_no_drain_of_this_file")
+        self.refused("destroy_file_not_ours", drained=report)
+        os.unlink(os.path.join(self.dir, "kept"))
+        self.stop_at(report, "spool-tenant.db-wal")  # the main file is gone
+        self.assertFalse(os.path.exists(self.db))
+        for name in ("spool-tenant.db-wal", "spool-late.db", "spool-late.db-wal"):
+            with self.subTest(name=name):
+                os.link(os.path.join(self.dir, name), os.path.join(self.dir, "kept"))
+                self.refused("destroy_file_not_ours")
+                self.refused("destroy_file_not_ours", drained=report)
+                os.unlink(os.path.join(self.dir, "kept"))
+        wal = os.path.join(self.dir, "spool-late.db-wal")
+        size = os.path.getsize(wal)
+        with open(wal, "ab") as f:
+            f.write(b"\x00")
+        self.refused("destroy_files_changed_since_drain")  # a file still there that is not what the drain read
+        os.truncate(wal, size)
+        Path(self.db + ".corrupt").touch()
+        self.refused("destroy_file_corrupt")
+        os.unlink(self.db + ".corrupt")
+        self.refused("destroy_approval_differs", approval=self.approval(kind="forensic"))  # L3 (run R4)
+        self.refused("destroy_approval_differs", approval=self.approval(reference="dep-42"))
+        done = self.destroy("tenant", None)
+        self.assertEqual((done.gone, done.resumed), (True, True))
+
+    def test_a_marker_written_by_hand_never_starts_a_destroy_without_a_drain(self) -> None:
+        """M1 (run R3): a `.destroying` with the two ids, or a whole one with the right digests, and no drain."""
+        self.failed_pair()
+        report = self.drained()
+        parts = file_digests(self.db, os.path.join(self.dir, "spool-late.db"))
+        whole = {"instance_id": base.INSTANCE, "stream": "tenant", "approval": "deprovisioning:dep-41", "parts": parts}
+        for content in ({"instance_id": base.INSTANCE, "stream": "tenant"}, whole):
+            with self.subTest(content=sorted(content)):
+                Path(self.db + ".destroying").write_text(destroy_mod.json.dumps(content))
+                self.refused("destroy_no_drain_of_this_file")
+        Path(self.db + ".destroying").write_text(destroy_mod.json.dumps({**whole, "parts": {**parts, "spool-late.db":
+                                                                                            "0" * 64}}))
+        self.refused("destroy_files_changed_since_drain", drained=report)  # a marker of other files: never mixed
+        os.rename(self.db, os.path.join(self.dir, "moved"))  # the main file gone by hand: never guessed
+        for content in ({"instance_id": base.INSTANCE, "stream": "tenant"},  # not whole: no digests, or not all
+                        {**whole, "parts": dict(list(parts.items())[:2])}):
+            with self.subTest(gone=sorted(content["parts"]) if "parts" in content else None):
+                Path(self.db + ".destroying").write_text(destroy_mod.json.dumps(content))
+                self.refused("destroy_main_file_missing", drained=report)
+        os.rename(os.path.join(self.dir, "moved"), self.db)
+        self.assertTrue(self.destroy("tenant", report).gone)
+
+    def test_a_new_drain_beside_the_marker_matches_and_ends_it(self) -> None:
+        """The drain's report lost after a stop with the main file there: a new drain reads the same files."""
+        self.failed_pair()
+        report = self.drained()
+        self.stop_at(report, "spool-tenant.db")
+        again = self.drained()
+        self.assertEqual(again.files, report.files)
+        write, written = destroy_mod._write_marker, []
+        with mock.patch.object(destroy_mod, "_write_marker", lambda *a: (written.append(True), write(*a))):
+            self.assertTrue(self.destroy("tenant", again).gone)
+        self.assertEqual(written, [True])  # written and fsynced again: the first run's fsync may have failed
+
+    def test_the_longest_marker_fits_and_a_short_write_is_refused(self) -> None:
+        """A marker of the longest ids (64 bytes of the id, each a two-byte letter; a 128-character reference) and
+        four digests is read back whole; one too long or written short is never left as if whole."""
+        path = os.path.join(self.dir, "x.db")
+        late = os.path.join(self.dir, "x-late.db")
+        parts = {name: "f" * 64 for name in ("x.db", "x.db-wal", "x-late.db", "x-late.db-wal")}
+        longest = {"instance_id": "\u00e9" * 32, "stream": "preauth", "approval": "deprovisioning:" + "a" * 128,
+                   "parts": parts, "time": base.TS}
+        destroy_mod._write_marker(path, longest)
+        self.assertEqual(destroy_mod._read_marker(path, "\u00e9" * 32, "preauth", late), longest)
+        for content, patch in (({**longest, "pad": "x" * 4096}, None), (longest, lambda fd, data: len(data) - 1)):
+            with self.subTest(short=patch is not None), self.assertRaises(DestroyRefused) as caught, \
+                    mock.patch.object(destroy_mod.os, "write", patch or os.write):
+                destroy_mod._write_marker(path, content)
+            self.assertEqual(caught.exception.reason, "destroy_marker_unwritten")
+
+    def test_an_empty_or_missing_folder_gets_no_lock_file(self) -> None:
+        """L5 (run R8): refused before any lock is taken."""
+        empty = tempfile.mkdtemp(dir=self.dir)
+        for folder, why in ((empty, "destroy_nothing_there"), (os.path.join(self.dir, "gone"), "destroy_file_unseen")):
+            with self.subTest(why=why):
+                with self.assertRaises(DestroyRefused) as caught:
+                    destroy(folder, stream="tenant", instance_id=base.INSTANCE, drained=None,
+                            approval=self.approval(), operator=ADMIN, platform_stream=lambda e, f: None)
+                self.assertEqual(caught.exception.reason, why)
+        self.assertEqual(os.listdir(empty), [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "gone")))
+
+    def test_after_gone_the_instance_id_cannot_start_again_unseen(self) -> None:
+        """L7: `.destroying` becomes `.destroyed.<id>`. A start of that id refuses and writes nothing; another id
+        starts; a name that only looks like the marker is never taken for one."""
+        self.failed_pair()
+        self.assertTrue(self.destroy("tenant", self.drained()).gone)
+        self.assertTrue(os.path.exists(self.db + GONE))
+        self.start_refused_as("instance_destroyed")
+        other = SpoolFile.start(self.dir, stream="tenant", instance_id="gw-new", keys=base.FakeKeys(),
+                                clock=lambda: base.TS)
+        self.assertEqual(other.state, "serving")
+        other.close()
+        self.assertTrue(os.path.exists(self.db + GONE))
+        folder = tempfile.mkdtemp(dir=self.dir)
+        Path(folder, "spool-tenant.db.lock").touch()
+        Path(folder, "spool-tenant.db" + GONE).touch()
+        self.assertTrue(probe([self.place(folder, destroyed=BOTH)], key_id="k1").clear)  # the marker alone
+        for fake in (GONE + "x", GONE[:-1] + "X", ".destroyed.copy"):
+            with self.subTest(name=fake):
+                Path(folder, "spool-tenant.db" + fake).touch()
+                self.assertEqual(destroy_mod._left(os.path.join(folder, "spool-tenant.db"), None, marker_too=True),
+                                 ["spool-tenant.db" + fake])
+                self.assertEqual(probe([self.place(folder, destroyed=BOTH)], key_id="k1").refused,
+                                 [(folder, "unknown_spool_name")])
+                os.unlink(os.path.join(folder, "spool-tenant.db" + fake))
+
+    def start_refused_as(self, reason: str) -> None:
+        before = self.names()
+        s = SpoolFile.start(self.dir, stream="tenant", instance_id=base.INSTANCE, keys=base.FakeKeys(),
+                            clock=lambda: base.TS)
+        self.assertEqual((s.state, s.reason), ("failed_closed", reason))
+        s.close()
+        self.assertEqual(self.names(), before)
+
+    def test_destroy_takes_both_locks_and_checks_the_late_file_too(self) -> None:
+        """Breaks B03, B10, B11, B12 of the read: a second name of the late file; no platform stream; the late lock
+        or the file's lock held by another process."""
+        self.failed_pair()
+        report = self.drained()
+        os.link(os.path.join(self.dir, "spool-late.db"), os.path.join(self.dir, "kept"))
+        self.refused("destroy_file_not_ours", drained=report)
+        os.unlink(os.path.join(self.dir, "kept"))
+        for lock, why in (("spool-late.db.lock", "destroy_late_locked"),
+                          ("spool-tenant.db.lock", "destroy_file_locked")):
+            with self.subTest(lock=lock):
+                held = os.open(os.path.join(self.dir, lock), os.O_RDWR)
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    self.refused(why, drained=report)
+                finally:
+                    os.close(held)
+        before = self.names()
+        for stream_ in (None, "not callable"):
+            with self.assertRaises(DestroyRefused) as caught:
+                destroy(self.dir, stream="tenant", instance_id=base.INSTANCE, drained=report,
+                        approval=self.approval(), operator=ADMIN, platform_stream=stream_)
+            self.assertEqual(caught.exception.reason, "destroy_unaudited")
+        self.assertEqual(self.names(), before)
+
+    def test_a_link_at_the_marker_is_never_written_through(self) -> None:
+        """Break B05 of the read: `.destroying` is a symbolic link to a whole marker elsewhere: refused, target kept;
+        once the main file is gone too, where no marker is written again."""
+        self.failed_pair()
+        report = self.drained()
+        target = os.path.join(tempfile.mkdtemp(dir=self.dir), "elsewhere")
+        content = destroy_mod.json.dumps({"instance_id": base.INSTANCE, "stream": "tenant",
+                                          "approval": "deprovisioning:dep-41",
+                                          "parts": file_digests(self.db, os.path.join(self.dir, "spool-late.db"))})
+        Path(target).write_text(content)
+        os.symlink(target, self.db + ".destroying")
+        self.refused("destroy_marker_unwritten", drained=report)
+        self.assertEqual(Path(target).read_text(), content)
+        os.unlink(self.db + ".destroying")
+        self.stop_at(report, "spool-tenant.db-wal")  # the main file gone: only the read of the marker stands now
+        os.rename(self.db + ".destroying", target)
+        os.symlink(target, self.db + ".destroying")
+        self.refused("destroy_main_file_missing")  # a link is never taken for a whole marker
+        os.unlink(self.db + ".destroying")
+        os.rename(target, self.db + ".destroying")
+        self.assertTrue(self.destroy("tenant", None).gone)
+
+
+class ProbeFixTests(Case):
+    def test_a_late_file_that_comes_before_the_lock_is_seen(self) -> None:
+        """L1 (run R15): the late file appears between the listing and the tenant lock: refused, never clear."""
+        self.failed_pair()
+        folder = self.copy()
+        kept = tempfile.mkdtemp(dir=self.dir)
+        for name in ("spool-late.db", "spool-late.db-wal", "spool-late.db-shm"):
+            if os.path.exists(os.path.join(folder, name)):
+                os.rename(os.path.join(folder, name), os.path.join(kept, name))
+        lock = retire_mod._lock
+
+        def back_first(path):
+            if path.endswith("spool-tenant.db.lock"):
+                for name in os.listdir(kept):
+                    os.rename(os.path.join(kept, name), os.path.join(folder, name))
+            return lock(path)
+
+        with mock.patch.object(retire_mod, "_lock", back_first):
+            answer = probe([self.place(folder)], tenant_id="t1")
+        self.assertEqual((answer.refused, answer.clear), ([(folder, "folder_changed")], False))
+
+    def test_the_late_file_is_read_under_the_tenant_lock(self) -> None:
+        """Break B08 of the read: while the late file is counted, the tenant lock is still held."""
+        self.failed_pair()
+        count, held = retire_mod._count, []
+
+        def checking(path, stream, *a):
+            if stream is None:
+                fd = os.open(self.db + ".lock", os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(True)
+                finally:
+                    os.close(fd)
+            return count(path, stream, *a)
+
+        with mock.patch.object(retire_mod, "_count", checking):
+            self.assertTrue(probe([self.place()], key_id="k1").found)
+        self.assertEqual(held, [True])
+
+    def test_a_live_place_checks_each_file_and_its_answer(self) -> None:
+        """L2 (run R5) and breaks B06, B07, B09 of the read."""
+        t, p = self.start(), self.start(stream="preauth")
+        t.write_intent("w1", "t1", FIELDS)
+        for live, why in (({"tenant": p, "preauth": p}, "instance_file_mismatch:tenant"),
+                          ({"tenant": t, "preauth": t}, "instance_file_mismatch:preauth")):
+            with self.subTest(why=why):
+                self.assertEqual(probe([self.place(live=live)], tenant_id="t1").refused, [(self.dir, why)])
+        self.assertEqual(probe([SpoolPlace(self.dir, "gw-other", live={"tenant": t, "preauth": p})],
+                               key_id="k1").refused, [(self.dir, "instance_file_mismatch:tenant")])
+        for bad in ("0", True, -1, None, 0.0):
+            with self.subTest(answer=bad), mock.patch.object(t, "key_dependents", return_value=bad):
+                self.assertEqual(probe([self.place(live={"tenant": t, "preauth": p})], key_id="k1").refused,
+                                 [(self.dir, "instance_not_answering:tenant")])
+        Path(self.dir, "spool-late.db").touch()  # its rows count too, and a live file cannot count them
+        self.assertEqual(probe([self.place(live={"tenant": t, "preauth": p})], tenant_id="t1").refused,
+                         [(self.dir, "instance_not_answering:tenant")])
 
 
 if __name__ == "__main__":

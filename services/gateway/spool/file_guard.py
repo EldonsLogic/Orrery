@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
 import struct
 import urllib.parse
@@ -39,30 +40,54 @@ import urllib.parse
 from .errors import MainFileUnseen
 
 SIDES = ("-wal", "-shm", "-journal")
+ABSENT = "absent"
+TOMBSTONE_INFIX = ".destroyed."
 WAL_WALK_MAX_BYTES = 64 * 1024 * 1024  # `journal_size_limit`; a larger `-wal` is not walked: its tail is unknown
 _WAL_MAGIC = (0x377F0682, 0x377F0683)
 _WAL_VERSION = 3007000
 
 
 def files_digest(path: str, late: str | None) -> str:
-    """Slice 7 (7.4 step 3): what a drain read and a destroy deletes is the same. SHA-256 over the main file and its
-    `-wal` (and the late file and its `-wal` at `late`), each named, with its length, or marked absent; the `-shm` holds
-    no row. Read without following a link; an `OSError` is for the caller (no digest is never a match)."""
-    digest = hashlib.sha256()
-    for name in (path, path + "-wal") + (() if late is None else (late, late + "-wal")):
-        digest.update(os.path.basename(name).encode() + b"\0")
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        except FileNotFoundError:
-            digest.update(b"absent\0")
-            continue
-        try:
-            digest.update(os.fstat(fd).st_size.to_bytes(8, "big"))
-            while chunk := os.read(fd, 1 << 20):
-                digest.update(chunk)
-        finally:
-            os.close(fd)
+    """Slice 7 (7.4 step 3): what a drain read and a destroy deletes is the same. SHA-256 over `file_digests`: the main
+    file and its `-wal` (and the late file and its `-wal` at `late`), each named; the `-shm` holds no row. Read without
+    following a link; an `OSError` is for the caller (no digest is never a match)."""
+    return joined_digest(file_digests(path, late))
+
+
+def file_digests(path: str, late: str | None) -> dict[str, str]:
+    """#1145 M1: each of those files on its own, by name: SHA-256 of its length and bytes, or `absent`. A destroy keeps
+    them in `.destroying`, so a run after a stop can check each file still there against what the drain read."""
+    return {os.path.basename(name): file_digest(name)
+            for name in (path, path + "-wal") + (() if late is None else (late, late + "-wal"))}
+
+
+def file_digest(name: str) -> str:
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return ABSENT
+    try:
+        digest = hashlib.sha256(os.fstat(fd).st_size.to_bytes(8, "big"))
+        while chunk := os.read(fd, 1 << 20):
+            digest.update(chunk)
+    finally:
+        os.close(fd)
     return digest.hexdigest()
+
+
+def joined_digest(parts: dict[str, str]) -> str:
+    return hashlib.sha256(b"".join(f"{name}\0{part}\0".encode() for name, part in parts.items())).hexdigest()
+
+
+def tombstone_suffix(instance_id: str) -> str:
+    """#1145 L7: `<name>.destroyed.<SHA-256 of the instance id>`, what `.destroying` becomes when a destroy ends. A
+    start of that instance id beside it refuses (`instance_destroyed`); another id is not stopped and leaves it."""
+    return TOMBSTONE_INFIX + hashlib.sha256(instance_id.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def is_tombstone(suffix: str) -> bool:
+    """The exact form only: a name that merely starts so (`.destroyed.copy`) may hold data and is not one."""
+    return re.fullmatch(r"\.destroyed\.[0-9a-f]{64}", suffix) is not None
 
 
 def identity(found: os.stat_result | None) -> tuple[int, int] | None:

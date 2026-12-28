@@ -4,14 +4,17 @@ through the probe, after the files that need it are destroyed (`destroy.py`).
 
 `probe` visits every place it is given and reports every reason, never only the first. A place is a spool directory of
 the INF-001 inventory, attached or detached, or the folder of a preserved failed or corrupt file. An attached instance
-is asked (`key_dependents`, `tenant_dependents` of both files); any other folder is listed, then each file is opened
-read-only under its own `flock` (never created: an unmounted, empty mount point stays empty) with `readonly_shm=1`, so
-no name and no byte changes, and counted with plain `count(*)`; no key needs to load. Anything that is not a clean count
-is a refusal, never a 0: an empty inventory; a folder that cannot be listed; a file that is not there unless the
-inventory says it was destroyed; a side file or marker without its main file; a `.destroying` or `.corrupt` marker; a
-held or missing lock; a file that fails the checks of `file_guard`, `quick_check` or the schema, names another instance
-or stream, or whose rows are fewer than its checkpoint says; `-wal` bytes not read or not walked; a late `-wal` with no
-commit; a name of the spool that is not one of its own; any error.
+is asked (`key_dependents`, `tenant_dependents` of both files, each the file of that instance and stream); any other
+folder is listed, then each file is opened read-only under its own `flock` (never created: an unmounted, empty mount
+point stays empty) with `readonly_shm=1`, so no name and no byte changes, and counted with plain `count(*)`; no key
+needs to load; then it is listed again, still under the tenant lock. Anything that is not a clean count is a refusal,
+never a 0: an empty inventory; a folder that cannot be listed, or whose spool names changed while it was read; a file
+that is not there unless the inventory says it was destroyed (a `.destroyed.<id>` marker beside it does not say so); a
+side file or marker without its main file; a `.destroying` or `.corrupt` marker; a held or missing lock; a file that
+fails the checks of `file_guard`, `quick_check` or the schema, names another instance or stream, or whose rows are
+fewer than its checkpoint says; `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool
+that is not one of its own; any error. What it cannot see is in README condition 21: a copy under another name, a
+copy beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
 
 Our readings, provisional (P), where the spec is silent (README condition 21): a `.corrupt` file is never counted (7.3
 keeps it for forensics; the probe cannot tell its rows), so the keys it names wait; the rows are counted whether or not
@@ -33,7 +36,7 @@ from .constants import (
 )
 from .crypto import KeyProvider, key_id_ok
 from .errors import RecordRefused
-from .file_guard import SIDES
+from .file_guard import SIDES, is_tombstone
 from .late_start import LateCheck, _tenant_view
 from .rows import check_tenant_id
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
@@ -122,8 +125,10 @@ def retire_key(places: Iterable[SpoolPlace], key_id: str, *, keys: KeyProvider,
 def _ask(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer: ProbeAnswer) -> None:
     for stream in FILE_NAMES:
         live = place.live.get(stream) if isinstance(place.live, Mapping) else None
-        if live is None or getattr(live, "instance_id", None) != place.instance_id:
+        if live is None:
             raise _Refuse(f"instance_file_missing:{stream}")
+        if (getattr(live, "instance_id", None), getattr(live, "stream", None)) != (place.instance_id, stream):
+            raise _Refuse(f"instance_file_mismatch:{stream}")  # #1145 L2: a mixed-up map never answers 0
         try:
             n = live.key_dependents(key_id) if key_id is not None else live.tenant_dependents(tenant_id)
         except Exception:  # noqa: BLE001 - 4.5: an instance not answering refuses
@@ -136,19 +141,7 @@ def _ask(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer: P
 
 def _visit(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer: ProbeAnswer) -> None:
     directory = os.fspath(place.directory)
-    try:
-        names = os.listdir(directory)
-    except OSError as exc:
-        raise _Refuse(f"volume_unreachable:{errno.errorcode.get(exc.errno or 0, 'error')}") from None
-    present: dict[str, set[str]] = {base: set() for base in _BASES}
-    for name in names:
-        base = next((b for b in _BASES if name.startswith(b)), None)
-        if base is None:
-            continue
-        suffix = name[len(base):]
-        if suffix not in ("", *_KNOWN) and not (suffix.startswith(STOP_MARKER_INFIX) and base != LATE_FILE_NAME):
-            raise _Refuse("unknown_spool_name")  # never counted as nothing: it may be a copy of a file
-        present[base].add(suffix)
+    present = _names(directory)
     streams = {name: stream for stream, name in FILE_NAMES.items()}
     tenant_lock = None
     try:
@@ -159,7 +152,7 @@ def _visit(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer:
             if CORRUPT_MARKER_SUFFIX in have:
                 raise _Refuse("file_corrupt")
             if "" not in have:
-                if have - {LOCK_SUFFIX}:
+                if {x for x in have if not is_tombstone(x)} - {LOCK_SUFFIX}:
                     raise _Refuse("side_file_without_main")
                 if stream is not None and stream not in place.destroyed:
                     raise _Refuse(f"file_absent:{stream}")  # empty is not zero: an unmounted volume looks the same
@@ -174,9 +167,30 @@ def _visit(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer:
                     os.close(fd)
             answer.found.append((directory, base, n))
             answer.count += n
+        if _names(directory) != present:  # #1145 L1: under the tenant lock, so a late file made since is seen here
+            raise _Refuse("folder_changed")
     finally:
         if tenant_lock is not None:
             os.close(tenant_lock)
+
+
+def _names(directory: str) -> dict[str, set[str]]:
+    """The spool's names in the folder, by file; a name of the spool that is not one of its own refuses."""
+    try:
+        names = os.listdir(directory)
+    except OSError as exc:
+        raise _Refuse(f"volume_unreachable:{errno.errorcode.get(exc.errno or 0, 'error')}") from None
+    present: dict[str, set[str]] = {base: set() for base in _BASES}
+    for name in names:
+        base = next((b for b in _BASES if name.startswith(b)), None)
+        if base is None:
+            continue
+        suffix = name[len(base):]
+        if suffix not in ("", *_KNOWN) and not (base != LATE_FILE_NAME and (
+                suffix.startswith(STOP_MARKER_INFIX) or is_tombstone(suffix))):
+            raise _Refuse("unknown_spool_name")  # never counted as nothing: it may be a copy of a file
+        present[base].add(suffix)
+    return present
 
 
 def _lock(lock_path: str) -> int:

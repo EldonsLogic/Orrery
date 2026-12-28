@@ -55,6 +55,7 @@ from .errors import (
     SpoolNotServing, StartInterrupted,
     SpoolFull, SpoolStartRefused, check_sqlite_version, is_corrupt, is_full, is_io_error, is_passing_read,
 )
+from .file_guard import tombstone_suffix
 from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
 from .reconcile import Reconcile
@@ -335,6 +336,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _open(self) -> None:
         if _present(self.path + DESTROY_MARKER_SUFFIX, "the .destroying marker"):  # slice 7: 7.4 step 3 began here
             self._stop_writer(STATE_FAILED_CLOSED, "destroy_marker_present")
+            return
+        if _present(self.path + tombstone_suffix(self.instance_id), "the .destroyed marker"):  # #1145 L7
+            self._stop_writer(STATE_FAILED_CLOSED, "instance_destroyed")  # its files are gone: never a new seq 1
             return
         if _present(self.path + CORRUPT_MARKER_SUFFIX, "the .corrupt marker"):  # first; `quick_check` may find nothing
             self._stop_writer(STATE_CORRUPT, "corrupt_marker_present")

@@ -57,3 +57,21 @@ Unknown.
 
 ## Next step
 The coordinator joins this with the fix round of #1133 and opens the pull request, then asks for a review by a different model. Questions for the spec owner are in README condition 21 (a) to (f). By the row's closing text (partner, 2026-12-28), T78 (the power-cut test) and the speed measurement move to PLT-031, T82 and T98 (route registration) to PLT-029, and the workflow half of T44 to the ADR-0040 work. Still open on PLT-028 itself: Medium 1 of the read of #1133 (which file's report opens the sign-in window), waiting for Eldon.
+
+## Fix round 1 of #1145 (Claude Opus 5.5; advisor: 2 calls)
+The read of #1145 (Claude Sonnet 5.5) found one Medium and seven Lows. Each one below is fixed with a test that is red when its line is broken, except L4, which is a question for the founders, and L6, which is README text only.
+- M1, a run after a stop skipped every first check:
+  - While the main file is there, every run now runs all the first checks again and needs a drain report.
+  - Once the main file is gone, the run goes on without a drain only under a whole `.destroying` of the same instance, stream and approval.
+  - `.destroying` now holds each file's own digest (`file_guard.file_digests`). Every file still there must keep that digest and have one name.
+  - A marker that is cut short or written by hand is never taken for a whole one.
+  - The every-step test now also checks another approval, a run with no drain, a second name on each file still there, and the rename.
+- L1: the probe lists the folder again at the end, under the tenant lock. A change refuses (`folder_changed`).
+- L2: a live file must be of its own stream and instance (`instance_file_mismatch`).
+- L3: a rerun under another approval is refused (`destroy_approval_differs`).
+- L5: a folder holding nothing of the file is refused before any lock file is made.
+- L6: README condition 21 names what the probe cannot see. No refusal was added.
+- L7: `.destroying` is renamed to `<name>.destroyed.<SHA-256 of the instance id>`, and a start of that id refuses (`instance_destroyed`). The inventory owner must still never give an id again.
+- The read's green breaks: tests were added for B03, B04, B05, B06, B07, B08, B09, B11 and B12. B10 needs none: a stream that cannot be called is still refused as `destroy_unaudited` at the first call.
+- The run book's `signin_window_open` and `signin_window_closed` rows now say that the store and the reports are the `tenant` file's (W1 of the fix-check of #1133).
+- L4 waits for the founders: which approval may count or destroy a file the drain read but could not prove whole.

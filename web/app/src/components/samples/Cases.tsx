@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { figureText } from '../../reports/format';
 import { connections, controls, memory, type Connections as ConnectionsData, type Controls as ControlsData, type Memory as MemoryData } from '../../samples/samples';
 import { SampleCases, type Case } from './SampleCases';
+import practice from '../practice/Practice.module.css';
 import styles from './Samples.module.css';
 
 const MESSAGES = ['invoice', 'reply', 'neverAgreed', 'askedToStop', 'lateReply', 'link'];
@@ -61,7 +62,7 @@ export function Memory({ data = memory }: { data?: MemoryData | null }) {
     why: (
       <>
         <p>{t('masked')}</p>
-        <p>{t('after')}</p>
+        <p className={practice.quiet}>{t('after')}</p>
         <p lang={m.lang} dir={m.lang === 'ar' ? 'rtl' : 'ltr'}>
           {marked(m.after)}
         </p>

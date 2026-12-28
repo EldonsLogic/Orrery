@@ -628,9 +628,12 @@
   align-content: start;
 }
 
+/* The picture is cut at its foot: a line there closes it, and the name stands clear of it. */
 .thumb {
   block-size: 20rem;
+  margin-block-end: var(--space-1);
   overflow: hidden;
+  border-block-end: var(--hairline);
   border-radius: var(--radius-md);
   pointer-events: none;
 }

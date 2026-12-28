@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { Alert, Badge, Card } from '../../ui';
+import { Alert, Badge, Card, Table } from '../../ui';
 import { APPROVERS, evidencedTenants, statusTone, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
 import { asList, detailLines, plainText } from '../../factory/text';
@@ -58,9 +58,9 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
           <bdi dir="auto" className={styles.plain}>{name}</bdi>
         </h2>
         <p className={styles.id}><Code v={r.id} /></p>
-        <p>
-          {mark ? <><StatusMark status={mark} />{' '}</> : null}
-          <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>{' '}
+        <p className={styles.itemTop}>
+          {mark ? <StatusMark status={mark} /> : null}
+          <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>
           <Badge tone="neutral">{known('kind', r.need?.kind) ?? <Code v={r.need?.kind} />}</Badge>
         </p>
         <p className={styles.note}>{t('plainTextNote')}</p>
@@ -187,31 +187,20 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               ))}
             </ul>
             <h4>{t('draft.fields')}</h4>
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <caption className={styles.srOnly}>{t('draft.fields')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('draft.col.entity')}</th>
-                    <th scope="col">{t('draft.col.field')}</th>
-                    <th scope="col">{t('draft.col.type')}</th>
-                    <th scope="col">{t('draft.col.required')}</th>
-                    <th scope="col">{t('draft.col.options')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {asList(d.spec?.fields).map((f, i) => (
-                    <tr key={i}>
-                      <td><Code v={f?.entity} /></td>
-                      <th scope="row"><Code v={f?.name} /></th>
-                      <td><Code v={f?.type} /></td>
-                      <td>{f?.required ? t('yes') : t('no')}</td>
-                      <td data-code><P v={asList(f?.options).join(', ') || f?.target} max={300} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table
+              caption={t('draft.fields')}
+              captionHidden
+              columns={[
+                { key: 'entity', header: t('draft.col.entity'), render: (f) => <Code v={f?.entity} /> },
+                { key: 'field', header: t('draft.col.field'), rowHeader: true, render: (f) => <Code v={f?.name} /> },
+                { key: 'type', header: t('draft.col.type'), render: (f) => <Code v={f?.type} /> },
+                { key: 'required', header: t('draft.col.required'), render: (f) => (f?.required ? t('yes') : t('no')) },
+                { key: 'options', header: t('draft.col.options'), wrap: true, render: (f) => <span data-code><P v={asList(f?.options).join(', ') || f?.target} max={300} /></span> },
+              ]}
+              rows={asList(d.spec?.fields)}
+              rowKey={(_, i) => i}
+              empty={t('none')}
+            />
             <h4>{t('draft.permissions')}</h4>
             <ul>
               {asList(d.spec?.permissions).map((p, i) => (
@@ -313,7 +302,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               {e.from ? (
                 <>
                   {' '}
-                  {known('status', e.from) ?? <Code v={e.from} />} {'→'} {known('status', e.to) ?? <Code v={e.to} />}
+                  {known('status', e.from) ?? <Code v={e.from} />} {locale === 'ar' ? '←' : '→'} {known('status', e.to) ?? <Code v={e.to} />}
                 </>
               ) : null}
               {e.code ? <> {reasonText(e.code)}</> : null}

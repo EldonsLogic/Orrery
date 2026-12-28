@@ -201,7 +201,7 @@ class TestReportOursReadsOnlyTheRightRows(unittest.TestCase):
             return backend._report_ours(f, "tenant_a", row or self.ROW), sql
 
     def test_only_an_applied_report_deployment_of_this_site_naming_exactly_this_report(self) -> None:
-        good = ("dep_rep_1", "APPLIED", json.dumps({"report_name": "stock_on_hand"}), "site_a")
+        good = ("dep_rep_00000001", "APPLIED", json.dumps({"report_name": "stock_on_hand"}), "site_a")
         got, sql = self.ours(good)
         self.assertTrue(got, "the control case must pass")
         query, params = sql.call_args[0]

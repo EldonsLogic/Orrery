@@ -47,10 +47,20 @@ class Case(slice2b2.Case):
         self.ids = iter(range(10**6))
 
     def pair(self, **kw):
-        """A `tenant` file whose store answered (so not `waiting_store`) and its `preauth` file."""
+        """A `tenant` file and its `preauth` file whose stores answered (so not `waiting_store`), each with a report
+        confirmed 1 s after the start: a run is born with its window open (Q-1025), and these reports close it."""
         tenant = self.start(store=step7.FakeAuditStore())
-        self.assertTrue(tenant.may_forward)
-        return tenant, self.preauth(tenant_file=tenant, **kw)
+        p = self.preauth(tenant_file=tenant, **{"store": step7.FakeAuditStore(), **kw})
+        self.assertTrue(tenant.may_forward and p.may_forward)
+        self.report(tenant, p)
+        self.assertFalse(p.signin_window_open)
+        return tenant, p
+
+    def report(self, *files, after: float = 1) -> None:
+        """PLT-032 reports a confirmed checkpoint of each file, `after` seconds later."""
+        self.now[0] += after
+        for f in files:
+            f.report_confirmed(f.stream, self.now[0])
 
     def signin(self, p, form=FORM) -> bool:
         return p.record_signin(f"s{next(self.ids)}", "t1", form, DENIED, SIGNIN)
@@ -79,32 +89,31 @@ class SigninWindowTests(Case):
         served and counted per minute; after the store returns the exception holds until the store acknowledges the
         backlog and `preauth` is back within its limit; another unverified request gets 429; with `preauth` failed
         closed, sign-in gets 429. The backlog here is written rows that only an acknowledgement (TX5) frees."""
-        tenant = self.start(store=step7.FakeAuditStore())
-        p = self.preauth(tenant_file=tenant, store=step7.FakeAuditStore())
-        self.assertTrue(p.may_forward)
+        tenant, p = self.pair()  # both files' stores answered and reported: the window the run was born with closed
         with mock.patch.object(admission, "BUFFER_RECORDS", 1024), \
                 mock.patch.dict(admission.ORDINARY_FILE_UNITS, {"preauth": 3}):
             self.fill(p)
             p.flush_batch()  # written, but its units stay until the store acknowledges them
             self.assertIs(self.ordinary(p), False)
             self.assertEqual(self.counts(p)["file_limit"], 2)
-            self.assertIs(self.signin(p), False)  # (P): 30 s not yet passed with no report, so the window is closed
+            self.assertIs(self.signin(p), False)  # a report of each file under 30 s old: the window is closed
             self.now[0] += 30  # no report confirmed for 30 s: the store is down as far as the spool can tell
             self.assertIs(self.signin(p), True)
             self.assertIs(self.ordinary(p), False)  # another unverified request: 429
             self.assertIs(self.ordinary(p, FORM), False)  # a look-alike route and verb get no exception
-            self.now[0] += 1
-            tenant.report_confirmed("tenant", self.now[0])  # the store is back, after the window opened
+            self.report(tenant)  # the `tenant` file's store is back, after the window opened; the `preauth` one is not
+            self.assertIs(self.signin(p), True)  # Q-1025: a missing report of either file holds it open
+            self.report(p)  # both are back
             self.assertIs(self.signin(p), True)  # the backlog is not acknowledged yet: the window stays open
-            self.assertEqual(self.counts(p)["preauth_unrecorded"], 2)
+            self.assertEqual(self.counts(p)["preauth_unrecorded"], 3)
             (head,), = self.preauth_db("SELECT max(seq) FROM records")
             self.assertEqual(p.apply_ack("preauth", head, head, 0, []), head)
             self.assertIs(self.signin(p), True)  # within the limit again: buffered one by one, not counted
             self.assertFalse(p.signin_window_open)
-            self.assertEqual((self.counts(p)["preauth_unrecorded"], p.buffered_units()), (2, {"t1": 1}))
+            self.assertEqual((self.counts(p)["preauth_unrecorded"], p.buffered_units()), (3, {"t1": 1}))
             p.write_aggregates()  # the minute's aggregate (TX4) holds the count
             bodies = [json.loads(b) for (b,) in self.preauth_db("SELECT body FROM records WHERE phase = 'aggregate'")]
-            self.assertEqual(bodies[-1]["counts"]["R"]["preauth_unrecorded"], 2)
+            self.assertEqual(bodies[-1]["counts"]["R"]["preauth_unrecorded"], 3)
             self.assertEqual(bodies[-1]["counts"]["R"]["signin_window_closed"], 1)
             self.fill(p)
             self.assertIs(self.signin(p), False)  # window closed: over the limit, 429 as any other
@@ -123,8 +132,7 @@ class SigninWindowTests(Case):
         self.assertIs(self.ordinary(p), False)  # another unverified request: 429
         self.assertIs(self.ordinary(p, FORM), False)  # a look-alike route and verb get no exception
         self.assertEqual(self.counts(p)["preauth_unrecorded"], 1)
-        self.now[0] += 1
-        tenant.report_confirmed("tenant", self.now[0])  # the store is back, after the window opened
+        self.report(tenant, p)  # both stores are back, after the window opened
         self.assertIs(self.signin(p), True)  # the backlog has not drained: the window stays open
         p.flush_batch()  # drained within its R limit
         self.assertIs(self.signin(p), True)  # buffered one by one, not counted
@@ -160,6 +168,8 @@ class SigninWindowTests(Case):
         mocked.return_value = False
         self.now[0] += 10
         self.assertTrue(p.signin_window_open)  # only 15 s since the run began, but no report since it opened
+        p.report_confirmed("preauth", self.now[0])  # the `preauth` file reports after it opened
+        self.assertTrue(p.signin_window_open)  # Q-1025: the `tenant` file has no report since it opened
         tenant.report_confirmed("tenant", self.now[0] - 12)  # a report from before the window opened
         self.assertTrue(p.signin_window_open)
         tenant.report_confirmed("tenant", self.now[0] - 10)  # at the very time it opened: not after it
@@ -172,8 +182,7 @@ class SigninWindowTests(Case):
         self.now[0] += 30
         p._signin_tick()
         self.assertEqual(self.counts(p), {"signin_window_opened": 1})
-        self.now[0] += 1
-        tenant.report_confirmed("tenant", self.now[0])
+        self.report(tenant, p)
         p._signin_tick()
         self.assertEqual(self.counts(p)["signin_window_closed"], 1)
 
@@ -201,26 +210,36 @@ class SigninWindowTests(Case):
         self.assertIs(self.signin(p), True)
         self.assertIs(self.ordinary(p), False)
         self.assertEqual(self.counts(p)["preauth_unrecorded"], 1)
+        p._signin_tick(tell=True)
+        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: preauth file key_missing"))
 
     def test_a_missing_key_of_the_tenant_file_opens_it(self) -> None:
         tenant = self.start(store=step7.FakeAuditStore())
         tenant.close()
         tenant = self.start(base.FakeKeys(unloadable=("k1",)), store=step7.FakeAuditStore())
         self.assertEqual((tenant.state, tenant.ready), ("key_missing", True))
-        p = self.preauth(tenant_file=tenant)
+        p = self.preauth(tenant_file=tenant, store=step7.FakeAuditStore())
+        self.report(p)  # the `preauth` file reports: only the `tenant` file's key holds it open
         self.fill(p)
         self.assertIs(self.signin(p), True)  # under 30 s, not waiting for the store: the key alone opens it
         self.assertEqual(self.counts(p)["preauth_unrecorded"], 1)
+        p._signin_tick(tell=True)
+        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: tenant file key_missing"))
 
-    def test_without_a_tenant_file_only_its_own_missing_key_opens_it(self) -> None:
+    def test_without_a_tenant_file_there_is_no_window(self) -> None:
+        """README condition 8: without its `tenant_file` the `preauth` file sees neither that file's store nor whether
+        the instance is ready, so a sign-in record is refused, counted, and no window opens (Q-1025, #1133 M1)."""
         p = self.preauth()
         self.fill(p)
         self.now[0] += 3600
-        self.assertIs(self.signin(p), False)
+        with self.assertRaises(RecordRefused):
+            self.signin(p)
         p.close()
         p = self.preauth(base.FakeKeys(unloadable=("k1",)))
-        self.assertIs(self.signin(p), True)
-        self.assertEqual(self.counts(p), {"signin_window_opened": 1, "preauth_unrecorded": 1})
+        with self.assertRaises(RecordRefused):
+            self.signin(p)
+        self.assertFalse(p.signin_window_open)
+        self.assertEqual(self.counts(p), {"signin_refused": 1})
 
     def test_a_closing_preauth_file_refuses_the_signin(self) -> None:
         """(P): `close()` has begun (`stopping`); sign-in gets 429 as with a failed file."""

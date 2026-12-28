@@ -13,7 +13,8 @@ that is not there unless the inventory says it was destroyed (a `.destroyed.<id>
 side file or marker without its main file; a `.destroying` or `.corrupt` marker; a held or missing lock; a file that
 fails the checks of `file_guard`, `quick_check` or the schema, names another instance or stream, or whose rows are
 fewer than its checkpoint says; `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool
-that is not one of its own; any error. What it cannot see is in README condition 21: a copy under another name, a
+that is not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
+`file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a
 copy beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
 
 Our readings, provisional (P), where the spec is silent (README condition 21): a `.corrupt` file is never counted (7.3
@@ -36,7 +37,7 @@ from .constants import (
 )
 from .crypto import KeyProvider, key_id_ok
 from .errors import RecordRefused
-from .file_guard import SIDES, is_tombstone
+from .file_guard import SIDES, is_tombstone, tombstone_at
 from .late_start import LateCheck, _tenant_view
 from .rows import check_tenant_id
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
@@ -187,8 +188,8 @@ def _names(directory: str) -> dict[str, set[str]]:
             continue
         suffix = name[len(base):]
         if suffix not in ("", *_KNOWN) and not (base != LATE_FILE_NAME and (
-                suffix.startswith(STOP_MARKER_INFIX) or is_tombstone(suffix))):
-            raise _Refuse("unknown_spool_name")  # never counted as nothing: it may be a copy of a file
+                suffix.startswith(STOP_MARKER_INFIX) or tombstone_at(directory, base, suffix))):
+            raise _Refuse("unknown_spool_name")  # never counted as nothing: it may be a copy of a file (#1145 N2)
         present[base].add(suffix)
     return present
 

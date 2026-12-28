@@ -42,7 +42,7 @@ class SigninLowTests(slice6.Case):
     def test_the_guard_reasons_are_served_inside_the_window(self) -> None:
         """#1133 L2: `volume_floor`, `file_cap` and `guard_unreadable` (5.3) are in the served-over list; another
         unverified request still gets 429 under the real reason, and outside the window a sign-in does too."""
-        _, p = self.pair()
+        tenant, p = self.pair()
         for reason in ("volume_floor", "file_cap", "guard_unreadable"):
             with self.subTest(reason=reason), mock.patch.object(p._guard, "cached_refusal", return_value=reason):
                 self.assertIs(self.signin(p), False)  # the window is closed
@@ -52,8 +52,7 @@ class SigninLowTests(slice6.Case):
                 self.assertIs(self.ordinary(p), False)
                 self.assertEqual(self.counts(p)[reason], before[reason] + 1)
                 self.assertEqual(self.counts(p)["preauth_unrecorded"], before.get("preauth_unrecorded", 0) + 1)
-            self.now[0] += 1
-            self.spools[0].report_confirmed("tenant", self.now[0])
+            self.report(tenant, p)
             self.assertFalse(p.signin_window_open)  # the guard reads well again: closed
         self.assertEqual((p.buffered_units(), self.counts(p)["signin_window_closed"]), ({}, 3))
 
@@ -101,23 +100,23 @@ class SigninLowTests(slice6.Case):
         self.now[0] += 30
         p._signin_tick(tell=True)
         p._signin_tick(tell=True)
-        self.assertEqual(p.pages, [("signin_window_open", "preauth: no report confirmed for 30 s")])
-        self.now[0] += 1
-        tenant.report_confirmed("tenant", self.now[0])
+        stale = "no report confirmed for 30 s"
+        self.assertEqual(p.pages, [("signin_window_open", f"preauth: tenant file {stale}, preauth file {stale}")])
+        self.report(tenant, p)
         p._signin_tick(tell=True)
         p._signin_tick(tell=True)
-        closed = ("signin_window_closed", "preauth: a report confirmed and the backlog within R")
+        closed = ("signin_window_closed", "preauth: each file has a report confirmed and its backlog within R")
         self.assertEqual(p.pages[1:], [closed])
         self.assertEqual(held, [False, False])
-        with mock.patch.object(type(tenant), "waiting_store", new_callable=mock.PropertyMock, return_value=True):
+        with mock.patch.object(tenant, "_reconciled", False):  # the `tenant` file alone waits for its store
             p._signin_tick()  # opened, but untold: only the flusher's round tells
             self.assertEqual(len(p.pages), 2)
             p._signin_tick(tell=True)
-        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: waiting_store"))
+        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: tenant file waiting_store"))
         p.close()
         p = self.preauth(base.FakeKeys(unloadable=("k1",)), tenant_file=tenant)
         p._signin_tick(tell=True)
-        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: key_missing"))
+        self.assertEqual(p.pages[-1], ("signin_window_open", "preauth: preauth file key_missing"))
 
     def test_the_flusher_round_pages_it(self) -> None:
         _, p = self.pair()

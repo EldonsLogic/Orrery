@@ -5,16 +5,23 @@ path, verb or request content. Which code registers it (the spool, the listener 
 (T82, T98); the spool checks the mark it is given, that the record names the same route, and that its
 `param_count` is given and at most the mark's `max_params` (#1133 L1).
 
-The window opens while the `tenant` file is `waiting_store`, no report of the `tenant` file has been confirmed for
-30 s, or either file is `key_missing`. It closes only when a report of the `tenant` file is confirmed after it opened,
-is under 30 s old, neither of the other two holds, and path R would admit a record in `preauth` again (5.1). Inside
-it a sign-in that path R would refuse is served and counted once as `preauth_unrecorded`; outside it, or with the
-`preauth` file failed, stopped or closing, it gets 429 like any other unverified request. Our readings, provisional
-(P), not the spec owner's: the 30 s are the `tenant` file's report (6.5 keeps one per file), `stopping` refuses, and
-a `tenant` file that is not `ready` refuses the sign-in (the instance refuses everything, README condition 7); without
-a `tenant` file only the `preauth` file's own `key_missing` opens the window; the window's openings and closings are
-counts in `refusal_counts()` and the aggregate (`signin_window_opened`, `signin_window_closed`) though they refuse
-nothing (Q-634 owns the aggregate's fields).
+The window (Q-1025: the partner's answer of 2026-12-28, spec 4.6; Eldon said "Yes, let them in" the same day to signing
+in during an outage, not shown the point of either file, #1133 Medium 1) opens for a cause of either file, the `tenant`
+file passed to `start` or this `preauth` file: `key_missing`, a `store_mismatch`, `waiting_store`, or no report
+confirmed for 30 s (counted from the run's start while there is none). A run is born with it open, quietly: after a
+restart it stays open until each file has a report confirmed after that and both backlogs are within R. It closes only
+when no cause holds, each file has a report confirmed after it opened, and path R would admit a record in both files
+again (5.1). Inside it a sign-in that path R would refuse is served and counted once as `preauth_unrecorded`; outside
+it, or with the `preauth` file failed, stopped or closing, it gets 429 like any other unverified request. Without a
+`tenant_file` there is no window and a sign-in record is refused (README condition 8: the spool could see neither that
+file's store nor whether the instance is ready). It never touches the limit on sign-in attempts per account and per
+address (ADR-0047 section 6): the sign-in route applies that on its own, whatever this answers. Our readings,
+provisional (P), not the spec owner's: `stopping` refuses; a `tenant` file that is not `ready` refuses the sign-in (the
+instance refuses everything, README condition 7); a file that is not `serving` adds no cause but `key_missing` (a failed
+`preauth` file refuses sign-in anyway); the `tenant` file's backlog counts for closing as the `preauth` file's does;
+only an opening with a cause is counted and paged, so a healthy restart neither counts nor pages; the window's openings
+and closings are counts in `refusal_counts()` and the aggregate (`signin_window_opened`, `signin_window_closed`) though
+they refuse nothing (Q-634 owns the aggregate's fields).
 """
 from __future__ import annotations
 
@@ -23,8 +30,9 @@ import time
 from typing import Any, Mapping
 
 from .admission import ordinary_refusal
-from .constants import STATE_KEY_MISSING, UNCONFIRMED_ALERT_SECONDS
+from .constants import STATE_KEY_MISSING, STATE_SERVING, UNCONFIRMED_ALERT_SECONDS
 from .errors import RecordRefused, SpoolNotServing
+from .store import MISMATCH
 
 _monotonic = time.monotonic
 SIGNIN_UNRECORDED = "preauth_unrecorded"  # 4.6: the reason a served sign-in is counted under
@@ -58,8 +66,8 @@ class SigninWindow:
 
     def _init_signin(self) -> None:
         self._tenant_file: Any = None  # `preauth` only: the `tenant` file passed to `start`
-        self._signin_opened_at: float | None = None  # None: closed
-        self._signin_why = ""  # why it opened last; under the `preauth` buffer mutex
+        self._signin_opened_at: float | None = self._run_began  # born open (Q-1025): None is closed
+        self._signin_why = ""  # the causes it was counted for; "" while only the restart holds it open
         self._signin_told = False  # the state the last page told; the flusher thread only
 
     @property
@@ -84,7 +92,9 @@ class SigninWindow:
             error = RecordRefused("the record's route is not the marked route")
         elif type(fields.get("param_count")) is not int or not 0 <= fields["param_count"] <= mark.max_params:
             error = RecordRefused("the record's parameter count is missing or above the mark's")  # #1133 L1
-        elif tenant is not None and not tenant.ready:
+        elif tenant is None:  # README condition 8: without it the window and the readiness check cannot be read
+            error = RecordRefused("a sign-in record needs the preauth file started with its tenant_file")
+        elif not tenant.ready:
             error = SpoolNotServing(f"tenant spool is {tenant.state}: the instance is not ready")
         if error is not None:
             with self._ledger.mutex:
@@ -96,48 +106,67 @@ class SigninWindow:
     def _signin_tick(self, tell: bool = False) -> None:
         """The flusher's round: an outage with no sign-in still opens the window, and a drained backlog closes it.
         With `tell` (the flusher's round, never `start`) each change since the last round pages, outside the mutex,
-        as the guard's does (README conditions 8 and 10): `signin_window_open` with why it opened, `signin_window_closed`
-        (#1133 L3). A window that opens and closes between two rounds is in the counts only."""
+        as the guard's does (README conditions 8 and 10): `signin_window_open` with the file and cause it opened for,
+        `signin_window_closed` (#1133 L3, Medium 1). A window that opens and closes between two rounds, or one only a
+        restart holds open, is in the counts only, or nowhere."""
         if self.stream != "preauth":
             return
         with self._ledger.mutex:
-            now = self._signin_now()
+            now = self._signin_now() and self._signin_why != ""
             why = self._signin_why
         if tell and now != self._signin_told:
             self._signin_told = now
-            closed = "a report confirmed and the backlog within R"
+            closed = "each file has a report confirmed and its backlog within R"
             event = "signin_window_open" if now else "signin_window_closed"
             self._page(event, f"{self.stream}: {why if now else closed}")
 
-    def _signin_now(self) -> bool:
-        """With the `preauth` buffer mutex held: open or close the window as 4.6 says, and return whether it is open.
-        Each opening and closing is counted (`signin_window_opened`, `signin_window_closed`), so the aggregate of that
-        minute says it (P, Q-634)."""
-        if self.stream != "preauth":
-            return False
+    def _signin_files(self) -> list:
+        """With the `preauth` buffer mutex held: per file, (its causes, its last confirmed report, its backlog refusal),
+        the `tenant` file's read under its own mutex, taken inside (never the other way round)."""
         tenant, now = self._tenant_file, _monotonic()
-        if tenant is None:  # only this file's own missing key is known (P)
-            waiting = stale = False
-            confirmed, key_missing = None, self.state == STATE_KEY_MISSING
-        else:
-            with tenant._ledger.mutex:
-                waiting, confirmed, began = tenant.waiting_store, tenant._confirmed_at, tenant._run_began
-                key_missing = STATE_KEY_MISSING in (tenant.state, self.state)
-            stale = now - (began if confirmed is None else confirmed) >= UNCONFIRMED_ALERT_SECONDS
-        opened = self._signin_opened_at
-        if waiting or stale or key_missing:
+        with tenant._ledger.mutex:
+            seen = [tenant._signin_causes(now)]
+        return seen + [self._signin_causes(now)]  # outside it: the `preauth` guard takes it for `held_rows`
+
+    def _signin_causes(self, now: float) -> tuple[list[str], float | None, str | None]:
+        """This file's part (its own buffer mutex held): the causes that hold, its confirmed report, its path R."""
+        confirmed, causes = self._confirmed_at, []
+        if self.state == STATE_KEY_MISSING:
+            causes.append(STATE_KEY_MISSING)
+        elif self.state == STATE_SERVING:  # (P) another state adds no cause; a failed `preauth` file refuses anyway
+            if MISMATCH in self._ledger.stop_reasons:  # no report can be confirmed again in this run
+                causes.append(MISMATCH)
+            elif self.waiting_store:  # steps 5 and 7 not both done
+                causes.append("waiting_store")
+            since = self._run_began if confirmed is None else confirmed
+            if now - since >= UNCONFIRMED_ALERT_SECONDS:
+                causes.append(f"no report confirmed for {UNCONFIRMED_ALERT_SECONDS:g} s")
+        causes = [f"{self.stream} file {cause}" for cause in causes]
+        return causes, confirmed, ordinary_refusal(self.stream, "", self._guard, self._ledger)
+
+    def _signin_now(self) -> bool:
+        """With the `preauth` buffer mutex held: open or close the window as 4.6 and Q-1025 say, and return whether it
+        is open. Each opening with a cause and its closing are counted (`signin_window_opened`, `signin_window_closed`),
+        so the aggregate of that minute says it (P, Q-634)."""
+        if self.stream != "preauth" or self._tenant_file is None:  # no window without the `tenant` file
+            return False
+        files, opened = self._signin_files(), self._signin_opened_at
+        causes = [cause for held, _, _ in files for cause in held]
+        if causes:
             if opened is None:
-                self._signin_opened_at = now
-                self._signin_why = "key_missing" if key_missing else "waiting_store" if waiting else \
-                    f"no report confirmed for {UNCONFIRMED_ALERT_SECONDS:g} s"
+                self._signin_opened_at = _monotonic()
+            if self._signin_why == "":
+                self._signin_why = ", ".join(causes)
                 self._ledger.refused[("", "R", "signin_window_opened")] += 1
             return True
         if opened is None:
             return False
-        # Closing is not the end of opening: a report confirmed after the window opened (not the run's start), and a
-        # sign-in record that path R would admit again.
-        if confirmed is None or confirmed <= opened or ordinary_refusal(self.stream, "", self._guard, self._ledger):
+        # Closing is not the end of the causes: each file has a report confirmed after the window opened (after a
+        # restart, the first one of the run), and path R would admit a record in each file again (the old backlog).
+        if any(confirmed is None or confirmed <= opened or refusal is not None for _, confirmed, refusal in files):
             return True
         self._signin_opened_at = None
-        self._ledger.refused[("", "R", "signin_window_closed")] += 1
+        if self._signin_why != "":
+            self._signin_why = ""
+            self._ledger.refused[("", "R", "signin_window_closed")] += 1
         return False

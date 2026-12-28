@@ -20,15 +20,22 @@ file but its lock and such markers.
 A run that stops leaves `.destroying`: the probe refuses the folder, a start refuses, and the next run with the same
 approval goes on. While the main file is there that run needs the drain's report again (the same one, or a new drain).
 Once it is gone, only a whole `.destroying` of the same instance, stream and approval lets a run go on without the
-report, and only if every file still there is a plain file with one name (no second name made since) whose digest is
-the one the marker holds; a `.destroying` cut short or written by hand without them is refused
-(`destroy_main_file_missing`). A run that stops at the last fsync of the folder has renamed `.destroying` after every
-data file was unlinked and fsynced and the end was told: it reports `stopped`, never "gone", and a run then is refused
-as `destroy_nothing_there`; if a crash brings `.destroying` back, the next run ends it. The `.lock` files stay: they
-hold no record, and deleting a held lock would let a start take a new one beside it. A name of the file that is not
-the spool's own is never deleted and is reported as left. Limits: the files are checked, then unlinked, under the
-locks but not atomically against a process outside the spool that can write in the folder; and such a process, after
-it removed the main file, could write a whole `.destroying` too.
+report, and only if the main file's and the late file's side files still there are plain files with one name (no
+second name made since; a `-journal` refuses) and each digested file still there (the main file and its `-wal`, the
+late file and its `-wal`) has the digest the marker holds; a `.destroying` cut short or written by hand without them is
+refused (`destroy_main_file_missing`). The `-shm`, `.failed` and `.wt_stopped.*` files hold no row and are not
+digested: they are unlinked whatever their bytes, and the two markers even with a second name (#1145 N3). A digested
+file that is absent counts as removed (#1145 N1). A run that stops at the last fsync of the folder has renamed
+`.destroying` after every data file was unlinked and fsynced and the end was told: it reports `stopped`, never
+"gone", and a run then is refused as `destroy_nothing_there`; if a crash brings `.destroying` back, the next run
+ends it. The `.lock` files stay: they hold no record, and deleting a held lock would let a start take a new one
+beside it. A name of the file that is not the spool's own is never deleted and is reported as left. Limits, each needing
+a process outside the spool that can write in the folder: the files are checked, then unlinked, under the locks but not
+atomically against it; after a stop, a digested file it moved to a name outside the spool's names (or to another folder
+or volume), the main file included, is taken for one this run removed, and the run says "gone" while the data lives on
+(#1145 N1): no check in the folder tells a file moved away from one unlinked, and a move to a name that still starts
+with the file's name stays listed, never "gone"; and after it removed or moved the main file it could write a whole
+`.destroying` too.
 """
 from __future__ import annotations
 
@@ -36,7 +43,6 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import os
-import re
 from typing import Any, Callable, Mapping
 
 from .constants import (
@@ -46,14 +52,14 @@ from .constants import (
 from .drain import DrainRefused, DrainReport, _instance_ok, _locked
 from .errors import MainFileUnseen
 from .file_guard import (
-    ABSENT, SIDES, _look, file_digest, file_digests, is_tombstone, joined_digest, look_all, tombstone_suffix,
-    why_not_ours,
+    ABSENT, MARKER_MAX_BYTES, SIDES, _look, file_digest, file_digests, joined_digest, look_all, marker_whole,
+    tombstone_at, tombstone_suffix, why_not_ours,
 )
 from .reconcile import PlatformOperator, _staff_subject
 
 AUDIT_EVENT = "spool_destroy"
 APPROVAL_KINDS = ("deprovisioning", "forensic")
-_MARKER_MAX_BYTES = 4096  # `.destroying` holds a few ids and four digests, under 1 KiB; a larger one is never written
+_MARKER_MAX_BYTES = MARKER_MAX_BYTES  # `.destroying` holds a few ids and four digests; a larger one is never written
 
 
 class DestroyRefused(Exception):
@@ -230,8 +236,10 @@ def _first_checks(path: str, late: str | None, stream: str, instance_id: str, dr
 
 
 def _rerun_checks(path: str, late: str | None, parts: Mapping[str, str]) -> None:
-    """#1145 M1: the main file is gone, so an earlier run passed the first checks and began. Each file still there is
-    one the drain read (the digest the marker holds), with one name, and no `.corrupt` came."""
+    """#1145 M1: the main file is gone, so an earlier run passed the first checks and began. Each digested file still
+    there (main, `-wal`, late, late `-wal`) is one the drain read (the digest the marker holds); every file and side
+    file there has one name; no `.corrupt` came. An absent one counts as removed (N1); `-shm` bytes are not digested
+    (N3)."""
     if _there(path + CORRUPT_MARKER_SUFFIX):
         raise DestroyRefused("destroy_file_corrupt")
     try:
@@ -280,11 +288,7 @@ def _read_marker(path: str, instance_id: str, stream: str, late: str | None) -> 
         return None
     if not isinstance(content, dict) or (content.get("instance_id"), content.get("stream")) != (instance_id, stream):
         raise DestroyRefused("destroy_marker_of_another_file")
-    names = [os.path.basename(path), os.path.basename(path) + "-wal"] + (
-        [] if late is None else [os.path.basename(late), os.path.basename(late) + "-wal"])
-    parts = content.get("parts")
-    if not isinstance(content.get("approval"), str) or not isinstance(parts, dict) or list(parts) != names \
-            or not all(isinstance(p, str) and (p == ABSENT or re.fullmatch("[0-9a-f]{64}", p)) for p in parts.values()):
+    if not marker_whole(content, os.path.basename(path), None if late is None else os.path.basename(late)):
         return None
     return content
 
@@ -313,12 +317,13 @@ def _unlink_all(path: str, late: str | None, report: DestroyReport) -> None:
 
 
 def _left(path: str, late: str | None, *, marker_too: bool = False) -> list[str]:
-    """Every name of the file (and of the late file) still there, but its lock, its `.destroyed.<id>` markers (and
-    `.destroying`, unless asked)."""
+    """Every name of the file (and of the late file) still there, but its lock, its `.destroyed.<id>` markers (only a
+    real one, `file_guard.tombstone_at`: a file already at that name when this listing runs before the rename is left,
+    so the rename never replaces it, N4) and `.destroying`, unless asked."""
     folder, keep = os.path.dirname(path), {LOCK_SUFFIX} | (set() if marker_too else {DESTROY_MARKER_SUFFIX})
     bases = [os.path.basename(path)] + ([LATE_FILE_NAME] if late is not None else [])
     return sorted(n for n in os.listdir(folder) for b in bases if n.startswith(b) and n[len(b):] not in keep
-                  and not (b != LATE_FILE_NAME and is_tombstone(n[len(b):])))
+                  and not (b != LATE_FILE_NAME and tombstone_at(folder, b, n[len(b):])))  # #1145 N2: its content too
 
 
 def _sync(folder: str) -> None:

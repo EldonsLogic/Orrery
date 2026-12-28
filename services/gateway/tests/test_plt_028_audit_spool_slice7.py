@@ -674,7 +674,7 @@ class FixRoundTests(Case):
         self.assertTrue(os.path.exists(self.db + GONE))
         folder = tempfile.mkdtemp(dir=self.dir)
         Path(folder, "spool-tenant.db.lock").touch()
-        Path(folder, "spool-tenant.db" + GONE).touch()
+        shutil.copyfile(self.db + GONE, os.path.join(folder, "spool-tenant.db" + GONE))  # #1145 N2: its content too
         self.assertTrue(probe([self.place(folder, destroyed=BOTH)], key_id="k1").clear)  # the marker alone
         for fake in (GONE + "x", GONE[:-1] + "X", ".destroyed.copy"):
             with self.subTest(name=fake):

@@ -31,17 +31,20 @@ never reached the disk over older bytes looks like them (it was not durable, unl
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import stat
 import struct
 import urllib.parse
 
+from .constants import FILE_NAMES, LATE_FILE_NAME
 from .errors import MainFileUnseen
 
 SIDES = ("-wal", "-shm", "-journal")
 ABSENT = "absent"
 TOMBSTONE_INFIX = ".destroyed."
+MARKER_MAX_BYTES = 4096  # `.destroying` holds a few ids and four digests, under 1 KiB; a larger one is never written
 WAL_WALK_MAX_BYTES = 64 * 1024 * 1024  # `journal_size_limit`; a larger `-wal` is not walked: its tail is unknown
 _WAL_MAGIC = (0x377F0682, 0x377F0683)
 _WAL_VERSION = 3007000
@@ -88,6 +91,45 @@ def tombstone_suffix(instance_id: str) -> str:
 def is_tombstone(suffix: str) -> bool:
     """The exact form only: a name that merely starts so (`.destroyed.copy`) may hold data and is not one."""
     return re.fullmatch(r"\.destroyed\.[0-9a-f]{64}", suffix) is not None
+
+
+def marker_whole(content: dict, base: str, late: str | None) -> bool:
+    """The parts of a `.destroying` (and of what it becomes) besides its ids: an approval and each digested file's
+    digest, by name (the main file and its `-wal`, and the late pair at `late`), each 64 hex or `absent`."""
+    parts = content.get("parts")
+    names = [base, base + "-wal"] + ([] if late is None else [late, late + "-wal"])
+    return isinstance(content.get("approval"), str) and isinstance(parts, dict) and list(parts) == names \
+        and all(isinstance(p, str) and (p == ABSENT or re.fullmatch("[0-9a-f]{64}", p) is not None)
+                for p in parts.values())
+
+
+def tombstone_at(folder: str, base: str, suffix: str) -> bool:
+    """#1145 N2: `<base><suffix>` is the `.destroyed.<id>` marker only when the name has the exact form and the file is
+    a small regular file with one name holding the marker's own content: a whole `.destroying` of the stream of `base`
+    whose instance id has the SHA-256 the name holds. Anything else under that name (a database file, a link, a file
+    edited, emptied or unreadable) is not one: the probe refuses it (`unknown_spool_name`) and the destroy lists it as
+    left, never "gone". Looked at by `lstat` first, so a second name of a live file is never opened (closing it would
+    end that file's locks in this process)."""
+    stream = next((s for s, name in FILE_NAMES.items() if name == base), None)
+    if stream is None or not is_tombstone(suffix):
+        return False
+    name = os.path.join(folder, base + suffix)
+    try:
+        found = os.lstat(name)
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1 or found.st_size > MARKER_MAX_BYTES:
+            return False
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if identity(os.fstat(fd)) != identity(found):  # swapped since the look; the read is bounded anyway
+                return False
+            content = json.loads(os.read(fd, MARKER_MAX_BYTES + 1))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RecursionError):  # never a marker: both callers then refuse or list it
+        return False
+    return isinstance(content, dict) and content.get("stream") == stream \
+        and isinstance(content.get("instance_id"), str) and tombstone_suffix(content["instance_id"]) == suffix \
+        and marker_whole(content, base, LATE_FILE_NAME if stream == "tenant" else None)
 
 
 def identity(found: os.stat_result | None) -> tuple[int, int] | None:

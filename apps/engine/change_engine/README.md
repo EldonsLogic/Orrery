@@ -65,7 +65,7 @@ $DC exec -T engine sh -ec 'bench new-site "$SITE_NAME" --db-host "$DB_HOST" --ma
 $DC exec -T engine pip install -q jsonschema==4.26.0   # compiler dependency, test-only, not in the image
 $DC exec -T -e BPL027_BENCH_SITE="$SITE_NAME" engine sh -ec 'cd sites && ../env/bin/python -m unittest -v change_engine.tests.test_bpl_027_fixture_real_adapter'
 ```
-The override `docker-compose.bpl027-test.yml` mounts `services/blueprint` and `contracts` read-only and sets `PLATFORM_REPO_ROOT`. To re-run, drop and recreate the site (`bench drop-site "$SITE_NAME" --db-root-password ... --no-backup`). Tear down only your project: `$DC down -v`.
+The override `docker-compose.bpl027-test.yml` mounts `services/blueprint` and `contracts` read-only and sets `PLATFORM_REPO_ROOT`. To re-run, drop and recreate the site, but only a site you made yourself on this dev bench with synthetic data, never one that holds a company (`bench drop-site "$SITE_NAME" --db-root-password ... --no-backup`). Tear down only your own project, which you made on the dev bench: `$DC down -v` removes every site in it.
 
 ## Known issues
 See the status table in [docs/architecture/change-engine.md](../../../docs/architecture/change-engine.md). Licence for this module is TBD (see [docs/legal/checklist.md](../../../docs/legal/checklist.md)).

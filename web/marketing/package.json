@@ -8,7 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "lucide-react": "1.94.0",
+    "lucide-react": "1.96.0",
     "next": "16.5.3",
     "next-intl": "4.17.5",
     "react": "19.3.1",

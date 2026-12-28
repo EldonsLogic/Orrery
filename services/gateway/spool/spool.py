@@ -481,7 +481,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._stop_writer(STATE_CORRUPT, "main_file_gone")
 
     def _late_file_present(self) -> bool:
-        return self.stream == "tenant" and _present(os.path.join(self.directory, LATE_FILE_NAME), "the late file")
+        """The late file or any of its side files (#1116 L1: a `-wal` left alone may hold the rows)."""
+        path = os.path.join(self.directory, LATE_FILE_NAME)
+        return self.stream == "tenant" and any(_present(path + side, "the late file") for side in
+                                               ("", "-wal", "-journal", "-shm"))
 
     @staticmethod
     def _set_pragmas(conn: sqlite3.Connection) -> None:

@@ -1,17 +1,27 @@
-default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_install_hook_types: [pre-commit, pre-merge-commit, commit-msg, pre-push]
+# GOV-102: a hook without its own stages runs when a commit is made, at a clean merge and when it is pushed, not also at the
+# commit-message step (it ran three times; commit-msg runs only the hooks that name it in their own stages, below).
+# On a push the pre-push guard also runs the docs, hygiene and secret scans itself, so those two run twice (as before).
+# The three whole-repo checks (scan-secrets, repo-hygiene, no-engine-imports) have always_run: true, so a commit or clean
+# merge that only deletes files or only adds a symlink still runs them (pre-commit skips a hook with no matching staged
+# file, and the commit-message step used to be what caught those). A clean `git merge` skips pre-commit, so
+# pre-merge-commit keeps the checks there; a clone set up earlier runs `pre-commit install` again.
+default_stages: [pre-commit, pre-merge-commit, pre-push]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: ^services/discovery/connectors/confusables/
+        exclude: ^services/discovery/connectors/confusables/|^connectors/email/email_connector/suffix_list/
       - id: end-of-file-fixer
-        exclude: ^docs/brand/|^services/discovery/connectors/confusables/
+        exclude: ^docs/brand/|^services/discovery/connectors/confusables/|^connectors/email/email_connector/suffix_list/
       - id: check-yaml
       - id: check-json
         exclude: ^docs/brand/
       - id: detect-private-key
+        # GOV-102: also at commit-msg, so a key pasted into a commit message is refused (the CI scan reads diffs only)
+        stages: [pre-commit, pre-merge-commit, pre-push, commit-msg]
       - id: no-commit-to-branch
         args: [--branch, main]
   - repo: local
@@ -21,16 +31,19 @@ repos:
         entry: python3 scripts/scan_secrets.py
         language: system
         pass_filenames: false
+        always_run: true
       - id: repo-hygiene
         name: repo hygiene
         entry: python3 scripts/check_repo_hygiene.py
         language: system
         pass_filenames: false
+        always_run: true
       - id: no-engine-imports
         name: no engine imports under services/ or connectors/
         entry: python3 scripts/check_no_engine_imports.py
         language: system
         pass_filenames: false
+        always_run: true
       - id: engine-image-licences
         name: engine image licence gate
         entry: python3 scripts/check_engine_image_licences.py

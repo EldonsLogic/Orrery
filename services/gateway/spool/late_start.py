@@ -75,6 +75,7 @@ class LateCheck:
     tenant_wal_commit: bool = True  # N1: the tenant `-wal` holds a readable commit
     not_compared: int = 0  # believed rows not compared: the read of the tenant file failed half way (M1)
     bad_rows: list[tuple[str, tuple]] = field(default_factory=list)  # slice 4: (why, raw columns), for the 7.4 drain
+    capped: bool = False  # slice 5: rows at or over the 7.4 bound (the writer stops at it: outcomes may never be in)
     tenant_sqlite: str = ""  # slice 4: SQLite's error name when the tenant file could not be read
     lock_fd: int | None = None
     pin: int | None = None
@@ -258,6 +259,7 @@ def _classify(raw: list[tuple], check: LateCheck, tenant_path: str, ring: KeyRin
               set_pragmas: Callable[[sqlite3.Connection], None], shm_ro: bool = False) -> None:
     """Two passes (M1): every row is judged first; only then are the believed rows compared with the tenant file, so a
     read that fails half way leaves each row counted, as not compared."""
+    check.capped = check.rows >= LATE_ROWS_CAP  # `late.py` writes no row at `count >= LATE_ROWS_CAP`
     if check.rows > LATE_ROWS_CAP:  # 7.4 item 4 (L1): the true number past the bound
         check.bad["over_the_7_4_bound"] = check.rows - LATE_ROWS_CAP
     conn, check.tenant_unread = _tenant_view(tenant_path, set_pragmas, check, shm_ro)

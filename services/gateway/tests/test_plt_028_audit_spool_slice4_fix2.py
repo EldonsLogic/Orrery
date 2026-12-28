@@ -32,7 +32,8 @@ class KeyAndRowTests(s4.Case):
         first = [i for i in self.sender.items if i.kind == "unknown"]
         self.run_drain()
         second = [i for i in self.sender.items if i.kind == "unknown"]
-        self.assertEqual([(i.audit_id, i.flags) for i in first], [("w2", ("log_tail:not_walked",))])
+        self.assertEqual([(i.audit_id, i.flags) for i in first],
+                         [("w2", ("log_tail:not_walked", "late_log_tail:not_walked"))])  # both logs (slice 5)
         self.assertEqual([(i.audit_id, i.flags) for i in second], [("w2", ())])
         self.assertEqual(first[0].row, second[0].row)
         self.assertNotEqual(first[0].key, second[0].key)

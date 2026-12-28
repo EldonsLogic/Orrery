@@ -830,7 +830,8 @@ class FixRound1Tests(Case):
         self.assertEqual(report.tail, "not_walked")
         self.assertIn("the -wal is too large to walk: records, open rows and outcomes after its last readable commit "
                       "may be missing", report.summary())
-        self.assertEqual([i.flags for i in self.sender.items if i.kind == "unknown"], [("log_tail:not_walked",)])
+        self.assertEqual([i.flags for i in self.sender.items if i.kind == "unknown"],
+                         [("log_tail:not_walked", "late_log_tail:not_walked")])  # the patch bounds both logs (slice 5)
 
     def test_an_open_row_whose_outcome_row_did_not_verify_says_so(self) -> None:
         s = self.start()

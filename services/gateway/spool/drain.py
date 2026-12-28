@@ -47,7 +47,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .compare import LocalSnapshot, compare_snapshot
 from .constants import (
-    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INSTANCE_ID_MAX_BYTES,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INSTANCE_ID_MAX_BYTES, INTEGRITY_CHECK,
     KEY_ROTATION_NEW_KEY_FIELD, LATE_FILE_NAME, LOCK_SUFFIX, MALFORMED_PLACEHOLDER, MISSING_PAGE_ID_CHARS,
     MISSING_PAGE_IDS, STOP_MARKER_INFIX,
 )
@@ -398,7 +398,7 @@ def _read_tenant(path: str, instance_id: str, report: DrainReport) -> tuple[tupl
                              if not scratch.tenant_wal_commit else ("ends_at_commit", ""))
         if note:
             report.notes.append(note)
-        if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
+        if conn.execute(INTEGRITY_CHECK).fetchall() != [(b"ok",)]:  # #1145 round 3: an index could hide open rows
             raise DrainRefused("drain_file_corrupt")
         schema = {tuple(v.decode() if isinstance(v, bytes) else v for v in row) for row in conn.execute(SCHEMA_SQL)}
         if schema != expected_schema():
@@ -411,8 +411,8 @@ def _read_tenant(path: str, instance_id: str, report: DrainReport) -> tuple[tupl
         records = conn.execute("SELECT seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body FROM records "
                                "ORDER BY seq").fetchall()
         open_rows = conn.execute("SELECT audit_id, seq, tenant_id, key_id, chain, intent_body, reserved_units, row_mac "
-                                 "FROM open_intents ORDER BY seq").fetchall()
-        used = {_text(k) for (k,) in conn.execute("SELECT key_id FROM used_keys")} - {None}
+                                 "FROM open_intents NOT INDEXED ORDER BY seq").fetchall()  # the table, never an index
+        used = {_text(k) for (k,) in conn.execute("SELECT key_id FROM used_keys NOT INDEXED")} - {None}
     except UnicodeDecodeError:
         raise DrainRefused("drain_file_schema") from None
     finally:

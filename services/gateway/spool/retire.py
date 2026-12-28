@@ -6,16 +6,18 @@ through the probe, after the files that need it are destroyed (`destroy.py`).
 the INF-001 inventory, attached or detached, or the folder of a preserved failed or corrupt file. An attached instance
 is asked (`key_dependents`, `tenant_dependents` of both files, each the file of that instance and stream); any other
 folder is listed, then each file is opened read-only under its own `flock` (never created: an unmounted, empty mount
-point stays empty) with `readonly_shm=1`, so no name and no byte changes, and counted with plain `count(*)`; no key
-needs to load; then it is listed again, still under the tenant lock. Anything that is not a clean count is a refusal,
-never a 0: an empty inventory; a folder that cannot be listed, or whose spool names changed while it was read; a file
-that is not there unless the inventory says it was destroyed (a `.destroyed.<id>` marker beside it does not say so); a
-side file or marker without its main file; a `.destroying` or `.corrupt` marker; a held or missing lock; a file that
-fails the checks of `file_guard`, `quick_check` or the schema, names another instance or stream, or whose rows are
-fewer than its checkpoint says; `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool
-that is not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
-`file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a
-copy beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
+point stays empty) with `readonly_shm=1`, so no name and no byte changes, and counted with plain `count(*)` over each
+table itself (`NOT INDEXED`: never an index, #1145 round 3); no key needs to load; then it is listed again, still under
+the tenant lock. Anything that is not a clean count is a refusal, never a 0: an empty inventory; a folder that cannot be
+listed, or whose spool names changed while it was read; a file that is not there unless the inventory says it was
+destroyed (a `.destroyed.<id>` marker beside it does not say so); a side file or marker without its main file; a
+`.destroying` or `.corrupt` marker; a held or missing lock; a file that fails the checks of `file_guard`,
+`integrity_check` (#1145 round 3: `quick_check` does not compare an index with its table) or the schema, names another
+instance or stream, or whose rows are fewer than its checkpoint says; a `.lock` that is not an empty plain file with one
+name (`lock_not_plain`); `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool that is
+not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
+`file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a copy
+beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
 
 Our readings, provisional (P), where the spec is silent (README condition 21): a `.corrupt` file is never counted (7.3
 keeps it for forensics; the probe cannot tell its rows), so the keys it names wait; the rows are counted whether or not
@@ -32,12 +34,12 @@ import stat
 from typing import Any, Callable, Iterable, Mapping
 
 from .constants import (
-    CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, LATE_FILE_NAME, LOCK_SUFFIX,
-    STOP_MARKER_INFIX,
+    CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INTEGRITY_CHECK, LATE_FILE_NAME,
+    LOCK_SUFFIX, STOP_MARKER_INFIX,
 )
 from .crypto import KeyProvider, key_id_ok
 from .errors import RecordRefused
-from .file_guard import SIDES, is_tombstone, tombstone_at
+from .file_guard import SIDES, is_tombstone, lock_plain, tombstone_at
 from .late_start import LateCheck, _tenant_view
 from .rows import check_tenant_id
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
@@ -108,7 +110,9 @@ def probe(places: Iterable[SpoolPlace], *, key_id: str | None = None, tenant_id:
 def retire_key(places: Iterable[SpoolPlace], key_id: str, *, keys: KeyProvider,
                retire: Callable[[str], None]) -> ProbeAnswer:
     """7.4 step 4 and 4.5: the key administrator's request. `retire(key_id)` is called only on a clear probe, and never
-    for the key the provider gives as current (rotation never waits on deps; retirement does)."""
+    for the key the provider gives as current (rotation never waits on deps; retirement does). Nothing is recorded or
+    alerted here (#1145 round 3, Low 4): the caller must record every answer, a retirement and a refusal with its
+    reasons, and alert on a refusal (README condition 21)."""
     answer = probe(places, key_id=key_id)
     try:
         current = keys.current_key_id()
@@ -152,6 +156,8 @@ def _visit(place: SpoolPlace, key_id: str | None, tenant_id: str | None, answer:
                 raise _Refuse("destroy_unfinished")
             if CORRUPT_MARKER_SUFFIX in have:
                 raise _Refuse("file_corrupt")
+            if LOCK_SUFFIX in have and "" not in have and not lock_plain(os.path.join(directory, base + LOCK_SUFFIX)):
+                raise _Refuse("lock_not_plain")  # #1145 round 3, Low 1: a file moved onto the lock's name
             if "" not in have:
                 if {x for x in have if not is_tombstone(x)} - {LOCK_SUFFIX}:
                     raise _Refuse("side_file_without_main")
@@ -202,8 +208,11 @@ def _lock(lock_path: str) -> int:
     except OSError:
         raise _Refuse("lock_unseen") from None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
             raise _Refuse("lock_not_regular")
+        if found.st_size or found.st_nlink != 1:
+            raise _Refuse("lock_not_plain")  # a file moved onto the lock's name holds its rows there
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
@@ -225,28 +234,29 @@ def _count(path: str, stream: str | None, instance_id: str, key_id: str | None, 
             raise _Refuse("wal_unread")
         if stream is None and not scratch.tenant_wal_commit:
             raise _Refuse("late_wal_without_commit")  # TX10 never checkpoints: its rows may be lost
-        if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
-            raise _Refuse("quick_check")
+        if conn.execute(INTEGRITY_CHECK).fetchall() != [(b"ok",)]:
+            raise _Refuse("integrity_check")  # #1145 round 3: every index against its table; any damage refuses
         schema = {tuple(v.decode() if isinstance(v, bytes) else v for v in row) for row in conn.execute(SCHEMA_SQL)}
         if schema != (expected_schema((LATE_DDL,)) if stream is None else expected_schema()):
             raise _Refuse("schema")
         if stream is None:
             column, value = ("key_id", key_id) if key_id is not None else ("tenant_id", tenant_id)
-            return conn.execute(f"SELECT count(*) FROM late WHERE {column} = ?", (value,)).fetchone()[0]
+            return conn.execute(f"SELECT count(*) FROM late NOT INDEXED WHERE {column} = ?", (value,)).fetchone()[0]
         owner = conn.execute("SELECT instance_id, stream FROM owner WHERE one = 1").fetchone()
         if owner != (instance_id.encode(), stream.encode()):
             raise _Refuse("file_of_another_instance")
         (kept,) = conn.execute("SELECT head_seq - pruned_through FROM checkpoint WHERE one = 1").fetchone()
-        if conn.execute("SELECT count(*) FROM records").fetchone()[0] != kept:
+        if conn.execute("SELECT count(*) FROM records NOT INDEXED").fetchone()[0] != kept:  # the table, never an index
             raise _Refuse("rows_missing")
         if key_id is not None:
             return conn.execute(
-                "SELECT (SELECT count(*) FROM records WHERE key_id = :v) + (SELECT count(*) FROM open_intents "
-                "WHERE key_id = :v) + (SELECT count(*) FROM checkpoint WHERE active_key_id = :v)",
+                "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE key_id = :v) + (SELECT count(*) FROM "
+                "open_intents NOT INDEXED WHERE key_id = :v) + (SELECT count(*) FROM checkpoint WHERE "
+                "active_key_id = :v)",
                 {"v": key_id}).fetchone()[0]
         return conn.execute(
-            "SELECT (SELECT count(*) FROM records WHERE tenant_id = :v) + (SELECT count(*) FROM open_intents "
-            "WHERE tenant_id = :v)", {"v": tenant_id}).fetchone()[0]
+            "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE tenant_id = :v) + (SELECT count(*) FROM "
+            "open_intents NOT INDEXED WHERE tenant_id = :v)", {"v": tenant_id}).fetchone()[0]
     except UnicodeDecodeError:
         raise _Refuse("schema") from None
     finally:

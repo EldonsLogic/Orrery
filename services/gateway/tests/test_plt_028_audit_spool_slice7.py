@@ -167,7 +167,7 @@ class ProbeTests(Case):
             "file_corrupt": lambda: self.copy_with(".corrupt"),
             "destroy_unfinished": lambda: self.copy_with(".destroying"),
             "unknown_spool_name": lambda: self.copy_with(".bak"),
-            "quick_check": lambda: self.copy_damaged(),
+            "integrity_check": lambda: self.copy_damaged(),  # #1145 round 3: stricter than quick_check
             "rows_missing": lambda: self.copy_sql("DELETE FROM records WHERE seq = 1"),
             "file_of_another_instance": lambda: SpoolPlace(self.copy_with("").directory, "gw-other"),
             "lock_missing": lambda: self.copy_without("spool-tenant.db.lock"),

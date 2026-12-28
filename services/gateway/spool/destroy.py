@@ -33,9 +33,11 @@ beside it. A name of the file that is not the spool's own is never deleted and i
 a process outside the spool that can write in the folder: the files are checked, then unlinked, under the locks but not
 atomically against it; after a stop, a digested file it moved to a name outside the spool's names (or to another folder
 or volume), the main file included, is taken for one this run removed, and the run says "gone" while the data lives on
-(#1145 N1): no check in the folder tells a file moved away from one unlinked, and a move to a name that still starts
-with the file's name stays listed, never "gone"; and after it removed or moved the main file it could write a whole
-`.destroying` too.
+(#1145 N1): no check in the folder tells a file moved away from one unlinked. A move to a name that still starts with
+the file's name is never "gone" while it is there: it is listed as left, or refused as changed (a digested name), or
+removed with the names the run removes (`-shm`, `.failed`, `.wt_stopped.*`); a `.lock` counts as the lock only while it
+is an empty plain file with one name (`file_guard.lock_plain`, #1145 round 3), so a file moved onto it is listed too.
+And after it removed or moved the main file it could write a whole `.destroying` too.
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import os
+import stat
 from typing import Any, Callable, Mapping
 
 from .constants import (
@@ -52,8 +55,8 @@ from .constants import (
 from .drain import DrainRefused, DrainReport, _instance_ok, _locked
 from .errors import MainFileUnseen
 from .file_guard import (
-    ABSENT, MARKER_MAX_BYTES, SIDES, _look, file_digest, file_digests, joined_digest, look_all, marker_whole,
-    tombstone_at, tombstone_suffix, why_not_ours,
+    ABSENT, MARKER_MAX_BYTES, SIDES, _look, file_digest, file_digests, joined_digest, lock_plain, look_all,
+    marker_whole, tombstone_at, tombstone_suffix, why_not_ours,
 )
 from .reconcile import PlatformOperator, _staff_subject
 
@@ -262,8 +265,15 @@ def _write_marker(path: str, content: Mapping[str, Any]) -> None:
     try:
         if len(data) > _MARKER_MAX_BYTES:  # never written, so a run after a stop can always read it whole
             raise OSError("the marker is too long")
-        fd = os.open(path + DESTROY_MARKER_SUFFIX, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        # #1145 round 3, Low 3: no link followed, no wait on a pipe, and emptied only once it is a regular file with
+        # one name, so a second name of a file elsewhere is never written through
+        fd = os.open(path + DESTROY_MARKER_SUFFIX,
+                     os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
         try:
+            found = os.fstat(fd)
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
+                raise OSError("the marker is not a regular file with one name")
+            os.ftruncate(fd, 0)
             if os.write(fd, data) != len(data):
                 raise OSError("a short write")
             os.fsync(fd)
@@ -317,12 +327,15 @@ def _unlink_all(path: str, late: str | None, report: DestroyReport) -> None:
 
 
 def _left(path: str, late: str | None, *, marker_too: bool = False) -> list[str]:
-    """Every name of the file (and of the late file) still there, but its lock, its `.destroyed.<id>` markers (only a
-    real one, `file_guard.tombstone_at`: a file already at that name when this listing runs before the rename is left,
-    so the rename never replaces it, N4) and `.destroying`, unless asked."""
-    folder, keep = os.path.dirname(path), {LOCK_SUFFIX} | (set() if marker_too else {DESTROY_MARKER_SUFFIX})
+    """Every name of the file (and of the late file) still there, but: its `.lock` while that is an empty plain file
+    with one name (`file_guard.lock_plain`, #1145 round 3); a `.destroyed.<id>` name that holds a whole marker of this
+    stream whose instance id hashes to the name (`file_guard.tombstone_at`, N2); and `.destroying`, unless
+    `marker_too`. Anything else at a marker's name is left, so the last rename replaces only a whole marker of this
+    instance and stream (one a stopped run renamed already), never anything else at that name (N4)."""
+    folder, keep = os.path.dirname(path), set() if marker_too else {DESTROY_MARKER_SUFFIX}
     bases = [os.path.basename(path)] + ([LATE_FILE_NAME] if late is not None else [])
     return sorted(n for n in os.listdir(folder) for b in bases if n.startswith(b) and n[len(b):] not in keep
+                  and not (n[len(b):] == LOCK_SUFFIX and lock_plain(os.path.join(folder, n)))
                   and not (b != LATE_FILE_NAME and tombstone_at(folder, b, n[len(b):])))  # #1145 N2: its content too
 
 

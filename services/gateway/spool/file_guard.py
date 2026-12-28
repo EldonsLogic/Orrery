@@ -132,6 +132,17 @@ def tombstone_at(folder: str, base: str, suffix: str) -> bool:
         and marker_whole(content, base, LATE_FILE_NAME if stream == "tenant" else None)
 
 
+def lock_plain(name: str) -> bool:
+    """#1145 round 3, Low 1: a `.lock` as the spool makes it, an empty regular file with one name, by `lstat` only.
+    Anything else at that name (a file moved onto it, a link, a pipe, a folder, a look that fails) may hold rows: the
+    probe refuses it (`lock_not_plain`) and the destroy lists it as left, never "gone"."""
+    try:
+        found = os.lstat(name)
+    except OSError:
+        return False
+    return stat.S_ISREG(found.st_mode) and found.st_nlink == 1 and found.st_size == 0
+
+
 def identity(found: os.stat_result | None) -> tuple[int, int] | None:
     return None if found is None else (found.st_dev, found.st_ino)
 

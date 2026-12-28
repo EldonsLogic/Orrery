@@ -194,8 +194,9 @@ class ReadCalls:
             if self._late_file_present():
                 raise SpoolError("the rows of the late file cannot be counted")
             return conn.execute(
-                "SELECT (SELECT count(*) FROM records WHERE key_id = :key) + (SELECT count(*) FROM open_intents "
-                "WHERE key_id = :key) + (SELECT count(*) FROM checkpoint WHERE active_key_id = :key)",
+                "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE key_id = :key) + (SELECT count(*) FROM "
+                "open_intents NOT INDEXED WHERE key_id = :key) + (SELECT count(*) FROM checkpoint WHERE active_key_id "
+                "= :key)",
                 {"key": key_id}).fetchone()[0]
 
         return self._read("key_dependents", count, key_missing=True)
@@ -212,8 +213,8 @@ class ReadCalls:
             if self._late_file_present():
                 raise SpoolError("the rows of the late file cannot be counted")
             return conn.execute(
-                "SELECT (SELECT count(*) FROM records WHERE tenant_id = :t) + (SELECT count(*) FROM open_intents "
-                "WHERE tenant_id = :t)", {"t": tenant_id}).fetchone()[0]
+                "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE tenant_id = :t) + (SELECT count(*) FROM "
+                "open_intents NOT INDEXED WHERE tenant_id = :t)", {"t": tenant_id}).fetchone()[0]
 
         return buffered + self._read("tenant_dependents", count, key_missing=True)
 

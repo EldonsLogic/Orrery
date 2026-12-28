@@ -231,6 +231,49 @@ def _made_by_this_run(site: str, db_name: str) -> str:
             f"remove only the folder. Otherwise, or in doubt, remove nothing")
 
 
+# ERP-022 (review 6530812409 Low 3): counts the lines that name the site, so no command line is shown (the engine's
+# setup gets passwords on its command line); with no header from the process list it prints nothing and ends with 2.
+# The site comes in through the environment, and a line holding this counter's own text (a `sh -c` running it) is not
+# counted, so the check never counts itself.
+_COUNT_LINES_NAMING_SITE = ("awk 'NR==1{ok=1} index($0, ENVIRON[\"S\"]) && !index($0, \"ENVIRON[\"){n++} "
+                            "END{if(!ok) exit 2; print n+0}'")
+
+
+def still_running_check(site: str, compose_project: Optional[str], service: str = "engine") -> str:
+    """The read-only command that counts the processes whose command line names `site`: in the engine container of
+    the compose project (`docker top`, needs no compose file and no password), or on this computer without one.
+    Every step of the setup names the site on its command line."""
+    site = validate_site_name(site)
+    if compose_project:
+        listing = (f'docker top "$(docker ps -q --filter label=com.docker.compose.project={compose_project} '
+                   f'--filter label=com.docker.compose.service={service})" -ww -eo pid,args')
+    else:
+        listing = "ps -ww -eo pid,args"
+    return f"{listing} | S={site} {_COUNT_LINES_NAMING_SITE}"
+
+
+def _timed_out(exc: BaseException) -> bool:
+    """True when `exc`, or an error it was raised from, is a timeout."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (ProvisioningTimeout, subprocess.TimeoutExpired)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _check_it_ended(site: str, compose_project: Optional[str], service: str) -> str:
+    """What a timeout adds before any advice to finish or remove the site (ERP-022, review 6530812409 Low 3)."""
+    where = "in the engine container" if compose_project else "on this computer"
+    return (f"a step timed out, and its program {where} may still be running. Before anything is "
+            f"finished or removed, check that it has ended: this read-only command, run where this script ran (not "
+            f"inside the engine container), must print exactly 0: "
+            f"{still_running_check(site, compose_project, service)} . An error, no output or a larger number proves "
+            f"nothing: wait, run it again, and do nothing else until it prints 0 (run book adapter-recovery-required, "
+            f"case: the setup script stopped, step 4); then ")
+
+
 def index_sync_command(site_name: str) -> List[str]:
     """The in-container command that runs INDEX_SYNC_PY on one site (BPL-046)."""
     return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2"', "provision_tenant_site",
@@ -423,6 +466,11 @@ def regional_settings_command(site_name: str, country: str = "") -> List[str]:
 
 class ProvisioningError(Exception):
     """Raised when tenant site provisioning fails."""
+
+
+class ProvisioningTimeout(ProvisioningError):
+    """ERP-022 (review 6530812409 Low 3): a command did not end in time. Only this script's client was stopped; the
+    program it started in the engine container may still be running."""
 
 
 def validate_site_name(site_name: str) -> str:
@@ -652,7 +700,9 @@ class TenantProvisioner:
                     timeout=600,
                     check=False,
                 )
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except subprocess.TimeoutExpired as exc:
+                raise ProvisioningTimeout(f"Docker Compose execution failed: {exc}") from exc
+            except OSError as exc:
                 raise ProvisioningError(f"Docker Compose execution failed: {exc}") from exc
         else:
             try:
@@ -664,7 +714,9 @@ class TenantProvisioner:
                     timeout=600,
                     check=False,
                 )
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except subprocess.TimeoutExpired as exc:
+                raise ProvisioningTimeout(f"Command execution failed: {exc}") from exc
+            except OSError as exc:
                 raise ProvisioningError(f"Command execution failed: {exc}") from exc
         return proc.returncode, proc.stdout, proc.stderr
 
@@ -1142,6 +1194,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 # only after a failure of step 4 or 5; after an earlier one the site is removed and made again.
                 # ERP-022: removal is advised only with why it is safe and when it stops being so
                 made = _made_by_this_run(config.site_name, config.db_name)
+                wait = _check_it_ended(config.site_name, compose_project, args.service) if _timed_out(failed) else ""
                 advice = (f"finish it with --compose-project {compose_project or '<project>'} and --ledger-settings-only "
                           f"SITE, then --regional-settings-only SITE, or remove it: {made}"
                           if provisioner.reached_settings_steps else f"remove the site and start again: {made}")
@@ -1151,14 +1204,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 except OSError as lost:
                     # The first failure stays the error; the lost file is named next to it.
                     raise ProvisioningError(f"{failed} (the site exists, but its credentials could not be written to "
-                                            f"{creds_path}: {lost}; remove the site and start again: {made})") from failed
+                                            f"{creds_path}: {lost}; {wait}remove the site and start again: {made})"
+                                            ) from failed
                 raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
-                                        f"{advice})") from failed
+                                        f"{wait}{advice})") from failed
             if provisioner.created_credentials is not None and creds_path is None:
                 # Review item 13: without --credentials-file the site still exists; say so and what to do. A password
                 # this run generated is lost (never printed), so that site is removed; one the operator gave is kept.
                 site = config.site_name
                 made = _made_by_this_run(site, config.db_name)
+                wait = _check_it_ended(site, compose_project, args.service) if _timed_out(failed) else ""
                 if config.admin_password and provisioner.reached_settings_steps:
                     advice = (f"finish it with --compose-project {compose_project or '<project>'} --ledger-settings-only "
                               f"{site}, then --regional-settings-only {site}, or remove it: {made}")
@@ -1167,7 +1222,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     advice = ("its generated admin password was not kept; remove the site and start again with "
                               f"--credentials-file: {made}")
-                raise ProvisioningError(f"{failed} (the site {site} exists; {advice})") from failed
+                raise ProvisioningError(f"{failed} (the site {site} exists; {wait}{advice})") from failed
             if creds_fd is not None:
                 try:
                     os.close(creds_fd)

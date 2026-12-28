@@ -310,9 +310,7 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
     if cap["environment"] != "sandbox":  # no live until a send job de-duplicates campaigns and paces batches
         raise SendRefused("EML-016", "live is not supported in this version")
 
-    domain = store.get("domains", (tenant, send["senderDomainRef"]))
-    if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
-        raise SendRefused("EML-003")
+    _verified_sender(store, send)
 
     if "replyToRef" in send:  # nothing holds a tenant's verified reply-to addresses yet, so no ref can be looked up
         raise SendRefused("EML-014", "replyToRef")
@@ -407,6 +405,12 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
     return result
 
 
+def _verified_sender(store, send):
+    domain = store.get("domains", (send["tenantId"], send["senderDomainRef"]))
+    if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
+        raise SendRefused("EML-003")
+
+
 def _link_hosts(store, tenant, config):
     """Hosts a link may point at: the tenant's allowlist, the deployment's, and the unsubscribe host."""
     hosts = set(store.get("link_allowlists", tenant) or ()) | set(config.get("platform_link_hosts", ()))
@@ -453,10 +457,12 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
         code = _recipient_check(store, tenant, send, contact_ref, contact, allowlist)
         if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
             raise SendRefused("permission_denied", "approval voided during the batch")
+        if code is None:
+            _verified_sender(store, send)  # again for each recipient: a domain can be lost during the batch
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
         claim = _claim_record(store, send, contact_ref, contact["address"]) if code is None else None
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
-            limits = send_limits(store, send)
+            limits = send_limits(store, send, _now(config))
             claim["countedIn"] = [list(scope) for scope in refundable(limits)]  # lost counts are rebuilt from the claims
             code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
                                    "unavailable")

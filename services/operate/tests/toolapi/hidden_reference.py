@@ -10,11 +10,12 @@ PRICE_WORDS = {"cost", "buy", "buying", "purchase", "valuation", "landed", "marg
 class Slow:
     def __init__(self, bp):
         self.entity = {e["id"]: e for e in bp["entities"]}
-        self.role = {r["id"]: r for r in bp["roles"] if r.get("canUseChatActions", True)}  # the others give no tool, no rule
+        self.role = {r["id"]: r for r in bp["roles"]}
+        self.chat = {r["id"] for r in bp["roles"] if r.get("canUseChatActions", True)}  # the others give no tool; their rules count
         self.fields = {e: {f["id"]: f for f in x.get("fields") or []} for e, x in self.entity.items()}
         self.tables = {e: {r["id"]: r["target"] for r in x.get("relations") or [] if r["kind"] == "child_table"}
                        for e, x in self.entity.items()}
-        self.records = [e for e in self.entity if any(self.reads(r, e) for r in self.role)]
+        self.records = [e for e in self.entity if any(self.opens(r, e) for r in self.role)]
         # (record, "" or "lines.", entity the fields come from, field)
         self.places = [(e, at, part, f) for e in self.records
                        for at, part in [("", e), *((f"{t}.", r) for t, r in self.tables[e].items())] for f in self.fields[part]]
@@ -25,11 +26,25 @@ class Slow:
     def reads(self, role, entity):
         return any(p["entity"] == entity and "read" in p["actions"] for p in self.role[role]["permissions"])
 
+    def opens(self, role, entity):
+        """Does this role give a tool that reads the entity?"""
+        return role in self.chat and self.reads(role, entity)
+
+    def unread(self, role):
+        """Does the plan hide something from this role on a record that no tool reads?"""
+        return any(self.rule_on(role, e) for e in self.entity if e not in self.records)
+
+    def rule_on(self, role, e):
+        """Does the plan hide something of this record, or of its rows, from the role?"""
+        return any(self.ruled(role, (e, "", part, f)) for part in (e, *self.tables[e].values()) for f in self.fields[part])
+
     def ruled(self, role, place):
-        """Does the plan itself hide this field from the role? A list of who sees it speaks to those who read the record."""
+        """Does the plan itself hide this field from the role? A list of who sees it speaks to those who read the record, or
+        the one that its rows are made of."""
         e, _, part, f = place
         listed = self.fields[part][f].get("visibleToRoles")
-        return f in self.said(role, part) or bool(listed) and role not in listed and self.reads(role, e)
+        reads = self.reads(role, e) or self.reads(role, part)
+        return f in self.said(role, part) or bool(listed) and role not in listed and reads
 
     def inputs(self, place):
         field = self.fields[place[2]][place[3]]
@@ -75,14 +90,14 @@ class Slow:
     def hidden(self, held, narrow):
         """({record: names}, rounds). `narrow`: does this person get items without what the company pays?"""
         dark = {p for p in self.places if self.unexplained(p)}
-        closed = {e for e in self.records if not any(self.reads(r, e) for r in held)
-                  and any(self.ruled(r, p) for r in self.role for p in self.places if p[0] == e)}
+        closed = {e for e in self.entity if not any(self.opens(r, e) for r in held) and any(self.rule_on(r, e) for r in self.role)}
+        elsewhere = any(self.unread(r) for r in held)
         gone, rounds = {p for p in self.places if any(self.ruled(r, p) for r in held)}, 0
         for with_paid in (False, True) if narrow else (False,):
             if with_paid:
                 gone |= {p for p in self.places if self.paid(p)}
             else:
-                anything = False
+                anything = elsewhere
             while True:
                 new = {p for p in self.places if p not in gone and self.falls(p, gone, closed, dark, anything)}
                 gone |= new
@@ -103,7 +118,7 @@ class Slow:
             to = self.fields[part][i].get("target")
             if (e, at, part, i) in gone or to in closed or to and any(p[0] == to for p in gone):
                 return True
-            if to and to not in self.records and (anything or beside):  # nobody reads that record: its rules are not known
+            if to and to not in self.records and (anything or beside):  # nobody reads that record: what it holds is not known
                 return True
         if part == "item" and f in ITEM_NUMBERS:
             return False
@@ -127,6 +142,22 @@ def made_of(fid, inputs, kind="money"):
 
 def table(rid, target):
     return {"id": rid, "target": target, "cardinality": "many", "kind": "child_table", "labels": {"ar": "بنود", "en": rid}}
+
+
+def with_silent_roles(bp, rng):
+    """One role more that the chat may not act for, sometimes a second one, and sometimes a record that only they read."""
+    names, silent = {e["id"]: [f["id"] for f in e["fields"]] for e in bp["entities"]}, copy.deepcopy(bp["roles"][-1])
+    if rng.random() < .5:
+        only = rng.choice(["e1", "e2", "e3", "e4"])
+        for p in (p for r in bp["roles"] for p in r["permissions"] if p["entity"] == only):
+            p["actions"] = ["create"]
+    if rng.random() < .4:
+        rng.choice(bp["roles"][1:])["canUseChatActions"] = False
+    silent.update(id="auditor_ui", canUseChatActions=False, scope={"type": "company"}, permissions=[
+        {"entity": e, "actions": rng.choice([["read"], ["create"]]), **({"hiddenFields": [rng.choice(names[e])]} if rng.random() < .3 else {})}
+        for e in names if rng.random() < .7])
+    bp["roles"].append(silent)
+    return bp
 
 
 def random_plan(mini, rng, rings=True):

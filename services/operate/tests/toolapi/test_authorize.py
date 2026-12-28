@@ -461,6 +461,45 @@ def test_the_result_must_be_the_record_that_was_asked_for(w):
     assert r["error"]["details"]["outcome"] == "unknown" and "MINE2" not in str(r)
 
 
+WRONG = ["secret 12.50", 12, True, [], ["secret 12.50"], [{"id": "MINE", "notes": "secret 12.50"}]]
+
+
+@pytest.mark.parametrize("answer", WRONG)
+@pytest.mark.parametrize("tool", ["customer.create", "customer.update", "customer.export", "sales_order.transition"])
+def test_a_write_that_answers_something_else_than_a_record_tells_nothing_of_it(w, tool, answer):
+    """The write has reached the engine, so its outcome is unknown, now and for every repeat of the call."""
+    who, args = ("rep", move("MINE")) if tool == "sales_order.transition" else ("boss", args_for(w.tool(tool), rid="MINE"))
+    assert code(w.call(who, tool, args)) == "ok"
+    w.data.result = answer
+    req = w.req(who, tool, args)
+    for r in (w.service.call(req), w.service.call(req)):
+        assert code(r) == "engine_error" and r["error"]["details"]["outcome"] == "unknown" and "secret" not in str(r)
+        assert "result" not in r
+    assert len(w.data.calls) == 2 and "result_unreadable" in [x.get("denied_by") for x in w.audit.records]
+
+
+@pytest.mark.parametrize("answer", WRONG)
+@pytest.mark.parametrize("tool,args", [("customer.get", {"id": "MINE"}), ("customer.list", {})])
+def test_a_read_that_answers_something_else_than_a_record_shows_nothing(w, tool, args, answer):
+    w.data.result = answer
+    r = w.call("boss", tool, args)
+    assert r["status"] == "error" and "result" not in r and "secret" not in str(r) and why(w) == "result_unreadable"
+
+
+@pytest.mark.parametrize("field,value", [("lines", "Pen 12.50"), ("lines", ["Pen 12.50"]), ("total_amount", "12.50"),
+                                         ("notes", {"unit_price": "12.50"}), ("notes", ["12.50"])])
+@pytest.mark.parametrize("tool", ["sales_order.get", "sales_order.list", "sales_order.update"])
+def test_text_where_the_record_has_rows_or_an_amount_is_not_shown(w, tool, field, value):
+    """What stands in such a text no field rule can tell, so the whole answer is refused. An empty field is no such thing."""
+    args = {} if tool.endswith("list") else args_for(w.tool(tool), JED, lambda e: "MINE", "MINE")
+    for given, ok in ((None, True), (value, False)):
+        record = {"id": "MINE", "version": 1, field: given}
+        w.data.result = {"rows": [record]} if tool.endswith("list") else record
+        r = w.call("rep", tool, args)
+        assert (code(r) == "ok") is ok and "12.50" not in str(r), r
+    assert why(w) == "result_unreadable"
+
+
 def test_a_list_with_one_row_outside_the_scope_shows_none(w):
     w.data.result = {"rows": [{"id": "MINE", "version": 1}]}
     r = w.call("rep", "customer.list", {})

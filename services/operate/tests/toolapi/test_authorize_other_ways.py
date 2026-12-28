@@ -1,21 +1,30 @@
-"""OPR-004 (ADR-0153 items 7 and 14): search and saved reports are ways to a record or a figure beside the tool calls. Each is
-held against the real authorizer on the same plan and the same people: neither may tell more than it does. Made-up data."""
+"""OPR-004 (ADR-0153 items 6, 7 and 14): search, the live feed and saved reports are ways to a record or a figure beside the
+tool calls. Each is held against the real authorizer on the same plan and the same people: none may tell more than it does.
+Made-up data."""
+import copy
 import itertools
+import random
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from authz_world import World, code
+from hidden_reference import Slow, classes, random_plan, with_silent_roles
 from test_authorize_fields import HIDE, PRICE, entity, mark, role
+from test_authorize_graph import everywhere, filled, held_by, narrow, with_visits
 from test_authorize_made_of import SUMS, TOTALS, add
-from test_authorize_table import PLANS, plan
+from test_authorize_table import PLANS, names, plan
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "services/blueprint/events"))
 
+from agui.ports import Principal as FeedPerson  # noqa: E402
+from agui.rights import FeedRights, Record  # noqa: E402
 from metrics import MetricService, Principal, default_registry  # noqa: E402
 from metrics.rights import with_rights  # noqa: E402
+from privacy.fields import filter_result  # noqa: E402
 from reports import ReportError  # noqa: E402
 from reports.run import SavedReports  # noqa: E402
 from runtime.metric_tool import MetricToolPort  # noqa: E402
@@ -168,12 +177,13 @@ def with_report(bp, figure="sales.revenue"):
     return bp
 
 
-def figures(bp, held, port=False):
-    """The month's sales as this person gets them: from the saved report, or from `metric.query`."""
+def figures(bp, held, port=False, metric="sales.revenue"):
+    """The month's sales as this person gets them: from the saved report, or `metric` from `metric.query`."""
     service = MetricService(default_registry(), lambda tenant: [SALE])
     if port:
         r = MetricToolPort(service, blueprint=lambda tenant: bp).call(ToolRequest(
-            tool="metric.query", arguments={"metric": "sales.revenue", "period": PERIOD, "currency": "SAR"}, idempotency_key="",
+            tool="metric.query", idempotency_key="",
+            arguments={"metric": metric, "period": PERIOD, **({"currency": "SAR"} if metric == "sales.revenue" else {})},
             tenant_id="t-a", user_id="u1", role_ids=tuple(held), session_id="s", run_id="r"))
         return [r.result["value"]] if r.status == "ok" else []
     saved = SavedReports(service, blueprint=lambda tenant: bp, now=lambda: NOW,
@@ -248,3 +258,104 @@ def test_no_saved_report_shows_a_figure_that_the_authorizer_refuses(name, tmp_pa
             w.member("p", *held)
             assert code(w.call("p", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok", held
     assert given or name == "modules"  # that plan has no invoices
+
+
+# ---- one rule in every way at once --------------------------------------------------------------------------------------
+def search_and_feed(w, tools, held, eid, kept):
+    """What search and the title in the live feed show of the record that `everywhere` has just asked the tool calls and the
+    chat filter for (`kept`: what those keep back)."""
+    row = {**filled(tools[f"{eid}.get"]["output_schema"]), "id": "R", "version": 1, "found_by": "harbour"}
+    store = Leaky()
+    store.put("t-a", eid, row)
+    hit, = [h for h in found(w.tools, store, held, "harbour") if h.source == eid]
+    chat = filter_result(tools[f"{eid}.list"], held, {"rows": [row]}, w.tools)["rows"][0]
+    assert names(hit.fields) == names(chat) and not names(hit.fields) & kept, (held, eid)
+    texts = {f for f, s in tools[f"{eid}.get"]["output_schema"]["properties"].items() if s.get("type") == "string"}
+    user = "-".join(held)
+    for f in texts:
+        record = Record("t-a", eid, "R", owner=user, places=("main_warehouse",), title_field=f, title="Harbour")
+        rights = FeedRights(lambda tenant: w.plans["t-a"], lambda *asked: record)
+        note = SimpleNamespace(entity=eid, kind="item_updated", ref_id="R", params={"name": "Harbour"})
+        shown_name = rights.authorize(FeedPerson("t-a", user, tuple(held), "s1"), note)
+        assert shown_name == (frozenset() if f in kept else {"name"}), (held, eid, f)
+
+
+COUNT = "sales.order_count"  # counted from invoices alone, which the minimal plan has
+
+
+def no_figure(w, held):
+    """Nobody from whom something is hidden gets a figure, nor finds the text of an approval."""
+    w.member("p", *held)
+    assert code(w.call("p", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "permission_denied", held
+    assert figures(w.bp, held) == [] == figures(w.bp, held, port=True, metric=COUNT), held
+    person = Principal("t-a", "p", frozenset(held))
+    assert {with_rights(person, w.bp, chat=chat)[0].role_ids for chat in (True, False)} == {frozenset()}, held
+    store = InMemoryBackend()
+    store.put("t-a", INBOX, {"id": "A-1", "summary": "Order SO, total 777", "status": "pending"}, recipient="u1")
+    assert found(w.tools, store, held, "777") == [] and code(w.call("p", "approval.list_mine", {})) == "permission_denied", held
+
+
+@pytest.mark.parametrize("chat", [True, False])
+def test_the_rule_of_a_role_the_chat_may_not_act_for_holds_in_every_way(mini, tmp_path, chat):
+    """The owner sees the whole order and gets every figure. A second role reads orders without the totals. Whether the chat
+    may act for that role changes nothing: it gives no tool then, and its rule stays."""
+    mini["roles"].append({**copy.deepcopy(role(mini, "accountant")), "id": "auditor_ui", "canUseChatActions": chat,
+                          "permissions": [{"entity": "sales_order", "actions": ["read"], "hiddenFields": sorted(TOTALS)}]})
+    add(mini, "sales_order", "found_by", "string")
+    add(mini, "sales_order", "printed", "string", made=["total_amount"])
+    w = World(with_report(mini, COUNT), tmp_path)
+    tools, kept = {t["name"]: t for t in w.tools}, {*TOTALS, "printed"}
+    assert ("auditor_ui" in tools["sales_order.get"]["requires"]["roles"]) is chat
+    for held, less in ((("owner",), set()), (("owner", "auditor_ui"), kept)):
+        assert everywhere(w, tools, held, "sales_order", less)
+        search_and_feed(w, tools, held, "sales_order", less)
+    no_figure(w, ("owner", "auditor_ui"))
+    w.member("boss", "owner")
+    assert code(w.call("boss", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok"
+    assert figures(mini, ["owner"]) == [1] == figures(mini, ["owner"], port=True, metric=COUNT)
+
+
+def test_a_rule_that_only_an_unread_record_has_holds_back_every_figure(mini, tmp_path):
+    """Everything else in this plan is typed by a person and hidden from nobody, so no other field tells of the rule."""
+    with_visits(with_report(mini, COUNT), chat=False)
+    for f in (f for e in mini["entities"] for f in e["fields"]):
+        f.pop("computed", None), f.pop("readOnly", None)
+    for p in (p for r in mini["roles"] if r["id"] != "auditor_ui" for p in r["permissions"]):
+        p.pop("hiddenFields", None)
+    w = World(mini, tmp_path, classes(mini))
+    no_figure(w, ("owner", "auditor_ui"))
+    w.member("boss", "owner")
+    assert code(w.call("boss", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok"
+    assert figures(mini, ["owner"]) == [1]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_every_way_gives_one_answer_on_random_plans(mini, tmp_path, seed):
+    """Small plans with links, rows, computed values and rules at random, and with roles that the chat may not act for. What
+    each person may see is read from the plan a second time (`hidden_reference.py`). In half of the plans only a role that the
+    chat may not act for hides anything, so everybody else can get a figure."""
+    rng = random.Random(3000 + seed)
+    bp = with_report(with_silent_roles(random_plan(mini, rng, rings=seed % 2 == 0), rng), COUNT)
+    for e in bp["entities"]:
+        e["fields"].append({"id": "found_by", "type": "string", "labels": {"ar": "نص", "en": "Text"}})
+        for f in e["fields"] if seed >= 5 else ():
+            f.pop("visibleToRoles", None)
+    for p in (p for r in bp["roles"] if seed >= 5 and r["id"] != "auditor_ui" for p in r["permissions"]):
+        p.pop("hiddenFields", None)
+    w = World(bp, tmp_path, classes(bp))
+    tools, slow, asked, held_back, given = {t["name"]: t for t in w.tools}, Slow(bp), 0, 0, 0
+    for held in held_by(bp):
+        opened = [r for r in held if r in slow.chat]
+        for eid in (e for e in slow.records if any(slow.opens(r, e) for r in held)):
+            kept = slow.hidden(held, narrow(bp, held, eid))[0][eid]
+            if everywhere(w, tools, held, eid, kept):
+                search_and_feed(w, tools, held, eid, kept)
+                asked += 1
+        if any(slow.hidden(held, False)[0].values()) or any(slow.unread(r) for r in held):
+            no_figure(w, held)
+            held_back += bool(opened)
+        elif len({role(bp, r)["scope"]["type"] for r in opened}) == 1 and figures(bp, held):
+            w.member("p", *held)
+            assert code(w.call("p", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok", held
+            given += 1
+    assert asked >= 40 and held_back >= 3 and (given or seed not in (5, 7))

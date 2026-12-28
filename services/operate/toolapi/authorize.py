@@ -14,10 +14,10 @@ someone can prove the scope was applied: an export with a narrower scope than th
 (ADR-0039 item 23), and every platform tool (reports, metrics, approval lists) for such a caller.
 
 A field rule counts on the record and on the rows inside it (`lines.unit_price`). What one of the caller's roles hides
-stays hidden, whichever role gives the tool and whether or not that role may read the record. What code makes out of
-something hidden (a total, a margin) is hidden with it, and so is what the plan does not explain. `made_of.py` answers this
-once over the whole plan. The item list is shared: whoever may read items reads all of them (`SHARED`). What a caller does
-not get of a record stays out of the rows of a document made of it too."""
+stays hidden, whichever role gives the tool, also when that role may not read the record or the chat may not act for it.
+What code makes out of something hidden (a total, a margin) is hidden with it, and so is what the plan does not explain.
+`made_of.py` answers this once over the whole plan. The item list is shared: whoever may read items reads all of them
+(`SHARED`). What a caller does not get of a record stays out of the rows of a document made of it too."""
 from __future__ import annotations
 
 import copy
@@ -120,14 +120,17 @@ def _names(value, name: str = "", at: str = ""):
 
 
 def _visible(value, schema: dict, hidden: frozenset, at: str = ""):
-    """Only what the output schema declares, without the caller's hidden fields."""
+    """Only what the output schema declares, without the caller's hidden fields. An answer of another form raises: no field
+    rule can tell what stands in a text where the record has rows."""
     props, items = schema.get("properties"), schema.get("items")
     if isinstance(value, dict) and isinstance(props, dict):
         return {k: _visible(v, props[k], hidden, f"{at}{k}.") for k, v in value.items()
                 if k in props and at + k not in hidden}
     if isinstance(value, (list, tuple)) and isinstance(items, dict):
         return [_visible(v, items, hidden, at) for v in value]
-    return None if isinstance(value, (dict, list, tuple)) else value
+    if value is not None and (isinstance(value, (dict, list, tuple)) or props is not None or items is not None):
+        raise Denied("result_unreadable")
+    return value
 
 
 class ToolAuthorizer:
@@ -343,9 +346,9 @@ class _Check:
         return out
 
     def show(self, tool: dict, scope: _Scope, hidden: frozenset, result):
+        if not isinstance(result, dict):
+            raise Denied("result_unreadable")
         if tool["entity"] is None:
-            if not isinstance(result, dict):
-                raise Denied("result_unreadable")
             return {k: v for k, v in result.items() if k in tool["output_schema"]["properties"]}
         named = "id" in tool["input_schema"]["properties"]
         listed = tool["kind"] == "read" and not named

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from functools import cached_property
 
 from . import classify as C
 from . import policy as P
@@ -207,7 +208,8 @@ class _Gen(TransitionTools, PlatformTools):
     def field_access(self, eid: str, roles: list[str], said_only: bool = False) -> dict:
         """The plan's field rules per role, for the record (`customer`) and for the rows of each table inside it
         (`lines.unit_price`, from the rules of the entity those rows are made of; rows hold no further rows).
-        `said_only`: without `visibleToRoles`, which says who sees a field and so says nothing against another role."""
+        `said_only`: `visibleToRoles`, which says who sees a field, counts only where the role may read: it says nothing
+        against a role that does not read the record nor what its rows are made of."""
         parts = [("", eid)] + [(f"{r.get('id')}.", r["target"]) for r in self.entities[eid].get("relations") or []
                                if r.get("kind") == "child_table" and r.get("target") in self.entities]
         hidden: dict[str, set] = {}
@@ -220,10 +222,26 @@ class _Gen(TransitionTools, PlatformTools):
                         ro.setdefault(rid, set()).update(at + f for f in p.get("readOnlyFields") or [])
                 for f in self.entities[part].get("fields") or []:
                     vis = f.get("visibleToRoles")
-                    if vis and rid not in vis and not said_only:
+                    if vis and rid not in vis and not (said_only and rid not in self.perms.get((part, "read"), ())):
                         hidden.setdefault(rid, set()).add(f"{at}{f.get('id')}")
         return {"hidden_by_role": {k: sorted(v) for k, v in sorted(hidden.items()) if v},
                 "read_only_by_role": {k: sorted(v) for k, v in sorted(ro.items()) if v}}
+
+    def hides(self, eid: str, rid: str) -> dict:
+        """{role: the fields of this record that the plan hides from it}, whether or not the chat may act for the role."""
+        may_read = rid in self.perms.get((eid, "read"), ())
+        return self.field_access(eid, [rid], said_only=not may_read)["hidden_by_role"]
+
+    @cached_property
+    def unread_by_role(self) -> dict:
+        """{role: the records of which the plan hides something from it and that no tool reads}: rows, and records that no role
+        reads for which the chat may act. They have no `get` to carry the rule, so every other `get` names them."""
+        out: dict[str, list] = {}
+        for eid in sorted(self.entities):
+            if self.entities[eid].get("kind") == "child" or not self.roles_with(eid, "read"):
+                for rid in (r for r in self.roles if self.hides(eid, r)):
+                    out.setdefault(rid, []).append(eid)
+        return dict(sorted(out.items()))
 
     def approval_for(self, eid: str, verbs: tuple, explicit: str | None, risk: str, eff: dict) -> dict:
         ids = set()
@@ -315,13 +333,14 @@ class _Gen(TransitionTools, PlatformTools):
             return self.field_access(eid, self.roles_with(eid, action))
 
         def every_rule():
-            """For `get`, which decides what a person may not see: also what a role hides that may not read the record. A
-            person who holds it beside a role that may read keeps the rule."""
-            access = fa("read")
-            for rid in sorted(self.chat_roles - set(self.roles_with(eid, "read"))):
-                hidden = self.field_access(eid, [rid], said_only=True)["hidden_by_role"]
-                access["hidden_by_role"].update(hidden)
-            return {**access, "hidden_by_role": dict(sorted(access["hidden_by_role"].items()))}
+            """For `get`, which decides what a person may not see: what every role of the plan hides, also one that may not
+            read the record and one that the chat may not act for. A person who holds it beside a role that gives the tool
+            keeps the rule."""
+            hidden = {}
+            for rid in sorted(self.roles):
+                hidden.update(self.hides(eid, rid))
+            unread = {"unread_by_role": copy.deepcopy(self.unread_by_role)} if self.unread_by_role else {}
+            return {**fa("read"), "hidden_by_role": hidden, **unread}
 
         def mk(verb, in_s, out_s, perm_action, extra=None, kind="write", risk=None, egress=False):
             risk = risk or P.RISK[cls][verb]

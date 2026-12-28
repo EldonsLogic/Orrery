@@ -7,7 +7,7 @@ import random
 
 import pytest
 from authz_world import World, args_for, code
-from hidden_reference import Slow, classes, field, made_of, random_plan, table
+from hidden_reference import Slow, classes, field, made_of, random_plan, table, with_silent_roles
 from test_authorize_table import PLANS, names, plan
 
 from privacy.fields import filter_result
@@ -29,7 +29,7 @@ def role(bp, rid):
 def narrow(bp, held, document):
     """ADR-0153 item 11: as on the item itself; for a person who may not read items, by the scope on the document."""
     slow = Slow(bp)
-    readers = [r for r in held if slow.reads(r, "item")] or [r for r in held if slow.reads(r, document)]
+    readers = [r for r in held if slow.opens(r, "item")] or [r for r in held if slow.opens(r, document)]
     return not any(role(bp, r)["scope"]["type"] == "company" for r in readers)
 
 
@@ -131,6 +131,73 @@ def test_two_definitions_of_one_record_hold_back_every_call(mini, tmp_path):
     assert code(w.call("boss", "sales_order.get", {"id": "SO"})) == "permission_denied"
 
 
+# ---- a role that the chat may not act for ------------------------------------------------------------------------------------
+def with_visits(bp, chat, link=False, kind="master"):
+    """Only one role reads the reports of visits, without the amount. A customer has a balance that the plan does not explain
+    and, with `link`, a worth that code reads from the last report."""
+    bp["entities"].append({**copy.deepcopy(entity(bp, "customer")), "id": "visit_report", "components": [], "kind": kind,
+                           "fields": [field("amount"), field("note", "string")]})
+    entity(bp, "customer")["fields"] += [made_of("balance", None)] + (
+        [field("last_report", "link", target="visit_report"), made_of("worth", ["last_report"])] if link else [])
+    bp["roles"].append({**copy.deepcopy(role(bp, "accountant")), "id": "auditor_ui", "canUseChatActions": chat, "permissions": [
+        {"entity": "visit_report", "actions": ["read"], "hiddenFields": ["amount"]}]})
+    return bp
+
+
+@pytest.mark.parametrize("chat", [True, False])
+@pytest.mark.parametrize("link", [True, False])
+@pytest.mark.parametrize("kind", ["master", "child"])
+def test_a_rule_on_a_record_that_only_such_a_role_reads(mini, tmp_path, chat, link, kind):
+    """Without the chat no tool reads the report, so none of its own can carry the rule; a kind of record that is only there
+    for rows never has a tool. Through the link the worth tells the amount to everybody who may not read the report."""
+    w = World(with_visits(mini, chat, link, kind), tmp_path, classes(mini))
+    tools = {t["name"]: t for t in w.tools}
+    assert ("visit_report.get" in tools) is (chat and kind == "master")
+    assert everywhere(w, tools, ("owner",), "customer", {"worth", "balance"} if link else set())
+    assert everywhere(w, tools, ("owner", "auditor_ui"), "customer", {"worth", "balance"} if link else {"balance"})
+
+
+@pytest.mark.parametrize("chat", [True, False])
+def test_a_list_of_who_sees_a_field_of_a_row_counts_for_such_a_role(mini, tmp_path, chat):
+    """The rows of a visit are made of a record of their own. The role reads that record and is not on the list."""
+    like = {**copy.deepcopy(entity(mini, "customer")), "components": []}
+    mini["entities"].append({**like, "id": "visit_cost", "fields": [
+        field("typed", "string"), {**field("amount"), "visibleToRoles": ["owner"]}]})
+    entity(mini, "customer")["relations"] = [table("visits", "visit_cost")]
+    mini["roles"].append({**copy.deepcopy(role(mini, "accountant")), "id": "auditor_ui", "canUseChatActions": chat,
+                          "permissions": [{"entity": "visit_cost", "actions": ["read"]}]})
+    w = World(mini, tmp_path, classes(mini))
+    tools = {t["name"]: t for t in w.tools}
+    assert everywhere(w, tools, ("owner",), "customer", set())
+    assert everywhere(w, tools, ("owner", "auditor_ui"), "customer", {"visits.amount"})
+
+
+def test_the_check_of_a_stored_set_reads_the_rules_on_records_that_no_tool_reads(mini):
+    defs = json.loads(json.dumps(generate_tool_api(with_visits(mini, False), classes(mini)).definition_set()))
+    gets = [t["field_access"] for t in defs["tools"] if t["name"].endswith(".get")]
+    assert gets and all(g["unread_by_role"] == {"auditor_ui": ["visit_report"]} for g in gets)
+    assert not any("unread_by_role" in t.get("field_access", {}) for t in defs["tools"] if not t["name"].endswith(".get"))
+    assert check_tool_api(defs, classes(mini)) == []
+    for bad in ({}, None, [], "auditor_ui", {"auditor_ui": []}, {"auditor_ui": "visit_report"}, {"auditor_ui": ["b", "a"]},
+                {"Auditor UI": ["visit_report"]}, {"auditor_ui": ["visit_report.amount"]}, {"auditor_ui": [1]}):
+        broken = copy.deepcopy(defs)
+        next(t for t in broken["tools"] if t["name"] == "customer.get")["field_access"]["unread_by_role"] = bad
+        assert "TAPI-SHAPE-005" in {i.code for i in check_tool_api(broken, classes(mini))}, bad
+    broken = copy.deepcopy(defs)
+    next(t for t in broken["tools"] if t["name"] == "customer.list")["field_access"]["unread_by_role"] = {"auditor_ui": ["visit_report"]}
+    assert "TAPI-SHAPE-004" in {i.code for i in check_tool_api(broken, classes(mini))}
+
+
+@pytest.mark.parametrize("bad", [None, [], "auditor_ui", {"auditor_ui": "visit_report"}, {"auditor_ui": [1]}, {"auditor_ui": None}])
+def test_such_a_rule_that_cannot_be_read_shows_nothing(mini, tmp_path, bad):
+    w = World(with_visits(mini, False), tmp_path, classes(mini))
+    w.member("boss", "owner")
+    w.data.put("customer", "C", owner="boss")
+    assert code(w.call("boss", "customer.get", {"id": "C"})) == "ok"
+    next(t for t in w.plans["t-a"].tools if t["name"] == "item.get")["field_access"]["unread_by_role"] = bad
+    assert code(w.call("boss", "customer.get", {"id": "C"})) == "permission_denied"
+
+
 # ---- values that name themselves ----------------------------------------------------------------------------------------
 @pytest.mark.parametrize("ring", ["itself", "two", "three", "rows", "links"])
 def test_a_ring_says_nothing_of_where_a_value_comes_from(mini, tmp_path, ring):
@@ -163,20 +230,21 @@ def test_a_ring_says_nothing_of_where_a_value_comes_from(mini, tmp_path, ring):
 
 # ---- against the slow reading -------------------------------------------------------------------------------------------
 def held_by(bp):
-    ids = [r["id"] for r in bp["roles"] if r.get("canUseChatActions", True)]
+    ids = [r["id"] for r in bp["roles"]]
     return [(r,) for r in ids] + list(itertools.combinations(ids, 2))
 
 
 def compare(bp, tools, held):
     slow, fast, rounds = Slow(bp), Hidden(tools.values()), 0
     for eid in slow.records:
-        if not any(slow.reads(r, eid) for r in held):
+        if not any(slow.opens(r, eid) for r in held):
             continue
         less = narrow(bp, held, eid)
         want, n = slow.hidden(held, less)
         tool = tools[f"{eid}.get"]
         got = fast.of(held, fast.narrow(held, tool, [r for r in held if r in tool["requires"]["roles"]]))
-        assert {e: set(v) for e, v in got.items()} == want, (held, eid)
+        assert {e: set(v) for e, v in got.items() if e in want} == want, (held, eid)
+        assert any(got.values()) == (any(want.values()) or any(slow.unread(r) for r in held)), (held, eid)
         rounds = max(rounds, n)
     return rounds
 
@@ -205,9 +273,35 @@ def test_random_plans_in_every_place(mini, tmp_path, seed, rings):
     tools, slow, asked = {t["name"]: t for t in w.tools}, Slow(bp), 0
     for held in held_by(bp):
         for eid in slow.records:
-            if any(slow.reads(r, eid) for r in held):
+            if any(slow.opens(r, eid) for r in held):
                 asked += everywhere(w, tools, held, eid, slow.hidden(held, narrow(bp, held, eid))[0][eid])
     assert asked >= 8
+
+
+def test_random_plans_with_roles_that_the_chat_may_not_act_for(mini):
+    """Their rules count like those of every other role, also on a record that no tool reads. And whoever holds such a rule
+    sees no field with the switch off that the rule keeps from them with it on."""
+    counted = only_unread = switched = 0
+    for seed in range(80):
+        rng = random.Random(seed)
+        bp = with_silent_roles(random_plan(mini, rng, rings=seed % 2 == 0), rng)
+        made = generate_tool_api(bp, classes(bp))
+        assert made.ok, (seed, made.errors)
+        tools, slow = {t["name"]: t for t in made.tools}, Slow(bp)
+        loud = copy.deepcopy(bp)
+        for r in loud["roles"]:
+            r["canUseChatActions"] = True
+        off, on = Hidden(made.tools), Hidden(generate_tool_api(loud, classes(loud)).tools)
+        for held in held_by(bp):
+            compare(bp, tools, held)
+            silent = [r for r in held if r not in slow.chat]
+            counted += any(slow.rule_on(r, e) for r in silent for e in slow.records)
+            only_unread += any(slow.unread(r) for r in silent)
+            if any(slow.rule_on(r, e) for r in silent for e in slow.entity):
+                switched += 1
+                with_it, without = on.of(held), off.of(held)
+                assert all(with_it[e] <= without[e] for e in slow.records), (seed, held)
+    assert counted >= 60 and only_unread >= 20 and switched >= 60, (counted, only_unread, switched)
 
 
 @pytest.mark.parametrize("name", PLANS)

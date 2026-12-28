@@ -247,7 +247,7 @@ def test_role_scope_and_approval_for_every_tool(tmp_path, name):
 
 def fill(schema):
     """A value for every field, also in one row of each table."""
-    if schema.get("type") == "object" and "currency" not in schema["properties"]:
+    if schema.get("type") == "object":
         return {k: fill(s) for k, s in schema["properties"].items()}
     return [fill(schema["items"])] if schema.get("type") == "array" else "x"
 

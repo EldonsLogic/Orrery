@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from .gen_util import is_transition_tool
-from .made_of import UNKNOWN, Hidden, rows_of
+from .made_of import UNKNOWN, UNREAD, Hidden, rows_of
 from .result import SET_VERSION, canonical
 
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,63}\Z")
@@ -184,9 +184,13 @@ def _requires(t, add, p) -> list:
 
 
 def _field_access(fa, roles, add, p, any_role=False) -> None:
-    """`any_role`: the hide rules of `get` also name roles that may not read the record."""
-    if not _keys(fa, FIELD_ACCESS_KEYS, add, p, "field_access"):
+    """`any_role`: the hide rules of `get` also name roles that give no tool, and records that no tool reads."""
+    unread = any_role and isinstance(fa, dict) and UNREAD in fa
+    if not _keys(fa, FIELD_ACCESS_KEYS | ({UNREAD} if unread else set()), add, p, "field_access"):
         return
+    if unread and not (isinstance(fa[UNREAD], dict) and fa[UNREAD] and all(
+            isinstance(r, str) and _ID.match(r) and _id_list(v, allow_empty=False) for r, v in fa[UNREAD].items())):
+        add("TAPI-SHAPE-005", f"{p}/{UNREAD}", "must map role ids to sorted lists of distinct entity ids")
     for k in sorted(FIELD_ACCESS_KEYS):
         m = fa[k]
         ours = isinstance(m, dict) and (set(m) <= set(roles) or any_role and k == "hidden_by_role"

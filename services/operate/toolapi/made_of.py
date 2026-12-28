@@ -15,6 +15,7 @@ from __future__ import annotations
 from .classify import tokens
 
 UNKNOWN = "*"
+UNREAD = "unread_by_role"  # in `field_access` of `get`, only when there is something to say
 _NUMBERS = frozenset({"money", "decimal", "percent", "integer"})
 _COUNTED = _NUMBERS | {"date", "datetime", "link"}
 # Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
@@ -131,9 +132,9 @@ class Hidden:
                 elif rows_of(fields[source]) is None:
                     feed((entity, at + source), me)
                     to = fields[source].get("x-entity-ref") or (fields[source].get("items") or {}).get("x-entity-ref")
-                    if to in self.fields:
+                    if to is not None:
                         feed((to, "."), me)
-                    elif to is not None:  # a record without definitions: its rules are not known here
+                    if to is not None and to not in self.fields:  # no tool reads it: what it holds is not known here
                         self._unsaid(entity, me)
                 elif not known:
                     feed((entity, source), me)
@@ -157,13 +158,21 @@ class Hidden:
             return company(tool, roles) if tool["entity"] == entity or not readers else company(own, readers)
         return frozenset(e for e in SHARED if not whole(e))
 
+    def unread(self, roles=None) -> set:
+        """The records that no tool reads and of which the plan hides something from one of `roles` (None: from anybody)."""
+        said = [t for t in self.records.values() if UNREAD in t["field_access"]]
+        return {e for t in said for e in rules(t, t["field_access"][UNREAD] if roles is None else roles, UNREAD)}
+
     def of(self, held, narrow=frozenset(), also=()) -> dict:
         """{record: the fields to keep from a person with these roles}. A rule counts whichever role gives the tool and
         whether or not its role may read the record. A record the person may not read at all tells something hidden when
-        the plan hides any field of it from anybody. `also`: more hidden fields, as nodes."""
+        the plan hides any field of it from anybody. For a record that no tool reads the answer is `*`: something of it is
+        hidden from this person. `also`: more hidden fields, as nodes."""
         start = [(e, f) for e, t in self.records.items() for f in rules(t, held)] + list(also)
         start += [(e, ".") for e, t in self.records.items()
                   if not set(held) & set(t["requires"]["roles"]) and any(t["field_access"]["hidden_by_role"].values())]
+        mine = self.unread(held)
+        start += [(e, ".") for e in self.unread()] + ([_ANY] if mine else [])
         gone = self._spread(start, set(), plan_hides=True)
         more = [(e, f) for e in narrow for f in paid(self.fields.get(e, {}))]
         more += [(e, at + f) for e, at, made_of, fields in self.rows if made_of in narrow for f in paid(fields)]
@@ -173,6 +182,8 @@ class Hidden:
         for e, name in gone:
             if e and name and not name.endswith("."):
                 out[e].add(name)
+        for e in mine:
+            out.setdefault(e, set()).add(UNKNOWN)
         return {e: frozenset(names) for e, names in out.items()}
 
     def _spread(self, todo: list, gone: set, plan_hides: bool) -> set:

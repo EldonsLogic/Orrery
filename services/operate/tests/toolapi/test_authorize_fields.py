@@ -314,9 +314,11 @@ def test_the_checker_reads_rules_for_rows_and_refuses_sets_from_before_them(bp):
 
 
 # ---- several roles ------------------------------------------------------------------------------------------------------
-def test_a_field_one_role_hides_stays_hidden_in_every_answer(bp, tmp_path):
-    """The accountant may change a customer. The auditor may only read, and here does not see the VAT number."""
-    role(bp, "auditor")["canUseChatActions"] = True  # a role that may not use the chat gives no tool and no rule
+@pytest.mark.parametrize("chat", [True, False])
+def test_a_field_one_role_hides_stays_hidden_in_every_answer(bp, tmp_path, chat):
+    """The accountant may change a customer. The auditor may only read, and here does not see the VAT number. A role that the
+    chat may not act for gives no tool; what it hides stays hidden."""
+    role(bp, "auditor")["canUseChatActions"] = chat
     mark(bp, "hiddenFields", "vat_number", "auditor", "customer")
     w = world(bp, tmp_path)
     w.member("both", "accountant", "auditor")

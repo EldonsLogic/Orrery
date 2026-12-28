@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from agui import Principal
-from agui.notifications import message_for
+from agui.notifications import Notification, message_for
 from agui.outbox import OutboxNotificationFeed
 from agui.ports import IdentityAdapter
 from agui.rights import FeedRights, Record
@@ -83,7 +83,8 @@ def rights_for(tools, *records, locations=BRANCHES):
     def plan(tenant_id):
         return SimpleNamespace(tenant_id=tenant_id, tools=tools if tenant_id == "t_acme" else [], locations=locations)
 
-    return FeedRights(plan, Records(*(records or (LEAVE,))))
+    return FeedRights(plan, Records(*(records or (LEAVE,))), agent=lambda t, sid: ("u_1", "sales"),
+                      admins_of=lambda t: ())
 
 
 def notice(rights, entity="leave_request", rid="rec_1", type=None):
@@ -103,7 +104,27 @@ def test_a_screen_is_open_to_the_roles_that_may_read_something_on_it(tools):
     assert rights_for(tools).surface_roles("t_acme") == {
         "board": frozenset({"staff", "sales"}),  # picker: assigned_records cannot be applied yet
         "inbox": frozenset(),
-        "hr": frozenset({"hr", "hr_lead", "staff", "branch_lead", "auditor"})}
+        "hr": frozenset({"hr", "hr_lead", "staff", "branch_lead", "auditor"}),
+        "agents": frozenset({"hr", "hr_lead", "staff", "branch_lead", "auditor", "picker", "sales"})}  # every role the
+    # Blueprint gives anything to: an owner who lost the agent's role still hears of a pause; who sees what is asked for
+    # each notice (ADR-0169 item 4)
+
+
+def test_a_role_gives_nobody_a_notice_about_an_agent(tools):
+    n = Notification(id="srun_1_end", tenant_id="t_acme", surface="agents", kind="run_done", ref_type="agent", ref_id="sch_1",
+                     seq=1, audience_subjects=("u_1", "u_2"), audience_roles=("hr", "sales"))
+    rights, everything = rights_for(tools), ("staff", "sales", "hr", "auditor")
+    assert rights.authorize(person("sales"), n) == {"count"}
+    assert rights.authorize(person(*everything, subject="u_2"), n) is None, "named, and not its owner"
+    assert rights.authorize(person("hr"), n) is None, "its owner, without its role"
+    assert rights.authorize(person("sales"), replace(n, audience_subjects=("u_2",))) is None, "not named"
+    assert rights.authorize(person("sales"), replace(n, tenant_id="t_other")) is None
+    assert rights.authorize(person("sales"), replace(n, kind="item_created")) is None
+
+
+@pytest.mark.parametrize("requires", [None, {}, {"roles": "hr"}, {"roles": [None, 1]}])
+def test_a_definition_without_roles_opens_the_agents_to_nobody(requires):
+    assert rights_for([{"name": "task.get", "requires": requires}, None]).surface_roles("t_acme")["agents"] == frozenset()
 
 
 def test_another_tenants_roles_open_nothing(tools):

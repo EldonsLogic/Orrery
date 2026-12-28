@@ -78,7 +78,8 @@ class World:
         self.cell, self.delay, self.store, self.calls, self.sent = cell, delay * cell.slower, MemoryStore(), Counter(), {}
         self.trouble_since, self.over = None, threading.Event()
         rights = FeedRights(lambda t: self.answer("definitions", t, SimpleNamespace(
-            tenant_id=t, tools=[TOOL], locations=[])), self.record)
+            tenant_id=t, tools=[TOOL], locations=[])), self.record,
+                            agent=lambda t, sid: None, admins_of=lambda t: ())
         resolve_seconds = limits.pop("resolve_seconds", 1.0)
         self.cfg = UpdatesConfig(feed=OutboxNotificationFeed(self, rights.resolve, resolve_seconds=resolve_seconds),
                                  surface_roles=rights.surface_roles, authorize=rights.authorize,

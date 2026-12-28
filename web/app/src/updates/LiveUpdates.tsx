@@ -40,7 +40,7 @@ const UpdatesContext = createContext<Feed | null>(null);
 
 /**
  * The one stream of a tab (OPR-027), shared by the shell badge, the list and the surface reload. The server decides
- * which surfaces the caller may see; asking for all three is safe. A new client per tenant, roles and session version:
+ * which surfaces the caller may see; asking for all of them is safe. A new client per tenant, roles and session version:
  * a workspace switch or a role change drops everything shown and its cursor. Fixture port by default;
  * `liveUpdatesEnabled` switches to the stream port. `enabled={false}` opens nothing.
  */

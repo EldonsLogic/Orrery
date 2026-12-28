@@ -37,8 +37,7 @@ AUTHORIZED_ROLLBACK_ROLES: Set[str] = {
     "System Manager",
     "Finance Director",
     "Operations Director",
-    "Sales Manager",
-}
+}  # Q-962 (both founders, option 1): Sales Manager may not take a change back
 
 
 # Only a deployment that took effect can be reverted. A FAILED_CLEAN, REJECTED or unknown one changed nothing, and its
@@ -117,48 +116,56 @@ def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
             "held_from_status": record.get("status")}
 
 
-def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str, doctype: str,
+def _report_name(record: Dict[str, Any]) -> Any:
+    baseline = record.get("baseline_snapshot") or {}
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    return record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
+
+
+def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str, doctype: str, site_id: str,
                             start_time: float) -> Optional[Dict[str, Any]]:
-    """BPL-033 slice 5 A: before the hold of a revert that puts back an older report, in this order: the deployment must
-    have recorded what it wrote (else `report_unverifiable`); the report must still be that row, Custom Role readers
-    included (`get_report_state`, `report_fingerprint`; a person's change, or a report that went away, is
-    `report_changed`); no later deployment of the same report may still be applied (#979 M2, `report_newer_deployment`,
-    also when it wrote the same content); every link of the old version must still exist on the engine: a reader role
-    (#979 M1, `report_role_missing`), or the record type, module, letter head or any other link (`report_link_missing`),
-    because the engine's save would refuse it after the hold. Nothing is written and no hold is left. A
-    failed or missing read raises (the caller answers `inspection_failed`), never "go on". ``None`` when the revert may
-    go on. A new report (disabled on the way back; #1042 round 2) is checked for a later applied deployment first, then
-    for its recorded row (`report_unverifiable`, `report_changed`); it has no older version whose links could be gone.
-    ADR-0161: a report the deployment wrote on another record type than its own, or whose earlier version is on another
-    type, is refused before the hold (`report_other_record_type`): the lock and the hold check cover its type only."""
+    """BPL-033 slice 5 A: before the hold of a report revert, in this order (slice D: the later deployments first, for
+    an older version as for a new report): no report step of a plan on the site may be held without naming its report
+    (ADR-0161, `recovery_hold`); no later deployment of the same report may be applied or held (#979 M2, also when it
+    wrote the same content or is on another type, `report_newer_deployment`); the deployment must have recorded what it
+    wrote and, unless it made the report (`had_existing_report` exactly False), the version before it (#979 Low 16,
+    else `report_unverifiable`); the report must still be that row, Custom Role readers included (`get_report_state`,
+    `report_fingerprint`; else `report_changed`); the report and its earlier version on the deployment's own type
+    (ADR-0161, `report_other_record_type`: the lock and the hold check cover that type only); every link of the old
+    version still on the engine (#979 M1: `report_role_missing`, `report_link_missing`). ``site_id`` is the canonical
+    identity, so rows under the legacy host name count too (#979 Low 4). Nothing is written and no hold is left. A
+    failed, missing or unclear read raises (the caller answers `inspection_failed`), never "go on"; ``None`` when the
+    revert may go on."""
     baseline = record.get("baseline_snapshot") or {}
     previous = baseline.get("previous_report_data")
-    # #1042 round 2 (Eldon's items 1 and 2): the undo of a NEW report (it disables it) is checked too, the later
-    # deployments first, so a report the adapter changed after this one answers `report_newer_deployment`.
-    new = not (baseline.get("had_existing_report") and previous)
+    new = baseline.get("had_existing_report") is False
     outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
     written = record.get("written_report") or outcome.get("written_report")
-    name = record.get("report_name") or baseline.get("deployed_report_name") or outcome.get("report_name")
-    newer = new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id)
-    current = db.get_report_state(name) if isinstance(written, dict) and not newer else None
-    if newer:
+    name = _report_name(record)
+    unnamed = db.adapter_report_held_unnamed(site_id)
+    if unnamed is not True and unnamed is not False:
+        raise LookupError("the held plan step lookup gave no clear answer")
+    newer = not unnamed and db.later_report_deployments(site_id, name, deployment_id)
+    unverifiable = not isinstance(written, dict) or not (new or (isinstance(previous, dict) and previous))
+    current = None if unnamed or newer or unverifiable else db.get_report_state(name)
+    if unnamed:
+        code, disposition = "recovery_hold", "PLAN_REPORT_STEP_HELD"
+        reason = ("A report step of a plan on this site is in progress or held and its record names no report; "
+                  "nothing was reverted. Try again when it has finished or been recovered.")
+    elif newer:
         code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
-        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
-    elif not isinstance(written, dict):
+        reason = ("A later deployment of this report is still applied or held; revert or recover that one first. "
+                  "Nothing was reverted.")
+    elif unverifiable:
         code, disposition = "report_unverifiable", "REPORT_NOT_VERIFIABLE"
-        reason = "The deployment did not record the report it wrote, so a change since cannot be ruled out; nothing was reverted."
+        reason = ("The deployment did not record the report it wrote or the version before it, so the revert cannot "
+                  "be checked; nothing was reverted.")
     elif current is None or report_fingerprint(current) != written:
         code, disposition = "report_changed", "REPORT_CHANGED_SINCE_DEPLOYMENT"
         reason = "The report was changed after this deployment wrote it; it was left as it is and nothing was reverted."
     elif written.get("ref_doctype") != doctype or (not new and previous.get("ref_doctype") != doctype):
-        # ADR-0161 (#1042 review, item 4, #979 M2): the lock and the hold check cover the deployment's `doctype` only, so a report
-        # that deployment wrote on another record type, or whose earlier version goes back to one (allowed before
-        # ADR-0161), is not undone here.
         code, disposition = "report_other_record_type", "REPORT_OTHER_RECORD_TYPE"
         reason = "The report or its earlier version is on another record type than its deployment; nothing was reverted."
-    elif not new and db.later_report_deployments(record.get("site_id") or "default", name, deployment_id):
-        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
-        reason = "A later deployment of this report is still applied; revert that one first. Nothing was reverted."
     elif not new and (gone := db.missing_report_links(previous)):
         if "roles" in gone:
             code, disposition = "report_role_missing", "REPORT_ROLE_MISSING"
@@ -183,6 +190,15 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
         "report_name": name,
         "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
     }
+
+
+def _session_user() -> Optional[str]:
+    """The signed-in user of the server session, or ``None`` (#979 Low 15). Never taken from the request."""
+    try:
+        user = getattr(getattr(frappe, "session", None), "user", None) if frappe else None
+    except Exception:
+        user = None
+    return user if isinstance(user, str) and user else None
 
 
 def _read_record(db: Any, deployment_id: str) -> Optional[Dict[str, Any]]:
@@ -458,7 +474,7 @@ def execute_rollback(
             }
 
         if is_report:
-            refused = _report_restore_refusal(db, record, deployment_id, doctype, start_time)
+            refused = _report_restore_refusal(db, record, deployment_id, doctype, lock_site_id, start_time)
             if refused is not None:
                 return refused
 
@@ -479,27 +495,21 @@ def execute_rollback(
         if is_report:
             # --- REPORT BUILDER ROLLBACK FLOW (PRD-001, ADR-001 Rev 2.3 §10, ADR-006) ---
             baseline_snapshot = record.get("baseline_snapshot") or {}
-            deployed_report_name = (
-                record.get("report_name")
-                or baseline_snapshot.get("deployed_report_name")
-                or (record.get("outcome") or {}).get("report_name")
-            )
-            had_previous = baseline_snapshot.get("had_existing_report", False)
+            deployed_report_name = _report_name(record)
             previous_report_data = baseline_snapshot.get("previous_report_data")
-
-            if had_previous and previous_report_data:
-                # 1. Restore previous baseline report. BPL-033 slice 5 A: only over the row this deployment wrote, as
-                # checked above; the write checks it again under a row lock. A change that lands between the hold and
-                # that lock raises here and the deployment stays held (only a finished revert replaces the hold).
-                written = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+            # BPL-033 slice 5 A: the earlier version goes back only over the row this deployment wrote, as checked
+            # above; the write checks it again under a row lock. A change that lands between the hold and that lock
+            # raises here and the deployment stays held (only a finished revert replaces the hold). Slice D: a new
+            # report only when the record says so (`had_existing_report` exactly False), as the check above reads it.
+            written = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+            if baseline_snapshot.get("had_existing_report") is False:
+                db.set_report_disabled(deployed_report_name, 1)  # a new report is switched off
+                disposition = "REPORT_DISABLED"
+                restored_report = None
+            else:
                 db.apply_report(deployed_report_name, previous_report_data, expected=written)
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
-            else:
-                # 2. If new report, soft-deactivate by setting disabled = 1
-                db.set_report_disabled(deployed_report_name, 1)
-                disposition = "REPORT_DISABLED"
-                restored_report = None
 
             # Clear DocType cache
             if hasattr(db, "clear_doctype_cache") and callable(getattr(db, "clear_doctype_cache", None)):
@@ -521,11 +531,11 @@ def execute_rollback(
 
             # Marks audit status ROLLED_BACK. #1042 round 2: the stored outcome of a disabling undo keeps what the
             # deployment wrote, so the direct endpoint can tell our switched-off report from a person's
-            # (`report_differs_from_last_write`); the answer stays as it was.
+            # (`report_differs_from_last_write`); the answer stays as it was. #979 Low 15: every stored report revert
+            # keeps the version it took back and the signed-in user who did it (never a caller's value).
             progress = "finalize"
-            kept = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
-            stored = {**outcome, "written_report": kept} if disposition == "REPORT_DISABLED" and kept else outcome
-            persist(deployment_id, {"outcome": stored})
+            stored = {**outcome, "written_report": written} if disposition == "REPORT_DISABLED" and written else outcome
+            persist(deployment_id, {"outcome": {**stored, "taken_back_report": written, "reverted_by": _session_user()}})
 
             return outcome
 

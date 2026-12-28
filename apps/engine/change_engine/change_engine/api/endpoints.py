@@ -112,8 +112,7 @@ AUTHORIZED_REPORT_DEPLOYMENT_ROLES: Set[str] = {
     "System Manager",
     "Finance Director",
     "Operations Director",
-    "Sales Manager",
-}
+}  # Q-962 (both founders, option 1): Sales Manager may not change a report through the direct door
 
 
 # Roles used when running outside Frappe (unit tests only). Empty by default: fail closed.
@@ -2263,10 +2262,19 @@ class FrappeDeploymentAdapter:
         return missing
 
     def later_report_deployments(self, site_id: str, report_name: str, deployment_id: str) -> List[str]:
-        """#979 M2: the other ``APPLIED`` deployments of this site whose outcome names ``report_name`` and that were
-        recorded after ``deployment_id`` (the same time counts as later). Any id and any record type: a caller may pick
-        the id, and a report may move to another type. A failed read, a missing time or an unreadable outcome raises."""
+        """#979 M2: the other deployments of this site whose outcome names ``report_name``, recorded after
+        ``deployment_id`` (the same time counts as later), that are ``APPLIED`` or held (``PREPARED``,
+        ``RECOVERY_REQUIRED``; slice D, M2's second half). Any id and any record type: a caller may pick the id, and a
+        report may move to another type. A held row whose stored outcome is absent or unreadable names no report and is
+        passed over (an unnamed held plan step is `adapter_report_held_unnamed`). Names are compared as the report
+        door compares them (`report_named_by_adapter`: letter case and outer spaces folded; #1120 Low 3). A failed read,
+        a missing time or an unreadable outcome of an applied row raises."""
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        wanted = report_name.strip().casefold() if isinstance(report_name, str) else None
+
+        def same(named: Any) -> bool:
+            return wanted is not None and isinstance(named, str) and named.strip().casefold() == wanted
+
         if self.in_memory:
             ids = list(self.audit_journal)
             if deployment_id not in ids:
@@ -2275,8 +2283,9 @@ class FrappeDeploymentAdapter:
             for dep in ids[ids.index(deployment_id) + 1:]:
                 rec = self.audit_journal[dep]
                 outcome = rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {}
-                if (rec.get("status") == "APPLIED" and rec.get("site_id") in read_ids
-                        and (rec.get("report_name") or outcome.get("report_name")) == report_name):
+                named = rec.get("report_name") if rec.get("status") == "APPLIED" else None
+                if (rec.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids
+                        and same(named or outcome.get("report_name"))):
                     later.append(dep)
             return later
         self._ensure_audit_table()
@@ -2290,17 +2299,54 @@ class FrappeDeploymentAdapter:
         if since is None:
             raise DurableEvidenceError("the deployment's time could not be read")
         rows = self._frappe.db.sql(f"""
-            SELECT deployment_id, outcome_json FROM `{self.audit_table}`
-            WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status = 'APPLIED' AND deployment_id <> %s
+            SELECT deployment_id, outcome_json, status FROM `{self.audit_table}`
+            WHERE site_id IN ({", ".join(["%s"] * len(read_ids))})
+            AND status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED') AND deployment_id <> %s
             AND created_at >= %s AND {_MAIN_ROWS_ONLY}
         """, (*read_ids, deployment_id, since))
         later = []
         for row in rows or ():
-            if not isinstance(row, (tuple, list)) or len(row) < 2:
+            if not isinstance(row, (tuple, list)) or len(row) < 3:
                 raise DurableEvidenceError("an audit row has an unexpected shape")
-            if self._parse_outcome(row[1]).get("report_name") == report_name:
+            try:
+                named = self._parse_outcome(row[1]).get("report_name")
+            except DurableEvidenceError:
+                if row[2] == "APPLIED":
+                    raise
+                continue
+            if same(named):
                 later.append(row[0])
         return later
+
+    def adapter_report_held_unnamed(self, site_id: str) -> bool:
+        """ADR-0161 (must-close before the doors are called): is a report step of a plan on this site (an id of the
+        adapter's shape with the `dep_rep_` prefix) ``PREPARED`` or ``RECOVERY_REQUIRED`` with a stored outcome that names
+        no report (an intent stores none; `mark_recovery_required` stores only its reason)? It may hold a report of any
+        record type, so the direct report door and undo refuse while one exists (`recovery_hold`). A failed read or a row
+        of another shape raises."""
+        read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        if self.in_memory:
+            rows = [(dep, rec.get("outcome")) for dep, rec in self.audit_journal.items()
+                    if rec.get("status") in ("PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids]
+        else:
+            self._ensure_audit_table()
+            rows = self._frappe.db.sql(f"""
+                SELECT deployment_id, outcome_json FROM `{self.audit_table}`
+                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status IN ('PREPARED', 'RECOVERY_REQUIRED')
+                AND COALESCE(fieldname, '') = '' AND deployment_id LIKE %s AND {_MAIN_ROWS_ONLY}
+            """, (*read_ids, "dep_rep_%")) or ()
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) < 2:
+                raise DurableEvidenceError("an audit row has an unexpected shape")
+            if not (adapter_made(row[0]) and row[0].strip().lower().startswith("dep_rep_")):
+                continue
+            try:
+                named = (row[1] if isinstance(row[1], dict) else self._parse_outcome(row[1])).get("report_name")
+            except DurableEvidenceError:
+                return True
+            if not (isinstance(named, str) and named.strip()):
+                return True
+        return False
 
     def report_named_by_adapter(self, site_id: str, report_name: str) -> bool:
         """ADR-0161 (#1042 review, question 2; #1064 round 1): does a report deployment of this site whose id has the
@@ -3342,7 +3388,7 @@ def apply_report_change(
     """
     Whitelisted RPC endpoint for deploying declarative Report Builder definitions.
     Adheres strictly to PRD-001 and ADR-001 / ADR-006:
-    - Role checks: System Manager, Finance Director, Operations Director, Sales Manager.
+    - Role checks: System Manager, Finance Director, Operations Director.
     - Validates report definition, columns, filters, and operators.
     - Captures baseline snapshot for 1-click rollback.
     - Creates or updates native Frappe Report document.

@@ -98,7 +98,8 @@ site built from the trading template holds `stock_on_hand` that way). A `report.
 replaces it in place only when the engine row still matches what the old code wrote for the record's definition on
 these points: enabled, on Sales Order, module Change Engine, not standard, a Report Builder report, read by the managed
 roles of its `visibleToRoles` (none taken away, none added), with the columns, filters (none), sort and total row the old
-code wrote (fix round 1). Letter head, prepared report, time limit and the script fields are not compared. It is
+code wrote (fix round 1), and an `APPLIED` report deployment of this site names it (#1115 N1). Letter head, prepared
+report, time limit and the script fields are not compared. It is
 compared at plan, and again at the write under the report engine's locks, in the session that writes it, before any
 intent or write. A report gone, disabled or on another type is refused (`unsupported_value_type`); one a person changed
 is refused (`protected_subject`) and stays as the person left it. The pointer, `subject.id` and `definition.id` of
@@ -117,9 +118,38 @@ first, so earlier steps are compensated. A failed read at the report engine's ow
 locks) is never taken for "no report" (it is the same refusal).
 Shown on the real bench (BPL-027 bench run, 2026-12-24): the row read and the locking read give `modified` as equal
 datetimes, and the locking read gives nothing for a missing report. Known gaps: the report engine's lock is
-advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike. A
-`report.upsert` of a report that already has an entity is not compared with the definition the site should hold, on the change
-and on its undo, so a hand change to that report made before the step starts is overwritten.
+advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike.
+Slice B (Q-960 option 1, both founders 2026-12-24: stop and say so): a `report.upsert` or `report.disable` of a report that
+already has an entity is compared with our last written deployment row of it (`report_differs_from_last_write`, the direct
+door's compare, Custom Role readers included), at plan, at readiness, before the step's write and again under the report
+engine's locks (`_report_write_refusal`). A person's change, switch-off or switch-on is refused before anything is written,
+and so is a report a person deleted while one of our deployments names it (never made again; its `report.disable` writes
+nothing and applies, and a later failure undoes that removal on the record alone), and one of ours whose row recorded
+nothing to compare (made before slice 5 A). On the wire this is `protected_subject` with the step's number (the
+plan reason codes are a closed list, contract 5.4); `report_changed` or `report_unverifiable` and the report id go to the
+internal log. A report with an entity that a plan switched off before slice B (that disable wrote no row) reads as a
+person's switch-off: refused until someone switches it on again by hand. A field an engine upgrade adds to the report row
+also reads as a change (fail closed) and blocks every plan of our reports; no tool stamps a report again yet (a later
+slice). The way out today for both, and for a report with no stamp: delete the report by hand with the second person, take
+it out of the Blueprint (its `report.disable` then writes nothing), and make it under a new id, in one plan (its rollback is
+refused: it would make the deleted report again). A rollback or a compensation
+that would write over a later hand change is refused the same way (a
+compensation then ends `recovery_required`, the person's version kept). `report.disable`, and the enable of a no-entity
+report, now go through the report engine's order (locks, hold check, intent) and write their own deployment row, so the
+next compare reads our true last write. A switch whose write raised is closed `FAILED_CLEAN` with no hold when a fresh read
+shows our value is not there; otherwise, or when its final row cannot be written, the row is held (`recovery_required`)
+with what we meant to write (runbook); while that row is held, a plan of the report that finds exactly what we meant to
+write logs `report_unfinished` instead of `report_changed` (still refused). The fix in place and the enable of a no-entity report ask one check
+(`_legacy_refusal`): a report we made (an `APPLIED` report deployment of this site names it, #1115 N1), the row as the old
+code wrote it, no Custom Role reader, and our last write where one is stamped; the enable ignores the switch-off alone
+(#917: a hand switch-off of such a report is not refused) and never stamps a report that had no stamp. It stores what it
+switched instead (`switched_report`, #1115 review of Eldon's side, M1): a later `report.disable`, the undo of the same plan
+included, switches it off again only while the report is exactly that, every field and Custom Role reader (a person's
+edit since is refused, `report_changed`); that switch-off is unstamped too, and every other write, a plan's upsert and the
+direct door, still reads the report as `report_unverifiable`. On a report with no
+stamp, the compare with what the old code wrote skips the fields the old code never wrote (description, letter head,
+prepared report, timeout, query, script, format): a hand edit there only is not seen (left open, #1115 L-b). Not built yet (Q-960's second half): the refusal does not name what changed, and
+the owner cannot choose to put ours back from the plan; today the owner keeps the hand change or undoes it on the engine.
 The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
 never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
 
@@ -263,7 +293,8 @@ English and Arabic; this slice does not build it.
   refuses the fix again. Moving the report back by hand is not enough (its columns name its type and its readers
   changed): restore the engine backup taken before that apply, then apply again.
 - A report a person changed (`protected_subject`): undo the hand change on the engine, or leave the report as it is and
-  take the fix out of the change.
+  take the fix out of the change. The same holds for any report of ours a person changed, switched off or deleted since our
+  last write (slice B).
 - A change that only swaps two of the engine's own fields answers "applied", and the form keeps the engine's order for
   them (#985 item 29): to show them the other way round needs a layout change on the engine, which this adapter never makes.
 - A change refused because its undo could not place the fields reads `definition_conflict`, like any other conflict: the
@@ -292,9 +323,10 @@ pointer, its one parent, `subject.id`, an add's definition, the parent and field
 stored inverse is held to the same one-id rule at plan (`definition_conflict`). Readiness keeps its shape-only rule for
 field steps (BPL-041): it asks `named_subject_conflict` only, not the field rule. A single reference whose `onDelete` is
 `cascade` or `set_null` is refused (`unsupported_value_type`): the engine's link only restricts a delete. A new report
-id the engine holds by hand is refused at the write, not yet at plan or readiness (S4b), so earlier steps are compensated.
-"Only ours" covers `report.upsert` only: `report.disable` and the enable of a no-entity report (`_restorable_report`) are
-raw writes that do not ask it. A report of ours with no `APPLIED` row (made by code older than this rule, or a crash
+id the engine holds by hand is refused at plan and at the write (slice B), not yet at readiness. "Only ours" now covers
+`report.disable`, the enable of a no-entity report (`_restorable_report`) and the fix in place of one too (slice B, #1115
+N1: at plan, readiness for the enable, the step and under the locks); that enable is compared as the old code wrote the
+report, switched on, because a disable before slice B wrote no row (#1115 M4). A report of ours with no `APPLIED` row (made by code older than this rule, or a crash
 before finalization) is refused for good, like a field with no `APPLIED` row (runbook `adapter-recovery-required.md`).
 `entity.quarantine` now also refuses on an older site whose journaled field has no stored creation, so the rollback of
 that `entity.add` is blocked there too.

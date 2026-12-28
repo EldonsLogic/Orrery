@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { onlineDemo } from '../lib/live';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals', 'users', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects', 'manufacturing', 'inbox', 'payroll', 'approval', 'reports', 'departments', 'branding', 'documents', 'practice', 'approvals', 'users', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls', 'tools', 'search', 'accountant'] as const;
 /** Pages of the online judge demo alone (WEB-062). In every other build their addresses are not found, and are not named. */
 const DEMO_ONLY: ReadonlyArray<string> = ['practice', 'approvals', 'notifications', 'sampleDocuments', 'files', 'connections', 'memory', 'controls'];
 

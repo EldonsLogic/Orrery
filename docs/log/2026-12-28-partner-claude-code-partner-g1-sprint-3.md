@@ -78,6 +78,12 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:03Z: SEC-024, #1144: round 16 of ADR-0087 pushed at `2b0ae16f` (Claude Opus 5.5, effort high, two advisor calls); its fix-check runs (Claude Sonnet 5.6, effort high). PLT-028, #1145: fix round 1 written (Claude Opus 5.5, effort high) and being pushed; its fix-check follows (Claude Sonnet 5.5, effort high).
 - 16:07Z: QA-021, Eldon's PR #1009: read of the new refusal rule at `aa9b2b03` posted as a comment (Claude Sonnet 5.5, review 6533018903): no Blocker or High, one Medium, five Lows; the rule itself is open for both founders.
 - 16:09Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the checks of #1144 and #1145 and the fix round of #1147.
+- 16:11Z: new coordinator started (Claude Opus 5.6).
+- 16:12Z: SEC-024, #1144: fix-check of ADR-0087 round 16 at `2b0ae16f` posted (Claude Sonnet 5.6, effort high, comment 8156428048): ready for both founders' line-by-line pass; no Blocker, High or Medium; two Lows and two Nits written into Q-984 item (30)(f). The choice between option A and option B stays open for both founders.
+- 16:17Z: SEC-024: #1148 merged (docs/open-questions.md: Q-984 item 30 follows round 16; Q-661 names companies whose rows were changed outside the writer).
+- 16:19Z: ERP-025, #1147: fix round 1 pushed at `6ebbe989` (Claude Opus 5.5, effort high, two advisor calls).
+- 16:24Z: PLT-028, #1145: fix-check at `8c5b5dc5` posted (Claude Sonnet 5.5, effort high, review 6533209872): review PASS, RULES 42 PASS; Medium 1 closed; three Lows and the nits go into the next commit on that branch. ERP-025, #1147: fix-check at `6ebbe989` posted (Claude Sonnet 5.5, effort high, review 6533210415): review PASS, RULES 42 PASS; three new Lows and a nit go into the file with slice 7b.
+- 16:24Z: CMP-046, #1126: Eldon's side approved it at `67be59f3` (review 6532844350); it waits for Eldon's own answer on the card and ADR-0179.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

@@ -405,10 +405,13 @@ jobs:
 
       - name: UAE tax invoice facts and reserved field names tests (CMP-046)
         # test_cmp_046_notes_posting.py tests the same posting check (uae_invoice_facts.check_before_posting) for credit and debit notes (ADR-0178).
+        # test_cmp_046_notes_compare.py tests a note's lines against its original's (uae_note_compare, called from that check; ADR-0179).
+        # test_cmp_046_notes_charges.py tests a credit note's charges other than VAT against its original's, and the lock guard (ADR-0179).
+        # test_cmp_046_notes_totals.py tests a note's grand total against its own rows, and its original's for a credit note (ADR-0179).
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_posting.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_posting.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_compare.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_charges.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_totals.py -v
 
       - name: Document label catalogue tests (ERP-030)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

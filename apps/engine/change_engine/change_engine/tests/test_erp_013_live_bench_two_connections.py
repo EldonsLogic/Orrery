@@ -58,13 +58,15 @@ def _backend(company, gate=None, at="claim"):
 
 
 def _in_thread(fn, *, lock_wait=None, user=None):
-    """Run `fn` on a connection of its own; returns (thread, box) where box gets result, error and seconds."""
+    """Run `fn` on a connection of its own; returns (thread, box) where box gets the connection's id, result or
+    error, seconds, and `ended` (time.monotonic() when `fn` returned)."""
     site, sites_path, box = frappe.local.site, os.getcwd(), {}
 
     def run():
         frappe.init(site=site, sites_path=sites_path)
         frappe.connect()
         try:
+            box["connection"] = frappe.db.sql("SELECT CONNECTION_ID()")[0][0]
             frappe.set_user(user or "Administrator")
             if lock_wait is not None:  # this session only; the site and the server keep theirs
                 frappe.db.sql("SET SESSION innodb_lock_wait_timeout = %s", (lock_wait,))
@@ -73,7 +75,8 @@ def _in_thread(fn, *, lock_wait=None, user=None):
                 box["result"] = fn()
             except Exception as exc:  # judged by the test
                 box["error"] = (getattr(exc, "code", type(exc).__name__), getattr(exc, "where", None))
-            box["seconds"] = round(time.monotonic() - started, 2)
+            box["ended"] = time.monotonic()
+            box["seconds"] = round(box["ended"] - started, 2)
         finally:
             frappe.destroy()
 
@@ -146,8 +149,17 @@ class TestErp013BenchTwoConnections(_sec005.RealBenchTestCase):
             records = [json.loads(line.split(" ", 2)[2]) for line in handle.read().splitlines() if batch_id in line]
         return sum(r.get("batch") == batch_id and r.get("text") == "busy: failure row not tried" for r in records)
 
+    @staticmethod
+    def _row_lock_waits():
+        """The engine's own count of row lock waits in progress (a status variable; no PROCESS privilege needed)."""
+        return int(frappe.db.sql("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_current_waits'")[0][1])
+
     def test_01_an_opening_entered_by_hand_while_the_import_runs_waits_for_its_commit(self):
-        """#967: the import's locking reads hold what they read; a hand opening of another kind waits, then saves."""
+        """#967: the import's locking reads hold what they read; a hand opening of another kind waits, then saves.
+        The wait is shown by the database, not by time alone: while the import is held at its claim (on a Python
+        event, not a lock), the database counts a row lock wait and the hand connection sits inside a statement
+        (its own row of PROCESSLIST; the site's user sees its own sessions); the hand save returns only after the
+        release. The seconds stay as evidence."""
         company, prefix = self._company("A")
         gate = _Gate()
         frappe.set_user(_b.USER)
@@ -155,15 +167,30 @@ class TestErp013BenchTwoConnections(_sec005.RealBenchTestCase):
         frappe.set_user("Administrator")
         importer, imported = _in_thread(apply, user=_b.USER)
         self.assertTrue(gate.reached.wait(GATE_LIMIT), "the import reached its claim")
+        frappe.db.rollback()
+        idle = self._row_lock_waits()
         hand, by_hand = _in_thread(_hand_invoice(company, prefix))
         time.sleep(HOLD)
+        waits = self._row_lock_waits()
+        statement = frappe.db.sql("SELECT COMMAND, TIME, STATE, LEFT(INFO, 80) FROM information_schema.PROCESSLIST "
+                                  "WHERE ID=%s", (by_hand.get("connection"),))
+        open_at_release = not ({"result", "error"} & by_hand.keys())
+        released = time.monotonic()
         gate.release.set()
         importer.join(GATE_LIMIT)
         hand.join(GATE_LIMIT)
         counts = self._counts(company)
         print("ERP013-EVIDENCE point5 hand opening during the import (import, hand, books)", imported, by_hand, counts)
+        print("ERP013-EVIDENCE point5 while the import held its claim (row lock waits before, during; hand "
+              "connection's statement; hand still open)", idle, waits, statement, open_at_release)
+        self.assertFalse(importer.is_alive() or hand.is_alive(), "both sides ended")
         self.assertEqual(imported.get("result"), "applied", imported)
         self.assertIn("result", by_hand, by_hand)
+        self.assertTrue(open_at_release, "the hand opening had not returned while the import held its claim")
+        self.assertGreaterEqual(waits, 1, "the database counted a row lock wait while the import held its claim")
+        self.assertTrue(statement and statement[0][0] == "Query" and statement[0][3],
+                        f"the hand connection sat inside a statement: {statement}")
+        self.assertGreater(by_hand["ended"], released, "the hand opening returned only after the import's release")
         self.assertGreaterEqual(by_hand["seconds"], HOLD - 0.5, "the hand opening waited for the import's commit")
         self.assertEqual((counts["Journal Entry"], counts["hand drafts"]), (1, 1), "the lock orders; the books hold both")
 
@@ -188,7 +215,9 @@ class TestErp013BenchTwoConnections(_sec005.RealBenchTestCase):
         self.assertEqual((counts["Journal Entry"], counts["hand drafts"]), (0, 1))
 
     def test_03_the_same_kind_of_document_at_once_never_books_half(self):
-        """Both sides write sales invoices: who waits, or which side the database picks to fail, is not asserted."""
+        """Both sides write sales invoices. Shown: the opening books whole or not at all, and the hand draft is in the
+        books exactly when its save returned. Not shown: the lock (a run without it could pass this test; test_01 and
+        test_02 show it), who waits, or which side the database picks to fail."""
         company, prefix = self._company("C")
         gate = _Gate()
         datasets = {"TrialBalance": [{"account": f"{prefix}1", "account_type": "Receivable", "debit": "10.00",
@@ -214,7 +243,10 @@ class TestErp013BenchTwoConnections(_sec005.RealBenchTestCase):
         else:
             self.assertIn(imported.get("error", ("",))[0], ("IMP-BUSY", "IMP-OPENING-MANUAL"), imported)
             self.assertEqual((posted, counts["Journal Entry"]), (0, 0), "nothing of the opening is booked")
-        self.assertIn(counts["hand drafts"], (0, 1))
+        self.assertFalse(importer.is_alive() or hand.is_alive(), "both sides ended")
+        self.assertEqual(len({"result", "error"} & by_hand.keys()), 1, by_hand)
+        self.assertEqual(counts["hand drafts"], 1 if "result" in by_hand else 0,
+                         "the hand draft is in the books exactly when its save returned")
 
     def test_04_two_imports_at_once_the_second_waits_one_or_two_lock_waits_before_imp_busy(self):
         """#1024 N3: one wait for a new batch; two for a resent batch already booked (the exact-retry read waits

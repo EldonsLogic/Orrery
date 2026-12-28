@@ -64,3 +64,42 @@ Unknown.
 ERP-013: the job's first GitHub run green at the final head (point 4); F1 and F2; then points 3 and 6 to 11 of the
 README list (ADRs Accepted, due dates and the UAE path, the accountant's answers, data keeping, ERP-041, the trusted
 entry point, the switch PR).
+
+## Fix round 1 (review 6537082628 of #1156, L1 to L10)
+Tool and model: claude-code, Claude Opus 5.5, effort high as configured (implementation sub-agent of the coordinator;
+advisor, two calls). Times (UTC): bench run 2026-12-28 22:11-22:25, negative control after it.
+- L1: the summary above says "the stack is always removed"; that held for a failure, a timeout and one signal only.
+  Now the runner ignores SIGINT, SIGTERM and SIGHUP from the first signal and during cleanup, and runs `down` in a
+  session of its own, so a second Ctrl-C reaches neither; a print that fails on a closed terminal or pipe (SIGHUP, a
+  dead `tee`) no longer skips `down`. Still possible, said in the docstring: SIGKILL, a `down` that fails or passes its
+  limit (the error then names the command to run by hand), loss of the machine or Docker.
+- L2: a hand-given project name must start with `erp013-bench-`; anything else is refused before any compose call.
+- L3: runner tests 7 to 14. Each of 15 guards taken out one at a time in a scratch copy turns at least one red (overlay
+  call, diagnostics, name check, prefix, teardown raise, teardown timeout, handler ignores, cleanup ignores, own session,
+  handlers installed, `exec -T`, the judge's redaction, the expected-failure check, teardown after a failed diagnostics
+  print, the teardown's own print); the unchanged copy stays green. Two tests run the real script with a fake `docker`:
+  SIGTERM while it pulls, then SIGINT and SIGTERM to its process group while `down` runs (`down` finishes, exit 143);
+  SIGHUP after its output pipe is closed (`down` finishes). An expected failure (unittest exits 0) now fails the run.
+- L4: two-connections test_01 also asserts the wait as the database shows it: row lock waits 0 before, 1 while the
+  import held its claim; the hand connection's PROCESSLIST row `Query`, state `Update`, inside its `INSERT INTO
+  tabSales Invoice`; the hand save returned only after the release. Its time stays as evidence. test_03 now ties the
+  hand drafts to the hand side's outcome (1 when its save returned, else 0) and says it does not show the lock.
+- L5, L6: switch-on test 04 asserts the default-template control (no template, 0 tax); test 06 asserts 404 for all 38
+  tries. README: ordinary sales invoice (no purchase control); opening invoices keep the template name with 0 tax
+  rows, a later effect UNVERIFIED; the guard-off run was by hand.
+- L7: README seconds named local or GitHub (run 52391582637 at 82938911, 2026-12-28: 26 tests in 132 s, no skips;
+  hand wait 3.14 s, import wait 3.0 s, IMP-BUSY 2.0, 4.01, 4.0, 8.01 s). The unsourced 0.9 s is replaced by this round's
+  measurement below. Point 4 stays open until green at the final head.
+- L8: no record of "no tax on opening invoices" found in docs/decisions, docs/compliance, docs/research,
+  open-questions or the PLAN row; put to the accountant as an open question in README point 7.
+- L9, L10: unchanged (inherited provisioning arguments; F1 and F2 stay Low and open).
+- Bench (local, project erp013-bench-c373, the runner started once): 26 tests in 418 s, OK, no skips, 807 s in all,
+  MariaDB 11.4.13; local seconds: hand wait 3.43 s, import wait 3.01 s, IMP-BUSY 2.01, 4.02, 4.01, 8.02 s.
+  Negative control in a copy inside that container (the mounted app untouched): locking reads taken out; test_01 red at
+  the still-open assertion (the printed row lock waits 0 and 0 and the empty statement would fail the next two as
+  well; the hand saved in 0.91 s), test_02 red (the import booked
+  beside the open hand opening), test_03 green (it does not show the lock). Stack, volumes, networks and its image
+  removed afterwards by a separate `down -v --remove-orphans` (the run kept its stack for the control); no other stack
+  touched. The runner's cleanup code changed after this run (the closed-pipe fix), and its `_teardown` has not yet run
+  against real Docker; the next GitHub run does.
+- Offline: runner tests 14 OK; the three bench files 26 skipped offline; check_docs 0 errors; check_repo_hygiene OK.

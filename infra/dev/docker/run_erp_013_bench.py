@@ -6,7 +6,15 @@ command. It is the evidence for points 4 and 5 of the switch-on list in
 `apps/engine/change_engine/change_engine/importer/README.md`: every class in ``MODULES`` runs on one fresh site of a
 fresh stack with ``CE_SEC_005_REAL_BENCH=1``, so a missing bench fails; a run that skips any test or runs fewer than
 ``MINIMUM_TESTS`` fails too. The stack, its volumes and its network are removed at the end (``--keep-stack`` keeps
-them for a person who wants to look).
+them for a person who wants to look), after a failure, a timeout or a SIGINT, SIGTERM or SIGHUP too: from the first
+signal and while cleaning up, the runner ignores these three signals, and ``down`` runs in a session of its own, so a
+second Ctrl-C at the terminal reaches neither; a print that fails on a closed terminal or pipe does not skip ``down``.
+Still possible: SIGKILL of the runner, a ``down`` that fails or passes
+``TEARDOWN_TIMEOUT``, or the loss of the machine or the Docker daemon; the runner then raises or dies and prints (when it
+can) the command that removes the stack by hand. A hosted runner is discarded after the job either way.
+
+A project name given by hand must start with ``PROJECT_PREFIX``, so ``down -v`` only ever removes a stack this runner
+names; any other name is refused before anything is started or removed.
 
 Its own file, not a phase of run_real_bench_ci.py: the opening import needs the discovery prevalidation package in the
 engine (``docker-compose.erp013-test.yml`` mounts it read-only) and the classes take minutes on their own. Reused from
@@ -17,8 +25,11 @@ constant to its own overlay in this process (``use_own_overlay``), so every help
 from __future__ import annotations
 
 import argparse
+import contextlib
+import re
 import secrets
 import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -30,6 +41,8 @@ if str(DOCKER_DIR) not in sys.path:
 
 import run_real_bench_ci as rb  # noqa: E402
 
+PROJECT_PREFIX = "erp013-bench-"
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 OVERLAY = DOCKER_DIR / "docker-compose.erp013-test.yml"
 DEFAULT_COMPOSE_FILE = DOCKER_DIR / "docker-compose.dev.yml"
 # The mount point of the overlay's read-only copy of services/discovery/prevalidate (under the engine user's home); on
@@ -53,11 +66,58 @@ PHASES = (
     ("teardown", rb.TEARDOWN_TIMEOUT),
 )
 TOTAL_PHASE_LIMIT_SECONDS = sum(seconds for _, seconds in PHASES)
+EXPECTED_FAILURE_RE = re.compile(r"\bexpected failures=\d+|\.\.\. expected failure\b")
 
 
 def use_own_overlay() -> None:
     """Point run_real_bench_ci's compose helpers at this runner's overlay (this process only)."""
     rb.BPL027_COMPOSE_FILE = OVERLAY
+
+
+def check_project_name(name: str) -> None:
+    """Refuse a project name this runner does not own (L2 of #1156): the prefix and a safe, non-empty rest."""
+    if not (name.startswith(PROJECT_PREFIX) and len(name) > len(PROJECT_PREFIX) and rb.SAFE_PROJECT_RE.fullmatch(name)):
+        raise ValueError(f"Compose project name not this runner's own (must be {PROJECT_PREFIX}<safe suffix>): {name!r}")
+
+
+def terminate(signum, _frame):
+    """Ignore further signals, then unwind through the cleanup in run() (exit 128 + signal)."""
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+def install_signal_handlers() -> None:
+    for sig in SIGNALS:
+        signal.signal(sig, terminate)
+
+
+@contextlib.contextmanager
+def signals_ignored():
+    """Ignore SIGINT, SIGTERM and SIGHUP for the cleanup, then put the previous handlers back."""
+    previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in SIGNALS}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _teardown(project: str, compose_file: Path, env: dict[str, str]) -> None:
+    """`down -v --remove-orphans` on this project, in a session of its own so a terminal's Ctrl-C does not reach it."""
+    with contextlib.suppress(OSError):  # a closed terminal or pipe (SIGHUP, a dead `tee`) must not stop the teardown
+        print(f"Tearing down ephemeral bench stack {project}...")
+    cmd = rb._compose_cmd(project, compose_file, "down", "-v", "--remove-orphans")
+    by_hand = f"docker compose --project-name {project} down -v --remove-orphans"
+    try:
+        cleanup = subprocess.run(cmd, cwd=str(compose_file.parent), env=env, capture_output=True, text=True,
+                                 timeout=rb.TEARDOWN_TIMEOUT, check=False, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Compose teardown passed {rb.TEARDOWN_TIMEOUT} s; remove the stack with: {by_hand}") from None
+    if cleanup.returncode:
+        with contextlib.suppress(OSError):
+            print(rb.redact((cleanup.stdout or "") + (cleanup.stderr or ""), env)[-4000:], file=sys.stderr)
+        raise RuntimeError(f"Compose teardown failed (exit {cleanup.returncode}); remove the stack with: {by_hand}")
 
 
 def _run_classes(project: str, compose_file: Path, env: dict[str, str], site: str, tenant_id: str):
@@ -78,11 +138,10 @@ def _run_classes(project: str, compose_file: Path, env: dict[str, str], site: st
 
 def run(*, project: str | None = None, compose_file: Path = DEFAULT_COMPOSE_FILE, build: bool = True,
         keep_stack: bool = False) -> int:
-    use_own_overlay()
     run_id = uuid.uuid4().hex[:8]
-    project_name = project or f"erp013-bench-{run_id}"
-    if not rb.SAFE_PROJECT_RE.fullmatch(project_name):
-        raise ValueError(f"Unsafe Compose project name: {project_name}")
+    project_name = f"{PROJECT_PREFIX}{run_id}" if project is None else project
+    check_project_name(project_name)  # before anything is started or removed
+    use_own_overlay()
     tenant_id = f"t_erp013_{run_id}"
     site = rb._site_for_tenant_id(tenant_id)  # ERP-039: the id first, the site is its label
     port = rb._pick_free_port()
@@ -113,23 +172,26 @@ def run(*, project: str | None = None, compose_file: Path = DEFAULT_COMPOSE_FILE
         rb._verify_http_ready(site, port)
         res = _run_classes(project_name, compose_file, env, site, tenant_id)
         code = rb._judge_live_run("ERP-013 bench classes", res, env, MINIMUM_TESTS)
+        if code == 0 and EXPECTED_FAILURE_RE.search(res.stderr or ""):  # unittest exits 0 on an expected failure
+            print("ERP-013 bench classes reported an expected failure: that proves nothing here.", file=sys.stderr)
+            code = 1
         succeeded = code == 0
         print(f"ERP-013 bench run took {time.monotonic() - started:.0f} s in all.")
         return code
     finally:
-        if not succeeded:
-            rb._failure_diagnostics(project_name, compose_file, env)
-        if not keep_stack:
-            print(f"Tearing down ephemeral bench stack {project_name}...")
-            cleanup = rb._run_compose(project_name, compose_file, env, "down", "-v", "--remove-orphans",
-                                      timeout=rb.TEARDOWN_TIMEOUT)
-            if cleanup.returncode:
-                raise RuntimeError(f"Compose teardown failed (exit {cleanup.returncode}).")
+        with signals_ignored():
+            try:
+                if not succeeded:
+                    rb._failure_diagnostics(project_name, compose_file, env)
+            finally:  # a print to a closed terminal or pipe must not skip the teardown
+                if not keep_stack:
+                    _teardown(project_name, compose_file, env)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run the ERP-013 opening import bench classes on a pinned bench of their own.")
-    ap.add_argument("--compose-project", default=None, help="Compose project name (default erp013-bench-<run>).")
+    ap.add_argument("--compose-project", default=None,
+                    help=f"Compose project name; must start with {PROJECT_PREFIX} (default {PROJECT_PREFIX}<run>).")
     ap.add_argument("--no-build", action="store_true", help="Skip docker compose build and reuse the existing image.")
     ap.add_argument("--keep-stack", action="store_true", help="Keep containers and volumes after exit.")
     args = ap.parse_args(argv)
@@ -137,10 +199,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    def terminate(signum, _frame):
-        """Unwind through the same cleanup path as a local interruption."""
-        raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, terminate)
-    signal.signal(signal.SIGINT, terminate)
+    install_signal_handlers()
     sys.exit(main())

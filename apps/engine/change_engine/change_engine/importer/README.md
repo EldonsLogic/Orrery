@@ -567,9 +567,11 @@ engine). Capabilities come only from the trusted session; engine roles are never
   of the bench job run, a Low, open).
   Opening invoices are inserted with the flag the engine's own opening tool sets,
   `dont_auto_add_taxes` (`opening_invoice_creation_tool.py:289-291`, #952 Low 2), so no tax
-  rule is added on top of an opening amount (on the bench, switch-on test 04: with a tax rule naming the company's
-  default template and the accounts setting that adds its taxes, an ordinary invoice got 15 % and the opening
-  invoices none; a default template alone adds nothing on the server). The stock document is posted at 00:00:00 of the
+  rule is added on top of an opening amount (on the bench, switch-on test 04, asserted: with a tax rule naming the
+  company's default template and the accounts setting that adds its taxes, an ordinary sales invoice got 15 % and the
+  opening invoices no tax row; with the default template alone the ordinary sales invoice got none; no ordinary
+  purchase invoice was tried. Printed, not asserted: the opening invoices keep the template's name with 0 tax rows
+  (GitHub run of 2026-12-28); whether that name has any later effect is UNVERIFIED). The stock document is posted at 00:00:00 of the
   batch date, never at the clock of the run (#952 Low 5). Our own sums use 128 digits, as the
   preview does (#952 Low 6).
 - **Income and expense accounts (#952 M2).** The engine refuses an income or expense account
@@ -586,9 +588,10 @@ engine). Capabilities come only from the trusted session; engine roles are never
   user id the row would have held, in the books the session user, usually an email address, #1045 L3)
   to the site's own file
   `sites/<site>/logs/change_engine_import.log`. Only the operator reads it (server file access;
-  the engine's web server does not serve it: on the bench, switch-on test 06, every path tried, with and without
-  tokens, got 404 from the engine's route guard while an allowed read returned its data, and with the guard switched
-  off in a copy none returned the line either, so the guard is a second layer; shown for the dev image's
+  the engine's web server does not serve it: on the bench, switch-on test 06 asserts that every path tried, with and
+  without tokens, got 404 from the engine's route guard and none returned the line, while an allowed read returned its
+  data; with the guard switched off in a copy (a run by hand, not in the repo) none returned the line either, so the
+  guard is a second layer; shown for the dev image's
   server only: the headless image's entry, `change_engine/wsgi.py`, has the same allowlist by reading, not run, and
   a proxy in front of the engine is not covered); it rotates at 1 MB and keeps 10 files. It is a file, never
   the database, so the rollback cannot take it back, and never `frappe.log_error`. The line is
@@ -613,7 +616,8 @@ engine). Capabilities come only from the trusted session; engine roles are never
   before "try again", two when the batch is already booked (the exact-retry read waits first);
   each is the database's lock wait timeout (MariaDB's default 50 s, not changed in
   `infra/dev/docker/my.cnf`). Measured on the bench (two-connections test 04, the limit set on the waiting session
-  only): 2.01 s and 4.02 s at a 2 s limit, 4.01 s and 8.02 s at 4 s, no failure row, one operator line each; the
+  only): 2.01 s and 4.02 s at a 2 s limit, 4.01 s and 8.02 s at 4 s on the local bench (2.0, 4.01, 4.0 and 8.01 s in
+  the GitHub run of 2026-12-28), no failure row, one operator line each; the
   wait is the limit times the number of waits, so at the default it would be 50 s and 100 s (calculated, not run). A trial
   balance line on the temporary opening account is refused before anything is submitted
   (`IMP-TEMPORARY-LINE`, list, row, field `account`; #1024 Eldon L2): that account must end at
@@ -687,9 +691,13 @@ engine). Capabilities come only from the trusted session; engine roles are never
   entries and payments. The lock orders the two, it does not refuse
   the second: an opening entered by hand that waited still saves after our commit, and the
   books then hold both. Shown on the bench (`test_erp_013_live_bench_two_connections.py`): an opening
-  invoice entered by hand while the import held its claim for 3 s waited about 3.5 s and then saved; one
-  entered first and left open made the import wait about 3.0 s and refuse with `IMP-OPENING-MANUAL`; without the
-  locking reads the first saved at once (0.9 s) and the second let the import book beside it. Even so, nobody may enter opening
+  invoice entered by hand while the import held its claim for 3 s waited and then saved (about 3.5 s on the local
+  bench, 3.14 s in the GitHub run of 2026-12-28); test 01 also asserts the wait as the database shows it (a row lock
+  wait counted and the hand connection inside its statement while the import held its claim, its save returning only
+  after the release); one entered first and left open made the import wait (3.01 s local, 3.0 s GitHub) and refuse
+  with `IMP-OPENING-MANUAL`. With the locking reads taken out in a copy (runs by hand, not in the repo) both tests
+  went red; in the run of fix round 1 on the local bench the hand opening then saved in 0.91 s with no row lock wait
+  counted, and the import booked beside the open hand opening. Even so, nobody may enter opening
   documents in the books while an import runs.
 - **Store version.** `ensure_tables` records the store's layout and key-rule versions in
   `ce_import_meta`; the store is refused (`IMP-RECOVERY`) at construction, before any read, if
@@ -727,8 +735,9 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
 3. ADR-0039, ADR-0045 and ADR-0046 are Accepted (all Proposed today; ADR-0041 and ADR-0073 too).
 4. A GitHub job runs the bench classes and is green at the final head. The job exists
    (`erp-013-opening-import-bench` in `.github/workflows/real-bench.yml`, runner
-   `infra/dev/docker/run_erp_013_bench.py`) and its command passed on a clean local bench; its first GitHub run is
-   still to come. The run also shows on the pinned engine what was offline only before
+   `infra/dev/docker/run_erp_013_bench.py`) and its command passed on a clean local bench; its first GitHub run
+   (2026-12-28, head 82938911, run 52391582637) ran 26 tests in 132 s with no skips and passed. This point stays open
+   until the job is green at the final head. The run also shows on the pinned engine what was offline only before
    (`test_erp_013_live_bench_switch_on.py`): draft opening stock and payment entries hold the company (a payment
    keeps "Is Opening" only with advances booked apart); the site's own float precision; no tax on opening invoices
    of a company with a default template and a tax rule; #1024's `creation` check with the name read back after a
@@ -738,14 +747,16 @@ they showed is in the ERP-013 session logs in `docs/log/` (the live adapter of 2
    first, so the owner gets `IMP-WRITE` without a row, not `IMP-STOCK-HELD` (finding F1, see Check before commit), and a
    fraction on a whole-number unit the same way (finding F2); the log check ran on the dev image's server only (not
    the headless image's entry, not a proxy in front of the engine).
-5. A run with two connections: done on a local bench (`test_erp_013_live_bench_two_connections.py`, in the job
-   of point 4, whose first GitHub run is still to come). An opening entered by hand in the same seconds waits for the import's commit and is then saved beside
+5. A run with two connections: done on a local bench and in the GitHub run of 2026-12-28
+   (`test_erp_013_live_bench_two_connections.py`, in the job of point 4). An opening entered by hand in the same seconds waits for the import's commit and is then saved beside
    it, or, entered first and left open, makes the import wait and refuse (`IMP-OPENING-MANUAL`); with both writing
    sales invoices nothing books half (one order of the two, run once). The hand document was always a draft opening
    sales invoice; the other five kinds of hand opening were not run with two connections. Two imports at once: the second person waits one lock wait before `IMP-BUSY`,
    two when the batch is already booked (#1024 N3), measured as the limit times the waits (see Busy books).
 6. Due dates per invoice, and a path for a company in the UAE.
-7. The accountant confirms Q-550, Q-551 and the start in the middle of a year.
+7. The accountant confirms Q-550, Q-551 and the start in the middle of a year, and answers an open question: may
+   opening invoices be booked without tax rows, as the importer books them today? We found no recorded decision on
+   it in `docs/decisions`, `docs/compliance`, `docs/research`, `docs/open-questions.md` or the plan row.
 8. The decision on how long customer data is kept (above, the operator log included), and its code.
 9. The operator's step for very large openings (ERP-041), and jobs or caches that survive a rollback.
 10. An entry point that takes tenant, company and rights from the trusted session only (Q-303),

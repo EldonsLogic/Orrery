@@ -202,7 +202,9 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
     def test_04_no_tax_is_added_to_an_opening_of_a_company_with_default_tax_templates(self):
         """#952 Low 2: the opening tool's flag. On the server the engine adds a template's tax to an invoice when a
         tax rule names the template and the accounts setting adds taxes from it (party.py:177,
-        accounts_controller.py:1460-1477); a default template alone adds nothing on the server. Both are shown."""
+        accounts_controller.py:1460-1477); a default template alone adds nothing on the server. Both are asserted on an
+        ordinary sales invoice (no ordinary purchase invoice is tried). The opening invoices' template name is printed,
+        not asserted (the GitHub run of 2026-12-28 showed they keep it, with 0 tax rows)."""
         company, prefix = self._company("X")
         tax = frappe.get_doc({"doctype": "Account", "account_name": f"{prefix} VAT", "company": company,
                               "account_type": "Tax", "parent_account": frappe.get_all("Account", filters={
@@ -258,6 +260,8 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
             "WHERE p.company=%s", (company,))[0][0]
         print("ERP013-EVIDENCE point4 tax (control: default template only, with a tax rule; answer, invoices, tax rows)",
               default_only, with_rule, answer, invoices, rows)
+        self.assertEqual((default_only[0], Decimal(default_only[1])), (None, Decimal(0)),
+                         "a default template alone adds nothing to an ordinary invoice on the server")
         self.assertEqual(Decimal(with_rule[1]), Decimal("15"), "the engine adds the template's tax to an ordinary invoice")
         self.assertEqual(answer, "applied")
         self.assertEqual([r[1:] for r in invoices["Sales Invoice"]], [(Decimal("0"), Decimal("100"))])
@@ -380,6 +384,7 @@ class TestErp013BenchSwitchOn(_sec005.RealBenchTestCase):
         self.assertEqual(ping[0], 200)
         self.assertIn(marker.encode(), served[1], "the probe reads what the server does serve")
         self.assertEqual([t for t, (_, body) in answers.items() if marker.encode() in body], [])
+        self.assertEqual({t: code for t, (code, _) in answers.items() if code != 404}, {}, "the route guard answers 404")
 
     def test_07_the_store_layout_step_and_add_column_if_not_exists_on_the_pinned_mariadb(self):
         """#1024 item 10 on the engine's database: layout 1 brought to layout 2 once, a second run changes nothing, a

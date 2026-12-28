@@ -13,7 +13,7 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, SESSION_REVOKE, STAFF_SESS
 from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
-from .policy import is_owner, is_owner_or_admin, resolve_roles
+from .policy import is_company_owner, is_company_owner_or_admin, is_owner, resolve_roles
 from .repository import AUDITED
 
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
@@ -67,23 +67,29 @@ class Revocation:
     def _may_act_on(self, caller, person_id, tenant_id):
         """An owner or admin of this tenant, for a member of it; only an owner for an owner. For an
         owner the answer is the ids of the tenant's other owners, for anyone else None. A member whose
-        roles cannot be read does not count as an owner who stays."""
+        roles cannot be read does not count as an owner who stays.
+        The caller's role, and that of an owner who stays, holds for the whole company: the store names the kind
+        of scope and not which branch, so a narrower role covers nobody else for sure (ADR-0159). A target with a
+        role of no stated scope is refused."""
         self.require_human(caller)
         roles = self.caller_roles(caller, tenant_id)
-        if not is_owner_or_admin(roles):
+        if not is_company_owner_or_admin(roles):
             raise IdentityError("IDN-080")
         if caller.mfa_satisfied is not True:
             raise IdentityError("IDN-013")
         if not isinstance(person_id, str) or self.repo.get_membership(person_id, tenant_id) is None:
             raise IdentityError("IDN-083")
-        if not is_owner(resolve_roles(self.roles, tenant_id, person_id)):
+        target = resolve_roles(self.roles, tenant_id, person_id)
+        if not all(r.scope_type for r in target):
+            raise IdentityError("IDN-012", "role_scope_missing")
+        if not is_owner(target):  # of any scope
             return None
-        if not is_owner(roles):
+        if not is_company_owner(roles):
             raise IdentityError("IDN-081")
         others = set()
         for m in self.repo.memberships_for_tenant(tenant_id):
             try:
-                if m.person_id != person_id and is_owner(resolve_roles(self.roles, tenant_id, m.person_id)):
+                if m.person_id != person_id and is_company_owner(resolve_roles(self.roles, tenant_id, m.person_id)):
                     others.add(m.person_id)
             except IdentityError:
                 continue

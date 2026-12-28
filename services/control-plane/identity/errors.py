@@ -77,7 +77,7 @@ PUBLIC_TEXT = {
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
-    "IDN-080": "Only an owner or an admin of this company can do this for someone else. Ask one of them.",
+    "IDN-080": "Only an owner or an admin of the whole company can do this for someone else. Ask one of them.",
     "IDN-081": "This person is an owner. Only another owner can sign them out, pause or remove them.",
     "IDN-082": "This is the last owner who can sign in, and a company needs one. First make another "
                "person an owner who has an authenticator app set up, then try again.",
@@ -97,7 +97,7 @@ PUBLIC_TEXT = {
 # codes above have no Arabic text yet; `public_text` answers those with the general line.
 PUBLIC_TEXT_AR = {
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
-    "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو أحد مشرفيها. اطلب ذلك من أحدهم.",
+    "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو مشرف على الشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-081": "هذا الشخص من ملاك الشركة. لا يستطيع إنهاء جلساته أو إيقافه أو إزالته إلا مالك آخر.",
     "IDN-082": "هذا آخر مالك يستطيع تسجيل الدخول، ولا بد للشركة من مالك. عيّن أولًا مالكًا آخر أعدّ تطبيق المصادقة، ثم أعد المحاولة.",
     "IDN-083": "لم يعد هذا الشخص عضوًا في هذه الشركة. أعد تحميل قائمة الأعضاء.",

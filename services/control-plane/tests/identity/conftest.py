@@ -18,10 +18,10 @@ from identity.service import (STAFF_APPROVE_ACTION, STAFF_REQUEST_ACTION,  # noq
                               staff_change_digest, staff_request_digest)
 
 T0 = 1_900_000_000
-OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}))
-SALES = RoleInfo("sales", functions=frozenset({"sales"}))
-FINANCE = RoleInfo("finance", functions=frozenset({"finance"}))
-ADMIN = RoleInfo("it_admin", is_admin=True)
+OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}), scope_type="company")
+SALES = RoleInfo("sales", functions=frozenset({"sales"}), scope_type="branch")
+FINANCE = RoleInfo("finance", functions=frozenset({"finance"}), scope_type="company")
+ADMIN = RoleInfo("it_admin", is_admin=True, scope_type="company")
 
 
 class FakeClock:

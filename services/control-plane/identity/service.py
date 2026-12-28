@@ -7,7 +7,6 @@ One exception: the repeated check of an open stream that says yes is counted by
 the caller, who hands in the number (`record_repeated`, ADR-0097 item 11)."""
 
 import hashlib
-import json
 import re
 import secrets
 import threading
@@ -19,7 +18,7 @@ from .errors import IdentityError
 from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
                      PrincipalKind, Realm, RefreshRecord, StaffChange, StaffChangeStatus,
                      TenantStatus, TokenPair, VerifiedWorkload)
-from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
+from .policy import RoleInfo, is_company_owner, mfa_required, resolve_roles, role_requires_mfa
 from .repository import AUDITED, Repository
 from .revocation import RESTRICTED_STAFF_ROLE, Revocation
 from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
@@ -296,7 +295,8 @@ class IdentityService(Revocation):
 
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool,
                                step_up_ticket=None) -> None:
-        """Owner only. `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
+        """Only an owner of the whole company, because it ends every session.
+        `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
         MFA_FOR_ALL_ACTION, tenant_id, tenant_mfa_digest(tenant_id, enabled))` and is
         spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
         expired or otherwise bound ticket is IDN-065 and changes nothing."""
@@ -306,7 +306,7 @@ class IdentityService(Revocation):
                 raise IdentityError("IDN-034")
             if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
-            if not is_owner(self.caller_roles(caller, tenant_id)):
+            if not is_company_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
             self._spend(caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
                         tenant_mfa_digest(tenant_id, enabled))

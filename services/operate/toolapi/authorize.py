@@ -361,9 +361,12 @@ class _Check:
 
 
 def reads(plan: AppliedPlan, facts: RecordFacts, scope: dict, user_id: str) -> bool:
-    """Is this record inside this scope of this person? The rule of the tool calls, for the live feed (`agui/rights.py`)."""
-    asked = SimpleNamespace(tenant_id=plan.tenant_id, user_id=user_id)
+    """Is this record inside this scope of this person? The rule of the tool calls, for the live feed (`agui/rights.py`). A
+    place the plan does not know is a no, as for a call. Locations that cannot be read raise: that is no answer."""
+    check = _Check(SimpleNamespace(tenant_id=plan.tenant_id, user_id=user_id), plan, (), None)
     try:
-        return bool(user_id) and _Check(asked, plan, (), None).holds(facts, facts.entity, facts.id, _scope(scope))
-    except Exception:
-        return False  # a place the plan does not know, as for a call
+        return bool(user_id) and check.holds(facts, facts.entity, facts.id, _scope(scope))
+    except KeyError:
+        if all(p in check.places for p in facts.places):
+            raise
+        return False

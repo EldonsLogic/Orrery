@@ -3,6 +3,7 @@ tool calls. Each is held against the real authorizer on the same plan and the sa
 Made-up data."""
 import copy
 import itertools
+import json
 import random
 import sys
 from dataclasses import dataclass
@@ -19,20 +20,27 @@ from test_authorize_made_of import SUMS, TOTALS, add
 from test_authorize_table import PLANS, names, plan
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "services/blueprint/events"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "readroutes"))
 
 from agui.ports import Principal as FeedPerson  # noqa: E402
 from agui.rights import FeedRights, Record  # noqa: E402
+from change import ChangeRefused  # noqa: E402
 from metrics import MetricService, Principal, default_registry  # noqa: E402
 from metrics.rights import with_rights  # noqa: E402
 from privacy.fields import filter_result  # noqa: E402
-from reports import ReportError  # noqa: E402
+from readroutes import Session  # noqa: E402
+from reports import ReportBuilder, ReportError  # noqa: E402
 from reports.run import SavedReports  # noqa: E402
+from reports.save import ReportChecks  # noqa: E402
+from rr_support import call as ask_route  # noqa: E402
+from rr_support import make_deps, world  # noqa: E402,F401  (fixtures)
 from runtime.metric_tool import MetricToolPort  # noqa: E402
 from runtime.models import ToolRequest  # noqa: E402
 from search.memory import InMemoryBackend, Meta  # noqa: E402
 from search.service import INBOX, Found, SearchService  # noqa: E402
 from toolapi.generate import generate_tool_api  # noqa: E402
 from toolapi.made_of import Hidden  # noqa: E402
+from toolapi.schema import FieldError  # noqa: E402
 
 
 # ---- search -------------------------------------------------------------------------------------------------------------
@@ -168,7 +176,8 @@ def test_the_text_of_an_approval_is_not_a_way_round_a_hidden_total(bp, tmp_path,
 # ---- saved reports, and every other way to a figure ---------------------------------------------------------------------
 PERIOD, NOW = "2030-01", datetime(2030, 1, 20, 9, tzinfo=timezone.utc)
 SALE = {"event_id": "E1", "type": "document.issued", "tenant_id": "t-a", "sequence": 1, "occurred_at": "2030-01-15T10:00:00Z",
-        "data": {"posting_date": "2030-01-15", "document_id": "INV", "document_type": "invoice", "total": "777.00", "currency": "SAR"}}
+        "data": {"posting_date": "2030-01-15", "document_id": "INV", "document_type": "invoice", "total": "777.00",
+                 "tax_total": "101.35", "currency": "SAR"}}
 
 
 def with_report(bp, figure="sales.revenue"):
@@ -185,7 +194,7 @@ def figures(bp, held, port=False, metric="sales.revenue"):
     if port:
         r = MetricToolPort(service, blueprint=lambda tenant: bp).call(ToolRequest(
             tool="metric.query", idempotency_key="",
-            arguments={"metric": metric, "period": PERIOD, **({"currency": "SAR"} if metric == "sales.revenue" else {})},
+            arguments={"metric": metric, "period": PERIOD, **({"currency": "SAR"} if metric != COUNT else {})},
             tenant_id="t-a", user_id="u1", role_ids=tuple(held), session_id="s", run_id="r"))
         return [r.result["value"]] if r.status == "ok" else []
     saved = SavedReports(service, blueprint=lambda tenant: bp, now=lambda: NOW,
@@ -372,11 +381,140 @@ def test_a_person_for_whom_a_tool_reads_the_linked_record_keeps_the_figures(mini
     assert figures(mini, ["owner"]) == [1] == figures(mini, ["owner"], port=True, metric=COUNT)
 
 
+def made_through(bp, eid, to="item", total="total_amount"):
+    """A value of this record or row is made through a link."""
+    if to not in {f["id"] for f in entity(bp, eid)["fields"]}:
+        add(bp, eid, to, "link", target=to)
+    next(f for f in entity(bp, eid)["fields"] if f["id"] == total)["computed"]["inputs"].append(to)
+
+
+def through_the_customer(bp, eid):
+    if not any(f["id"] == "terms" for f in entity(bp, "customer")["fields"]):
+        add(bp, "customer", "best_item", "link", target="item")
+        add(bp, "customer", "terms", made=["best_item"])
+    made_through(bp, eid, "customer")
+
+
+LINKS = {"a link on the document": made_through, "two links": through_the_customer,
+         "a link in the rows": lambda bp, eid: made_through(bp, f"{eid}_line", total="line_total"),
+         "rows made of the item": lambda bp, eid: entity(bp, eid)["relations"][0].update(target="item")}
+
+
+def priced_by_the_item(bp, link="a link on the document", documents=("sales_invoice", "credit_note"), hides=False, scope="own_records"):
+    """The totals follow an item, whose cost item 11 keeps from a person with a narrow scope. The accountant covers the company
+    and may not read items; the clerk reads nothing else. `hides`: the plan itself keeps the cost from the sales rep."""
+    for p in (p for r in bp["roles"] for p in r["permissions"]):
+        p.pop("hiddenFields", None)
+    next(f for f in entity(bp, "item")["fields"] if f["id"] == "cost_price").pop("visibleToRoles", None)
+    if hides:
+        mark(bp, "hiddenFields", "cost_price", eid="item")
+    books = role(bp, "accountant")
+    books["permissions"] = [p for p in books["permissions"] if p["entity"] != "item"]
+    bp["roles"].append({**copy.deepcopy(books), "id": "clerk", "scope": {"type": scope},
+                        "permissions": [{"entity": "item", "actions": ["read"]}]})
+    for eid in documents:
+        LINKS[link](bp, eid)
+    return bp
+
+
+SALES = {"sales.revenue", "sales.revenue_net", "sales.order_count"}
+
+
+def every_way(bp, held, make_deps, world):  # noqa: F811
+    """{way: the sales figures this person gets there}, for the four ways to a figure."""
+    builder = ReportBuilder(MetricService(default_registry(), lambda tenant: [SALE]), None, blueprint=lambda tenant: bp)
+    checks = ReportChecks(builder, SimpleNamespace(current=lambda tenant: bp))
+
+    def saves(metric):
+        try:
+            checks.check(Person(tuple(held)), {**with_report({"roles": []}, metric)["reports"][0], "visibleToRoles": ["accountant"]})
+            return True
+        except ChangeRefused as e:  # not for this person, or a setup that cannot be read
+            assert e.code in ("RPT-004", "change_unavailable"), e.code
+            return False
+    world.setup["t_acme"], deps = bp, make_deps()
+    deps.verifier.sessions["tok"] = Session("t_acme", "u1", frozenset(held), "s9")
+
+    def runs(metric):
+        shared = with_report(copy.deepcopy(bp), metric)
+        shared["reports"][0]["visibleToRoles"] = ["accountant"]
+        return bool(figures(shared, held))
+    home = json.loads(ask_route(deps, path="/v1/departments/sales", who="tok").body)
+    return {"reports/run.py": {m for m in SALES if runs(m)},
+            "reports/save.py": {m for m in SALES if saves(m)},
+            "readroutes/core.py": {f["metric_id"] for f in home.get("figures", ())},
+            "runtime/metric_tool.py": {m for m in SALES if figures(bp, held, port=True, metric=m)}}
+
+
+def all_give(want):
+    return dict.fromkeys(("reports/run.py", "reports/save.py", "readroutes/core.py", "runtime/metric_tool.py"), want)
+
+
+@pytest.mark.parametrize("hides", [False, True])
+@pytest.mark.parametrize("link", LINKS)
+def test_no_figure_adds_totals_that_a_narrower_role_keeps_from_this_person(bp, tmp_path, make_deps, world, link, hides):  # noqa: F811
+    """The clerk's role is why the tool calls leave the cost out of an item and the totals with it. A figure adds those totals,
+    so it opens exactly for whom the tool calls show them. Either role alone is asked too."""
+    w = World(priced_by_the_item(bp, link, hides=hides), tmp_path)
+    seen = {}
+    for held in (("accountant", "clerk"), ("accountant",), ("clerk",)):
+        who = "-".join(held)
+        w.member(who, *held)
+        shown = []
+        for eid in ("sales_invoice", "credit_note"):
+            w.data.put(eid, "D", total_amount=PRICE)
+            shown.append("total_amount" in (w.call(who, f"{eid}.get", {"id": "D"}).get("result") or {}))
+        assert shown[0] == shown[1]
+        seen[who] = shown[0]
+        assert every_way(bp, held, make_deps, world) == all_give(SALES if shown[0] else set()), held
+    # what the plan hides of an item that the accountant may not read is told by a link to it, and not by rows
+    assert seen == {"accountant-clerk": False, "accountant": not hides or link == "rows made of the item", "clerk": False}
+
+
+@pytest.mark.parametrize("case,want", [
+    ({"documents": ("credit_note",)}, {"sales.order_count"}),  # this one counts invoices, and those are shown whole
+    ({"documents": ()}, SALES), ({"scope": "company"}, SALES)])
+def test_a_narrower_role_closes_only_the_figures_that_count_such_a_record(bp, make_deps, world, case, want):  # noqa: F811
+    priced_by_the_item(bp, **case)
+    assert every_way(bp, ("accountant", "clerk"), make_deps, world) == all_give(want)
+
+
+@pytest.mark.parametrize("supplier,want", [(False, SALES), (True, set())])
+def test_what_an_item_tells_decides(bp, make_deps, world, supplier, want):  # noqa: F811
+    """Without a cost an item tells no price. A link to the supplier says whom the company pays."""
+    priced_by_the_item(bp)
+    item = entity(bp, "item")
+    item["fields"] = [f for f in item["fields"] if f["id"] != "cost_price"]
+    item["relations"] = [{"id": "made_by", "target": "supplier", "kind": "reference", "cardinality": "one"}] if supplier else []
+    assert every_way(bp, ("accountant", "clerk"), make_deps, world) == all_give(want)
+
+
+def test_an_item_that_is_only_rows_is_judged_by_the_document(bp, tmp_path, make_deps, world):  # noqa: F811
+    """No tool reads such an item, so the clerk's role takes nothing out of the accountant's invoices."""
+    entity(priced_by_the_item(bp, "rows made of the item"), "item")["kind"] = "child"
+    bp["workflows"] = [x for x in bp.get("workflows") or [] if x["entity"] != "item"]
+    w, held = World(bp, tmp_path), ("accountant", "clerk")
+    w.member("both", *held)
+    w.data.put("sales_invoice", "INV", total_amount=PRICE)
+    assert "total_amount" in w.call("both", "sales_invoice.get", {"id": "INV"})["result"]
+    assert every_way(bp, held, make_deps, world) == all_give(SALES)
+
+
+def test_an_item_that_cannot_be_read_refuses_every_way(bp, make_deps, world):  # noqa: F811
+    entity(priced_by_the_item(bp), "item")["fields"][0]["type"] = "riddle"
+    both = Principal("t-a", "u1", frozenset({"accountant", "clerk"}))
+    for chat in (True, False):
+        with pytest.raises(FieldError):
+            with_rights(both, bp, chat=chat)
+    assert every_way(bp, both.role_ids, make_deps, world) == all_give(set())
+
+
 def test_nobody_has_a_right_to_a_figure_while_the_tool_calls_keep_a_value_back(mini):
     """The two ways side by side for every role and every two roles of made-up plans, with rows that no tool reads and with
     roles that the chat may not act for. In two of three plans the plan hides fields only from `auditor_ui`, so that links decide.
-    Not asked here: what item 11 leaves out of an item for a second, narrower role. The company role gives the figure then."""
-    kept_back = given = 0
+    What item 11 leaves out of an item for a second, narrower role is asked per record: whoever does not get all of a record
+    has no right to a figure that counts it."""
+    kept_back = given = narrower = 0
     for seed in range(240):
         rng = random.Random(5000 + seed)
         bp = with_silent_roles(random_plan(mini, rng, rings=seed % 2 == 0), rng)
@@ -397,7 +535,14 @@ def test_nobody_has_a_right_to_a_figure_while_the_tool_calls_keep_a_value_back(m
                 assert not any(right.values()), (seed, held)
                 kept_back += any(role(bp, r)["scope"]["type"] == "company" for r in held)
             given += bool(right[True])
-    assert kept_back >= 500 and given >= 500, (kept_back, given)
+            for tool in (t for t in made.tools if t["entity"] and t["name"].endswith(".get")):
+                gives = [r for r in held if r in tool["requires"]["roles"]]
+                if gives and plan_.of(held, plan_.narrow(held, tool, gives))[tool["entity"]]:
+                    for chat in (True, False):
+                        got = {e for _, e in with_rights(person, bp, chat=chat)[0].reads}
+                        assert tool["entity"] not in got, (seed, held, tool["entity"], chat)
+                    narrower += bool(right[True])
+    assert kept_back >= 500 and given >= 500 and narrower >= 50, (kept_back, given, narrower)
 
 
 @pytest.mark.parametrize("seed", range(10))

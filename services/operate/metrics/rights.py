@@ -8,12 +8,16 @@ covers the whole company, the metric layer cannot narrow one, and nothing says w
 hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). A value that the tool
 calls keep from this person because it is made through a link (ADR-0153 item 14, `toolapi/made_of.py`) counts as one,
 whichever way asks: a record that no tool reads for this person counts as unread, also when a role of theirs that the
-chat may not act for reads it. What the tool calls leave out of an item because of a second, narrower role (ADR-0153
-item 11) holds no figure back: the company role alone gives it. The setup is the live one of the person's company, read
-at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
+chat may not act for reads it. What the tool calls leave out of an item because of a narrower role (ADR-0153 item 11)
+closes each figure that counts a record made of it: a person with a company role and a narrower one gets no figure whose
+parts the tool calls keep from them. The setup is the live one of the person's company, read at every call. If it cannot
+be read, `with_rights` raises and the caller refuses."""
 from __future__ import annotations
 
 from dataclasses import replace
+
+from toolapi.made_of import SHARED, paid
+from toolapi.schema import field_schema
 
 COMPANY = {"type": "company"}
 
@@ -33,7 +37,9 @@ def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
     asked = with_tools if chat else held
     whole = {r["id"]: r["scope"] == COMPANY for r in asked}
     giving = [] if hidden else [r for r in asked if whole[r["id"]]]
-    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=_reads(giving)), whole
+    less = _shown_in_part(with_tools, entities) if giving else set()
+    reads = frozenset((r, t) for r, t in _reads(giving) if t not in less)
+    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=reads), whole
 
 
 def _reads(roles: list) -> frozenset:
@@ -66,6 +72,28 @@ def _told_by_a_link(with_tools: list, roles: list, entities: dict) -> bool:
     through = {t for e in entities.values() for t in _linked(e)} - read
     parts = through | {r["target"] for e in entities.values() if e["id"] in through for r in _tables(e)}
     return any(p["entity"] in parts and _hides(r["id"], p, entities) for r in roles for p in r["permissions"])
+
+
+def _shown_in_part(with_tools: list, entities: dict) -> set:
+    """The record types of which the tool calls keep something from this person by ADR-0153 item 11: a shared record
+    (`SHARED`), when no role of theirs that reads it covers the whole company, and all that is made of what is left out of it
+    (`paid`), through links and rows, in any number of steps. Who may not read the shared record is judged by the record that
+    is made of it (`toolapi/made_of.py`, `Hidden.narrow`)."""
+    company: dict = {}  # record type -> does each role that a tool reads it for cover the whole company
+    for r in with_tools:
+        for _, t in _reads([r]):
+            if entities[t].get("kind") != "child":
+                company.setdefault(t, []).append(r["scope"] == COMPANY)
+    out = set()
+    for shared in SHARED & set(entities):
+        fields = {f["id"]: field_schema(f, set(entities)) for f in entities[shared].get("fields") or []}
+        fields.update((r["id"], {}) for r in entities[shared].get("relations") or [])  # a link or rows: never plain
+        made, more = set(), {shared} if paid(fields) else set()
+        while more:
+            made |= more
+            more = {i for i, e in entities.items() if made & (_linked(e) | {r["target"] for r in _tables(e)})} - made
+        out |= {t for t in made if not any(company.get(shared) or company.get(t) or [True])}
+    return out
 
 
 def _tables(entity: dict) -> list:

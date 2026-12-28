@@ -58,3 +58,13 @@ def test_the_feed_shows_a_record_exactly_where_a_tool_call_may_read_it(tools, he
     calls = {p: tool_reads(tools, held, p) for p in every}
     assert any(calls.values()) and (held in ("company", "own") or not all(calls.values()))
     assert {p for p in every if feed_shows(tools, held, p)} == {p for p in every if calls[p]}
+
+
+@pytest.mark.parametrize("broken", [None, [{"kind": "branch"}], [{"id": "riyadh_store", "kind": "warehouse", "parent": "gone"}],
+                                    [{"id": "riyadh_store"}]])
+def test_locations_that_cannot_be_read_are_a_fault_and_no_answer(tools, broken):
+    """An error is not a no: the stream asks again, and the update is not lost."""
+    record = Record("t_acme", "leave_request", "rec_1", owner="u_1", places=("riyadh_store",))
+    rights = rights_for(tools, record, locations=broken)
+    with pytest.raises((KeyError, TypeError)):
+        rights.authorize(person("branch"), notice(rights_for(tools, record, locations=LOCATIONS)))

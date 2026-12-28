@@ -81,6 +81,15 @@ def _references(d: Draft) -> dict:
     return {"contentDigest": d.content_digest, "reviewRef": d.review_ref, "evidenceRefs": [dict(r) for r in d.evidence_refs]}
 
 
+def _version_key(d: Draft) -> str:
+    """Where the store keeps the references of a version, whatever its content and its kind of change."""
+    return digest(canonical({"op": "pack_references", "countryCode": d.country, "packId": d.pack_id, "version": d.version}))
+
+
+def _version_references(d: Draft) -> dict:
+    return {"reviewRef": d.review_ref, "evidenceRefs": [dict(r) for r in d.evidence_refs]}
+
+
 def _t(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -195,7 +204,7 @@ class PackPublisher:
     def sign_off(self, draft: Draft, *, role: str, signer_id: str, mfa: dict, signature: dict | None = None,
                  actor: Actor | None = None, draft_id: str | None = None) -> dict:
         """One sign-off in the record's format. mfa: {assertionRef, method, authTime} from the step-up. The first one
-        fixes the evidence and the review reference of the draft; to correct one after that takes a new version. `actor`
+        fixes the evidence and the review reference of the version; to correct one after that takes a new version. `actor`
         is the signer's own session and `draft_id` the desk's draft: the audit trail names both."""
         draft = self._recheck_draft(draft)
         if actor is not None:
@@ -209,16 +218,24 @@ class PackPublisher:
     def signers_on_record(self, draft: Draft) -> list:
         """Whose sign-offs of this draft the store counts, and nothing written. PP-023 when the first sign-off fixed other
         references: nobody can sign this draft any more, and the desk asks before it takes a step-up (ADR-0150)."""
+        self._check_open(draft)
         held = _port("PP-031", self.store.draft_binding, draft.statement_digest)
         if held is None:
             return []
         self._check_binding(held, _references(draft), [])
         return held["signers"]
 
+    def _check_open(self, d: Draft) -> None:
+        """Refuses `PP-023` when an earlier sign-off fixed other references for this version."""
+        held = _port("PP-031", self.store.draft_binding, _version_key(d))
+        if held is not None:
+            self._check_binding(held, _version_references(d), [])
+
     def _bind_references(self, d: Draft, so: dict, actor: Actor | None, draft_id: str | None) -> None:
-        """Comes after every check of the sign-off, so a refused signer fixes nothing. Three writes, in this order: the
-        store fixes the references, the audit trail gets its entry `country_pack.sign_off`, and only then the store counts
-        the signer. So a sign-off without that entry never counts, and `publish` refuses it. What was asked for
+        """Comes after every check of the sign-off, so a refused signer fixes nothing. The writes, in this order: the
+        audit trail gets its entry `country_pack.sign_off`, the store fixes the references, for the version and for this
+        draft, and only then it counts the signer. So without that entry nothing is fixed and nobody counts, and `publish`
+        refuses. What was asked for
         (`.requested`) and why it did not go through (`.refused`, with the reason) point to the same request; an entry
         `country_pack.sign_off` with such a refusal counts once the same request has gone through. Who signs again after
         an outage names the same references: the first ones stay fixed."""
@@ -237,8 +254,11 @@ class PackPublisher:
                              {**entry, **more, "requestedAuditId": request, "at": _stamp(self.clock())})
         _port("PP-030", self.audit.write, request, {**entry, "at": so["signedAt"]})
         try:
-            self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want), want, [])
+            self._check_open(d)  # before the entry, so that only a sign-off of the same moment gets one and is refused
             _port("PP-030", lambda: outcome("signoff.done", action="country_pack.sign_off"))
+            shared = _version_references(d)
+            self._check_binding(_port("PP-031", self.store.bind_draft, _version_key(d), shared), shared, [])
+            self._check_binding(_port("PP-031", self.store.bind_draft, d.statement_digest, want), want, [])
             self._check_binding(_port("PP-031", self.store.count_signer, d.statement_digest, want, sid), want, [sid])
         except PublishError as e:
             try:
@@ -248,7 +268,8 @@ class PackPublisher:
             raise
 
     def _check_counted(self, d: Draft, sign_offs: list) -> None:
-        """Both sign-offs are on record in the store, for exactly the references of this draft."""
+        """Both sign-offs are on record in the store, for exactly the references of this draft and of its version."""
+        self._check_binding(_port("PP-031", self.store.draft_binding, _version_key(d)), _version_references(d), [])
         self._check_binding(_port("PP-031", self.store.draft_binding, d.statement_digest), _references(d),
                             [s["signerId"] for s in sign_offs])
 

@@ -283,7 +283,9 @@ def test_a_reference_changed_between_the_check_and_the_signature_is_refused(what
     w.refused.clear()
     assert code(w.sign_as, FDR, "founder") == "PP-023" and w.refused[0]["stepUpSpent"] is True
     assert w.row().sign_offs == () and w.signed_by(twin) == [("market_accountant", ACC)]
-    counted = [e["actor"]["subject"] for e in w.audit.entries.values() if e["action"] == "country_pack.sign_off"]
+    refused = {e["requestedAuditId"] for e in w.audit.entries.values() if e["action"] == "country_pack.sign_off.refused"}
+    counted = [e["actor"]["subject"] for e in w.audit.entries.values()
+               if e["action"] == "country_pack.sign_off" and e["requestedAuditId"] not in refused]
     assert counted == [ACC] and code(w.publish_as, FDR) == "PP-012" and w.index() is None
 
 

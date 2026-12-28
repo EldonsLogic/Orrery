@@ -103,8 +103,9 @@ def test_two_first_sign_offs_at_once_fix_one_set_of_references(kind, other):
             w.sign(d, FDR, "founder")
     during(w.audit, "write", meanwhile)
     refused("PP-023", lambda: w.sign(late, ACC, "market_accountant"))
-    [held] = w.store.bindings.values()
+    held = w.store.bindings[d.statement_digest]
     assert held["binding"]["evidenceRefs"] == EVIDENCE and held["signers"] == [FDR]
+    assert all(b["binding"]["evidenceRefs"] == EVIDENCE for b in w.store.bindings.values())
     late = w.pub._signoff(d, "signoff:x", WHO[ACC], ACC, w.mfa(ACC), None)  # made, but not on record in the store
     refused("PP-026", lambda: w.pub.publish("req-1", d, [late, w.sign(d, FDR, "founder")], ACTOR))
     w.publish(d)
@@ -133,7 +134,43 @@ def test_other_references_need_a_new_draft_also_after_a_withdrawal():
     new = w.pub.draft(base_files=d.files, edits=EDITS[:1], evidence_refs=[MORE], new_version="0.4.0")
     _, r = w.publish(new, rid="req-4")
     assert r["record"]["evidenceRefs"] == [MORE]
-    assert {k: v for k, v in w.store.bindings.items() if k in held} == held and len(w.store.bindings) == len(held) + 1
+    assert {k: v for k, v in w.store.bindings.items() if k in held} == held and len(w.store.bindings) == len(held) + 2
+
+
+@pytest.mark.parametrize("first,then", [("scheduled", "urgent"), ("urgent", "scheduled")])
+def test_another_kind_of_change_does_not_open_the_references_again(first, then):
+    """The references belong to the version. An urgent change needs a review reference and a scheduled one has none, so
+    a change of kind after the first sign-off takes a new version."""
+    w = World()
+    d = w.draft(**KINDS[first])
+    w.sign(d, ACC, "market_accountant")
+    before = state(w)
+    for other in (w.draft(**KINDS[then]), dataclasses.replace(w.draft(**KINDS[then]), evidence_refs=(MORE,))):
+        refused("PP-023", lambda: w.pub.signers_on_record(other))
+        for who, role in WHO.items():
+            refused("PP-023", lambda: w.sign(other, who, role))
+    assert state(w)[:3] == before[:3]
+    w.publish(d)
+
+
+def test_changed_content_keeps_the_references_of_its_version():
+    w = World()
+    w.sign(w.draft(), ACC, "market_accountant")
+    changed = w.pub.draft(base_files=w.draft().base_files, edits=EDITS[:1], evidence_refs=EVIDENCE, new_version="0.2.0")
+    assert changed.content_digest != w.draft().content_digest
+    refused("PP-023", lambda: w.sign(dataclasses.replace(changed, evidence_refs=(MORE,)), FDR, "founder"))
+    assert w.pub.signers_on_record(changed) == []  # a sign-off of the content before does not count for this one
+    _, r = w.publish(changed)
+    assert r["record"]["evidenceRefs"] == EVIDENCE
+
+
+def test_a_version_whose_references_are_not_on_record_is_not_published():
+    w = World()
+    d = w.draft()
+    sos = w.signed(d)
+    [key] = [k for k in w.store.bindings if k != d.statement_digest]
+    del w.store.bindings[key]
+    refused("PP-026", lambda: w.pub.publish("req-1", d, sos, ACTOR))
 
 
 # a store that cannot tell --------------------------------------------------------------------------------------
@@ -272,8 +309,8 @@ def test_the_trail_tells_which_of_two_sign_offs_counts():
 
 
 @pytest.mark.parametrize("stored", [False, True])
-@pytest.mark.parametrize("method, entries", [("bind_draft", 0), ("count_signer", 1)])
-def test_a_sign_off_that_the_store_did_not_answer_is_complete_only_after_a_retry(method, entries, stored):
+@pytest.mark.parametrize("method", ["bind_draft", "count_signer"])
+def test_a_sign_off_that_the_store_did_not_answer_is_complete_only_after_a_retry(method, stored):
     w = World()
     d, mfa, real = w.draft(), w.mfa(ACC), getattr(w.store, method)
 
@@ -284,8 +321,8 @@ def test_a_sign_off_that_the_store_did_not_answer_is_complete_only_after_a_retry
     setattr(w.store, method, lost)
     refused("PP-031", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
     t = trail(w)
-    assert len(t["counts"]) == entries and [e["reason"] for e in t["refused"].values()] == ["PP-031"]
-    assert signers(w) == ([ACC] if stored and entries else [])  # in the store only with its entry in the trail
+    assert len(t["counts"]) == 1 and [e["reason"] for e in t["refused"].values()] == ["PP-031"]
+    assert signers(w) == ([ACC] if stored and method == "count_signer" else [])  # in the store only with its entry in the trail
     setattr(w.store, method, real)
     w.now += 5
     w.sign(d, ACC, "market_accountant", mfa=mfa)  # the same step-up is sent again
@@ -337,17 +374,35 @@ def test_a_sign_off_without_an_audit_entry_does_not_count():
         return write
     w.audit.write = only("country_pack.sign_off.requested")
     refused("PP-030", lambda: w.sign(d, ACC, "market_accountant", mfa=mfa))
-    assert trail(w)["counts"] == {} and signers(w) == []
-    # a refusal that cannot be written stays the refusal that tells the person what to do
-    other = dataclasses.replace(d, **OTHER["another evidence id"])
-    refused("PP-023", lambda: w.sign(other, FDR, "founder"))
+    assert trail(w)["counts"] == {} and w.store.bindings == {}  # "nothing was signed" is the whole truth
     w.audit.write = real
     w.sign(d, ACC, "market_accountant", mfa=mfa)
+    # a refusal that cannot be written stays the refusal that tells the person what to do
+    other = dataclasses.replace(d, **OTHER["another evidence id"])
+    w.audit.write = only("country_pack.sign_off.requested")
+    refused("PP-023", lambda: w.sign(other, FDR, "founder"))
+    w.audit.write = real
     w.now += 5
     w.sign(d, ACC, "market_accountant", mfa=mfa)
     assert [e["actor"]["subject"] for e in trail(w)["counts"].values()] == [ACC]  # a retry is one entry
     w.sign(d, ACC, "market_accountant", mfa=w.mfa(ACC, n=2))
     assert len(trail(w)["counts"]) == 2
+
+
+def test_a_first_sign_off_without_its_audit_entry_leaves_the_references_open():
+    w = World()
+    real = w.audit.write
+
+    def write(key, e):
+        if e["action"] == "country_pack.sign_off":
+            raise OSError("audit down")
+        real(key, e)
+    w.audit.write = write
+    refused("PP-030", lambda: w.sign(w.draft(), ACC, "market_accountant"))
+    w.audit.write = real
+    corrected = dataclasses.replace(w.draft(), **OTHER["another evidence id"])
+    _, r = w.publish(corrected)
+    assert r["record"]["evidenceRefs"] == list(corrected.evidence_refs)
 
 
 def test_every_entry_of_a_sign_off_names_the_session_and_the_draft():

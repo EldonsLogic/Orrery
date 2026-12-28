@@ -35,7 +35,9 @@ class PackStore(Protocol):
         """(fingerprint, result) of an earlier request id, or None."""
     def draft_binding(self, statement_digest: str) -> Optional[dict]:
         """What the first sign-off of this draft fixed, and whose sign-off counts: {"binding": {contentDigest, reviewRef,
-        evidenceRefs}, "signers": [signer id, ...]}. None only when nothing is fixed. Raise when that is not certain."""
+        evidenceRefs}, "signers": [signer id, ...]}. None only when nothing is fixed. Raise when that is not certain. The
+        workflow also keeps the references of the whole version here, under a digest of country, pack and version: the
+        binding is then {reviewRef, evidenceRefs} and has no signers."""
     def bind_draft(self, statement_digest: str, binding: dict) -> dict:
         """Atomic, one transaction per statement digest. No binding yet: store this one, without a signer. Any binding
         there: change nothing. Always return what is stored now, as `draft_binding` does. A binding is written once: it

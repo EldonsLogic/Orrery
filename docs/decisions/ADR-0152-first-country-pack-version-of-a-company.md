@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answer in chat, 2026-12-25, which does not cover the two limits named there; the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
+Approved by: pending. Eldon's line-by-line read (ADR-0031), the partner's review and the security review (RULES 42) on the PR of this record. Questions A and B: answered yes (Eldon's side on the general word, and for the missed window of A by Eldon's own answers in chat, 2026-12-25 and, for its two limits, [2026-12-28](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8151560762); the partner 2026-12-25). Both answers are built on Eldon's side; the signed list of former accountants (B) is not.
 
 Plan ID: CMP-047.
 
@@ -47,7 +47,7 @@ Limits:
 
 **A missed window.** This was limit 4 in an earlier text. The second security review found that text not safe, so it was asked on its own. When the canary window closes and a move is not recorded in time, the schedule holds `cohort_incomplete` and a founder rolls it back. If every canary company already has the version by then, no company is left that could test it. General companies would get no pack until a next version. If that one needs a migration, or its `compatibilityRange` does not hold the first version, they would never get one.
 - The rule: a founder may choose a new canary company that has no pin yet, and a new schedule for the same version starts the window again for it. Its first pin under that schedule is the test. A closed window is never opened again, and pins of an earlier schedule never count.
-- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599) and its [correction](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8073828382)). That was the whole question and the whole answer. Two limits are the partner's answer and what the code does: the new schedule starts the time from the beginning, and a closed window is never opened again. Eldon has not been asked about these two yet: they are open for Eldon.
+- Partner, 2026-12-25: yes. Eldon, 2026-12-25, about 17:40Z: Eldon's own answer in chat. Asked "If a tax update misses its test time, may you or Sam restart it with a new test company?", Eldon typed, verbatim: "Yes, restart it" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8072498599) and its [correction](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8073828382)). That was the whole question and the whole answer. Two limits were the partner's answer first: the new schedule starts the time from the beginning, and a closed window is never opened again. Eldon was asked about both on 2026-12-28 and answered "Yes, from zero" and "Yes, stays closed" ([PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8151560762)). The code does both.
 
 Known weakness: 72 hours in a company without postings test nothing. At least one canary company should be one that will post. No code can prove that today.
 
@@ -86,7 +86,7 @@ Limits:
 - Tests: `tests/packupgrade/test_former_accountant.py`.
 
 **Left:**
-- `trusted_signers.json` and its loader (partner's lane): the list of former accountants, and a separate deny-list for revoked ones. No plan row names it yet; CMP-044 or CMP-045 would fit.
+- `trusted_signers.json` and its loader (partner's lane): the list of former accountants, and a separate deny-list for revoked ones. They go to row CMP-045 (the partner's answer, 2026-12-26, [PR #1090 comment](https://github.com/EldonsLogic/Orrery/pull/1090#issuecomment-8091288496)).
 - The step-up that stays readable (limit 5, CMP-054).
 
 ## Alternatives rejected
@@ -101,7 +101,7 @@ Limits:
 - A company that got its first pin from a schedule is not in that schedule's list of moves. When the schedule is rolled back, this company stays on the version, and the roll-back ends `rollback_blocked` and names it (point 5).
 - A write that is already past its last check can still miss a change of the same moment: a first pin can land while a roll-back ends, and a draft pin while the company joins a rollout or gets a production row. The real stores (CMP-054) must make these checks part of the write. `ports.py` says which, at `put_schedule`, `commit_pin` and `put_row`.
 - The check of a company's own settings needs a public function in the partner's loader (CMP-044) and a stored source of those settings. Until both exist, only a fake answers, and the real adapter must refuse.
-- The evidence and the review reference of a pack version are fixed at its first sign-off, scheduled or urgent. The second sign-off and the publication find the same ones in the store or refuse, and all three steps write them into the audit trail. To correct a reference after the first sign-off takes a new version. The real store (CMP-054) writes them once and never changes or deletes them, also not after a withdrawal.
+- The evidence and the review reference of a pack version are fixed at its first sign-off, scheduled or urgent. That holds for the whole version: with other content or another kind of change it keeps the same ones. An urgent change needs a review reference and a scheduled one has none, so after the first sign-off a change of kind takes a new version too. The second sign-off and the publication find the same ones in the store or refuse, and all three steps write them into the audit trail. To correct a reference after the first sign-off takes a new version. The real store (CMP-054) writes them once and never changes or deletes them, also not after a withdrawal.
 
 - A first signed version after a draft is written as `initial`, with the draft as the version it came from (`fromVersion`), and takes the next pin number. It is the company's first signed version, not an upgrade, because a draft was never signed.
 - A service may create a company's first registry row, with the site class that its caller names; it may not change the class later, and it pins no draft. The review reference of a draft and the reason of `remove_draft` are checked for their form only: whether they exist is checked with the real stores (CMP-054).

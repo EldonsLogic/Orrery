@@ -235,7 +235,7 @@ TWINS = {  # (the draft that is published, the one that is not): one version and
     "evidence": ({}, {"evidence_refs": OTHER_EVIDENCE, "notes": {OTHER_EVIDENCE[0]["id"]: "Fictional notice B"}}),
     "evidence file": ({}, {"evidence_refs": [{**EVIDENCE[0], "sha256": "sha256:" + "cd" * 32}]}),
 }
-SAME_STATEMENT = ("review", "evidence", "evidence file")  # the signed statement does not cover these (ADR-0150)
+OTHER_REFERENCES = tuple(t for t in TWINS if t != "changes")  # another kind of change has another review reference
 
 
 def two_drafts(what):
@@ -245,7 +245,7 @@ def two_drafts(what):
     twin = w.second_row(**theirs)
     assert w.row(twin).draft.content_digest == w.row().draft.content_digest
     w.both_sign()
-    if what in SAME_STATEMENT:  # the first sign-off fixed the references: nobody signs the other one
+    if what in OTHER_REFERENCES:  # the first sign-off fixed those of the version: nobody signs the other one
         assert [code(w.sign_as, sid, role, twin) for sid, role in ((ACC, "market_accountant"), (FDR, "founder"))] == ["PP-023"] * 2
     else:
         w.both_sign(twin)
@@ -268,7 +268,7 @@ def test_a_draft_is_not_called_published_when_another_one_with_its_content_went_
 
 
 def test_a_draft_whose_twin_lands_first_at_the_last_step_is_not_called_published():
-    w, twin = two_drafts("kind")
+    w, twin = two_drafts("changes")
     commit = w.store.commit_publish
 
     def the_other_one_lands_first(*a):

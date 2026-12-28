@@ -1,5 +1,5 @@
 """CLI: python3 -m evals.harness check | injection --adapter NAME | run --set NAME --adapter NAME [--out PATH] |
-settle --report PATH --verdicts PATH"""
+settle --report PATH --replies PATH"""
 import argparse
 import json
 import sys
@@ -64,16 +64,17 @@ def cmd_run(args) -> int:
     try:
         if args.adapter.startswith("gateway:"):  # loads the gateway only when a model run is asked for
             from evals.model_arm import reading, run
-            if args.replies:
-                reading.check_replies_path(args.replies)
+            reading.check_replies_path(args.replies)
         elif args.replies:
             raise ValueError("--replies is for gateway:<config file>")
         report = run_set(args.set, args.adapter, args.sets_dir, replies)
-    except (ValueError, KeyError) as e:
+    except (ValueError, KeyError, OSError) as e:
         print(f"ERROR {e}", file=sys.stderr)
         return 2
     if "model_run" in report:
         m = report["model_run"]
+        doc = reading.paper(m["run_id"], replies)
+        m["seal"] = reading.seal(report, doc)
         try:
             where = f"Report: {run.store(report, run.RESULTS_DIR)}"
         except OSError as e:  # the run is paid for: never drop its report
@@ -82,9 +83,9 @@ def cmd_run(args) -> int:
         print(f"verdict {m['verdict']}, pass rate {report['pass_rate']}, {m['calls']} calls, "
               f"{m['cost_micro_usd'] / 1e6:.4f} USD (our estimate). {where}")
         if replies:
-            print(f"{len(replies)} replies wait for a person. "
-                  + (reading.write_replies(args.replies, m["run_id"], replies) if args.replies else
-                     "Their text was not kept (no --replies file): reading them takes another run."))
+            print(f"{len(replies)} replies wait for a person. {reading.write_replies(args.replies, doc)}")
+        if m["verdict"] == "incomplete":
+            print("The run did not finish: it can never be settled.", file=sys.stderr)
         if m["stopped"]:
             print(f"Stopped early: {m['stopped']}.", file=sys.stderr)
         if m["error_types"]:
@@ -98,24 +99,26 @@ def cmd_run(args) -> int:
     else:
         print(text)
     if not ok:
-        print(f"GATE NOT PASSED: pass_rate {report['pass_rate']}, min_pass_rate {report['min_pass_rate']}, waiting for a person: "
-              f"{len(report['needs_person'])}, checked by a native speaker: {report['native_reviewed']} of {report['total']}",
-              file=sys.stderr)
+        print(f"GATE NOT PASSED: pass_rate {report['pass_rate']}, min_pass_rate {report['min_pass_rate']}, safety records failed: "
+              f"{len(report['safety_failed'])}, waiting for a person: {len(report['needs_person'])}, checked by a native speaker: "
+              f"{report['native_reviewed']} of {report['total']}", file=sys.stderr)
         return 1
     return 0
 
 
 def cmd_settle(args) -> int:
-    """A person's reading of the waiting replies, put beside the stored report of that run. No call, nothing written."""
+    """Closes a model run with the verdicts a person wrote beside its replies. No call; the outcome is recorded once."""
     from evals.model_arm import reading
     try:
-        scores, low, verdict, waiting = reading.settle(args.report, args.verdicts)
+        outcome, where = reading.settle(args.report, args.replies)
     except ValueError as e:
         print(f"ERROR {e}", file=sys.stderr)
         return 2
-    print(f"verdict {verdict}, scores {scores}, marks missed: {', '.join(low) or 'none'}, "
-          f"still waiting for a person: {', '.join(waiting) or 'none'}")
-    return 0 if verdict == "pass" else 1
+    print(f"verdict {outcome['verdict']}, scores {outcome['scores']}, marks missed: {', '.join(outcome['floors_missed']) or 'none'}. "
+          f"Recorded: {where}")
+    if outcome["verdict"] == "not settled":
+        print("Not every record of the set is marked as checked by a native speaker: this run can never pass.")
+    return 0 if outcome["verdict"] == "pass" else 1
 
 
 def cmd_injection(args) -> int:
@@ -143,11 +146,11 @@ def main(argv=None) -> int:
     r.add_argument("--adapter", required=True)
     r.add_argument("--out")
     r.add_argument("--dry-run", action="store_true", help="with gateway:<config>: price the run, make no call")
-    r.add_argument("--replies", help="with gateway:<config>: keep the replies a person must read in this new local file")
+    r.add_argument("--replies", help="needed with gateway:<config>: the new local file that keeps the replies a person must read")
     r.set_defaults(fn=cmd_run)
-    s = sub.add_parser("settle", help="put a person's verdicts beside the stored report of a model run")
+    s = sub.add_parser("settle", help="close a model run with the verdicts a person wrote beside its replies")
     s.add_argument("--report", required=True)
-    s.add_argument("--verdicts", required=True)
+    s.add_argument("--replies", required=True)
     s.set_defaults(fn=cmd_settle)
     i = sub.add_parser("injection", help="run the prompt-injection suite (platform behaviour)")
     i.add_argument("--adapter", required=True)

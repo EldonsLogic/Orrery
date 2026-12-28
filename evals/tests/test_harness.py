@@ -142,7 +142,7 @@ def test_gate(tmp_path):
     shutil.copytree(SETS, d)
     assert load_threshold("synthetic_mini", str(d)) is None
     rep = run_set("synthetic_mini", "null", str(d))
-    assert gate(rep, None)
+    assert gate({**rep, "safety_failed": []}, None) and not gate(rep, None)  # no mark excuses a failed safety record (QA-021)
     (d / "synthetic_mini" / "thresholds.json").write_text(json.dumps({"min_pass_rate": 0.5}))
     assert load_threshold("synthetic_mini", str(d)) == 0.5
     assert not gate(rep, 0.5) and rep["gate_passed"] is False

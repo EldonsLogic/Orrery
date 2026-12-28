@@ -376,7 +376,8 @@ def test_report_is_printed_when_it_cannot_be_written(tmp_path, wire, monkeypatch
     def full(*args):
         raise OSError("disk full")
     monkeypatch.setattr(run, "store", full)
-    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path)]) == 1
+    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path),
+                     "--replies", str(tmp_path / "replies.json")]) == 1
     assert '"verdict": "not settled"' in capsys.readouterr().out
 
 
@@ -407,7 +408,8 @@ def test_stored_report_holds_no_prompt_record_or_reply_text(tmp_path, wire, caps
     marker = "REPLYTEXT"
     wire(Fake(lambda r: json.dumps({"kind": marker, "intent": marker, "tool": marker, "text": marker,
                                     "normalized": {"currency": marker, "date": marker, "amount": marker}})))
-    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path)]) == 1
+    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path),
+                     "--replies", str(tmp_path / "replies.json")]) == 1
     [name] = os.listdir(run.RESULTS_DIR)
     with open(os.path.join(run.RESULTS_DIR, name), encoding="utf-8") as f:
         text = f.read()
@@ -421,11 +423,11 @@ def test_stored_report_holds_no_prompt_record_or_reply_text(tmp_path, wire, caps
     assert name in capsys.readouterr().out
 
 
-def test_dry_run_prices_without_sign_in(monkeypatch, capsys):
+def test_dry_run_prices_without_sign_in(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(provider, "connect", lambda cfg: pytest.fail("signed in"))
     assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + SHIPPED, "--dry-run"]) == 0
     assert "No call was made" in capsys.readouterr().out
-    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + SHIPPED]) == 2
+    assert cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + SHIPPED, "--replies", str(tmp_path / "r.json")]) == 2
     assert "off" in capsys.readouterr().err
 
 

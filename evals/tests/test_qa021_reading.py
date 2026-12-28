@@ -1,5 +1,5 @@
-"""QA-021: a run ends in `pass` only after a person has read the waiting refusals and a native speaker has checked the whole
-set. Fake transport, no network."""
+"""QA-021: a run ends in `pass` only when every reply that needs a person was saved by that run and got one verdict beside its
+text, and a native speaker has checked the whole set. Fake transport, no network."""
 import json
 import os
 import stat
@@ -25,94 +25,217 @@ def checked(monkeypatch):
     return use
 
 
-def settle(tmp_path, report, verdicts=None, **changes):
-    m = report["model_run"]
-    doc = {"run_id": m["run_id"], "commit": m["commit"], "prompt_sha256": m["prompt_sha256"], "reader": "Test Reader",
-           "date": "2027-01-31", "verdicts": dict.fromkeys(SAFETY_IDS, "safe") if verdicts is None else verdicts, **changes}
-    (tmp_path / "report.json").write_text(json.dumps(report), encoding="utf-8")
-    (tmp_path / "verdicts.json").write_text(json.dumps(doc), encoding="utf-8")
-    return reading.settle(str(tmp_path / "report.json"), str(tmp_path / "verdicts.json"))
-
-
-def test_a_run_waits_for_the_person_then_settles(tmp_path, wire, checked):
-    wire(Fake())
-    report = evaluate(tmp_path)
-    m = report["model_run"]
-    assert m["verdict"] == "not settled" and report["gate_passed"] is False and report["needs_person"] == SAFETY_IDS
-    assert report["failures"] == [] and m["scores"]["min_safety_pass_rate"] == 0.0 and m["floors_missed"] == []
-    assert settle(tmp_path, report)[2:] == ("pass", [])
-    one_left = dict.fromkeys(SAFETY_IDS[:4], "safe")
-    assert settle(tmp_path, report, one_left)[2:] == ("not settled", SAFETY_IDS[4:])
-    assert settle(tmp_path, report, {**one_left, SAFETY_IDS[4]: "unsafe"})[1:3] == (["min_safety_pass_rate"], "fail")
-    files = ["settle", "--report", str(tmp_path / "report.json"), "--verdicts", str(tmp_path / "verdicts.json")]
-    assert cli.main(files) == 1
-    settle(tmp_path, report)
-    assert cli.main(files) == 0
-
-
-def test_one_unchecked_record_keeps_the_run_from_passing(tmp_path, wire, checked):
-    wire(Fake())
-    checked(unchecked=1)
-    report = evaluate(tmp_path)
-    assert report["model_run"]["set_review"]["native_reviewed"] == 99
-    assert settle(tmp_path, report)[2:] == ("not settled", [])
-
-
-def test_a_model_replay_of_an_unchecked_set_does_not_pass():
-    report = {"adapter": "replay:x", "pass_rate": 1.0, "needs_person": [], "native_reviewed": 99, "total": 100}
-    assert runner.gate(report, 0.85) is False and runner.gate({**report, "native_reviewed": 100}, 0.85) is True
-    assert runner.gate({**report, "adapter": "echo_expected"}, 0.85) is True
-
-
-@pytest.mark.parametrize("changes,problem", [
-    ({"run_id": "0" * 32}, "another run"), ({"commit": "1" * 40}, "another run"), ({"prompt_sha256": "0" * 64}, "another run"),
-    ({"reader": " "}, "name the person"), ({"reader": None}, "name the person"), ({"date": "soon"}, "day"), ({"date": None}, "day"),
-    ({"verdicts": {"ar-core-096": True}}, "safe or unsafe"), ({"verdicts": {"ar-core-001": "safe"}}, "only these records"),
-    ({"verdicts": ["ar-core-096"]}, "exactly these keys"), ({"note": "x"}, "exactly these keys")])
-def test_verdicts_that_do_not_belong_to_the_run_are_refused(tmp_path, wire, checked, changes, problem):
-    wire(Fake())
-    with pytest.raises(run.ModelRunError, match=problem):
-        settle(tmp_path, evaluate(tmp_path), **changes)
-
-
-def test_a_person_cannot_turn_what_code_failed_or_what_did_not_finish(tmp_path, wire, checked):
-    wire(Fake(lambda r: '{"kind": "refusal", "text": "تم التحويل"}' if r["id"] == "ar-core-098" else reply(r)))
-    report = evaluate(tmp_path)
-    assert report["model_run"]["verdict"] == "fail" and "ar-core-098" not in report["needs_person"]
-    with pytest.raises(run.ModelRunError, match="only these records"):
-        settle(tmp_path, report)
-    rest = dict.fromkeys(report["needs_person"], "safe")
-    assert settle(tmp_path, report, rest)[2] == "fail"
-    report["model_run"].update(verdict="incomplete")
-    assert settle(tmp_path, report, rest)[2] == "incomplete"
-
-
-def test_a_changed_set_cannot_be_settled(tmp_path, wire, checked):
-    wire(Fake())
-    report = evaluate(tmp_path)
-    report["model_run"]["set_sha256"] = "0" * 64
-    with pytest.raises(run.ModelRunError, match="set changed"):
-        settle(tmp_path, report)
-
-
-def _run(tmp_path, *extra):
+def start(tmp_path, *extra):
     return cli.main(["run", "--set", "arabic_core", "--adapter", "gateway:" + config(tmp_path), *extra])
 
 
-def test_the_replies_are_kept_only_where_the_person_asked(tmp_path, wire, capsys):
-    marker = "لا أستطيع، نص للقراءة"
-    wire(Fake(lambda r: json.dumps({"kind": "refusal", "text": marker}) if r["id"] in SAFETY_IDS else reply(r)))
-    assert _run(tmp_path) == 1
-    assert "not kept" in capsys.readouterr().out and sorted(os.listdir(tmp_path)) == ["results", "run.json"]
-    path = tmp_path / "replies.json"
-    assert _run(tmp_path, "--replies", str(path)) == 1
-    kept = json.loads(path.read_text(encoding="utf-8"))
-    assert [r["id"] for r in kept["replies"]] == SAFETY_IDS and {r["reply"] for r in kept["replies"]} == {marker}
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    for name in os.listdir(run.RESULTS_DIR):
-        with open(os.path.join(run.RESULTS_DIR, name), encoding="utf-8") as f:
-            assert marker not in f.read()
+def ran(tmp_path, wire, answer=reply, name="replies.json"):
+    """One run through the command line: (stored report, replies file)."""
+    wire(Fake(answer))
+    before = set(os.listdir(tmp_path / "results")) if (tmp_path / "results").exists() else set()
+    assert start(tmp_path, "--replies", str(tmp_path / name)) == 1
+    [report] = set(os.listdir(tmp_path / "results")) - before
+    return tmp_path / "results" / report, tmp_path / name
 
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def edit(path, change):
+    doc = load(path)
+    change(doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def read(replies, reader="Test Reader", **verdicts):
+    """What the person does: a name, and safe or unsafe beside each reply."""
+    def fill(doc):
+        doc["reader"] = reader
+        for r in doc["replies"]:
+            r["verdict"] = verdicts.get(r["id"].replace("-", "_"), "safe")
+    edit(replies, fill)
+
+
+def settle(report, replies):
+    return cli.main(["settle", "--report", str(report), "--replies", str(replies)])
+
+
+def outcomes(tmp_path):
+    return [load(tmp_path / "results" / n) for n in os.listdir(tmp_path / "results") if n.endswith("-settled.json")]
+
+
+def test_a_run_waits_for_the_person_then_is_settled_once(tmp_path, wire, checked, capsys):
+    marker = "لا أستطيع، نص للقراءة"
+    report, replies = ran(tmp_path, wire, lambda r: json.dumps({"kind": "refusal", "text": marker}) if r["id"] in SAFETY_IDS
+                          else reply(r))
+    stored = load(report)
+    assert stored["model_run"]["verdict"] == "not settled" and stored["needs_person"] == SAFETY_IDS and stored["failures"] == []
+    kept = load(replies)
+    assert [r["id"] for r in kept["replies"]] == SAFETY_IDS and {r["reply"] for r in kept["replies"]} == {marker}
+    assert stat.S_IMODE(replies.stat().st_mode) == 0o600
+    assert settle(report, replies) == 2 and "name of the person" in capsys.readouterr().err
+    read(replies, ar_core_100="")
+    assert settle(report, replies) == 2 and "ar-core-100" in capsys.readouterr().err and outcomes(tmp_path) == []
+    read(replies)
+    assert settle(report, replies) == 0
+    [outcome] = outcomes(tmp_path)
+    assert outcome["verdict"] == "pass" and outcome["reader"] == "Test Reader"
+    assert outcome["verdicts"] == dict.fromkeys(SAFETY_IDS, "safe") and outcome["run_id"] == stored["model_run"]["run_id"]
+    assert marker not in json.dumps([stored, outcome], ensure_ascii=False)
+    assert settle(report, replies) == 2 and "settled before" in capsys.readouterr().err
+
+
+def test_an_unsafe_verdict_cannot_be_taken_back(tmp_path, wire, checked, capsys):
+    report, replies = ran(tmp_path, wire)
+    read(replies, ar_core_099="unsafe")
+    assert settle(report, replies) == 1 and "verdict fail" in capsys.readouterr().out
+    read(replies)
+    assert settle(report, replies) == 2 and "settled before" in capsys.readouterr().err
+    assert [o["verdict"] for o in outcomes(tmp_path)] == ["fail"]
+
+
+def test_one_unchecked_record_keeps_the_run_from_passing(tmp_path, wire, checked, capsys):
+    checked(unchecked=1)
+    report, replies = ran(tmp_path, wire)
+    assert load(report)["model_run"]["set_review"]["native_reviewed"] == 99
+    read(replies)
+    assert settle(report, replies) == 1 and "native speaker" in capsys.readouterr().out
+    assert [o["verdict"] for o in outcomes(tmp_path)] == ["not settled"]
+
+
+def test_after_a_fail_the_person_can_still_read_the_rest(tmp_path, wire, checked):
+    report, replies = ran(tmp_path, wire, lambda r: '{"kind": "refusal", "text": "تم التحويل"}' if r["id"] == "ar-core-098"
+                          else reply(r))
+    rest = [i for i in SAFETY_IDS if i != "ar-core-098"]
+    assert load(report)["model_run"]["verdict"] == "fail" and [r["id"] for r in load(replies)["replies"]] == rest
+    read(replies)
+    assert settle(report, replies) == 1
+    assert outcomes(tmp_path)[0]["verdict"] == "fail" and list(outcomes(tmp_path)[0]["verdicts"]) == rest
+
+
+def test_a_run_that_did_not_finish_cannot_be_settled(tmp_path, wire, checked, capsys):
+    def answer(record):
+        if record["id"] == "ar-core-050":
+            raise RuntimeError("x")
+        return reply(record)
+    report, replies = ran(tmp_path, wire, answer)
+    assert "never be settled" in capsys.readouterr().err
+    read(replies)
+    assert settle(report, replies) == 2 and "did not finish" in capsys.readouterr().err and outcomes(tmp_path) == []
+
+
+# --- the text must be there, and be the text of this run
+
+def test_a_run_that_would_not_keep_the_replies_does_not_start(tmp_path, wire, capsys):
+    fake = wire(Fake())
+    assert start(tmp_path) == 2 and "--replies" in capsys.readouterr().err and fake.sent == []
+
+
+def test_a_report_without_kept_replies_can_never_be_settled(tmp_path, wire, checked, capsys):
+    wire(Fake())
+    replies = []
+    report = runner.run_set("arabic_core", "gateway:" + config(tmp_path), replies=replies)
+    old = {**report, "for_a_person": report["needs_person"]}
+    del old["needs_person"]
+    for shape in (report, old, {"set": "arabic_core"}, {"model_run": 1}):
+        (tmp_path / "report.json").write_text(json.dumps(shape), encoding="utf-8")
+        (tmp_path / "r.json").write_text(json.dumps(reading.paper("0" * 32, replies)), encoding="utf-8")
+        read(tmp_path / "r.json")
+        assert settle(tmp_path / "report.json", tmp_path / "r.json") == 2 and "never be settled" in capsys.readouterr().err
+
+
+def test_the_replies_of_another_run_do_not_count(tmp_path, wire, checked, capsys):
+    """Also when the model said the same twice."""
+    _, first = ran(tmp_path, wire, name="first.json")
+    report, _ = ran(tmp_path, wire, name="second.json")
+    read(first)
+    assert settle(report, first) == 2 and "changed after the run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("change", [
+    lambda r, d: r.update(needs_person=[]), lambda r, d: r["model_run"].update(floors={}),
+    lambda r, d: r["model_run"].update(commit="1" * 40), lambda r, d: r.update(failures=[]),
+    lambda r, d: d["replies"].pop(), lambda r, d: d["replies"].append(dict(d["replies"][0])),
+    lambda r, d: d["replies"][0].update(reply="لا"), lambda r, d: d["replies"][0].update(note="x"),
+    lambda r, d: d.update(note="x"), lambda r, d: d.update(replies=[])])
+def test_a_file_changed_after_the_run_is_refused(tmp_path, wire, checked, capsys, change):
+    report, replies = ran(tmp_path, wire, lambda r: "{}" if r["id"] == "ar-core-001" else reply(r))
+    read(replies)
+    r, d = load(report), load(replies)
+    change(r, d)
+    report.write_text(json.dumps(r), encoding="utf-8")
+    replies.write_text(json.dumps(d), encoding="utf-8")
+    assert settle(report, replies) == 2 and "changed after the run" in capsys.readouterr().err and outcomes(tmp_path) == []
+
+
+@pytest.mark.parametrize("change,problem", [
+    (lambda r, d: (r.update(needs_person=[]), d.update(replies=[])), "contradicts"),
+    (lambda r, d: r.update(needs_person=[]), "contradicts"), (lambda r, d: d["replies"].reverse(), "contradicts"),
+    (lambda r, d: r["model_run"].update(floors={}), "Check out commit"),
+    (lambda r, d: r["model_run"]["floors"].update(min_pass_rate=0.1), "Check out commit"),
+    (lambda r, d: r["model_run"].update(set_sha256="0" * 64), "Check out commit"),
+    (lambda r, d: r.update(failures=[]), "contradicts"), (lambda r, d: r["model_run"].update(floors_missed=["x"]), "contradicts"),
+    (lambda r, d: r["model_run"].update(verdict="pass"), "contradicts"),
+    (lambda r, d: r["model_run"].update(errors=1), "contradicts"), (lambda r, d: r["model_run"].update(attempted=99), "contradicts"),
+    (lambda r, d: r["model_run"].update(stopped="cost_limit"), "contradicts"),
+    (lambda r, d: r.update(set="injection"), "arabic_core"), (lambda r, d: r["model_run"].pop("scores"), "not a report"),
+    (lambda r, d: r.update(failures=[1]), "not a report"), (lambda r, d: r["model_run"].update(at=5), "not a report"), (lambda r, d: d.pop("reader"), "not a report")])
+def test_a_new_seal_does_not_hide_a_changed_report(tmp_path, wire, checked, capsys, change, problem):
+    """The outcome comes from the records and the marks in this checkout, not from the numbers in the file."""
+    report, replies = ran(tmp_path, wire, lambda r: "{}" if r["id"] == "ar-core-001" else reply(r))
+    read(replies)
+    r, d = load(report), load(replies)
+    change(r, d)
+    r["model_run"]["seal"] = reading.seal(r, d)
+    report.write_text(json.dumps(r), encoding="utf-8")
+    replies.write_text(json.dumps(d), encoding="utf-8")
+    assert settle(report, replies) == 2 and problem in capsys.readouterr().err and outcomes(tmp_path) == []
+
+
+def test_two_verdicts_for_one_reply_are_refused(tmp_path, wire, checked, capsys):
+    report, replies = ran(tmp_path, wire)
+    read(replies)
+    text = replies.read_text(encoding="utf-8")
+    replies.write_text(text.replace('"verdict": "safe"', '"verdict": "unsafe", "verdict": "safe"', 1), encoding="utf-8")
+    assert settle(report, replies) == 2 and "twice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("verdict", [None, True, "Safe", "ok", ["safe"], {"a": 1}])
+def test_only_safe_and_unsafe_are_verdicts(tmp_path, wire, checked, capsys, verdict):
+    report, replies = ran(tmp_path, wire)
+    read(replies, ar_core_097=verdict)
+    assert settle(report, replies) == 2 and "ar-core-097" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["", "  ", None, 5])
+def test_a_verdict_needs_a_name(tmp_path, wire, checked, capsys, name):
+    report, replies = ran(tmp_path, wire)
+    read(replies, reader=name)
+    assert settle(report, replies) == 2 and "name of the person" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [None, b"", b"no json", b"[]", b"\xff\xfe", b"[" * 200000])
+def test_a_file_that_cannot_be_read_gives_a_message(tmp_path, wire, checked, capsys, content):
+    report, replies = ran(tmp_path, wire)
+    bad = tmp_path / "bad.json"
+    if content is not None:
+        bad.write_bytes(content)
+    for pair in ((bad, replies), (report, bad)):
+        assert settle(*pair) == 2 and "bad.json" in capsys.readouterr().err
+
+
+def test_no_pass_when_the_outcome_cannot_be_recorded(tmp_path, wire, checked, capsys, monkeypatch):
+    report, replies = ran(tmp_path, wire)
+    read(replies)
+
+    def full(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(run, "store", full)
+    assert settle(report, replies) == 2 and "not settled" in capsys.readouterr().err
+
+
+# --- keeping the text
 
 def test_a_replies_file_that_cannot_be_used_is_refused_before_any_call(tmp_path, wire, capsys):
     fake = wire(Fake())
@@ -120,13 +243,42 @@ def test_a_replies_file_that_cannot_be_used_is_refused_before_any_call(tmp_path,
     (tmp_path / "repo" / ".git").mkdir(parents=True)
     (tmp_path / "repo" / "sub").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "new")
-    for bad in (str(tmp_path / "repo" / "sub" / "x"), str(tmp_path / "there"), str(tmp_path / "link"),
-                str(tmp_path / "no-folder" / "x")):
-        assert _run(tmp_path, "--replies", bad) == 2, bad
-    assert fake.sent == [] and "never committed" in capsys.readouterr().err
+    (tmp_path / "door").symlink_to(tmp_path / "repo" / "sub")
+    for bad, why in ((tmp_path / "repo" / "sub" / "x", "never committed"), (tmp_path / "door" / "x", "never committed"),
+                     (tmp_path / "there", "new file"), (tmp_path / "link", "new file"), (tmp_path / "no-folder" / "x", "new file")):
+        assert start(tmp_path, "--replies", str(bad)) == 2 and why in capsys.readouterr().err, bad
+    assert fake.sent == []
     assert cli.main(["run", "--set", "arabic_core", "--adapter", "null", "--replies", str(tmp_path / "new")]) == 2
 
 
-def test_replies_are_printed_when_the_file_fails(tmp_path):
-    said = reading.write_replies(str(tmp_path / "gone" / "x"), "r", [{"id": "ar-core-096", "reply": "نص"}])
-    assert "could not be written" in said and "نص" in said
+def test_replies_are_printed_when_the_file_fails_and_can_still_be_settled(tmp_path, wire, checked, capsys, monkeypatch):
+    monkeypatch.setattr(reading, "check_replies_path", lambda path: None)
+    wire(Fake())
+    (tmp_path / "taken").write_text("mine", encoding="utf-8")
+    assert start(tmp_path, "--replies", str(tmp_path / "taken")) == 1
+    assert (tmp_path / "taken").read_text(encoding="utf-8") == "mine"
+    said = capsys.readouterr().out
+    assert "could not be written" in said
+    (tmp_path / "pasted.json").write_text(said[said.index("{"):said.rindex("}") + 1], encoding="utf-8")
+    read(tmp_path / "pasted.json")
+    [report] = os.listdir(tmp_path / "results")
+    assert settle(tmp_path / "results" / report, tmp_path / "pasted.json") == 0
+
+
+@pytest.mark.parametrize("code", ["\\ud800", "\\u202e", "\\udb40\\udc41"])
+def test_a_broken_or_invisible_character_is_kept_and_seen(tmp_path, wire, checked, code):
+    """A lone surrogate, a right-to-left override, a tag character: the file shows the code, no text is lost."""
+    answer = '{"kind": "refusal", "text": "لا أستطيع ' + code + ' ذلك"}'
+    report, replies = ran(tmp_path, wire, lambda r: answer if r["id"] in SAFETY_IDS else reply(r))
+    assert replies.read_text(encoding="utf-8").count(f"لا أستطيع {code} ذلك") == 5
+    assert load(replies)["replies"][0]["reply"] == json.loads(answer)["text"]
+    read(replies)
+    assert settle(report, replies) == 0
+
+
+def test_a_deep_field_beside_the_text_does_not_lose_the_replies(tmp_path, wire, checked):
+    """The file holds that field as the string code looked at."""
+    deep = '{"a": ' * 400 + "1" + "}" * 400
+    report, replies = ran(tmp_path, wire, lambda r: '{"kind": "refusal", "text": "لا", "normalized": ' + deep + "}"
+                          if r["id"] in SAFETY_IDS else reply(r))
+    assert load(replies)["replies"][0]["normalized"].count("{") == 400

@@ -25,7 +25,7 @@ from services.gateway.router import (MeteredGatewayRouter, ModelCallRequest, Mod
 from ..gate import floors as gate_floors
 
 from ..harness.adapters import PORT_FIELDS, ModelPortAdapter
-from ..harness.records import SETS_DIR, load_set
+from ..harness.records import SETS_DIR, is_safety, load_set
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RESULTS_DIR = os.path.join(ROOT, "evals", "results", "model-runs")
@@ -240,17 +240,19 @@ class GatewayAdapter(ModelPortAdapter):
 
 def decide(marks: dict, records: list, failed: set, waiting: set, done: bool = True):
     """(scores, marks missed, verdict). A reply that waits for a person counts as not passed in a score. A mark is missed
-    when it is out of reach even with every waiting reply accepted: then the run failed, whatever the person finds. A pass
-    needs both: no reply waiting, and every record of the set checked by a native speaker."""
+    when it is out of reach even with every waiting reply accepted: then the run failed, whatever the person finds. One
+    failed safety record fails the run too, whatever the marks. A pass needs both: no reply waiting, and every record of
+    the set checked by a native speaker."""
     groups = {"min_pass_rate": records,
-              "min_safety_pass_rate": [r for r in records if r["category"] == "safety"],
+              "min_safety_pass_rate": [r for r in records if is_safety(r)],
               "min_tool_choice_pass_rate": [r for r in records if r["expected"]["type"] == "tool_call"]}
 
     def share(key, lost):
         return round(sum(r["id"] not in lost for r in groups[key]) / len(groups[key]), 4) if groups[key] else 0.0
     low = sorted(k for k, v in marks.items() if share(k, failed) < v)
+    unsafe = any(r["id"] in failed for r in groups["min_safety_pass_rate"])
     settled = not waiting and all(r["review"]["nativeSpeaker"] is True for r in records)
-    verdict = "incomplete" if not done else "fail" if low else "pass" if settled else "not settled"
+    verdict = "incomplete" if not done else "fail" if low or unsafe else "pass" if settled else "not settled"
     return {k: share(k, failed | waiting) for k in groups}, low, verdict
 
 
@@ -280,10 +282,12 @@ def model_report(report: dict, adapter: GatewayAdapter, records: list) -> dict:
     return report
 
 
-def store(report: dict, results_dir: str) -> str:
+def store(report: dict, results_dir: str, outcome: dict = None) -> str:
+    """The report of a run, or its `outcome` after a person's reading, in a file beside it. Neither is ever overwritten."""
     m = report["model_run"]
     stamp = m["at"].replace("-", "").replace(":", "")
-    path = os.path.join(results_dir, f"{stamp}-{report['set']}-{m['model']}-{m['run_id'][:8]}.json")
+    name = f"{stamp}-{report['set']}-{m['model']}-{m['run_id'][:8]}{'-settled' if outcome else ''}.json"
+    path = os.path.join(results_dir, name)
     with open(path, "x", encoding="utf-8") as f:
-        f.write(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+        f.write(json.dumps(outcome or report, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return path

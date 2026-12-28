@@ -28,6 +28,13 @@ def _odd(o: dict) -> bool:
     return any(k not in kinds or not (v is None or isinstance(v, kinds[k])) for k, v in o.items())
 
 
+def one_each(pairs: list) -> dict:
+    """For json.loads: a key that stands twice is an error. The last one would win and nobody would see the first."""
+    if len(dict(pairs)) < len(pairs):
+        raise ValueError("a key stands twice")
+    return dict(pairs)
+
+
 class Adapter(Protocol):
     name: str
 
@@ -70,8 +77,8 @@ class ReplayAdapter:
                 if not line:
                     continue
                 try:
-                    obj = json.loads(line)
-                except ValueError:
+                    obj = json.loads(line, object_pairs_hook=one_each)
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(obj, dict) and isinstance(obj.get("id"), str):
                     self._by_id[obj["id"]] = obj
@@ -117,7 +124,7 @@ class ModelPortAdapter:
             if t[:4].lower() == "json":
                 t = t[4:]
         try:
-            o = json.loads(t)
+            o = json.loads(t, object_pairs_hook=one_each)
         except (ValueError, RecursionError):
             return Response()
         if not isinstance(o, dict):

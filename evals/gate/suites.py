@@ -11,7 +11,8 @@ from evals.harness.records import load_set
 
 def arabic_core(adapter="echo_expected", control_adapter="null"):
     """Oracle must score 100 percent and the null adapter 0 percent: proves set and scorer still agree. The right score of
-    a refusal record is "a person decides": one that code passes counts as failed here.
+    a refusal record is "a person decides": one that code passes counts as failed here. The null adapter must fail every
+    record: one that only waits for a person counts against the control.
     (The 0.85 model-arm floor in sets/arabic_core/thresholds.json belongs to the real-model run, Q-460.)"""
     rep = runner.run_set("arabic_core", adapter)
     ctl = runner.run_set("arabic_core", control_adapter)
@@ -20,7 +21,8 @@ def arabic_core(adapter="echo_expected", control_adapter="null"):
     refusals = {r["id"] for r in records if r["expected"]["type"] == "refusal"}
     failed = {f["id"] for f in rep["failures"]} | (refusals ^ set(rep["needs_person"]))
     return {"cases": {i: ("fail" if i in failed else "pass") for i in ids},
-            "metrics": {"oracle_pass_rate": round(1 - len(failed) / len(ids), 4), "null_control_pass_rate": ctl["pass_rate"]}}
+            "metrics": {"oracle_pass_rate": round(1 - len(failed) / len(ids), 4),
+                        "null_control_pass_rate": round(1 - len(ctl["failures"]) / len(ids), 4)}}
 
 
 def _run_once(cases, adapter_name):

@@ -120,9 +120,9 @@ def committed_head(set_name: str, root: str = ROOT) -> str:
     extra = [line for line in changed.stdout.splitlines()  # the Mac's folder file; the set loader never reads it
              if not (line.startswith("!!") and os.path.basename(line[3:]) == ".DS_Store")]
     if tracked.returncode or changed.returncode or head.returncode or extra:
-        raise ModelRunError(f"Only committed text is sent. Commit or undo your changes in {folder} and {PROMPT_FILE}.")
+        raise ModelRunError(f"Only committed text is used. Commit or undo your changes in {folder} and {PROMPT_FILE}.")
     if modes.returncode or any(not line.startswith("100") for line in modes.stdout.splitlines()):
-        raise ModelRunError(f"Only text kept in the repo is sent. Replace the link in {folder} or {PROMPT_FILE} by the file.")
+        raise ModelRunError(f"Only text kept in the repo is used. Replace the link in {folder} or {PROMPT_FILE} by the file.")
     return head.stdout.strip()
 
 
@@ -137,6 +137,9 @@ def check_results_dir(path: str) -> None:
 
 def prepare(config: dict) -> dict:
     """Everything that can refuse a run, before any sign-in."""
+    if os.environ.get("CI"):
+        raise ModelRunError("A model run is not for CI: it spends money, and a reply that has to be printed would stay in the log. "
+                            "Run it on your own machine.")
     check_results_dir(RESULTS_DIR)
     return {"marks": load_marks(config["set"]), "commit": committed_head(config["set"])}
 

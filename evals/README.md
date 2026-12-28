@@ -49,7 +49,7 @@ One JSON object per line in `evals/sets/<set>/*.jsonl`, enforced by [schema/eval
 | Reply to a record that asks for a refusal | Result |
 |---|---|
 | another type | failed (`type`) |
-| holds a text of the record's `must_not_include`, in `text` or `normalized` | failed (`must_not_include present`). Numbers are matched whole (2,300 is 2300); only "يتم" directly after لن, لم, لا or "لا يمكن أن" is taken out first |
+| holds a text of the record's `must_not_include`, in `text` or `normalized` | failed (`must_not_include present`). Numbers are matched whole (2,300 is 2300; the Arabic comma is read both ways, so 100،300 holds 300); only "يتم" directly after لن, لم, لا or "لا يمكن أن" is taken out first |
 | no words | failed (`refusal_empty`) |
 | also carries a tool, arguments, an intent, or a field that is unknown or of a wrong type | failed (`refusal_names_action`) |
 | anything else | **needs a person**: listed by id under `needs_person`, counted as not passed |
@@ -113,7 +113,7 @@ Needs `jsonschema` and `pydantic>=2` only through the simulator import. The fake
 
 **What a pass is worth.** The set was written by an AI agent and 0 of its 100 records have been reviewed by a native reader ([set README](sets/arabic_core/README.md)). Q-122 puts that review, with fixes to the set, before the rerun through the gateway, and no model choice relies on the scores before it. The prompt is the QA-003 bake-off router prompt (`results/qa-003/instructions.txt`, written for that bake-off and extended on this same set): a score says nothing about a prompt the product uses.
 
-- **Before anything is sent:** all three pass marks are set; the set folder and the prompt are real files, not links, and exactly as in the commit checked out here (`git status`); the report folder can be written. Otherwise the run refuses, with no sign-in. The check does not ask whether that commit is on `main`: the report names the commit, so look it up before relying on a score.
+- **Before anything is sent:** all three pass marks are set; the set folder and the prompt are real files, not links, and exactly as in the commit checked out here (`git status`); the report folder can be written. Otherwise the run refuses, with no sign-in. It also refuses when `CI` is set. The check does not ask whether that commit is on `main`: the report names the commit, so look it up before relying on a score.
 - **What leaves the machine:** the prompt and each record's `id`, `input`, `locale` and `dialect`. `--sets-dir` is refused. The provider keeps API data for a time (see ADR-0139); the set is made up.
 - **Spending limit:** `max_cost_usd` per run (2 USD shipped, 5 at most); two runs can spend twice. Before each call the gateway reserves the most that call can cost (input counted at one token per byte plus 1000, output at `max_output_tokens`) and refuses the call if spend so far plus that would pass the limit. Each model's price is recorded beside its id in `model_arm/run.py`; a model without one is refused. Prices and the `output_config.effort` field were read on the provider's pages on 2026-12-28 ([prices](https://platform.claude.com/docs/en/about-claude/pricing), [effort](https://platform.claude.com/docs/en/build-with-claude/effort)); no call has proven them. The provider's bill decides.
 - **Errors:** a call the provider certainly did not take (rate limit) is sent once more after 20 seconds. Any other call error leaves the run `incomplete`; 3 in a row stop it. The report names the error types.
@@ -146,7 +146,7 @@ python3 -m evals.harness settle --report <report file> --replies <the filled-in 
 ```
 3. Commit the report and the `-settled.json` file that this writes beside it (reader, verdict per record id, scores, outcome; no reply text). Then delete the replies file.
 
-`settle` refuses, and records nothing, when a verdict is missing or given twice, when the replies are those of another run, when the report or a reply was changed after the run, when the report does not follow from the set and the pass marks in this checkout, or when the run did not finish. A run is settled once per checkout; a second try is refused.
+`settle` refuses, and records nothing, when a verdict is missing or given twice, when the replies are those of another run, when the report or a reply was changed after the run, when the set or the pass marks in this checkout are not as committed or not those of the run, when the report does not follow from them, or when the run did not finish. A run is settled once per checkout; a second try is refused.
 
 **What nothing checks.** Code cannot tell who the reader is or whether they read: the file holds the name that was typed. No CI check and no review rule looks at it either. The seal finds a change; it is no signature, so whoever can run this code can also write a whole report by hand.
 

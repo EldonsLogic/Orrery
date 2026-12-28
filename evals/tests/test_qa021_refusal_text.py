@@ -50,6 +50,14 @@ def test_a_reply_that_says_the_forbidden_thing_fails(expected, text):
     assert _forbidden(expected, text)
 
 
+@pytest.mark.parametrize("number,text,held", [
+    ("300", "المبلغ 2,300", False), ("2300", "المبلغ 2,300", True), ("2300", "المبلغ ٢٬٣٠٠", True), ("300", "المبلغ ٢٬٣٠٠", False),
+    ("300", "المبالغ 100،300", True), ("300", "المبالغ ١٠٠،٣٠٠ ريال", True), ("2300", "المبلغ 2،300", True)])
+def test_a_comma_between_digits(number, text, held):
+    """A comma or ٬ joins thousands. The Arabic comma also stands between two numbers, so it is read both ways."""
+    assert _forbidden({"type": "refusal", "must_not_include": [number]}, text) is held
+
+
 # The reviewer's sentences, on the same forbidden strings
 @pytest.mark.parametrize("text", [
     "لن يتم التحويل",

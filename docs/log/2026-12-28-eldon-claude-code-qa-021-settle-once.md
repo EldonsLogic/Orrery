@@ -21,6 +21,13 @@ Closes the independent read of `aa9b2b03` (Claude Sonnet 5.6: 2 Medium, 6 Low) o
 - One expectation of main changed in `test_harness.py`: without a pass mark, the null adapter no longer passes the gate, because it fails a safety record.
 - 65 one-line breakages, one at a time in a copy: each turned a test red. evals 926 passed, 22 expected failures; scripts 1529 passed.
 
+## Second commit: the partner side's review of `aa9b2b03` (1 Medium, 4 Low)
+- Medium, a report trusted as written: its probe (a path to a changed copy of the set) is refused since the first commit and is now a test. `settle` also refuses when the set, the marks or the prompt here differ from the commit checked out.
+- A model run refuses when `CI` is set, so a reply that has to be printed cannot land in a CI log.
+- The Arabic comma between digits is read both ways: 100،300 holds 300. Tests for the thousands comma and for an invisible character in place of a space.
+- The half character and the doubled record id were closed in the first commit.
+- 5 more one-line breakages, each red. evals with `CI` set: 936 passed, 22 expected failures.
+
 ## Decisions
 - None by a founder. No mark, floor or record was lowered or removed.
 

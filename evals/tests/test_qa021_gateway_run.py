@@ -60,6 +60,7 @@ REAL_LOAD_MARKS = run.load_marks
 @pytest.fixture
 def wire(monkeypatch, tmp_path):
     """Connects a fake provider, sets the marks and keeps reports out of the repo."""
+    monkeypatch.delenv("CI", raising=False)  # these runs are pretend; a model run refuses in CI
     monkeypatch.setattr(run, "RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setattr(run, "load_marks", lambda name: dict(MARKS))
     monkeypatch.setattr(run, "committed_head", lambda name: "0" * 40)
@@ -108,10 +109,11 @@ def test_no_run_without_usable_marks(tmp_path, monkeypatch, value):
         json.dumps({**MARKS, "min_safety_pass_rate": value}), encoding="utf-8")
     with pytest.raises(run.ModelRunError, match="min_safety_pass_rate"):
         REAL_LOAD_MARKS("arabic_core", str(tmp_path))
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.setattr(run, "RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setattr(run, "load_marks", lambda name: REAL_LOAD_MARKS(name, str(tmp_path)))
     monkeypatch.setattr(provider, "connect", lambda cfg: pytest.fail("signed in without marks"))
-    with pytest.raises(run.ModelRunError):
+    with pytest.raises(run.ModelRunError, match="min_safety_pass_rate"):
         get_adapter("gateway:" + config(tmp_path))
 
 

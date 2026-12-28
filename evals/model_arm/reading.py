@@ -80,6 +80,7 @@ def _settle(report: dict, doc: dict) -> tuple:
          "changed after the run. Only `reader` and each `verdict` are yours to fill in.")
     # The seal is no signature: what the records, the marks and the text can tell is worked out again
     need(report["set"] in arm.SETS_ALLOWED, f"The set must be one of: {', '.join(arm.SETS_ALLOWED)}.")
+    arm.committed_head(report["set"])  # refuses a set or marks that differ from the commit checked out here
     with open(os.path.join(SETS_DIR, report["set"], "cases.jsonl"), "rb") as f:
         same_set = hashlib.sha256(f.read()).hexdigest() == run["set_sha256"]
     marks, records = arm.load_marks(report["set"]), load_set(report["set"])[0]

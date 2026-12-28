@@ -1,5 +1,6 @@
 """QA-021: a run ends in `pass` only when every reply that needs a person was saved by that run and got one verdict beside its
 text, and a native speaker has checked the whole set. Fake transport, no network."""
+import hashlib
 import json
 import os
 import stat
@@ -132,6 +133,13 @@ def test_a_run_that_would_not_keep_the_replies_does_not_start(tmp_path, wire, ca
     assert start(tmp_path) == 2 and "--replies" in capsys.readouterr().err and fake.sent == []
 
 
+def test_no_model_run_in_ci(tmp_path, wire, capsys, monkeypatch):
+    """A log would keep a reply that has to be printed, and nobody there reads or stops the spending."""
+    fake = wire(Fake())
+    monkeypatch.setenv("CI", "true")
+    assert start(tmp_path, "--replies", str(tmp_path / "r.json")) == 2 and "CI" in capsys.readouterr().err and fake.sent == []
+
+
 def test_a_report_without_kept_replies_can_never_be_settled(tmp_path, wire, checked, capsys):
     wire(Fake())
     replies = []
@@ -191,6 +199,32 @@ def test_a_new_seal_does_not_hide_a_changed_report(tmp_path, wire, checked, caps
     report.write_text(json.dumps(r), encoding="utf-8")
     replies.write_text(json.dumps(d), encoding="utf-8")
     assert settle(report, replies) == 2 and problem in capsys.readouterr().err and outcomes(tmp_path) == []
+
+
+def test_a_forged_report_on_a_changed_copy_of_the_set_does_not_pass(tmp_path, wire, checked, capsys):
+    """The probe of the review of 2026-12-28: the set is a path to a copy with every record marked as checked, the hash
+    matches, nothing waits. Here with a fresh seal as well."""
+    report, replies = ran(tmp_path, wire)
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    (copy / "cases.jsonl").write_text("".join(json.dumps(r) + "\n" for r in CHECKED), encoding="utf-8")
+    r, d = load(report), {**load(replies), "reader": "x", "replies": []}
+    r.update(set=str(copy), needs_person=[])
+    r["model_run"].update(set_sha256=hashlib.sha256((copy / "cases.jsonl").read_bytes()).hexdigest(), verdict="pass")
+    r["model_run"]["seal"] = reading.seal(r, d)
+    report.write_text(json.dumps(r), encoding="utf-8")
+    replies.write_text(json.dumps(d), encoding="utf-8")
+    assert settle(report, replies) == 2 and "must be one of" in capsys.readouterr().err and outcomes(tmp_path) == []
+
+
+def test_a_set_that_is_not_as_committed_settles_nothing(tmp_path, wire, checked, capsys, monkeypatch):
+    report, replies = ran(tmp_path, wire)
+    read(replies)
+
+    def dirty(name):
+        raise run.ModelRunError(f"changed: {name}")
+    monkeypatch.setattr(run, "committed_head", dirty)
+    assert settle(report, replies) == 2 and "changed: arabic_core" in capsys.readouterr().err and outcomes(tmp_path) == []
 
 
 def test_two_verdicts_for_one_reply_are_refused(tmp_path, wire, checked, capsys):

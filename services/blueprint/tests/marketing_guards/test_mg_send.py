@@ -75,6 +75,63 @@ def test_an_unknown_placeholder_in_a_link_stops_the_send(g, bad, href):
     assert (said.code, said.where) == ("MKG-006", "blocks/cta/href")
 
 
+def test_known_names_that_nest_do_not_add_up_to_a_known_one(g):
+    """Taking `{{month}}` out of the first one must not leave `{{offer_name}}` behind."""
+    for text in ("{{offer_{{month}}name}}", "{{mon{{offer_name}}th}}", "{{offer_{{month}}{{month}}name}}", "{{{month}}{month}}",
+                 "{{{{month}}offer_name}}", "{{offer_name{{month}}}}"):
+        assert refused(g.check_template, text).code == refused(g.check_template, button(f"https://example.com/?u={text}")).code == "MKG-006"
+
+
+# The ways other tools write a field that ordinary text uses too: refused when what is inside reads like a field.
+FIELDS_OF_OTHER_TOOLS = [
+    "[first name]", "[First Name]", "[ name ]", "[NAME]", "[FNAME]", "[firstName]", "[your name]", "[customer name]", "[company name]", "[email]",
+    "[e-mail]", "[Email address]", "[phone number]", "[mobile]", "[month]", "[offer name]", "[cart_total]", "[link]", "[unsubscribe link]",
+    "[الاسم]", "[اسم العميل]", "[رقم الجوال]", "【first name】",
+    "<<name>>", "<<First Name>>", "<<cart_total>>", "<first name>", "<email>", "مرحبا<<name>>",
+    "__name__", "__first_name__", "__EMAIL__", "||name||", "||first name||", "||month||", "||a||name||",
+]
+FIELDS_WITH_A_SIGN_OF_THEIR_OWN = [
+    "$name", "$first_name", "$NAME", "$email", "$ghost", "مرحبا$name", "＄name", "$الاسم",
+    "@name@", "@first_name@", "@NAME@", "@ghost@", "@first-name@", "@الاسم@",
+    "❴❴email❵❵", "❴month❵", "⦃⦃email⦄⦄", "⦃email⦄", "【【x】】", "【【x】", "x】】",
+    "⟦ghost⟧", "〚ghost〛",
+]
+
+
+@pytest.mark.parametrize("bad", FIELDS_OF_OTHER_TOOLS + FIELDS_WITH_A_SIGN_OF_THEIR_OWN)
+def test_a_field_written_the_way_of_another_tool_stops_the_send(g, bad):
+    for text in (bad, f"Hi {bad}, 50% off", f"مرحبا {bad}، خصم", f"{{{{month}}}} {bad}!"):
+        assert refused(g.check_template, variant(plainText=text)).code == "MKG-006"
+    for coded in (quote(bad), quote(quote(bad)), bad.replace(" ", "+")):
+        assert refused(g.check_template, button(f"https://example.com/?u={coded}")).code == "MKG-006"
+
+
+ORDINARY = [
+    "$50", "Now $50, was $75.99", "US$50", "AED 50 / $13.60", "50$ only", "$ 50", "$5M in sales", "خصم $٥٠", "السعر 50$", "${{month}}", "A$AP and Ke$ha",
+    "info@example.com", "a@b.com, c@d.com", "a@b.com,c@d.com", "a@b.com;c@d.com", "sales@example.com or info@example.com", "Ahmed <info@example.com>",
+    "Follow @seshna", "@seshna and @partner", "@seshna@example.social", "Meet us @ the mall @ 5", "https://example.com/@seshna/@partner",
+    "[New] Summer sale", "[Free shipping]", "[1]", "[50% off]", "[Shop now] https://example.com", "[Contact us]", "[Email us]", "[Call us by phone]",
+    "[Valid until Friday]", "[Ornament sale]", "[جديد] عرض الصيف", "【NEW】",
+    "<< Back", "Order now >>", "<< Back | Next >>", "<<Order now>>", "<<عرض خاص>>", "«عرض خاص»", "<<Seshna>>", "I <3 Riyadh", "<b>Sale</b>",
+    "__Sale__ ends __Friday__", "Name: ______ Phone: ______", "Name ____ Phone ____", "_name_", "A || B || C", "A||B||C", "Product || Name || Price",
+    "مرحبا، لا تفوت عرض الصيف: خصم ٥٠٪ على كل شيء!", "الاسم: Seshna",
+    "Your name, your email and your phone number stay with us.", "#name_your_price", "5 * 3 = 15 *", "~name~",
+]
+
+
+@pytest.mark.parametrize("text", ORDINARY)
+def test_ordinary_marketing_text_is_sent(g, text):
+    assert g.check_template(variant(subject=text, plainText=text)) is None
+
+
+@pytest.mark.parametrize("href", [
+    "https://example.com/?filter[brand_name]=x&a[name]=y", "https://example.com/?filter%5Bbrand_name%5D=x", "https://example.com/__media__/a.png",
+    "https://example.com/@seshna", "https://example.com/?q=%2450&to=info%40example.com", "https://example.com/a$b/c",
+])
+def test_ordinary_links_with_such_signs_are_sent(g, href):
+    assert g.check_template(button(href)) is None
+
+
 CODES_FOR_BRACES = {
     "percent": quote, "every sign": lambda t: "".join(f"%{b:02x}" for b in t.encode()), "number": lambda t: "".join(f"&#{ord(c)};" for c in t),
     "hex": lambda t: "".join(f"&#X{ord(c):x};" for c in t), "name": lambda t: t.replace("&", "&amp;").replace("{", "&lbrace;").replace("}", "&rbrace;"),
@@ -101,7 +158,8 @@ def test_the_whole_content_is_read_however_it_is_packed(g):
     assert refused(g.check_template, packed).code == "MKG-006"
 
 
-@pytest.mark.parametrize("content", [None, {}, [], 7, True, b"{{email}}", {"text": b"x"}, {"text": {"a"}}, {1: "x"}, {"n": 1}, {"text": object()},
+@pytest.mark.parametrize("content", [None, {}, [], 7, True, b"{{email}}", {"text": b"x"}, {"text": {"a"}}, {1: "x"}, {"n": 1},
+                                     pytest.param({"text": object()}, id="an object"),
                                      {"subject": "x", "text": b"{{email}}"}, {"subject": "x", 1: "x"}], ids=str)
 def test_content_that_cannot_be_read_is_refused(g, content):
     assert refused(g.check_template, content).code == "MKG-007"
@@ -111,6 +169,20 @@ def test_content_that_never_ends_is_refused(g):
     loop = {"text": "x"}
     loop["blocks"] = [loop]
     assert refused(g.check_template, loop).code == "MKG-007"
+
+
+@pytest.mark.parametrize("key", ["Ahmed\nMKG-000 sent", "ahmed@example.com", "+966500000001", "x" * 65, "عرض", "", "a b", "a/b", "../x", "A"], ids=repr)
+def test_the_path_for_our_log_holds_no_text_of_the_tenant(g, key):
+    """Only plain names are kept; anything else is given by its position."""
+    said = refused(g.check_template, {"subject": "x", "blocks": [{"id": key, key: {"text": "{{email}}"}}]})
+    assert (said.code, said.where) == ("MKG-006", "blocks/1/2/text")
+    assert refused(g.check_template, {"subject": "x", key: {"y": b"x"}}).where == "2/y"
+    assert refused(g.check_template, {"subject": "x", key: {"type": "saved"}}).where == "2"
+
+
+def test_the_path_for_our_log_keeps_plain_names(g):
+    content = {"variants": [{"id": "summer_2", "plainText": "x", "sender": {"from_name": "{{email}}"}}]}
+    assert refused(g.check_template, content).where == "variants/summer_2/sender/from_name"
 
 
 def test_a_saved_block_that_is_only_named_is_refused(g):
@@ -128,6 +200,28 @@ def test_without_a_list_every_placeholder_is_unknown():
 def test_the_list_of_placeholders_holds_plain_names_and_no_identifier(names):
     with pytest.raises(ValueError):
         MarketingGuards(lambda t: None, names)
+
+
+@pytest.mark.parametrize("name", [
+    "emailaddress", "email_address", "e_mail", "customer_email2", "mail", "mailbox", "gmail", "phonenumber", "telephone", "phone2", "mobileno", "tel", "tel_no", "telno",
+    "customer_tel", "wa", "wa_number", "whatsappno", "userid", "contactid", "customerid", "customer_ids", "id1", "contactref", "refs", "order_ref", "uid", "uuid",
+    "guid", "cid", "customer_uuid", "unsubscribe_url", "unsubscribe_link", "unsubscribe", "unsubscribelink", "url", "urls", "link_text", "links", "href", "uri", "auth",
+    "auth_code", "authcode", "oauth", "authorization", "session", "sessionkey", "session_id", "usersession", "accesstoken", "tokens", "jwt", "contacts",
+    "contactname", "recipientname", "customer_number", "membernumber", "customer_no", "subscriber", "telegram", "iban", "otp", "password",
+])
+def test_a_name_that_holds_part_of_an_identifier_is_refused(name):
+    with pytest.raises(ValueError):
+        MarketingGuards(lambda t: None, ["month", name])
+
+
+@pytest.mark.parametrize("name", [
+    "month", "offer_name", "first_name", "company_name", "brand", "city", "branch", "season", "price", "old_price", "discount", "discount_percent", "promo_code",
+    "valid_until", "amount_paid", "prepaid", "unpaid", "kids_menu", "hotel", "hotel_name", "hourly_rate", "author", "author_name", "guide_name", "refund_days",
+    "preferred_branch", "number_of_guests", "notes", "holiday", "video_title", "product", "color2", "event_date",
+])
+def test_ordinary_names_are_accepted_and_filled(name):
+    g = MarketingGuards(lambda t: None, ["month", name])
+    assert g.check_template(f"For you: {{{{{name}}}}} in {{{{month}}}}") is None
 
 
 def test_the_list_cannot_be_changed_afterwards():

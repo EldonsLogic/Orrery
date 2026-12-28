@@ -66,8 +66,8 @@ PEOPLE = [contact("c1", "u_rep", "riyadh"), contact("c2", "u_rep", "jeddah"), co
           contact("c4", "u_2", "riyadh", "jeddah"), contact("c5", "u_2", "dammam"), contact("c6", "")]
 
 
-def person(*roles, subject="u_rep", tenant=TENANT):
-    return Principal(tenant, subject, tuple(roles), kind="human")
+def person(*roles, subject="u_rep", tenant=TENANT, kind="human"):
+    return Principal(tenant, subject, tuple(roles), kind=kind)
 
 
 class World:
@@ -88,12 +88,13 @@ class World:
 
 
 def refused(call, *args):
-    """The refusal of a call. Its texts are checked for every refusal of every test."""
+    """The refusal of a call. For every refusal of every test: its texts, and that no other error hangs on it."""
     with pytest.raises(MarketingRefused) as caught:
         call(*args)
     said = caught.value
     assert said.labels["en"] and said.labels["ar"] and "{" not in said.labels["en"] + said.labels["ar"]
     assert not any(ch.isdigit() for ch in said.labels["en"] + said.labels["ar"]), "a refusal gives no number away"
+    assert said.__cause__ is None and said.__context__ is None, "an error tracker would follow this to the first error"
     return said
 
 

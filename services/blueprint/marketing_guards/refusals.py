@@ -23,7 +23,7 @@ PARTS = {lang: {key[len("part."):]: text for key, text in texts.items() if key.s
 
 class MarketingRefused(Exception):
     """`labels`: {"en", "ar"}, for the person. `where`: for our log and to mark the place in the template: the path to a
-    text, a failed colour pair, or the kind of an error. It never holds data."""
+    text (plain names and positions only), a failed colour pair, or the kind of an error. It never holds data."""
 
     def __init__(self, code: str, part: str = "other", where: str = ""):
         self.code, self.reason, self.where = code, CODES[code], where
@@ -32,7 +32,8 @@ class MarketingRefused(Exception):
 
 
 def closed(code: str):
-    """A guard that fails refuses: any other error inside it becomes this refusal, without the error's text."""
+    """A guard that fails refuses: any other error inside it becomes this refusal, without the error's text. It is raised after
+    the `except` block, because an error raised inside one keeps the first error on `__context__`, also with `from None`."""
     def wrap(guard):
         @functools.wraps(guard)
         def guarded(*args, **kwargs):
@@ -41,6 +42,7 @@ def closed(code: str):
             except MarketingRefused:
                 raise
             except Exception as exc:
-                raise MarketingRefused(code, where=type(exc).__name__) from None
+                kind = type(exc).__name__
+            raise MarketingRefused(code, where=kind)
         return guarded
     return wrap

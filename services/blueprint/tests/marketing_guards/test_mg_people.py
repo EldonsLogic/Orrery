@@ -7,7 +7,7 @@ import pytest
 from mg_world import PEOPLE, TENANT, World, contact, ids, person, refused, tools_of
 
 from agui import rights
-from marketing_guards import Campaign, MarketingGuards, guards
+from marketing_guards import Campaign, MarketingGuards, Principal, guards
 
 
 @pytest.fixture
@@ -38,6 +38,19 @@ def test_a_count_holds_only_people_inside_the_viewers_scope(world, who, sees):
     assert world.guards.reach(who, world.campaign()) == len(sees)
 
 
+def test_the_ids_of_these_tests_are_the_same_in_every_run(request):
+    """`pytest -n` stops when two workers collect different ids, and an id made from an object holds its address."""
+    assert not [i.nodeid for i in request.session.items if "marketing_guards" in i.nodeid and " at 0x" in i.nodeid]
+
+
+def test_the_people_come_back_without_the_title_the_caller_put_in(world):
+    """The guard knows no field rights, so it hands on no field: a name is read through the ordinary record read."""
+    people = [replace(p, title_field="mobile", title="+966500000001") for p in PEOPLE]
+    for seen in (world.guards.members(person("owner"), "vip", people),
+                 world.guards.recipients(person("owner"), world.campaign(recipients=people))):
+        assert seen == tuple(PEOPLE) and "+966" not in repr(seen)
+
+
 def test_the_rule_on_places_is_the_shared_one():
     assert (guards._inside, guards._readers, guards._reading) == (rights._inside, rights._readers, rights._reading)
 
@@ -58,7 +71,7 @@ def test_a_deleted_person_is_not_counted(world):
 
 
 @pytest.mark.parametrize("people", [
-    None, "c1", {"c1": PEOPLE[0]}, iter(PEOPLE), 7, ["c1"], [{"id": "c1"}], [None],
+    None, "c1", {"c1": PEOPLE[0]}, pytest.param(iter(PEOPLE), id="an iterator"), 7, ["c1"], [{"id": "c1"}], [None],
     [PEOPLE[0], PEOPLE[0]],
     [PEOPLE[0], replace(PEOPLE[0], owner="u_9")],
     [replace(PEOPLE[0], tenant_id="t_other")],
@@ -73,6 +86,34 @@ def test_a_list_of_people_that_cannot_be_trusted_is_refused_whole(world, people)
         assert refused(world.guards.member_count, who, "vip", people).code == "MKG-004"
         assert refused(world.guards.reach, who, Campaign(TENANT, (world.segment(),), people)).code == "MKG-004"
     assert refused(world.guards.check_approval, person("owner"), Campaign(TENANT, (world.segment(),), people)).code == "MKG-004"
+
+
+# ---- only a verified human is a user (Q-431, Q-672(a)) ---------------------------------------------------------------
+NOT_HUMAN = ["agent", "service", "", None, "robot", "Human", "HUMAN", "human ", "user", True, ("human",), ["human"], {"human": 1}]
+
+
+@pytest.mark.parametrize("kind", NOT_HUMAN, ids=repr)
+@pytest.mark.parametrize("roles", [("owner",), ("marketer",), ("owner", "marketer")], ids=repr)
+def test_only_a_human_approves(world, kind, roles):
+    """The same answer as to a role that may not approve, whatever is on the list."""
+    assert world.guards.check_approval(person(*roles), world.campaign()) is None
+    outsider = refused(world.guards.check_approval, person("outsider"), world.campaign())
+    for people in (PEOPLE, PEOPLE[:1], [], None, [PEOPLE[0], PEOPLE[0]]):
+        said = refused(world.guards.check_approval, person(*roles, kind=kind), Campaign(TENANT, (world.segment(),), people))
+        assert (said.code, said.labels, said.where) == (outsider.code, outsider.labels, outsider.where) == ("MKG-002", outsider.labels, "")
+
+
+@pytest.mark.parametrize("kind", NOT_HUMAN, ids=repr)
+def test_only_a_human_sees_people_and_counts(world, kind):
+    """The same answer as for a segment that is not shared."""
+    for call in everything(world, person("owner", kind=kind))[:4]:
+        said = refused(*call)
+        assert (said.code, said.where) == ("MKG-001", "")
+
+
+def test_a_person_whose_kind_was_never_set_is_no_human(world):
+    for call in everything(world, Principal(TENANT, "u_rep", ("owner",))):
+        refused(*call)
 
 
 # ---- 3. a role outside visibleToRoles --------------------------------------------------------------------------------
@@ -149,7 +190,8 @@ def test_a_permission_source_that_fails_opens_nothing(world, how):
     break_plan(world, how)
     for call in calls:
         said = refused(getattr(world.guards, call[0].__name__), *call[1:])
-        assert said.code == "MKG-003" and said.__cause__ is None and "secret-host" not in f"{said} {said.where} {said.labels}"
+        assert said.code == "MKG-003" and "secret-host" not in f"{said} {said.where} {said.labels}"
+        assert said.where != "" or how in ("other company", "a role twice"), "the kind of the error is kept for our log"
 
 
 def test_definitions_that_cannot_be_read_open_nothing(world):

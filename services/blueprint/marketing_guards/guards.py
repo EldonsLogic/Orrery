@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -58,14 +58,14 @@ class MarketingGuards:
 
     @closed("MKG-003")
     def check_approval(self, person: Principal, campaign: Campaign) -> None:
-        """May this person approve this campaign, as frozen? Only a role over the whole company: an approver sees everybody on
-        the list, and the answer must not depend on who is on it."""
+        """May this person approve this campaign, as frozen? Only a human (`_view`) with a role over the whole company: an
+        approver sees everybody on the list, and the answer must not depend on who is on it."""
         plan = self._applied(person)
         try:
             views = _views(plan, person, campaign)
         except MarketingRefused:
-            raise MarketingRefused("MKG-002") from None
-        if any(scope.type != "company" for scope in views.values()):
+            views = None
+        if views is None or any(scope.type != "company" for scope in views.values()):
             raise MarketingRefused("MKG-002")
         if any(_rule(frozen) != _rule(_segment(plan, frozen["id"])) for frozen in campaign.segments):
             raise MarketingRefused("MKG-005")
@@ -110,7 +110,10 @@ def _segment(plan: Any, segment_id: str) -> dict:
 def _view(plan: Any, person: Principal, *versions: dict) -> tuple:
     """(record type, the person's one scope on it) for a segment, given in one or two versions: frozen and now. One role has to
     hold all of it: named by every version, and a reader of the record type. If the person's roles that read it have different
-    scopes, nothing is shown: scopes are never added up (RM-015)."""
+    scopes, nothing is shown: scopes are never added up (RM-015). Only a verified human is a person here (Q-431, Q-672(a)): an
+    agent, a service or a caller of no known kind sees nobody and approves nothing, whatever its roles are."""
+    if person.kind != "human":
+        raise MarketingRefused("MKG-001")
     named = [version.get("visibleToRoles") for version in versions]
     if not all(isinstance(roles, list) and all(isinstance(role, str) for role in roles) for roles in named):
         raise MarketingRefused("MKG-001")
@@ -136,11 +139,14 @@ def _rule(segment: dict) -> str:
 
 
 def _seen(person: Principal, views: dict, people: tuple | list) -> tuple:
-    """The people inside the person's scope. A list with a wrong, foreign or doubled entry is refused whole."""
+    """The people inside the person's scope, without the title a caller may have left in: which fields the person may read is
+    not known here. A list with a wrong, foreign or doubled entry is refused whole, also when the entry is out of the person's
+    sight: dropping it would give a number that may be wrong, without a word."""
     if not isinstance(people, (tuple, list)) or not all(_sound(r, person.tenant_id, views) for r in people) \
             or len({(r.entity, r.id) for r in people}) != len(people):
         raise MarketingRefused("MKG-004")
-    return tuple(r for r in people if not r.deleted and _inside(views[r.entity], r, person.subject))
+    return tuple(replace(r, title="", title_field="") for r in people
+                 if not r.deleted and _inside(views[r.entity], r, person.subject))
 
 
 def _sound(r: Any, tenant_id: str, views: dict) -> bool:

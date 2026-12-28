@@ -23,6 +23,7 @@ export function PracticeStates({ answer, retry }: { answer: Exclude<PracticeAnsw
   if (answer.kind === 'notApproved') {
     return (
       <Alert tone="info" title={t('notApproved.text')}>
+        <span hidden data-page-state="error" />
         <Link href="/approval/" className={styles.link}>
           {t('notApproved.link')}
         </Link>

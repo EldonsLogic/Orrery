@@ -72,6 +72,8 @@ async function show(query: string, locale: Locale = 'en', node: ReactNode = <Pla
   await settle();
   return host;
 }
+/** What the screen says it is when it stands in for the page (QA-014). */
+const marks = () => [...host.querySelectorAll<HTMLElement>('[data-page-state]')].map((el) => el.dataset.pageState);
 const type = (name: string, value: string) => {
   const field = host.querySelector<HTMLInputElement>(`[name="${name}"]`) ?? [...host.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === value))!;
   act(() => {
@@ -129,6 +131,7 @@ describe('the answer of the service', () => {
       expect(host.textContent).toContain(words);
       expect(host.querySelector('h1')!.textContent).toBe(m.title);
       expect(host.querySelector('a')?.getAttribute('href') ?? null).toBe(link);
+      expect(marks()).toEqual(['error']);
     }
     answer = json(200, plan); // Try again
     await act(async () => host.querySelector('button')!.click());
@@ -200,6 +203,7 @@ describe('the pages', () => {
       expect(host.textContent).toContain(words);
       expect(host.querySelector('a')!.getAttribute('href')).toBe(way);
       expect(host.querySelectorAll('h1')).toHaveLength(1);
+      expect(marks()).toEqual([q.endsWith('new') || q.endsWith('import') ? 'error' : 'not-found']);
     }
   });
   it('follows its own links without loading the page, leaves every other click alone, and moves focus to the new heading', async () => {

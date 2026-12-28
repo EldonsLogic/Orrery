@@ -155,16 +155,16 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
 
   const show = (): ReactNode => {
     if (!answer || answer.kind === 'signedOut' || session.status !== 'ready') return <RecordListSkeleton />;
-    const says = (title: string, alert: ReactNode, back?: ReactNode) => <div className={styles.screen}>{back}<h1 className={styles.title}>{title}</h1>{alert}</div>;
-    if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
+    // A screen in place of the page; it says which kind it is (QA-014).
+    const says = (state: 'error' | 'not-found', title: string, alert: ReactNode, back?: ReactNode) => <div className={styles.screen}><span hidden data-page-state={state} />{back}<h1 className={styles.title}>{title}</h1>{alert}</div>;
+    if (answer.kind === 'notApproved') return says('error', t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
     const again = <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>;
     if (answer.kind === 'refused') {
-      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><span hidden data-page-state="error" /><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
+      return says('error', t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
     }
     if (!plan || !data) {
-      return says(t('title'), (
+      return says('error', t('title'), (
         <Alert tone="danger" title={t('error.title')}>
-          <span hidden data-page-state="error" />
           <p className={styles.body}>{t('error.text')}</p>
           {again}
         </Alert>
@@ -174,7 +174,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (!type) return <PlanTypes data={data} caller={caller} period={plan.period} />;
     const back = <a className={styles.back} href="/records/"><Icon name="back" />{t('all')}</a>;
     const entity = data.entities.find((e) => e.id === type && e.kind !== 'child');
-    if (!entity) return says(t('title'), <Alert tone="info" title={t('noType')} />, back);
+    if (!entity) return says('not-found', t('title'), <Alert tone="info" title={t('noType')} />, back);
     const roleNames = (ids: ReadonlyArray<string>) => plan.roles.filter((r) => ids.includes(r.id)).map((r) => pick(r.labels, locale, r.id));
     const create = toolFor(data.tools, type, 'create');
     if (!page) {
@@ -184,7 +184,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     }
     if (page === 'export') return <ExportDialog data={data} entityId={type} caller={caller} />;
     const toList = <a className={styles.back} href={recordHref(type)}><Icon name="back" />{pick(entity.pluralLabels, locale, type)}</a>;
-    if ((page === 'new' || page === 'import') && !usable(create, caller)) return says(pick(entity.pluralLabels, locale, type), <Alert tone="info" title={tf('noAccess')}><span hidden data-page-state="error" /></Alert>, toList);
+    if ((page === 'new' || page === 'import') && !usable(create, caller)) return says('error', pick(entity.pluralLabels, locale, type), <Alert tone="info" title={tf('noAccess')} />, toList);
     const save: Save = async (request) => {
       const by = plan.roles.find((r) => caller.roleIds.includes(r.id))?.labels ?? {};
       const done = saveVisit(plan, visit, request, locale, by, new Date().toISOString());
@@ -194,7 +194,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (page === 'import') return <ImportWizard key={type} data={data} entityId={type} caller={caller} save={save} rules={() => visitRules(plan, data.rows[type] ?? [], entity)} note={<Alert tone="info">{t('visit')}</Alert>} />;
     const row = data.rows[type]?.find((r) => r.id === page);
     if (!row && page !== 'new') {
-      return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, toList);
+      return says('not-found', pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, toList);
     }
     const orders = ORDER_OF[type];
     const order = orders && row?.[orders] ? data.rows[orders]?.find((r) => r.id === row[orders] && r.waiting) : undefined;

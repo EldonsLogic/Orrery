@@ -40,6 +40,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   if (state.kind === 'notApproved') {
     return (
       <Alert tone="info" title={t('notApproved')}>
+        <span hidden data-page-state="error" />
         <p>
           <Link href="/approval/">{t('toApproval')}</Link>
         </p>

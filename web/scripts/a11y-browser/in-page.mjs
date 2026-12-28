@@ -23,6 +23,10 @@ export function install() {
   };
   const looks = (el) => [el, el.parentElement, el.nextElementSibling, el.labels?.[0]].map(look);
   const before = new Map();
+  // Nothing takes focus after this place, apart from what stands inside it.
+  const atEnd = (from) => !tabbables().some((other) => from.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING && !from.contains(other));
+  let driven = null;
+  let leaves = false;
   // What counts is the settled look, so nothing may still be moving when it is measured.
   const still = document.createElement('style');
   still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }';
@@ -155,6 +159,13 @@ export function install() {
     },
     /** Buttons that open something: each gets a number so the runner can drive them one by one. */
     openers() {
+      // Read when the page's own handlers have run and before the browser moves the focus: a menu may have closed and given
+      // the focus back to its button by then. A handler that takes the Tab for itself never makes it leave the page.
+      window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab') return;
+        const from = [document.activeElement, e.target].find((el) => el?.isConnected && !el.contains(document.body)) ?? driven;
+        leaves = !e.defaultPrevented && atEnd(from);
+      });
       return tabbables().filter((el) => el.hasAttribute('aria-expanded') || el.hasAttribute('aria-haspopup')).map((el, i) => {
         el.dataset.qa014opener = i;
         return describe(el);
@@ -163,10 +174,12 @@ export function install() {
     opener(i, focus) {
       const el = document.querySelector(`[data-qa014opener="${i}"]`);
       if (!el) return { gone: true };
-      if (focus) el.focus();
-      // Where the next Tab starts: a popup may have taken the focus in.
-      const from = document.activeElement && document.activeElement !== document.body ? document.activeElement : el;
-      return { popup: el.hasAttribute('aria-haspopup'), expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, lost: !document.activeElement || document.activeElement === document.body, last: !tabbables().some((other) => from.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING && !from.contains(other)), now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
+      if (focus) {
+        el.focus();
+        driven = el;
+        leaves = false;
+      }
+      return { popup: el.hasAttribute('aria-haspopup'), expanded: el.getAttribute('aria-expanded'), focused: document.activeElement === el, lost: !document.activeElement || document.activeElement === document.body, leaves, now: describe(document.activeElement), dialog: Boolean([...document.querySelectorAll('[role="dialog"]')].some(shown)) };
     },
   };
 }

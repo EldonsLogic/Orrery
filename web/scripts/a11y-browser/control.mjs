@@ -28,6 +28,11 @@ const TRAP = `<!doctype html><html lang="en"><head><title>trap</title></head><bo
 
 // Pages that are not the page asked for, and pages that must stay quiet.
 const page = (main, script = '') => `<!doctype html><html lang="en"><head><title>x</title></head><body>${main}<script>${script}</script></body></html>`;
+/** A menu of two items behind the last control; it takes the focus in. `does` runs on Tab ("key") or when an item loses the focus. */
+const menu = (on, does) => page('<main><button id="button" aria-haspopup="true" aria-expanded="false">menu</button><div id="items" hidden><button>one</button><button>two</button></div></main>', `
+  const close = () => { items.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  button.onclick = () => { items.hidden = false; button.setAttribute('aria-expanded', 'true'); items.firstChild.focus(); };
+  items.addEventListener(${on === 'key' ? "'keydown', (event) => { if (event.key === 'Tab')" : "'focusout', () => {"} { ${does} } });`);
 /** One page for each kind that must NOT count as checked, with what the screen check has to say about it. */
 const marked = (state) => page(`<main><h1>Title</h1><span hidden data-page-state="${state}"></span><p>text</p></main>`);
 export const NOT_A_PAGE = [
@@ -52,6 +57,13 @@ const PAGES = {
   '/last': page('<main><button>before</button><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\')" onblur="this.setAttribute(\'aria-expanded\',\'false\')">last</button></main>'),
   // A popup that closes on Tab before the focus moves in: what followed the opener is gone by then.
   '/drops-last': page('<main><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\'); document.getElementById(\'pop\').hidden = false" onkeydown="if (event.key === \'Tab\' && this.getAttribute(\'aria-expanded\') === \'true\') { event.preventDefault(); this.setAttribute(\'aria-expanded\',\'false\'); document.getElementById(\'pop\').hidden = true; this.blur(); }">last</button><div id="pop" hidden><a href="#">in the popup</a></div></main>'),
+  // A menu at the end of the page. On Tab it closes and gives the focus back to its button, and Tab leaves from there; or
+  // it closes on losing the focus and takes the item Tab was going to with it; or its script takes the Tab and drops the focus.
+  '/menu-last': menu('key', 'close(); button.focus();'),
+  '/menu-last-blur': menu('blur', 'close();'),
+  '/menu-last-taken': menu('key', 'event.preventDefault(); close(); document.activeElement.blur();'),
+  // The focus is dropped as the popup opens, and Tab closes it before it can be reached.
+  '/drops-on-open': page('<main><button id="button" aria-haspopup="true" aria-expanded="false">menu</button><button id="item" hidden>in the popup</button></main>', "button.onclick = () => { item.hidden = false; button.setAttribute('aria-expanded', 'true'); button.blur(); }; item.onfocus = () => { item.hidden = true; button.setAttribute('aria-expanded', 'false'); };"),
   // The popup took the focus in, onto the last stop of the page: Tab rightly leaves.
   '/last-in-popup': page('<main><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\'); const a = document.getElementById(\'in\'); a.hidden = false; a.focus()">opens</button><button id="in" hidden onblur="this.hidden = true; document.querySelector(\'[aria-haspopup]\').setAttribute(\'aria-expanded\',\'false\')">in the popup</button></main>'),
   // A select and a field that are on the screen but wholly behind a box at its foot.
@@ -119,7 +131,11 @@ export async function control(browser, axeSource) {
     for (const [path, check, says] of [
       ['/drops-last', openers, [/drops focus to the page/]],
       ['/under-foot', (p) => keyboard(p, { skipLink: false }), [/focus obscured: select/, /focus obscured: input/]],
+      ['/drops-on-open', openers, [/drops focus to the page/]],
       ['/last-in-popup', openers, []],
+      ['/menu-last', openers, []],
+      ['/menu-last-blur', openers, [/drops focus to the page/]],
+      ['/menu-last-taken', openers, [/drops focus to the page/]],
     ]) {
       const page = await openPage(browser, { width: 360, height: 640, scheme: 'light' });
       try {

@@ -69,9 +69,10 @@ PUBLIC_TEXT = {
                "authenticator app. If you have not set one up yet, do that first.",
     "IDN-015": "Only an owner of the whole company can change this setting. Ask one of them.",
     "IDN-040": "You cannot decide on this support visit. Ask an owner or an admin of the whole company.",
-    "IDN-042": "This cannot be done with this support request now. Reload the page to see how it stands. If it is "
-               "still waiting, an owner or an admin of the whole company has to say yes first. If it was turned "
-               "down or is over, support has to send a new request.",
+    "IDN-042": "This cannot be done with this support request now. Reload the page to see how it stands. It is "
+               "over if it was turned down or has ended, if nobody said yes within 24 hours, or if the company was "
+               "suspended after it was sent: support has to send a new one, even if the page still shows it as "
+               "waiting. Any other waiting request first needs a yes from an owner or an admin of the whole company.",
     "IDN-065": "This approval needs a fresh check with your second factor. Confirm with "
                "your authenticator again, then retry.",
     "IDN-070": "This action needs a signed-in person, not a service or an agent. "
@@ -110,7 +111,7 @@ PUBLIC_TEXT_AR = {
     "IDN-013": "يتطلب هذا تسجيل الدخول بالعامل الثاني. سجّل الدخول من جديد برمز تطبيق المصادقة. إذا لم تكن قد أعددت التطبيق بعد، فأعدّه أولًا.",
     "IDN-015": "لا يستطيع تغيير هذا الإعداد إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-040": "لا يمكنك اتخاذ قرار بشأن زيارة الدعم هذه. اطلب ذلك من مالك أو مشرف للشركة كلها.",
-    "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. إذا كان الطلب لا يزال ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها. وإذا رُفض الطلب أو انتهى، فعلى الدعم إرسال طلب جديد.",
+    "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. يسقط الطلب إذا رُفض أو انتهى، أو لم يوافق عليه أحد خلال 24 ساعة، أو أُوقفت الشركة بعد إرساله: عندئذ على الدعم إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه في انتظار الموافقة. أما أي طلب آخر ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
     "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو مشرف على الشركة كلها. اطلب ذلك من أحدهم.",
     "IDN-081": "هذا الشخص من ملاك الشركة. لا يستطيع إنهاء جلساته أو إيقافه أو إزالته إلا مالك للشركة كلها.",

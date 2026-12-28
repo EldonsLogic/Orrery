@@ -18,7 +18,7 @@ from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant, TenantState
 from .policy import is_company_owner_or_admin, is_owner_or_admin
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
-from .tokens import AccessClaims, check_live, own_tenant
+from .tokens import AccessClaims, check_live, log_place, own_tenant
 
 MAX_SUPPORT_SECONDS = 4 * 3600
 MAX_REASON_LEN = 500
@@ -119,18 +119,21 @@ class SupportGrantService:
         return tenant
 
     def _log_of(self, caller, grant_id):
-        """Whose log gets a decision on a visit. A customer's own company, also when they name the visit of another
-        one. For our staff, and for claims that identity did not make, the company of the stored grant, which sees
-        every step of ours; None if unknown."""
-        own = own_tenant(caller)
-        if own is not None:
-            return own
-        grant = self.idn.repo.get_grant(grant_id) if isinstance(grant_id, str) else None
-        return grant.tenant_id if grant else None
+        """`log_place` of a decision on a visit; for our staff the company comes from the stored grant, None if
+        unknown. A customer's own company is known without a look at the grant."""
+        named = isinstance(grant_id, str) and own_tenant(caller) is None
+        grant = self.idn.repo.get_grant(grant_id) if named else None
+        return log_place(caller, grant.tenant_id if grant else None)
+
+    def _staff_act(self, action, caller, tenant_id):
+        """The log record of an act that only our staff may do. A customer who tries it is named in the log of
+        their own company; the company in the call hears of our staff only."""
+        return self.idn.decision(action, Realm.STAFF, caller.subject if own_tenant(caller) else None,
+                                 log_place(caller, tenant_id))
 
     def request(self, staff: AccessClaims, tenant_id: str, reason: str, scope: frozenset,
                 duration: int) -> str:
-        with self.idn.decision("support.request", Realm.STAFF, None, tenant_id) as ctx:
+        with self._staff_act("support.request", staff, tenant_id) as ctx:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
             reason = reason.strip() if isinstance(reason, str) else None
@@ -161,14 +164,15 @@ class SupportGrantService:
         inside the write whether the approver is still signed in."""
         with self.idn.decision("support.approve", Realm.CUSTOMER, None,
                                self._log_of(approver, grant_id), grant_id) as ctx:
-            now = self.idn.now()  # one clock read for the TTL check and the approval
+            now = self.idn.now()
             check_live(approver, now)
             ctx["subject"] = approver.subject
             if approver.realm is not Realm.CUSTOMER:
                 raise IdentityError("IDN-041")
             grant = self._approvable(approver, grant_id, now)
             self._spend(approver, step_up_ticket, APPROVE_ACTION, grant)
-            self._approvable(approver, grant_id, now)  # identity may answer late
+            now = self.idn.now()  # identity may answer late; one read for the 24 hours and the approval
+            self._approvable(approver, grant_id, now)
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(
@@ -183,9 +187,10 @@ class SupportGrantService:
             return approved
 
     def _approvable(self, approver, grant_id, now) -> SupportGrant:
-        """Every check of an approval except its ticket."""
+        """Every check of an approval except its ticket. The visit of another company answers as one that does
+        not exist."""
         grant = self.idn.repo.get_grant(grant_id)
-        if (grant is None or grant.status is not GrantStatus.PENDING
+        if (grant is None or grant.tenant_id != approver.tenant or grant.status is not GrantStatus.PENDING
                 or not _pending_live(grant, now)):
             raise IdentityError("IDN-042")
         staff = self.idn.repo.get_staff(grant.staff_id)
@@ -225,7 +230,8 @@ class SupportGrantService:
             check_live(caller, self.idn.now())  # authenticate before reading the grant
             ctx["subject"] = caller.subject
             grant = self.idn.repo.get_grant(grant_id)
-            if grant is None or grant.status is GrantStatus.REVOKED:
+            elsewhere = grant is not None and own_tenant(caller) not in (None, grant.tenant_id)
+            if grant is None or elsewhere or grant.status is GrantStatus.REVOKED:  # as in `_approvable`
                 raise IdentityError("IDN-042")
             if not is_owner_or_admin(self.idn.caller_roles(caller, grant.tenant_id)):
                 raise IdentityError("IDN-040")
@@ -240,7 +246,7 @@ class SupportGrantService:
     def check_access(self, staff: AccessClaims, grant_id: str, tenant_id: str,
                      scope_item: str) -> SupportGrant:
         """Call on every staff request to tenant data, after verify_staff_human_token."""
-        with self.idn.decision("support.access", Realm.STAFF, None, tenant_id) as ctx:
+        with self._staff_act("support.access", staff, tenant_id) as ctx:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
             grant = self.idn.repo.get_grant(grant_id)

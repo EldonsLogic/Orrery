@@ -130,7 +130,7 @@ def test_the_person_who_asked_is_refused_by_their_id_before_any_link_is_looked_u
 
 
 GONE = [lambda w: w.idn.staff_roles.table.pop("s-admin"), lambda w: row(w, "s-admin", active=False),
-        lambda w: w.repo.bump_staff_session("s-admin"), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
+        lambda w: w.repo.bump_staff_session("s-admin", None), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
 
 
 @pytest.mark.parametrize("suspend", [True, False], ids=["suspend", "lift"])
@@ -185,9 +185,9 @@ def test_the_approver_signs_every_field_that_was_shown(s, field, value):
 
 @pytest.mark.parametrize("change, want", [
     (lambda w, cid: w.idn.staff_roles.table.pop("s-admin2"), "IDN-071"),
-    (lambda w, cid: w.repo.bump_staff_session("s-admin2"), "IDN-009"),
+    (lambda w, cid: w.repo.bump_staff_session("s-admin2", None), "IDN-009"),
     (lambda w, cid: row(w, "s-admin", active=False), "IDN-085"),
-    (lambda w, cid: w.repo.bump_staff_session("s-admin"), "IDN-085"),
+    (lambda w, cid: w.repo.bump_staff_session("s-admin", None), "IDN-085"),
     (lambda w, cid: tenant(w, status=TenantStatus.DELETED), "IDN-084"),
     (lambda w, cid: w.repo._tenant_changes.update({cid: dataclasses.replace(
         w.repo.get_tenant_change(cid), tenant_id="t-b")}), "IDN-085")],

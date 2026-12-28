@@ -56,7 +56,7 @@ def test_approver_must_be_owner_or_admin(w):
 def test_approver_of_other_tenant_denied(w):
     gid = request(w)
     w.resolver.roles[("t-b", "p-acct")] = (RoleInfo("adm", True, scope_type="company"),)
-    assert code(lambda: w.support.approve(w.claims("p-acct", "t-b"), gid)) == "IDN-006"
+    assert code(lambda: w.support.approve(w.claims("p-acct", "t-b"), gid)) == "IDN-042"
 
 
 def test_approval_needs_fresh_step_up(w):

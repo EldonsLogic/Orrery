@@ -12,7 +12,7 @@ from test_sec026_role_scope import hold, let_in, ticket_for, visit  # noqa: F401
 from identity import GrantStatus, IdentityError
 from identity.errors import public_text
 from identity.service import MFA_FOR_ALL_ACTION, tenant_mfa_digest
-from identity.support import APPROVE_ACTION, REVOKE_ACTION
+from identity.support import APPROVE_ACTION, PENDING_TTL, REVOKE_ACTION
 
 DECIDE = {"approve": APPROVE_ACTION, "revoke": REVOKE_ACTION}
 
@@ -119,14 +119,37 @@ def test_the_store_refuses_a_write_that_names_nobody(visit):  # noqa: F811
     assert (visit.repo.get_grant(visit.gid), visit.repo.get_tenant("t-a")) == before
 
 
+@pytest.mark.parametrize("call", [lambda r: r.bump_staff_session("s-1"),
+                                  lambda r: r.set_tenant_fields("t-a", mfa_for_all=True),
+                                  lambda r: r.transition_grant("g", frozenset(), {})],
+                         ids=["staff sessions", "tenant switch", "visit"])
+def test_a_write_that_forgets_the_person_fails(visit, call):  # noqa: F811
+    with pytest.raises(TypeError, match="actor"):
+        call(visit.repo)
+    assert visit.repo.get_staff("s-1").session_version == 1
+
+
+def test_a_request_that_ran_out_while_identity_answered_is_not_approved(visit):  # noqa: F811
+    visit.clock.advance(PENDING_TTL - 10)
+    c = visit.claims("p-owner")
+    while_identity_answers(visit, lambda w: w.clock.advance(10))
+    assert code(lambda: decide(visit, "approve", c)) == "IDN-042"
+    assert visit.repo.get_grant(visit.gid).status is GrantStatus.PENDING
+
+
 # --- the text of a refused visit -------------------------------------------------------------------------
 def test_support_that_comes_too_early_reads_that_the_company_has_to_say_yes_first(visit):  # noqa: F811
-    """The request is open and only waits; the same text also answers one that is over."""
+    """The request is open and only waits; the same text also answers one that is over, also while its stored state
+    is still PENDING."""
     with pytest.raises(IdentityError) as refusal:
         visit.support.check_access(visit.staff_claims(), visit.gid, "t-a", "read:invoices")
     en, ar = refusal.value.public_message, public_text("IDN-042", "ar")
     assert refusal.value.code == "IDN-042" and visit.repo.get_grant(visit.gid).status is GrantStatus.PENDING
-    assert "If it is still waiting, an owner or an admin of the whole company has to say yes first" in en
-    assert "If it was turned down or is over, support has to send a new request" in en
-    assert "إذا كان الطلب لا يزال ينتظر" in ar and "مالك أو مشرف للشركة كلها" in ar and "طلب جديد" in ar
+    for part in ("turned down or has ended", "nobody said yes within 24 hours", "the company was suspended after",
+                 "support has to send a new one, even if the page still shows it as waiting",
+                 "Any other waiting request first needs a yes from an owner or an admin of the whole company"):
+        assert part in en
+    for part in ("رُفض أو انتهى", "خلال 24 ساعة", "أُوقفت الشركة بعد إرساله", "إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه",
+                 "أي طلب آخر ينتظر الموافقة", "مالك أو مشرف للشركة كلها"):
+        assert part in ar
     assert "any more" not in en and "لم يعد" not in ar

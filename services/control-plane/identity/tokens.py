@@ -138,6 +138,13 @@ def own_tenant(claims) -> Optional[str]:
     return claims.tenant if _registered(claims) else None
 
 
+def log_place(claims, company: Optional[str]) -> Optional[str]:
+    """Whose log gets an act on a support visit to `company`: that company if one of our staff acts, so that it sees
+    every step of ours; the own company of a customer; None (the platform log) for claims `decode` did not make."""
+    staff = _registered(claims) and claims.realm is Realm.STAFF
+    return company if staff else own_tenant(claims)
+
+
 def check_live(claims, now: int) -> AccessClaims:
     """Verify-on-use: this exact object came from `decode`, unchanged, and is
     inside its time window."""

@@ -247,7 +247,7 @@ class MfaService:
     def _end_sessions(self, realm: Realm, subject_id: str) -> None:
         if realm is Realm.CUSTOMER:
             self._io(self.idn._end_person_sessions, subject_id)
-        elif not self._io(self.idn.repo.bump_staff_session, subject_id):
+        elif not self._io(self.idn.repo.bump_staff_session, subject_id, None):  # None: their own sessions
             raise IdentityError("IDN-010")
 
     def _begin_change(self, realm: Realm, subject_id: str) -> str:

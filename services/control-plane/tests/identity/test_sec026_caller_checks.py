@@ -389,7 +389,7 @@ def test_another_account_needs_a_platform_admin_and_a_ticket(st):
 
 
 @pytest.mark.parametrize("lost", [
-    lambda w: w.repo.bump_staff_session("s-admin"),
+    lambda w: w.repo.bump_staff_session("s-admin", None),
     lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), active=False)),
     lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), kind=PrincipalKind.SERVICE)),
     lambda w: w.repo._staff.pop("s-admin")], ids=["signed out", "account closed", "no person any more", "removed"])

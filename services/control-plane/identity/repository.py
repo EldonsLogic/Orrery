@@ -160,12 +160,12 @@ class Repository(ABC):
                     or new.session_version < cur.session_version):
                 raise IdentityError("IDN-071", "repository_restricted_field")
 
-    def bump_staff_session(self, staff_id: str, actor=None) -> bool:
+    def bump_staff_session(self, staff_id: str, actor) -> bool:
         """Revoke every session of this staff account: raise its session version by
         one on the current row, changing nothing else. False if there is no row.
         `actor`: the verified claims of somebody who ends the sessions of another account; the same
-        transaction compares their row, and IDN-009 if they no longer count. None for one's own sessions
-        and for the service's own steps."""
+        transaction compares their row, and IDN-009 if they no longer count. None, said in words, for one's
+        own sessions and for the service's own steps."""
         for _ in range(self._CAS_TRIES):
             cur = self.get_staff(staff_id)
             if cur is None:

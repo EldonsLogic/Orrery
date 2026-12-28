@@ -422,7 +422,7 @@ def _change_starts_during_mint(m, realm):
         if realm is Realm.CUSTOMER:
             idn._end_person_sessions(subject)
         else:
-            idn.repo.bump_staff_session(subject)
+            idn.repo.bump_staff_session(subject, None)
         setattr(idn, name, original)
         return original(subject, *a, **k)
     setattr(idn, name, racing_issue)

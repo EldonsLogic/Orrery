@@ -146,7 +146,7 @@ def test_service_holding_a_human_role_is_refused(w):
 def test_service_token_dies_with_its_account(w):
     svc = service(w, "svc-bpl", ("evidence_reader",))
     iid = w.submit()
-    w.repo.bump_staff_session("svc-bpl")
+    w.repo.bump_staff_session("svc-bpl", None)
     assert code(lambda: w.q.gate_evidence(svc, tenant_id="t-a", item_id=iid, current_content=BP)) == "RQ-003"
 
 

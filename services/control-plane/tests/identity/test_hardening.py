@@ -304,7 +304,8 @@ def test_use_fails_closed_if_expiry_beyond_duration(w):
 
 def test_pending_requests_capped_per_staff_and_tenant(w):
     from identity.support import MAX_PENDING
-    for _ in range(MAX_PENDING):
+    assert MAX_PENDING == 5  # the number that ADR-0118 names
+    for _ in range(5):
         request(w)
     assert code(lambda: request(w)) == "IDN-045"
     w.clock.advance(25 * 3600)  # expired pendings no longer count

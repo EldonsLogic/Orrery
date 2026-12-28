@@ -117,7 +117,7 @@ def test_a_service_principal_or_plain_object_cannot_issue(w):
 
 def test_a_revoked_staff_session_cannot_issue_or_spend(w):
     staff, gid, grant = _issue(w)
-    w.repo.bump_staff_session("s-1")
+    w.repo.bump_staff_session("s-1", None)
     assert _v(w, staff, gid, TENANT)(grant) is False
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
@@ -557,7 +557,7 @@ def test_a_retry_after_the_support_grant_or_session_is_revoked_is_refused(w):
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-002"
-    w.repo.bump_staff_session("s-1")
+    w.repo.bump_staff_session("s-1", None)
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-001"

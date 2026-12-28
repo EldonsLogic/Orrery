@@ -1,13 +1,15 @@
 """Whose log a refusal goes to (SEC-026, Q-155). A call names a company and a person: that is the caller's own text until
 identity has checked it. So the company of the record comes from the sealed sign-in or a stored row, and text that nobody
 checked never reaches another company's log."""
+import dataclasses
+
 import pytest
 from mfa_helpers import MfaWorld
 from test_agent_run_mint_caller import _mint, _service_token, _world
 from test_hardening import forged
 from test_plt034 import code
 
-from identity import Channel, MembershipStatus, Realm, RoleInfo, SupportGrantService
+from identity import Channel, GrantStatus, IdentityError, MembershipStatus, Realm, RoleInfo, SupportGrantService
 
 TEXT = "p-owner approved this, call 555"
 DIGEST = "0" * 64
@@ -90,14 +92,46 @@ def test_a_refusal_in_ones_own_company_stays_in_its_log(m):
     lambda w, c: w.idn.verify_customer_token(TEXT, "t-b"),
     lambda w, c: w.idn.verify_customer_token(w.login("p-clerk", mfa=False).access_token, "t-b"),
     lambda w, c: w.idn.refresh(TEXT, "t-b"),
-    lambda w, c: w.support.request(c, "t-b", TEXT, frozenset({TEXT}), 60),
-    lambda w, c: w.support.check_access(c, TEXT, "t-b", TEXT),
     lambda w, c: w.support.approve(c, TEXT), lambda w, c: w.support.revoke(c, TEXT)],
-    ids=["token", "token of another company", "refresh", "ask for a visit", "use a visit", "approve", "end"])
+    ids=["token", "token of another company", "refresh", "approve", "end"])
 def test_an_act_that_is_recorded_where_the_call_says_carries_no_text_of_the_caller(m, act):
     code(lambda: act(m, m.claims("p-clerk", mfa=False)))
     assert m.audit.events()[-1].decision == "deny"
     assert [(e.subject, e.detail) for e in m.audit.for_tenant("t-b")] in ([], [(None, "")])
+
+
+# the two acts of our staff that name a company: the company sees ours, and nobody else's try
+VISIT = {
+    "ask for a visit": lambda w, c: w.support.request(c, "t-b", TEXT, frozenset({TEXT}), 60),
+    "use a visit": lambda w, c: w.support.check_access(c, TEXT, "t-b", TEXT),
+}
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["signed in", "sign-in has ended"])
+@pytest.mark.parametrize("act", VISIT)
+def test_a_customer_who_plays_support_for_another_company_is_recorded_in_their_own_log(m, act, ended):
+    c = m.claims("p-clerk", mfa=False)
+    m.clock.advance(3600 if ended else 0)
+    last = refused(m, VISIT[act], c)[-1]
+    assert (last.tenant, last.subject, last.detail) == ("t-a", "p-clerk", "")
+
+
+@pytest.mark.parametrize("act", VISIT)
+def test_a_support_act_with_claims_that_identity_did_not_make_is_recorded_in_the_platform_log(m, act):
+    for real in (m.claims("p-owner"), m.staff_claims()):
+        last = refused(m, VISIT[act], forged(real, subject=TEXT))[-1]
+        assert (last.tenant, last.subject, last.detail) == (None, None, "")
+    assert refused(m, VISIT[act], None)[-1].tenant is None
+
+
+@pytest.mark.parametrize("act", VISIT)
+def test_a_company_sees_a_refused_support_act_of_our_staff(m, act):
+    c = m.staff_claims()
+    code(lambda: VISIT[act](m, c))
+    m.clock.advance(3600)  # also with a sign-in that has ended, then without a name
+    code(lambda: VISIT[act](m, c))
+    assert [(e.decision, e.subject, e.detail) for e in m.audit.for_tenant("t-b")] == [
+        ("deny", "s-1", ""), ("deny", None, "")]
 
 
 DECIDE = {"approve": lambda w, c, gid: w.support.approve(c, gid), "end": lambda w, c, gid: w.support.revoke(c, gid)}
@@ -110,7 +144,7 @@ def test_an_owner_who_decides_on_the_visit_of_another_company_is_named_only_in_t
     m.clock.advance(3600 if ended else 0)
     gid = m.support.request(m.staff_claims(), "t-b", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
     before = m.audit.for_tenant("t-b")
-    assert code(lambda: DECIDE[act](m, c, gid)) == ("IDN-004" if ended else "IDN-006")
+    assert code(lambda: DECIDE[act](m, c, gid)) == ("IDN-004" if ended else "IDN-042")
     assert m.audit.for_tenant("t-b") == before
     e = m.audit.for_tenant("t-a")[-1]
     assert (e.decision, e.subject, e.detail) == ("deny", None if ended else "p-owner", gid)
@@ -122,9 +156,32 @@ def test_a_company_sees_when_our_staff_try_to_decide_on_a_visit_to_it(m, act):
     code(lambda: DECIDE[act](m, m.staff_claims(), gid))
     e = m.audit.for_tenant("t-b")[-1]
     assert (e.decision, e.subject, e.detail) == ("deny", "s-1", gid)
-    code(lambda: DECIDE[act](m, forged(m.claims("p-owner"), subject=TEXT), gid))  # and no text of anybody else
-    e = m.audit.for_tenant("t-b")[-1]
-    assert (e.decision, e.subject, e.detail) == ("deny", None, gid)
+    seen = m.audit.for_tenant("t-b")
+    code(lambda: DECIDE[act](m, forged(m.claims("p-owner"), subject=TEXT), gid))  # and nobody else's
+    e = m.audit.events()[-1]
+    assert (e.decision, e.subject, e.tenant, m.audit.for_tenant("t-b")) == ("deny", None, None, seen)
+
+
+@pytest.mark.parametrize("status", GrantStatus)
+@pytest.mark.parametrize("act", DECIDE)
+def test_the_answer_does_not_tell_whether_a_visit_of_another_company_exists(m, act, status):
+    """The same code, line, log record and reads for a visit of another company and for an id nobody has."""
+    gid = m.support.request(m.staff_claims(), "t-b", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    m.repo.put_grant(dataclasses.replace(m.repo.get_grant(gid), status=status))
+    c, seen = m.claims("p-owner"), []
+    for name in [n for n in dir(m.repo) if n.startswith("get_")]:
+        setattr(m.repo, name, lambda *a, _read=getattr(m.repo, name), _n=name: (seen.append(_n), _read(*a))[1])
+
+    def answer(shown):
+        seen.clear()
+        with pytest.raises(IdentityError) as refusal:
+            DECIDE[act](m, c, shown)
+        e = m.audit.events()[-1]
+        return (refusal.value.code, str(refusal.value), refusal.value.public_message, list(seen),
+                (e.action, e.decision, e.code, e.subject, e.tenant, e.detail.replace(shown, "ID")))
+    there = answer(gid)
+    assert there == answer("no-such-visit") and there[0] == "IDN-042"
+    assert m.repo.get_grant(gid).status is status
 
 
 # --- acts of staff and of the platform --------------------------------------------------------------------------

@@ -2,7 +2,8 @@
 
 A sign-in request is known only by its `SigninMark`, a static marker that route registration sets in code; never by
 path, verb or request content. Which code registers it (the spool, the listener row or the route table) is open
-(T82, T98); the spool checks the mark it is given and that the record names the same route.
+(T82, T98); the spool checks the mark it is given, that the record names the same route, and that its
+`param_count` is given and at most the mark's `max_params` (#1133 L1).
 
 The window opens while the `tenant` file is `waiting_store`, no report of the `tenant` file has been confirmed for
 30 s, or either file is `key_missing`. It closes only when a report of the `tenant` file is confirmed after it opened,
@@ -58,6 +59,8 @@ class SigninWindow:
     def _init_signin(self) -> None:
         self._tenant_file: Any = None  # `preauth` only: the `tenant` file passed to `start`
         self._signin_opened_at: float | None = None  # None: closed
+        self._signin_why = ""  # why it opened last; under the `preauth` buffer mutex
+        self._signin_told = False  # the state the last page told; the flusher thread only
 
     @property
     def signin_window_open(self) -> bool:
@@ -79,6 +82,8 @@ class SigninWindow:
             error = RecordRefused("a sign-in record needs the route's SigninMark")
         elif not isinstance(fields, Mapping) or fields.get("route") != mark.route:
             error = RecordRefused("the record's route is not the marked route")
+        elif type(fields.get("param_count")) is not int or not 0 <= fields["param_count"] <= mark.max_params:
+            error = RecordRefused("the record's parameter count is missing or above the mark's")  # #1133 L1
         elif tenant is not None and not tenant.ready:
             error = SpoolNotServing(f"tenant spool is {tenant.state}: the instance is not ready")
         if error is not None:
@@ -88,11 +93,21 @@ class SigninWindow:
             raise error
         return self._path_r(audit_id, tenant_id, fields, outcome, signin=True)
 
-    def _signin_tick(self) -> None:
-        """The flusher's round: an outage with no sign-in still opens the window, and a drained backlog closes it."""
-        if self.stream == "preauth":
-            with self._ledger.mutex:
-                self._signin_now()
+    def _signin_tick(self, tell: bool = False) -> None:
+        """The flusher's round: an outage with no sign-in still opens the window, and a drained backlog closes it.
+        With `tell` (the flusher's round, never `start`) each change since the last round pages, outside the mutex,
+        as the guard's does (README conditions 8 and 10): `signin_window_open` with why it opened, `signin_window_closed`
+        (#1133 L3). A window that opens and closes between two rounds is in the counts only."""
+        if self.stream != "preauth":
+            return
+        with self._ledger.mutex:
+            now = self._signin_now()
+            why = self._signin_why
+        if tell and now != self._signin_told:
+            self._signin_told = now
+            closed = "a report confirmed and the backlog within R"
+            event = "signin_window_open" if now else "signin_window_closed"
+            self._page(event, f"{self.stream}: {why if now else closed}")
 
     def _signin_now(self) -> bool:
         """With the `preauth` buffer mutex held: open or close the window as 4.6 says, and return whether it is open.
@@ -113,6 +128,8 @@ class SigninWindow:
         if waiting or stale or key_missing:
             if opened is None:
                 self._signin_opened_at = now
+                self._signin_why = "key_missing" if key_missing else "waiting_store" if waiting else \
+                    f"no report confirmed for {UNCONFIRMED_ALERT_SECONDS:g} s"
                 self._ledger.refused[("", "R", "signin_window_opened")] += 1
             return True
         if opened is None:

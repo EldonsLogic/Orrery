@@ -53,3 +53,13 @@ The coordinator commits, opens the pull request on `plt-028-6-sign-in-window` an
 - **Wiring:** T89 belongs to the wiring, since the spool does not know the provisioned tenants.
 - **Local half of leaving `failed_closed`:** the 4.5 retirement probe, steps 3 and 4 of 7.4, the spool half of T44, and the second half of T87.
 - **Founder questions:** T78, T82 and T98.
+
+## 2026-12-28, fix round 1: the four Lows of the read of #1133 and the S-C tests (PLT-028)
+Model: Claude Opus 5.5, effort as configured. Advisor: 2 calls, before the approach and before done.
+- **L1:** `record_signin` refuses a record whose `param_count` is missing, not an `int`, or above the mark's `max_params`, and counts it as `signin_refused` (`signin.py`). README condition 7: the wiring always passes `param_count`.
+- **L2:** six tests for the six gaps: `volume_floor`, `file_cap` and `guard_unreadable` served inside the window; the `tenant` file never sends `preauth_counts`; the first id check of `record_signin`; the tick at the end of `start`.
+- **L3:** each flusher round that finds the window changed pages `signin_window_open` with why, or `signin_window_closed`, outside the buffer mutex; `start` does not page it. README condition 8 names the metrics the wiring exports and says the `preauth_counts` events and a later aggregate hold the same counts. The runbook has rows for both pages, the three counts and the event.
+- **L4:** README conditions 7 and 8: the route and mark come from the route table, never from the request; the `tenant` readiness check needs `tenant_file`.
+- **S-C:** new tests GLB-T03 (named in the spec), T54 (a buffered read, a denial and an admin denial share the tenant's ordinary share; the old coverage sent only reads), T61 (a missing key appends nothing and deletes no row), the spool half of T62 (named in the spec), the live half of T75. T53 is named on two slice 2b-7 tests, T76 on `test_commit_io_error_fails_closed`, T75 on `test_key_dependents`.
+- **Not here:** Medium 1 (which file's report opens the window) waits for Eldon's answer; the PR text on it is unchanged.
+- **Tests:** all `test_plt_028_audit_spool*.py` 816 passed, `test_edge_gateway.py` 46 passed (12 new). 19 one-line breaks on a copy outside the repo, each red by a named test. A first break for T62 (the class of path G in the in-memory mirror only) stayed green, because the test reads the file's `usage`; it was replaced by a break of the G limit itself, which is red.

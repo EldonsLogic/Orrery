@@ -84,6 +84,9 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:19Z: ERP-025, #1147: fix round 1 pushed at `6ebbe989` (Claude Opus 5.5, effort high, two advisor calls).
 - 16:24Z: PLT-028, #1145: fix-check at `8c5b5dc5` posted (Claude Sonnet 5.5, effort high, review 6533209872): review PASS, RULES 42 PASS; Medium 1 closed; three Lows and the nits go into the next commit on that branch. ERP-025, #1147: fix-check at `6ebbe989` posted (Claude Sonnet 5.5, effort high, review 6533210415): review PASS, RULES 42 PASS; three new Lows and a nit go into the file with slice 7b.
 - 16:24Z: CMP-046, #1126: Eldon's side approved it at `67be59f3` (review 6532844350); it waits for Eldon's own answer on the card and ADR-0179.
+- 16:25Z: BPL-033, #1135: CORRECTION of the 15:55Z line: the fix-check at `07ba17d7` was written but not posted then. It is posted now (Claude Sonnet 5.5, effort high, review 6533219358): review PASS, RULES 42 PASS, one Low of wording in the run book.
+- 16:28Z: PLT-028, #1133: Eldon had answered Q-1025 on 2026-12-28 at 13:45Z ("Yes, let them in", comment 8152280834); the log and the question row had it as open. The sign-in window for either file is being built now (Claude Opus 5.5, effort high; code, tests, spec 4.6). #1133 and #1145 are named to Eldon's side after it.
+- 16:30Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the sign-in window of #1133, and naming #1135 and #1147 to Eldon's side when their tests are green.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

@@ -68,3 +68,33 @@ Unknown.
 
 ## Next step
 - CMP-046: ADR-0142 points 5 (loader checks) and 6 (line treatment, after the accountant); the release conditions of point 2.
+
+## Advisor (added in fix round 1)
+- The builder of the first round and the fixer of round 1 both ran on Claude Opus 5.5, effort high as configured, with the advisor on Claude Opus 5.5 (the setting on our side). "Advisor consulted" above means that advisor.
+- Fix round 1: two advisor calls, one before the approach and one before done.
+
+## Fix round 1
+Review round 1 of PR #1161 (Claude Sonnet 5.5, head 0db7e155). Fixed by Claude Opus 5.5, effort high as configured.
+- **Medium 1, warning only.** The partner has not answered whether posting should refuse these cases, so only the warning is built.
+  - New `uae_party_facts.print_refusals`: the page's own rule (`_party_refusals`) on the values the copy would hold, read with the saving user's rights.
+  - The draft warning (`_warn_if_unprintable`) names each case: a wrong or missing supplier TRN, missing supplier details, missing customer details.
+  - A record the user may not read adds no reason, because posting refuses that user. A failure gives the general warning and keeps the other reasons.
+  - Posting still allows these cases.
+- **Low 2, correction to "Decisions" above.** The copy no longer adds the customer's primary address. It holds the customer's address only when the invoice names one (`invoice_parties(..., primary_address=False)`). The customer's primary address is never copied, so the print's rights check and the printed address are the same record. Without a customer address the page refuses (`uae_buyer_details_missing`) and the draft is warned. Tested through posting and then print, in both directions.
+- **Low 3.**
+  - Saudi and neutral prints whose copy field holds `""` keep their byte pins.
+  - `_text` is tested with a number and a list.
+  - The installed-field test names the field instead of slicing the tuple.
+  - The buyer TRN overlay in `with_fixed_parties` is removed: a copy always takes the UAE page, which reads the TRN from the invoice's `tax_id`.
+  - The `ValueError` branch of `stored_rounding` is removed: the router refuses an unusable copy before it asks.
+  - A copy must now hold a UAE supplier, otherwise it is unusable.
+- **Low 4, correction to "Files touched" above.** "Never filled from the records" is not true for every invoice without a copy. Such an invoice is refused only while its company's country is the UAE. After a change of country it takes that country's page from the live records, as before the copy existed: the neutral page, or for Saudi Arabia the Saudi page and its own checks.
+- **Low 5.** `stored_copy` now refuses these copies as unusable:
+  - a version that is not the integer 1;
+  - a copy over 65,536 characters;
+  - nesting too deep to read, which gave `RecursionError` before.
+
+  Posting refuses a copy the page would not read back (`uae_party_facts_too_long`), so nothing posts that can never print for this reason. A copy built from fields at the engine's standard lengths (140 characters, address lines 240) is at most 18,266 characters (tested). Only a lengthened field, or the invoice's own customer name (a longer text field, read only, filled from the customer's name) holding tens of thousands of characters, can reach the limit.
+- **Record:** [ADR-0183](../decisions/ADR-0183-uae-party-facts-as-built.md) (Proposed, approved by nobody yet), six points for the founders.
+- **Labels:** one new label, `uae_party_facts_too_long` (Arabic unreviewed); 158 labels.
+- **Tests:** results and the breaks that were tried are in the coordinator's result file. Not run: a real bench, CI.

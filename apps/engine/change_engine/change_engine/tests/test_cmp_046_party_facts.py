@@ -19,11 +19,17 @@ from change_engine.print_formats import uae_party_facts as parties
 from change_engine.print_formats.bilingual_tax_invoice import InvoiceReadRefused, sales_invoice_to_zatca_dict
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS
 from change_engine.tests import test_cmp_046_invoice_facts as facts_tests  # a module: its tests run there
+from change_engine.tests import test_cmp_046_vat_rate_print as print_tests  # a module: its tests run there
 from change_engine.tests.test_cmp_046_invoice_facts import ANSWERED, _Engine, _Invoice, _Refused
 from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, _Site, _pack, _posted
 from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
 F = parties.PARTY_FACTS_FIELD
+HEAD = "uae_invoice_posts_but_will_not_print"
+
+
+def _words(*codes):
+    return " ".join(DOCUMENT_LABELS[code][1] for code in codes)
 
 
 def setUpModule():
@@ -61,6 +67,37 @@ class _Denied(_Site):
         return doc is not None and doctype != self.denied
 
 
+class _Moved(_Site):
+    """A customer whose primary address is ``primary``; a reader who may not read the address ``denied``.
+    Every record read is kept in ``read``."""
+
+    def __init__(self, primary="OLD", denied=None):
+        super().__init__()
+        self.primary, self.denied, self.read = primary, denied, []
+
+    def get_doc(self, doctype, name):
+        self.read.append((doctype, name))
+        if doctype == "Customer":
+            return SimpleNamespace(name=name, customer_primary_address=self.primary)
+        record = super().get_doc(doctype, name)
+        if doctype == "Address":
+            record.name, record.address_line1 = name, f"{name} street"
+        return record
+
+    def has_permission(self, doctype, ptype="read", doc=None, throw=False):
+        return doc is not None and not (doctype == "Address" and getattr(doc, "name", None) == self.denied)
+
+
+class _BadTrn(_Engine):
+    """The posting fakes' site, with a company TRN that the AE pattern refuses."""
+
+    def get_doc(self, doctype, name):
+        record = super().get_doc(doctype, name)
+        if doctype == "Company":
+            record.tax_id = "12345"
+        return record
+
+
 class TestCopyAtPosting(unittest.TestCase):
     def setUp(self):
         self.engine = _Engine()
@@ -92,6 +129,27 @@ class TestCopyAtPosting(unittest.TestCase):
         self.assertEqual(str(caught.exception), DOCUMENT_LABELS[parties.NOT_READABLE][1])
         self.assertIsNone(getattr(doc, F))
 
+    def test_a_copy_the_print_would_not_read_back_refuses_posting_and_nothing_is_written(self):
+        with self.assertRaises(_Refused) as caught:
+            self._post(doc := _Invoice(customer_name="x" * parties.MAX_CHARS, **ANSWERED))
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS[parties.TOO_LONG][1])
+        self.assertIsNone(getattr(doc, F))
+
+    def test_the_longest_copy_of_standard_fields_is_read_back(self):
+        # #1161 review Low 5: the size limit never refuses what posting writes from fields of the engine's
+        # standard lengths (140 characters, address lines 240; frappe at the pinned commit, address.json and
+        # database.py VARCHAR_LEN), even when every character must be escaped.
+        long, line = "\x01" * 140, "\x01" * 240
+        card = SimpleNamespace(company_name=long, company_name_in_arabic=long, custom_company_name_ar=long,
+                               tax_id=long, customer_name=long, customer_name_in_arabic=long, address_line1=line,
+                               custom_building_no=line, pincode=long, city=long, custom_district=line, country=long)
+        doc = _posted(customer_name=long, company_tax_id=long)
+        with mock.patch.object(_Site, "get_doc", lambda site, doctype, name: SimpleNamespace(
+                **{**vars(card), "country": "United Arab Emirates" if doctype == "Company" else long})):
+            value = parties.party_copy(_Site(), doc)
+        self.assertLess(len(value), parties.MAX_CHARS // 3)
+        self.assertEqual(parties.stored_copy(SimpleNamespace(**{F: value}))["buyer"]["name"], long)
+
     def test_a_lost_database_is_raised_again_never_a_refusal(self):
         lost = type("OperationalError", (Exception,), {})
         self.engine.db.OperationalError = lost
@@ -114,6 +172,57 @@ class TestEverySaveClearsTheCopy(unittest.TestCase):
         cancelled = _Invoice(docstatus=2, **{F: "kept"})
         facts.fill_defaults(cancelled, frappe_module=engine)
         self.assertEqual(getattr(cancelled, F), "kept")
+
+
+class TestTheDraftIsWarned(unittest.TestCase):
+    """#1161 review M1: the copy fixes the supplier's and the buyer's details for good, so a draft whose UAE
+    page would refuse them is warned before posting, in the way of the warning Eldon asked for on advances and
+    several deliveries (ADR-0142). No founder has answered whether posting should refuse them, so posting still
+    allows them."""
+
+    def setUp(self):
+        patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _warned(doc, engine=None):
+        engine = engine or _Engine()
+        facts.fill_defaults(doc, frappe_module=engine)
+        return engine.messages
+
+    def test_each_party_detail_the_page_refuses_is_named_and_the_invoice_still_posts(self):
+        for engine, changes, code in ((_BadTrn, {}, "uae_supplier_trn_invalid"),
+                                      (_Engine, {"company_address": None}, "uae_supplier_details_missing"),
+                                      (_Engine, {"customer_address": None}, "uae_buyer_details_missing")):
+            with self.subTest(code=code):
+                self.assertEqual(self._warned(_Invoice(**changes), engine()), [_words(HEAD, code)])
+                facts.check_before_posting(doc := _Invoice(**{**ANSWERED, **changes}), frappe_module=engine())
+                self.assertTrue(getattr(doc, F), "a warning, never a refusal")
+        every = _Invoice(company_address=None, customer_address=None, advances=[SimpleNamespace(allocated_amount=5)])
+        self.assertEqual(self._warned(every, _BadTrn()), [_words(
+            HEAD, "uae_advance_allocated_unsupported", "uae_supplier_details_missing", "uae_supplier_trn_invalid",
+            "uae_buyer_details_missing")])
+
+    def test_a_complete_draft_another_company_and_a_posting_save_are_not_warned(self):
+        for doc in (_Invoice(), _Invoice(company="Riyadh Co", company_address=None),
+                    _Invoice(docstatus=1, company_address=None, **ANSWERED)):
+            with self.subTest(doc=(doc.company, doc.docstatus)):
+                self.assertEqual(self._warned(doc), [])
+
+    def test_a_record_the_user_may_not_read_never_stops_the_save_and_adds_no_reason(self):
+        engine = _Engine()
+        engine.unreadable.add("Dubai office")  # posting refuses this user (NOT_READABLE), so not "can be posted"
+        self.assertEqual(self._warned(_Invoice(), engine), [])
+
+    def test_a_failure_gives_the_general_warning_and_keeps_the_other_reasons(self):
+        advance = [SimpleNamespace(allocated_amount=5)]
+        with mock.patch.object(parties, "print_refusals", side_effect=RuntimeError("lost")):
+            self.assertEqual(self._warned(_Invoice()), [_words(HEAD)])
+            self.assertEqual(self._warned(_Invoice(advances=advance)),
+                             [_words(HEAD, "uae_advance_allocated_unsupported")])
+        with mock.patch.object(routing, "_load_ae_pack", side_effect=OSError("no pack")):
+            self.assertEqual(self._warned(_Invoice()), [_words(HEAD)])
 
 
 class TestPrintFromTheCopy(unittest.TestCase):
@@ -165,11 +274,55 @@ class TestPrintFromTheCopy(unittest.TestCase):
                   json.dumps({**good, "seller": ["a"]}), json.dumps({**good, "buyer": {"vat_number": "1"}}),
                   json.dumps({**good, "seller": {**good["seller"], "address": {"city": 5}}}),
                   json.dumps({**good, "rounds_tax_per_row": 0}), json.dumps({k: v for k, v in good.items()
-                                                                          if k != "rounds_tax_per_row"}), 7]
+                                                                          if k != "rounds_tax_per_row"}), 7,
+                  # #1161 review Low 3 and Low 5: a text that is not one, a version that is not the integer 1,
+                  # a supplier outside the UAE, a copy over the size limit, and nesting too deep to read.
+                  json.dumps({**good, "seller": {**good["seller"], "name": 5}}),
+                  json.dumps({**good, "buyer": {**good["buyer"], "name_ar": ["x"]}}),
+                  json.dumps({**good, "version": True}), json.dumps({**good, "version": 1.0}),
+                  json.dumps({**good, "seller": {**good["seller"], "country_code": "SA"}}),
+                  json.dumps({**good, "seller": {**good["seller"], "name": "x" * parties.MAX_CHARS}}),
+                  "[" * 30000 + "]" * 30000]
         for value in broken:
             with self.subTest(value=value):
                 self.assertEqual(self._codes(_posted(**{F: value})), (parties.MISSING,))
         self.assertEqual(self._codes(_posted()), (parties.MISSING,), "posted before the copy existed")
+        self.assertIs(parties.stored_rounding(_posted(**{F: ""})), True)
+        with self.assertRaises(ValueError):  # the router refused it before it asks (with_fixed_parties)
+            parties.stored_rounding(_posted(**{F: "not json"}))
+
+    def test_a_draft_warned_of_a_party_detail_is_refused_at_print_with_the_same_code(self):
+        for site, changes, code in ((_Site(trn="12345"), {}, "uae_supplier_trn_invalid"),
+                                    (_Site(), {"company_address": None}, "uae_supplier_details_missing"),
+                                    (_Site(), {"customer_address": None}, "uae_buyer_details_missing")):
+            with self.subTest(code=code):
+                doc = _posted(**changes)
+                self.assertEqual(parties.print_refusals(site, doc), [code])
+                setattr(doc, F, parties.party_copy(site, doc))
+                self.assertIn(code, self._codes(doc, site))
+        self.assertEqual(parties.print_refusals(_Site(), _posted()), [])
+
+    def test_without_a_customer_address_on_the_invoice_no_address_is_copied_and_the_print_refuses(self):
+        # #1161 review Low 2: the print's rights check reads the customer's primary address of the day, so the
+        # copy never holds one; it holds only the address the invoice names.
+        site, engine = _Moved(), print_tests._Engine()
+        engine.get_doc, engine.db.get_single_value = site.get_doc, site.db.get_single_value  # rounding off
+        doc = print_tests.TestPostingComparesTheRateOnceTheFileIsReviewed._invoice(None, customer_address=None)
+        facts.check_before_posting(doc, frappe_module=engine)
+        self.assertNotIn(("Address", "OLD"), site.read, "the primary address is not read at posting")
+        self.assertNotIn("address", parties.stored_parties(doc)[1])
+        doc.docstatus = 1
+        for reader in (_Moved(), _Moved(primary="NEW", denied="OLD")):
+            with self.subTest(primary=reader.primary, denied=reader.denied):
+                self.assertIn("uae_buyer_details_missing", self._codes(doc, reader))
+        with self.assertRaises(InvoiceReadRefused):  # the primary address of the day, read with the reader's rights
+            print_page(doc, frappe_module=_Moved(primary="NEW", denied="NEW"))
+        named = print_tests.TestPostingComparesTheRateOnceTheFileIsReviewed._invoice(None)  # customer_address "BUYER"
+        facts.check_before_posting(named, frappe_module=engine)
+        named.docstatus = 1
+        self.assertIn("BUYER street", print_page(named, frappe_module=_Moved(denied="OLD")))
+        with self.assertRaises(InvoiceReadRefused):
+            print_page(named, frappe_module=_Moved(denied="BUYER"))
 
     def test_a_reader_who_may_not_read_a_record_is_refused_although_the_copy_has_it(self):
         doc = self._posted_on(_Site())
@@ -202,15 +355,16 @@ class TestFieldAndPatch(unittest.TestCase):
         self.assertEqual((row["fieldtype"], row["hidden"], row["read_only"], row["no_copy"], row["allow_on_submit"],
                           row["print_hide"], row["default"]), ("Long Text", 1, 1, 1, 0, 1, None))
         group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
-        for key in (facts.LABEL_KEYS[F], parties.MISSING, parties.NOT_READABLE):
+        for key in (facts.LABEL_KEYS[F], parties.MISSING, parties.NOT_READABLE, parties.TOO_LONG):
             with self.subTest(key=key):
                 self.assertIs(group[key]["reviewed"], False)
                 self.assertTrue(group[key]["ar"].strip() and group[key]["en"].strip())
 
     def test_a_site_without_the_field_cannot_post_a_uae_invoice(self):
         with self.assertRaises(_Refused) as caught:
-            facts.check_before_posting(_Invoice(installed=facts.INSTALLED_FIELDS[:-1], **ANSWERED),
-                                       frappe_module=_Engine())
+            # Named, not sliced: the test turns red if the field leaves INSTALLED_FIELDS (#1161 review Low 3).
+            facts.check_before_posting(_Invoice(installed=tuple(f for f in facts.INSTALLED_FIELDS if f != F),
+                                                **ANSWERED), frappe_module=_Engine())
         self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_invoice_facts_not_installed"][1])
 
     def test_its_own_patch_runs_at_migration_and_names_its_repair(self):

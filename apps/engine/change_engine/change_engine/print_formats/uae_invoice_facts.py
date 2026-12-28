@@ -325,7 +325,9 @@ def print_blockers(doc: Any) -> list[str]:
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting); and, in the
+    posted but its UAE print would be refused for good (the fields lock after posting). Extended by
+    #1161 review M1, with no founder's word yet, to the supplier and buyer details the copy of the
+    parties fixes at posting (``party_facts.print_refusals``). And, in the
     same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
     review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
@@ -333,11 +335,16 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
+    try:  # the party details the copy fixes at posting (#1161 review M1; ``uae_party_facts``)
+        parties: list[str] | None = party_facts.print_refusals(fm, doc)
+    except Exception:  # never stops a save; warned without a reason
+        parties = None
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
-    head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
+    found = [*(codes or []), *(parties or [])]
+    head = ["uae_invoice_posts_but_will_not_print", *found] if found or None in (codes, parties) else []
     warn(fm, head + rate_codes)  # one message per save
 
 

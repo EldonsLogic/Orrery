@@ -59,11 +59,12 @@ class _Engine:
         return ptype == "read" and name not in self.unreadable
 
     def get_doc(self, doctype, name):
-        """The records the posting check copies the parties from (ADR-0142 point 8); any customer exists."""
+        """The records the posting check copies the parties from (ADR-0142 point 8); any customer exists.
+        Every company has a valid TRN: a draft whose UAE page would refuse it is warned (#1161 review M1)."""
         if doctype != "Customer" and (doctype, name) not in self.rows:
             raise LookupError(name)
         return SimpleNamespace(name=name, company_name=name, address_line1=f"{name} street",
-                               country=self.rows.get((doctype, name)))
+                               country=self.rows.get((doctype, name)), tax_id=TRN if doctype == "Company" else None)
 
     @staticmethod
     def throw(message):
@@ -85,6 +86,7 @@ class _Invoice(SimpleNamespace):
     def __init__(self, before=None, installed=facts.INSTALLED_FIELDS, **values):
         base = {"doctype": "Sales Invoice", "docstatus": 0, "company": "Gulf LLC", "customer": "CUST-1",
                 "tax_id": TRN, "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "company_address": "Dubai office",
                 "posting_date": "2026-12-20", "is_return": 0, "is_debit_note": 0, "amended_from": None,
                 **{f: None for f in facts.INSTALLED_FIELDS}}
         super().__init__(**{**base, **values})

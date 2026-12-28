@@ -10,7 +10,9 @@ is computed here (ADR-0031):
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
 * the supplier, the buyer and the per-row tax rounding setting come from the copy made when the
-  invoice was posted (ADR-0142 point 8, ``uae_party_facts``); without one the invoice is refused. The records are still read first, with
+  invoice was posted (ADR-0142 point 8, ``uae_party_facts``); without one the invoice is refused (an
+  invoice reaches this page without one only while its company's country is still the UAE; after a
+  change it takes that country's page from the live records). The records are still read first, with
   the printing user's own rights, by the converter;
 * the TRN pattern comes from the AE country pack. The standard VAT rate comes from the one UAE VAT
   file the pack's ``tax.taxCodesRef`` names (Q-945, ADR-0142 point 3; ``uae_vat_rates``), for the
@@ -375,7 +377,7 @@ def render_uae_sales_invoice_html(
     pack = _ae_pack()
     if not _released(pack):
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
-    if stored_parties(doc) is None:  # posted before the copy existed: never read from the records
+    if stored_parties(doc) is None:  # posted before the copy existed: the UAE page is never read from the records
         raise UaeInvoiceNotPrintable([PARTIES_MISSING])
     rates, account_code, vat_row = line_rates(doc, frappe_module)
     if rates is not None:

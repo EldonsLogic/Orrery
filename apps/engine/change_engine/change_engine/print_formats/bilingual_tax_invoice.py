@@ -2014,12 +2014,15 @@ def invoice_parties(
     company_address_doc: Any = None,
     customer_doc: Any = None,
     customer_address_doc: Any = None,
+    primary_address: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The seller and the buyer of ``doc`` as the print shows them, read from the records it links to.
 
     On the engine every record is read with the signed-in user's rights (ERP-025 slice 8); cards given
     as arguments are the caller's (only tests pass them). The UAE posting check copies the same
-    parties (CMP-046, ADR-0142 point 8, ``uae_party_facts``).
+    parties (CMP-046, ADR-0142 point 8, ``uae_party_facts``) with ``primary_address=False``: without a
+    ``customer_address`` on the invoice the customer's primary address is then neither read nor
+    returned, so the copy never holds an address the invoice does not name (party facts review, Low 2).
     """
     user = _reading_user(fm) if fm is not None else ""
 
@@ -2035,8 +2038,8 @@ def invoice_parties(
     if customer_doc is None and customer_id and fm is not None:
         customer_doc = _load_doc_safe(fm, user, "Customer", customer_id)
 
-    cust_addr_name = _get_attr_or_key(doc, "customer_address") or _get_attr_or_key(
-        customer_doc, "customer_primary_address"
+    cust_addr_name = _get_attr_or_key(doc, "customer_address") or (
+        _get_attr_or_key(customer_doc, "customer_primary_address") if primary_address else None
     )
     if customer_address_doc is None and cust_addr_name and fm is not None:
         customer_address_doc = _load_doc_safe(fm, user, "Address", cust_addr_name)

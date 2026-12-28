@@ -1213,6 +1213,14 @@ class TestInvoiceRecordsReadWithTheUsersRights(unittest.TestCase):
         with patch.object(uae.routing, "_load_ae_pack", return_value=uae._pack()):
             self.assertEqual(self._sha_of_print(posted, uae._Site()), self._PINS["uae"])
 
+    def test_a_blank_copy_of_the_parties_changes_no_saudi_or_neutral_print(self):
+        # #1161 review Low 3: every saved invoice holds "" in the UAE copy field (CMP-046, ADR-0142 point 8).
+        for kind in ("ksa", "neutral"):
+            with self.subTest(kind=kind):
+                engine, invoice = self._engine(kind)
+                invoice.custom_uae_party_facts = ""
+                self.assertEqual(self._sha_of_print(invoice, engine), self._PINS[kind])
+
     def test_each_record_the_user_may_not_read_is_refused_in_every_mode(self):
         for kind, mode in (("ksa", "auto"), ("ksa", "zatca_sa"), ("neutral", "auto"),
                            ("neutral", "neutral")):

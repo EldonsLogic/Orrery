@@ -235,7 +235,7 @@ def _made_by_this_run(site: str, db_name: str) -> str:
 # setup gets passwords on its command line); with no header from the process list it prints nothing and ends with 2.
 # The site comes in through the environment, and a line holding this counter's own text (a `sh -c` running it) is not
 # counted, so the check never counts itself.
-_COUNT_LINES_NAMING_SITE = ("awk 'NR==1{ok=1} index($0, ENVIRON[\"S\"]) && !index($0, \"ENVIRON[\"){n++} "
+_COUNT_LINES_NAMING_SITE = ("awk 'NR==1{ok=1} index(tolower($0), tolower(ENVIRON[\"S\"])) && !index($0, \"ENVIRON[\"){n++} "
                             "END{if(!ok) exit 2; print n+0}'")
 
 
@@ -269,7 +269,7 @@ def _check_it_ended(site: str, compose_project: Optional[str], service: str) -> 
     return (f"a step timed out, and its program {where} may still be running. Before anything is "
             f"finished or removed, check that it has ended: this read-only command, run where this script ran (not "
             f"inside the engine container), must print exactly 0: "
-            f"{still_running_check(site, compose_project, service)} . An error, no output or a larger number proves "
+            f"{still_running_check(site, compose_project, service)} (end of the command). An error, no output or a larger number proves "
             f"nothing: wait, run it again, and do nothing else until it prints 0 (run book adapter-recovery-required, "
             f"case: the setup script stopped, step 4); then ")
 

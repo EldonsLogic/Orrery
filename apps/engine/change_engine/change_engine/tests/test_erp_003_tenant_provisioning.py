@@ -40,6 +40,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from provision_tenant_site import (  # noqa: E402
     DEFAULT_IN_SCOPE_APPS,
     INDEX_SYNC_PY,
+    _COUNT_LINES_NAMING_SITE,
     LEDGER_SETTINGS,
     LOOK_BEFORE_CREATE_PY,
     LEDGER_SETTINGS_PY,
@@ -1436,7 +1437,7 @@ class TestLookBeforeCreate(unittest.TestCase):
                 self.assertTrue(advice, error)
                 self.assertLess(check, min(advice), error)
                 self.assertIn("run where this script ran (not inside the engine container)", error)
-                command = error.split("must print exactly 0: ", 1)[1].split(" . An error", 1)[0]
+                command = error.split("must print exactly 0: ", 1)[1].split(" (end of the command). An error", 1)[0]
                 self.assertEqual(command, still_running_check("t-cairo.localhost", "platform-test", "engine"))
                 self.assertIn("label=com.docker.compose.project=platform-test", command)
                 self.assertIn("label=com.docker.compose.service=engine", command)
@@ -1488,13 +1489,16 @@ class TestLookBeforeCreate(unittest.TestCase):
                 os.chmod(stub / name, 0o755)
             log = stub / "calls.log"
             setup = "1 bench new-site t-cairo.localhost --db-root-password dummy-s3cret\n2 python -c x t-cairo.localhost"
-            for project in ("platform-test", None):
-                command = still_running_check("t-cairo.localhost", project, "engine")
+            as_printed = [(p, still_running_check("t-cairo.localhost", p, "engine")) for p in ("platform-test", None)]
+            # the run book's form, with the name typed by hand in mixed case: a running step is still counted
+            by_hand = [(p, c.replace("S=t-cairo.localhost", "S=T-Cairo.Localhost")) for p, c in as_printed]
+            self.assertNotEqual(as_printed, by_hand)
+            for project, command in as_printed + by_hand:
                 for lines, failing, printed, code in (("1 gunicorn --bind 0.0.0.0:8000", "", "0\n", 0),
                                                       (setup, "", "2\n", 0),
                                                       ("1 python -c x t-other.localhost", "", "0\n", 0),
                                                       ("", "1", "", 2)):
-                    with self.subTest(project=project, lines=lines, failing=bool(failing)):
+                    with self.subTest(command=command, lines=lines, failing=bool(failing)):
                         done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=60,
                                               env={"PATH": f"{stub}{os.pathsep}{os.environ['PATH']}",
                                                    "STUB_LINES": lines, "STUB_FAIL": failing, "STUB_LOG": str(log)})
@@ -1505,6 +1509,8 @@ class TestLookBeforeCreate(unittest.TestCase):
                           "--filter label=com.docker.compose.service=engine", calls)
             self.assertIn("top c0ffee -ww -eo pid,args", calls)
             self.assertIn("\n-ww -eo pid,args", "\n" + calls)  # the local form
+        runbook = Path(__file__).resolve().parents[5] / "docs/runbooks/adapter-recovery-required.md"
+        self.assertIn(_COUNT_LINES_NAMING_SITE, runbook.read_text(encoding="utf-8"))  # the same counter in both
 
     def test_the_local_check_runs_on_the_real_process_list_and_never_counts_itself(self):
         """Without a compose project the steps run on this computer: the check reads the real `ps`, run through

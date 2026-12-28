@@ -5,8 +5,9 @@ chat (`reports/run.py`), a report drafted and saved there (`reports/save.py`), t
 A role gives a right to a figure only if it covers the whole company, is named by the metric and may read every record
 type the figure counts (`MetricDef.records`). One role has to hold all of it: rights are never added up. Every figure
 covers the whole company, the metric layer cannot narrow one, and nothing says which fields it is counted from, so one
-hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). The setup is the live
-one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
+hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). A value that the tool
+calls keep back because it is made through a link to a hidden record (ADR-0153 item 14) counts as one. The setup is the
+live one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -24,11 +25,16 @@ def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
     hidden = sorted(r["id"] for r in held) != sorted(person.role_ids) or any(
         _hides(r["id"], p, entities) for r in held for p in r["permissions"])
     asked = [r for r in held if not chat or r.get("canUseChatActions", True) is True]
+    hidden = hidden or _told_by_a_link(asked, setup["roles"], entities)
     whole = {r["id"]: r["scope"] == COMPANY for r in asked}
     giving = [] if hidden else [r for r in asked if whole[r["id"]]]
-    reads = frozenset((r["id"], p["entity"]) for r in giving for p in r["permissions"]
-                      if isinstance(p["actions"], list) and "read" in p["actions"])
-    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=reads), whole
+    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=_reads(giving)), whole
+
+
+def _reads(roles: list) -> frozenset:
+    """(role, record type) for each record type a role may read."""
+    return frozenset((r["id"], p["entity"]) for r in roles for p in r["permissions"]
+                     if isinstance(p["actions"], list) and "read" in p["actions"])
 
 
 def giving_roles(metric, person) -> frozenset:
@@ -46,6 +52,27 @@ def opens(held: dict, readers) -> bool:
     return bool(mine) and all(mine)
 
 
+def _told_by_a_link(asked: list, roles: list, entities: dict) -> bool:
+    """Is some value made through a link to a record that none of these roles may read, while the plan hides a field of that
+    record or of its rows from anybody? The tool calls hide such a value and all that is made of it (`toolapi/made_of.py`)."""
+    through = {t for e in entities.values() for t in _linked(e)} - {entity for _, entity in _reads(asked)}
+    parts = through | {r["target"] for e in entities.values() if e["id"] in through for r in _tables(e)}
+    return any(p["entity"] in parts and _hides(r["id"], p, entities) for r in roles for p in r["permissions"])
+
+
+def _tables(entity: dict) -> list:
+    return [r for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
+
+
+def _linked(entity: dict) -> set:
+    """The record types that the plan names, by a link, as what one of the values of this record is made of. Its rows are no
+    such record: they come with it, and their rules are its own (`_hides`)."""
+    fields = entity.get("fields") or []
+    made_of = {i for f in fields for i in (f.get("computed") or {}).get("inputs") or ()}
+    links = [*fields, *(r for r in entity.get("relations") or [] if r.get("kind") != "child_table")]
+    return {x.get("target") for x in links if x.get("id") in made_of}
+
+
 def _hides(role: str, permission: dict, entities: dict) -> bool:
     """A field of this record type, of the rows inside it, or of rows inside those to any depth, is kept from the role."""
     if permission.get("hiddenFields"):
@@ -59,5 +86,5 @@ def _hides(role: str, permission: dict, entities: dict) -> bool:
         entity = entities[name]
         if any(f.get("visibleToRoles") and role not in f["visibleToRoles"] for f in entity.get("fields") or []):
             return True
-        ahead += [r["target"] for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
+        ahead += [r["target"] for r in _tables(entity)]
     return False

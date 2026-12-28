@@ -13,7 +13,9 @@ What a caller may search, per source:
   search (`definition_invalid`), never a search without it.
 - the inbox: the caller's own pending approvals (`approval.list_mine`, a read tool with `entity` None), keyed on the
   verified user id; only the approval's `summary` is searched, only id, summary and status are returned, and an
-  approval that is no longer pending is dropped.
+  approval that is no longer pending is dropped. A summary is free text and may hold any figure of the record, so the
+  inbox is left out for whom the tool calls hold back the platform's lists: a caller with a narrower scope than the
+  company, or from whom the plan hides anything (ADR-0153 item 7).
 Every entity row returned is passed through OPR-026 `filter_result`; an inbox row is not, and keeps instead only the
 fixed allow-list of id, summary and status, each a string. Then salary, identity, bank and access fields are dropped
 here again from every row (top-level keys, read for the row's entity) and bidi and zero-width controls removed from
@@ -192,7 +194,14 @@ class SearchService:
         if not isinstance(tool, dict) or tool.get("kind") != "read" or "entity" not in tool \
                 or tool["entity"] is not None or not _caller_roles(tool, role_ids):
             return None
-        return _Plan(INBOX, tool, INBOX_FIELDS)
+        by_role = tool["requires"].get("scopes_by_role")
+        if not isinstance(by_role, dict) or {_scope(by_role.get(r)) for r in _caller_roles(tool, role_ids)} != {Scope("company")}:
+            return None
+        try:
+            hides = any(self._graph.of(role_ids).values())
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise SearchError("definition_invalid") from None
+        return None if hides else _Plan(INBOX, tool, INBOX_FIELDS)
 
     def _plans(self, role_ids: tuple, sources) -> list:
         entities = sorted({d["entity"] for d in self.defs.values()

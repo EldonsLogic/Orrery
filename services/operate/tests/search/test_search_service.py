@@ -30,7 +30,8 @@ EMPLOYEE_LIST = {
     "field_access": {"hidden_by_role": {"manager": ["department", "private_note"], "hr": ["private_note"],
                                         "rep": ["private_note"]}, "read_only_by_role": {}}}
 SLIP_LIST = {**copy.deepcopy(EMPLOYEE_LIST), "name": "salary_slip.list", "entity": "salary_slip"}
-INBOX_DEF = {"name": "approval.list_mine", "kind": "read", "entity": None, "requires": {"roles": ["hr", "manager"]},
+INBOX_DEF = {"name": "approval.list_mine", "kind": "read", "entity": None,
+             "requires": {"roles": ["hr", "manager"], "scopes_by_role": {"hr": {"type": "company"}, "manager": {"type": "company"}}},
              "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": {"type": "object"}}}}}
 SARA = {"id": "EMP-7", "version": 1, "employee_name": "سارة أحمد", "department": "Sales", "basic_salary": 18500,
         "salary_band": "Gold", "iqama_number": "2345678901", "bank_account_no": "SA0380000000608010167519",

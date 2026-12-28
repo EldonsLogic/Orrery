@@ -33,7 +33,7 @@ Plan ID: CMP-047.
 - The event says to the company that an urgent or emergency change happened. What a screen shows of it is not decided here.
 - [CMP-054](../PLAN.md) provides the real side: the record read (`PackFiles.get_record`, after its signature was checked), the outbox in the pin's transaction with a race test, and `EmergencyRollback` for the publishing workflow. Its row also has the call that raises `minIndexSeq` after each new index (ADR-0071 section 1.6): today a founder raises it, and nothing calls it by itself.
 - CMP-044 connects the loader to `PinSource`.
-- events.md goes from 0.10.0 to 0.12.0; 0.11.0 comes with PR #1098. 0.7.0 was kept for this record, but main reached 0.10.0 first, so 0.7.0 stays unused.
+- events.md goes from 0.11.0 (PR #1098) to 0.12.0. 0.7.0 was kept for this record, but main reached 0.10.0 first, so 0.7.0 stays unused.
 
 ## Supersedes
 None. It fills in ADR-0071 sections 4 and 5 and [ADR-0093](ADR-0093-tenant-upgrade-scheduling.md) section 6.

@@ -572,6 +572,19 @@ class MethodTests(EngineCase):
         self.assertEqual(self.levels, [20])  # INFO: the default ERROR level would drop the outcome line
         self.assertEqual(list(self.db.rows), ["00112233445566778899aabbccddeeff"])  # only the nonce was committed
 
+    def test_the_whitelisted_wrapper_returns_the_method_answer(self):
+        """#1157 N3: the engine dispatches the thin wrapper in `endpoints`, which imports the hook when called."""
+        from change_engine.api import endpoints
+
+        self.accepted()
+        self.assertIsNot(endpoints.render_document_pdf_as_member, hook.render_document_pdf_as_member)
+        response = endpoints.render_document_pdf_as_member()
+        self.assertIsNotNone(response)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_data(), b'{"code": "other"}')
+        self.assertEqual(self.frappe.session.user, "Guest")
+        self.assertEqual([entry["outcome"] for entry in self.logs], ["other"])
+
     def test_without_an_accepted_proof_or_with_a_switched_user(self):
         with self.assertRaises(NotFound):
             hook.render_document_pdf_as_member()

@@ -5,8 +5,11 @@ Runs inside the pinned bench through the CE-SEC-005 live connection (`RealBenchT
 suite cannot (contracts/document-routes.md section 4): that the engine passes the method's own response object
 through with no framework wrapper, exactly one `Content-Length` and no `Transfer-Encoding`, and closes right after
 the last byte; that the spent-proof table, the install step and both scheduled jobs exist on a fresh site; that a
-proof sent many times at once is accepted exactly once; and that a refusal is the bare 404 and is alerted in the log.
-A random key is written into this site's configuration for the run and removed at the end; nothing else is changed.
+proof sent many times at once is accepted exactly once, the others alerted as a replay (`nonce`, not `nonce_store`);
+that a refusal is the bare 404 and is alerted in the log; and that an `act_as_keys` entry in the file every site of the
+bench shares refuses a proof the site's own key would accept (`key_config`).
+A random key is written into this site's configuration for the run and removed at the end. test_06 also puts an entry
+with another random key into the shared file for one request and removes it again; nothing else is changed.
 """
 from __future__ import annotations
 
@@ -105,6 +108,32 @@ class TestErp025ActAsRealBench(RealBenchTestCase):
     def values(lines, name):
         return [line.split(":", 1)[1].strip() for line in lines if line.split(":", 1)[0].strip().lower() == name.lower()]
 
+    @staticmethod
+    def alert_log():
+        return os.path.abspath(frappe.get_site_path("logs", "act_as_alert.log"))
+
+    def alert_text_since(self, offset):
+        with open(self.alert_log(), encoding="utf-8") as handle:
+            handle.seek(offset)
+            return handle.read()
+
+    def log_offset(self):
+        log = self.alert_log()
+        return os.path.getsize(log) if os.path.exists(log) else 0
+
+    @staticmethod
+    def write_shared(update):
+        """Change the shared configuration file in place (temporary file and rename, as the engine writes it)."""
+        path = os.path.join(frappe.local.sites_path, "common_site_config.json")
+        with open(path, encoding="utf-8") as handle:
+            conf = json.load(handle)
+        update(conf)
+        temp = f"{path}.{os.getpid()}.act_as.tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(conf, handle, indent=1, sort_keys=True)
+        os.chmod(temp, os.stat(path).st_mode & 0o777)
+        os.replace(temp, path)
+
     def nonce_rows(self, nonce):
         frappe.db.rollback()
         return frappe.db.sql(f"SELECT COUNT(*) FROM `{NONCE_TABLE}` WHERE nonce = %s", (nonce,))[0][0]
@@ -143,12 +172,16 @@ class TestErp025ActAsRealBench(RealBenchTestCase):
 
     def test_03_same_proof_many_times_at_once_is_accepted_once(self):
         header, nonce = self.mint()
+        before = self.log_offset()
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(lambda _: self.raw(header), range(8)))
         statuses = sorted(r[0] for r in results)
         self.assertEqual(statuses.count("HTTP/1.1 200 OK"), 1, statuses)
         self.assertEqual(statuses.count("HTTP/1.1 404 NOT FOUND"), 7, statuses)
         self.assertEqual(self.nonce_rows(nonce), 1)
+        text = self.alert_text_since(before)  # one line per reason and minute: the label, not the count
+        self.assertIn('"reason": "nonce"', text)  # the database said the key is taken (MariaDB 1062)
+        self.assertNotIn('"reason": "nonce_store"', text)
 
     def test_04_refusals_are_the_bare_404_and_alerted(self):
         log = os.path.abspath(frappe.get_site_path("logs", "act_as_alert.log"))
@@ -185,6 +218,26 @@ class TestErp025ActAsRealBench(RealBenchTestCase):
         finally:
             frappe.db.set_value("User", self.user, "enabled", 1)
             frappe.db.commit()
+
+    def test_06_a_key_in_the_shared_file_refuses_every_proof(self):
+        shared_path = os.path.join(frappe.local.sites_path, "common_site_config.json")
+        with open(shared_path, encoding="utf-8") as handle:
+            self.assertNotIn(act_as.CONF_KEY, json.load(handle), "the bench starts without a shared key")
+        self.addCleanup(self.write_shared, lambda conf: conf.pop(act_as.CONF_KEY, None))
+        other = {"current": {"id": "shared-1", "key": secrets.token_bytes(32).hex()}}
+        self.write_shared(lambda conf: conf.__setitem__(act_as.CONF_KEY, other))
+        before = self.log_offset()
+        header, nonce = self.mint()  # stamped with this site's own key, which alone would be accepted
+        status, _, body, _ = self.raw(header)
+        self.assertTrue(status.startswith("HTTP/1.1 404"), status)
+        self.assertEqual(body, b"Not Found")
+        self.assertEqual(self.nonce_rows(nonce), 0)  # refused before the nonce is spent
+        self.assertIn('"reason": "key_config"', self.alert_text_since(before))
+        self.write_shared(lambda conf: conf.pop(act_as.CONF_KEY, None))
+        header, nonce = self.mint()
+        status, _, body, _ = self.raw(header)
+        self.assertEqual(status, "HTTP/1.1 200 OK", body[:200])  # the shared entry alone caused the refusal
+        self.assertEqual(self.nonce_rows(nonce), 1)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,10 @@ class SimulatedPermissionError(PermissionError):
     """Equivalent to frappe.PermissionError for T36 and DocPerm checks."""
 
 
+class SimulatedIncorrectSitePath(RuntimeError):
+    """Equivalent to frappe.IncorrectSitePath: the site has no folder, so it does not exist (ERP-022)."""
+
+
 class SimulatedColumnDesc(dict):
     def __init__(self, name: str, type: str, default: Any = None, index: int = 0, unique: int = 0) -> None:
         super().__init__(name=name, type=type, default=default, index=int(bool(index)), unique=int(bool(unique)))
@@ -724,11 +728,33 @@ class SimulatedFrappeDB:
             if q_upper.startswith("INSERT INTO"):
                 tbl, columns = re.match(r"INSERT INTO `([^`]+)` \(([^)]+)\)", q, flags=re.IGNORECASE).groups()
                 row = dict(zip([c.strip() for c in columns.split(",")], p, strict=True))
-                site.rows[tbl][row["name"]] = row
+                rows = site.rows[tbl]
+                # As MariaDB: a clash on the primary key `name` (checked first) or on uq_site_policy (site_id,
+                # policy_id) updates only the listed columns of the row it hit; a plain INSERT that clashes fails.
+                hit = rows.get(row["name"])
+                if hit is None and tbl == "tabChange Engine Policy":
+                    hit = next((r for r in rows.values()
+                                if (r["site_id"], r["policy_id"]) == (row["site_id"], row["policy_id"])), None)
+                if hit is None:
+                    rows[row["name"]] = row
+                elif "ON DUPLICATE KEY UPDATE" in q_upper:
+                    for col, src in re.findall(r"(\w+) = VALUES\((\w+)\)", q):
+                        hit[col] = row[src]
+                else:
+                    raise RuntimeError(f"(1062, \"Duplicate entry '{row['name']}' for key 'PRIMARY'\")")
                 return ()
             if "WHERE SITE_ID = %S AND POLICY_ID = %S" in q_upper:
                 return [copy.deepcopy(r) for r in site.rows["tabChange Engine Policy"].values()
                         if (r["site_id"], r["policy_id"]) == p]
+            if q_upper.startswith("SELECT SITE_ID, COUNT(*)"):  # ERP-022: rows under other site ids (a moved site)
+                own, *rest = p
+                doctype = rest.pop(0) if "AND DOCTYPE = %S" in q_upper else None
+                policy_id = rest.pop(0) if "AND POLICY_ID = %S" in q_upper else None
+                counts: dict[str, int] = {}
+                for r in site.rows.get("tabChange Engine Policy", {}).values():
+                    if r["site_id"] != own and doctype in (None, r["doctype"]) and policy_id in (None, r["policy_id"]):
+                        counts[r["site_id"]] = counts.get(r["site_id"], 0) + 1
+                return [{"site_id": k, "n": n} if as_dict else (k, n) for k, n in sorted(counts.items())]
 
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)
@@ -857,6 +883,7 @@ class SimulatedFrappeRuntime:
     """Thread/instance-local Frappe runtime simulator supporting multi-site isolation."""
 
     PermissionError = SimulatedPermissionError
+    IncorrectSitePath = SimulatedIncorrectSitePath
 
     def __init__(self) -> None:
         self.sites: dict[str, SimulatedSiteDB] = {}
@@ -866,8 +893,10 @@ class SimulatedFrappeRuntime:
 
     def current_site_db(self) -> SimulatedSiteDB:
         site_name = self.local.site
-        if not site_name or site_name not in self.sites:
+        if not site_name:
             raise RuntimeError(f"Unknown or unconnected site: {site_name}")
+        if site_name not in self.sites:  # as the engine: a site with no folder does not exist
+            raise SimulatedIncorrectSitePath(f"Unknown or unconnected site: {site_name}")
         return self.sites[site_name]
 
     def ensure_site(self, site_name: str) -> SimulatedSiteDB:
@@ -882,7 +911,7 @@ class SimulatedFrappeRuntime:
         if site:
             self.local.site = site
         if self.local.site not in self.sites:
-            raise RuntimeError(f"Site not initialized: {self.local.site}")
+            raise SimulatedIncorrectSitePath(f"Site not initialized: {self.local.site}")
 
     def destroy(self) -> None:
         self.local.site = None

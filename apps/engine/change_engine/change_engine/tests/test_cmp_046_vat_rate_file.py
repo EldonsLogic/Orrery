@@ -160,6 +160,21 @@ class TestTheRealFile(unittest.TestCase):
         self.assertIs(acct.PINNED_ACCOUNT_FILE[2], account["reviewed"])
         self.assertIs(vat.pinned_signed(), False)
 
+    def test_no_signature_while_the_notes_items_of_adr_0178_are_open(self):
+        # Review M1 and M2 on #1111: once the rate pin says signed, a UAE credit or debit note posts
+        # with its VAT judged on the rate table only. Read raw, so a changed or half-signed file still
+        # reaches this message instead of raising first.
+        raw = json.loads(REAL.read_text(encoding="utf-8"))
+        state = {"file status": raw.get("status"), "file review": raw.get("review"),
+                 "rate pin signed": vat.PINNED_FILES["AE"][2], "pin read as signed": vat.pinned_signed()}
+        self.assertEqual(state, {"file status": "draft", "file review": "unreviewed", "rate pin signed": False,
+                                 "pin read as signed": False},
+                         "The UAE VAT rate file may not be signed while ADR-0178 lists OPEN items for credit "
+                         "and debit notes: OPEN 1, a note's VAT is not compared with its original invoice's; "
+                         "OPEN 2, a note's amounts, quantities, currency and exchange rate are not compared "
+                         "with its original's, and earlier notes are not added up. Settle them first (built, or "
+                         "accepted in a decision record), then remove this test in that same PR.")
+
     def test_signed_as_it_stands_the_unverified_label_alone_gives_no_rate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = signed_vat_copy(Path(folder), verified=False)

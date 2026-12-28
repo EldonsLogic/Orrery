@@ -6,51 +6,54 @@ import { createFakePort } from './port';
 import type { Me, PackDraft } from './types';
 
 const d = (id: string) => fixtureDrafts.find((x) => x.id === id) as PackDraft;
-const founder: Me = { staffId: 'staff-fixture-1', roles: ['founder'] };
-const nobody: Me = { staffId: 'staff-fixture-5', roles: [] };
+const founder: Me = { staffId: 'staff-fixture-1' };
+const FOUNDER = { ...founder, roles: ['founder' as const] };
 
 describe('pack publish model', () => {
   it('offers a sign-off only for the user\'s own open role, and says why not otherwise', () => {
     const s = slots(d('PD-sample-sa-240'), founder);
     expect(s.find((x) => x.role === 'founder')).toMatchObject({ canSign: true, why: null });
     expect(s.find((x) => x.role === 'market_accountant')).toMatchObject({ canSign: false, why: 'signed' });
-    expect(slots(d('PD-sample-eg-311'), nobody).every((x) => !x.canSign && x.why === 'not_your_role')).toBe(true);
+    expect(slots({ ...d('PD-sample-eg-311'), myRole: null }, founder).every((x) => !x.canSign && x.why === 'not_your_role')).toBe(true);
     expect(slots(d('PD-sample-qa-120'), founder).every((x) => !x.canSign)).toBe(true);
   });
   it('never offers a second sign-off to a person who already signed', () => {
-    const both: Me = { staffId: 'staff-sample-acc-1', roles: ['founder', 'market_accountant'] };
+    const both: Me = { staffId: 'staff-sample-acc-1' };
     expect(slots(d('PD-sample-sa-240'), both).find((x) => x.role === 'founder')).toMatchObject({ canSign: false, why: 'same_person' });
   });
   it('allows publish only with both roles, two people, and the user as one signer', () => {
     expect(publishState(d('PD-sample-sa-240'), founder)).toEqual({ enabled: false, reason: 'missing_signoff' });
     const ready = d('PD-sample-ae-190');
-    expect(publishState(ready, { staffId: 'staff-sample-fnd-2', roles: ['founder'] })).toEqual({ enabled: true });
+    expect(publishState(ready, { staffId: 'staff-sample-fnd-2' })).toEqual({ enabled: true });
     expect(publishState(ready, founder)).toEqual({ enabled: false, reason: 'not_signer' });
     const same = { ...ready, signOffs: ready.signOffs.map((s) => ({ ...s, signerId: 'x' })) };
     expect(publishState(same, founder)).toEqual({ enabled: false, reason: 'same_person' });
     expect(publishState(d('PD-sample-qa-120'), founder)).toEqual({ enabled: false, reason: 'published' });
     expect(stageOf(ready)).toBe('ready');
+    const gone = { ...ready, status: 'withdrawn' as const };
+    expect(publishState(gone, { staffId: 'staff-sample-fnd-2' })).toEqual({ enabled: false, reason: 'withdrawn' });
+    expect(stageOf(gone)).toBe('withdrawn');
   });
 });
 
 describe('fake port', () => {
   it('walks sign, sign, publish with two different people', async () => {
-    const draftId = 'PD-sample-eg-311';
-    const f = createFakePort(founder);
-    expect(await f.signOff(draftId, 'founder')).toEqual({ ok: true });
-    expect(await f.publish(draftId)).toEqual({ ok: false, code: 'PP-012' });
-    expect(await f.signOff(draftId, 'market_accountant')).toEqual({ ok: false, code: 'PP-010' });
+    const eg = d('PD-sample-eg-311');
+    const f = createFakePort(FOUNDER);
+    expect(await f.signOff(eg, 'founder', '')).toEqual({ ok: true });
+    expect(await f.publish(eg, '')).toEqual({ ok: false, code: 'PP-012' });
+    expect(await f.signOff(eg, 'market_accountant', '')).toEqual({ ok: false, code: 'PP-010' });
     expect((await f.list()).ok).toBe(true);
   });
   it('refuses the same person twice and unknown drafts', async () => {
     const both = createFakePort({ staffId: 's1', roles: ['founder', 'market_accountant'] });
-    expect(await both.signOff('PD-sample-eg-311', 'founder')).toEqual({ ok: true });
-    expect(await both.signOff('PD-sample-eg-311', 'market_accountant')).toEqual({ ok: false, code: 'PP-011' });
-    expect(await both.publish('missing')).toEqual({ ok: false, code: 'PP-020' });
+    expect(await both.signOff(d('PD-sample-eg-311'), 'founder', '')).toEqual({ ok: true });
+    expect(await both.signOff(d('PD-sample-eg-311'), 'market_accountant', '')).toEqual({ ok: false, code: 'PP-011' });
+    expect(await both.publish({ ...d('PD-sample-eg-311'), id: 'missing' }, '')).toEqual({ ok: false, code: 'PP-020' });
   });
   it('publishes a fully signed draft', async () => {
     const p = createFakePort({ staffId: 'staff-sample-fnd-2', roles: ['founder'] });
-    expect(await p.publish('PD-sample-ae-190')).toEqual({ ok: true });
+    expect(await p.publish(d('PD-sample-ae-190'), '')).toEqual({ ok: true });
     const r = await p.list();
     expect(r.ok && r.drafts.find((x) => x.id === 'PD-sample-ae-190')?.status).toBe('published');
   });
@@ -59,7 +62,7 @@ describe('fake port', () => {
 const ENGINE = new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i'); // the engine stays invisible (ADR-0016)
 
 describe('messages', () => {
-  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-030', 'PP-031', 'other'];
+  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-030', 'PP-031', 'PP-016', 'PP-017', 'PP-024', 'PP-025', 'PP-032', 'PP-041', 'step_up_failed', 'step_up_locked', 'other'];
   it.each(['en', 'ar'] as const)('has a plain sentence for every error code in %s, with no code or engine name', (l) => {
     const e = messages[l].console.packs.errors as Record<string, string>;
     for (const c of codes) {
@@ -85,22 +88,22 @@ const stub = (r: unknown): PackPublishPort => ({
 describe('performAction', () => {
   it('returns the refusal code of the port as an error outcome, for sign-off and publish', async () => {
     const refusal = { ok: false, code: 'PP-012' };
-    expect(await performAction(stub(refusal), 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'PP-012' });
-    expect(await performAction(stub(refusal), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'PP-012' });
+    expect(await performAction(stub(refusal), fixtureDrafts[0], { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'PP-012' });
+    expect(await performAction(stub(refusal), fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'error', code: 'PP-012' });
   });
   it('turns a thrown or rejected call into the "unavailable" error, never a success', async () => {
     const boom: PackPublishPort = { list: async () => ({ ok: false, code: 'x' }), signOff: async () => { throw new Error('down'); }, publish: () => Promise.reject(new Error('down')) };
-    expect(await performAction(boom, 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'unavailable' });
-    expect(await performAction(boom, 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(boom, fixtureDrafts[0], { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(boom, fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
   });
   it('treats anything but an explicit ok as a refusal (fails closed)', async () => {
-    expect(await performAction(stub(undefined), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
-    expect(await performAction(stub({ ok: 'yes' }), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(stub(undefined), fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(stub({ ok: 'yes' }), fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
   });
   it('a success is its own outcome kind, so an error code can never look like one', async () => {
-    expect(await performAction(stub({ ok: true }), 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'signed' });
-    expect(await performAction(stub({ ok: true }), 'd1', { kind: 'publish' })).toEqual({ kind: 'published' });
-    expect(await performAction(stub({ ok: false, code: 'signed' }), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'signed' });
+    expect(await performAction(stub({ ok: true }), fixtureDrafts[0], { kind: 'sign', role: 'founder' })).toEqual({ kind: 'signed' });
+    expect(await performAction(stub({ ok: true }), fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'published' });
+    expect(await performAction(stub({ ok: false, code: 'signed' }), fixtureDrafts[0], { kind: 'publish' })).toEqual({ kind: 'error', code: 'signed' });
   });
 });
 
@@ -117,10 +120,10 @@ describe('outcomeMessageKey', () => {
 describe('fake port sample signer names', () => {
   it('does not put English words in a signer name', async () => {
     const f = createFakePort({ staffId: 'staff-fixture-9', roles: ['founder'] });
-    expect(await f.signOff('PD-sample-sa-240', 'founder')).toEqual({ ok: true });
+    expect(await f.signOff(d('PD-sample-sa-240'), 'founder', '')).toEqual({ ok: true });
     const r = await f.list();
-    const d = r.ok ? r.drafts.find((x) => x.id === 'PD-sample-sa-240') : undefined;
-    expect(d?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
+    const signed = r.ok ? r.drafts.find((x) => x.id === 'PD-sample-sa-240') : undefined;
+    expect(signed?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
   });
 });
 
@@ -134,7 +137,7 @@ function confirmHarness(port: PackPublishPort, pending: PendingAction | null = {
   const log: string[] = [];
   const state = { pending, busy: false, outcome: null as Outcome | null };
   const run = () => runConfirm({
-    port, draftId: 'PD-1', pending: state.pending, busy: state.busy, isActive: active,
+    port, draft: fixtureDrafts[0], pending: state.pending, busy: state.busy, isActive: active,
     setBusy: (b) => { state.busy = b; log.push(`busy:${b}`); },
     setPending: (p) => { state.pending = p; log.push('pending:cleared'); },
     setOutcome: (o) => { state.outcome = o; log.push(`outcome:${o.kind}`); },
@@ -162,6 +165,12 @@ describe('confirm click (item 3)', () => {
     expect(h.log).not.toContain('reload');
     const errors = messages[l].console.packs.errors as Record<string, string>;
     expect(errors[outcomeMessageKey('unavailable', errors)]).toBe(errors.unavailable);
+  });
+  it.each(['PP-016', 'PP-020', 'PP-021', 'PP-024', 'PP-025', 'PP-041'])('%s means the list is old or the outcome is not known: it is read again', async (code) => {
+    const h = confirmHarness({ ...okPort(), publish: async () => ({ ok: false, code }) });
+    await h.run();
+    expect(h.state.outcome).toEqual({ kind: 'error', code });
+    expect(h.log.filter((x) => x === 'reload')).toHaveLength(1);
   });
   it('a success reloads once', async () => {
     const h = confirmHarness(okPort());

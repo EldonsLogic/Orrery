@@ -38,3 +38,13 @@ Unknown.
 
 ## Next step
 A different model reviews; then part 2 of 7b (the success path and its real-engine tests), then 7c.
+
+## Fix round 1 of the first review (2026-12-29, claude-code / claude-opus-5.5, effort high as configured; advisor, two calls)
+Cross-lane: not approved yet, asked in #1157 (the index row of `contracts/README.md`, Eldon's folder; the approval above covers writing `contracts/document-routes.md`, not this file)
+- M1: `endpoints.py` no longer imports the hook module at load; a thin method imports it when called, so importing the adapter needs no werkzeug again. The studio step's 3 real-adapter tests run again (studio suite in that step's packages: 5338 passed, 0 skipped). A new test loads the adapter in a fresh process where werkzeug cannot be imported; red on the old head. The MariaDB job's werkzeug install is dropped (its 68 tests pass without it, 37 skip without a database, as before).
+- M2: ADR-0181 (Proposed) lists every changed line of contract 0.2.0 and what it rests on; the contracts index row reads 0.2.0. The decision index needs its row (not edited here).
+- L1, L2: tests for the `0 <` life guard, the nonce spent before the user check, and the hand-back list in the code table; mutants A17, H14 and H33 are red now.
+- L3: the method reached without an accepted proof raises the alert (`request`); the contract and the module text name the refusals that raise none.
+- L4: the module text says the alert is a log line nothing reads yet; a replay (`nonce`) is told apart from a store fault (`nonce_store`).
+- L7: an `act_as_keys` entry in the file every site shares refuses every proof.
+- L6: `resolve_frappe_user` builds the shadow user name before opening the site session again, with an adapter-level test of a missing and a disabled user. L8: the vector path in the docstring. L5: not changed: about 160 cache calls per site per minute is small, a cheaper scan needs a per-site index of held minutes, and only the held-back count is lost after a scheduler stall of over 4 minutes (the first alert of each minute is always sent).

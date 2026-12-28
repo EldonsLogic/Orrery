@@ -4709,8 +4709,10 @@ class FrappeRuntimeBackend:
         if not isinstance(who, dict) or who.get("kind") != "user" or not who.get("id"):
             raise FrappeBackendError("permission_denied", stage="authorize")
 
+        member_ref = str(who["id"])
+        shadow_user_email(member_ref)  # a malformed id fails here, before any site session, as before the helper
         with self._site_session(tenant_id) as (f, _):
-            email = enabled_shadow_user(f.db, str(who["id"]))
+            email = enabled_shadow_user(f.db, member_ref)
         if email is None:
             raise FrappeBackendError("permission_denied", stage="authorize")
         return email

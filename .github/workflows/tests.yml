@@ -714,7 +714,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: pip install "pydantic>=2" "pymysql>=1.1" "werkzeug==3.1.3"
+        run: pip install "pydantic>=2" "pymysql>=1.1"
       - name: Find the MariaDB service container (the restore test runs mariadb-dump inside it)
         run: echo "ERP026_MARIADB_CONTAINER=${{ job.services.mariadb.id }}" >> "$GITHUB_ENV"
       - name: Adapter store, multi-worker, race and tenant binding tests on MariaDB (none may skip)

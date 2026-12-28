@@ -2,7 +2,7 @@
 
 Standard library only, no engine import: it verifies a proof and loads the site's `S09` keys, nothing else. The
 engine hook (`act_as_hook.py`) calls it; the gateway (7e) mints with the same encoding and the shared vector
-(`tests/fixtures/erp_025_act_as_vector.json`) holds both to it byte for byte. No minting code lives here: tests mint.
+(`tests/erp_025_act_as_vector.json`) holds both to it byte for byte. No minting code lives here: tests mint.
 Every refusal raises `Refused` with a reason from `REASONS`, a closed list that is safe to log (it names a check,
 never a value of the proof).
 """
@@ -61,11 +61,13 @@ REASONS = (
     "version",  # item 0 is not the version
     "format",  # an item outside its format
     "key_unknown",  # the key id is not a key of this site
-    "key_config",  # no usable key: missing, damaged, public test key, two keys with one id, clock before rotation
+    "key_config",  # no usable key: missing, damaged, public test key, two keys with one id, clock before rotation,
+    # or an entry in the configuration file every site shares (act_as_hook)
     "principal",  # principal kind is not `human`
     "stamp",  # HMAC differs
     "site", "tenant", "method", "digest", "kind", "time",
-    "nonce",  # spent, or the insert failed (database error, read-only or maintenance mode)
+    "nonce",  # spent: the insert hit the primary key (a replay)
+    "nonce_store",  # the insert could not be made or told apart: database fault, missing table, read-only, maintenance
     "shadow_user",  # missing, disabled, or Administrator or Guest by name
     "switched_user",  # the method saw another user than the one the hook set (engine auth after the hook)
     "error",  # any other fault

@@ -11,8 +11,11 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import pathlib
 import struct
+import subprocess
+import sys
 import types
 import unittest
 from unittest import mock
@@ -177,6 +180,12 @@ class ProofTests(unittest.TestCase):
         self.refused("time", header, now=1798000000 - 6)
         self.refused("time", header, now=1798000030 + 6)
 
+    def test_life_not_above_zero_with_now_inside_the_window(self):
+        """#1157 L1: only the `0 <` guard refuses these; the clock window alone would accept them."""
+        self.refused("time", mint(expires="1798000000"), now=1798000000)  # expires-at equal to issued-at
+        self.refused("time", mint(expires="1797999999"), now=1798000000)  # expires-at before issued-at
+        verify(mint(expires="1798000001"), now=1798000000)  # one second of life is accepted
+
 
 class KeyLoadingTests(unittest.TestCase):
     CUR = {"id": "live-2", "key": bytes(range(1, 33)).hex()}
@@ -214,7 +223,18 @@ class KeyLoadingTests(unittest.TestCase):
             self.assertEqual(caught.exception.reason, "key_config")
 
 
+class DuplicateEntry(Exception):
+    """Shaped like the driver's error for a taken primary key (MariaDB 1062)."""
+
+    def __init__(self):
+        super().__init__(1062, "Duplicate entry for key 'PRIMARY'")
+
+
 class FakeDB:
+    @staticmethod
+    def is_duplicate_entry(exc):  # the engine's own test (frappe.database.mariadb.database)
+        return bool(exc.args) and exc.args[0] == 1062
+
     def __init__(self, calls, users=None):
         self.calls, self.rows, self.fail = calls, {}, None
         self.users = {shadow_user_email(MEMBER): 1} if users is None else users
@@ -235,7 +255,7 @@ class FakeDB:
             raise self.fail
         if query.startswith("INSERT"):
             if values[0] in self.rows:
-                raise RuntimeError("Duplicate entry")
+                raise DuplicateEntry()
             self.pending = (values[0], values[1])
 
     def exists(self, doctype, name):
@@ -288,7 +308,9 @@ class EngineCase(unittest.TestCase):
             setLevel=self.levels.append)
         self.frappe = types.SimpleNamespace(
             local=types.SimpleNamespace(site=SITE, conf=self.conf, request=None), conf=self.conf, session=session, db=self.db,
-            flags=types.SimpleNamespace(read_only=False), set_user=set_user, logger=logger, cache=self.cache)
+            flags=types.SimpleNamespace(read_only=False), set_user=set_user, logger=logger, cache=self.cache,
+            get_common_site_config=lambda: self.shared)
+        self.shared = {}
         patches = [mock.patch.object(hook, "frappe", self.frappe), mock.patch("time.time", return_value=NOW),
                    mock.patch.dict("os.environ", {rg.TOKEN_ENV: TOKEN}),
                    mock.patch("change_engine.adapter.record_events.frappe", self.frappe, create=True)]
@@ -406,6 +428,18 @@ class HookTests(EngineCase):
         self.request(header=[mint(key=bytes.fromhex(VECTOR["key_hex"]))])
         self.refused("key_config")
 
+    def test_key_in_the_file_every_site_shares_is_refused(self):
+        """#1157 L7: a key in the shared file would verify on every site; refused even beside the site's own entry."""
+        self.shared = {"act_as_keys": self.conf["act_as_keys"]}
+        self.request()
+        self.refused("key_config")
+        self.alerts.clear()
+        self.cache.data.clear()
+        self.frappe.get_common_site_config = mock.Mock(side_effect=OSError("unreadable"))
+        self.request()
+        self.refused("error")
+        self.assertEqual(self.db.rows, {})
+
     def test_site_tenant_missing(self):
         del self.conf["tenant_id"]
         self.request()
@@ -437,13 +471,21 @@ class HookTests(EngineCase):
             "read-only flag": lambda: setattr(self.frappe.flags, "read_only", True),
             "maintenance": lambda: self.conf.__setitem__("maintenance_mode", 1),
             "read-only conf": lambda: self.conf.__setitem__("read_only", 1),
+            "missing table": lambda: setattr(self.db, "fail", RuntimeError(1146, "Table doesn't exist")),
+            "duplicate test fails": lambda: (setattr(self.db, "fail", DuplicateEntry()),
+                                             setattr(self.db, "is_duplicate_entry", mock.Mock(side_effect=TypeError))),
         }.items():
             with self.subTest(name):
                 self.setUp()
                 setup()
                 self.request()
-                self.refused("nonce")
+                self.refused("nonce_store")  # #1157 L4: told apart from a replay, same 404
                 self.assertEqual(self.db.rows, {})
+
+    def test_replay_is_its_own_reason(self):
+        self.db.fail = DuplicateEntry()
+        self.request()
+        self.refused("nonce")
 
     def test_shadow_user_missing_disabled_or_reserved(self):
         email = shadow_user_email(MEMBER)
@@ -453,6 +495,13 @@ class HookTests(EngineCase):
                 self.db.users = users
                 self.request()
                 self.refused("shadow_user")
+                # #1157 L2 (H14): the nonce is spent before the user check, so a refused proof cannot be sent again
+                self.assertEqual(self.db.rows, {"00112233445566778899aabbccddeeff": 1798000030})
+                self.db.users = {email: 1}
+                self.alerts.clear()
+                self.cache.data.clear()
+                self.request()
+                self.refused("nonce")
         for reserved in ("Administrator", "Guest"):
             with self.subTest(reserved):
                 self.setUp()
@@ -526,7 +575,9 @@ class MethodTests(EngineCase):
     def test_without_an_accepted_proof_or_with_a_switched_user(self):
         with self.assertRaises(NotFound):
             hook.render_document_pdf_as_member()
-        self.assertEqual(self.alerts, [])
+        self.assertEqual([a["reason"] for a in self.alerts], ["request"])  # #1157 L3: no bare 404 without an alert
+        self.alerts.clear()
+        self.cache.data.clear()
         self.accepted()
         self.frappe.session.user = "Administrator"
         with self.assertRaises(NotFound):
@@ -600,6 +651,11 @@ class CodeTableTests(unittest.TestCase):
         for code in ("document_not_available", "document_request_invalid", "document_kind_unsupported",
                      "statement_rows_may_be_hidden", "document_render_limit", "unreviewed_arabic_label"):
             self.assertIn(code, hand_back)
+            self.assertIn(code, hook.PASSED_ON)  # #1157 L2 (H33): the contract's list is in the table, too
+        # The list's counted parts: the four 422 reader codes and the fourteen `receipt_*` codes of section 3.
+        self.assertIn("the four 422 reader codes, the fourteen `receipt_*` codes", hand_back)
+        self.assertEqual(len([c for c in hook.PASSED_ON if c.startswith("receipt_")]), 14)
+        self.assertEqual(len(hook.PASSED_ON), 4 + 4 + 14 + 2)
 
     def test_kinds_match_the_reader(self):
         from change_engine.print_formats.document_reader import KINDS
@@ -620,6 +676,18 @@ class WiringTests(unittest.TestCase):
         self.assertIn(patch, (PKG / "patches.txt").read_text().split())
         self.assertIn(patch + ".execute", hooks.after_install)
         self.assertNotIn(patch, hooks.never_skip_patches)  # a missing table refuses every proof; no migration stops
+
+    def test_adapter_imports_without_werkzeug(self):
+        """M1 of the #1157 review: services/studio loads the real adapter in a step with no werkzeug installed, and
+        skips its tests when the import fails. A fresh process where any werkzeug import raises must still load it."""
+        code = ("import sys\n"
+                "sys.modules['werkzeug'] = None\n"
+                "import change_engine.adapter, change_engine.adapter.harness, change_engine.api.endpoints\n"
+                "assert callable(change_engine.api.endpoints.render_document_pdf_as_member)\n"
+                "assert 'change_engine.api.act_as_hook' not in sys.modules\n")
+        run = subprocess.run([sys.executable, "-c", code], cwd=str(PKG.parent), capture_output=True, text=True,
+                             timeout=60, env=dict(os.environ, PYTHONPATH=str(PKG.parent)))
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
 
     def test_patch_creates_the_table_with_the_nonce_as_primary_key(self):
         from change_engine.patches import erp_025_create_act_as_nonce_table as patch
@@ -648,6 +716,37 @@ class SharedHelperTests(unittest.TestCase):
                                                                     get_value=lambda d, n, f: 0), MEMBER))
         self.assertIsNone(enabled_shadow_user(types.SimpleNamespace(exists=lambda d, n: False), MEMBER))
         self.assertIsNone(enabled_shadow_user(object(), MEMBER))
+
+    def test_resolve_frappe_user_refuses_a_missing_or_disabled_user(self):
+        """#1157 L6: the adapter path of the shared helper, and a malformed id failing before any site session."""
+        import contextlib
+
+        from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend
+
+        email, sessions = shadow_user_email(MEMBER), []
+        users = {}
+        db = types.SimpleNamespace(exists=lambda d, n: n in users, get_value=lambda d, n, f: users[n])
+
+        @contextlib.contextmanager
+        def site_session(tenant_id):
+            sessions.append(tenant_id)
+            yield types.SimpleNamespace(db=db), None
+
+        backend = FrappeRuntimeBackend.__new__(FrappeRuntimeBackend)
+        backend._site_session = site_session
+        caller = {"onBehalfOf": {"kind": "user", "id": MEMBER}}
+        for state in ({}, {email: 0}):
+            users.clear()
+            users.update(state)
+            with self.subTest(users=state), self.assertRaises(FrappeBackendError) as caught:
+                backend.resolve_frappe_user(TENANT, caller)
+            self.assertEqual(caught.exception.code, "permission_denied")
+        users[email] = 1
+        self.assertEqual(backend.resolve_frappe_user(TENANT, caller), email)
+        sessions.clear()
+        with self.assertRaises(UnicodeEncodeError):
+            backend.resolve_frappe_user(TENANT, {"onBehalfOf": {"kind": "user", "id": "m_\ud800"}})
+        self.assertEqual(sessions, [])
 
     def test_resolve_frappe_user_calls_the_helper(self):
         tree = ast.parse((PKG / "adapter" / "frappe_backend.py").read_text(encoding="utf-8"))

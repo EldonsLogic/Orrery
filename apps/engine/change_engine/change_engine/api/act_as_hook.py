@@ -3,8 +3,13 @@
 `enforce_act_as` is a `before_request` hook for the one method path only. It runs the request checks, the proof
 (`act_as.verify`), spends the nonce in the site's own database, checks the shadow user through the shared helper and
 then sets that user. Every refusal is the route guard's bare 404, and every refusal after a valid internal token
-raises the operations alert. `render_document_pdf_as_member` answers only the contract's 200 refusal form; until 7c's
-lease store exists it answers `other` to every request (contracts/document-routes.md section 4).
+raises the operations alert, as does the method reached without an accepted proof. No alert comes from a refusal
+before this hook runs (the engine's request screen in `wsgi.py`, an unknown Host, maintenance mode, the earlier
+`before_request` checks: the site rate limit, the route guard, the override screen) nor from a fault before the token
+is decided, where a valid token is not known. The alert is an error-level line on the `act_as_alert` log channel
+only: nothing reads that channel yet, and no delivery to a person is built. `render_document_pdf_as_member` answers
+only the contract's 200 refusal form; until 7c's lease store exists it answers `other` to every request
+(contracts/document-routes.md section 4).
 """
 from __future__ import annotations
 
@@ -12,7 +17,7 @@ import json
 import logging
 import os
 import time
-from typing import Any
+from typing import Any, Mapping
 
 from werkzeug.exceptions import NotFound
 from werkzeug.wrappers import Response
@@ -120,21 +125,48 @@ def _request_checks(request: Any) -> bytes:
     return body
 
 
+def _is_replay(exc: Exception) -> bool:
+    """True only when the database says the key is taken (MariaDB 1062); any doubt is a store fault. Either refuses."""
+    try:
+        return bool(frappe.db.is_duplicate_entry(exc))
+    except Exception:
+        return False
+
+
 def _spend(nonce: str, expires_at: int) -> None:
-    """ADR-0145 1.6: insert and commit in its own transaction, before set_user and any read."""
+    """ADR-0145 1.6: insert and commit in its own transaction, before set_user and any read.
+
+    The alert's reason tells a replay (`nonce`) from a store that cannot take the row (`nonce_store`: read-only or
+    maintenance mode, a missing table, any other database fault); the answer is the same 404 for both.
+    """
     conf = frappe.local.conf or {}
     if frappe.flags.read_only or conf.get("maintenance_mode") or conf.get("read_only"):
-        raise act_as.Refused("nonce")
+        raise act_as.Refused("nonce_store")
     try:
         frappe.db.rollback()
         frappe.db.sql(f"INSERT INTO `{NONCE_TABLE}` (nonce, expires_at) VALUES (%s, %s)", (nonce, expires_at))
         frappe.db.commit()
-    except Exception:
+    except Exception as exc:
+        reason = "nonce" if _is_replay(exc) else "nonce_store"
         try:
             frappe.db.rollback()
         except Exception:
             pass
-        raise act_as.Refused("nonce") from None
+        raise act_as.Refused(reason) from None
+
+
+def _site_keys(now: int) -> dict[str, bytes]:
+    """The site's keys; refused when the file every site of the bench shares holds `act_as_keys` (#1157 L7).
+
+    The engine merges that shared file into each site's configuration, so a key there would verify on every site,
+    against ADR-0145 1.3 (a key for site X never verifies on site Y). It is refused even when the site has its own
+    entry. The engine reads a damaged shared file as empty, as it does for the merged configuration; a fault it
+    raises is an `error` refusal.
+    """
+    shared: Mapping[str, Any] = frappe.get_common_site_config() or {}
+    if act_as.CONF_KEY in shared:
+        raise act_as.Refused("key_config")
+    return act_as.load_keys(frappe.local.conf or {}, now)
 
 
 def _shadow_user(member_ref: str) -> str:
@@ -156,7 +188,7 @@ def _accept(request: Any) -> tuple[str, str]:
     except Exception:
         raise act_as.Refused("tenant") from None
     proof = act_as.verify(request.headers.getlist(act_as.HEADER), site=str(frappe.local.site), tenant=tenant,
-                          body=body, keys=lambda: act_as.load_keys(frappe.local.conf or {}, now), now=now)
+                          body=body, keys=lambda: _site_keys(now), now=now)
     _spend(proof.nonce, proof.expires_at)
     return _shadow_user(proof.member_ref), proof.audit_id
 
@@ -210,8 +242,12 @@ def refusal(code: str) -> Response:
 def render_document_pdf_as_member() -> Response:
     """The engine method (ADR-0145 1.7). Takes no arguments; never `allow_guest`."""
     expected = getattr(frappe.local, _USER_KEY, None)
-    if not expected:
-        raise _not_found()  # no accepted proof in this request
+    if not expected:  # no accepted proof in this request, though the route guard let it through: a wiring fault
+        try:
+            raise_alert("request")
+        except Exception:
+            pass
+        raise _not_found()
     if frappe.session.user != expected:  # switched after the hook: a valid token came with this request
         try:
             raise_alert("switched_user")

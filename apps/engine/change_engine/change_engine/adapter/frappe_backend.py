@@ -772,6 +772,257 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     return None
 
 
+# BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): the one list of settings a step carries that this backend
+# answers "applied" without writing them. `not_written_settings` names each one a step really carries; the engine adapter
+# returns them for the plan (`ChangeEngineAdapter.unwritten_settings`). Plain sentences, no engine name (ADR-0016). English
+# only: the plan carries codes, no texts, so the Arabic sentences belong to the owner screen (S4b).
+NOT_WRITTEN_SETTINGS: dict[str, str] = {
+    "field_rule": "The limits or the calculation set for this field are not written to your business system yet.",
+    "arabic_label": "Only the English name is written to your business system; the Arabic name is kept in the plan only.",
+    "choice_labels": "The choices of this list are written by their values; their names are kept in the plan only.",
+    "entity_details": "This detail of the record type is kept in the plan only; it is not written to your business system yet.",
+    "inline_relations": "The links listed inside this record type are not made by this change.",
+    "report_details": "This detail of the report is kept in the plan only; in your business system the report is a plain list.",
+    "report_filters": "Nothing applies this report's filters yet; the report opens without them.",
+    "location_no_record": "Branches and departments are kept in the plan only; your business system holds no record of them yet.",
+    "warehouse_details": "The warehouse's name, city and parent location are kept in the plan only.",
+    "engine_field_order": "Fields that come with your business system keep their own order on the form; only fields you added move.",
+    "setting_not_written": "This setting is kept in the plan only; it is not written to your business system yet.",
+    "role_scope_withheld": "A role limited to a branch, warehouse or department gets no access to records until such limits are built.",
+    # fix round 1 (M2 of the RULES 42 review on #1118): workflows, roles, options and the kinds with no write
+    "workflow_names": "The names of this workflow and its stages are kept in the plan only; your business system shows their short names.",
+    "workflow_guards": "Your business system does not check the conditions set on this step: anyone allowed to take the step can take it, whatever the record holds.",
+    "workflow_approval": "Your business system does not ask for the approval set on this step: anyone allowed to take the step completes it without that approval.",
+    "workflow_notify": "Your business system tells nobody when this step is taken; the people to tell are kept in the plan only.",
+    "workflow_step_kind": "The kind set for this step is kept in the plan only; it is not written to your business system.",
+    "workflow_locks_editing": "Your business system does not lock the record at this stage as set; who may edit it there is not changed by this setting.",
+    "role_details": "This setting of the role is kept in the plan only; it is not written to your business system.",
+    "role_scope_values": "The places named for this role are not used: it reaches every record of the company, or its own records.",
+    "role_action_not_given": "This right is not given in your business system yet: approving is not built, and a role that has hidden or read-only fields on this record type cannot add or change such records.",
+    "nothing_written": "This change is kept in the plan only; nothing is written to your business system for it.",
+}
+_WRITTEN_SETTINGS = frozenset({("i18n", "/defaultLocale"), ("compliance", "/country")})  # `_sync_settings`
+
+
+def _field_notes(where: str, fld: Any) -> list[tuple[str, str, str]]:
+    if not isinstance(fld, dict):
+        return []
+    notes = [(where, "/" + k, "field_rule") for k in ("min", "max", "computed") if k in fld]
+    labels = fld.get("labels")
+    if isinstance(labels, dict) and labels.get("en") and any(k != "en" and v for k, v in labels.items()):
+        notes.append((where, "/labels/ar", "arabic_label"))
+    if isinstance(fld.get("options"), list) and any(isinstance(o, dict) and o.get("labels") for o in fld["options"]):
+        notes.append((where, "/options", "choice_labels"))
+    return notes
+
+
+def _items(value: Any) -> list[dict[str, Any]]:
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _workflow_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """`_deploy_workflow` writes the states (id, kind) and the transitions (from, to, roles, the English action name);
+    the workflow is named by its id. Everything else a workflow carries is listed here."""
+    notes = [(where, "/labels", "workflow_names")] if defn.get("labels") else []
+    for st in _items(defn.get("states")):
+        at = f"{where}/states/{st.get('id')}"
+        notes += [(at, "/labels", "workflow_names")] if st.get("labels") else []
+        notes += [(at, "/locksEditing", "workflow_locks_editing")] if st.get("locksEditing") is True else []
+    for tr in _items(defn.get("transitions")):
+        at = f"{where}/transitions/{tr.get('id')}"
+        notes += [(at, "/" + k, code) for k, code in (("guards", "workflow_guards"), ("approval", "workflow_approval"),
+                                                       ("notify", "workflow_notify"), ("kind", "workflow_step_kind"))
+                  if tr.get(k)]
+        labels = tr.get("actionLabels")
+        if isinstance(labels, dict) and any(k != "en" and v for k, v in labels.items()):
+            notes.append((at, "/actionLabels/ar", "arabic_label"))
+    return notes
+
+
+def _role_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """`_upsert_role` writes the role (its id) and, by `_role_grants`, the grants of a company or own-records scope:
+    read, delete and export, and create, update, submit and cancel only when nothing is hidden or read-only (RM-018). The
+    right to approve is never given. A role's name, function, home view, admin mark (`isAdmin`) and chat restriction
+    (`canUseChatActions` false) are not written to the engine; other layers may read them from the Blueprint."""
+    notes = [(where, "/" + k, "role_details") for k in ("labels", "function", "homeView") if defn.get(k)]
+    notes += [(where, "/isAdmin", "role_details")] if defn.get("isAdmin") is True else []
+    notes += [(where, "/canUseChatActions", "role_details")] if defn.get("canUseChatActions") is False else []
+    scope = defn.get("scope").get("type") if isinstance(defn.get("scope"), dict) else None
+    if scope not in ("company", "own_records", "assigned_records"):
+        notes.append((where, "/scope", "role_scope_withheld"))  # `_role_grants` withholds every grant of such a role
+        return notes
+    if defn["scope"].get("values"):  # fix round 2, Low 1: a company or own-records role reads no places
+        notes.append((where, "/scope/values", "role_scope_values"))
+    for p in _items(defn.get("permissions")):
+        acts = [a for a in p.get("actions") if isinstance(a, str)] if isinstance(p.get("actions"), list) else []
+        given = rule_flags(acts, masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")), submittable=True)
+        notes += [(where, f"/permissions/{p.get('entity')}/actions/{a}", "role_action_not_given") for a in acts
+                  if not given.get("write" if a == "update" else a)]  # submit and cancel need an engine read as well
+    return notes
+
+
+def not_written_settings(step: Any) -> list[tuple[str, str, str]]:
+    """(element pointer, setting, code of `NOT_WRITTEN_SETTINGS`) for each setting `step` carries that is answered
+    "applied" and not written (README "Still answered applied and not written"). `provenance` is metadata, not a setting.
+    A report's `filters` are listed: nothing applies them (`_deploy_report` writes none)."""
+    if not isinstance(step, dict):
+        return []
+    kind, where = step.get("kind"), str(step.get("pointer") or "")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in where.split("/")[1:]]
+    notes: list[tuple[str, str, str]] = []
+    if kind in ENGINE_NO_WRITE_KINDS:  # answered applied in dev and test only, refused elsewhere (Eldon's lock on #674)
+        notes.append((where, "", "nothing_written"))
+    elif kind == "option.add" and isinstance(defn.get("labels"), dict) and defn["labels"]:
+        notes.append((where, "/labels", "choice_labels"))
+    elif kind == "workflow.upsert":
+        notes += _workflow_notes(where, defn)
+    elif kind == "role.upsert":
+        notes += _role_notes(where, defn)
+    if kind == "field.add":
+        notes += _field_notes(where, defn)
+    elif kind == "relation.add":
+        notes += [n for n in _field_notes(where, defn) if n[2] == "arabic_label"]
+    elif kind == "entity.add":
+        notes += [(where, "/" + k, "entity_details") for k in ("kind", "labels", "pluralLabels", "numbering", "components",
+                                                                "workflow") if k in defn]
+        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):
+            notes.append((where, "/relations", "inline_relations"))
+        for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
+            if isinstance(fld, dict):
+                notes += _field_notes(f"{where}/fields/{fld.get('id')}", fld)
+    elif kind in ("field.set_property", "relation.set_property"):
+        prop, after = params.get("property"), params.get("after")
+        if prop == "/labels":
+            notes += [n for n in _field_notes(where, {"labels": after}) if n[2] == "arabic_label"]
+        elif prop == "/options":
+            notes += _field_notes(where, {"options": after})
+    elif kind == "report.upsert":
+        notes += [(where, "/" + k, "report_details") for k in ("kind", "labels", "schedule") if defn.get(k)]
+        if defn.get("filters"):
+            notes.append((where, "/filters", "report_filters"))
+        if isinstance(defn.get("metrics"), list) and defn["metrics"]:
+            notes.append((where, "/metrics/ref", "report_details"))  # only `groupBy` is written (the report's columns)
+            if any(isinstance(m, dict) and m.get("display") for m in defn["metrics"]):
+                notes.append((where, "/metrics/display", "report_details"))
+    elif kind in ("location.upsert", "location.disable"):
+        if defn.get("kind") in ("branch", "department"):
+            notes.append((where, "/kind", "location_no_record"))
+        elif kind == "location.upsert" and defn.get("kind") == "warehouse":
+            notes += [(where, "/" + k, "warehouse_details") for k in ("labels", "city", "parent") if k in defn]
+    elif kind == "field.reorder" and len(segs) > 1 and is_contract_mapped_entity(segs[1]):
+        notes.append((where, "/order", "engine_field_order"))  # #985 item 29: a type that has fields of its own
+    elif kind == "settings.set" and (segs[0] if segs else "", params.get("property")) not in _WRITTEN_SETTINGS:
+        notes.append((where, str(params.get("property") or ""), "setting_not_written"))
+    return notes
+
+
+def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
+    """BPL-033 slice C (Q-961 option 1): (role, entity, field) for each Blueprint role that would read a field outside
+    the field's `visibleToRoles` (empty or absent means every reader, so nothing to enforce). On the engine the one thing
+    that keeps a field from a role is that role's own grant: its `hiddenFields` lays the field on a permission level the
+    role does not read (`_grant_table`, role.upsert; a grant whose hidden field cannot be masked is withheld), and a
+    caller's reads run as the caller's own engine user (`_execute_as_caller`). `readOnlyFields` does not hide. Our Tool
+    API strips such a field from tool results (services/operate/toolapi/generate.py `field_access`), but the record path
+    through this adapter does not pass there. So the rule is enforced when every role that reads the entity and is not in
+    the list hides the field. Fail closed: a field of an entity held as a child (`kind` child, or a child-table relation's
+    target) is a gap for every role outside the list that reads it or an entity holding it (`_hidden_tables`: a reader of
+    the parent reads it), hidden or not, and always a gap of role "*" (fix round 1, Low 5: this backend writes no child
+    table, so a holder named in the Blueprint proves nothing); "*" blocks the field and entity steps but no role step. A
+    rule that is not a list of role ids (the schema forbids it; a role named twice is a list of ids: fix round 2, Low 2)
+    is a gap of "*" too, and only its role ids count as
+    allowed (fix round 1, Low 1: refused, never a retryable error). A role whose grant is withheld (its scope, or a hidden
+    field the engine cannot keep from it) still counts as a reader (fail closed); `read_widens` judges a step that would
+    give such a role its first real read."""
+    cfg = config if isinstance(config, dict) else {}
+    entities = [e for e in cfg.get("entities") or [] if isinstance(e, dict)]
+    roles = [r for r in cfg.get("roles") or [] if isinstance(r, dict)]
+    holders: dict[Any, set[Any]] = {}
+    for e in entities:
+        for r in e.get("relations") or []:
+            if isinstance(r, dict) and r.get("kind") == "child_table":
+                holders.setdefault(r.get("target"), set()).add(e.get("id"))
+    children = {e.get("id") for e in entities if e.get("kind") == "child"} | set(holders)
+
+    def held_by(eid: Any) -> set[Any]:  # the entity and every entity that holds it, up the child-table relations
+        seen, todo = {eid}, [eid]
+        while todo:
+            for up in holders.get(todo.pop(), set()) - seen:
+                seen.add(up)
+                todo.append(up)
+        return seen
+
+    gaps: set[tuple[str, str, str]] = set()
+    for ent in entities:
+        for fld in ent.get("fields") or []:
+            vis = fld.get("visibleToRoles") if isinstance(fld, dict) else None
+            if not vis:
+                continue
+            allowed = {r for r in vis if isinstance(r, str)} if isinstance(vis, list) else set()
+            if ent.get("id") in children or not (isinstance(vis, list) and all(isinstance(r, str) for r in vis)):
+                gaps.add(("*", str(ent.get("id")), str(fld.get("id"))))
+            for role in roles:
+                if role.get("id") in allowed:
+                    continue
+                perms = [p for p in role.get("permissions") or [] if isinstance(p, dict) and p.get("entity") == ent.get("id")]
+                hides = [isinstance(p.get("hiddenFields"), list) and fld.get("id") in p["hiddenFields"] for p in perms]
+                if ent.get("id") in children:
+                    reads = {p.get("entity") for p in role.get("permissions") or [] if isinstance(p, dict)}
+                    if reads & held_by(ent.get("id")):
+                        gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
+                elif not all(hides):
+                    gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
+    return gaps
+
+
+_RETRY_CODES = frozenset({"engine_unavailable", "timeout", "concurrent_change", "site_not_ready"})  # engine RETRYABLE
+_REACH = {"own_records": 1, "company": 2}  # `_role_grants`: every other scope withholds every grant (reach 0)
+
+
+def read_widens(before: Any, after: Any, config: Any, entities: set[str]) -> bool:
+    """Fix round 1 (M1 of the RULES 42 review on #1118): True when the role definition `after` may give the role a read
+    of a record field that `before` (the role as the site holds it) withheld or kept narrower; judged on what the step
+    gives, not on who `visibility_gaps` counts as a reader. It widens when its scope reaches further (a branch, warehouse,
+    department or missing scope reads nothing, own records some, the company all), when a (entity, hidden field) pair
+    goes away (a hidden field the engine cannot keep from the role withholds its grant, and one held in a table field
+    withholds every grant that embeds that table: `_role_grants`), when a grant on one of `entities` (the entities whose
+    fields the role reads outside their rule) or on an entity holding one of them gains `read`, or when a grant on a
+    child entity goes away (a grant on a table type withholds the grants that embed it). Adding hidden fields, taking
+    actions away, narrowing the scope and a grant on an unrelated entity give nothing. Not a dict: nothing is known, so
+    it widens (fail closed)."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return True
+    cfg = config if isinstance(config, dict) else {}
+    ents = [e for e in cfg.get("entities") or [] if isinstance(e, dict)]
+    holders = [(str(e.get("id")), str(r.get("target"))) for e in ents for r in _items(e.get("relations"))
+               if r.get("kind") == "child_table"]
+    children = {str(e.get("id")) for e in ents if e.get("kind") == "child"} | {child for _, child in holders}
+    relevant, todo = set(entities), list(entities)
+    while todo:  # every entity that holds one of them, up the child-table relations
+        child = todo.pop()
+        for up in {h for h, c in holders if c == child} - relevant:
+            relevant.add(up)
+            todo.append(up)
+
+    def reach(r: dict[str, Any]) -> int:
+        return _REACH.get(r.get("scope").get("type") if isinstance(r.get("scope"), dict) else None, 0)
+
+    def hidden(r: dict[str, Any]) -> set[tuple[str, str]]:
+        return {(str(p.get("entity")), str(h)) for p in _items(r.get("permissions"))
+                for h in (p.get("hiddenFields") if isinstance(p.get("hiddenFields"), list) else [])}
+
+    def reading(r: dict[str, Any]) -> set[str]:
+        return {str(p.get("entity")) for p in _items(r.get("permissions"))
+                if isinstance(p.get("actions"), list) and "read" in p["actions"]}
+
+    def granted(r: dict[str, Any]) -> set[str]:
+        return {str(p.get("entity")) for p in _items(r.get("permissions"))}
+
+    return (reach(after) > reach(before) or not hidden(before) <= hidden(after)
+            or bool((reading(after) - reading(before)) & relevant) or bool((granted(before) - granted(after)) & children))
+
+
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
 # orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
@@ -3810,6 +4061,42 @@ class FrappeRuntimeBackend:
         f.db.set_value("Role", name, "disabled", 1)
         if hasattr(f.db, "commit"):
             f.db.commit()
+
+    def role_gives_first_read(self, tenant_id: str, role_id: Any, defn: Any, fields: set[tuple[str, str]]) -> bool:
+        """Fix round 1 (M1 of the RULES 42 review on #1118), read only, at plan: True when writing the role `defn` would
+        give the role a read of one of `fields` ((entity, field) pairs, none of a child entity) that its rules on the
+        engine do not give today. What a role reads depends on the engine as well as on its definition: a hidden field
+        that had no place on the type withholds the grant until the field is added, so an unchanged definition can open
+        the field when written again. Planned as `_upsert_role` would write it (`_role_grants`, `_plan_rules`): read on
+        the field's level after the write, and no read on its level now. It reads the engine as it is now: the engine
+        adapter leaves out of `defn` what an earlier step of the same plan adds (fix round 2, `_gives_first_read`). A
+        refusal the write would meet as well (a type that is protected or missing, a conflict, too many levels) is True:
+        the step is refused at plan, fail closed. A retryable answer and any other error are raised, never False (fix
+        round 2, Low 5): the engine adapter answers `engine_unavailable`."""
+        try:
+            with self._site_session(tenant_id) as (f, _):
+                name = engine_role_name(role_id)
+                grants = self._role_grants(f, defn if isinstance(defn, dict) else {})
+                for entity, field in sorted(fields):
+                    doctype = self._grant_doctype(f, entity)
+                    if doctype not in grants:
+                        continue  # withheld, or no grant on this type: nothing read after the write either
+                    plan = self._plan_rules(f, doctype, name, grants[doctype])
+                    meta = f.get_meta(doctype)
+                    names = {d.fieldname for d in meta.fields if getattr(d, "fieldname", None)} & {
+                        field, CONTRACT_NATIVE_FIELDS.get((entity, field)), _sanitize_custom_fieldname(field)}
+                    setters = dict(plan["setters"])
+                    for fn in names:
+                        now = int(getattr(meta.get_field(fn), "permlevel", 0) or 0)
+                        after = int(setters.get(fn, now))
+                        reads_now = any(r["read"] for r in plan["rows"].get((name, now), []))
+                        if plan["target"].get((name, after), {}).get("read") and not reads_now:
+                            return True
+                return False
+        except FrappeBackendError as exc:
+            if exc.code in _RETRY_CODES:
+                raise
+            return True
 
     def can_grant_own_doctype(self, tenant_id: str, entity: str) -> bool:
         """Plan-time check: True only when an unmapped entity's derived doctype is adapter-owned or not yet created."""

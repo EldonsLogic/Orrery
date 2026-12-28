@@ -245,7 +245,7 @@ def test_a_sign_off_counts_only_while_its_signer_does(w, lost):
     if lost == "disabled":
         w.set_staff(ACC, active=False)
     elif lost == "sessions_ended":
-        w.idn.revoke_staff_sessions(ACC)
+        w.idn.revoke_staff_sessions(w.claims(ACC), ACC)  # their own: free (SEC-026)
     elif lost == "not_a_human":
         w.set_staff(ACC, kind=PrincipalKind.SERVICE)
     else:
@@ -307,7 +307,7 @@ def test_each_read_by_the_viewer_role_is_logged_first():
 
 def test_no_session_a_customer_a_service_and_a_dead_session_get_nothing(w):
     c = w.claims(FDR)
-    w.idn.revoke_staff_sessions(FDR)
+    w.idn.revoke_staff_sessions(c, FDR)  # their own: free (SEC-026)
     for bad in (None, {"subject": FDR, "realm": "staff"}, c):
         assert code(w.desk.list_drafts, bad) == "PP-017"
         assert code(w.desk.sign_off, bad, D, HEX, HEX) == "PP-017"

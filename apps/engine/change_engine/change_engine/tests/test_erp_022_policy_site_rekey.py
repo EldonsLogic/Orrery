@@ -3,10 +3,15 @@
 Each site has its own database, so stored rule rows under another site id mean the database came from another site.
 Reads that need a stored rule are refused until an operator re-keys the rows with `rekey_site_policies`.
 """
+import json
+import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import types
 import unittest
+import unittest.mock
 
 from change_engine.guarded_apply import policy_store as store_module
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
@@ -79,7 +84,12 @@ def _policy(policy_id="DISCOUNT_BEFORE_VAT_SALES_INVOICE", doctype="Sales Invoic
 class _Base(unittest.TestCase):
     def setUp(self):
         self.db = _Db()
-        self.frappe = types.SimpleNamespace(db=self.db, local=types.SimpleNamespace(site=OLD))
+        # ERP-022 (#1033 finding 3): the bench's sites folder (no folder for OLD: it was renamed) and this database
+        self.sites_path = tempfile.mkdtemp(prefix="erp022-rekey-")
+        self.addCleanup(shutil.rmtree, self.sites_path, True)
+        self.frappe = types.SimpleNamespace(db=self.db, local=types.SimpleNamespace(
+            site=OLD, sites_path=self.sites_path, conf=types.SimpleNamespace(db_name="db_new")))
+        _site_file(self.sites_path, NEW, json.dumps({"db_name": "db_new"}))  # this site's own file names this database
         self.store = PolicyStore(frappe_module=self.frappe)
         self._orig_singleton = store_module.policy_store
         store_module.policy_store = self.store
@@ -221,7 +231,7 @@ class TestRekey(_Base):
         self.copy_to_new("discount_amount > 5")
         with self.assertRaises(PolicyStoreError) as caught:
             self.rekey(from_site=OLD, actor="ops")
-        self.assertIn("DISCOUNT_BEFORE_VAT_SALES_INVOICE: condition_expr restored='discount_amount > 0' "
+        self.assertIn("'DISCOUNT_BEFORE_VAT_SALES_INVOICE': condition_expr restored='discount_amount > 0' "
                       "current='discount_amount > 5'", str(caught.exception))
         self.assertEqual(len(self.db.rows()), 2)
         report = self.rekey(from_site=OLD, actor="ops", on_conflict="keep_restored", confirm=_code(caught.exception))
@@ -417,9 +427,9 @@ class TestFixRound1(_Base):
                              "governance_tier, condition_expr) VALUES ('y', 'TIER_ZERO_ROW', ?, 'Sales Invoice', "
                              "'FIELD_CONSTRAINT', 0, 'discount_amount > 0')", (OLD,))
         error = self.refused("would not pass as a new rule", from_site=OLD, actor="ops")
-        self.assertIn("OTHER_RULE:", str(error))
-        self.assertIn("TIER0_FAKE:", str(error))
-        self.assertIn("TIER_ZERO_ROW: Only Tier 1", str(error))
+        self.assertIn("'OTHER_RULE':", str(error))
+        self.assertIn("'TIER0_FAKE':", str(error))
+        self.assertIn("'TIER_ZERO_ROW': Only Tier 1", str(error))
 
     # L1
     def test_every_deleted_row_can_be_put_back_whole_from_the_audit(self):
@@ -606,7 +616,7 @@ class TestFixRound2(_Base):
         code = _code(self.refused("confirm=", from_site=OLD, actor="ops"))
         error = self.refused("would not pass as a new rule", from_site=OLD, actor="ops", on_conflict="keep_restored",
                              confirm=code)
-        self.assertIn("RULE_A:", str(error))
+        self.assertIn("'RULE_A':", str(error))
 
     def test_both_reads_of_the_rekey_lock_their_rows(self):
         self.save_as(OLD, _policy("RULE_A"))
@@ -622,7 +632,7 @@ class TestFixRound2(_Base):
         with self.assertRaises(PolicyStoreError) as caught:
             self.rekey(from_site=OLD, actor="ops")
         code = _code(caught.exception)
-        self.assertIn("Restored rules this site does not have, which move in as they are: RULE_C.",
+        self.assertIn("Restored rules this site does not have, which move in as they are: 'RULE_C'.",
                       str(caught.exception))
         self.db.conn.execute("UPDATE `tabChange Engine Policy` SET condition_expr = 'discount_amount > 4' "
                              "WHERE site_id = ? AND policy_id = 'RULE_C'", (OLD,))
@@ -657,6 +667,229 @@ class TestFixRound2(_Base):
         rows = sim.ensure_site(NEW).rows["tabChange Engine Policy"]
         self.assertEqual(sorted((r["name"], r["policy_id"], r["condition_expr"]) for r in rows.values()),
                          [(f"{NEW}::RULE_A", "RULE_B", "99"), (f"{NEW}::RULE_C", "RULE_A", "a2")])
+
+def _site_file(sites_path, site, text):
+    os.makedirs(os.path.join(sites_path, site), exist_ok=True)
+    with open(os.path.join(sites_path, site, "site_config.json"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+class TestWhoseDatabase(_Base):
+    """ERP-022 #1033 finding 3 and #1052 seam 8: the move never takes a live company's rules, and the log line and the
+    operator's screen say what to check first and why it stopped."""
+
+    def _fresh(self):
+        """A new database and sites folder in the same test (setUp again would lose the saved singleton)."""
+        self.db, self.sites_path = _Db(), tempfile.mkdtemp(prefix="erp022-rekey-")
+        self.addCleanup(shutil.rmtree, self.sites_path, True)
+        self.frappe.db = self.db
+        self.frappe.local = types.SimpleNamespace(site=OLD, sites_path=self.sites_path,
+                                                  conf=types.SimpleNamespace(db_name="db_new"))
+        _site_file(self.sites_path, NEW, json.dumps({"db_name": "db_new"}))
+        self.store = store_module.policy_store = PolicyStore(frappe_module=self.frappe)
+
+    def _old_site_file(self, text):
+        _site_file(self.sites_path, OLD, text)
+
+    def _rekey(self):
+        self.save_as(OLD, _policy())
+        self.frappe.local.site = NEW
+        self.db.statements.clear()
+        return store_module.rekey_site_policies(from_site=OLD, actor="ops")
+
+    def test_an_old_site_still_here_on_this_same_database_is_refused_before_any_write(self):
+        self._old_site_file(json.dumps({"db_name": "db_new", "db_password": "dummy-s3cret"}))
+        with self.assertRaises(PolicyStoreError) as caught:
+            self._rekey()
+        self.assertIn("names this same database", str(caught.exception))
+        self.assertIn("case: another tenant's copy", str(caught.exception))
+        self.assertNotIn("s3cret", str(caught.exception))
+        self.assertEqual((self.db.writes(), [r[0] for r in self.db.rows()]), ([], [OLD]))
+
+    def test_an_old_site_whose_file_names_this_database_in_other_capitals_is_refused(self):
+        """#1130 fix round 1: compared without case, as the setup script's look does (a server may fold case)."""
+        self._old_site_file(json.dumps({"db_name": "DB_NEW"}))
+        self.assertIn("names this same database", self._refused())
+
+    def test_an_old_site_on_another_database_or_gone_goes_on(self):
+        self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])  # renamed: no folder left
+        self._fresh()
+        self._old_site_file(json.dumps({"db_name": "db_old"}))  # restored into a new database
+        self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_when_it_cannot_be_told_nothing_moves(self):
+        cases = ("unreadable", "not an object", "no sites folder", "no database name", "old folder without its file",
+                 "old site a dangling link", "old file without a database name", "own file missing",
+                 "own file names another database", "old file a pipe")
+        for case in cases:
+            with self.subTest(case):
+                self._fresh()
+                if case == "unreadable":
+                    self._old_site_file("{not json")
+                elif case == "not an object":
+                    self._old_site_file("[]")
+                elif case == "no sites folder":
+                    self.frappe.local.sites_path = None
+                elif case == "no database name":
+                    self.frappe.local.conf = types.SimpleNamespace(db_name=None)
+                elif case == "old folder without its file":
+                    os.makedirs(os.path.join(self.sites_path, OLD))  # half a restore
+                elif case == "old site a dangling link":
+                    os.symlink(os.path.join(self.sites_path, "gone"), os.path.join(self.sites_path, OLD))
+                elif case == "old file without a database name":
+                    self._old_site_file(json.dumps({"db_password": "dummy"}))
+                elif case == "own file missing":
+                    os.remove(os.path.join(self.sites_path, NEW, "site_config.json"))
+                elif case == "old file a pipe":
+                    os.makedirs(os.path.join(self.sites_path, OLD))
+                    os.mkfifo(os.path.join(self.sites_path, OLD, "site_config.json"))  # open() would wait
+                else:
+                    _site_file(self.sites_path, NEW, json.dumps({"db_name": "db_other"}))
+                with self.assertRaises(PolicyStoreError):
+                    self._rekey()
+                self.assertEqual(self.db.writes(), [])
+
+    def _refused(self, from_site=OLD):
+        """The move refuses before any write and the rows stay under the old id; returns the message."""
+        with self.assertRaises(PolicyStoreError) as caught:
+            if from_site == OLD:
+                self._rekey()
+            else:
+                self.save_as(from_site, _policy())
+                self.frappe.local.site = NEW
+                self.db.statements.clear()
+                store_module.rekey_site_policies(from_site=from_site, actor="ops")
+        self.assertEqual(self.db.writes(), [])
+        self.assertEqual([r[0] for r in self.db.rows()], [from_site])
+        return str(caught.exception)
+
+    def test_another_live_site_here_on_this_same_database_is_refused(self):
+        """#1130 read F8, the reader's case: company A was renamed (no OLD folder) and its file names this database;
+        this site's file is a copy of A's. The move would take A's live rules: refused, naming A's folder."""
+        for named in ("db_new", "DB_New"):  # compared without case, as the setup script's look does
+            with self.subTest(named):
+                self._fresh()
+                _site_file(self.sites_path, "a-live-renamed.localhost",
+                           json.dumps({"db_name": named, "db_password": "dummy-s3cret"}))
+                message = self._refused()
+                self.assertIn("'a-live-renamed.localhost' is another site here", message)
+                self.assertIn("names this same database", message)
+                self.assertIn("case: another tenant's copy", message)
+                self.assertNotIn("s3cret", message)
+
+    def test_a_normal_bench_still_goes_on(self):
+        """Plain files, the assets link and folder without a settings file, and another site on its own database."""
+        real_assets = tempfile.mkdtemp(prefix="erp022-assets-")
+        self.addCleanup(shutil.rmtree, real_assets, True)
+        os.symlink(real_assets, os.path.join(self.sites_path, "assets"))
+        os.makedirs(os.path.join(self.sites_path, "archived-notes"))
+        for name in ("apps.txt", "common_site_config.json", "currentsite.txt"):
+            with open(os.path.join(self.sites_path, name), "w", encoding="utf-8") as fh:
+                fh.write('{"db_name": "db_new"}' if name == "common_site_config.json" else "x")
+        _site_file(self.sites_path, "b-other.localhost", json.dumps({"db_name": "db_other"}))
+        self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_another_site_whose_file_cannot_be_read_is_a_refusal_naming_it(self):
+        cases = ("not json", "not an object", "no database name", "a database name that is no text",
+                 "settings file is a folder", "settings file is a pipe", "settings file too large",
+                 "a link to nothing")
+        for case in cases:
+            with self.subTest(case):
+                self._fresh()
+                other = os.path.join(self.sites_path, "c-odd.localhost")
+                text = {"not json": "{nope", "not an object": "[]", "no database name": '{"db_password": "dummy-s3cret"}',
+                        "a database name that is no text": '{"db_name": 7, "db_password": "dummy-s3cret"}',
+                        "settings file too large": json.dumps({"db_name": "db_x", "db_password": "dummy-s3cret"})}
+                if case in text:
+                    _site_file(self.sites_path, "c-odd.localhost", text[case])
+                elif case == "settings file is a folder":
+                    os.makedirs(os.path.join(other, "site_config.json"))
+                elif case == "settings file is a pipe":
+                    os.makedirs(other)
+                    os.mkfifo(os.path.join(other, "site_config.json"))  # open() would wait for a writer
+                else:
+                    os.symlink(os.path.join(self.sites_path, "gone"), other)
+                with unittest.mock.patch.object(store_module, "_MAX_SETTINGS_BYTES",
+                                                30 if case == "settings file too large" else 1024 * 1024):
+                    message = self._refused()
+                self.assertIn("'c-odd.localhost'", message)
+                self.assertIn("nothing was changed", message)
+                self.assertNotIn("s3cret", message)
+
+    def test_another_site_whose_file_cannot_be_looked_at_is_a_refusal_naming_it(self):
+        """#1130 fix round 1: only a certain "no such file" makes a folder no site; any other error looking at its
+        settings file (here a permission error on a live company's file that names this database) refuses."""
+        _site_file(self.sites_path, "d-live.localhost", json.dumps({"db_name": "db_new"}))
+        real_lstat = os.lstat
+        conf = os.path.join(self.sites_path, "d-live.localhost", "site_config.json")
+
+        def lstat(path, *args, **kwargs):
+            if os.fspath(path) == conf:
+                raise PermissionError("denied")
+            return real_lstat(path, *args, **kwargs)
+        with unittest.mock.patch.object(store_module.os, "lstat", side_effect=lstat):
+            message = self._refused()
+        self.assertIn("'d-live.localhost' in the sites folder", message)
+
+    def test_a_sites_folder_too_large_or_that_cannot_be_listed_is_a_refusal(self):
+        for case in ("too many entries", "cannot be listed"):
+            with self.subTest(case):
+                self._fresh()
+                for i in range(3):
+                    _site_file(self.sites_path, f"s{i}.localhost", json.dumps({"db_name": f"db_{i}"}))
+                if case == "too many entries":
+                    with unittest.mock.patch.object(store_module, "_MAX_SITE_ENTRIES", 2):
+                        message = self._refused()
+                    self.assertIn("More than 2 entries", message)
+                else:
+                    with unittest.mock.patch.object(store_module.os, "scandir", side_effect=PermissionError("no")):
+                        message = self._refused()
+                    self.assertEqual(message, "Cannot tell whose database this is; nothing was changed")
+
+    def test_a_look_at_the_old_folder_that_fails_otherwise_is_a_refusal(self):
+        """#1130 read F6: an error other than "no such file" when looking at the old folder is no rename."""
+        real_lstat, old_path = os.lstat, os.path.join(self.sites_path, OLD)
+
+        def lstat(path, *args, **kwargs):
+            if os.fspath(path) == old_path:
+                raise PermissionError("denied")
+            return real_lstat(path, *args, **kwargs)
+        with unittest.mock.patch.object(store_module.os, "lstat", side_effect=lstat):
+            message = self._refused()
+        self.assertEqual(message, "Cannot tell whose database this is; nothing was changed")
+
+    def test_an_old_site_id_that_is_a_path_is_refused(self):
+        """#1130 read F6: an old site id with a path separator, or `..`, never reaches the sites folder."""
+        for from_site in ("a/b.localhost", "..", "a\\b.localhost"):
+            with self.subTest(from_site):
+                self._fresh()
+                self.assertEqual(self._refused(from_site), "Cannot tell whose database this is; nothing was changed")
+
+    def test_the_operators_command_ends_with_the_refusal_not_a_name_error(self):
+        self.save_as(OLD, _policy())
+        self.frappe.local.site = NEW
+        from contextlib import redirect_stderr
+        from io import StringIO
+        err = StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            store_module.rekey_site_policies_command(from_site=OLD, actor="  ")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(err.getvalue().startswith("Refused: Name the operator"), err.getvalue())
+        self.assertEqual(store_module.rekey_site_policies_command(from_site=OLD, actor="ops")["rekeyed"],
+                         ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_the_log_line_says_to_check_whose_database_it_is_first(self):
+        self.save_as(OLD, _policy())
+        self.frappe.local.site = NEW
+        with self.assertRaises(PolicySiteMismatchError), \
+                self.assertLogs("change_engine.guarded_apply.policy_store", "ERROR") as logged:
+            self.store.get_policies(doctype="Sales Invoice")
+        line = logged.output[0]
+        self.assertIn("first make sure this database belongs to this company", line)
+        self.assertIn("case: another tenant's copy", line)
+        self.assertLess(line.index("first make sure"), line.index("rekey_site_policies_command"))
+
 
 if __name__ == "__main__":
     unittest.main()

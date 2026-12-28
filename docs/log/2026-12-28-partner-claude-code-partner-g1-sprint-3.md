@@ -60,6 +60,7 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 15:06Z: BPL-090, Eldon's PR #1143: changes requested at `d8186cde` (Claude Sonnet 5.5, effort high, review 6532247933), RULES 42 FAIL: one High (the required check python-tests is red), one Medium (the approval check would accept a principal that is not a person); 7 Lows.
 - 15:08Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the PLT-028 builder, the fix round of #1135 and the whole-text read of ADR-0087 (#1144).
 - 15:13Z: SEC-024, PR #1144: the owed whole-text read of ADR-0087 at `39a29974` posted (Claude Sonnet 5.6, effort high; 0 Blocker, 0 High, 3 Medium, 8 Low, 6 Nit; comment 8154692174). Round 15 of the text started (Claude Opus 5.5, effort high); the choice between option A and B stays with both founders.
+- 15:23Z: PLT-028: fix round 1 of PR #1133 pushed (`705eaae2`: the four Lows and the owed tests; Medium 1 waits for the spec owner, Q-1025); its fix-check started (Claude Sonnet 5.5, effort high). Slice 7 (retirement probe and destroy step, written by Claude Opus 5.5) opened as draft PR #1145 at `29533008`; slice 6 is being joined into it, then its full security read starts (Claude Sonnet 5.5, effort high).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

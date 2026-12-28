@@ -212,13 +212,14 @@ class TestASignedNoteGetsTheInvoiceChecks(unittest.TestCase):
                                     total_taxes_and_charges=-5.0, grand_total=-105.0,
                                     taxes=[_vat_row(5.0, -5.0, tax_amount=-5.0)]),
             "negative amounts": _note(grand_total=-210.0),
-            "fee row beside the VAT": _note(taxes=[_vat_row(5.0, -10.0), fee]),
-            "rounding": _note(rounding_adjustment=-0.01, rounded_total=-210.01,
-                              taxes=[_vat_row(5.0, -10.0)]),  # VAT 10.01 would not be 200 x 5 % (fix 2, N2)
+            "fee row beside the VAT": _note(taxes=[_vat_row(5.0, -10.0), fee], grand_total=-230.0),
+            # A rounded total is refused now, as on an invoice (review 6529776478): test_cmp_046_notes_totals.
+            "no rounding": _note(rounding_adjustment=0.0, rounded_total=-210.0, taxes=[_vat_row(5.0, -10.0)]),
         }
-        # The original charged 20 of freight, so the note may give it back (ADR-0179 point 3, fix 3, M1).
-        freight = lambda: _engine(taxes=[_tax(), _tax(account_head="Freight - SC", charge_type="Actual", rate=0.0,
-                                                      amount=20.0)])
+        # The original charged 20 of freight, so the note may give it back (ADR-0179 point 3, fix 3, M1);
+        # its grand total is its rows (review 6529776478, N-A).
+        freight = lambda: _engine(_original(grand_total=230.0), taxes=[
+            _tax(), _tax(account_head="Freight - SC", charge_type="Actual", rate=0.0, amount=20.0)])
         for name, doc in cases.items():
             with self.subTest(name=name):
                 self.assertIsNone(_post(doc, freight()))

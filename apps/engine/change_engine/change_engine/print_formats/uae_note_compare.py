@@ -30,6 +30,14 @@ invoice's checks. Each rule is a strict reading that waits for the accountant (A
   rate (``line_rates``, already held to the signed file by ``_rate_refusals``), within half a unit
   however many lines: the engine rounds the row once (``round_off_totals``, with ``round_row_wise_tax``
   off, its default, which provisioning keeps) (``uae_note_vat_amount_differs``).
+* **The grand total is its rows.** Every note's grand total is its net total plus every tax and
+  charge row, within half a unit per figure that is not 0 (the net total and each tax account), in
+  either direction (``uae_note_totals_differ``): a discount after VAT, which the engine takes off the
+  grand total alone, would give back or charge money no line or row carries. A credit note on an
+  original that does not add up the same way waits for the accountant
+  (``uae_note_original_totals_differ``). A rounded total is refused with the invoice print's code
+  (``uae_rounded_total_unsupported``): the ledger would credit it, and the invoice's limits read the
+  grand total, so a rounding per note would grow them unseen.
 * **Rounding.** Every number is read as the database stores it, in ``Decimal`` (``_num``). The
   engine rounds each money figure to the field's precision (``taxes_and_totals.py``, 15.129.2), so
   a sum may pass the original by half a unit of that precision per rounded figure that is not 0,
@@ -79,6 +87,9 @@ EARLIER_UNUSABLE = "uae_note_earlier_notes_unusable"
 VAT_AMOUNT_DIFFERS = "uae_note_vat_amount_differs"  # the VAT row is not net times rate
 TRY_AGAIN = "uae_note_try_again"  # a lock not had at once, a deadlock: nothing posted, try again
 CHARGE_EXCEEDS = "uae_note_charge_exceeds_original"  # a charge other than VAT beyond the invoice's on its account
+TOTALS_DIFFER = "uae_note_totals_differ"  # the grand total is not the net total plus every tax and charge row
+ORIGINAL_TOTALS_DIFFER = "uae_note_original_totals_differ"  # the same of the original, for a credit note
+ROUNDED = "uae_rounded_total_unsupported"  # the invoice print's code: the ledger takes the rounded total
 _SI, _SII, _STC = "Sales Invoice", "Sales Invoice Item", "Sales Taxes and Charges"
 _HEAD = ["name", "docstatus", "company", "customer", "is_return", "is_debit_note", "return_against", "currency",
          "conversion_rate", "net_total", "grand_total"]
@@ -181,6 +192,22 @@ def _heads(taxes: list[Any]) -> int:
     return len({_raw(row, "account_head") for row in taxes if _num(row, "tax_amount_after_discount_amount") != 0})
 
 
+def _adds_up(row: Any, taxes: list[Any], half: Decimal) -> bool:
+    """The grand total is the net total plus every tax and charge row (``tax_amount_after_discount_amount``,
+    what the engine adds up, ``set_cumulative_total``), within half a unit per figure that is not 0: the
+    net total and each tax account. A discount after VAT (``is_cash_or_non_trade_discount``) comes off
+    the grand total alone, and so does not add up; the stored figures decide, never the discount fields."""
+    net = _num(row, "net_total")
+    rows = sum((_num(tax, "tax_amount_after_discount_amount") for tax in taxes), Decimal(0))
+    return abs(_num(row, "grand_total") - net - rows) <= half * ((net != 0) + _heads(taxes))
+
+
+def _rounded(doc: Any) -> bool:
+    """A rounding adjustment that is not 0: the ledger then posts the rounded total, not the grand total
+    (``sales_invoice.py`` lines 1672-1702, 15.129.2). Blank is none, as the engine reads it there."""
+    return _get_attr_or_key(doc, "rounding_adjustment") not in (None, "") and _num(doc, "rounding_adjustment") != 0
+
+
 def _sign(value: Decimal) -> int:
     return (value > 0) - (value < 0)
 
@@ -263,6 +290,16 @@ def _compare(fm: Any, doc: Any, day: date) -> tuple[list[str], list[str]]:
     expected = sum((_num(item, "net_amount") * rate for item, rate in zip(items, rates)), Decimal(0))
     if abs(totals["vat"] - expected) > half:
         codes.append(VAT_AMOUNT_DIFFERS)
+    # The grand total is its rows, for a credit and a debit note (review 6529776478, N-A): a discount
+    # after VAT would give back or charge money its lines and VAT rows do not carry. A credit note on
+    # an original that does not add up waits for the accountant. A rounded total is refused (the ledger
+    # credits it, and the limits below read the grand total), as the invoice print refuses it.
+    if not _adds_up(doc, taxes, half):
+        codes.append(TOTALS_DIFFER)
+    if credit and not _adds_up(head, o_taxes, half):
+        codes.append(ORIGINAL_TOTALS_DIFFER)
+    if _rounded(doc):
+        codes.append(ROUNDED)
     # Per original line: quantity and amount taken back (or added, on a debit note).
     took = {link: [Decimal(0), Decimal(0)] for link in lines}
     for item, link in zip(items, links):
@@ -378,5 +415,5 @@ def _earlier_credits(fm: Any, doc: Any, name: str, head: Any, lines: dict[str, A
 
 
 __all__ = ["CHARGE_EXCEEDS", "CURRENCY_DIFFERS", "EARLIER_UNUSABLE", "EXCEEDS", "LINE_UNMATCHED", "ORIGINAL_MISSING",
-           "ORIGINALS_SEVERAL", "TRY_AGAIN", "UNUSABLE", "VAT_AMOUNT_DIFFERS", "VAT_DIFFERS", "WRONG_DIRECTION",
-           "compare_refusals"]
+           "ORIGINAL_TOTALS_DIFFER", "ORIGINALS_SEVERAL", "ROUNDED", "TOTALS_DIFFER", "TRY_AGAIN", "UNUSABLE",
+           "VAT_AMOUNT_DIFFERS", "VAT_DIFFERS", "WRONG_DIRECTION", "compare_refusals"]

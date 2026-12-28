@@ -142,11 +142,39 @@ reader rows' own names (the engine refuses an older `modified` as stale, and upd
 when that row is gone), under a row lock that checks the stamp again (the lock covers the report and its reader rows; the Custom Role is read
 again there but not locked). A change that lands between the check and that lock
 (a person's save, or a linked record deleted) leaves the deployment held: see the runbook. The revert never writes or removes a
-Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report still disables
-it, unchecked. The endpoint does not update this adapter's own record of the site: until the adapter's rollback of the same
-revision runs (it writes the same report again and brings the record back), the owner's export, which reads that record,
-can be wrong (for example it can say a reader was removed while the engine lets them read again). What the next forward
-apply does after an endpoint revert has not been traced. Whether the endpoint should refuse deployments the adapter made is open (#979 M3).
+Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report disables it,
+after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
+also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
+`report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
+**Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
+The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
+workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
+(`rollbackApproved`) and keeps this adapter's record, and so the owner's export, right. The endpoint knows them by the id
+the adapter gives every deployment (`dep_cf_`, `dep_ps_`, `dep_wf_`, `dep_rep_` or `dep_fo_`, then 32 hex characters, or 8
+digits for rows written before 049c349cc), read from the argument and from the stored row. The direct endpoints' own ids
+(12 hex characters) are not of that shape, and the four direct endpoints refuse a caller-picked id of that shape, or any
+`dep_fo_` id, before any work (`invalid_deployment_id`, #1042 round 1): a change under it could never go back there.
+The endpoint revert above is for changes made through the direct report endpoint; on the real bench, tests 13 to 15 check
+the refusal, and test_15b runs the direct endpoint's own change and revert (#1042 round 1).
+**The direct report endpoint does not write over a report it did not make** (#979 M4). `apply_report_change` refuses,
+under its locks and before any intent, an existing report of the same name unless a report deployment of this site made it
+(`report_not_ours`, one fixed text, nothing of the report's content): an `APPLIED` deployment whose outcome names exactly
+the stored name, or one taken back by disabling the report it made while the report is still disabled, and the report
+must still be a non-standard Report Builder report in the Change Engine module. A report put back to its earlier version
+by a revert is not counted. An unreadable audit row is passed over when a readable one proves ownership, and refuses
+(`engine_unavailable`) when none does. Our report must also already be on exactly the requested record type: its stored
+`ref_doctype` equal to the call's `doctype` (a definition whose `ref_doctype` differs is refused before any lock, new report
+or not, ADR-0161), or the call is refused, still before any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
+only. A failed ownership read refuses (`engine_unavailable`). It then reads the report again under a
+row lock just before its write (#979 L18): a person's save, or a report a person made, in between ends `REPORT_CHANGED`,
+nothing written and no hold. Before any intent it also compares the report with what our newest deployment of it left
+there (#1042 round 2; Q-960 option 1: stop, say so, the owner chooses): that deployment's `written_report`, or the same
+switched off when its revert disabled it, read newest first (a revert that put an older version back is passed over), and
+compared as the revert compares (`report_fingerprint`, Custom Role readers included, so the engine's own normalising at
+save is ours). A hand change, or a report a person deleted and made again under our name, is refused (`report_changed`),
+and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). A report this adapter made or changed is
+refused before all of this (`report_plan_only`, ADR-0161), also under a name a person deleted or renamed away: it changes only through a plan.
+The adapter's own report steps keep their own check (`_report_ours`).
 
 **The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
 `field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the
@@ -163,9 +191,18 @@ way); the read-back checks that same list. A change that only asks to move the e
 keeps the engine's order for them, our fields that follow one are placed after it, and nothing is written when none of
 ours changes place. As few of ours move as possible: the longest run of the Blueprint list already in order on the
 engine stays put, each other one goes right after its Blueprint predecessor (after any hand-made field inserted after that
-one), or right before its successor when it leads; so a plain add moves only the new field. A field of ours that would move
-while a hand-made field is inserted after it (`insert_after`) is refused, never torn off. After the write the engine order
-is read again, uncached.
+one), or right before its successor when it leads; so a plain add moves only the new field. A field of ours that carries a
+hand-made field (one inserted after it, `insert_after`) weighs more than all our other fields together (#985 item 28): it
+stays and the others move around it, so a swap of two of ours, or the undo of an add, with a person's field after one of
+them goes back. The step is refused only when the engine's own fields, hand-made Blueprint fields and the fields of ours
+that carry a hand-made field stand in another order among themselves than the Blueprint asks; a hand-made field is never
+torn off. The plan also places the stored inverse's reorder on the order the forward would leave (#985 item 27; a field
+the change adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`), and
+refuses the change (`definition_conflict`, on its reorder step) when that undo could not be placed. The forecast is read
+before the writer's locks: a field a person adds during the run can still end a compensation `recovery_required`. On a
+rollback it judges the inverse only, not the forward steps a failing rollback's compensation runs again (#1055 L4). Not
+covered either: a person who adds a field after the apply, after a second field of ours, can still make the undo
+impossible; it is then refused, nothing written. After the write the engine order is read again, uncached.
 A person's order is kept; the plan refuses the step (`definition_conflict`) at plan, at readiness and in the writer under its
 locks (again just before the write as a locking read, one `get_values ... for_update` that sees the latest committed rows
 even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
@@ -175,6 +212,9 @@ such save on a type with custom fields writes one), or an older order of ours se
 of its own, read from the engine's field list so an `insert_after` setter counts too (#985 item 5) (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
 type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
 form layout tool after our write does not change the setter (the tool writes it only when the order changes).
+The plan step of a refused reorder carries the refusal's own reason (#985 item 15): `subject_missing` for a field the
+engine no longer holds, `protected_subject`, else `definition_conflict` (a person's layout and a person's own field
+cannot be told apart there: the plan's step entry has no other slot, contract 5.4; field ids are in no answer).
 A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so
 that comparison only weighed our own last write against the compiler's list, and the two differ after our own chains: the
 compiler lists the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different
@@ -204,7 +244,13 @@ the adapter's rollback. Known limits: the drift check is content only (no `modif
 our last stored value into the setter passes as ours; once a person's order is on a type, every later field add there is
 refused until the person's order is put back to our last stored one (any order-changing save in the form layout tool
 triggers this, and so, by the engine source the reviewer read but not run on the bench, does adding a field there). Removing the person's row works only on a type where we
-never wrote an order (afterwards a reset reads like a lost write and is refused too). The type-we-made branch is covered
+never wrote an order (afterwards a reset reads like a lost write and is refused too). There, the form layout tool's
+"Reset Layout" removes only the type's order and "insert after" setters; a save in that tool also wrote "insert after" on
+the custom field rows themselves, ours included (frappe v15.131.0 `customize_form.py:512-517`), which the reset leaves, and
+our step refuses a field of ours with an `insert_after` of its own (#985 item 18). So "insert after" must also be emptied on
+each of our fields before applying again. Never "Reset to Defaults": it deletes the type's custom fields
+(`customize_form.py:683-703`). After our first write the engine ignores "insert after" on every field the saved order
+names (`model/meta.py:487-493`, `:520-522`): from then on only the order row places them. The type-we-made branch is covered
 offline only; the bench class has no such type.
 Not told to the owner yet (#985 L4): before approving, nothing says that taking a field add back hides the field and keeps
 its values, or that the undo can be refused after someone saved the form layout. That owner text is part of slice S4b, in
@@ -218,6 +264,10 @@ English and Arabic; this slice does not build it.
   changed): restore the engine backup taken before that apply, then apply again.
 - A report a person changed (`protected_subject`): undo the hand change on the engine, or leave the report as it is and
   take the fix out of the change.
+- A change that only swaps two of the engine's own fields answers "applied", and the form keeps the engine's order for
+  them (#985 item 29): to show them the other way round needs a layout change on the engine, which this adapter never makes.
+- A change refused because its undo could not place the fields reads `definition_conflict`, like any other conflict: the
+  operator cannot yet see that the way back is the reason. It waits for the contract change of the rest of item 15.
 
 **A clean no from the engine puts the steps back** (slice 4, Eldon's list on #938, the family of item 18). When the
 engine refuses a property setter or a report at the write and the guarded writer reads the target back as it was

@@ -263,6 +263,12 @@ class _DurableDb(_LiveDb):
             return tuple((r["payload_hash"], r["outcome_json"], r["status"]) for r in rows.values()
                          if any(_same(r["site_id"], site) for site in sites) and _same(r["idempotency_key"], key)
                          and not r["status"].startswith("EVIDENCE_"))
+        if "DEPLOYMENT_ID LIKE %S" in q:  # ADR-0161: the direct report endpoint's adapter-deployment lookup
+            *sites, prefix = p
+            return tuple((r["deployment_id"], r["outcome_json"], r["status"]) for r in rows.values()
+                         if any(_same(r["site_id"], site) for site in sites)
+                         and r["status"] in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and not r["fieldname"]
+                         and r["deployment_id"].lower().startswith(prefix.rstrip("%").lower()))
         if "WHERE IDEMPOTENCY_KEY = %S" in q and "SELECT NAME" in q:
             hit = sorted((r for r in rows.values() if r["idempotency_key"] == p[0]), key=lambda r: r["name"])
             return tuple((r["name"], r["status"], r["ddl_plan_statements"]) for r in hit)

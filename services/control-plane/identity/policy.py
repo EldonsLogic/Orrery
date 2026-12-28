@@ -14,6 +14,7 @@ from .errors import IdentityError
 MFA_FUNCTIONS = frozenset({"finance", "accounting", "owner", "support"})
 OWNER_FUNCTION = "owner"
 INVITE_PERMISSION = "member.invite"
+COMPANY_SCOPE = "company"
 
 
 @dataclass(frozen=True)
@@ -21,11 +22,14 @@ class RoleInfo:
     name: str
     is_admin: bool = False
     functions: frozenset = frozenset()
+    # What the role holds for: the `scope.type` of the role in the applied Blueprint ("company", "branch", ...). None
+    # means the store did not say; that never counts as the whole company (ADR-0159 item 2).
+    scope_type: str | None = None
 
 
 class RoleResolver(Protocol):
     def roles_for(self, tenant_id: str, person_id: str):
-        """Return the person's roles in that tenant from the tenant's assignment store."""
+        """Return the person's roles in that tenant from the tenant's assignment store, each with its `scope_type`."""
 
     def permissions_for(self, tenant_id: str, person_id: str):
         """Return the person's permissions in that tenant (a frozenset of str)."""
@@ -43,7 +47,8 @@ def resolve_roles(resolver, tenant_id: str, person_id: str) -> tuple:
     roles = tuple(result)
     for role in roles:
         if (not isinstance(role, RoleInfo) or not isinstance(role.is_admin, bool)
-                or not isinstance(role.functions, frozenset)):
+                or not isinstance(role.functions, frozenset)
+                or not (role.scope_type is None or isinstance(role.scope_type, str))):
             raise IdentityError("IDN-012")
     return roles
 
@@ -62,6 +67,12 @@ def is_owner(roles: tuple) -> bool:
 
 def is_owner_or_admin(roles: tuple) -> bool:
     return any(r.is_admin or OWNER_FUNCTION in r.functions for r in roles)
+
+
+def is_company_owner_or_admin(roles: tuple) -> bool:
+    """An owner or admin through a role that holds for the whole company. Fail closed: a narrower scope, or one the
+    store did not state, does not count."""
+    return is_owner_or_admin(tuple(r for r in roles if r.scope_type == COMPANY_SCOPE))
 
 
 def resolve_permissions(resolver, tenant_id: str, person_id: str) -> frozenset:

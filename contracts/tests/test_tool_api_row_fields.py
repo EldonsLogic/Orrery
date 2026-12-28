@@ -1,4 +1,4 @@
-"""OPR-004 (ADR-0153, Proposed): Tool API 0.7.0 states that field rules hold for the rows inside a record, and what the
+"""OPR-004 (ADR-0153, Proposed): Tool API 0.10.0 states that field rules hold for the rows inside a record, and what the
 audit record says about roles.
 
 Run: python3 -m pytest contracts/tests -q
@@ -17,7 +17,7 @@ def _line(start):
 
 def test_field_access_names_the_fields_of_rows():
     row = _line("| `field_access` |")
-    assert "Since 0.7.0" in row and "`<relation>.<field>`" in row and "`TAPI-REF-001`" in row and "ADR-0153" in row
+    assert "Since 0.10.0" in row and "`<relation>.<field>`" in row and "`TAPI-REF-001`" in row and "ADR-0153" in row
     assert (C.parent / "docs/decisions/ADR-0153-who-may-call-which-tool.md").is_file()
 
 
@@ -28,13 +28,13 @@ def test_sets_in_an_older_format_are_refused():
 
 def test_each_table_of_rows_says_what_its_rows_are_made_of():
     row = _line("| `x-rows-of` in `output_schema` |")
-    assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row
+    assert "since 0.10.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row
     assert "one of the caller's roles hides on `<entity>.get`" in row and "whichever role gives the document" in row
 
 
 def test_each_field_says_what_it_is_made_of():
     row = _line("| `x-made-of` in `output_schema` |")
-    assert "since 0.7.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row and "`computed.inputs`" in row
+    assert "since 0.10.0" in row and "ADR-0153" in row and "`TAPI-SHAPE-005`" in row and "`computed.inputs`" in row
     assert "A value made of something hidden from the caller" in row and "A field without it counts as `*`" in row
 
 

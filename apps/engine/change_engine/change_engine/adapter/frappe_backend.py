@@ -13,8 +13,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
+import stat
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +42,8 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
+from change_engine.adapter.contracts_support import is_revision_ref
+from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, CHILDREN, ELIGIBLE_LEVELS, SITE_STATES, _element_key, _segs
 from change_engine.adapter.store_api import is_production
 from change_engine.api.endpoints import FrappeDeploymentAdapter, _read_site_ids
 from change_engine.guarded_apply.property_setter_engine import (
@@ -65,6 +70,14 @@ from change_engine.guarded_apply.workflow_engine import (
     execute_workflow_deployment,
 )
 from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
+
+_LOGGER = logging.getLogger(__name__)
+# ERP-022 #1052 r1 M1: the file every real sites folder holds before its first site (written by the entrypoint)
+_SITES_MARKER = "common_site_config.json"
+# ERP-022 #1052 item 5: the working folder a session changes to is one per process while the engine's binding is one
+# per thread, so the process runs one engine session at a time; a nested session of the same thread takes it again.
+_ENGINE_SESSION_LOCK = threading.RLock()
+_ENGINE_SESSION_WAIT_SECONDS = 30.0
 
 
 COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
@@ -137,6 +150,34 @@ ENGINE_ENV_VAR = "CHANGE_ENGINE_ENV"
 OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
 LOCATION_KINDS = frozenset({"branch", "warehouse", "department"})  # contracts/blueprint.schema.json location.kind
 _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of the site state
+# ERP-022: the config sections every copy has held since the first writer (storage.SiteRecord). Fixed on purpose: a
+# section added later must not join this list, or every older copy would read as damaged. The config holds exactly
+# these and, once a type change was applied, the adapter's own `_typeChangedPointers`; any other key is one this
+# release does not know (a newer release wrote it), so the copy is damaged (contract 5.6.5).
+_COPY_CONFIG_SECTIONS = ("settings", "components", "locations", "entities", "roles", "workflows", "approvals", "reports")
+_COPY_CONFIG_EXTRA = "_typeChangedPointers"
+_COPY_SETTINGS = ("company", "compliance", "i18n")  # engine.SETTINGS: the only keys settings.set writes
+_COPY_RETAINED_STATES = ("quarantined", "disabled")
+# The lists whose elements hold child lists the adapter walks (engine.CHILDREN), by the list's own name.
+_COPY_CHILD_KIND = {"entities": "entity", "workflows": "workflow", "fields": "field"}
+
+
+def _copy_element_ok(list_name: str, element: Any) -> bool:
+    """ERP-022 (#1047 round 3): one element of a config list as the adapter writes it: an object with the key the
+    adapter finds it by (engine._element_key: `value` for an option, else `id` or `order`), and each child list the
+    adapter walks (engine.CHILDREN) a list of such elements. Field `options` are also taken as text, which the engine's
+    own formatting accepts (engine._options_target_str). Other properties are the Blueprint's and are not judged here."""
+    if not isinstance(element, dict) or _element_key(list_name, element) is None:
+        return False
+    kind = _COPY_CHILD_KIND.get(list_name)
+    for key in CHILDREN.get(kind, {}):
+        if key in element and not (isinstance(element[key], list)
+                                   and all(_copy_element_ok(key, child) for child in element[key])):
+            return False
+    if kind == "field" and "options" in element:
+        opts = element["options"]
+        return isinstance(opts, str) or (isinstance(opts, list) and all(_copy_element_ok("options", o) for o in opts))
+    return True
 
 
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
@@ -370,20 +411,22 @@ def with_engine_order(engine_order: list[str], wanted: list[str], native: set[st
 def placed_field_order(engine_order: list[str], wanted: list[str], movable: set[str],
                        attached: dict[str, str] | None = None) -> list[str] | None:
     """BPL-033 slice 5 B: the type's whole field order with the Blueprint's fields in `wanted` order, moving as few fields
-    as it can and only fields this adapter placed (`movable`). The longest run of `wanted` that already stands in order
-    on the engine, every fixed field in it, stays where it is; each other one of ours goes right after its Blueprint
-    predecessor (and after the hand-made fields chained to that one by `insert_after`), or right before its successor
-    when it leads. Every field not moved keeps its place relative to every other. None when the fixed fields stand in
-    another order than `wanted` asks, or when a field of ours that would move carries a hand-made field (`attached`:
-    hand-made field -> the field it is inserted after): we never move a field we did not place, nor tear one off."""
+    as it can and only fields this adapter placed (`movable`). The heaviest run of `wanted` that already stands in order
+    on the engine stays where it is: every fixed field is in it, then every field of ours that carries a hand-made field
+    (`attached`: hand-made field -> the field it is inserted after; #985 item 28: it stays and the others move around it),
+    then as many of our other fields as fit. Each other one of ours goes right after its Blueprint predecessor (and after
+    the hand-made fields chained to that one by `insert_after`), or right before its successor when it leads. Every field
+    not moved keeps its place relative to every other. None exactly when the fixed fields and the carriers stand in another
+    order among themselves than `wanted` asks: we never move a field we did not place, nor tear a hand-made one off."""
     attached = attached or {}
     fixed = [n for n in wanted if n not in movable]
     if [n for n in engine_order if n in set(fixed)] != fixed:
         return None
     pos = {n: i for i, n in enumerate(engine_order)}
     seq = [n for n in wanted if n in pos]
-    # the heaviest run in engine order; one fixed field outweighs all of ours together, so every fixed field is in it
-    weight = [len(seq) + 1 if n not in movable else 1 for n in seq]
+    # the heaviest run in engine order: one carrier outweighs all our other fields together, one fixed field all of ours
+    carriers, heavy = set(attached.values()), len(seq) + 1
+    weight = [heavy * heavy if n not in movable else heavy if n in carriers else 1 for n in seq]
     best, prev = list(weight), [-1] * len(seq)
     for i in range(len(seq)):
         for j in range(i):
@@ -924,7 +967,9 @@ class FrappeRuntimeBackend:
         self._frappe_factory = frappe_factory
         self._actor_roles = list(actor_roles) if actor_roles is not None else list(GOVERNANCE_ACTOR_ROLES)
         self._auto_create_sites = auto_create_sites
-        self._sites_path = sites_path
+        # ERP-022 #1052 Eldon 7: made absolute once, here, so a session inside a session (after the outer one changed
+        # the working folder to it) looks in the same folder. None and "" stay as they are (no folder given).
+        self._sites_path = os.path.abspath(sites_path) if sites_path else sites_path
 
     def _next_id(self, prefix: str) -> str:
         """A deployment id that never repeats, across objects and restarts: the audit table's primary key is the id
@@ -955,10 +1000,12 @@ class FrappeRuntimeBackend:
 
     @contextlib.contextmanager
     def _site_session(self, tenant_id: str, create_if_missing: bool = False) -> Iterator[tuple[Any, str]]:
-        import os
-
         site_name = self.site_resolver.resolve(tenant_id)
         f = self._acquire_frappe()
+        if hasattr(f, "init") and not hasattr(f, "ensure_site"):  # the real engine (the simulator has ensure_site)
+            with self._engine_site_session(f, site_name) as pair:
+                yield pair
+            return
 
         prev_site = self._safe_attr(f, "local", "site")
         prev_user = self._safe_attr(f, "session", "user")
@@ -991,6 +1038,8 @@ class FrappeRuntimeBackend:
                         f.connect()
                 switched = True
 
+            if hasattr(f, "init") and self._safe_attr(f, "local", "site") != site_name:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             if self._safe_attr(f, "db", "sql") is None:
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
 
@@ -999,11 +1048,18 @@ class FrappeRuntimeBackend:
         except FrappeBackendError:
             raise
         except Exception as exc:
-            raise FrappeBackendError(
+            err = FrappeBackendError(
                 "engine_unavailable",
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
-            ) from exc
+            )
+            # ERP-022: only the simulator's own "this site does not exist" (a site it never made; it has no folders)
+            # is told apart; no detail goes into the response. On the real engine a folder without its file is a
+            # refusal (`_engine_site_session_once`). Not limited to before the yield for the simulator: a failed
+            # init leaves it bound to that site, and its next session meets the missing site in the first query.
+            missing = getattr(f, "IncorrectSitePath", None)
+            err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
+            raise err from exc
         finally:
             if switched:
                 try:
@@ -1025,6 +1081,193 @@ class FrappeRuntimeBackend:
                     os.chdir(prev_cwd)
                 except Exception:
                     pass
+
+    @contextlib.contextmanager
+    def _engine_site_session(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """One engine session at a time per process (#1052 item 5); waiting too long is a retryable refusal."""
+        if not _ENGINE_SESSION_LOCK.acquire(timeout=_ENGINE_SESSION_WAIT_SECONDS):
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            with self._engine_site_session_once(f, site_name) as pair:
+                yield pair
+        finally:
+            _ENGINE_SESSION_LOCK.release()
+
+    @contextlib.contextmanager
+    def _engine_site_session_once(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """ERP-022, ADR-0157: one session on the real engine, which serves one site per process at a time.
+
+        The engine's `init` returns at once when the process is already initialised, and `connect(site)` only calls it,
+        so asking for site B in a process bound to A would run in A's database. Hence: a process another caller bound to
+        a different site is refused, never unbound (`destroy()` would close that caller's connection and drop its open
+        transaction); a process bound to this site is reused and not unbound, but it shares that caller's transaction (a
+        commit inside the block, such as `persist_site_state`'s, also commits the caller's open work, and a block that
+        fails leaves its writes in that transaction); an unbound one (or one left half-bound by a failed init) is cleared,
+        bound here and unbound again on every exit, so sessions for A and then B work, and a block that wrote without
+        committing is rolled back by that unbind. Before the yield three names must agree: the asked site's own
+        `db_name`, read fresh from its `site_config.json` and never from the binding being checked (a failed forced
+        `init` leaves the new site's name with the old site's config and connection), the bound config's `db_name`, and
+        the connected database; the query also opens the engine's lazy connection, so a lost connection is a refusal."""
+        bound = bool(self._safe_attr(f, "local", "initialised"))
+        if bound and self._safe_attr(f, "local", "site") != site_name:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        prev_cwd = os.getcwd()
+        sites_dir = os.path.abspath(self._sites_path or prev_cwd)  # the engine's own default is the working folder
+        changed_cwd = owned = yielded = False
+        try:
+            if self._sites_path and os.path.isdir(self._sites_path) and os.path.abspath(prev_cwd) != os.path.abspath(self._sites_path):
+                os.chdir(self._sites_path)
+                changed_cwd = True
+            if not bound:
+                owned = True
+                self._unbind(f)
+                if self._sites_path:
+                    f.init(site=site_name, sites_path=".")
+                else:
+                    f.init(site=site_name)
+                f.connect(site=site_name)
+            expected = self._site_db_name(sites_dir, site_name)
+            if expected is None:  # #1052 r1 L1: say why when the folder or its file is the reason (no name, no path)
+                self._log_site_folder_refusal(self._site_folder_state(sites_dir, site_name))
+            db_name = self._safe_attr(f, "local", "conf", "db_name")
+            if (expected is None or db_name != expected or self._safe_attr(f, "local", "site") != site_name
+                    or self._safe_attr(f, "db", "sql") is None):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            rows = f.db.sql("SELECT DATABASE()")
+            row = rows[0] if rows else None
+            connected = (next(iter(row.values()), None) if isinstance(row, dict) else row[0]) if row else None
+            if connected != expected:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            yielded = True
+            yield f, site_name
+        except FrappeBackendError:
+            raise
+        except Exception as exc:
+            err = FrappeBackendError(
+                "engine_unavailable", stage="execute" if yielded else "acquire", side_effect_free=not yielded
+            )
+            missing = getattr(f, "IncorrectSitePath", None)
+            # ERP-022 #1047/#1052 Eldon 8, r1 M1: the engine says "does not exist" for a site folder without its
+            # site_config.json too (half a restore), and for every site when the sites folder is gone or empty (a volume
+            # not mounted); only a site whose folder is not in a sites folder that holds its marker is "not found".
+            if not yielded and isinstance(missing, type) and isinstance(exc, missing):
+                state = self._site_folder_state(sites_dir, site_name)
+                err.site_missing = state == "absent"
+                self._log_site_folder_refusal(state)
+            else:
+                err.site_missing = False
+            raise err from exc
+        finally:
+            if owned:
+                self._unbind(f)
+            if changed_cwd:
+                try:
+                    os.chdir(prev_cwd)
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _site_dir(sites_dir: str, site_name: str) -> str | None:
+        """The site's folder under `sites_dir`, or None when the name is not one plain folder name inside it (empty,
+        ".", "..", a separator or NUL)."""
+        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
+                os.altsep and os.altsep in site_name):
+            return None
+        return os.path.join(sites_dir, site_name)
+
+    @classmethod
+    def _site_folder_state(cls, sites_dir: str, site_name: str) -> str:
+        """Where the site's folder stands (ERP-022 Eldon 8, #1052 r1 M1 and L1):
+        - "absent": the sites folder is there and the site's folder is not in it. "There" means the sites folder holds
+          a regular `common_site_config.json`, which the engine container's entrypoint writes before anything else
+          (`infra/dev/docker/entrypoint.sh`), so before any site is made; an empty folder is what a volume that is not
+          mounted looks like. Limit: the entrypoint also writes it into a wrong but empty volume, which no file inside
+          the folder can tell from a real first setup (open: it needs a durable list of live tenants outside the sites folder).
+        - "sites_unusable": the sites folder is missing, no folder, cannot be opened, or has no such marker.
+        - "no_file": the site's folder (or a link in its place) is there without its `site_config.json`.
+        - "present": folder and file are there; "unknown": a bad name or any other failure to look.
+        Only "absent" may read as "not found"; every other answer is a refusal. Both look-ups go through one open
+        handle on the sites folder, so a mount between them cannot mix two folders. The marker is only looked at,
+        never opened: it holds the Redis password."""
+        if cls._site_dir(sites_dir, site_name) is None:
+            return "unknown"
+        try:
+            fd = os.open(sites_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        except Exception:
+            return "sites_unusable"
+        try:
+            try:
+                if not stat.S_ISREG(os.stat(_SITES_MARKER, dir_fd=fd).st_mode):
+                    return "sites_unusable"
+            except Exception:
+                return "sites_unusable"
+            try:
+                os.lstat(site_name, dir_fd=fd)
+            except FileNotFoundError:
+                return "absent"
+            except Exception:
+                return "unknown"
+            try:
+                os.stat(os.path.join(site_name, "site_config.json"), dir_fd=fd)
+            except FileNotFoundError:
+                return "no_file"
+            except Exception:
+                return "unknown"
+            return "present"
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _log_site_folder_refusal(state: str) -> None:
+        """One internal log line per refusal the folder explains (#1052 r1 L1). No tenant, site, path or error text:
+        the engine's own message names the site."""
+        if state == "sites_unusable":
+            _LOGGER.error("engine unavailable: the sites folder is missing, not a folder, cannot be opened or holds no "
+                          "common_site_config.json (a volume not mounted?); every site is refused, none is taken as new "
+                          "(run book adapter-recovery-required, case: sites folder unavailable)")
+        elif state == "no_file":
+            _LOGGER.error("engine refused: a site folder is there without its site_config.json (part-made or half "
+                          "restored); it is not taken as new (run book adapter-recovery-required, case: site folder "
+                          "without its settings file)")
+        elif state == "unknown":
+            _LOGGER.error("engine refused: could not tell whether the site folder exists; it is not taken as new")
+
+    @classmethod
+    def _site_db_name(cls, sites_dir: str, site_name: str) -> str | None:
+        """ERP-022 #1052 M1: the `db_name` in the site's own `site_config.json` under `sites_dir`, read fresh; None when
+        the name is not one folder inside `sites_dir`, or the file is missing, unreadable, not an object or has no name.
+        Nothing from the file leaves this function but the name: the caller raises outside any `except`, so no parse
+        error (which carries the file's text, password included) is chained to the refusal."""
+        path = cls._site_dir(sites_dir, site_name)
+        if path is None:
+            return None
+        try:
+            with open(os.path.join(path, "site_config.json"), encoding="utf-8") as fh:
+                config = json.load(fh)
+        except Exception:
+            return None
+        name = config.get("db_name") if isinstance(config, dict) else None
+        return name if isinstance(name, str) and name else None
+
+    @staticmethod
+    def _unbind(f: Any) -> None:
+        """The engine's own `destroy()` (frappe 15.131.0 `frappe/__init__.py:434`: close the connection, release the
+        binding). It closes before it releases, so when the close fails the binding is released here; if that fails too,
+        the process stays bound to this site and every session for another site is refused. Either failure is logged
+        internally with the error's class only (no site, no message, no config)."""
+        try:
+            f.destroy()
+        except Exception as exc:
+            release = getattr(getattr(f, "local", None), "__release_local__", None)
+            try:
+                if not callable(release):
+                    raise RuntimeError("no release")
+                release()
+                _LOGGER.warning("engine session clean-up: close failed (%s); connection dropped unclosed, binding released",
+                                type(exc).__name__)
+            except Exception as exc2:
+                _LOGGER.error("engine session clean-up: close and release failed (%s, %s); the process stays bound to "
+                              "its site and other sites are refused until restart", type(exc).__name__, type(exc2).__name__)
 
     def _deployment_adapter(self, f: Any) -> FrappeDeploymentAdapter:
         # Offline mode is the explicit constructor flag only (simulated runtime, no real DDL);
@@ -1065,11 +1308,42 @@ class FrappeRuntimeBackend:
         self._deployment_adapter(f)._ensure_audit_table()
 
     # ------------------------------------------------------------------ lifecycle & health
+    @contextlib.contextmanager
+    def _provision_lock(self, f: Any, site_name: str) -> Iterator[None]:
+        """ERP-022 #1052 L-e: one provisioning per site at a time (a named lock on the session's connection, kept across
+        its commits), so a second run waits, then finds the first run's copy and goes on only if it says the same."""
+        dep = self._deployment_adapter(f)
+        key = f"ce:provision:{hashlib.sha256(site_name.encode()).hexdigest()[:24]}"
+        if dep.acquire_advisory_lock(key, wait_seconds=10) != 1:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            yield
+        finally:
+            dep.release_advisory_lock(key)
+
     def provision_tenant_site(self, tenant_id: str, params: dict[str, Any], site_state: dict[str, Any]) -> None:
-        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name):
+        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name), self._provision_lock(f, _site_name):
             f.db.sql("SELECT 1")
-            self._ensure_audit_table(f)
             self._ensure_state_table(f)
+            # ERP-022 #1052 item 8: a database holding another tenant's copy is not this tenant's (a site config copied
+            # from another site): refuse before any default or copy is written. The other tenant is never named.
+            if f.db.sql(f"SELECT 1 FROM `{_STATE_TABLE}` WHERE tenant_id <> %s LIMIT 1", (tenant_id,)):
+                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy "
+                              "(run book adapter-recovery-required, case: another tenant's copy)")
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            # ERP-022 (#1047 review L1): a site that already holds a state copy is not new, whatever the read before said
+            # (a site folder unreadable then, a restore): refuse before any write; a retry reads the copy. Only a copy
+            # that says what this run would write (a re-run on a fresh site) goes on, and then only the ERP-030 rule is
+            # applied again: never the defaults, never the copy.
+            rows = f.db.sql(f"SELECT * FROM `{_STATE_TABLE}` WHERE tenant_id = %s", (tenant_id,), as_dict=True)
+            if rows and not self._same_site_state(rows[0], site_state, tenant_id):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            self._ensure_audit_table(f)
+            if rows:
+                apply_sales_discount_rule(f, _site_name)
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+                return
 
             # Apply ADR-0033, Q-23, and E0-7 #4 safe defaults when ERPNext settings DocTypes exist
             pack = str(params.get("countryPack", "sa")).lower()
@@ -1112,18 +1386,35 @@ class FrappeRuntimeBackend:
             if hasattr(f.db, "commit"):
                 f.db.commit()
 
-            self.persist_site_state(tenant_id, site_state)
+            self.persist_site_state(tenant_id, site_state, insert_only=True)
 
-    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any]) -> bool:
+    def _same_site_state(self, row: Any, site_state: dict[str, Any], tenant_id: str | None = None) -> bool:
+        try:
+            have = self._site_state_from_row(row, tenant_id)
+        except Exception:
+            return False
+        keys = ("state", "site_class", "engine_target", "blueprint_id", "country_pack", "applied", "applied_ids",
+                "history", "sync_version", "config", "retained")
+        return all(json.dumps(have[k], sort_keys=True, default=sorted) == json.dumps(site_state[k], sort_keys=True,
+                                                                                    default=sorted) for k in keys)
+
+    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any], *, insert_only: bool = False) -> bool:
         """Write the tenant-database copy of the site state; the operation store stays the source of truth (BPL-033).
 
         `write_token` tags the write. With an `expect_token` key the write is a compare-and-set: it replaces the copy only
         while the copy still carries that token (None: a copy with no token, or no copy at all); otherwise it changes
         nothing and returns False, so a writer that was overtaken cannot put an older state over a newer one. Without
-        `expect_token` the write is unconditional: provisioning, and the operation that still holds the site lock."""
+        `expect_token` the write is unconditional: the operation that still holds the site lock. `insert_only`
+        (provisioning) never replaces a copy: an existing row is a refusal, and a row made in between fails the insert."""
         with self._site_session(tenant_id) as (f, _):
             self._ensure_state_table(f)
-            if "expect_token" in site_state:
+            if insert_only:
+                if f.db.sql(f"SELECT tenant_id FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,)):
+                    if hasattr(f.db, "commit"):
+                        f.db.commit()  # release the row lock
+                    # provisioning committed its settings before this write: not side-effect free
+                    raise FrappeBackendError("engine_unavailable", stage="execute")
+            elif "expect_token" in site_state:
                 # the row lock lasts until the commit below, so the check and the write are one step for other writers
                 rows = f.db.sql(
                     f"SELECT write_token FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,), as_dict=True
@@ -1143,6 +1434,7 @@ class FrappeRuntimeBackend:
                     country_pack, applied_json, applied_ids_json, history_json,
                     sync_version, config_json, retained_json, write_token
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """ + ("" if insert_only else """
                 ON DUPLICATE KEY UPDATE
                     state = VALUES(state),
                     site_class = VALUES(site_class),
@@ -1156,7 +1448,7 @@ class FrappeRuntimeBackend:
                     config_json = VALUES(config_json),
                     retained_json = VALUES(retained_json),
                     write_token = VALUES(write_token)
-                """,
+                """),
                 (
                     tenant_id,
                     site_state["state"],
@@ -1192,11 +1484,37 @@ class FrappeRuntimeBackend:
                     (tenant_id,),
                     as_dict=True,
                 )
-        except Exception:
-            return None
+        except FrappeBackendError as exc:
+            # ERP-022: only a site that does not exist (on the real engine: its folder is not there; a folder without its
+            # site_config.json is a refusal, Eldon 8) is "no state" (a new tenant's site may not exist yet). A missing
+            # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
+            # read as "new", provision_site would write defaults and the state copy over an existing site.
+            if getattr(exc, "site_missing", False):
+                return None
+            if exc.code != "engine_unavailable":
+                raise
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
         if not rows:
             return None
-        row = rows[0]
+        try:
+            return self._site_state_from_row(rows[0], tenant_id)
+        except Exception as exc:
+            # a copy that cannot be read is never taken for no copy; a retry would read the same bytes, so it is not
+            # retryable: the site is blocked until a person repairs the copy, or the recovery sweep rewrites it from an
+            # operation-store row when there is one (contract 6: recovery_required, "no")
+            err = FrappeBackendError("recovery_required", stage="acquire", side_effect_free=True)
+            # #1047 round 2: the row's own token, so the recovery sweep can rewrite it from the store as a compare-and-set
+            row = rows[0]
+            err.damaged_copy_token = row.get("write_token") if isinstance(row, dict) else (row[12] if len(row) > 12 else None)
+            raise err from exc
+
+    @staticmethod
+    def _site_state_from_row(row: Any, tenant_id: str | None = None) -> dict[str, Any]:
+        """The copy as the engine hydrates it. ERP-022: a copy that parses but holds what `persist_site_state` never writes
+        raises like one that does not parse (damaged, never hydrated). Only SQL NULL in applied_json is "nothing applied";
+        `tenant_id`, when given, must be the row's own, exactly."""
         if not isinstance(row, dict):
             keys = (
                 "tenant_id",
@@ -1214,7 +1532,7 @@ class FrappeRuntimeBackend:
                 "write_token",
             )
             row = dict(zip(keys, row))
-        return {
+        snap = {
             "tenant_id": row["tenant_id"],
             "state": row["state"],
             "site_class": row["site_class"],
@@ -1222,13 +1540,64 @@ class FrappeRuntimeBackend:
             "blueprint_id": row["blueprint_id"],
             "country_pack": row["country_pack"],
             "applied": json.loads(row["applied_json"]) if row.get("applied_json") else None,
-            "applied_ids": set(json.loads(row["applied_ids_json"])),
+            "applied_ids": json.loads(row["applied_ids_json"]),
             "history": json.loads(row["history_json"]),
-            "sync_version": int(row["sync_version"]),
+            "sync_version": row["sync_version"],
             "config": json.loads(row["config_json"]),
             "retained": json.loads(row["retained_json"]),
             "write_token": row.get("write_token"),
         }
+
+        def text(v: Any) -> bool:
+            return isinstance(v, str) and v != ""
+
+        def applied(v: Any) -> bool:  # what apply and rollback write: exactly {"artifactId", "revision": a revisionRef}
+            return (isinstance(v, dict) and set(v) == {"artifactId", "revision"} and text(v["artifactId"])
+                    and is_revision_ref(v["revision"]))
+
+        def config(c: Any) -> bool:  # the sections of storage.SiteRecord with the kinds the adapter walks; no other key
+            if not (isinstance(c, dict) and set(_COPY_CONFIG_SECTIONS) <= set(c)
+                    and set(c) <= {*_COPY_CONFIG_SECTIONS, _COPY_CONFIG_EXTRA}):
+                return False
+            settings, extra = c["settings"], c.get(_COPY_CONFIG_EXTRA, [])
+            return (isinstance(settings, dict) and set(settings) <= set(_COPY_SETTINGS)
+                    and all(isinstance(doc, dict) for doc in settings.values())
+                    and all(isinstance(c[k], list) and all(_copy_element_ok(k, e) for e in c[k])
+                            for k in _COPY_CONFIG_SECTIONS if k != "settings")
+                    and isinstance(extra, list) and all(text(p) for p in extra))
+
+        def held(pointer: Any, v: Any) -> bool:  # one retained element, as a quarantine or a disable writes it
+            index = v.get("index") if isinstance(v, dict) else None
+            segs = _segs(pointer) if text(pointer) and pointer.startswith("/") else []
+            defn = v.get("definition") if isinstance(v, dict) else None
+            # the element was popped from its list by its key, the pointer's last segment (any of the three key names
+            # may match, as keys were read before BPL-050 made `value` an option's key)
+            keys = {str(defn[k]) for k in ("id", "order", "value") if isinstance(defn, dict) and defn.get(k) is not None}
+            return (len(segs) >= 2 and isinstance(v, dict)
+                    and set(v) == {"state", "definition", "index"} and v["state"] in _COPY_RETAINED_STATES
+                    and _copy_element_ok(segs[-2], defn) and segs[-1] in keys
+                    and isinstance(index, int) and not isinstance(index, bool) and index >= 0)
+
+        target, version, ids = snap["engine_target"], snap["sync_version"], snap["applied_ids"]
+        if not (
+            text(snap["tenant_id"]) and (tenant_id is None or snap["tenant_id"] == tenant_id)
+            and text(snap["state"]) and snap["state"] in SITE_STATES
+            and text(snap["site_class"]) and snap["site_class"] in ELIGIBLE_LEVELS
+            and isinstance(target, dict) and set(target) == {"adapter", "versionSet"}
+            and text(target["adapter"]) and target["adapter"] in ACCEPTED_ADAPTER_IDS and text(target["versionSet"])
+            and text(snap["blueprint_id"]) and text(snap["country_pack"])
+            and (row.get("applied_json") is None or applied(snap["applied"]))
+            and isinstance(ids, list) and all(text(i) for i in ids) and len(set(ids)) == len(ids)  # written as a set
+            and isinstance(snap["history"], list) and all(applied(h) for h in snap["history"])
+            and snap["applied"] == (snap["history"][-1] if snap["history"] else None)  # apply appends, rollback pops
+            and {h["artifactId"] for h in snap["history"]} <= set(ids)  # each apply adds its id; nothing removes one
+            and isinstance(version, int) and not isinstance(version, bool) and version >= 0
+            and config(snap["config"])
+            and isinstance(snap["retained"], dict) and all(held(p, v) for p, v in snap["retained"].items())
+        ):
+            raise ValueError("the site state copy holds a value the adapter never writes")
+        snap["applied_ids"] = set(snap["applied_ids"])
+        return snap
 
     def check_health(self, tenant_id: str, site_state_value: str | None = None) -> list[dict[str, str]]:
         if tenant_id == "platform":
@@ -1919,10 +2288,13 @@ class FrappeRuntimeBackend:
             raise self._refuse("definition_conflict")
         return values.pop(), top + 1
 
-    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any],
-                          made: set[tuple[str, str]]) -> tuple[str, list[str] | None, str | None, list[str]]:
+    def _field_order_plan(self, f: Any, tenant_id: str, step: dict[str, Any], made: Any,
+                          projected: tuple[list[str], bool] | None = None
+                          ) -> tuple[str, list[str] | None, str | None, list[str]]:
         """(type, the whole field order to write or None when the engine already holds it, the setter value read now, the
-        engine names of `order`).
+        engine names of `order`). With `projected` (#985 item 27, the plan only): the step is judged on that field order
+        (the one earlier steps of the plan would leave), and when its flag says one of our orders is saved by then, the
+        setter is that stamp of ours, so the setter and stamp reads are not compared.
         Read-only. Raises a refusal before any write:
         - `definition_conflict` when a person changed the order: a field order setter that is not the order we wrote last
           (`_field_order_last`: a person's save, or an older order of ours set again); our stamp with no setter left (the
@@ -1946,6 +2318,7 @@ class FrappeRuntimeBackend:
             raise self._refuse("subject_missing")
         meta = f.get_meta(doctype)
         engine_order = [str(df.fieldname) for df in meta.fields]
+        order, saved = (engine_order, False) if projected is None else projected
 
         def name_of(key: str) -> str:
             custom = _sanitize_custom_fieldname(key)
@@ -1963,13 +2336,15 @@ class FrappeRuntimeBackend:
         # them: out of order it is still refused below)
         custom = {str(r.get("fieldname")) for r in f.get_all("Custom Field", filters={"dt": doctype}, fields=["fieldname"]) or []}
         native = {n for n in wanted if n in on_engine and n not in movable and n not in custom}
-        wanted = with_engine_order(engine_order, wanted, native)
+        wanted = with_engine_order(order, wanted, native)
         try:
             held = read_field_order(f, doctype)
         except FieldOrderRowConflict:
             raise self._refuse("definition_conflict") from None
         last, _ = self._field_order_last(f, tenant_id, doctype)
-        if held is not None:
+        if saved:
+            pass  # an earlier step of the plan saves an order of ours first: the setter is then that stamp
+        elif held is not None:
             if held != last:  # a person's save, or an older order of ours set again
                 raise self._refuse("definition_conflict")
         elif last is not None:
@@ -1982,19 +2357,20 @@ class FrappeRuntimeBackend:
         attached = {str(df.fieldname): str(df.insert_after) for df in meta.fields
                     if str(df.fieldname) in custom and getattr(df, "insert_after", None)
                     and not self._adapter_placed(f, tenant_id, doctype, str(df.fieldname))}
-        new = placed_field_order(engine_order, [n for n in wanted if n in on_engine], movable & on_engine, attached)
+        placed_on = set(order)
+        new = placed_field_order(order, [n for n in wanted if n in placed_on], movable & placed_on, attached)
         if new is None:
             raise self._refuse("definition_conflict")
-        writes = not movable <= on_engine or new != engine_order
-        if held is None and writes and self._adapter_owns_doctype(f, doctype):
+        writes = not movable <= placed_on or new != order
+        if held is None and not saved and writes and self._adapter_owns_doctype(f, doctype):
             # the type's own fields, made in Blueprint order (a field added later is a custom field, placed by this step).
             # No stamp proves who moved one, so every field counts here
             present = [n for n in before_all if n in on_engine and not f.db.exists("Custom Field", {"dt": doctype, "fieldname": n})]
-            if [n for n in engine_order if n in set(present)] != present:
+            if [n for n in order if n in set(present)] != present:
                 raise self._refuse("definition_conflict")
-        if not movable <= on_engine:
+        if not movable <= placed_on:
             return doctype, None, held, wanted  # at plan, before an earlier step adds a field; execute places it
-        return doctype, (None if new == engine_order else new), held, wanted
+        return doctype, (None if new == order else new), held, wanted
 
     def _write_field_order(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, step: dict[str, Any]) -> None:
         """`field.reorder` on the engine: the type's whole field order as one type-level setter, through the guarded
@@ -2038,23 +2414,59 @@ class FrappeRuntimeBackend:
         if [n for n in engine_now if n in names] != wanted:
             raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=False)
 
-    def field_order_refusals(self, tenant_id: str, steps: list[Any]) -> set[int]:
-        """The plan's read of `_field_order_plan`: the indices of the `field.reorder` steps it refuses, judged with the
-        fields earlier steps of the list add. Read-only."""
-        refused: set[int] = set()
+    def field_order_refusals(self, tenant_id: str, steps: list[Any], inverse_steps: list[Any] | None = None) -> dict[int, str]:
+        """The plan's read of `_field_order_plan`: the indices of the `field.reorder` steps it refuses, each with the plan
+        reason code of its refusal (#985 item 15: `subject_missing` for a field the engine does not hold, `protected_subject`,
+        else `definition_conflict`; field ids stay in no answer), judged with the
+        fields earlier steps of the list add, on the field order the earlier reorders leave. #985 item 27: then each
+        reorder of the stored inverse (`inverse_steps`), judged the same way on the order the whole forward leaves, so a
+        change whose undo (a rollback, or a compensation after a later step fails) could not place the fields is refused
+        before any write; it marks the forward reorder of that list, or step 0 when the forward has none (#1055 M1: the
+        undo of a refused forward reorder is not judged, so a step never gets a second reason). A field an earlier step
+        adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`. Read-only."""
+        refused: dict[int, str] = {}
         with self._site_session(tenant_id) as (f, _):
-            made: set[tuple[str, str]] = set()
-            for i, step in enumerate(steps):
-                if not isinstance(step, dict):
-                    continue
-                if step.get("kind") in ("field.add", "relation.add"):
-                    made.add(self._step_field(step))
-                if step.get("kind") == "field.reorder":
+            made: dict[tuple[str, str], None] = {}  # in step order
+            state: dict[str, tuple[list[str], bool]] = {}  # type -> the field order projected, one of ours saved by then
+            where: dict[str, int] = {}
+            for side, todo in ((0, steps), (1, inverse_steps or [])):
+                for i, step in enumerate(todo):
+                    if not isinstance(step, dict):
+                        continue
+                    if step.get("kind") in ("field.add", "relation.add"):
+                        made[self._step_field(step)] = None
+                    if step.get("kind") != "field.reorder":
+                        continue
+                    pointer = str(step.get("pointer"))
+                    if not side:
+                        where.setdefault(pointer, i)  # #1055 M1: a refused forward reorder is still the step its undo marks
+                    elif where.get(pointer) in refused:
+                        continue  # the forward reorder is refused already, with its own reason: its undo never runs
                     try:
-                        self._field_order_plan(f, tenant_id, step, made)
-                    except FrappeBackendError:
-                        refused.add(i)
+                        self._field_order_project(f, tenant_id, step, made, state)
+                    except FrappeBackendError as exc:
+                        code = exc.details.get("reasonCode")
+                        code = code if code in ("subject_missing", "protected_subject") and not side else "definition_conflict"
+                        refused.setdefault(i if not side else where.get(pointer, 0), code)
+                        if side:
+                            break  # the undo cannot run past it
         return refused
+
+    def _field_order_project(self, f: Any, tenant_id: str, step: dict[str, Any], made: dict[tuple[str, str], None],
+                             state: dict[str, tuple[list[str], bool]]) -> None:
+        """#985 item 27: judge `step` on the field order `state` projects for its type (the engine's own order, with the
+        fields `made` adds that the engine does not hold yet at the top, newest first), and project the order it leaves.
+        Raises the plan's refusal."""
+        doctype = entity_to_doctype(str(step.get("pointer") or "").split("/")[2]) if not field_order_conflict(step) else None
+        if doctype is None or not self._doctype_exists(f, doctype):
+            self._field_order_plan(f, tenant_id, step, made)  # raises its own refusal
+            return
+        order, saved = state.get(doctype) or ([str(df.fieldname) for df in f.get_meta(doctype).fields], False)
+        for dt, n in made:
+            if dt == doctype and n not in order:
+                order = [n, *order]
+        _, new, _, _ = self._field_order_plan(f, tenant_id, step, made, (order, saved))
+        state[doctype] = (order, saved) if new is None else (new, True)
 
     @staticmethod
     def _check_option_reorders(steps: list[dict[str, Any]]) -> None:

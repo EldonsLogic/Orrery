@@ -16,6 +16,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1414,8 +1415,9 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self.assertEqual(rb["result"]["exportHash"], self.state["applied"]["exportHash"])
         self.assertEqual(row(), before)
 
-    # BPL-033 slice 5 A: our update of an existing report taken back through the revert endpoint
-    # (`revert_configuration_change`, rollback_engine report branch). Run after test_12, which leaves receivables_aging at v1.
+    # BPL-033 slice 5 A, then #979 M3: our update of an existing report and the revert endpoint
+    # (`revert_configuration_change`), which now refuses it (`adapter_rollback_only`). Run after test_12, which leaves
+    # receivables_aging at v1.
     REPORT = "receivables_aging"
 
     @staticmethod
@@ -1460,75 +1462,51 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             rep = f.get_doc("Report", self.REPORT)
             return rep.ref_doctype, json.loads(rep.json), sorted(r.role for r in rep.roles), int(rep.disabled)
 
-    def _assert_reverted(self, dep_id: str) -> None:
-        rb = self._endpoint_revert(dep_id)
-        self.assertEqual((rb["status"], rb["disposition"]), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), rb)
-        self.assertEqual(self._report_deployments(self.REPORT)[dep_id], "ROLLED_BACK")
-
-    def _assert_refused(self, dep_id: str, code: str = "report_changed") -> None:
+    def _assert_refused(self, dep_id: str, code: str) -> None:
         rows = engine_rows()
         out = self._endpoint_revert(dep_id)
         self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", code), out)
         self.assertEqual(engine_rows(), rows, "a refused revert changed the engine")
         self.assertEqual(self._report_deployments(self.REPORT)[dep_id], "APPLIED", "a refused revert left a hold")
 
-    def test_13_our_update_of_an_existing_report_is_taken_back_through_the_revert_endpoint(self) -> None:
-        """Before slice 5 A this revert was always held: the stored old row carried its older `modified`, which the engine
-        refuses as stale after our own write. Now the first version reads back, engine rows included (the readers too).
-        The endpoint does not move the adapter's own record, so the adapter's way back then brings that record to v1; it
-        writes the same report again and the engine rows stay as they are."""
+    def test_13_our_update_of_an_existing_report_is_refused_by_the_revert_endpoint_and_goes_back_by_our_rollback(self) -> None:
+        """#979 M3 (Eldon, 2026-12-24, option 1): a report change the adapter made is taken back only by the adapter's own
+        rollback, which asks for approval. The revert endpoint refuses it before any hold (`adapter_rollback_only`): the
+        engine keeps every row and the deployment stays APPLIED. The adapter's rollback then brings the report back to v1.
+        (Until this slice the endpoint took back this adapter's change; its revert of a report the direct endpoint made
+        is run by test_15b, #1042 round 1.)"""
         self.need("applied")
         before, v1 = engine_rows(), self._report_row()
         fwd, dep = self._forward_report(next_revision(self.bp), self.bp, ["auditor"], "idemp_bpl033_c252_sa_one")
         self.assertNotEqual(self._report_row(), v1)
-        self._assert_reverted(dep)
-        self.assertEqual(self._report_row(), v1)
-        self.assertEqual(engine_rows(), before, "the endpoint revert left the engine different from v1")
+        self._assert_refused(dep, "adapter_rollback_only")
         self._rollback(fwd, "idemp_bpl033_c252_sa_one_back")
-        self.assertEqual(engine_rows(), before)
+        self.assertEqual((self._report_row(), engine_rows()), (v1, before))
 
-    def test_14_two_updates_of_one_report_in_a_row_go_back_newest_first(self) -> None:
-        """Two forward changes of one report in a row (auditor, then accountant taken off its readers). Taking back the
-        older one first is refused (the report is the newer write, not what the older one wrote) and changes nothing.
-        #979 M2: a third change gives accountant back, so the report again holds exactly what the first one wrote; taking
-        back the first one is still refused while a later deployment of the report is applied (`report_newer_deployment`).
-        Newest first, each revert reads back the version before it. Then the adapter's own way back, newest first, brings
-        its record to v1 with the engine rows unchanged."""
+    def test_14_two_updates_of_one_report_in_a_row_are_both_refused_by_the_revert_endpoint(self) -> None:
+        """Two forward changes of one report in a row (auditor, then accountant taken off its readers): the revert endpoint
+        refuses both, the older and the newer, with the same code and no change on the engine (#979 M3). The adapter's own
+        way back, newest first, brings the report and its record to v1."""
         self.need("applied")
         before, v1 = engine_rows(), self._report_row()
         bp_a = next_revision(self.bp)
         fwd_a, dep_a = self._forward_report(bp_a, self.bp, ["auditor"], "idemp_bpl033_c252_sa_two_a")
-        rows_a, row_a = engine_rows(), self._report_row()
-        bp_b = next_revision(bp_a)
-        fwd_b, dep_b = self._forward_report(bp_b, bp_a, ["auditor", "accountant"], "idemp_bpl033_c252_sa_two_b")
-        rows_b, row_b = engine_rows(), self._report_row()
-        self.assertNotEqual(row_b, row_a)
-        self._assert_refused(dep_a)
-        bp_c = next_revision(bp_b)
-        next(r for r in bp_c["reports"] if r["id"] == self.REPORT)["visibleToRoles"] = list(
-            next(r for r in bp_a["reports"] if r["id"] == self.REPORT)["visibleToRoles"])
-        fwd_c, dep_c = self._forward_report(bp_c, bp_b, [], "idemp_bpl033_c254_sa_two_c")
-        self.assertEqual((self._report_row(), engine_rows()), (row_a, rows_a))
-        self._assert_refused(dep_a, "report_newer_deployment")
-        self._assert_reverted(dep_c)
-        self.assertEqual((self._report_row(), engine_rows()), (row_b, rows_b))
-        self._assert_reverted(dep_b)
-        self.assertEqual((self._report_row(), engine_rows()), (row_a, rows_a))
-        self._assert_reverted(dep_a)
-        self.assertEqual((self._report_row(), engine_rows()), (v1, before))
-        for fwd, key in ((fwd_c, "idemp_bpl033_c254_sa_two_c_back"), (fwd_b, "idemp_bpl033_c252_sa_two_b_back")):
-            rb = self.call("rollback", {"idempotencyKey": key, "forwardArtifact": fwd, "reason": "owner_request",
-                                        "approvals": self.BACK_APPROVALS})
-            self.assertEqual(rb["result"]["status"], "applied", rb)
+        fwd_b, dep_b = self._forward_report(next_revision(bp_a), bp_a, ["auditor", "accountant"], "idemp_bpl033_c252_sa_two_b")
+        for dep in (dep_a, dep_b):
+            self._assert_refused(dep, "adapter_rollback_only")
+        rb = self.call("rollback", {"idempotencyKey": "idemp_bpl033_c252_sa_two_b_back", "forwardArtifact": fwd_b,
+                                    "reason": "owner_request", "approvals": self.BACK_APPROVALS})
+        self.assertEqual(rb["result"]["status"], "applied", rb)
         self._rollback(fwd_a, "idemp_bpl033_c252_sa_two_a_back")
-        self.assertEqual(engine_rows(), before)
+        self.assertEqual((self._report_row(), engine_rows()), (v1, before))
 
     def test_15_a_report_a_person_changed_after_our_write_is_refused_by_the_revert_endpoint_and_left_as_it_was(self) -> None:
-        """A person adds a reader to our report after our update. The revert is refused before any write: the report keeps
-        every value (`modified` and readers included) and the deployment stays APPLIED, with no hold. Once the person takes
-        the hand change back, the same revert goes through, which shows no hold was left."""
+        """A person adds a reader to our report after our update. The revert endpoint refuses before any write
+        (`adapter_rollback_only`, #979 M3, checked before the report is read): the report keeps every value (`modified`
+        and readers included) and the deployment stays APPLIED, with no hold. Once the person takes the hand change back,
+        the adapter's own rollback brings v1 back."""
         self.need("applied")
-        before, v1 = engine_rows(), self._report_row()
+        before = engine_rows()
         fwd, dep = self._forward_report(next_revision(self.bp), self.bp, ["auditor"], "idemp_bpl033_c252_sa_hand")
         with site_db() as f:
             rep = f.get_doc("Report", self.REPORT)
@@ -1536,17 +1514,135 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             rep.save(ignore_permissions=True)
             f.db.commit()
             held = f.get_doc("Report", self.REPORT).as_dict()
-        self._assert_refused(dep)
+        self._assert_refused(dep, "adapter_rollback_only")
         with site_db() as f:
             self.assertEqual(f.get_doc("Report", self.REPORT).as_dict(), held)
             rep = f.get_doc("Report", self.REPORT)
             rep.set("roles", [r for r in rep.roles if r.role != "Sales User"])
             rep.save(ignore_permissions=True)
             f.db.commit()
-        self._assert_reverted(dep)
-        self.assertEqual((self._report_row(), engine_rows()), (v1, before))
         self._rollback(fwd, "idemp_bpl033_c252_sa_hand_back")
         self.assertEqual(engine_rows(), before)
+
+    # #1042 round 1 (Medium 2): the direct report endpoint on the real engine, with the site-mapped adapter. Its own report
+    # on Sales Invoice (later tests use Customer); both reports are deleted at the end.
+    DIRECT, HAND, NEW = "n1_direct_report", "n1_hand_report", "n1_direct_new_report"
+
+    @staticmethod
+    def _direct_status(dep_id: str) -> str | None:
+        with site_db() as f:
+            rows = f.db.sql("select status from `tabChange Engine Audit` where deployment_id = %s", (dep_id,))
+        return rows[0][0] if rows else None
+
+    @staticmethod
+    def _direct_row(rid: str) -> tuple:
+        with site_db() as f:
+            rep = f.get_doc("Report", rid)
+            return rep.ref_doctype, json.loads(rep.json), sorted(r.role for r in rep.roles), int(rep.disabled)
+
+    @staticmethod
+    def _direct(call: str, **kw) -> dict:
+        """`apply_report_change` or `revert_configuration_change` as a desk caller runs them on the site (Administrator),
+        with the adapter the runtime backend builds: mapped to this tenant id (`site_resolver`)."""
+        from change_engine.api import endpoints
+
+        with site_db() as f:
+            f.set_user("Administrator")
+            adapter = endpoints.FrappeDeploymentAdapter(site_resolver=FrappeSiteResolver(site_map={TENANT: BENCH_SITE}))
+            if call == "revert":
+                return endpoints.revert_configuration_change(kw.pop("dep"), adapter=adapter, **kw)
+            return endpoints.apply_report_change(adapter=adapter, site_id=TENANT, **kw)
+
+    def _direct_apply(self, roles: list[str], rid: str | None = None, doctype: str = "Sales Invoice") -> dict:
+        return self._direct("apply", doctype=doctype, report_def={
+            "report_name": rid or self.DIRECT, "ref_doctype": doctype, "columns": [{"fieldname": "name"}], "roles": roles})
+
+    def test_15b_the_direct_endpoint_changes_and_reverts_its_own_report_and_refuses_what_it_did_not_make(self) -> None:
+        """Its report is made, changed (the ownership read runs its SQL on the real audit table, and the locked re-read
+        runs before the write) and the change reverted (`written_report`, under a row lock): the first version reads
+        back. A change a person made after our write is refused by the revert (`report_changed`), the report kept as it
+        is and the deployment left APPLIED. A report a person made in our module is refused (`report_not_ours`), and a
+        call naming another record type for our report too (`report_other_record_type`); neither writes anything.
+        #1042 round 2: the third change, after the revert put the first version back, compares the restored row with the
+        first deployment's `written_report` (the engine's normalising); a direct change after the person's change is
+        refused (`report_changed`); a new report made, undone (`REPORT_DISABLED`) and made again applies."""
+        self.need("applied")
+        started = time.perf_counter()
+        try:
+            first = self._direct_apply(["Accounts User"])
+            self.assertEqual(first["status"], "APPLIED", first)
+            v1 = self._direct_row(self.DIRECT)
+            second = self._direct_apply(["Accounts User", "Accounts Manager"])
+            self.assertEqual(second["status"], "APPLIED", second)
+            self.assertEqual(self._direct_row(self.DIRECT)[2], ["Accounts Manager", "Accounts User"])
+            rb = self._direct("revert", dep=second["deployment_id"])
+            self.assertEqual((rb["status"], rb.get("disposition")), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), rb)
+            self.assertEqual((self._direct_row(self.DIRECT), self._direct_status(second["deployment_id"])),
+                             (v1, "ROLLED_BACK"))
+
+            third = self._direct_apply(["Accounts User", "Sales Manager"])
+            self.assertEqual(third["status"], "APPLIED", third)
+            with site_db() as f:
+                rep = f.get_doc("Report", self.DIRECT)
+                rep.append("roles", {"role": "Sales User"})
+                rep.save(ignore_permissions=True)
+                f.db.commit()
+                held = f.get_doc("Report", self.DIRECT).as_dict()
+            rows = engine_rows()
+            refused = self._direct("revert", dep=third["deployment_id"])
+            self.assertEqual((refused["status"], refused.get("reason_code")), ("REJECTED", "report_changed"), refused)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.DIRECT).as_dict(), held)
+            self.assertEqual((engine_rows(), self._direct_status(third["deployment_id"])), (rows, "APPLIED"))
+            changed = self._direct_apply(["Accounts User"])
+            self.assertEqual((changed["status"], changed.get("reason_code")), ("REJECTED", "report_changed"), changed)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.DIRECT).as_dict(), held)
+            self.assertEqual((engine_rows(), self._direct_status(changed["deployment_id"])), (rows, None))
+
+            other = self._direct_apply(["Accounts User"], doctype="Customer")
+            self.assertEqual((other["status"], other.get("reason_code")), ("REJECTED", "report_other_record_type"), other)
+            self.assertEqual((engine_rows(), self._direct_status(other["deployment_id"])), (rows, None))
+            with site_db() as f:
+                f.get_doc({"doctype": "Report", "report_name": self.HAND, "ref_doctype": "Sales Invoice",
+                           "report_type": "Report Builder", "is_standard": "No", "module": "Change Engine",
+                           "roles": [{"role": "Accounts User"}]}).insert(ignore_permissions=True)
+                f.db.commit()
+                hand = f.get_doc("Report", self.HAND).as_dict()
+            rows = engine_rows()
+            not_ours = self._direct_apply(["Accounts Manager"], rid=self.HAND)
+            self.assertEqual((not_ours["status"], not_ours.get("reason_code")), ("REJECTED", "report_not_ours"), not_ours)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", self.HAND).as_dict(), hand)
+            self.assertEqual((engine_rows(), self._direct_status(not_ours["deployment_id"])), (rows, None))
+
+            # ADR-0161: a new report on another type than the call, and the adapter's own report, are refused
+            mismatch = self._direct("apply", doctype="Customer", report_def={
+                "report_name": self.NEW, "ref_doctype": "Sales Invoice", "columns": [{"fieldname": "name"}],
+                "roles": ["Accounts User"]})
+            self.assertEqual(mismatch.get("reason_code"), "report_other_record_type", mismatch)
+            with site_db() as f:
+                adapters = f.get_doc("Report", "my_orders").as_dict()
+            plan_only = self._direct_apply(["Accounts User"], rid="my_orders")
+            self.assertEqual((plan_only["status"], plan_only.get("reason_code")), ("REJECTED", "report_plan_only"), plan_only)
+            with site_db() as f:
+                self.assertEqual((f.db.exists("Report", self.NEW), f.get_doc("Report", "my_orders").as_dict()),
+                                 (None, adapters))
+            self.assertEqual((engine_rows(), self._direct_status(plan_only["deployment_id"])), (rows, None))
+
+            made = self._direct_apply(["Accounts User"], rid=self.NEW)
+            self.assertEqual(made["status"], "APPLIED", made)
+            undone = self._direct("revert", dep=made["deployment_id"])
+            self.assertEqual((undone["status"], undone.get("disposition")), ("ROLLED_BACK", "REPORT_DISABLED"), undone)
+            again = self._direct_apply(["Accounts Manager"], rid=self.NEW)
+            self.assertEqual(again["status"], "APPLIED", again)
+        finally:
+            with site_db() as f:
+                for rid in (self.DIRECT, self.HAND, self.NEW):
+                    if f.db.exists("Report", rid):
+                        f.delete_doc("Report", rid, force=True, ignore_permissions=True)
+                f.db.commit()
+            print(f"BPL-033 n1 test_15b took {time.perf_counter() - started:.1f} s")
 
     # ------------------------------------------------------------------ BPL-033 slice 5 B: the owner adds a field
     # A compiled field add is a `field.add` and the derived `field.reorder` of the entity's list (contract 9.4), schema
@@ -1839,6 +1935,45 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 f.db.commit()
         self.assertEqual(self._engine_order()[1], ours)
 
+    def test_18e_a_swap_of_two_of_ours_with_a_person_s_field_behind_one_applies_and_goes_back(self) -> None:
+        """#985 item 28 on the engine (Eldon's Low on #1055). A person adds `custom_hand_note` after `custom_phone`; the
+        owner then swaps phone and email in the Blueprint (a compiled reorder only). The phone, which carries the note,
+        stays and the email moves around it: the swap applies, its undo applies, both clean, and the note stays right
+        after the phone throughout. The hand field is then deleted (the engine's own call)."""
+        self.need("applied")
+        with site_db() as f:
+            f.get_doc({"doctype": "Custom Field", "dt": "Customer", "fieldname": "custom_hand_note", "label": "Hand note",
+                       "fieldtype": "Data", "insert_after": "custom_phone"}).insert(ignore_permissions=True)
+            f.db.commit()
+        try:
+            from change_engine.adapter.engine import ARTIFACT_SCHEMA_VERSIONS
+
+            keys = self._customer(self.bp)
+            v2 = next_revision(self.bp)
+            cust = next(e for e in v2["entities"] if e["id"] == "customer")
+            i, j = keys.index("phone"), keys.index("email")
+            cust["fields"][i], cust["fields"][j] = cust["fields"][j], cust["fields"][i]
+            fwd = compile_revision(v2, self.bp, list(ARTIFACT_SCHEMA_VERSIONS))
+            self.assertEqual(([s["kind"] for s in fwd["steps"]], [s["kind"] for s in fwd["inverse"]["steps"]]),
+                             (["field.reorder"], ["field.reorder"]), fwd["steps"])
+            out = self._apply3(fwd, "idemp_bpl033_c273_swap_hand")
+            self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+            names = self._engine_order()[0]
+            self._assert_blueprint_order(self._customer(v2))
+            self.assertEqual(names[names.index("custom_phone") + 1], "custom_hand_note", names)
+            back = self._back3(fwd, "idemp_bpl033_c273_swap_hand_back")
+            self.assertEqual((back["site"]["state"], back["exportHash"]), ("ready", self.state["applied"]["exportHash"]), back)
+            names = self._engine_order()[0]
+            self._assert_blueprint_order(keys)
+            self.assertEqual(names[names.index("custom_phone") + 1], "custom_hand_note", names)
+        finally:
+            with site_db() as f:
+                f.delete_doc("Custom Field", "Customer-custom_hand_note", ignore_permissions=True, force=True)
+                f.db.commit()
+                f.clear_cache(doctype="Customer")
+        with site_db() as f:
+            self.assertFalse(f.db.exists("Custom Field", "Customer-custom_hand_note"))
+
     def test_19_a_field_order_a_person_set_is_refused_and_left_as_it_was(self) -> None:
         """A person moves two of our fields in the form layout tool, which writes the type's field order the way the engine
         does it (frappe v15.131.0 custom/doctype/customize_form/customize_form.py:299-307: a type-level setter, not system
@@ -1895,6 +2030,188 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 other.close()
         with site_db() as f:
             self.assertFalse(f.db.exists("Property Setter", name))
+
+    # ------------------------------------------------------------------ BPL-033 slice A: caller rights, a relation, an accent
+    # The live twins of the simulated checks (test_erp_012_frappe_adapter.py:498-572, test_bpl_033_slice4_clean_refusal.py
+    # :352) and ADR-0161's open accent question. Synthetic members and items only; the items are deleted at the end.
+    REP, AUD, OFF = "m_bpl033a_rep", "m_bpl033a_aud", "m_bpl033a_off"
+    ITEM_OWN, ITEM_ADMIN = "BPL033A-OWN", "BPL033A-ADMIN"
+
+    def test_21_a_caller_reads_the_real_engine_with_its_own_user_s_rights_only(self) -> None:
+        """Row item 7 (T36) on the real engine. `sync_members` makes one engine User per member (no password, the name
+        given is not stored) holding exactly its managed role. `_execute_as_caller` binds the call to that User: a sales
+        rep (`own_records`, so the rule is if-owner) gets only the item it owns, without `valuation_rate` (engine level 1:
+        no managed role reads it) and without the hidden `cost_price` twin (level 2); an auditor gets both items with the
+        level 2 field and still no level 1 field; a read without permission checks sees every value. The engine's own list
+        leaves out `valuation_rate` for Administrator too, so that field alone proves no binding: the bound User, the row
+        count, `cost_price` and GL Entry do. GL Entry, which no managed role reads, is `permission_denied`; a missing, an
+        agent, an unknown and a disabled caller are refused before the call runs."""
+        self.need("applied")
+        from change_engine.adapter.frappe_backend import shadow_user_email
+
+        rep, aud, off = (shadow_user_email(m) for m in (self.REP, self.AUD, self.OFF))
+        identity = {**ctx(), "caller": {"service": "identity", "onBehalfOf": {"kind": "user", "id": "usr_owner"}}}
+        res = self.adapter.call("sync_members", identity, {
+            "idempotencyKey": "idemp_bpl033_a_sync_members", "mode": "full", "syncVersion": 1, "members": [
+                {"memberRef": self.REP, "status": "active", "roleIds": ["sales_rep"], "displayName": "Synthetic Rep Name"},
+                {"memberRef": self.AUD, "status": "active", "roleIds": ["auditor"]},
+                {"memberRef": self.OFF, "status": "disabled", "roleIds": ["sales_rep"]}]})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["result"]["created"], 3, res)
+        try:
+            with site_db() as f:
+                for email, enabled, role in ((rep, 1, "sales_rep"), (aud, 1, "auditor"), (off, 0, "sales_rep")):
+                    user = f.get_doc("User", email)
+                    self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (enabled, [engine_role_name(role)]))
+                    self.assertFalse(f.db.sql("select name from `__Auth` where doctype = 'User' and name = %s", (email,)))
+                    self.assertNotIn("Synthetic Rep Name", json.dumps(user.as_dict(), default=str))
+                group = f.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
+                for code, owner in ((self.ITEM_OWN, rep), (self.ITEM_ADMIN, "Administrator")):
+                    f.get_doc({"doctype": "Item", "item_code": code, "item_name": f"Synthetic {code}", "item_group": group,
+                               "stock_uom": "Unit", "custom_unit": "piece", "is_stock_item": 0, "valuation_rate": 12.5,
+                               "custom_cost_price": 7.25}).insert(ignore_permissions=True)
+                    f.db.set_value("Item", code, "owner", owner, update_modified=False)
+                f.db.commit()
+                fields = ["name", "item_name", "valuation_rate", "custom_cost_price"]
+                every = f.get_all("Item", filters={"name": ["in", [self.ITEM_OWN, self.ITEM_ADMIN]]}, fields=fields,
+                                  order_by="name asc")
+                self.assertEqual([(r.valuation_rate, r.custom_cost_price) for r in every], [(12.5, 7.25), (12.5, 7.25)])
+
+            seen: list = []
+
+            def items(f):
+                seen.append(f.session.user)
+                return [dict(r) for r in f.get_list("Item", filters={"name": ["in", [self.ITEM_OWN, self.ITEM_ADMIN]]},
+                                                    fields=fields, order_by="name asc")]
+
+            def as_member(member: str) -> dict:
+                return {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": member}}
+
+            with self.subTest("the rep's own User, its own record, no level 1 or 2 field"):
+                self.assertEqual(self.adapter._execute_as_caller(TENANT, as_member(self.REP), items),
+                                 [{"name": self.ITEM_OWN, "item_name": f"Synthetic {self.ITEM_OWN}"}])
+                self.assertEqual(seen[-1:], [rep])
+            with self.subTest("the auditor reads both, level 2 yes, level 1 no"):
+                self.assertEqual(self.adapter._execute_as_caller(TENANT, as_member(self.AUD), items),
+                                 [{"name": c, "item_name": f"Synthetic {c}", "custom_cost_price": 7.25}
+                                  for c in (self.ITEM_ADMIN, self.ITEM_OWN)])
+                self.assertEqual(seen[-1:], [aud])
+            with self.subTest("GL Entry is permission_denied"):
+                with self.assertRaises(Exception) as denied:
+                    self.adapter._execute_as_caller(TENANT, as_member(self.REP),
+                                                    lambda f: f.get_list("GL Entry", fields=["account", "debit"]))
+                self.assertEqual(getattr(denied.exception, "code", None), "permission_denied")
+            for bad in (None, {"service": "operate_gateway", "onBehalfOf": {"kind": "agent", "id": "ag_bpl033a"}},
+                        as_member("m_bpl033a_unknown"), as_member(self.OFF)):
+                with self.subTest("refused before the call runs", caller=bad):
+                    ran = len(seen)
+                    with self.assertRaises(Exception) as refused:
+                        self.adapter._execute_as_caller(TENANT, bad, items)
+                    self.assertEqual((getattr(refused.exception, "code", None), len(seen)), ("permission_denied", ran))
+        finally:
+            with site_db() as f:
+                for code in (self.ITEM_OWN, self.ITEM_ADMIN):
+                    if f.db.exists("Item", code):
+                        f.delete_doc("Item", code, force=True, ignore_permissions=True)
+                f.db.commit()
+
+    def test_22_a_relation_add_is_a_link_field_on_the_engine_and_goes_back(self) -> None:
+        """Row item 6 (live read-back of a relation): `relation.add` of a single reference from price_list (an entity the
+        record holds a relations list for) to supplier is one Link field on the engine's Price List whose target is
+        "Supplier" (the engine's own name, written out, not derived with the adapter's mapper), in the type's meta and as
+        a database column. The rollback hides it (not mandatory, column and data kept: the soft quarantine) and the site
+        is back at v1."""
+        self.need("applied")
+        v1 = self.art["blueprint"]["target"]
+        v2 = {"hash": "sha256:" + "a" * 64, "revision": v1["revision"] + 1}
+        rel = {"id": "default_supplier", "target": "supplier", "kind": "reference", "cardinality": "one",
+               "labels": {"en": "Default supplier", "ar": "المورد الافتراضي"}}
+        pointer, column = "/entities/price_list/relations/default_supplier", "custom_default_supplier"
+
+        def step(kind: str, phase: int, impact: str, ddl: str) -> dict:
+            return {"seq": 1, "phase": phase, "kind": kind, "pointer": pointer, "impact": impact, "ddlImpact": ddl,
+                    "reversible": True, "params": {"definition": rel}, "sourceOps": [pointer],
+                    "subject": {"kind": "relation", "id": rel["id"], "parents": [{"kind": "entity", "id": "price_list"}]}}
+
+        inverse = one_step_artifact(self.art, "inverse", v2, v1, step("relation.quarantine", 15, "destructive", "none"),
+                                    "quarantined")
+        fwd = one_step_artifact(self.art, "forward", v1, v2, step("relation.add", 5, "data_shape", "additive"), "exists",
+                                inverse)
+
+        def held(f) -> tuple:
+            meta = f.get_meta("Price List").get_field(column)
+            rows = f.get_all("Custom Field", filters={"dt": "Price List", "fieldname": column}, fields=["fieldtype", "options"])
+            return ([(r.fieldtype, r.options) for r in rows], meta.fieldtype, meta.options, int(meta.hidden or 0),
+                    int(meta.reqd or 0), column_on_engine(f, "Price List", column))
+
+        out = self._run(fwd, "idemp_bpl033_a_relation_add")
+        self.assertEqual(out["status"], "applied", out)
+        with site_db() as f:
+            self.assertEqual(held(f), ([("Link", "Supplier")], "Link", "Supplier", 0, 0, True))
+        self._rollback(fwd, "idemp_bpl033_a_relation_back")
+        with site_db() as f:
+            self.assertEqual(held(f), ([("Link", "Supplier")], "Link", "Supplier", 1, 0, True))
+        self.assertEqual(self.call("site_status", {})["result"]["applied"], {"artifactId": self.art["artifactId"],
+                                                                              "revision": v1})
+
+    def test_23_the_report_door_and_the_engine_on_two_names_that_differ_only_by_an_accent(self) -> None:
+        """ADR-0161's open question (UNVERIFIED until this test): the engine's report names are compared by the database
+        collation, which folds accents as well as letter case, while `report_named_by_adapter` folds only case and outer
+        spaces. Pinned as it is today, nothing fixed here:
+        1. the door's own report `bpl033a_cafe`, asked as `bpl033a_caf\u00e9`: the engine finds the stored report; the
+           door refuses (`report_not_ours`, the stored name is not the asked one) and writes nothing;
+        2. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (the door asks with the stored
+           name, ADR-0161 Low 6) and left as it was;
+        3. GAP for slice D: once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
+           door makes it (APPLIED), where ADR-0161 refuses a deleted plan report "for a new name too"; `MY_ORDERS ` (case
+           and spaces) is refused. `my_orders` is put back at the end."""
+        self.need("applied")
+        cafe, accented = "bpl033a_cafe", "bpl033a_caf\u00e9"
+        with site_db() as f:
+            plan_report = f.get_doc("Report", "my_orders").as_dict()
+            self.assertEqual((f.db.exists("Report", accented), f.db.exists("Report", "my_ord\u00e9rs")), (None, "my_orders"))
+        doctype = plan_report["ref_doctype"]
+        made = None
+        try:
+            first = self._direct_apply(["Accounts User"], rid=cafe)
+            self.assertEqual(first["status"], "APPLIED", first)
+            with site_db() as f:
+                self.assertEqual(f.db.exists("Report", accented), cafe)  # the engine: one name
+            v1, rows = self._direct_row(cafe), engine_rows()
+            twin = self._direct_apply(["Accounts Manager"], rid=accented)
+            self.assertEqual((twin["status"], twin.get("reason_code")), ("REJECTED", "report_not_ours"), twin)
+            self.assertEqual((self._direct_row(cafe), engine_rows()), (v1, rows))
+
+            plan_twin = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
+            self.assertEqual((plan_twin["status"], plan_twin.get("reason_code")), ("REJECTED", "report_plan_only"), plan_twin)
+            with site_db() as f:
+                self.assertEqual(f.get_doc("Report", "my_orders").as_dict(), plan_report)
+
+            with site_db() as f:  # a person deletes the plan's report
+                f.delete_doc("Report", "my_orders", force=True, ignore_permissions=True)
+                f.db.commit()
+            folded = self._direct_apply(["Accounts User"], rid="MY_ORDERS ", doctype=doctype)
+            self.assertEqual((folded["status"], folded.get("reason_code")), ("REJECTED", "report_plan_only"), folded)
+            made = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
+            self.assertEqual(made["status"], "APPLIED", made)  # GAP (slice D): should be report_plan_only
+            with site_db() as f:
+                self.assertEqual(f.db.exists("Report", "my_orders"), "my_ord\u00e9rs")
+        finally:
+            with site_db() as f:
+                for rid in (cafe, "my_ord\u00e9rs"):
+                    name = f.db.exists("Report", rid)
+                    if name and name != "my_orders":
+                        f.delete_doc("Report", name, force=True, ignore_permissions=True)
+                if not f.db.exists("Report", "my_orders"):
+                    back = f.get_doc(copy.deepcopy(plan_report))
+                    back.flags.ignore_links = True
+                    back.insert(ignore_permissions=True)
+                f.db.commit()
+        with site_db() as f:
+            back = f.get_doc("Report", "my_orders")
+            self.assertEqual((back.ref_doctype, json.loads(back.json), sorted(r.role for r in back.roles), int(back.disabled)),
+                             (doctype, json.loads(plan_report["json"]), sorted(r["role"] for r in plan_report["roles"]),
+                              int(plan_report["disabled"])))
 
 
 if __name__ == "__main__":

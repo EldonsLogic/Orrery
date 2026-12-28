@@ -28,6 +28,9 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 13:49Z: #1119 merged at 8c6af686 (194c0867), 13:50Z: #1129 merged at 019bb682 (fb0cb0c2), one right after the other as Eldon's side asked; before that all 1055 gateway tests passed on the merged result with main. #1133 has main as its base now. Told Eldon's side on #950 (8152418692), with #1121 at c9ea8be4 as ready for their read and approval.
 - 13:52Z: #997 at e0029b57 (two Lows and the Nit, text only, by Claude Opus 5.6); its fix-check by Claude Sonnet 5.5 is running.
 - 13:54Z: #1140 opened (ERP-022, the four Lows of review 6530812409 and the both-founders rule; Claude Opus 5.5) at 6232fbdd; its security read by Claude Sonnet 5.5 high is running.
+- 13:57Z: tax read of #1131 at 67be59f3 (6531405940) and fix-check of #997 at e0029b57 (6531406556) by Claude Sonnet 5.5 high posted, both PASS, no Medium; both heads named to Eldon's side (8152617269). A first version of the tax read had a Medium on prices that include VAT; the reader withdrew it before the post, because this engine version rounds differently.
+- 13:58Z: the builder of #1128's second half stopped at a choice: whether an undo gives an older site's read of a closed field back. Round 1 is ready; the choice goes to the founders if the review does not settle it.
+- 13:59Z: coordinator 355 hands over to 356 at the context limit. The security read of #1140 is running.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

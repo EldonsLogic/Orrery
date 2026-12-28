@@ -4,15 +4,15 @@ Status: draft
 Owner: partner
 Approved by: pending (with [ADR-0039](../decisions/ADR-0039-role-and-permission-mapping.md))
 
-Plan ID: ERP-008. Detail for ADR-0039. Built so far, in narrowed form under ADR-0051 (SEC-022, BPL-032, BPL-068): managed roles, the action table, field levels and `own_records`; record scopes, drift, the fence and agent principals are not built. This is internal documentation and may name the engine (ADR-0016). Engine behaviour is UNVERIFIED until the bench tests named here pass on the pinned version set (ERP-001, ERP-024). Engine concepts: https://docs.frappe.io/framework/user/en/basics/users-and-permissions and https://docs.frappe.io/erpnext/perm-levels, accessed 2026-11-18.
+Plan ID: ERP-008. Detail for ADR-0039. Built so far, in narrowed form under ADR-0051 (SEC-022, BPL-032, BPL-068): managed roles, the action table, field levels for hidden fields (read-only fields wait for BPL-089) and `own_records`; record scopes, drift, the fence and agent principals are not built. This is internal documentation and may name the engine (ADR-0016). Engine behaviour is UNVERIFIED until the bench tests named here pass on the pinned version set (ERP-001, ERP-024). Engine concepts: https://docs.frappe.io/framework/user/en/basics/users-and-permissions and https://docs.frappe.io/erpnext/perm-levels, accessed 2026-11-18.
 
 ## 1. Inputs and outputs
 | Input | Source | Trust |
 |---|---|---|
 | Roles, entities, fields, locations, workflows | Applied Blueprint revision, via the compiled artifact (contract section 9) | Verified by hash and schema; values are data, never code (T24, T26) |
 | Entity, field, location and transition names in the engine | Engine mapping (contracts/engine-mapping.md, `roleMapping` and entity maps) plus entity reviewed mapping of engine draft capability and Blueprint `workflows[].transitions[].kind` (ADR-0037) | Reviewed, versioned |
-| Who holds which role | Single authoritative assignment store **outside the engine site**: the regional role-assignment store of Accepted [ADR-0060](../decisions/ADR-0060-role-assignments-in-regional-store.md), which superseded [ADR-0007](../decisions/ADR-0007-identity.md) item 9 (Q-292 resolved); its design is [ADR-0087](../decisions/ADR-0087-regional-role-assignment-store-design.md) (SEC-024), which wins where it differs (ADR-0039 item 11). Delivered by `sync_members` (follow-up `sync_principals` / extended `sync_members` contract ADR for agents & support) | Authenticated service channel only |
-| Baseline grants | Component manifests or engine mapping (D-5); validated strictly read-only, non-C3/C4, never `All`/`Guest` | Reviewed, versioned, structurally linted |
+| Who holds which role | Single authoritative assignment store **outside the engine site**: the regional role-assignment store of Accepted [ADR-0060](../decisions/ADR-0060-role-assignments-in-regional-store.md), which superseded [ADR-0007](../decisions/ADR-0007-identity.md) item 9 (Q-292 resolved); its design is [ADR-0087](../decisions/ADR-0087-regional-role-assignment-store-design.md) (SEC-024, Proposed), which wins where it differs (ADR-0039 item 11). Delivered by `sync_members` (follow-up `sync_principals` / extended `sync_members` contract ADR for agents & support) | Authenticated service channel only |
+| Baseline grants | Engine mapping (D-5; the partner's answer of 2026-12-28, Eldon's open); validated strictly read-only, non-C3/C4, never `All`/`Guest` | Reviewed, versioned, structurally linted |
 
 | Output (per site, all adapter-managed) | Engine object |
 |---|---|
@@ -20,7 +20,7 @@ Plan ID: ERP-008. Detail for ADR-0039. Built so far, in narrowed form under ADR-
 | Permission rules | Custom permission rules per (managed role, document type, level) |
 | Field levels | Field permission level property per mapped field (and `read_only=1` at level 0 for uniformly read-only/computed fields) |
 | Workflow transition rights | Allowed role on each mapped transition |
-| Record scope | User permission rows per shadow/agent user, limited to the document types of the scoped role |
+| Record scope | User permission rows per shadow/agent user, limited to the document type of each class 1 entity of the scoped role, written before the rights (ADR-0039 items 4 and 14) |
 | Assignments | Managed roles on each shadow, agent and support user, set only by `sync_members` / `sync_principals` |
 
 ## 2. Action table
@@ -41,9 +41,9 @@ Plan ID: ERP-008. Detail for ADR-0039. Built so far, in narrowed form under ADR-
 | Blueprint scope | Engine mechanism |
 |---|---|
 | company | none |
-| branch, warehouse, department | User permission per holder on the mapped location record, applicable only to the role's document types. Each granted entity is in one of the three classes of ADR-0039 item 4: (1) linked to a place by a mapped link field on the document itself, with no checked line link to the same location type (the engine's list does not check line links, so it shows what the form denies: such a type is class 3); (2) free of a place by decision, only `item`, read only, buying cost hidden; (3) no link field and no decision: withheld, no rule, reason shown at plan (`RM-019`, `DENY-35`) |
+| branch, warehouse, department | User permission per holder on the mapped location record, limited to the document type of each class 1 entity; rows before rights (ADR-0039 item 14). Each granted entity is in one class of ADR-0039 item 4, class 2 first: (1) every Link field to the location type on the document itself checked by the engine, and none on its lines; (2) only `item`, read only, reviewed hidden fields; (3) anything else: withheld, reason shown at plan (interim rule, ADR-0039 item 4 class 3; `RM-019`, `DENY-35`) |
 | own_records | Owner-only flag (`if_owner`) on the role's rules |
-| assigned_records | none verified: plan rejects with `unsupported_value_type` |
+| assigned_records | none built: plan rejects with `unsupported_value_type` and a clear reason (D-3) |
 | Multiple roles with differing scopes on a shared entity | Forbidden (fails open under engine OR union semantics): rejected at assignment store & `sync_members` (`scope_conflict`; `DENY-34`) |
 
 | Blueprint flag | Engine effect |
@@ -76,7 +76,7 @@ The expected value is computed from the applied Blueprint, the mapping, the base
 - on a schedule (D-1);
 - on demand from the team console.
 
-On mismatch the adapter records the diff internally, alerts, strips any non-managed roles from engine users / disables unmanaged enabled users / removes extra grants first, then restores missing approved rules from the Blueprint layout, then re-checks. Restoring an already-approved Blueprint layout is reconciliation rather than a new permission grant under [ADR-0027](../decisions/ADR-0027-human-floor-action-policy-and-agent-authority.md). A second consecutive mismatch marks the site `recovery_required`.
+On mismatch the adapter records the diff internally, alerts, strips any non-managed roles from engine users / disables unmanaged enabled users / removes extra grants first (a holder's scoped rights before any of its rows, ADR-0039 item 14), then restores missing approved rules from the Blueprint layout, then re-checks. Restoring an already-approved Blueprint layout is reconciliation rather than a new permission grant under [ADR-0027](../decisions/ADR-0027-human-floor-action-policy-and-agent-authority.md). A second consecutive mismatch marks the site `recovery_required`.
 
 ## 5. Fail-closed requirements
 | ID | Requirement |
@@ -90,8 +90,8 @@ On mismatch the adapter records the diff internally, alerts, strips any non-mana
 | RM-007 | A member with no active role has a disabled shadow user |
 | RM-008 | A disabled Blueprint role has no rules and no holders, and its record is kept (`role.upsert` reuses it on re-enable) |
 | RM-009 | Removing a role that is still assigned is refused (`subject_in_use`) |
-| RM-010 | The engine permission cache is cleared for affected users before the apply reports success |
-| RM-011 | Drift strips non-managed roles/unmanaged enabled users and removes extra grants before restoring approved layout; repeated drift sets `recovery_required` |
+| RM-010 | The engine permission cache is cleared for affected users before the apply reports success, and after record-scope rows or the removal of rights commit, before the next step (ADR-0039 item 14) |
+| RM-011 | Drift strips non-managed roles/unmanaged enabled users and removes extra grants (scoped rights before rows) before restoring approved layout; repeated drift sets `recovery_required` |
 | RM-012 | `recovery_required` makes the gateway refuse tenant calls except platform status reads |
 | RM-013 | Agent engine users have no password, API key or email, cannot sign in, carry one managed role per grant, receive `create`/`write` only on `docstatus == 0` drafts of draft-capable entities (non-submittable master/settings create and write stripped), disable synchronously on revoke/expire/kill (`ALP-022`), fail closed when kill flag is unreachable (`ALP-036`), and use principal-kind-bound `S09` credentials |
 | RM-014 | No agent call runs as a human shadow user; engine bounds the grant only while the gateway enforces on-behalf-of intersection (residual risk documented) |
@@ -99,13 +99,14 @@ On mismatch the adapter records the diff internally, alerts, strips any non-mana
 | RM-016 | `isAdmin` produces no engine permission |
 | RM-017 | Share, import, set user permissions and email are never granted |
 | RM-018 | Report, print, and masked-entity `create`/`write` stay gated until `DENY-21`, `DENY-22`, `DENY-23`, and `DENY-38` pass on the bench |
-| RM-019 | A role with `branch`, `warehouse` or `department` scope gets no rule on a granted entity that has a checked line link to that location type, or has neither a mapped link field for it on the document itself nor the reviewed place-free entry (`item` only); the plan shows the reason and the role's other grants stay (ADR-0039 item 4 class 3, `DENY-35`) |
+| RM-019 | A role with `branch`, `warehouse` or `department` scope gets no rule, no transition right and no field level on a granted entity that is neither class 1 nor class 2 of ADR-0039 item 4 (`item` is class 2 whatever links it has); the plan names the entity, the location type and the reason, and the role's other grants stay (interim rule, ADR-0039 item 4 class 3; `DENY-35`) |
 | RM-020 | A role-touching `apply` never reports `applied` until permission cache clear, full `sync_members` at a newly allocated store-issued `syncVersion`, and full drift fingerprint post-condition succeed; failure compensates or enters `recovery_required` (`DENY-43`) |
 | RM-021 | Baseline reference-data grants must pass structural validation: `read`-only, no C3/C4 fields, never `All`/`Guest` (`DENY-45`) |
+| RM-023 | A holder has a live rule on a class 1 entity only while its committed rows for that type are exactly the snapshot's set, read back; rights off first (committed, caches cleared, gone in the engine's lookup), rows next, rights back last; role steps and syncs of one site run one at a time (ADR-0039 item 14, `DENY-58`) |
 | RM-022 | Gateway error mapping (`PLT-024`) strips managed engine role names so engine identifiers never surface to callers (`ADR-0016`, `DENY-46`) |
 
 ## 6. Denied-case tests the implementation must ship
-Each runs against the fake adapter and the real adapter on a bench. "Denied" means: no effect, an audit record and the contract's refusal event. Probes use the harness `action_probe` and an extended probe per entity, action and field (the harness extension needs a contract ADR, Eldon's lane).
+Each runs against the fake adapter and the real adapter on a bench. DENY-49 to DENY-57 were used by the closed #450 draft and are not reused. "Denied" means: no effect, an audit record and the contract's refusal event. Probes use the harness `action_probe` and an extended probe per entity, action and field (the harness extension needs a contract ADR, Eldon's lane).
 
 | ID | Case | Expected |
 |---|---|---|
@@ -124,7 +125,7 @@ Each runs against the fake adapter and the real adapter on a bench. "Denied" mea
 | DENY-13 | Shadow user holding no managed role reads each mapped type | Denied for all (automatic roles carry nothing) |
 | DENY-14 | Sales role with `credit_limit` hidden reads a customer via form, list, report and API | Field absent everywhere |
 | DENY-15 | Role with `readOnlyFields` writes that field | Denied; value unchanged |
-| DENY-16 | Branch-A user reads, lists and links a branch-B record (place link on the document itself and none on the lines; a type with a checked line link to the same location type is class 3, because the engine's list shows what the form denies: bench `test_03`) | Not found / denied |
+| DENY-16 | Branch-A user reads, lists and links a branch-B record of a class 1 type (ADR-0039 item 4; a line link makes a type class 3, bench `test_03`) | Not found / denied |
 | DENY-17 | own_records user reads another user's record | Denied |
 | DENY-18 | Role with read only tries create, write, delete, submit, cancel, export | Each denied |
 | DENY-19 | Role without approve fires the approval transition | Denied |
@@ -143,11 +144,11 @@ Each runs against the fake adapter and the real adapter on a bench. "Denied" mea
 | DENY-32 | Agent grant includes submit or approve | Stripped; agent submit and approve denied |
 | DENY-33 | Agent call attempts to run as its owner's shadow user or use human-bound `S09` credential | Refused by the adapter |
 | DENY-34 | Member assigned conflicting scopes on a shared entity (`own_records` + `branch`, or `branch-A` + `branch-B`); vs non-conflicting roles on disjoint entities (branch-A sales + company-wide read-only on separate DocType) | Shared-entity mixed scope rejected (`scope_conflict`); disjoint scopes enforced per entity without widening |
-| DENY-35 | Branch-scoped role grants an entity with no mapped `branch` field on the document itself and no place-free entry (`customer`), or one with a checked line link to the same location type (Sales Order for a warehouse scope), next to a linked one and `item` | No rule on that entity, reason shown at plan; the linked entity is scoped and `item` is read only (`RM-019`) |
+| DENY-35 | Scoped role grants an entity with no place field (`customer`), one with a place link on its lines (Sales Order for a warehouse scope) and one with an unchecked place field on the document, next to a class 1 one and `item` | No rule, transition right or field level on the first three, reason shown at plan; the class 1 entity is scoped and `item` is read only (`RM-019`; interim rule, ADR-0039 item 4 class 3) |
 | DENY-36 | Agent attempts direct `create` or `write` on non-submittable master or settings entity (Supplier bank details, Customer, Item, price list) | Denied (only `docstatus == 0` drafts on draft-capable entities allowed) |
 | DENY-37 | Normal shadow user or automatic role probes unmapped audit/system/file/ledger DocTypes (`Version`, `Comment`, `File`, `Communication`, `Prepared Report`, `User`, `GL Entry`) | Denied; automatic permissions stripped before `ready` and by drift (`RM-005`) |
 | DENY-38 | Caller injects `hiddenFields` or `readOnlyFields` (including child-table fields and `reqd` hidden fields) via `insert` or REST `PUT` | Rejected or stripped; field unaltered on stored record (gates RM-018) |
-| DENY-39 | `branch-A` user invokes autocomplete (`search_link` / `validate_link`) targeting a `branch-B` record of a linked type (`Employee`), and `Customer` (class 3) | Out-of-scope records absent and no customer at all; existence not leaked. Judged on the site with our route guard on (`validate_link` and `search_link` are not on its allowlist), not on the raw engine (bench `test_09`, `test_11`) |
+| DENY-39 | `branch-A` user invokes autocomplete (`search_link` / `validate_link`) targeting a `branch-B` record of a linked type (`Employee`), and `Customer` (class 3) | Out-of-scope records absent and no customer at all (interim rule, ADR-0039 item 4 class 3); existence not leaked. Judged on the site with our route guard on, over the real HTTP route with a valid internal token: the routes ADR-0039 item 14 names get 404. Not judged on the raw engine (bench `test_09`, `test_11`) |
 | DENY-40 | Role has `create` without `cancel` (tries `amend`), or has `amend` flags without `update`/`submit` | Amend refused unless both `create` and `cancel`; absent update/submit still denied |
 | DENY-41 | Member with `isAdmin: true` and minimal Blueprint role tries admin/system actions in engine | Zero extra engine rights granted (`RM-016`) |
 | DENY-42 | Revoked, expired, or killed agent calls adapter, or kill-flag store unreachable during agent call | Agent user disabled synchronously; adapter fails closed (`ALP-022`, `ALP-036`) |
@@ -157,19 +158,21 @@ Each runs against the fake adapter and the real adapter on a bench. "Denied" mea
 | DENY-47 | Agent attempts create or write on submitted/cancelled document, or create Supplier, Item or price list directly | Denied; no live master or document mutation; pending-change draft only |
 | DENY-48 | Member with canUseChatActions false invokes a chat action; repeat human-scope/agent-grant TC-13 mismatch | Gateway refuses; engine alone bounds agent grant only, residual dependency recorded |
 | DENY-46 | Engine permission error mentioning a managed engine role name passes through gateway (`PLT-024`) | Managed role name stripped from customer-visible error (`RM-022`, `ADR-0016`) |
+| DENY-58 | Rows before rights, with a fault injected between each pair of steps: first grant; one more class 1 entity granted to a live role; a holder's place changed; a place and an entity taken away; a holder's row for one granted type deleted outside a sync. Probe as the holder after each step | Never more than the before or the after scope at any step; a missing row is drift, repaired by taking the rights off (`RM-023`) |
+| DENY-59 | `warehouse-A` user lists, reads and searches Warehouse with no reference type, another type and its own type | No place outside its scope appears; while ADR-0039 item 4 withholds place names, none at all |
 
-Allowed-case controls (so denies are not vacuous): the owner role can do every action the Blueprint lists; a sales role can create an order in its branch (a branch-scoped one only once the customer's branch field of Q-995 on PR #1011 exists); an accountant sees `credit_limit`.
+Allowed-case controls (so denies are not vacuous): the owner role can do every action the Blueprint lists; a sales role can create an order in its branch (a branch-scoped one only once the customer's branch field of Q-995 on PR #1011 and a mapped branch field on the order exist); an accountant sees `credit_limit`.
 
 ## 7. Decisions needed
-1. **D-1** Drift check schedule (proposed hourly per site plus every apply and sync).
+1. **D-1** Drift check schedule: hourly per site plus every apply and sync (partner, 2026-12-28 on #950; Eldon's open).
 2. **D-2** Maximum age of any cached role or permission set (proposed 0 at the gateway; the engine's cache is cleared on change).
-3. **D-3** Whether `assigned_records` gets an engine mechanism (a reviewed permission-query component) or stays gateway-only.
+3. **D-3** Whether `assigned_records` gets an engine mechanism (a reviewed permission-query component) or stays gateway-only. Partner, 2026-12-28 on #950: refused at plan with a clear reason until built, no mechanism now; Eldon's open.
 4. **D-4** *(Resolved)* Forbid one member from holding multiple roles with differing scopes on any shared entity; enforced at the assignment store and `sync_members`.
-5. **D-5** Whether reference-data baseline grants live in component manifests (contracts lane) or in the engine mapping (both subject to `RM-021`).
+5. **D-5** Whether reference-data baseline grants live in component manifests (contracts lane) or in the engine mapping (both subject to `RM-021`). Partner, 2026-12-28 on #950: the engine mapping; Eldon's open.
 
 ## 8. Open questions
 1. *(Resolved for Eldon's review)* `agent-least-privilege.md` §3.1, `ALP-001`, and `OQ-2` were updated by PR #129 (confirmed in ADR-0060 item 4) to state that an agent never uses a human shadow engine user and gets a separate draft-only agent engine user carrying one grant-intersected managed role per agent grant (`ADR-0039`).
 2. Per-member scope values (a sales rep for branch A, another for branch B, same role) are not in Blueprint schema v0; today that needs two roles. A schema change is Eldon's lane.
 3. Follow-up contract ADR (Eldon's lane): extend `sync_members` or add `sync_principals` to carry agent (`ag_*`) and JIT support (`PLT-019`) principals with grant-intersected capability sets and expiry (`S17`), plus `engine.permission_drift` on `contracts/events.md`.
 
-Implementation gates: Q-292 is resolved and ADR-0060 is Accepted; code that reads or writes the store waits for ADR-0087 (SEC-024), which wins where it differs (ADR-0039 item 11). Agent draft capability is reviewed mapping metadata, not a nonexistent manifest `transitionKind` field: ADR-0037 defines Blueprint transition `kind`, which alone does not establish a safe engine draft state. Missing capability proof denies agent writes. Hold a tenant reconciliation fence over apply, full sync and fingerprint verification, blocking tenant business calls; retain it on any failed or unverified compensation.
+Implementation gates: Q-292 is resolved and ADR-0060 is Accepted; code that reads or writes the store waits for ADR-0087 (SEC-024, Proposed), which wins where it differs (ADR-0039 item 11). Agent draft capability is reviewed mapping metadata, not a nonexistent manifest `transitionKind` field: ADR-0037 defines Blueprint transition `kind`, which alone does not establish a safe engine draft state. Missing capability proof denies agent writes. Hold a tenant reconciliation fence over apply, full sync and fingerprint verification, blocking tenant business calls; retain it on any failed or unverified compensation.

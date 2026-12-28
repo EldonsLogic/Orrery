@@ -71,3 +71,45 @@ SEC-024:
 - A read of the whole text by a model that wrote none of it.
 - The human line-by-line pass.
 - Both founders' acceptance.
+
+## Round 15
+Tool and model: claude-code / claude-opus-5.5 (advisor, two calls). Text only; status stays Proposed.
+
+Closes the findings of the whole-text read of 39a29974f by Claude Sonnet 5.6: three Mediums (A1 to A3), seven Lows (B1 to B7) and six Nits. B8 is text for Q-984, which the coordinator appends; this branch does not edit open-questions.
+- A1: a `wrong_owner` recovery is accepted only while the wrong recovery it names is still the tenant's latest effective one, so an Owner who came back through a later recovery is never removed by naming the old one. In a D21 recovery, a person bound to the target seat is told and may object.
+- A2: line 97 states the cost of option A and option B in plain words, with equal care. It also says which ways remain to remove a person put back wrongly. The choice stays open.
+- A3: the writer-signed hash now also covers every recovery and lift row that is not refused, `tenant_state` and `bootstrap_marker`, and each member's signed set covers `member_state`. The writer checks it before deciding, the read service before every reply, and the drift check on every run. A mismatch fails closed: the tenant becomes unreconciled. What it cannot cover is named.
+- B1 to B7 and the Nits: fixed in place; B7 (the abort of a prepared sink entry) is written as open, to be designed in a new ADR before any code of the build part of SEC-024, failing closed until then.
+
+### Files touched (round 15)
+- docs/decisions/ADR-0087-regional-role-assignment-store-design.md, lines:
+  - 5: the owed read.
+  - 19 and 195: A3.
+  - 20: B6.
+  - 28: A3 (history column).
+  - 32 and 168: `bump_epoch` callers.
+  - 33: round marker.
+  - 42: Nit (`key_leaked` objector).
+  - 46: B5 and A1 (D21 notice list).
+  - 50: B1, B3, N4 and N5.
+  - 51 and 59: A1 and N5.
+  - 52, 171, 172 and 188: B3.
+  - 72 and 87: B4.
+  - 97: A1 (D21) and A2.
+  - 136, 185, 246 and 258: B7.
+  - 146: B4.
+  - 163: Nit.
+  - 187, 188 and 199: B2.
+  - 188: N6.
+  - 215: B5.
+  - 217: B1, B3 and the round 15 tests.
+- docs/log/2026-12-28-partner-claude-code-sec-024-adr-0087-round-14.md: this part.
+
+### Decisions (round 15)
+No founder decision is written, and option A or B is not chosen. How a co-Owner restore counts for the A1 rule follows the founders' answer: it counts under B and not under A, each safe under its option.
+
+### Next step (round 15)
+SEC-024:
+- A fix-check of round 15 by the same reader.
+- Both founders answer option A or B; the coordinator appends the Q-984 text.
+- The human line-by-line pass and both founders' acceptance, including whether the whole-text read at 39a29974f counts (line 5).

@@ -442,23 +442,31 @@ class TestAWriteThatLandedWithTheSameModified(_ChangedReport):
 
 
 class TestOtherKindsOfUndoStayHeld(_Undo):
-    """#1127 Low 4: a property undo whose write fails before it writes stays held, even when the failure is the report
-    write's own "nothing written" (only a report undo gives its hold back)."""
+    """#1127 Low 4, changed by BPL-033 slice F (#979 M1): a property undo whose write fails before it writes gives its
+    hold back too, whatever the failure; it stays held only when its target cannot be shown unchanged."""
 
     def test_a_property_undo_that_fails_before_any_write(self) -> None:
         for failure in (ConnectionError("lost"), ReportWriteNotStarted("bold")):
-            self.setUp()
-            with self.subTest(failure=type(failure).__name__):
-                out = apply_property_setter_change(
-                    doctype="Item", deployment_id="dep_ps_k1", fieldname="item_name", property_name="bold", value="1",
-                    property_type="Check", adapter=self.adapter, user_roles=ADMIN, site_id="site_a")
-                self.assertEqual(out["status"], "APPLIED", out)
-                before = dict(self.adapter.property_setters)
-                for write in ("apply_property_setter", "delete_property_setter"):
-                    setattr(self.adapter, write, lambda *_a, _f=failure, **_k: (_ for _ in ()).throw(_f))
-                self.assert_held(self.revert("dep_ps_k1"), "revert_failed", "dep_ps_k1")
-                self.assertEqual(self.adapter.property_setters, before, "something was written")
-                self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Item"), True)
+            for readable in (True, False):
+                self.setUp()
+                with self.subTest(failure=type(failure).__name__, readable=readable):
+                    out = apply_property_setter_change(
+                        doctype="Item", deployment_id="dep_ps_k1", fieldname="item_name", property_name="bold",
+                        value="1", property_type="Check", adapter=self.adapter, user_roles=ADMIN, site_id="site_a")
+                    self.assertEqual(out["status"], "APPLIED", out)
+                    before = dict(self.adapter.property_setters)
+                    for write in ("apply_property_setter", "delete_property_setter"):
+                        setattr(self.adapter, write, lambda *_a, _f=failure, **_k: (_ for _ in ()).throw(_f))
+                    if not readable:
+                        self.adapter.read_apply_target = lambda *_a: (_ for _ in ()).throw(ConnectionError("read"))
+                    rb = self.revert("dep_ps_k1")
+                    if readable:
+                        self.assertEqual((rb["status"], rb["reason_code"]), ("FAILED_CLEAN", "revert_failed_clean"), rb)
+                        self.assertEqual(self.adapter.audit_journal["dep_ps_k1"]["status"], "APPLIED")
+                    else:
+                        self.assert_held(rb, "revert_failed", "dep_ps_k1")
+                    self.assertEqual(self.adapter.property_setters, before, "something was written")
+                    self.assertIs(self.adapter.is_target_in_recovery_required("site_a", "Item"), not readable)
 
 
 class TestLiveReadBack(unittest.TestCase):

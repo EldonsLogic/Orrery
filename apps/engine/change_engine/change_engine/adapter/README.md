@@ -215,11 +215,14 @@ refused before all of this (`report_plan_only`, ADR-0161), also under a name a p
 The adapter's own report steps keep their own check (`_report_ours`).
 **Readers and who** (BPL-033 slice E, #1120 points 1, 4 and 5). The endpoint refuses a call whose `roles` are left out,
 empty or blank, for a new report and for a change (`invalid_report_definition`, before any lock): the definition's
-default is "All" and the engine opens a report with no reader to everyone. An explicit "All" is still taken. What
+default is "All" and the engine opens a report with no reader to everyone. Slice F: "All", "Guest", a name with
+blanks around it, an empty or a doubled name is refused the same way (a name the engine holds no role for is not
+checked yet); an undo that puts back such readers, or none, says so (`open_to_everyone`). What
 either door stores names the engine session's signed-in user: `requested_by` (the call: its intent row, whose outcome is
 the held answer with that user until the final one replaces it, so a crash, a discarded session or a lost final record
 still says who; then applied, failed clean or held), `revert_started_by` (an undo's hold), `reverted_by` (a finished
-undo, which keeps `requested_by`) and `failed_revert` (a try given back). No answer and no replay shows them. Whether
+undo, which keeps `requested_by` and the failed lines), `failed_revert` and up to four `earlier_failed_reverts` (tries
+given back; slice F). No answer and no replay shows them. Whether
 that user is the person or a service account depends on how the gateway signs in to the engine (UNVERIFIED here). A
 plan's report step on a record type held for recovery, the legacy fix in place too, is blocked at plan
 (`recovery_required`), and readiness refuses it before step 1 (`failed_clean`, site `ready`), as for `field.add`.
@@ -413,7 +416,8 @@ for it: it puts back what the record held before.
   that gives nothing new, but a role step is refused when it would give that role its first real read of the field or a
   wider one (fix round 1, M1, `read_widens`): its scope reaches further (a branch, warehouse or department limit reads
   nothing, own records some, the company all), a hidden field goes away, a grant on the field's entity or one holding it
-  gains `read`, or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
+  gains `read`, `create`, `update`, `delete` or `export` (by the engine's type name; slice F, Low 1 of #1118: a role that
+  already reads such a field gets no write or export of it either), or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
   would give the role a read of the field it does not have today (`role_gives_first_read`, read only at plan: a hidden
   field that had no place on the type withholds the grant until the field is added). That question reads the engine as it
   is before the plan, so what an earlier step of the same plan adds is taken as already there (fix round 2, M1 and Low 4,

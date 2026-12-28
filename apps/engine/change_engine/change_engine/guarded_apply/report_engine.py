@@ -375,7 +375,7 @@ _CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield
 # BPL-033 slice E (#1120 point 5, ADR-0161 item 6): the stored outcome's keys that name a signed-in user: the user who sent
 # the door call, who started an undo, who finished one, and who tried one and was given back. Kept on record, never told:
 # an answer leaves them out and a replay of the apply key drops them all.
-USER_KEYS = ("requested_by", "revert_started_by", "reverted_by", "failed_revert")
+USER_KEYS = ("requested_by", "revert_started_by", "reverted_by", "failed_revert", "earlier_failed_reverts")
 
 
 def signed_in_user(engine: Any) -> Optional[str]:
@@ -387,6 +387,30 @@ def signed_in_user(engine: Any) -> Optional[str]:
     except Exception:
         user = None
     return user if isinstance(user, str) and user else None
+
+
+# BPL-033 slice F (M1 of the slice E read; the partner's answer, Eldon's open): reader names that open a report to
+# everybody (letter case and outer spaces folded). The door refuses them; an undo that puts them back says so.
+OPEN_READERS = frozenset({"all", "guest"})
+
+
+def readers_open(names: Any) -> bool:
+    """True when ``names`` (reader role names, or the engine's reader rows ``{"role": name}``) leave the report readable
+    by everybody: no reader at all, or "All" or "Guest" among them (slice F, M2 of the slice E read)."""
+    rows = names if isinstance(names, list) else []
+    folded = [(r.get("role") if isinstance(r, dict) else r) for r in rows]
+    folded = [n.strip().casefold() for n in folded if isinstance(n, str) and n.strip()]
+    return not folded or any(n in OPEN_READERS for n in folded)
+
+
+def door_readers_invalid(roles: List[Any]) -> bool:
+    """Slice F (M1 of the slice E read): True when a reader name of a door call is not a plain role name: "All" or
+    "Guest", blanks around it, an empty, non-text or doubled name (letter case folded). Whether each name is a role the
+    engine holds is not read here (left out: the engine's role list, ADR-0161 Consequences)."""
+    names = [r for r in roles if isinstance(r, str)]
+    folded = [r.strip().casefold() for r in names]
+    return (len(names) != len(roles) or any(not r or r != r.strip() for r in names)
+            or len(set(folded)) != len(folded) or any(r in OPEN_READERS for r in folded))
 
 
 def _untold(outcome: Dict[str, Any]) -> Dict[str, Any]:
@@ -564,6 +588,24 @@ def execute_report_deployment(
             "disposition": "INVALID_REPORT_DEFINITION",
             "reason_code": "invalid_report_definition",
             "reason": "The report definition names no reader role; nothing was written.",
+            "doctype": doctype,
+            "report_name": rd.report_name,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
+    # Slice F (M1 of the slice E read; the partner's answer, ADR-0161 item 2): each reader is named once and exactly;
+    # "All", "Guest", blanks around a name or a doubled name are refused before any lock, a change too.
+    if door and door_readers_invalid(list(rd.roles)):
+        logger.warning("report deployment %s refused before any lock: a reader name is not allowed (%s)", deployment_id,
+                       doctype)
+        return {
+            "deployment_id": deployment_id,
+            "status": "REJECTED",
+            "success": False,
+            "stage": "VALIDATE",
+            "disposition": "INVALID_REPORT_DEFINITION",
+            "reason_code": "invalid_report_definition",
+            "reason": "A reader role of the report definition is not allowed (everybody, guest, blanks around it or "
+                      "doubled); nothing was written.",
             "doctype": doctype,
             "report_name": rd.report_name,
             "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),

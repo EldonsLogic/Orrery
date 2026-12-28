@@ -38,7 +38,13 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    (`report_differs_from_last_write`, Q-960 option 1). A new report or an existing one: named by no deployment the
    adapter made (item 5), and with at least one reader role in the call (slice E: `roles` left out, empty or blank is
    refused before any lock as `invalid_report_definition`, a change too, because the definition's default is "All" and
-   the engine opens a report with no reader to everyone; an explicit "All" is still taken).
+   the engine opens a report with no reader to everyone). Slice F (M1 of the slice E read; the partner's answer of
+   2026-12-27, "as recommended"; Eldon's answer is open): each reader is named once and exactly: "All", "Guest"
+   (letter case and outer spaces folded), a name with blanks around it, an empty or a doubled name is refused the same
+   way. A name the engine holds no role for is not refused yet (Consequences). The plan path never reaches "All",
+   "Guest" or a blank: its readers are Blueprint role ids (the id pattern has no blanks) turned into the adapter's own
+   prefixed role names. It differs in two ways, both unchanged: the Blueprint schema asks at least one reader but not
+   unique ones, so a doubled id is not refused there; and it takes a role a step of the same plan makes.
 3. **Which deployments the undo door may take back.** Only an applied deployment that the direct doors made (never an
    id of the adapter's shape or a field order record: `adapter_rollback_only`, #979 M3, Eldon's option 1 of
    2026-12-24), whose report is still the row it wrote, with no later applied or held deployment of the same report
@@ -90,9 +96,10 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    reading back exactly as before the hold, its `modified` and its content both: `revert_failed_clean`), the hold is
    given back with the guarded write: the answer is `FAILED_CLEAN` and the deployment is applied again, so the record
    type is not held. The given-back outcome keeps one line of the failed attempt (`failed_revert`: who, when, the
-   code; a later one replaces it); a replay of the apply key removes it, as it removes `reverted_by`. A hold whose
+   code); a later one moves the earlier line to `earlier_failed_reverts` (five lines in all, the oldest dropped), and a
+   finished undo keeps them (slice F); a replay of the apply key removes them, as it removes `reverted_by`. A hold whose
    own write raised may still have landed: the row is read again and, when this revert holds it (reason
-   `revert_in_progress`, held from the status read under the lock), given back the same way; when it cannot be, the answer says held (`REVERT_HELD`, `revert_in_progress`). Still held
+   `revert_in_progress`, held from the status read under the lock), given back the same way; when it cannot be, the answer says held (`REVERT_HELD`, `revert_in_progress`), and when the row cannot be read it says it may be held (`revert_hold_unconfirmed`, slice F). Still held
    (CE-SEC-016): a write that returned (also when the cache clear or the final record then failed), a discarded
    session or a lost lock, and a hold that cannot be given back. Every code and text is fixed and names no stored value. A failed or missing read
    of the deployment records refuses (`engine_unavailable`); only an exact "no" from the adapter check, and an exact
@@ -101,7 +108,8 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    value from the request: `requested_by` (the report call: its intent row, which holds the held answer with it as its
    outcome until the final one replaces it, so a crash, a discarded session or a lost final record still says who; then
    applied, failed clean or held), `revert_started_by` (the hold before an undo and its update), `reverted_by` (a
-   finished undo, which also keeps `requested_by`) and `failed_revert` (a try given back). No answer shows them, and a
+   finished undo, which also keeps `requested_by` and the failed lines), `failed_revert` and `earlier_failed_reverts`
+   (tries given back). No answer shows them, and a
    replay of the apply key removes them all. Whether the user is the person or a service account depends on how the
    gateway signs in to the engine (UNVERIFIED).
 
@@ -122,6 +130,9 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
 | `recovery_hold` (`PLAN_REPORT_STEP_HELD`) | both | a plan's report step is held or running and names no report |
 | `engine_unavailable` | both | the records could not be read; "must repair it": a stored record cannot be read |
 | `invalid_report_definition` | report | (slice E) also: the call names no reader role |
+| `revert_hold_unconfirmed` | undo | the hold's write raised and the row could not be read back: it may be held |
+| `revert_failed_clean` | undo | (slice F) also for a workflow, property or field undo whose first write wrote nothing |
+| `lock_timeout_not_effective` | undo | (slice F) the undo's lock-wait time could not be set; nothing held |
 
 ## Alternatives rejected
 - Let the report door change an adapter report and record it: the plan's approval and the owner's export would no
@@ -132,10 +143,17 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   that new field and it would be written over (fails open).
 
 ## Consequences
-- Not covered (after BPL-033 slice D2): a workflow, property or field undo whose write failed still holds its record
-  type even when nothing was written (they write in several committed steps); when the hold's own write raised and
-  the session is then gone (discarded, or its lock lost), the answer says the hold was not recorded
-  (`engine_unavailable`) although it may have landed, and the deployment may then be held; when the earlier version
+- Slice F (#979 M1, beyond reports): a workflow, property or field undo whose FIRST write raised gives its hold back
+  the same way (`_give_back`, `FAILED_CLEAN` `revert_failed_clean`) when that write's target (the workflow rows, or the
+  property setter, `hidden` for a field) reads back exactly as before the hold, under the same lock; its stored outcome
+  goes back exactly, with no `failed_revert` line, because those apply engines replay it as it is (the try is in the
+  server log). A later write, a target that differs or cannot be read, and the refusal of `options` on a field that
+  turned virtual (SEC-021) stay held. A hold whose own write raised is read again and given back for these kinds too
+  (as it was read, no line); when their row cannot be read the answer names that the hold may have landed, and when
+  the session is then gone the answer says so for every kind (`engine_unavailable`). The undo sets the session's
+  lock-wait time before its hold, as the report engine does, kept from 1 to 60 s (`lock_timeout_not_effective`:
+  refused, nothing held).
+- Not covered (after BPL-033 slice F): when the earlier version
   has the same content as the deployment's write, a restore that landed in the same second as the report's last save
   is given back as `revert_failed_clean` (the report holds the same content either way); a write that failed before writing is still
   held, not given back, in two narrow cases (both fail closed): a person changed the report's Custom Role between the
@@ -143,8 +161,10 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   its session after its hold still holds the type until the locked recovery path (CE-SEC-009) exists, so "never
   stuck" is not claimed; a change of the report's Custom Role takes no lock on the report's row, so one committed
   after the undo's locked read is not seen by it; the adapter's own plan switch writes `disabled` without the
-  row-locked compare (an adapter slice); the undo sets no lock-wait time of its own, so while a person's open save
-  holds the report's row it waits as long as the server allows, with its hold committed; the engine's own name
+  row-locked compare (an adapter slice); the undo's lock-wait time bounds metadata locks only (`lock_wait_timeout`), so
+  while a person's open save holds the row it waits for the server's `innodb_lock_wait_timeout` (MariaDB default 50 s,
+  https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables, accessed 2026-12-28;
+  production's value UNVERIFIED) with its hold committed, then gives it back; the engine's own name
   comparison may treat more spellings as one than letter case and outer spaces (accents, by its collation;
   UNVERIFIED): this must be closed before anything calls the report door; one applied adapter row whose outcome cannot
   be read refuses every report door call of the site, new names included (`engine_unavailable`, its text now tells
@@ -158,8 +178,15 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
   the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The refusal
   stays only if that is the founders' answer; the texts are English only until a screen shows them.
-- Slice E leaves open: a report call with an explicit "All" is taken; only the door's intent row carries an outcome
-  before its final one (other kinds of change keep an intent with none).
+- Slice F (M2 of the slice E read; the partner's answer, Eldon's open): an undo still puts back exactly the earlier
+  readers, also "All", "Guest" or none; its answer then says so (`open_to_everyone: true`, a fixed field, no user, no
+  stored text), and a repeat of the undo (`ALREADY_ROLLED_BACK`) says the same from the stored outcome. A switched-off
+  new report is read by nobody (`false`).
+- Left open after slice F: a reader name the engine holds no role for is still taken by the report door. Checking it
+  needs a fail-closed read of the engine's roles (an adapter method); the offline engines of the older CE-SEC-011 and
+  CE-SEC-016 tests hold no roles, so that read refuses every door call there and those tests need roles first.
+  Whether the real engine refuses an unknown role at its save is UNVERIFIED. Only the door's intent row carries an
+  outcome before its final one (other kinds of change keep an intent with none).
 - After an engine upgrade that adds a field to the report record, every direct change and undo of an older report
   answers `report_changed` for good; the way out is a new report under a new name (runbook adapter-recovery-required).
 - Plan row BPL-033 (no new row).

@@ -280,7 +280,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self.path = os.path.join(self.directory, FILE_NAMES[stream])
         # `preauth` only: the `tenant` file of this instance, whose open rows the volume floor must count (5.3).
         self._guard = PhysicalGuard(self.path, stream, *([tenant_file.held_rows] if tenant_file is not None else []))
-        self._tenant_file = tenant_file  # and whose store, reports and key the sign-in window reads (4.6)
+        self._tenant_file = tenant_file  # whose store, reports, key and backlog the window reads too (4.6, Q-1025)
         self._ring, self._store = KeyRing(keys), store
         self._hook, self._clock, self._pager = test_hook, clock, pager
         self._platform_stream = platform_stream

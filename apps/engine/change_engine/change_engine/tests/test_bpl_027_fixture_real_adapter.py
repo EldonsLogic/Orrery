@@ -31,6 +31,7 @@ from change_engine.adapter.mapping import (
     ENGINE_NAME_PREFIX,
     _sanitize_custom_fieldname,
     is_contract_mapped_entity,
+    mapped_child_list,
     engine_role_name,
     engine_state_name,
     entity_to_doctype,
@@ -174,11 +175,14 @@ def without_unbuilt(bp: dict) -> dict:
     adapter creates them: credit_note, sales_quote, stock_transfer) and a report with no entity (stock_on_hand: its metric
     is not bound to an engine report). Adapted in memory like the attachment type above, until the adapter builds child
     tables on its own types and a stock report binding exists: such relations are dropped and such a report is removed with every
-    reference to it. Relations on mapped built-in types stay (still open in BPL-033)."""
+    reference to it. On a mapped built-in type only the list the mapping names stays (Q-968 point 2, `mapped_child_list`);
+    price_list's `lines` (to price_list_item, which the mapping gives no parent) is dropped."""
     bp = copy.deepcopy(bp)
     for ent in bp["entities"]:
         if not is_contract_mapped_entity(ent["id"]):
             ent.pop("relations", None)
+        elif isinstance(ent.get("relations"), list):
+            ent["relations"] = [r for r in ent["relations"] if mapped_child_list(ent["id"], r)]
     gone = {r["id"] for r in bp["reports"] if not r.get("entity")}
     bp["reports"] = [r for r in bp["reports"] if r["id"] not in gone]
 
@@ -199,9 +203,10 @@ def without_unbuilt(bp: dict) -> dict:
 
 # The raw fixture's steps the plan refuses as unsupported_value_type, in plan order (BPL-033, Eldon's change 3 on #917):
 # purchase_invoice for its attachment field, credit_note, sales_quote and stock_transfer for their inline child tables on
-# an own type, stock_on_hand for its missing entity. The offline twin is in test_bpl_033_nothing_ignored.
-RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/purchase_invoice", "/entities/sales_quote",
-                       "/entities/stock_transfer", "/reports/stock_on_hand"]
+# an own type, price_list for a list the mapping does not name (Q-968 point 2), stock_on_hand for its missing entity. The
+# offline twin is in test_bpl_033_nothing_ignored.
+RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/price_list", "/entities/purchase_invoice",
+                       "/entities/sales_quote", "/entities/stock_transfer", "/reports/stock_on_hand"]
 
 
 def apply_ready(bp: dict) -> dict:

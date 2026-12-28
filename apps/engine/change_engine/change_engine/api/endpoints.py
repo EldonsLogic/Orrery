@@ -93,6 +93,7 @@ from change_engine.guarded_apply.report_engine import (
     execute_report_deployment,
     AUTHORIZED_REPORT_ROLES,
     ReportChangedSinceCheck,
+    ReportWriteNotStarted,
     report_fingerprint,
     restorable_report,
 )
@@ -2507,18 +2508,11 @@ class FrappeDeploymentAdapter:
         doc = restorable_report(report_doc)
         if self.in_memory:
             if expected is not None:
-                held = self.get_report_state(report_name)
-                if held is None or report_fingerprint(held) != expected:
-                    raise ReportChangedSinceCheck(report_name)
+                self._locked_report(report_name, expected)
             self.reports[report_name] = {"name": report_name, **doc}  # the engine stores the row under its name
             return self.get_report_state(report_name)
         if expected is not None:
-            if not self._frappe.db.exists("Report", report_name):
-                raise ReportChangedSinceCheck(report_name)
-            r_doc = self._frappe.get_doc("Report", report_name, for_update=True)
-            held = {**r_doc.as_dict(), "custom_role_readers": self._custom_role_readers(report_name)}
-            if report_fingerprint(held) != expected:
-                raise ReportChangedSinceCheck(report_name)
+            r_doc = self._locked_report(report_name, expected)
             r_doc.update(doc)
             r_doc.save(ignore_permissions=True)
         elif self._frappe.db.exists("Report", report_name):
@@ -2536,8 +2530,33 @@ class FrappeDeploymentAdapter:
         self._commit_durable()
         return written
 
-    def set_report_disabled(self, report_name: str, disabled: int = 1) -> None:
+    def _locked_report(self, report_name: str, expected: Dict[str, Any]) -> Any:
+        """Slice D2: the report, read under a row lock that holds until the commit (live: the lock first, as
+        `report_changed` takes it, so the whole row and its Custom Role readers are read after the wait), when it is
+        still ``expected`` (`report_fingerprint`). A changed or missing report raises `ReportChangedSinceCheck`; a
+        locking read that fails, times out or deadlocks raises `ReportWriteNotStarted`. Both come before any write.
+        Not covered: a change of the report's Custom Role takes no lock on the report's row."""
+        if self.in_memory:
+            held, r_doc = self.get_report_state(report_name), None
+        else:
+            try:
+                r_doc = (self._frappe.get_doc("Report", report_name, for_update=True)
+                         if self._frappe.db.get_value("Report", report_name, "name", for_update=True) else None)
+                held = None if r_doc is None else {**r_doc.as_dict(),
+                                                   "custom_role_readers": self._custom_role_readers(report_name)}
+            except Exception as exc:
+                raise ReportWriteNotStarted(report_name) from exc
+        if held is None or report_fingerprint(held) != expected:
+            raise ReportChangedSinceCheck(report_name)
+        return r_doc
+
+    def set_report_disabled(self, report_name: str, disabled: int = 1,
+                            expected: Optional[Dict[str, Any]] = None) -> None:
+        """Switch the report off or on and commit. With ``expected`` (the undo, slice D2) only while the report is still
+        that row, read under its row lock first (`_locked_report`); never "done" for a report that is not there."""
         self._require_guarded_write()
+        if expected is not None:
+            self._locked_report(report_name, expected)
         if self.in_memory:
             if report_name in self.reports:
                 self.reports[report_name]["disabled"] = disabled

@@ -2168,7 +2168,7 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
            door refuses (`report_not_ours`, the stored name is not the asked one) and writes nothing;
         2. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (the door asks with the stored
            name, ADR-0161 Low 6) and left as it was;
-        3. GAP for slice D: once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
+        3. KNOWN GAP, still open after slice D (ADR-0161 "Not covered", accents): once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
            door makes it (APPLIED), where ADR-0161 refuses a deleted plan report "for a new name too"; `MY_ORDERS ` (case
            and spaces) is refused. `my_orders` is put back at the end."""
         self.need("applied")
@@ -2199,7 +2199,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             folded = self._direct_apply(["Accounts User"], rid="MY_ORDERS ", doctype=doctype)
             self.assertEqual((folded["status"], folded.get("reason_code")), ("REJECTED", "report_plan_only"), folded)
             made = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
-            self.assertEqual(made["status"], "APPLIED", made)  # GAP (slice D): should be report_plan_only
+            self.assertEqual(made["status"], "APPLIED", f"KNOWN GAP BPL-033 (ADR-0161 Not covered, accents): ADR-0161 "
+                             f"refuses this (report_plan_only); if it now does, update this test: {made}")
             with site_db() as f:
                 self.assertEqual(f.db.exists("Report", "my_orders"), "my_ord\u00e9rs")
         finally:

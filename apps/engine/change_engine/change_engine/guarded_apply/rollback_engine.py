@@ -9,9 +9,11 @@ Implements ADR-001 (Rev 2.3) Section 8, Section 9, and Section 9.1:
 - Clears DocType cache and records durable recovery audit trail.
 """
 
+import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Union
 
 try:
@@ -20,15 +22,17 @@ except ImportError:
     frappe = None
 
 from .property_setter_engine import FIELD_ORDER_PROPERTY, _refuse_options_on_virtual_field
-from .report_engine import report_fingerprint
+from .report_engine import ReportChangedSinceCheck, ReportWriteNotStarted, report_fingerprint
 from .safety_guardrails import TIER_1_GOVERNANCE_ROLES
 from .schema_reconciler import (
     acquire_scoped_locks,
     begin_fresh_read_view_checked,
     blocked_response,
     engine_refusal,
+    read_apply_target,
     release_scoped_locks,
     settle_apply,
+    target_unchanged,
 )
 
 logger = logging.getLogger(__name__)
@@ -201,6 +205,107 @@ def _session_user() -> Optional[str]:
     return user if isinstance(user, str) and user else None
 
 
+def _give_back(persist: Any, record: Dict[str, Any], deployment_id: str, code: str) -> bool:
+    """Slice D2: write the deployment's stored outcome back over its revert hold with the guarded write, as it was read
+    under the lock (an APPLIED one only) plus one durable line of this failed revert (`failed_revert`: who, when, the
+    answer's code; #1127 Low 3, it replaces an earlier one), so the deployment is applied and revertible again and its
+    record type is no longer held. ``False`` (the hold stays) when the stored outcome is not an applied one or the write
+    fails. Only for a hold whose revert wrote nothing."""
+    original = record.get("outcome_json")
+    try:
+        original = json.loads(original) if isinstance(original, str) else record.get("outcome")
+    except ValueError:
+        original = None
+    if not isinstance(original, dict) or original.get("status") != "APPLIED" or record.get("status") != "APPLIED":
+        return False
+    put_back: Dict[str, Any] = {"outcome": {**original, "failed_revert": {
+        "by": _session_user(), "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code": code}}}
+    if record.get("payload_hash"):
+        put_back["payload_hash"] = record["payload_hash"]  # the in-memory idempotency store keeps it with the outcome
+    try:
+        persist(deployment_id, put_back)
+    except Exception:
+        logger.exception("could not give back the revert hold of %s", deployment_id)
+        return False
+    return True
+
+
+def _landed_hold_given_back(db: Any, persist: Any, record: Dict[str, Any], deployment_id: str) -> bool:
+    """Slice D2: the hold's own write raised, and its commit may still have gone through (no revert write was tried).
+    After the rollback, read the row again: still applied, nothing to give back; held by this revert (reason
+    `revert_in_progress` and held from the status read under the lock; #1127 Low 4), give it back. ``False`` when the
+    row cannot be read, is held otherwise, or cannot be given back (the answer then says held)."""
+    try:
+        now = _read_record(db, deployment_id)
+    except Exception:
+        logger.exception("the row of %s could not be read after its hold failed", deployment_id)
+        return False
+    if not isinstance(now, dict):
+        return False
+    if now.get("status") == "APPLIED":
+        return True
+    held = now.get("outcome") if isinstance(now.get("outcome"), dict) else now
+    return (now.get("status") == "RECOVERY_REQUIRED" and held.get("reason_code") == "revert_in_progress"
+            and held.get("held_from_status") == record.get("status")
+            and _give_back(persist, record, deployment_id, HOLD_NOT_RECORDED["reason_code"]))
+
+
+def _still_written(db: Any, record: Dict[str, Any]) -> bool:
+    """#1127 Low 1: the report's content reads back as the row this deployment wrote (`report_fingerprint` of
+    `get_report_state`, as `_report_restore_refusal` compares it). ``False`` when it differs, is gone or cannot be read
+    (never "unchanged")."""
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    written = record.get("written_report") or outcome.get("written_report")
+    try:
+        current = db.get_report_state(_report_name(record))
+    except Exception:
+        logger.exception("the report could not be read back after its failed revert")
+        return False
+    return isinstance(written, dict) and isinstance(current, dict) and report_fingerprint(current) == written
+
+
+def _clear_report_hold(db: Any, persist: Any, record: Dict[str, Any], deployment_id: str, exc: Exception,
+                       target_before: Any, doctype: str, start_time: float) -> Optional[Dict[str, Any]]:
+    """Slice D2 (#979 M1; CE-SEC-016 stays: a revert that may have written is held): a report revert whose write
+    stopped BEFORE it wrote anything gives its hold back, so the record type is not held for good. Called only after
+    the failed write was rolled back (`settle_apply`) and only while the write call had not returned. Proof that nothing
+    was written: the write's own `ReportWriteNotStarted` (raised before any write: the row lock failed or timed out, or
+    `ReportChangedSinceCheck`), else the report reads back exactly as before the hold (`read_apply_target`: its row,
+    `disabled` and `modified`) AND its content is still the row this deployment wrote (`report_fingerprint`, the
+    compare of the checks before the hold; #1127 Low 1: a write that landed with the same `modified` is held). The
+    stored outcome (APPLIED, as read under the lock) is written back with the guarded write (`_give_back`), so the
+    deployment is applied and revertible again. ``None`` (the hold stays) when there is no proof, the stored outcome is
+    not an applied one, or the write back fails."""
+    before_write = isinstance(exc, ReportWriteNotStarted)
+    if not (before_write or (target_unchanged(target_before,
+                                              read_apply_target(db, "report", doctype, _report_name(record)))
+                             and _still_written(db, record))):
+        return None
+    code = ("report_changed" if isinstance(exc, ReportChangedSinceCheck)
+            else "report_reread_failed" if before_write else "revert_failed_clean")
+    if not _give_back(persist, record, deployment_id, code):
+        return None
+    logger.warning("revert of %s stopped before any write (%s); its hold was given back", deployment_id, code)
+    return {
+        "deployment_id": deployment_id,
+        "status": "FAILED_CLEAN",
+        "success": False,
+        "stage": "REVERT",
+        "disposition": "REVERT_FAILED_CLEAN",
+        "reason_code": code,
+        "reason": {
+            "report_changed": "The report changed after the revert checked it; it was left as it is and nothing was "
+                              "reverted. The deployment is still applied.",
+            "report_reread_failed": "The report could not be read under its lock; nothing was reverted. The "
+                                    "deployment is still applied; the revert can be sent again.",
+            "revert_failed_clean": "The revert failed before anything was written; nothing was reverted. The "
+                                   "deployment is still applied.",
+        }[code],
+        "doctype": doctype,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
+
+
 def _read_record(db: Any, deployment_id: str) -> Optional[Dict[str, Any]]:
     if hasattr(db, "get_deployment_record") and callable(getattr(db, "get_deployment_record", None)):
         return db.get_deployment_record(deployment_id)
@@ -340,6 +445,8 @@ def execute_rollback(
     # Step 4: The target lock (<= 64 chars, §7.2), then a fresh read view, then the record and its hold are read
     # AGAIN under the lock (CE-SEC-011): the unlocked read above only finds which target to lock.
     held: List[str] = []
+    # Slice D2: the report as committed before the hold, and whether the report write call returned ("done").
+    is_report, target_before, report_write = False, None, "none"
     # "inspect" until the hold is committed, "revert" while the revert writes run, "finalize" for the final outcome.
     progress = "inspect"
     try:
@@ -477,10 +584,12 @@ def execute_rollback(
             refused = _report_restore_refusal(db, record, deployment_id, doctype, lock_site_id, start_time)
             if refused is not None:
                 return refused
+            target_before = read_apply_target(db, "report", doctype, _report_name(record))
 
         # CE-SEC-016: the hold is committed BEFORE the first revert write, under the lock, like a deployment's
         # intent. A revert that fails part way (also when a lost lock discards the session, and nothing more can be
-        # written) leaves it, so the deployment stays held; only a finished revert replaces it.
+        # written) leaves it, so the deployment stays held; only a finished revert replaces it. Slice D2: a report
+        # revert that provably wrote nothing gives it back (`_clear_report_hold`).
         persist = getattr(db, "persist_guarded_outcome", None)
         if not callable(persist):
             return engine_refusal(HOLD_NOT_RECORDED, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
@@ -488,7 +597,13 @@ def execute_rollback(
             persist(deployment_id, {"outcome": _revert_hold(record, "revert_in_progress")})
         except Exception:
             logger.exception("could not record the revert hold for %s", deployment_id)
-            settle_apply(db, failed=True)
+            settled = settle_apply(db, failed=True)
+            if is_report and settled and not _landed_hold_given_back(db, persist, record, deployment_id):
+                # Slice D2: the hold may have landed and could not be given back: say so, never "not recorded".
+                return {"deployment_id": deployment_id, "status": "RECOVERY_REQUIRED", "success": False,
+                        "stage": "REVERT", "disposition": "REVERT_HELD", "reason_code": "revert_in_progress",
+                        "reason": _HELD_REASONS["revert_in_progress"], "doctype": doctype,
+                        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2)}
             return engine_refusal(HOLD_NOT_RECORDED, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
         progress = "revert"
 
@@ -497,19 +612,22 @@ def execute_rollback(
             baseline_snapshot = record.get("baseline_snapshot") or {}
             deployed_report_name = _report_name(record)
             previous_report_data = baseline_snapshot.get("previous_report_data")
-            # BPL-033 slice 5 A: the earlier version goes back only over the row this deployment wrote, as checked
-            # above; the write checks it again under a row lock. A change that lands between the hold and that lock
-            # raises here and the deployment stays held (only a finished revert replaces the hold). Slice D: a new
-            # report only when the record says so (`had_existing_report` exactly False), as the check above reads it.
+            # BPL-033 slice 5 A and slice D2: either write (the earlier version back, or a new report switched off)
+            # runs only over the row this deployment wrote, as checked above, read again under the report's row lock.
+            # A change that lands between the hold and that lock raises `ReportChangedSinceCheck` before any write,
+            # and the hold is given back (below). Slice D: a new report only when the record says so
+            # (`had_existing_report` exactly False), as the check above reads it.
             written = record.get("written_report") or (record.get("outcome") or {}).get("written_report")
+            report_write = "started"
             if baseline_snapshot.get("had_existing_report") is False:
-                db.set_report_disabled(deployed_report_name, 1)  # a new report is switched off
+                db.set_report_disabled(deployed_report_name, 1, expected=written)  # a new report is switched off
                 disposition = "REPORT_DISABLED"
                 restored_report = None
             else:
                 db.apply_report(deployed_report_name, previous_report_data, expected=written)
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
+            report_write = "done"
 
             # Clear DocType cache
             if hasattr(db, "clear_doctype_cache") and callable(getattr(db, "clear_doctype_cache", None)):
@@ -698,18 +816,22 @@ def execute_rollback(
 
             return outcome
 
-    except Exception:
+    except Exception as exc:
         if progress == "inspect":
             # Nothing was written: a fixed answer, never the error (CE-SEC-011 shape, CE-SEC-016 review).
             logger.exception("rollback inspection failed for %s", deployment_id)
             return inspection_failed(deployment_id, start_time)
         # CE-SEC-016: the raw error stays in the log. Whatever the failed write left uncommitted is rolled back first,
         # then the hold is updated with the reason when the session can still be relied on; when it cannot, the hold
-        # committed before the first write already holds the deployment.
+        # committed before the first write already holds the deployment. Slice D2: a report revert whose write call
+        # had not returned and provably wrote nothing gives the hold back instead (`_clear_report_hold`).
         logger.exception("revert of %s failed during %s", deployment_id, progress)
         code = "finalization_failed" if progress == "finalize" else "revert_failed"
         if not settle_apply(db, failed=True):
             code = "session_discarded"
+        elif progress == "revert" and is_report and report_write != "done" and (cleared := _clear_report_hold(
+                db, persist, record, deployment_id, exc, target_before, doctype, start_time)) is not None:
+            return cleared
         else:
             try:
                 persist(deployment_id, {"outcome": _revert_hold(record, code)})

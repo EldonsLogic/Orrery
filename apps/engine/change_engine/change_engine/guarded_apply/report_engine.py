@@ -372,7 +372,12 @@ _CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield
                                     "modified_by", "owner", "docstatus", "doctype"})
 
 
-class ReportChangedSinceCheck(Exception):
+class ReportWriteNotStarted(Exception):
+    """A guarded report write stopped before it wrote anything: its locking read failed, timed out or deadlocked, or
+    (`ReportChangedSinceCheck`) found another row. Raised only before the write (slice D2, #979 M1)."""
+
+
+class ReportChangedSinceCheck(ReportWriteNotStarted):
     """The report is no longer the row the revert checked (or it went away): nothing was written."""
 
 
@@ -571,6 +576,7 @@ def execute_report_deployment(
                 )
             cached_outcome = dict(existing["outcome"])
             cached_outcome.pop("reverted_by", None)  # a later revert's user is not told to a retry (#979 Low 15)
+            cached_outcome.pop("failed_revert", None)  # nor a failed revert's user and time (#1127 round 2 N1)
             cached_outcome["execution_time_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
             return cached_outcome
 

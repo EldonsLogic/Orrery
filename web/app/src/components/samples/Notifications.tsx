@@ -32,48 +32,52 @@ export function Notifications() {
         <p className={practice.intro}>{t('intro')}</p>
       </header>
       {data ? <CompanyLine company={data.notices.company} /> : null}
-      <div role="status">
-        {data ? (
+      <div className={practice.stack}>
+        <div role="status">
+          {data ? (
+            <>
+              <p className={practice.result}>{held.length > 0 ? t('count', { count: held.length }) : waiting('empty')}</p>
+              {data.approved.length > 0 ? <p>{waiting('approved', { count: data.approved.length })}</p> : null}
+            </>
+          ) : null}
+        </div>
+        {data || pressed ? (
           <>
-            <p className={practice.result}>{held.length > 0 ? t('count', { count: held.length }) : waiting('empty')}</p>
-            {data.approved.length > 0 ? <p>{waiting('approved', { count: data.approved.length })}</p> : null}
+            <p className={practice.quiet}>{t('read')}</p>
+            <div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setPressed(true);
+                  retry();
+                }}
+              >
+                {t('again')}
+              </Button>
+            </div>
           </>
         ) : null}
       </div>
-      {data || pressed ? (
-        <>
-          <p className={practice.quiet}>{t('read')}</p>
-          <div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setPressed(true);
-                retry();
-              }}
-            >
-              {t('again')}
-            </Button>
-          </div>
-        </>
-      ) : null}
       {data ? (
         <>
           {held.length > 0 ? (
             <>
-              <Select label={t('filter')} className={styles.choose} value={chosen} onChange={(e) => setKind(e.target.value)}>
-                <option value="">{t('all')}</option>
-                {kinds.map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-              <p>
-                <Link href="/approvals/" className={practice.inlineLink}>
-                  {t('open')}
-                </Link>
-              </p>
+              <div className={practice.stack}>
+                <Select label={t('filter')} className={styles.choose} value={chosen} onChange={(e) => setKind(e.target.value)}>
+                  <option value="">{t('all')}</option>
+                  {kinds.map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+                <p>
+                  <Link href="/approvals/" className={practice.inlineLink}>
+                    {t('open')}
+                  </Link>
+                </p>
+              </div>
               <ul className={practice.cards}>
                 {held
                   .filter((h) => chosen === '' || h.kind === chosen)

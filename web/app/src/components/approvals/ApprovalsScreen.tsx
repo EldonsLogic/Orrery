@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { CompanyLine } from '../practice/CompanyLine';
 import { PracticeStates } from '../practice/PracticeStates';
@@ -21,6 +22,7 @@ export function ApprovalsScreen() {
         <>
           <CompanyLine company={answer.data.notices.company} />
           <WaitingSection held={answer.data.held} approved={answer.data.approved.length} vat={answer.data.vatRegistered} desk={desk} />
+          <p>{t.rich('reminders', { link: (c) => <Link href="/reminders/" className={styles.inlineLink}>{c}</Link> })}</p>
         </>
       ) : (
         <PracticeStates answer={answer} retry={retry} />

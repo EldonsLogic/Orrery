@@ -8,7 +8,9 @@
 They use only the port and the four hooks of `Bench`, own keys per test, and times with room for a slow machine, so a
 real store on its own clock passes them as well (about 12 seconds of waiting). An adapter still shows by itself that
 it gives up after `timeout_s`, and that a failover or a restored copy starts `memory_s` at 0."""
+import os
 import secrets
+import signal
 import threading
 import time
 from dataclasses import dataclass
@@ -30,6 +32,26 @@ class Bench:
 
 def key() -> str:
     return f"{secrets.token_hex(16)}.{secrets.token_hex(16)}"
+
+
+def in_a_fork(call) -> bool:
+    """Whether `call` returns True in a forked process, within ten seconds."""
+    pid = os.fork()
+    if not pid:
+        good = False
+        try:
+            good = call() is True
+        finally:
+            os._exit(0 if good else 1)
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return status == 0
+        time.sleep(0.02)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    return False
 
 
 class CounterStoreContract:

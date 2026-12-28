@@ -174,10 +174,16 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); before the older-Mediums pull request the adapter's own `_report_ours` counted any applied `dep_rep_`
   row, the report door's own ids included, so a plan could change a report the report door made; since that pull request it
   counts only rows of the adapter's own id shape, so the plan refuses such a report, and does not make it again after a
-  person deleted it, whether the door used its default id or the caller's own (slice E, #1120 point 2: the same answer for both). Open between the founders: the
-  partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
-  the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The refusal
-  stays only if that is the founders' answer; the texts are English only until a screen shows them.
+  person deleted it, whether the door used its default id or the caller's own (slice E, #1120 point 2: the same answer for both).
+  Both founders decided that a plan refuses such a report for now: it stops and names the report.
+  Asked whether an approved plan may change a report somebody set up directly, with the recommended answer "not yet:
+  the plan refuses and names the report; later it may, once the approval screen says so first", the partner typed
+  on 2026-12-27 at about 23:56Z, verbatim, "answers are as recommended for all opened cards"
+  (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8133730399); asked on 2026-12-28 "May a plan refuse,
+  for now, to change a report someone set up by hand?", Eldon answered, verbatim, "Yes, refuse for now"
+  (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8151327313). No plan changes such a report today. A
+  plan may do so only after a later decision, once the approval screen says so first. The texts are English only until
+  a screen shows them.
 - Slice F (M2 of the slice E read; the partner's answer, Eldon's open): an undo still puts back exactly the earlier
   readers, also "All", "Guest" or none; its answer then says so (`open_to_everyone: true`, a fixed field, no user, no
   stored text), and a repeat of the undo (`ALREADY_ROLLED_BACK`) says the same from the stored outcome. A switched-off

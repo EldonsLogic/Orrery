@@ -113,3 +113,32 @@ SEC-024:
 - A fix-check of round 15 by the same reader.
 - Both founders answer option A or B; the coordinator appends the Q-984 text.
 - The human line-by-line pass and both founders' acceptance, including whether the whole-text read at 39a29974f counts (line 5).
+
+## Round 16
+Tool and model: claude-code / claude-opus-5.5 (advisor, two calls). Text only; status stays Proposed.
+
+Closes what the fix-check of round 15 by Claude Sonnet 5.6 left open: A3 with its two Mediums and its Low, and two Nits. The Low on option A's change list is fixed in that list, which is not part of the record.
+- A3 (a): `set_serving` never re-signs over a broken signature. It runs the drift check's verification itself and is refused unless the tenant's signed set and every member's signed row set verify, every row equals its last history hash, and the store, sink and export comparison is clean. No step of the record repairs an edited row, so such a company stays denied until Q-661 is decided (fails closed).
+- A3 (b): an honest `bump_epoch` verifies the signature first and re-signs it at the new epoch. A signature mismatch, or a head mismatch outside startup, failover and restore, found on a company that is already unreconciled is audited and reported, but does not move the epoch again, so the founders' signatures do not go stale.
+- A3 (c): `member_state` rows are in the tenant's signed set and in the history hashes, deletions included. A row last written by a step with no history row is checked by the signature alone. A step that re-signs a member's row set, `rebind_subject` included, first verifies it. The writer and the drift check verify member sets too, and a broken member set fences the whole tenant.
+- The "not covered" list is corrected: a same-version replay of the state before any step with no history row (`rebind_subject` included) is not caught.
+- Nits: the write-back tests say "once Q-661 allows kind (2)". Option B's cost names its rare exception.
+
+### Files touched (round 16)
+- docs/decisions/ADR-0087-regional-role-assignment-store-design.md, lines:
+  - 28, 171 and 195: A3 (c).
+  - 32, 168, 186 and 195: A3 (b).
+  - 187, 188, 195 and 258: A3 (a).
+  - 33: round marker.
+  - 97: Nit (option B; the rare exception covers both cases).
+  - 188 and 217: Nit (write-back tests) and the round 16 tests.
+- docs/log/2026-12-28-partner-claude-code-sec-024-adr-0087-round-14.md: this part.
+
+### Decisions (round 16)
+No founder decision is written, and option A or B is not chosen. Author's reading: the repair of a company whose signed rows were edited outside the writer belongs to Q-661.
+
+### Next step (round 16)
+SEC-024:
+- A fix-check of round 16 by the same reader.
+- Both founders answer option A or B; the coordinator appends the Q-984 text.
+- The human line-by-line pass and both founders' acceptance.

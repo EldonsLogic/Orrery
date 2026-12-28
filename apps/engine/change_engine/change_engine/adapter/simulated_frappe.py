@@ -639,7 +639,7 @@ class SimulatedFrappeDB:
                     "base_revision_hash": p[7],
                     "ddl_plan_statements": p[8],
                     "status": p[9],
-                    "outcome_json": None,
+                    "outcome_json": p[10] if len(p) > 10 else None,  # BPL-033 slice E: the door's intent names its user
                     "created_at": site.now() if "NOW(6)" in q_upper else None,
                 }
                 rec["updated_at"] = rec["created_at"]

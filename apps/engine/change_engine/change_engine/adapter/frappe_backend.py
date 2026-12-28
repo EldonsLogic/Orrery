@@ -2087,8 +2087,10 @@ class FrappeRuntimeBackend:
         The engine adapter asks it before it lets a `report.upsert` with an entity replace that report in place; the write
         asks it again under the report engine's locks (`_deploy_report`)."""
         with self._site_session(tenant_id) as (f, _):
-            rep_id = self._step_report_id(step)
-            return self._legacy_refusal(f, self._deployment_adapter(f), tenant_id, rep_id, self._read_report(f, rep_id), legacy)
+            rep_id, dep = self._step_report_id(step), self._deployment_adapter(f)
+            reason = self._legacy_refusal(f, dep, tenant_id, rep_id, self._read_report(f, rep_id), legacy)
+            # slice E (L1 of #1128): then the hold on the type the fix writes on, as for any report step
+            return reason or ("recovery_required" if self._report_type_held(f, dep, tenant_id, step) else None)
 
     @staticmethod
     def _step_report_id(step: dict[str, Any]) -> str:
@@ -2336,12 +2338,33 @@ class FrappeRuntimeBackend:
 
     def inspect_report_plan(self, tenant_id: str, step: dict[str, Any]) -> tuple[str, str] | None:
         """BPL-033 slice B: the plan's answer for a report step, with execute's own check (`_report_step_refusal`), so a
-        plan never says "will apply" where the apply refuses for a person's change. Read-only."""
+        plan never says "will apply" where the apply refuses for a person's change. Then, as execute asks it, the hold on
+        the type its write locks (slice E, L1 of #1128: `recovery_required`). Read-only."""
         with self._site_session(tenant_id) as (f, _):
-            reason = self._report_step_refusal(f, self._deployment_adapter(f), tenant_id, step)
+            dep = self._deployment_adapter(f)
+            reason = self._report_step_refusal(f, dep, tenant_id, step)
+            held = not reason and self._report_type_held(f, dep, tenant_id, step)
         if reason:
             logger.warning("report step blocked at plan: %s (%s)", reason, step.get("pointer"))
-        return ("blocked", "protected_subject") if reason else None
+            return ("blocked", "protected_subject")
+        return ("blocked", "recovery_required") if held else None
+
+    def _report_type_held(self, f: Any, dep: Any, tenant_id: str, step: dict[str, Any]) -> bool:
+        """Slice E (L1 of #1128): is the record type a report step's write locks held for recovery? An upsert's type is
+        its definition's entity (or the no-entity default, as `_deploy_report` takes it); a disable's, and the enable of
+        a legacy report's, is the report's own; a disable of a report that is gone writes nothing and locks nothing. Any
+        answer but an exact "no" is held. A failed read raises."""
+        kind = step.get("kind")
+        if kind == "report.upsert" and not (unbuilt_definition_reason(step) and self._restorable_report(f, step)):
+            defn = (step.get("params") or {}).get("definition")
+            doctype = entity_to_doctype(str((defn if isinstance(defn, dict) else {}).get("entity") or "sales_order"))
+        elif kind in ("report.upsert", "report.disable"):
+            row = self._read_report(f, self._step_report_id(step) if kind == "report.upsert"
+                                    else self._disabled_report_id(step))
+            doctype = row.get("ref_doctype") if row else None
+        else:
+            return False
+        return bool(doctype) and dep.is_target_in_recovery_required(tenant_id, str(doctype)) is not False
 
     def _switch_report(self, f: Any, dep: Any, tenant_id: str, rep_id: str, checked: dict[str, Any], disabled: int,
                        check: Callable[[dict[str, Any] | None], str | None], *, stamp: bool = True) -> None:
@@ -3238,6 +3261,15 @@ class FrappeRuntimeBackend:
                     reports.add(rep_id)
                     if reason in ("report_changed", "report_unfinished"):
                         raise self._refuse_report(reason, rep_id)
+                    # slice E (L1 of #1128): a hold on the type the step's write locks, before step 1, nothing written
+                    try:
+                        held = not reason and self._report_type_held(f, self._deployment_adapter(f), tenant_id, step)
+                    except FrappeBackendError:
+                        raise
+                    except Exception as exc:
+                        raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
+                    if held:
+                        raise FrappeBackendError("recovery_required", stage="prepare", side_effect_free=True)
                 entity_id = _step_entity_id(step)
                 if (step.get("kind") == "entity.quarantine" and is_contract_mapped_entity(entity_id)
                         and self._doctype_exists(f, entity_to_doctype(entity_id))):

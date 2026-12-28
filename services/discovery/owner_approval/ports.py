@@ -29,6 +29,10 @@ gate: status(tenant_id, blueprint_id) -> dict              the build state machi
                                                             consumes a step-up itself (Q-520).
 content_digest(content) -> str                              the machine's content digest function (build_state).
 clock() -> int                                              whole epoch seconds from the host clock.
+audit(line) (optional): action, code, subject, tenant, blueprint. `tenant` is the company whose log gets the line; None is
+the platform log, and the host keeps those lines too. A refusal that is not in the log of the company the call named has
+`detail` ("company=<id>", or "company=-" when that was no company id). To learn whose log it is, the flow may ask
+`resolve(claims, step_up=False)` after it refused.
 """
 from __future__ import annotations
 

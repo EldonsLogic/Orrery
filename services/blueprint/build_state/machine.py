@@ -48,6 +48,8 @@ How it stays honest (the PLT-013 and BPL-019 lessons, applied):
 - Making the tool set takes time, so every check runs once more inside the write that starts the apply (`_ready`): a hold,
   a rejection or other content that came meanwhile stops it.
 - One live plan per tenant: a go-live is refused (BS-023) while another plan is live or its go-live is not settled.
+- A company's log gets a refusal only when the caller's right in that company was checked or the caller is signed in to
+  it; every other one goes to the platform log (`tenant` None in the line `audit` gets), see `_refused`.
 """
 from __future__ import annotations
 
@@ -58,14 +60,15 @@ from dataclasses import dataclass, field
 
 from simulator import review, signoff
 
-from .canon import DIGEST_RE, content_digest, digest as _digest, ident, id_list, tenant as _tenant
+from .canon import DIGEST_RE, TENANT_RE, content_digest, digest as _digest, ident, id_list, tenant as _tenant
 from .errors import BuildStateError
 from .ledger import SignOffLedger
 from .ports import KINDS, OWNER, REALMS, REVIEWER, ROLE_REALM, RUNNER, Principal
 from .release import ask, check_release
 from .sealed import SealedLog
 
-_WHO = contextvars.ContextVar("build_state_who", default=None)   # per-call actor for audit, never on the instance
+# per call, never on the instance: (the verified actor, the company whose log gets the line), None until identity has answered
+_WHO = contextvars.ContextVar("build_state_who", default=None)
 STATES = ("draft", "owner_approved", "team_reviewed", "built_in_sandbox", "simulated", "live")
 _IDX = {s: i for i, s in enumerate(STATES)}
 MAX_UNCOVERED = 200   # BPL-074: ids the refusal names; the port sends at most one more (MAX_UNCOVERED + 1) so the machine can tell the list was cut
@@ -122,6 +125,11 @@ def _bad(code="BS-011", why="record"):
     return BuildStateError(code, why)
 
 
+def _home(p):
+    """The company a principal is signed in to; None for staff and for anything that is not a company id."""
+    return p.tenant_id if p.realm == "tenant" and type(p.tenant_id) is str and TENANT_RE.fullmatch(p.tenant_id) else None
+
+
 class BuildStateMachine:
     def __init__(self, *, identity, blueprints, validator, reviews, simulations, signoffs, engine, clock, owner_approvals,
                  tool_sets=None, integrity_keys: dict | None = None, key_id: str | None = None, required_signoff_roles=("owner",), audit=None):
@@ -150,30 +158,46 @@ class BuildStateMachine:
             raise BuildStateError("BS-002")
         return v
 
-    def _audit(self, action, code, subject, tenant_id, bp):
+    def _audit(self, action, code, subject, tenant_id, bp, **more):
         if self._audit_cb is None:
             return
         try:
-            self._audit_cb({"action": f"build.{action}", "code": code, "subject": subject, "tenant": tenant_id, "blueprint": bp})
+            self._audit_cb({"action": f"build.{action}", "code": code, "subject": subject, "tenant": tenant_id, "blueprint": bp, **more})
         except Exception:  # an audit failure never turns a refusal into an allow
             pass
 
+    def _caller(self, claims) -> tuple:
+        """(subject, company) of a caller `_actor` has no answer for, asked of the identity port without spending a step-up;
+        (None, None) for anybody it does not know. What the claims say of themselves proves nothing."""
+        try:
+            p = self._idn.resolve(claims, step_up=False)
+            return (p.subject, _home(p)) if type(p) is Principal and ID_RE_OK(p.subject) else (None, None)
+        except Exception:
+            return None, None
+
+    def _refused(self, action, code, tenant_id, bp, claims):
+        """Record a refusal. The company and the plan of a call are the caller's own text until `_actor` has passed; only then
+        does the line go to the company the call names. Any other goes to the company the caller is signed in to, or to
+        the platform log (`tenant` None), with the company that was named in `detail`. Only ids in the right form are kept."""
+        if self._audit_cb is None:
+            return
+        who, company = _WHO.get() or self._caller(claims)
+        named = tenant_id if type(tenant_id) is str and TENANT_RE.fullmatch(tenant_id) else None
+        more = {} if company and company == named else {"detail": f"company={named or '-'}"}
+        self._audit(action, code, who, company, bp if ID_RE_OK(bp) else None, **more)
+
     def _run(self, action, tenant_id, bp, claims, fn):
         tok = _WHO.set(None)
-        subject = getattr(claims, "subject", None) if not isinstance(claims, (str, bytes, dict)) else None
-        t = tenant_id if isinstance(tenant_id, str) else None
-        b = bp if isinstance(bp, str) else None
         try:
             out = fn()
         except BuildStateError as e:
-            who = _WHO.get() or (subject if isinstance(subject, str) else None)
-            self._audit(action, e.code, who, t, b)
+            self._refused(action, e.code, tenant_id, bp, claims)
             raise
         except Exception:
-            self._audit(action, "BS-001", _WHO.get(), t, b)
+            self._refused(action, "BS-001", tenant_id, bp, claims)
             raise BuildStateError("BS-001", "unexpected") from None
         else:
-            self._audit(action, "OK", _WHO.get(), tenant_id, bp)
+            self._audit(action, "OK", (_WHO.get() or (None,))[0], tenant_id, bp)
             return out
         finally:
             _WHO.reset(tok)
@@ -190,7 +214,7 @@ class BuildStateMachine:
             raise BuildStateError("BS-003", "principal")
         if not ID_RE_OK(p.subject):
             raise BuildStateError("BS-003", "principal")
-        _WHO.set(p.subject)
+        _WHO.set((p.subject, _home(p)))
         if p.kind not in KINDS or p.realm not in REALMS:
             raise BuildStateError("BS-003", "principal")
         if p.realm == "tenant":
@@ -203,6 +227,7 @@ class BuildStateMachine:
         matched = [r for r in roles if r in p.roles and ROLE_REALM.get(r, p.realm) == p.realm]
         if not matched:
             raise BuildStateError("BS-003", "role")
+        _WHO.set((p.subject, t))   # the right in this company is checked: from here on a refusal is its business
         return p, matched[0]
 
     # ----- fold: one rule set for write time and read time -------------------------------------------------

@@ -12,9 +12,14 @@
 
 .title {
   margin: 0;
+  font-family: var(--font-heading);
   font-size: var(--text-h3-size);
   line-height: var(--text-h3-line);
   font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h3-line-ar);
 }
 
 .notice {
@@ -42,8 +47,20 @@
   gap: var(--space-1);
 }
 
+/* The badge keeps its place at the end; a long title wraps beside it, also on a phone. */
 .head {
+  flex-wrap: nowrap;
+  align-items: start;
   justify-content: space-between;
+}
+
+.head > :first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.head > :last-child {
+  flex: none;
 }
 
 .param {
@@ -54,6 +71,11 @@
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
 }
 
 .titleRow {

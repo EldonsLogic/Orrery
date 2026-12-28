@@ -2,7 +2,8 @@
 
 1. Lows 3 and 4 of #1127: "held" only when a hold is or may be there; the lines of failed undos last (bounded).
 2a. M1 of the slice E read: a direct report call naming "All", "Guest", a name with blanks around it or a doubled
-   name is refused before any write, a change too (an unknown role: left out, see the result).
+   name is refused before any write, a change too (an unknown role, "Desk User", "Administrator": the fix round's
+   test file, test_bpl_033_undo_holds_fix1).
 2b. M2 of the slice E read: an undo that puts back readers "All", "Guest" or none says so (`open_to_everyone`), and a
    repeat of the undo says the same.
 2c. L1 and L2 of the slice E read: a replay after a held undo on the simulated engine names nobody; an evidence row
@@ -33,7 +34,7 @@ from change_engine.guarded_apply.report_engine import (
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
     role, setUpModule, tearDownModule)
-from change_engine.tests.test_bpl_033_doors_say_who import MAKER, NAME, UNDOER, _Door, definition, signed_in
+from change_engine.tests.test_bpl_033_doors_say_who import MAKER, NAME, UNDOER, _Door, definition, hold_role, signed_in
 from change_engine.tests.test_bpl_033_older_mediums import DIRECT_ID, _Direct
 from change_engine.tests.test_bpl_033_unenforced_settings import SECRET, VIEWER_HIDES, _RoleSite, field_add, role_up
 
@@ -158,6 +159,7 @@ class TestItem2bAnUndoThatOpensTheReportSaysSo(_Door):
 
 class TestItem2cTheTwoTestGapsOfTheSliceERead(_Direct):
     def door(self) -> dict:
+        hold_role(self.eng)
         with signed_in(MAKER), self.backend._site_session(bpl027.TENANT) as (f, _):
             return execute_report_deployment(
                 db=self.backend._deployment_adapter(f), deployment_id=DIRECT_ID, site_id=bpl027.TENANT,

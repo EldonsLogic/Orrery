@@ -38,10 +38,20 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    (`report_differs_from_last_write`, Q-960 option 1). A new report or an existing one: named by no deployment the
    adapter made (item 5), and with at least one reader role in the call (slice E: `roles` left out, empty or blank is
    refused before any lock as `invalid_report_definition`, a change too, because the definition's default is "All" and
-   the engine opens a report with no reader to everyone). Slice F (M1 of the slice E read; the partner's answer of
-   2026-12-27, "as recommended"; Eldon's answer is open): each reader is named once and exactly: "All", "Guest"
-   (letter case and outer spaces folded), a name with blanks around it, an empty or a doubled name is refused the same
-   way. A name the engine holds no role for is not refused yet (Consequences). The plan path never reaches "All",
+   the engine opens a report with no reader to everyone). Both founders answered "a direct call names real roles,
+   "All" and "Guest" are refused": the partner on 2026-12-27, verbatim "answers are as recommended for all opened
+   cards" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8133730399, row #1132), and Eldon on
+   2026-12-28, verbatim "Yes to all five", point 2: "A direct call names real roles, "All" and "Guest" are refused; an
+   undo restores exactly what was there and warns if everybody can read it"
+   (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8152065685). So each reader must be a role the engine
+   holds under exactly that name (read under the locks before any intent; the stored name read back and compared
+   exactly, so a name the database matches in another width or letter case is refused; a read that fails refuses,
+   `engine_unavailable`), and "All" and "Guest" are refused before any lock. The rest is our strict reading of "real
+   roles", not the founders' words (L1 of the slice F read): the engine's automatic roles "Desk User" (every staff
+   member who signs in) and "Administrator" are refused too, and so are a name with blanks around it, an empty or
+   doubled name, and a hidden character in a name; names are compared with width, letter case and hidden characters
+   folded. Each refusal names the role and says why in plain words (`invalid_report_definition`; English only, as
+   every text of the door). The plan path never reaches "All",
    "Guest" or a blank: its readers are Blueprint role ids (the id pattern has no blanks) turned into the adapter's own
    prefixed role names. It differs in two ways, both unchanged: the Blueprint schema asks at least one reader but not
    unique ones, so a doubled id is not refused there; and it takes a role a step of the same plan makes.
@@ -59,8 +69,12 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    `doctype` only. For the call and its undo of a report written on another type: Yes, the stricter option: asked for by the review on Eldon's side (read by models), item 4 on #1042. Coordinator's choice under the partner's delegation (2026-12-25). The partner's own answer is open; it goes here with its link before the status changes.
    The refusal of an undo whose earlier version is on another type is the author's proposal (Claude Opus 5.5), not
    part of that choice: #979 M2 asked to lock and check that type too; refusing is stricter and needs no second lock.
-   Eldon's side recommends yes (2026-12-25, #1064), on Eldon's general word of 2026-12-24, not point by point; he can
-   still change it. The partner's own answer is open; it goes here with its link before the status changes.
+   Eldon answered on 2026-12-26 at about 23:04Z, verbatim "Yes to all 7", to a card whose rules included "A report
+   change or undo aimed at another record type is refused too"
+   (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697; it settles this item on his side, after
+   his side's correction that the general word of 2026-12-24 did not cover it,
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8101961713). The partner's own answer is open; it goes
+   here with its link before the status changes.
 5. **Reports the adapter made or changed (#1042 review, question 2).** The report door refuses a report that any
    deployment with an adapter id names (`report_plan_only`; the id is read from the audit row's id column, not from
    its outcome): an applied one, or a held one (`PREPARED`, `RECOVERY_REQUIRED`) whose stored outcome names it. It asks
@@ -80,7 +94,7 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    stored value. The undo of an adapter's change stays refused (`adapter_rollback_only`), and the undo of our older
    change over a later adapter change is refused (`report_changed` or `report_newer_deployment`). The undo of an older
    direct change of an adapter's report (made before this record) is accepted: it writes back what stood before that
-   change, which is the adapter's version only when nothing else changed the report in between. Yes, the stricter option. Coordinator's choice under the partner's delegation (2026-12-25). The partner's own answer is open; it goes here with its link before the status changes. Eldon's side: the recommended option, on Eldon's general word of 2026-12-24 (questions 1 and 2); the post of 2026-12-24 23:40Z on #1042 says "he did not go through them one by one and can still change them".
+   change, which is the adapter's version only when nothing else changed the report in between. Yes, the stricter option. Coordinator's choice under the partner's delegation (2026-12-25). The partner's own answer is open; it goes here with its link before the status changes. Eldon: the refusal of this item, verbatim "Yes to all 7" on 2026-12-26 to a card whose rules included "A report from an approved plan only changes through a new approved plan" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697, which settles the refusal in this item and nothing finer).
 6. **Order and failure.** Report door: definition type, then under the locks the idempotency replay and the hold on the
    call's type (`TARGET_IN_RECOVERY_REQUIRED`), then the adapter check (also for a new name), the unnamed held plan step, ownership, the
    stored type, the compare with our last write, the locked re-read just before the write. Every refusal but the
@@ -184,15 +198,18 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8151327313). No plan changes such a report today. A
   plan may do so only after a later decision, once the approval screen says so first. The texts are English only until
   a screen shows them.
-- Slice F (M2 of the slice E read; the partner's answer, Eldon's open): an undo still puts back exactly the earlier
-  readers, also "All", "Guest" or none; its answer then says so (`open_to_everyone: true`, a fixed field, no user, no
-  stored text), and a repeat of the undo (`ALREADY_ROLLED_BACK`) says the same from the stored outcome. A switched-off
-  new report is read by nobody (`false`).
-- Left open after slice F: a reader name the engine holds no role for is still taken by the report door. Checking it
-  needs a fail-closed read of the engine's roles (an adapter method); the offline engines of the older CE-SEC-011 and
-  CE-SEC-016 tests hold no roles, so that read refuses every door call there and those tests need roles first.
-  Whether the real engine refuses an unknown role at its save is UNVERIFIED. Only the door's intent row carries an
-  outcome before its final one (other kinds of change keep an intent with none).
+- Slice F (M2 of the slice E read; both founders, item 2): an undo still puts back exactly the earlier readers, also
+  "All", "Guest" or none; its answer then says so (`open_to_everyone: true`, a fixed field, no user, no stored text),
+  and a repeat of the undo (`ALREADY_ROLLED_BACK`) says the same from the stored outcome. A switched-off new report is
+  read by nobody (`false`). Fix round (M1 of the slice F read): when the restore write returned and a later step
+  failed (the cache clear or the final record), the held answer says it too, the hold row keeps it, and a repeat
+  (`DEPLOYMENT_ON_HOLD`) says it again from that row. A session that is discarded or a crash after the restore cannot
+  keep it in the row: the runbook asks to read the report's readers before a recovery. "Everybody" here is "All",
+  "Guest" or no reader; "Desk User" is not counted.
+- The reader roles are read on the engine by the report door (`missing_roles`). How the real engine's role lookup
+  matches a name in another width or with a hidden character is UNVERIFIED (not run on a bench); the exact compare of
+  the stored name refuses any such match either way. Only the door's intent row carries an outcome before its final
+  one (other kinds of change keep an intent with none).
 - After an engine upgrade that adds a field to the report record, every direct change and undo of an older report
   answers `report_changed` for good; the way out is a new report under a new name (runbook adapter-recovery-required).
 - Plan row BPL-033 (no new row).

@@ -48,3 +48,22 @@ Unknown.
 ## Next step
 BPL-033: the unknown-role check on the report door (an adapter method and roles on the older test engines); L-b of
 the #1128 fix-check once the journal question is settled; the row-lock wait bound in the adapter's locking read.
+
+## Fix round 1 (read of #1135, and L3 and L4 of the read of #1128)
+- M1: a report undo whose restore write returned and whose later step failed (cache clear, final record, lost
+  session) now answers `open_to_everyone`; the hold row keeps it and a repeat (`DEPLOYMENT_ON_HOLD`) says it again.
+  Before the restore call returned nothing is said; the runbook asks to read the report's readers then.
+- M2: both founders answered "a direct call names real roles, "All" and "Guest" are refused" (Eldon's point 2 of
+  2026-12-28). The report door now reads each reader on the engine under the locks before any intent
+  (`missing_roles`, exact compare of the stored name; a failed read refuses) and refuses, by name and in plain words,
+  "Desk User", "Administrator", a hidden character or another width of a name. The older offline test engines got
+  the roles they name (test files only).
+- M3: ADR-0161 records both founders' answers with their links; the header still says the partner's answer on items 4
+  and 5 is open, which matches the body (no answer on record).
+- L3 of #1128: a compensation that loses a read logs a warning, ids only. L4: README sentences corrected; the silent
+  case of `_closed_reads` is written down as a follow-up.
+- New tests: `test_bpl_033_undo_holds_fix1.py` (17, one a real compensation loss), named in CI. 14 of 14 one-line
+  breaks turn tests red.
+- ADR-0161 items 4 and 5: Eldon's "Yes to all 7" (8105769697) recorded for his side; the partner's answer stays open.
+- Done now, so no longer a next step: the unknown-role check on the report door (decision and next step above).
+- Lows of the #1135 read: L1 written in the ADR; L2, L3, L4 answered, not changed.

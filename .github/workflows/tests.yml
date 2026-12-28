@@ -495,6 +495,7 @@ jobs:
           apps/engine/change_engine/change_engine/tests/test_bpl_033_doors_say_who.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_undo_holds.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_compensation_reads.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_undo_holds_fix1.py
 
       - name: Adapter role and state namespacing and mapped grants (SEC-022, BPL-032, BPL-068, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Set, Union
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
@@ -389,7 +390,7 @@ def signed_in_user(engine: Any) -> Optional[str]:
     return user if isinstance(user, str) and user else None
 
 
-# BPL-033 slice F (M1 of the slice E read; the partner's answer, Eldon's open): reader names that open a report to
+# BPL-033 slice F (M1 of the slice E read; both founders' answer, ADR-0161 item 2): reader names that open a report to
 # everybody (letter case and outer spaces folded). The door refuses them; an undo that puts them back says so.
 OPEN_READERS = frozenset({"all", "guest"})
 
@@ -403,14 +404,75 @@ def readers_open(names: Any) -> bool:
     return not folded or any(n in OPEN_READERS for n in folded)
 
 
-def door_readers_invalid(roles: List[Any]) -> bool:
-    """Slice F (M1 of the slice E read): True when a reader name of a door call is not a plain role name: "All" or
-    "Guest", blanks around it, an empty, non-text or doubled name (letter case folded). Whether each name is a role the
-    engine holds is not read here (left out: the engine's role list, ADR-0161 Consequences)."""
-    names = [r for r in roles if isinstance(r, str)]
-    folded = [r.strip().casefold() for r in names]
-    return (len(names) != len(roles) or any(not r or r != r.strip() for r in names)
-            or len(set(folded)) != len(folded) or any(r in OPEN_READERS for r in folded))
+# Slice F fix round (M2 of the slice F read; both founders: "a direct call names real roles, "All" and "Guest" are
+# refused"): the door also refuses, by name, the engine's automatic roles "Desk User" (every staff member who signs in)
+# and "Administrator". These two, and the rules on blanks, doubled names, letter case and hidden characters, are our
+# strict reading of "real roles", not the founders' words.
+_DOOR_AUTOMATIC_READERS = {"desk user": "every staff member who signs in could read the report",
+                           "administrator": "a built-in role of the system, not one of your business's roles"}
+_HIDDEN_CHARACTERS = ("Cc", "Cf", "Co", "Cn", "Zl", "Zp")
+
+
+def _shown(name: str) -> str:
+    """A reader name as an answer may show it: quoted, hidden characters written as codes, at most 60 characters."""
+    out = "".join(f"\\u{ord(c):04x}" if unicodedata.category(c) in _HIDDEN_CHARACTERS
+                  or (unicodedata.category(c) == "Zs" and c != " ") else c for c in name)
+    return '"' + (out if len(out) <= 60 else out[:57] + "...") + '"'
+
+
+def _folded(name: str) -> str:
+    """A reader name compared as a person reads it: width and letter forms (NFKC), hidden characters dropped, outer
+    spaces and letter case folded."""
+    plain = "".join(c for c in unicodedata.normalize("NFKC", name) if unicodedata.category(c) not in _HIDDEN_CHARACTERS)
+    return plain.strip().casefold()
+
+
+def door_reader_refusals(roles: List[Any]) -> List[str]:
+    """Slice F (M1 of the slice E read; M2 of the slice F read): one plain phrase per reader name of a door call that is
+    refused before any lock, empty when none is: a name that is not text or is empty, blanks around it, a hidden or
+    unusual space character in it, a name given twice, "All" or "Guest" (everybody), "Desk User" or "Administrator".
+    Compared folded (`_folded`), so another width, letter case or a hidden character never passes as another name.
+    Whether each name is a role the engine holds is read under the locks (`missing_roles`)."""
+    out: List[str] = []
+    seen: Set[str] = set()
+    for role in roles:
+        if not isinstance(role, str):
+            out.append("a reader that is not a role name")
+            continue
+        folded = _folded(role)
+        if not role.strip():
+            out.append("an empty role name")
+        elif role != role.strip():
+            out.append(f"{_shown(role)} (blanks around the name)")
+        elif any(unicodedata.category(c) in _HIDDEN_CHARACTERS or (unicodedata.category(c) == "Zs" and c != " ")
+                 for c in role):
+            out.append(f"{_shown(role)} (a hidden character in the name)")
+        elif folded in OPEN_READERS:
+            out.append(f"{_shown(role)} (everybody could read the report)")
+        elif folded in _DOOR_AUTOMATIC_READERS:
+            out.append(f"{_shown(role)} ({_DOOR_AUTOMATIC_READERS[folded]})")
+        elif folded in seen:
+            out.append(f"{_shown(role)} (named twice)")
+        seen.add(folded)
+    return out
+
+
+def _reader_refusal(deployment_id: str, doctype: str, report_name: Any, start_time: float, why: List[str],
+                    stage: str) -> Dict[str, Any]:
+    """The door's answer to reader names it refuses: each named, in plain words; nothing was written."""
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": stage,
+        "disposition": "INVALID_REPORT_DEFINITION",
+        "reason_code": "invalid_report_definition",
+        "reason": ("A report can be shared only with roles of your own business, each named once. Not allowed: "
+                   + "; ".join(why) + ". Nothing was written."),
+        "doctype": doctype,
+        "report_name": report_name,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
 
 
 def _untold(outcome: Dict[str, Any]) -> Dict[str, Any]:
@@ -594,22 +656,12 @@ def execute_report_deployment(
         }
     # Slice F (M1 of the slice E read; the partner's answer, ADR-0161 item 2): each reader is named once and exactly;
     # "All", "Guest", blanks around a name or a doubled name are refused before any lock, a change too.
-    if door and door_readers_invalid(list(rd.roles)):
-        logger.warning("report deployment %s refused before any lock: a reader name is not allowed (%s)", deployment_id,
-                       doctype)
-        return {
-            "deployment_id": deployment_id,
-            "status": "REJECTED",
-            "success": False,
-            "stage": "VALIDATE",
-            "disposition": "INVALID_REPORT_DEFINITION",
-            "reason_code": "invalid_report_definition",
-            "reason": "A reader role of the report definition is not allowed (everybody, guest, blanks around it or "
-                      "doubled); nothing was written.",
-            "doctype": doctype,
-            "report_name": rd.report_name,
-            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
-        }
+    # Slice F fix round (M2 of the slice F read): "Desk User", "Administrator" and a hidden character too, each by name.
+    refused_readers = door_reader_refusals(list(rd.roles)) if door else []
+    if refused_readers:
+        logger.warning("report deployment %s refused before any lock: %d reader name(s) not allowed (%s)",
+                       deployment_id, len(refused_readers), doctype)
+        return _reader_refusal(deployment_id, doctype, rd.report_name, start_time, refused_readers, "VALIDATE")
     # Slice E (#1120 point 5): every outcome the door stores after its intent names the signed-in user; answers do not.
     requested_by = {"requested_by": signed_in_user(frappe)} if door else {}
 
@@ -662,6 +714,28 @@ def execute_report_deployment(
             cached_outcome = _untold(dict(existing["outcome"]))
             cached_outcome["execution_time_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
             return cached_outcome
+
+        # Slice F fix round (M2 of the slice F read; both founders: "a direct call names real roles"): under the locks,
+        # before any intent, each reader must be a role the engine holds under exactly that name (`missing_roles`: the
+        # stored name read back, compared exactly, so a name the database matches in another width or case is refused).
+        # A missing or failed read refuses (`engine_unavailable`); nothing is written either way.
+        if door:
+            missing_roles = getattr(db, "missing_roles", None)
+            try:
+                if not callable(missing_roles):
+                    raise LookupError("the adapter has no role lookup")
+                missing = missing_roles(list(rd.roles))
+                if not isinstance(missing, list) or not all(isinstance(m, str) and m in rd.roles for m in missing):
+                    raise LookupError("the role lookup gave no clear answer")
+            except Exception:
+                logger.exception("the role lookup failed for %s", deployment_id)
+                return engine_refusal(blocked_response("reader role"), deployment_id, "ENGINE_UNAVAILABLE", start_time,
+                                      doctype=doctype)
+            if missing:
+                logger.warning("report deployment %s refused before any write: %d reader role(s) not held (%s)",
+                               deployment_id, len(missing), doctype)
+                return _reader_refusal(deployment_id, doctype, rd.report_name, start_time,
+                                       [f"{_shown(m)} (no such role in your business)" for m in missing], "INSPECT")
 
         # Step 4.5: Target DocType recovery state gate (§8.1)
         try:

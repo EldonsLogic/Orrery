@@ -525,6 +525,9 @@ def execute_rollback(
     # Slice D2: the target as committed before the hold, and whether an undo write call was sent ("started") or
     # returned ("done"); slice F: for every kind (#979 M1).
     is_report, kind, target_before, write = False, "", None, "none"
+    # M1 of the slice F read: once a report undo's restore write returned, whether the readers it put back leave the
+    # report readable by everybody; a held answer and its hold row then say so too (None: no such write returned).
+    opened: Optional[bool] = None
     # "inspect" until the hold is committed, "revert" while the revert writes run, "finalize" for the final outcome.
     progress = "inspect"
     try:
@@ -554,7 +557,10 @@ def execute_rollback(
         # A deployment that is still PREPARED or RECOVERY_REQUIRED is a hold: an ordinary revert must not clear it
         # (the locked recovery path is CE-SEC-009). The same record, the same row, now seen under the lock.
         if isinstance(fresh, dict) and fresh.get("status") in ("PREPARED", "RECOVERY_REQUIRED"):
+            # M1 of the slice F read: a hold left after the restore landed says again whether everybody can read it.
+            told_again = (_stored_outcome(fresh) or {}).get("open_to_everyone")
             return {
+                **({"open_to_everyone": told_again} if isinstance(told_again, bool) else {}),
                 "deployment_id": deployment_id,
                 "status": "REJECTED",
                 "success": False,
@@ -726,6 +732,8 @@ def execute_rollback(
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
             write = "done"
+            opened = restored_report is not None and readers_open(
+                (previous_report_data or {}).get("roles") if isinstance(previous_report_data, dict) else None)
 
             # Clear DocType cache
             if hasattr(db, "clear_doctype_cache") and callable(getattr(db, "clear_doctype_cache", None)):
@@ -745,8 +753,7 @@ def execute_rollback(
                 # Slice F (M2 of the slice E read; the partner's answer): the undo puts back exactly what was there, and
                 # says when that leaves the report readable by everybody ("All", "Guest" or no reader); a switched-off
                 # report is read by nobody.
-                "open_to_everyone": restored_report is not None and readers_open(
-                    (previous_report_data or {}).get("roles") if isinstance(previous_report_data, dict) else None),
+                "open_to_everyone": opened,
                 "execution_time_ms": execution_time_ms,
             }
 
@@ -940,6 +947,9 @@ def execute_rollback(
         # only while its first write call had not returned (a later one means an earlier write was committed).
         logger.exception("revert of %s failed during %s", deployment_id, progress)
         code = "finalization_failed" if progress == "finalize" else "revert_failed"
+        # M1 of the slice F read: the restore landed, so the report already reads as the undo put it back; the held
+        # answer and the hold row say when that is everybody (a session that is discarded cannot keep it in the row).
+        told = {"open_to_everyone": opened} if isinstance(opened, bool) else {}
         if not settle_apply(db, failed=True):
             code = "session_discarded"
         elif progress == "revert" and write == "started" and (cleared := _clear_hold(
@@ -947,7 +957,7 @@ def execute_rollback(
             return cleared
         else:
             try:
-                persist(deployment_id, {"outcome": _revert_hold(record, code, is_report)})
+                persist(deployment_id, {"outcome": {**_revert_hold(record, code, is_report), **told}})
             except Exception:
                 # The UPDATE may have been sent before the failure: it is rolled back before the lock is released,
                 # and a session that cannot roll it back is discarded (CE-SEC-016 review). The hold committed before
@@ -956,6 +966,7 @@ def execute_rollback(
                 if not settle_apply(db, failed=True):
                     code = "session_discarded"
         return {
+            **told,
             "deployment_id": deployment_id,
             "status": "RECOVERY_REQUIRED",
             "success": False,

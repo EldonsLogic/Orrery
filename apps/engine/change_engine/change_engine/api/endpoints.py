@@ -2211,6 +2211,15 @@ class FrappeDeploymentAdapter:
             return self._frappe.get_doc("Report", report_name).as_dict()
         return None
 
+    def missing_roles(self, names: List[str]) -> List[str]:
+        """Slice F fix round (M2 of the slice F read): the reader names of a report door call that are not a role the
+        engine holds under exactly that name, in their order. The engine's stored name is read back and compared
+        exactly, so a name the database matches in another width, letter case or with a hidden character is missing
+        too. In memory, a role is held unless `absent_links` lists it. A failed read raises (the door refuses)."""
+        if self.in_memory:
+            return [n for n in names if ("Role", n) in self.absent_links]
+        return [n for n in names if self._frappe.db.get_value("Role", n, "name") != n]
+
     def _custom_role_readers(self, report_name: str) -> List[str]:
         """#979 M4: the readers of the report's Custom Role, sorted; ``[]`` when it has none or one without readers
         (the engine then reads the report's own Has Role rows: custom_role.py:29-36, report.py:124-130). A failed read

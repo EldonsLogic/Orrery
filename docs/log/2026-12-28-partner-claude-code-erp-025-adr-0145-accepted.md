@@ -23,6 +23,7 @@ ADR-0145 (customer receipt or statement PDF, read as the signed-in user) is now 
 - Eldon, 2026-12-28: [comment on PR #1121](https://github.com/EldonsLogic/Orrery/pull/1121#issuecomment-8151365953) (his answer, his limit, his side's read and the three Lows).
 - Eldon's side's earlier note: [review 6523808787 of PR #1121](https://github.com/EldonsLogic/Orrery/pull/1121#pullrequestreview-6523808787).
 - The partner, 2026-12-27: [comment 8130412228](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8130412228) ("3. A"), [comment 8131648690](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8131648690) (the sentence asked), [comment 8133730399](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8133730399) ("answers are as recommended for all opened cards").
+- After the review for Eldon at `c9ea8be4` (6531389174, one Medium, one Low): 1.3 and section 5 say that both founders were asked about, and accepted, reading only; any other use of `S09` needs its own question. Section 5 names the posted card of PR #1121 (8128905329) and says its option A has other words than our note.
 
 ## Decisions
 - ADR-0145 Accepted by both founders (recorded, not made here).

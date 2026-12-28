@@ -6,7 +6,7 @@ Tool and model: claude-code / Claude Opus 5.6
 Plan IDs: SEC-026
 
 ## Summary
-One round on PR #1020 that closes the Lows of the two reads of `8c62c9cfa` (security and code, both PASS), and joins main at `d30b2bfa0` and again at `992e778d3`, both without a clash.
+One round on PR #1020 that closes the Lows of the two reads of `8c62c9cfa` (security and code, both PASS), and joins main three times without a clash (`d30b2bfa0`, `992e778d3`, `89412d47f`).
 
 ## Files touched
 - services/control-plane/identity/support.py: a customer's decision on a visit is logged in their own company (`_log_of`); the checks of an approval moved into `_approvable` and run again after the ticket.
@@ -29,7 +29,7 @@ Looked at: who can reach each write without a person named (nobody: required arg
 
 ## Tests
 - Red before the code: 47. On a copy, 20 changes that each take one fix out or weaken it: every one turns a test red.
-- services/control-plane/tests: 3600 passed. services/operate/tests and memory/tests: 7082 passed, 3 skipped. services/studio/tests: 5070 passed. All three before the second join, which brings web screens, one plan row and logs that none of these tests read.
+- services/control-plane/tests: 3600 passed. services/operate/tests and memory/tests: 7082 passed, 3 skipped. services/studio/tests: 5070 passed. All three with main at `d30b2bfa0`; the two later joins bring web screens, the email connector and its contract, and docs, and leave `services/` as tested. Run again after them: the identity tests, and the test files of these suites that look into `contracts/` with a pattern or name an email folder (packupgrade, test_compiled_v03.py, test_product_samples.py). All pass.
 - Docs, hygiene and plan-independence checks: OK.
 
 ## Tokens or cost

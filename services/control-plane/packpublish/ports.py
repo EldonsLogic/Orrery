@@ -26,7 +26,9 @@ class SignerVerifier(Protocol):
 
 class AuditStore(Protocol):
     def write(self, audit_id: str, entry: dict) -> None:
-        """Append one record. Raise on any failure: the caller then refuses the change (Q-656)."""
+        """Append one record. Raise on any failure: the caller then refuses the change (Q-656). A second write of the same
+        audit id is a retry of the same entry, only `at` may differ: it adds no second record. An entry
+        `country_pack.sign_off` alone does not prove that its signer counts: `PackStore.draft_binding` says who does."""
 
 
 class PackStore(Protocol):
@@ -45,7 +47,8 @@ class PackStore(Protocol):
     def count_signer(self, statement_digest: str, binding: dict, signer_id: str) -> Optional[dict]:
         """Atomic, in the same transaction scope. Add the signer once when the stored binding is this one, else change
         nothing. Return what is stored now. The workflow calls it only after the audit entry `country_pack.sign_off` of
-        this signer is written: a signer in the store without that entry must not exist."""
+        this signer is written: a signer in the store without that entry must not exist. It counts the person once per
+        draft, not each sign-off."""
     def get_record(self, publish_id: str) -> Optional[dict]:
         """The stored publish record, or None. Read only. Whoever sees a publish id in the index finds its record. The
         desk's list asks once per published draft; the real store (CMP-054) may want to answer many at once."""

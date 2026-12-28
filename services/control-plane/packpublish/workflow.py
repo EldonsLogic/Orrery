@@ -2,8 +2,9 @@
 
 draft -> diff -> two sign-offs -> publish (record plus next index entry), and a one-founder rollback that the pin
 registry carries out.
-Deterministic and fail closed: any refusal or port error raises `PublishError` and changes nothing, except that a last
-write without a clear answer may have landed (`PP-041`; `PP-031` in `apply_change`). The workflow
+Deterministic and fail closed: any refusal or port error raises `PublishError` and publishes nothing, except that a last
+write without a clear answer may have landed (`PP-041`; `PP-031` in `apply_change`). A sign-off that fails after its
+audit entry can leave the references of its version fixed, and with `PP-031` its signer may count. The workflow
 moves and signs data; it never computes, converts or interprets a tax value (ADR-0031). Contract:
 contracts/country-pack-store.md."""
 from __future__ import annotations
@@ -238,7 +239,9 @@ class PackPublisher:
         refuses. What was asked for
         (`.requested`) and why it did not go through (`.refused`, with the reason) point to the same request; an entry
         `country_pack.sign_off` with such a refusal counts once the same request has gone through. Who signs again after
-        an outage names the same references: the first ones stay fixed."""
+        an outage names the same references: the first ones stay fixed. The store counts a person, not each single
+        sign-off: who counts for a draft still counts when a later try of the same person fails. The trail alone does not
+        always show who counts, because a refusal may be missing from it: the store's `draft_binding` says it."""
         want, sid = _references(d), so["signerId"]
         entry = {"action": "country_pack.sign_off.requested", "countryCode": d.country, "packId": d.pack_id,
                  "version": d.version, "statementDigest": d.statement_digest, **want, "role": so["role"],

@@ -111,6 +111,24 @@ def test_two_first_sign_offs_at_once_fix_one_set_of_references(kind, other):
     w.publish(d)
 
 
+def test_a_twin_with_other_content_in_the_same_moment_does_not_count():
+    """Other content is another draft in the store, so only the references of the version tell the two apart."""
+    w = World()
+    d, step = w.draft(), []
+    late = dataclasses.replace(w.draft(edits=EDITS[:1]), evidence_refs=(MORE,))
+    assert late.statement_digest != d.statement_digest
+
+    def meanwhile():
+        if not step:  # the late one has its audit entry, and nothing was fixed yet
+            step.append(1)
+            w.sign(d, FDR, "founder")
+    during(w.store, "bind_draft", meanwhile)
+    refused("PP-023", lambda: w.sign(late, ACC, "market_accountant"))
+    assert step and late.statement_digest not in w.store.bindings
+    [no] = trail(w)["refused"].values()
+    assert (no["actor"]["subject"], no["reason"]) == (ACC, "PP-023")
+
+
 def test_the_same_request_with_other_references_is_another_request():
     w = World()
     d = w.draft()

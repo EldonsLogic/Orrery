@@ -22,6 +22,12 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 13:36Z: #1139 opened (plan edit, documents only): the closing scope of PLT-028 and Q-1021 to Q-1027; drafted by Claude Haiku 5.5, two rows corrected by the coordinator.
 - 13:37Z: join reads by Claude Haiku 5.5 of #981 at 626f7c53 (6531162908) and #1009 at df51c3d7 (6531163543): the joins PASS; the Medium of #981 and five Mediums of #1009 stay open, one of them is a question for the partner (a refusal that repeats the forbidden words counts as failed).
 - 13:33Z: started: ERP-022, the four Lows of review 6530812409 and the both-founders rule in the run book (Claude Opus 5.5 high). 13:39Z: #1131's fix (a note's grand total equals its rows) tested and being committed; its read by Claude Sonnet 5.5 high follows.
+- 13:43Z: coordinator 355 took over from 354. #1139 (plan edit) merged at 79be3206. Reads of #1121 at c9ea8be4 (6531231049: review and RULES 42 PASS, no findings) and #997 at 3698e00b (6531231793: both PASS, two Lows, one Nit) by Claude Sonnet 5.5 posted. The reader wrote that it ran at effort 10; its session log shows every request sent at effort high, so both reads count.
+- 13:39Z (seen 13:44Z): for Eldon, #1119 approved at 8c6af686 (6531184846) and #1129 at 019bb682 (6531184335), on his own words "Yes, approve both"; they merge one right after the other. 13:37Z: he said yes to all five points of 8151575102 (8152065685).
+- 13:45Z: #1131's fix is on GitHub at 67be59f3; its tax read by Claude Sonnet 5.5 high is running. The two Lows and the Nit of #997 are fixed by the coordinator (Claude Opus 5.6), text only.
+- 13:49Z: #1119 merged at 8c6af686 (194c0867), 13:50Z: #1129 merged at 019bb682 (fb0cb0c2), one right after the other as Eldon's side asked; before that all 1055 gateway tests passed on the merged result with main. #1133 has main as its base now. Told Eldon's side on #950 (8152418692), with #1121 at c9ea8be4 as ready for their read and approval.
+- 13:52Z: #997 at e0029b57 (two Lows and the Nit, text only, by Claude Opus 5.6); its fix-check by Claude Sonnet 5.5 is running.
+- 13:54Z: #1140 opened (ERP-022, the four Lows of review 6530812409 and the both-founders rule; Claude Opus 5.5) at 6232fbdd; its security read by Claude Sonnet 5.5 high is running.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

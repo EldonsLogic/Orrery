@@ -17,6 +17,11 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 13:25Z: join reads by Claude Haiku 5.5 PASS; approved on the partner's yes of 27 December: #1098 at ee1e50a6, #1051 at c85bca26, #1070 at b4f0f0cf (renewed).
 - 13:26Z: the partner answered seven cards, typed in chat, word for word: "1. A 2. B 3. A 4. A 5. A 6. A 7. A"; what each means is in the table on #950 (8151770593). Card 1 (put the demo version f2007333 online) went to the DevOps thread; card 2 turns the automatic start of coordinators on again.
 - 13:27Z: coordinator 353 hands over to 354 at its context limit; five tasks still running (#1128, #1131, #1121, #997, and the fix-checks of #1016 and #1090).
+- 13:28Z: coordinator 354 (Claude Opus 5.6, extra high) took over. Fix-checks by Claude Sonnet 5.5 high posted: #1016 at dc5cf6e1 (6531072842) and #1090 at fe49b367 (6531073630): PASS and PASS (RULES 42); the #1090 post carries the partner's answer to question 3. Both wait for the founders, no approval given.
+- 13:34Z: #1121 at c9ea8be4 (ADR-0145 Accepted with both founders' words) and #997 at 3698e00b (round 13) committed and pushed, written by Claude Opus 5.5; one read of both by Claude Sonnet 5.5 high is running. The exception's yes is in the text of #1119.
+- 13:36Z: #1139 opened (plan edit, documents only): the closing scope of PLT-028 and Q-1021 to Q-1027; drafted by Claude Haiku 5.5, two rows corrected by the coordinator.
+- 13:37Z: join reads by Claude Haiku 5.5 of #981 at 626f7c53 (6531162908) and #1009 at df51c3d7 (6531163543): the joins PASS; the Medium of #981 and five Mediums of #1009 stay open, one of them is a question for the partner (a refusal that repeats the forbidden words counts as failed).
+- 13:33Z: started: ERP-022, the four Lows of review 6530812409 and the both-founders rule in the run book (Claude Opus 5.5 high). 13:39Z: #1131's fix (a note's grand total equals its rows) tested and being committed; its read by Claude Sonnet 5.5 high follows.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

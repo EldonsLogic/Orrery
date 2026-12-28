@@ -54,15 +54,41 @@ export function BuildSection({ data }: { data: Practice }) {
         </div>
         <div className={styles.stack}>
           <ol className={styles.steps} aria-label={t('stepsLabel')}>
-            {build.steps.map((step, i) => (
-              <li key={step.kind} className={styles.step} data-waiting={i >= shown ? 'true' : undefined}>
-                <span className={styles.number} aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span className={styles.stepName}>{inLocale(step.label, locale)}</span>
-                <span className={styles.stepCount}>{step.count}</span>
-              </li>
-            ))}
+            {build.steps.map((step, i) => {
+              const row = (
+                <>
+                  <span className={styles.number} aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <span className={styles.stepName}>{inLocale(step.label, locale)}</span>
+                  <span className={styles.stepCount}>{step.count}</span>
+                </>
+              );
+              // a list of parts opens only when the answer says which of them are samples
+              const names = step.kind === 'component.enable' && !step.samples ? undefined : step.names;
+              return (
+                <li key={step.kind} className={styles.step} data-waiting={i >= shown ? 'true' : undefined}>
+                  {names ? (
+                    <details>
+                      <summary>
+                        {row}
+                        <Icon name="chevronDown" className={styles.sign} />
+                      </summary>
+                      <ul className={styles.plain}>
+                        {names.en.map((en, n) => (
+                          <li key={n}>
+                            <bdi>{inLocale({ en, ar: names.ar[n]! }, locale)}</bdi>
+                            {step.samples?.includes(n) ? ` ${t('sample')}` : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : (
+                    row
+                  )}
+                </li>
+              );
+            })}
           </ol>
           <dl className={styles.totals} data-waiting={running ? 'true' : undefined}>
             <div className={styles.total}>

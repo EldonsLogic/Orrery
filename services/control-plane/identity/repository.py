@@ -287,7 +287,9 @@ class Repository(ABC):
         claim) to applied. So a change is applied if and only if it is marked applied:
         a request still `applying` was never applied and may be re-applied after its
         lease, and an applied one is never applied twice. Re-applying the same field
-        value is a no-op write (idempotent). Returns the applied change, or None if the
+        value is a no-op write (idempotent). The person who asked must still count
+        (`requester_row`), and their row must not change in this transaction: otherwise
+        IDN-073 and nothing is written. Returns the applied change, or None if the
         change row is no longer `claimed` (another approver reclaimed it, or it is
         already applied): nothing is written then. Audited service methods only."""
         if authority is not AUDITED:
@@ -297,6 +299,9 @@ class Repository(ABC):
         for _ in range(self._CAS_TRIES):
             if self.get_change(claimed.change_id) != claimed:
                 return None
+            asker = self.requester_row(claimed)
+            if asker is None:
+                raise IdentityError("IDN-073", "requester_no_longer_counts")
             if claimed.action == "founder":
                 cur = self.get_staff(claimed.staff_a)
                 if cur is None:
@@ -316,14 +321,24 @@ class Repository(ABC):
                 writes = ((a, na), (b, nb))
             else:
                 raise IdentityError("IDN-071", "unknown_action")
-            if self._cas_apply(writes, claimed, done):
+            if self._cas_apply(((asker, asker), *writes), claimed, done):
                 return done
         raise IdentityError("IDN-071", "staff_row_busy")
+
+    def requester_row(self, change) -> Optional[StaffIdentity]:
+        """The staff row of the person who asked for `change`, while they still count: a
+        human, active, and no session ended since they asked. None otherwise. The role
+        lives in another store: the service asks for it."""
+        row = self.get_staff(change.requested_by)
+        counts = (row is not None and row.active and row.kind is PrincipalKind.HUMAN
+                  and row.session_version == change.requester_session)
+        return row if counts else None
 
     @abstractmethod
     def _cas_apply(self, writes: tuple, exp_change: StaffChange, new_change: StaffChange) -> bool:
         """One transaction: each (expected, new) staff row and the change row, each
-        written only if it still equals its expected row; False (nothing written) otherwise."""
+        written only if it still equals its expected row; False (nothing written) otherwise.
+        A pair of one row twice is only compared; a row may also appear in a later pair."""
 
     @abstractmethod
     def founder_ids(self) -> tuple:

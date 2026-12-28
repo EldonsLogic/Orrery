@@ -25,13 +25,23 @@ export type ChatScreenProps = {
 
 /** Two places on the page closer than this many pixels are the same one: browsers scroll by parts of a pixel. */
 const NEAR = 2;
+/** Pixels that stay free between the top bar and the first line of a reply, beside the row's own margin. */
+const AIR = 8;
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** How far the newest reply begins below the top of the screen, less the room for the top bar: its row says how much
  * (scroll margin). */
+const newestReply = (dock: HTMLElement | null) => dock?.closest('section')?.querySelector<HTMLElement>('ol > li:last-child[data-role="assistant"]');
 function replyStart(dock: HTMLElement | null) {
-  const row = dock?.closest('section')?.querySelector<HTMLElement>('ol > li:last-child[data-role="assistant"]');
+  const row = newestReply(dock);
   return row ? row.getBoundingClientRect().top - (parseFloat(getComputedStyle(row).scrollMarginTop) || 0) : undefined;
+}
+
+/** The room the name takes above the first line of the newest reply, less a little air below the top bar. */
+function nameRoom(dock: HTMLElement | null) {
+  const row = newestReply(dock);
+  const line = row?.querySelector('p');
+  return row && line ? Math.max(0, line.getBoundingClientRect().top - row.getBoundingClientRect().top - AIR) : 0;
 }
 
 /** Move the page to the newest turn (`landing`), or to its end (`toEnd`). */
@@ -43,6 +53,7 @@ function land(dock: HTMLElement | null, behavior: ScrollBehavior, toEnd = false)
     scrollY,
     scrollHeight: document.documentElement.scrollHeight,
     replyTop: start === undefined ? undefined : start + scrollY,
+    give: nameRoom(dock),
   });
   if (top !== null) window.scrollTo?.({ top, behavior });
 }

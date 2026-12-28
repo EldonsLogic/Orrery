@@ -4,7 +4,7 @@ Status: accepted, signed by both founders on 2026-12-09 (section 9; GOV-080)
 Owner: eldon
 Plan row: GOV-080. Source decision: [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) item 4 (Accepted: PR #557 merged 2026-12-07, [PR #557, accessed 2026-12-09](https://github.com/EldonsLogic/Orrery/pull/557)). First drafted and reviewed on PR #558 (closed unmerged 2026-12-09); this copy is brought to main for signing, with facts main changed since then updated and cited. Starting proposal: [module-map.md](module-map.md).
 
-This file is the proposal for the single source of truth for the launch. Both founders signed it on 2026-12-09 (section 9). Statuses are proposals drawn from existing documents; they are not facts about any market. Every external fact carries the label of its source file; **UNVERIFIED** means no primary source was read, and a founder or counsel decision is written as a **question (Q)**, never as an answer.
+This file is the single source of truth for the launch. Both founders signed it on 2026-12-09 (section 9). Statuses are proposals drawn from existing documents; they are not facts about any market. Every external fact carries the label of its source file; **UNVERIFIED** means no primary source was read, and a founder or counsel decision is written as a **question (Q)**, never as an answer.
 
 ## 1. How to read it
 - **Status** (ADR-0076 item 4): **commit** = in the launch, with its acceptance evidence; **proof pending** = committed only once the named outside proof passes; **excluded in writing** = out of the launch.

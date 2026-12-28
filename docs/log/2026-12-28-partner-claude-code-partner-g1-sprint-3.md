@@ -31,6 +31,13 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 13:57Z: tax read of #1131 at 67be59f3 (6531405940) and fix-check of #997 at e0029b57 (6531406556) by Claude Sonnet 5.5 high posted, both PASS, no Medium; both heads named to Eldon's side (8152617269). A first version of the tax read had a Medium on prices that include VAT; the reader withdrew it before the post, because this engine version rounds differently.
 - 13:58Z: the builder of #1128's second half stopped at a choice: whether an undo gives an older site's read of a closed field back. Round 1 is ready; the choice goes to the founders if the review does not settle it.
 - 13:59Z: coordinator 355 hands over to 356 at the context limit. The security read of #1140 is running.
+- 13:59Z: coordinator 356 (Claude Opus 5.6) took over from 355.
+- 14:02Z: ERP-022, PR #1140: the security read at `6232fbdd` passed (Claude Sonnet 5.5, RULES 42 PASS, three Lows; review 6531474360). Two Lows fixed at `937883c6`: the check after a timeout ignores upper and lower case, and the end of the printed command is marked in words. The fix-check runs.
+- 14:03Z: BPL-033, PR #1128, round 2 (builder Claude Opus 5.5, running): after an undo a role may read a closed field only if it read it right before the undo or right before the plan that is undone. This keeps the older rule of slice C and closes the reviewer's case.
+- 14:04Z: PLT-028 (builder Claude Opus 5.5, running): the Lows and missing tests of PR #1133, then the last part (the check before a key retires, destroy and release after a failed file). The sign-in window question stays with Eldon (Q-1025).
+- 14:05Z: SEC-024, PR #997 merged at `e0029b57` after the approval for Eldon (6531389554) and our own read (6531406556). ADR-0087 stays Proposed. Owed before it is accepted: one Low (the way back is also a new invitation, line 97), the read of the text added after the first security review, and both founders' acceptance.
+- 14:05Z: ERP-025, PR #1121: the two points of review 6531389174 are written (both founders accepted reading only; the posted card is named). A short read of that commit follows.
+- 14:06Z: Eldon's five answers of 28 December (8152065685) go into Q-1016, Q-1017, Q-1019, Q-1020 and Q-1024 in their own small pull request.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

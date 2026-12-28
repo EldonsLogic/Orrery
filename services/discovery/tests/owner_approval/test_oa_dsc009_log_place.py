@@ -3,6 +3,7 @@ gets the refusals of its own people; every other one, also of the host's own rea
 platform log (no company), with the company that was named. Synthetic data only."""
 import inspect
 import types
+from dataclasses import replace
 
 import pytest
 from support import BP, T, Claims, approve, build
@@ -149,6 +150,46 @@ def test_a_wrong_answer_of_the_identity_port_names_no_company(events, bad):
         for plan in (BP, TEXT):
             got = refused(svc, events, name, Claims(), plan=plan)[1]
             assert got["tenant"] is None and got["subject"] in (None, "u-x") and got["detail"] == f"company={T}"
+
+
+@pytest.mark.parametrize("wrong", [{"roles": ["owner"]}, {"roles": ("owner", 7)}, {"step_up": "yes"}, {"kind": 7}, {"realm": type("R", (str,), {})("tenant")}])
+def test_an_answer_the_check_refuses_names_nobody_in_the_line_either(events, wrong):
+    """A name and a company beside one field of the wrong type: the line trusts no more than the check does."""
+    svc, _, ident = build(audit=events.append)
+    ident.resolve = lambda claims, *, step_up: replace(Principal("owner-1", "human", "tenant", T, ("owner",), True), **wrong)
+    for name in SIGNED:
+        for plan, code, kept in ((BP, "OA-003", BP), (TEXT, "OA-001", None)):
+            assert refused(svc, events, name, Claims(), plan=plan) == (code, line(name, code, None, None, kept, detail=f"company={T}"))
+
+
+@pytest.mark.parametrize("name", SIGNED)
+def test_the_answer_the_check_got_names_the_caller_and_nobody_is_asked_twice(events, name):
+    svc, _, ident = build(audit=events.append)
+    asked = []
+
+    def once(claims, *, step_up):
+        asked.append(step_up)
+        if len(asked) > 1:
+            raise RuntimeError("down")
+        return Principal("u-other", "human", "tenant", OTHER, ("owner",), step_up)
+    ident.resolve = once
+    assert refused(svc, events, name, Claims()) == ("OA-011", line(name, "OA-011", "u-other", OTHER, BP, detail=f"company={T}"))
+    assert asked == [False]
+
+
+def test_a_source_that_fails_after_a_sealed_decision_leaves_two_lines(events):
+    """`decide` ends with a read of the state. That read takes no sign-in, so its own line is one of the platform log."""
+    svc, w, _ = build(audit=events.append)
+    forward = svc._forward
+
+    def then_the_source_fails(*a):
+        forward(*a)
+        w.gap = None
+    svc._forward = then_the_source_fails
+    with pytest.raises(OwnerApprovalError) as e:
+        approve(svc)
+    assert e.value.code == "OA-004" and [x for x in events if x["code"] != "OK"] == [
+        line("status", "OA-004", None, None, BP, detail=f"company={T}"), line("decide", "OA-004", "owner-1", T, BP)]
 
 
 def test_a_log_or_an_identity_port_that_fails_never_turns_a_refusal_into_a_yes(events):

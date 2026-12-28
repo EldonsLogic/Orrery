@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from build_state import BuildStateError, BuildStateMachine
+from build_state import BuildStateError, BuildStateMachine, Principal
 from bs_support import BP, P, QD, T, World
 
 OTHER = "t-other"
@@ -151,6 +151,48 @@ def test_a_wrong_answer_of_the_identity_port_names_no_company(w, bad):
         for plan in (BP, TEXT):
             got = refused(w, act, "owner", plan=plan)[1]
             assert got["tenant"] is None and got["subject"] in (None, "u-x") and got["detail"] == f"company={T}"
+
+
+@pytest.mark.parametrize("wrong", [{"roles": ["owner"]}, {"roles": ("owner", 7)}, {"step_up": "yes"}, {"kind": 7}, {"realm": type("R", (str,), {})("tenant")}])
+def test_an_answer_the_check_refuses_names_nobody_in_the_line_either(w, wrong):
+    """A name and a company beside one field of the wrong type: the line trusts no more than the check does."""
+    w.idn.resolve = lambda claims, *, step_up: replace(P("u-owner", "human", "tenant", ["owner"], tenant=T), **wrong)
+    for act in ACTS:
+        for plan, code, kept in ((BP, "BS-003", BP), (TEXT, "BS-001", None)):
+            assert refused(w, act, "owner", plan=plan) == (code, line(act, code, None, None, kept, detail=f"company={T}"))
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_an_answer_that_breaks_the_check_itself_goes_to_the_platform_log(w, act):
+    w.idn.resolve = lambda claims, *, step_up: object.__new__(Principal)   # none of its fields is there
+    assert refused(w, act, "owner") == ("BS-001", line(act, "BS-001", None, None, BP, detail=f"company={T}"))
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_the_answer_the_check_got_names_the_caller_and_nobody_is_asked_twice(w, act):
+    asked = []
+
+    def once(claims, *, step_up):
+        asked.append(step_up)
+        if len(asked) > 1:
+            raise RuntimeError("down")
+        return replace(w.idn.table["other"], step_up=step_up)
+    w.idn.resolve = once
+    assert refused(w, act, "other") == ("BS-017", line(act, "BS-017", "u-other", OTHER, BP, detail=f"company={T}"))
+    assert asked == [act in STEP_UP]
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_a_sign_in_that_breaks_when_read_is_refused_also_when_the_port_vouches_for_it(w, act):
+    who, asked = w.idn.table["author" if act in ("create", "revise") else STAFF.get(act, "owner")], []
+
+    def vouch(claims, *, step_up):
+        asked.append(step_up)
+        return replace(who, step_up=step_up)
+    w.idn.resolve = vouch
+    assert refused(w, act, Raises()) == ("BS-003", line(act, "BS-003", None, None, BP, detail=f"company={T}"))
+    assert refused(w, act, Raises(), plan=TEXT) == ("BS-001", line(act, "BS-001", None, None, None, detail=f"company={T}"))
+    assert asked == [] and not list(w.m._log.streams(T))   # no step-up is spent and nothing has happened
 
 
 def test_a_log_or_an_identity_port_that_fails_never_turns_a_refusal_into_a_yes(w):

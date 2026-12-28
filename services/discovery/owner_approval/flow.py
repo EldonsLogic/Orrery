@@ -141,9 +141,11 @@ class OwnerApproval:
     def _caller(self, claims) -> tuple:
         """(subject, company) of a caller `_actor` has no answer for, asked of the identity port without spending a step-up;
         (None, None) for no sign-in and for anybody it does not know."""
+        if claims is None:
+            return None, None
         try:
-            p = self._idn.resolve(claims, step_up=False) if claims is not None else None
-            return (p.subject, _home(p)) if type(p) is Principal and ID_RE.fullmatch(p.subject) else (None, None)
+            p = self._principal(claims, step_up=False)
+            return p.subject, _home(p)
         except Exception:
             return None, None
 
@@ -175,9 +177,10 @@ class OwnerApproval:
         finally:
             _WHO.reset(tok)
 
-    def _actor(self, claims, t, *, gate) -> Principal:
+    def _principal(self, claims, *, step_up) -> Principal:
+        """The identity port's answer, checked field by field: the one reading of a sign-in, for the call and for the log."""
         try:
-            p = self._idn.resolve(claims, step_up=bool(gate))
+            p = self._idn.resolve(claims, step_up=step_up)
         except OwnerApprovalError:
             raise
         except Exception:
@@ -186,6 +189,10 @@ class OwnerApproval:
                 or type(p.roles) is not tuple or not all(type(r) is str for r in p.roles) or type(p.step_up) is not bool \
                 or not ID_RE.fullmatch(p.subject):
             raise OwnerApprovalError("OA-003", "principal")
+        return p
+
+    def _actor(self, claims, t, *, gate) -> Principal:
+        p = self._principal(claims, step_up=bool(gate))
         _WHO.set((p.subject, _home(p)))
         if p.kind not in KINDS or p.realm not in REALMS or p.kind != "human":
             raise OwnerApprovalError("OA-003", "human")

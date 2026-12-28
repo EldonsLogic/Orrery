@@ -170,8 +170,8 @@ class BuildStateMachine:
         """(subject, company) of a caller `_actor` has no answer for, asked of the identity port without spending a step-up;
         (None, None) for anybody it does not know. What the claims say of themselves proves nothing."""
         try:
-            p = self._idn.resolve(claims, step_up=False)
-            return (p.subject, _home(p)) if type(p) is Principal and ID_RE_OK(p.subject) else (None, None)
+            p = self._principal(claims, step_up=False)
+            return p.subject, _home(p)
         except Exception:
             return None, None
 
@@ -202,9 +202,11 @@ class BuildStateMachine:
         finally:
             _WHO.reset(tok)
 
-    def _actor(self, claims, t, roles, *, gate):
+    def _principal(self, claims, *, step_up) -> Principal:
+        """The identity port's answer, checked field by field: the one reading of a sign-in, for the act and for the log."""
         try:
-            p = self._idn.resolve(claims, step_up=bool(gate))
+            getattr(claims, "subject", None)   # a sign-in that breaks when it is read is refused before the port is asked
+            p = self._idn.resolve(claims, step_up=step_up)
         except BuildStateError:
             raise
         except Exception:
@@ -214,6 +216,10 @@ class BuildStateMachine:
             raise BuildStateError("BS-003", "principal")
         if not ID_RE_OK(p.subject):
             raise BuildStateError("BS-003", "principal")
+        return p
+
+    def _actor(self, claims, t, roles, *, gate):
+        p = self._principal(claims, step_up=bool(gate))
         _WHO.set((p.subject, _home(p)))
         if p.kind not in KINDS or p.realm not in REALMS:
             raise BuildStateError("BS-003", "principal")

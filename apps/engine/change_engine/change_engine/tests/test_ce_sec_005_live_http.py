@@ -243,40 +243,72 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             endpoints.unregister_runtime_policy(existing["policy_id"], doctype="ToDo")
             frappe.db.commit()
 
+    def _evaluate_over_http(self, cases: Tuple[Tuple[str, bool, list], ...]) -> None:
+        """The HTTP worker (another process) reads the rules from MariaDB through the policy evaluation RPC."""
+        for description, allowed, violated in cases:
+            with self.subTest(description=description):
+                status, body = self._rpc(
+                    METHOD + "evaluate_document_policies", self._admin(),
+                    doctype="ToDo", doc={"description": description},
+                )
+                self.assertEqual(status, 200, body)
+                self.assertIs(body["message"]["allowed"], allowed, body)
+                self.assertEqual(body["message"]["violated_policies"], violated, body)
+
     def test_05_policy_update_cross_worker_and_site_scoping(self) -> None:
+        """Revision 2 is what the other worker enforces; rows under another site id (a restored or renamed site,
+        ERP-022, ADR-0155) refuse every evaluation until an operator re-keys them; after the re-key each rule has
+        its own name `site::policy_id` and applies again."""
+        from change_engine.guarded_apply import policy_store as store_module
+        from change_engine.guarded_apply.policy_enforcer import POLICY_STORE_UNAVAILABLE
+
         v1 = self._policy("V1")
         v2 = dict(v1, condition_expr="description == 'CE005_V2'")
         other = self._policy("OTHERSITE")
+        ids = (v1["policy_id"], other["policy_id"])
+        old_site = f"ce005-old-{self._run_tag}.localhost"
+        rules_apply = (
+            ("CE005_V2", False, [v1["policy_id"]]),  # revision 2 replaced revision 1
+            ("CE005_V1", True, []),
+            ("CE005_OTHERSITE", False, [other["policy_id"]]),
+        )
         try:
             endpoints.register_runtime_policy(v1)
-            endpoints.register_runtime_policy(v2)  # revision 2 replaces revision 1
+            endpoints.register_runtime_policy(v2)
             endpoints.register_runtime_policy(other)
-            # Move one policy to another site's rows: this site must no longer enforce it.
+            frappe.db.commit()
+            policy_catalog.reset()
+            self._evaluate_over_http(rules_apply)
+
+            # The rows now carry another site's id and names, as in a database restored under a new site name.
             frappe.db.sql(
-                "UPDATE `tabChange Engine Policy` SET site_id = %s WHERE policy_id = %s AND site_id = %s",
-                ("other-tenant.localhost", other["policy_id"], self._site),
+                "UPDATE `tabChange Engine Policy` SET site_id = %s, name = CONCAT(%s, '::', policy_id) "
+                "WHERE site_id = %s AND policy_id IN (%s, %s)",
+                (old_site, old_site, self._site, *ids),
             )
             frappe.db.commit()
             policy_catalog.reset()
+            refused = (False, [POLICY_STORE_UNAVAILABLE])
+            self._evaluate_over_http(tuple((d, *refused) for d in ("CE005_V2", "CE005_V1", "CE005_OTHERSITE")))
 
-            # The HTTP worker reads revision 2 from MariaDB through the policy evaluation RPC.
-            for description, allowed in (("CE005_V2", False), ("CE005_V1", True), ("CE005_OTHERSITE", True)):
-                with self.subTest(description=description):
-                    status, body = self._rpc(
-                        METHOD + "evaluate_document_policies", self._admin(),
-                        doctype="ToDo", doc={"description": description},
-                    )
-                    self.assertEqual(status, 200, body)
-                    self.assertIs(body["message"]["allowed"], allowed, body)
-                    self.assertEqual(body["message"]["violated_policies"], [] if allowed else [v1["policy_id"]])
-        finally:
-            frappe.db.sql(
-                "DELETE FROM `tabChange Engine Policy` WHERE site_id = %s AND policy_id = %s",
-                ("other-tenant.localhost", other["policy_id"]),
+            # The operator's re-key (by hand, outside a request) moves both rules back under this site.
+            report = store_module.rekey_site_policies(from_site=old_site, actor="ce005-operator")
+            self.assertEqual(sorted(report["rekeyed"]), sorted(ids), report)
+            rows = frappe.db.sql(
+                "SELECT policy_id, site_id, name FROM `tabChange Engine Policy` WHERE policy_id IN (%s, %s) "
+                "ORDER BY policy_id", ids, as_dict=True,
             )
+            self.assertEqual(
+                [(r["policy_id"], r["site_id"], r["name"]) for r in rows],
+                sorted((pid, self._site, f"{self._site}::{pid}") for pid in ids),
+            )
+            policy_catalog.reset()
+            self._evaluate_over_http(rules_apply)
+        finally:
+            frappe.db.rollback()
+            frappe.db.sql("DELETE FROM `tabChange Engine Policy` WHERE policy_id IN (%s, %s)", ids)
             frappe.db.commit()
-            endpoints.unregister_runtime_policy(v1["policy_id"], doctype="ToDo")
-            frappe.db.commit()
+            policy_catalog.reset()
 
     # ------------------------------------------------------------------ CE-SEC-002 holes (fixed)
     def test_06_rollback_role_lookup_fails_closed(self) -> None:

@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { fakePort, fixtureReview } from '../../../approval/fixture';
+import { LandOnPart } from '../../../approval/LandOnPart';
 import { LiveApproval } from '../../../approval/LiveApproval';
 import { liveServices } from '../../../lib/live';
 import { Alert } from '../../../ui';
@@ -15,7 +16,7 @@ const port = fakePort();
 export default function ApprovalPage() {
   const t = useTranslations('ownerApproval');
   const live = liveServices();
-  if (live) return <LiveApproval services={live} />;
+  if (live) return <><LandOnPart /><LiveApproval services={live} /></>;
   return (
     <div className={styles.route}>
       <Alert tone="info" title={t('ui.sampleNotice')} />

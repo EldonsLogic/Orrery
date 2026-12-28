@@ -29,6 +29,9 @@ class AggregateLoop:
         with the sources that have the most; `preauth` writes one aggregate for everything (4.6). If TX4 is refused,
         the counts stay and that tenant's window keeps its start. A crash loses what is not written (9).
 
+        #1114 N1 of fix round 1: once `close()` has begun, no TX4 starts until its drain asks for the last counts
+        (`_last_counts`); the tenants not reached keep their window start, and the drain's call writes their counts.
+
         One call at a time: two would both write the same counts. Never call it with the writer lock held.
         """
         with self._aggregates_lock:
@@ -45,6 +48,9 @@ class AggregateLoop:
             owners.setdefault(tenant_id, Counter())[key] = count
         for tenant_id, part in sorted(owners.items()):
             start = self._windows.get(tenant_id, self._window_start)
+            if self._stopping and not self._last_counts:  # the window ends below: this one keeps its start
+                self._windows[tenant_id] = start
+                continue
             counts: dict[str, Counter] = {}
             for (_, path, reason), count in part.items():
                 counts.setdefault(path, Counter())[reason] += count

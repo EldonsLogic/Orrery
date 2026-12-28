@@ -1,0 +1,309 @@
+/* "Ask your practice company" and the payment reminders of the judge demo (WEB-062). Foundation roles and tokens only
+   (styles/foundation.css). Both are one narrow column that works at any width. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-inline-size: 48rem;
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.panel h1,
+.panel h2,
+.panel h3,
+.panel p,
+.panel ul {
+  margin: 0;
+}
+
+.panel ul {
+  list-style: none;
+  padding: 0;
+}
+
+.head,
+.suggestions,
+.more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.title {
+  font-family: var(--font-heading);
+  font-size: var(--text-h1-fluid);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
+}
+
+.heading {
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+.subheading,
+.answerTitle {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h1-line-ar);
+}
+
+:lang(ar) .heading {
+  line-height: var(--text-h2-line-ar);
+}
+
+:lang(ar) .subheading,
+:lang(ar) .answerTitle {
+  line-height: var(--text-h3-line-ar);
+}
+
+.intro {
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+}
+
+/* The button stands beside the box where there is room, on the line of the box itself. */
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.box {
+  min-inline-size: 0;
+}
+
+@container (min-width: 32rem) {
+  .form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  /* the lines of the label and of the hint, each with its gap: see ui/Field.module.css */
+  .send {
+    margin-block-start: calc(2 * var(--text-small-line) + var(--space-unit));
+  }
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+/* An empty line takes no room and stays where a screen reader listens: what is written into it later is then read out. */
+.status:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A title or a line that only gets the reading place is no control: no frame. Whatever can be pressed keeps its own. */
+.panel [tabindex='-1']:focus-visible {
+  outline: none;
+}
+
+.answer,
+.draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1_5);
+  padding: var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.asked {
+  color: var(--color-text);
+}
+
+.quiet {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+.quiet > span + span::before {
+  content: ' · ';
+}
+
+:lang(ar) .quiet,
+:lang(ar) .how,
+:lang(ar) .status {
+  line-height: var(--text-small-line-ar);
+}
+
+.strong {
+  font-weight: var(--text-strong-weight);
+}
+
+.figure,
+.name {
+  font-family: var(--font-heading);
+  font-weight: var(--text-kpi-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.figure {
+  font-size: var(--text-kpi-size);
+  line-height: var(--text-kpi-line);
+}
+
+/* A name is words: it wraps, so it stands smaller than a sum. */
+.name {
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+}
+
+:lang(ar) .name {
+  line-height: var(--text-h2-line-ar);
+}
+
+.currency {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+/* An amount with its currency, or the number of a document: never over two lines. */
+.sum {
+  white-space: nowrap;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  padding-block: var(--space-1);
+  border-block-start: var(--hairline);
+}
+
+.rowTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
+.rowName {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.rowValue {
+  font-family: var(--font-heading);
+  font-weight: var(--text-strong-weight);
+  font-variant-numeric: tabular-nums;
+}
+
+.how {
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-inline-start: calc(var(--border-width) * 3) solid var(--color-primary);
+  background: var(--page-band);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+.panel a {
+  color: var(--color-primary);
+}
+
+/* A link that stands alone is as easy to press as a button. */
+.target {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-0_5);
+  min-block-size: var(--touch-target);
+}
+
+.open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0_5);
+}
+
+.more {
+  padding-block-start: var(--space-1_5);
+  border-block-start: var(--hairline);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.choices > li {
+  max-inline-size: 100%;
+}
+
+/* A question may take two lines on a phone. */
+.panel .choice {
+  max-inline-size: 100%;
+  padding-block: var(--space-0_5);
+  white-space: normal;
+  text-align: start;
+}
+
+.retry {
+  margin-block-start: var(--space-1);
+}
+
+.drafts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.label {
+  align-self: flex-start;
+  padding-block: var(--space-0_5);
+  padding-inline: var(--space-1_5);
+  border: var(--hairline);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  font-weight: var(--text-label-weight);
+}
+
+/* The letter as it would be read: its own language, its own direction, its own lines. */
+.letter {
+  padding: var(--space-1_5);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--page-band);
+  white-space: pre-line;
+}
+
+.letter:lang(ar) {
+  line-height: var(--text-body-line-ar);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+@media (forced-colors: active) {
+  .how {
+    border-inline-start-color: CanvasText;
+  }
+}

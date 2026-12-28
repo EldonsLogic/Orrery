@@ -191,8 +191,7 @@ def test_a_need_is_never_priced(plain_host):  # noqa: F811
     say(plain_host, "restaurant")
     finish(plain_host)
     cost = next(s for s in review(plain_host)[1]["view"]["sections"] if s["id"] == "cost")
-    priced = json.dumps([v for k, v in cost.items() if k != "unpriced"])
-    assert "restaurant." not in priced and "restaurant.menu" in json.dumps(cost["unpriced"])
+    assert cost["plannedKey"] and "restaurant." not in json.dumps(cost)  # one planned price; the gap report names the needs
 
 
 def test_two_readings_at_once_file_one_request_for_a_need(monkeypatch):
@@ -505,6 +504,7 @@ def test_a_plan_from_before_is_the_same_plan_and_says_that_nobody_was_asked(host
     before = apphost.apply_answers(
         apphost.instantiate(apphost.TEMPLATE, {"name_en": "Al Noor", "name_ar": "النور", "country": "sa", "vat_registered": True},
                             now="2026-12-20T00:00:00Z"), apphost.usual_settings(apphost.load_catalog())).blueprint
+    before["company"]["locale"]["currency"] = "SAR"  # the country's own, when the owner named none
     assert body["blueprint"] == before and body["notCovered"] == {"kind": "unknown"}  # an approval stays with it: same content
     ai.on("make it 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     say(host, "make it 3 branches")
@@ -559,6 +559,7 @@ def test_a_registered_company_keeps_its_tax_invoice(plain_host):  # noqa: F811
         apphost.instantiate(apphost.TEMPLATE, {"name_en": "Al Noor", "name_ar": "النور", "country": "sa", "vat_registered": True,
                                                "vat_number": "300012345600003"}, now="2026-12-20T00:00:00Z"),
         apphost.usual_settings(apphost.load_catalog())).blueprint
+    expected["company"]["locale"]["currency"] = "SAR"  # the country's own, when the owner named none
     assert body["blueprint"] == expected and "Tax invoice" in json.dumps(expected)
 
 

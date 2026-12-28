@@ -1,3 +1,4 @@
+import { parseTold } from './events';
 import type { ChatEvent, ToolOutcome } from './types';
 
 /**
@@ -5,7 +6,8 @@ import type { ChatEvent, ToolOutcome } from './types';
  * to the screen's ChatEvent allow-list (ADR-0044 items 1 to 3). Everything is untrusted: unknown types,
  * Raw and Reasoning events, unknown Custom names, malformed fields and out-of-order events yield nothing.
  * Nothing here reads an interrupt status or payload as a decision; an interrupt only closes the run.
- * Tool arguments, state snapshots and deltas are never rendered (no component exists for them yet).
+ * Tool arguments, state snapshots and deltas are never rendered (no component exists for them yet). Of a tool result only
+ * its status and `said`, a text our service's code wrote in both languages, reach the screen, as plain text; `replaces` takes away such a text of an earlier try.
  */
 const ID = /^[A-Za-z0-9_\-:.]{1,128}$/;
 const TOOL = /^[a-z][a-z0-9_]{0,47}(\.[a-z][a-z0-9_]{0,47}){1,3}$/;
@@ -100,15 +102,17 @@ export class AguiMapper {
         if (!c || !c.open || typeof e.content !== 'string' || e.content.length > 20_000) return none;
         c.open = false;
         let outcome: ToolOutcome = 'error';
+        let told: ReturnType<typeof parseTold> = {};
         try {
-          const body = JSON.parse(e.content) as { status?: unknown };
+          const body = JSON.parse(e.content) as { status?: unknown; said?: unknown; replaces?: unknown };
           if (typeof body === 'object' && body !== null && typeof body.status === 'string') {
             outcome = Object.hasOwn(RESULT, body.status) ? RESULT[body.status] : 'error';
+            told = parseTold(body);
           }
         } catch {
           /* unparseable result: shown as an error, never as success */
         }
-        return { events: [{ type: 'tool_result', callId: e.toolCallId as string, outcome }], terminal: false };
+        return { events: [{ type: 'tool_result', callId: e.toolCallId as string, outcome, ...told }], terminal: false };
       }
       case 'CUSTOM': {
         if (e.name !== 'approval.pending') return none; // other allow-listed names have no component yet

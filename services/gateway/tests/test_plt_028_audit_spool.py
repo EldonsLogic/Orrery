@@ -279,8 +279,8 @@ class StartTests(SpoolTestCase):
         self.assertEqual(self.start().state, "failed_closed")
         self.spools[-1].close()
         os.remove(self.db + ".failed")
-        Path(self.dir, "spool-late.db").touch()
-        self.assert_failed_closed(self.start(), "late_file_present")
+        Path(self.dir, "spool-late.db").touch()  # 0644: not one TX10 made (slice 3; an empty file fails closed too)
+        self.assert_failed_closed(self.start(), "late_file_not_ours")
 
 
 class WriteTests(SpoolTestCase):

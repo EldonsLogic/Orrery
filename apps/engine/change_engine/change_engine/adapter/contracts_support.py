@@ -68,6 +68,17 @@ def canon(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def is_revision_ref(value: Any) -> bool:
+    """A revisionRef as the adapter stores it (common.schema.json, additionalProperties false): exactly `hash`, a
+    non-empty text, and `revision`, a whole number of 1 or more (1.0 included: the schema's "integer" takes it).
+    ERP-022: the copy reader and the writer's fallback (no schema validator) share it, so neither drifts."""
+    if not isinstance(value, dict) or set(value) != {"hash", "revision"}:
+        return False
+    num = value["revision"]
+    whole = (isinstance(num, int) and not isinstance(num, bool)) or (isinstance(num, float) and num.is_integer())
+    return isinstance(value["hash"], str) and value["hash"] != "" and whole and num >= 1
+
+
 def sha(value: Any) -> str:
     """SHA-256 hex digest with 'sha256:' prefix over canonical JSON."""
     return "sha256:" + hashlib.sha256(canon(value)).hexdigest()
@@ -223,6 +234,9 @@ ARTIFACT_OP_INPUT_KEYS = {
 }
 
 
+_PROVISION_KEYS = frozenset({"idempotencyKey", "engineTarget", "countryPack", "siteClass", "blueprintId"})
+
+
 def validate_operation_request(op: str, context: dict[str, Any], inp: dict[str, Any]) -> list[str]:
     """Validate full {context, input} against the operation schema."""
     schema_name, schema_def = SCHEMA_OF[op]
@@ -241,5 +255,25 @@ def validate_operation_request(op: str, context: dict[str, Any], inp: dict[str, 
     if op in ARTIFACT_OP_INPUT_KEYS:
         required, allowed = ARTIFACT_OP_INPUT_KEYS[op]
         bad = [f"/input/{_esc(k)}" for k in inp if k not in allowed]
+        # ERP-022: what apply stores as `applied` is read back from the site's copy; a target the copy reader refuses
+        # would block the site the apply just changed (the engine image ships no schema validator)
+        art = inp.get("artifact") if op == "apply" else None
+        bp = art.get("blueprint") if isinstance(art, dict) else None
+        if isinstance(bp, dict) and not is_revision_ref(bp.get("target")):
+            bad.append("/input/artifact/blueprint/target")
         return sorted(bad + (["/input"] if not required <= set(inp) else []))
+    if op == "provision_site":
+        # ERP-022: the site's copy stores these; the copy reader refuses what the schema would refuse, so the writer
+        # never stores it (an unknown key in engineTarget, an empty id, a site class outside the enum)
+        bad = [f"/input/{_esc(k)}" for k in inp if k not in _PROVISION_KEYS]
+        bad += ["/input"] if not _PROVISION_KEYS <= set(inp) else []
+        target = inp.get("engineTarget")
+        if "engineTarget" in inp and not (isinstance(target, dict) and set(target) == {"adapter", "versionSet"}
+                                          and all(isinstance(v, str) and v for v in target.values())):
+            bad.append("/input/engineTarget")
+        bad += [f"/input/{k}" for k in ("blueprintId", "countryPack", "idempotencyKey")
+                if k in inp and not (isinstance(inp[k], str) and inp[k])]
+        if "siteClass" in inp and inp["siteClass"] not in ("sandbox", "production"):
+            bad.append("/input/siteClass")
+        return sorted(bad)
     return []

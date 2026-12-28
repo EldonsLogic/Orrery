@@ -25,7 +25,7 @@ from validator.versions import VersionRefused, schema_of  # noqa: E402
 from . import pathing, values  # noqa: E402
 from .errors import (BATCH_LIMIT, EDIT_NOOP, EDIT_SHAPE, HISTORY_CHAIN, HISTORY_LIMIT, PATH_NOT_EDITABLE, REPLAY,
                      SCHEMA, SEMANTIC, STALE, STATE, FlowError)
-from .summary import build_summary, load_questions, load_registry
+from .summary import build_summary, for_draft, load_questions, load_registry
 
 MAX_BATCH = 50
 MAX_HISTORY = 1000
@@ -148,8 +148,8 @@ class TemplateFlow:
             if "baseHash" in ed and ed["baseHash"] != base_hash:
                 raise FlowError(STALE, "correction was written against another version of the draft")
             segs = pathing.parse_pointer(ed["pointer"])
-            spec = next((f for f in self._registry if pathing.match(f["segs"], segs)), None)
-            if spec is None:
+            spec = next((for_draft(f, work) for f in self._registry if pathing.match(f["segs"], segs)), None)
+            if spec is None or not spec.get("editable", True):
                 raise FlowError(PATH_NOT_EDITABLE, "this item cannot be corrected here", ed["pointer"])
             parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")))
             new = values.normalise(ed["value"], spec)

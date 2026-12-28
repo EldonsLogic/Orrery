@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { demoStoreEnabled } from '../../../records/demoStore';
@@ -9,8 +10,9 @@ import { practiceOn, type Figures } from '../../../home/practice';
 import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
 import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
+import partStyles from '../../../components/practice/PracticeParts.module.css';
+import practiceStyles from '../../../components/practice/Practice.module.css';
 import { inLocale } from '../../../components/practice/words';
-import practiceStyles from '../../../components/practice/PracticeParts.module.css';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
 import { createHttpReportsPort } from '../../../reports/httpPort';
@@ -95,6 +97,9 @@ function PracticeReports({ data }: { data: Figures }) {
         {/* An older answer has no tables at all; a newer one leaves them out of an aging report only when nothing is owed. */}
         {party && found === undefined ? <p className={styles.muted}>{tables === undefined ? tp('aging') : tp(`nothingOwed.${party}`)}</p> : null}
         <PracticeTables found={found} currency={fresh.currency} vat={fresh.vatRegistered} asOf={fresh.period.as_of} />
+        {party === 'customers' && practiceOn('/reminders/') ? (
+          <p className={styles.muted}>{tp.rich('remind', { link: (c) => <Link href="/reminders/" className={practiceStyles.inlineLink}>{c}</Link> })}</p>
+        ) : null}
       </>
     );
   };
@@ -103,7 +108,7 @@ function PracticeReports({ data }: { data: Figures }) {
       port={port}
       periods={periods}
       notice={<><PracticeNotice count={fresh.waiting} more={which ?? undefined} />{which === null ? <BrokenPart /> : null}</>}
-      chosen={practiceStyles.chosen}
+      chosen={partStyles.chosen}
       beside={beside}
       after={after}
     />

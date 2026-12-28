@@ -10,7 +10,10 @@ folder under the caller's sandbox root (never components/ or the library). Order
 first, then the approved record is read again, then the rename, then the final `drafted` record; a crash never leaves a
 draft without an audit record.
 Candidate code is never run in this slice (no OS sandbox before INF-014). Nothing is promoted: promotion needs a
-named reviewer who is not the requester (ADR-0034). Every outcome, including an internal error, is one audit record.
+named reviewer who is neither the requester nor an approver (ADR-0034, Q-420). Every outcome, including an internal
+error, is one audit record.
+AI drafts two parts: a component (`draft`), and the tests and translations of an approved one (`draft_tests`, `codegen/`).
+Both take the one path `_run`: the same staff check, approval, call, checks, audit and second read (ADR-0065).
 """
 from __future__ import annotations
 
@@ -24,26 +27,30 @@ import secrets
 import shutil
 import stat
 import time
-import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from jsonschema import Draft202012Validator
 
-from component_request import ComponentRequests, RequestError, policy
-from component_request import codes as C
-from component_request.text import ar_forms, fold, injection, per_client, personal_data, scope_hits, stems, tokens
+from component_request import ComponentRequests, policy
+from component_request.text import fold, injection, per_client, personal_data
 from registry.admission import admit
 from registry.store import RawManifest
 
+from . import codegen, prompts
+from .approval import (CHECK_FAILED, CID_RE, CLOCK_RE, DELEGATION_KEYS, ID_RE, INJECTION, INTERNAL, INVALID, MALFORMED,
+                       MANIFEST, MODEL_REFUSED, NO_RECORD, NOT_APPROVED, NOT_STAFF, OUTSIDE, PER_CLIENT, PERSONAL, RECORD_RE, REF_RE,
+                       REPO, RESERVED_ID, RIGID, SANDBOX, SEAL_INVALID, STAFF_REALM, SUPERSEDED, UNPROVEN, UNREADABLE, Refused,
+                       _safe, approved_record, check_now, each, existing_names, person, record_version)  # noqa: F401
 from .errors import FacError
+from .labels import labels_for
 from .runner import check
 from .scan import check_relpath
+from .vet import (ENGINE_NAMED, _deny, _layout, _no_duplicates, _no_engine, _no_hostile, _strings, rigid_hits,
+                  unverified)  # noqa: F401
 
-REPO = Path(__file__).resolve().parents[3]
 REQUEST_SCHEMA = Draft202012Validator(json.loads(Path(__file__).with_name("request.schema.json").read_text("utf-8")))
-PROMPT_VERSION, PROMPT_BLOCK = "factory.drafter.v1", "p_factory_drafter"
 TIER, PURPOSE, MAX_OUT, MIN_OUT = "mid", "build", 8000, 2000
 MAX_FILES, MAX_BYTES = 20, 200_000
 MODEL_KEYS = {"version", "name", "description", "provides", "parameters", "tests", "engineCompatibility", "i18n"}
@@ -60,48 +67,9 @@ JSON_KEYS = {"fields", "fieldname", "name", "id", "label", "title", "description
              "target", "required", "columns", "sections", "items", "ar", "en", "text", "version", "layout", "order",
              "hidden", "read_only", "width", "help"}
 FILE_TYPES = {".py", ".json"}
-TEMPLATE_MARKS = ("eval:", "{{", "{%")
 STALE_TMP_SECONDS = 3600
-# Common words the shared lists catch but that are not rigid-zone words on their own (L4): "due date", "total",
-# "session". Compounds (overdue, unpaid, session token, total amount) still hit through the other word.
-_COMMON = re.compile(r"(?i)(?<![a-z0-9])(totals?|due|sessions?)(?![a-z0-9])")
-_FORMAT_CHARS = re.compile(r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+VERSION_RE = re.compile(r"(?<![\d.])\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])")      # 15.126.0: a row of them reads like a phone number
 PARAM_TYPES = {"string": "text", "enum": "select"}       # other manifest parameter types are never plain here
-# Secondary deny lists (a hit refuses, a miss proves nothing): auth and tenancy words, plus money words the shared
-# BPL-016 scope list leaves out on purpose (it allows a link to a sales invoice).
-AUTH_TOKENS = {"auth", "authentication", "authorization", "authorisation", "login", "logon", "logout", "signin",
-               "password", "passcode", "permission", "privilege", "role", "rbac", "acl", "accesscontrol", "admin",
-               "administrator", "superuser", "sudo", "tenant", "tenancy", "session", "sso", "mfa", "otp", "oauth", "jwt",
-               "credential", "token", "authenticate", "authenticated", "authenticating", "passwd", "2fa", "apikey",
-               "user"}
-MONEY_TOKENS = policy.RESTRICTED_TOKENS | policy.FINANCIAL_TOKENS | {
-    "invoice", "debit", "credit", "posting", "levy", "billing", "pricing", "margin", "bank", "treasury", "fiscal", "postto"}
-# Arabic stems, matched per word (and adjacent word pair) after prefix removal, never across word boundaries.
-AUTH_AR = tuple(fold(x) for x in ("صلاحي", "مستاجر", "دخول", "كلمهالمرور", "كلمهالسر", "اذون", "اذن", "مصادق",
-                                  "مستخدم", "ادوار", "جلسه", "جلسات", "تفويض", "تسجيلالدخول"))
-MONEY_AR = tuple(fold(x) for x in ("رصيد", "خصم", "سعر", "اسعار", "مبلغ", "عموله", "دائن", "قبض", "ارباح", "ربح",
-                                   "ميزانيه", "بدل", "رسوم", "بنك", "مصروف", "ايراد", "دفع", "سداد", "تسويه"))
-# Short stems that are also ordinary words (مدينة city, نقدم we offer) match as whole words only (L4).
-MONEY_AR_EXACT = {fold(x) for x in ("مدين", "مدينون", "مدينين", "مدينا", "نقد", "نقدي", "نقديه", "نقدا", "نقود")}
-
-(INVALID, INJECTION, RIGID, UNPROVEN, MODEL_REFUSED, MALFORMED, OUTSIDE, MANIFEST, SANDBOX, INTERNAL, PER_CLIENT,
- PERSONAL, CHECK_FAILED, RESERVED_ID, NOT_STAFF, NO_RECORD, NOT_APPROVED, SEAL_INVALID, SUPERSEDED,
- UNREADABLE) = (f"FDR-{i:03d}" for i in range(1, 21))
-# What a BPL-016 read raises -> the named cause. A wrong key and a later change look the same to a keyed seal.
-READ_ERRORS = {C.NOT_FOUND: (NO_RECORD, "record_not_found"),
-               C.INTEGRITY: (SEAL_INVALID, "wrong_key_or_changed_after_sealing"),
-               C.DRAFT_TAMPERED: (SEAL_INVALID, "draft_changed_after_sealing"),
-               C.RECORD_INVALID: (UNREADABLE, "record_malformed")}
-STAFF_REALM = "staff"     # identity Realm.STAFF (services/control-plane/identity/models.py); Q-600: staff only for now
-DELEGATION_KEYS = ("agent_id", "on_behalf_of")      # an agent run or a delegated session: neither drafts nor promotes
-ENGINE_NAMES = ("frappe", "erpnext")                # ADR-0016
-ENGINE_NAMED = "the text names the underlying engine, which customers must never see"
-
-
-class Refused(Exception):
-    def __init__(self, code: str, reason: str, status: str = "refused", hits=()):
-        super().__init__(f"{code}:{reason}")
-        self.code, self.reason, self.status, self.hits = code, reason, status, sorted(hits)
 
 
 @dataclass
@@ -112,179 +80,62 @@ class Outcome:
     record: dict
     draft_dir: Path | None = None
 
+    @property
+    def requires_human_review(self) -> bool:
+        """Always true (Eldon, PR #480): a draft is unread model output until a named third person promotes it."""
+        return True
 
-ID_RE, CID_RE = re.compile(r"crq_[a-z0-9_]{1,40}"), re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
-RECORD_RE = re.compile(r"CR-[0-9a-f]{16}")
-CLOCK_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-
-
-def _safe(v, pattern):
-    """An unvalidated request field reaches the audit record only if it already matches the schema pattern (L7)."""
-    return v if isinstance(v, str) and pattern.fullmatch(v) else None
-
-
-def _raise(exc: OSError) -> None:
-    raise exc
-
-
-def check_now(now, not_before: str, code: str) -> None:
-    """The host's time is a real UTC time and not earlier than what it follows, so no record is dated before its approval."""
-    try:
-        ok = _safe(now, CLOCK_RE) is not None and bool(datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ")) and now >= not_before
-    except ValueError:
-        ok = False
-    if not ok:
-        raise Refused(code, "now")
+    @property
+    def labels(self) -> dict:
+        """What to show: {"en": ..., "ar": ...}, the problem and the way out."""
+        return labels_for(self.status, self.code, self.reason)
 
 
 def _sha(doc) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def _strings(node):
-    if isinstance(node, str):
-        yield node
-    elif isinstance(node, dict):
-        for k, v in node.items():
-            yield str(k)
-            yield from _strings(v)
-    elif isinstance(node, list):
-        for v in node:
-            yield from _strings(v)
-
-
-def rigid_hits(*texts: str) -> list[str]:
-    """Ledger, tax, e-invoicing, payroll, audit, money, auth or tenancy words (with "ta x" and "log in" pairs)."""
-    hits = set(scope_hits(*texts))
-    for t in texts:
-        t = _COMMON.sub(" ", t)
-        toks = tokens(t)
-        words = {s for w in toks + [a + b for a, b in zip(toks, toks[1:])] for s in stems(w)}
-        hits.update(words & (AUTH_TOKENS | MONEY_TOKENS))
-        forms = {f for w in toks + [a + b for a, b in zip(toks, toks[1:])] for f in ar_forms(w)}
-        hits.update(a for a in AUTH_AR + MONEY_AR if any(f.startswith(a) for f in forms))
-        hits.update(f for f in forms if f in MONEY_AR_EXACT)
-        if policy.financial_hit(t):
-            hits.add("financial")
-        hits.update(m for m in TEMPLATE_MARKS if m in t)
-    return sorted(hits)
-
-
-def _deny(code: str, *texts: str) -> None:
-    hits = rigid_hits(*texts)
-    if hits:
-        raise Refused(code, "route_to_human", hits=hits)
-
-
-def _no_engine(*texts: str) -> None:
-    """The engine is invisible (ADR-0016): its name may not reach a component's text, code or paths. Accents and other
-    combining marks are dropped. The name matches inside one word, or across words from the start of a word, so a
-    separator inside it still matches. The reason and `hits` do not repeat the name; `component_id` in the audit can."""
-    for t in texts:
-        plain = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.category(c).startswith("M"))
-        w = tokens(plain)
-        if any(x in a for x in ENGINE_NAMES for a in w + tokens(plain.casefold())) or any(
-                "".join(w[i:i + len(x)]).startswith(x) for x in ENGINE_NAMES for i in range(len(w))):
-            raise Refused(RIGID, ENGINE_NAMED)
-
-
-def existing_names() -> set[str]:
-    """Every component id and capability already in components/ (a manifest that cannot be read fails closed)."""
-    out = set()
-    for p in (REPO / "components").rglob("manifest.json"):
-        m = json.loads(p.read_text(encoding="utf-8"))
-        out.add(m["id"])
-        out.update(x["capability"] for x in m.get("provides", []))
-    return out
-
-
-def covered_by(need: dict, cid: str) -> list[str]:
-    """Library components, whatever their level, that already provide this need: they supersede the request, and nobody
-    edits its record when that happens (Q-424). A library folder that is missing, empty or cannot be read in full, one
-    that holds any link, or a broken manifest, fails closed: a skipped file would make the need look uncovered. One for
-    another need that already uses the component id `cid` refuses too."""
-    found, taken = set(), set()
-    try:
-        for root, pattern in ((REPO / "components", "manifest.json"), (REPO / "services/blueprint/library", "*.json")):
-            paths = []
-            for d, dirs, names in os.walk(root, onerror=_raise):
-                if any(os.path.islink(os.path.join(d, x)) for x in dirs + names):   # a dead link is in names
-                    raise ValueError("link")
-                paths += [Path(d) / n for n in names if Path(n).match(pattern)]
-            if not paths:
-                raise ValueError("no manifests")
-            for m in (json.loads(p.read_text(encoding="utf-8")) for p in paths):
-                if any(a["type"] == need["kind"] and a["ref"].split("/")[-1] == need["ref"]
-                       for x in m.get("provides", []) for a in x["artifacts"]):
-                    found.add(m["id"])
-                elif cid in [n.strip().casefold() for n in (m["id"], *(x["capability"] for x in m.get("provides", [])))]:
-                    taken.add(m["id"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        raise Refused(UNREADABLE, "library_unreadable")
-    if taken and not found:
-        raise Refused(RESERVED_ID, "reserved_or_existing_component_id", hits=taken)
-    return sorted(found)
-
-
-def approved_record(source, record_id) -> dict:
-    """A copy of the sealed BPL-016 record a human approved, or Refused with the cause. The store checks the seal and the
-    draft digest on every read; the status and the human decision are checked here. Fails closed on anything else."""
-    if not isinstance(record_id, str) or not RECORD_RE.fullmatch(record_id):
-        raise Refused(INVALID, "record_id")
-    if type(source) is not ComponentRequests:                # a look-alike or a subclass could skip the seal check
-        raise Refused(UNREADABLE, "not_the_request_store")
-    try:
-        r = ComponentRequests.get(source, record_id)
-    except Exception as exc:
-        code = exc.code if isinstance(exc, RequestError) else None
-        raise Refused(*READ_ERRORS.get(code, (UNREADABLE, "record_unreadable")))
-    if r["status"] != C.APPROVED:
-        raise Refused(NOT_APPROVED, f"status_{r['status']}")
-    dec, last = r["decision"] or {}, r["history"][-1]
-    if dec.get("outcome") != "approved" or not dec.get("by") or (
-            last["event"], last["actor_kind"], last["actor"], last["at"]) != ("approved", "human", dec["by"], dec["at"]):
-        raise Refused(NOT_APPROVED, "no_human_decision")
-    if dec.get("draft_digest") != r["draft_digest"] or dec.get("need") != r["need"]:
-        raise Refused(NOT_APPROVED, "decision_not_for_this_draft")
-    covering = covered_by(r["need"], r["draft"]["manifest"]["id"])
-    if covering:
-        raise Refused(SUPERSEDED, "library_covers_the_need", hits=covering)
-    return r
-
-
-def record_version(r: dict) -> dict:
-    """Which record, and which version of it, a draft came from. The seal covers the whole record."""
-    return {"id": r["id"], "version": r["draft"]["manifest"]["version"], "draft_digest": r["draft_digest"],
-            "seal": r["seal"], "key_id": r["key_id"], "approved_by": r["decision"]["by"], "approved_at": r["decision"]["at"]}
-
-
 def request_of(r: dict) -> dict:
-    """The drafting request, built only from what was approved. No tenant reference or evidence is copied."""
-    m, need = r["draft"]["manifest"], r["decision"]["need"]
+    """The drafting request, built only from what was approved (`approved_record` holds the decision to this need). No
+    tenant reference or evidence is copied."""
+    m, need = r["draft"]["manifest"], r["need"]
     return {"request_id": f"crq_{r['request_key']}", "component_id": m["id"], "need": {"kind": need["kind"], "ref": need["ref"]},
             "title": m["name"]["en"], "description": m["description"], "locale": "en"}
 
 
-def check_request(req) -> None:
+def request_problems(req):
+    """Every reason to refuse the request, in order. `check_request` stops at the first; a person who is asked to approve
+    sees them all (`foresee.py`)."""
     if not isinstance(req, dict) or next(REQUEST_SCHEMA.iter_errors(req), None) is not None:
-        raise Refused(INVALID, "schema")
+        yield Refused(INVALID, "schema")
+        return                                                    # nothing below can read it
+    cid, ref = req["component_id"], req["need"]["ref"]
+    if not (ID_RE.fullmatch(req["request_id"]) and CID_RE.fullmatch(cid) and REF_RE.fullmatch(ref)):
+        yield Refused(INVALID, "schema")                          # the schema's `$` lets a line break at the end through
     text = [req["title"], req["description"]]
     if any(injection(t) or injection(fold(t)) for t in text):
-        raise Refused(INJECTION, "instruction_like_text")
+        yield Refused(INJECTION, "instruction_like_text")
     if any(per_client(t) for t in text):
-        raise Refused(PER_CLIENT, "per_client_wording")
+        yield Refused(PER_CLIENT, "per_client_wording")
     if any(personal_data(t) for t in text):
-        raise Refused(PERSONAL, "personal_data_or_secret")
-    cid, ref = req["component_id"], req["need"]["ref"]
-    _no_engine(*text, cid, ref)
-    _deny(RIGID, *text, cid, ref)
+        yield Refused(PERSONAL, "personal_data_or_secret")
+    yield from each(lambda: _no_engine(*text, cid, ref), lambda: _deny(RIGID, *text, cid, ref))
     if policy.identifier_hits(cid) or policy.identifier_hits(ref):
-        raise Refused(RIGID, "route_to_human", hits=policy.identifier_hits(cid) + policy.identifier_hits(ref))
+        yield Refused(RIGID, "route_to_human", hits=policy.identifier_hits(cid) + policy.identifier_hits(ref))
     if policy.classify(req["need"]["kind"], ref)[0] != "plain":
-        raise Refused(UNPROVEN, "route_to_human")
-    names = existing_names()
+        yield Refused(UNPROVEN, "route_to_human")
+    try:
+        names = existing_names()
+    except Refused as exc:
+        yield exc
+        return
     if cid.split(".")[0] in RESERVED_NAMESPACES | {n.split(".")[0] for n in names} or cid in names:
-        raise Refused(RESERVED_ID, "reserved_or_existing_component_id")
+        yield Refused(RESERVED_ID, "reserved_or_existing_component_id")
+
+
+def check_request(req) -> None:
+    for problem in request_problems(req):
+        raise problem
 
 
 def expected_provides(req: dict) -> list:
@@ -292,29 +143,6 @@ def expected_provides(req: dict) -> list:
     if art["type"] == "entity":
         art["riskClass"] = "plain"       # proven by policy.classify on the request, not taken from the model
     return [{"capability": req["component_id"], "artifacts": [art]}]
-
-
-def _layout(files: list) -> None:
-    """Paths compared after normpath, NFC and casefold; no '.', twins or file-versus-folder clashes."""
-    seen, dirs = {"manifest.json", "draft.json"}, set()
-    for rel, _ in files:
-        if rel != posixpath.normpath(rel) or "." in rel.split("/") or rel != unicodedata.normalize("NFC", rel):
-            raise Refused(OUTSIDE, "unnormalised_path")
-        key = rel.casefold()
-        if key in seen:
-            raise Refused(MALFORMED, "reserved_or_duplicate_path")
-        seen.add(key)
-        parts = key.split("/")
-        dirs.update("/".join(parts[:i]) for i in range(1, len(parts)))
-    if seen & dirs:
-        raise Refused(MALFORMED, "file_folder_clash")
-
-
-def _no_duplicates(pairs):
-    keys = [str(k).casefold() for k, _ in pairs]
-    if len(set(keys)) != len(keys):
-        raise ValueError("duplicate key")
-    return dict(pairs)
 
 
 def _json_fields(rel: str, content: str) -> None:
@@ -325,6 +153,7 @@ def _json_fields(rel: str, content: str) -> None:
     except (ValueError, RecursionError):
         raise Refused(MALFORMED, "json_file")
     _no_engine(*_strings(doc))          # decoded, and before any hit that would quote a name from the file
+    _no_hostile(MALFORMED, _strings(doc))
     _deny(RIGID, *_strings(doc))        # decoded: escapes (\\u007b, Arabic as \\u0636...) cannot hide a word or a mark
     stack = [doc]
     while stack:
@@ -375,9 +204,10 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     if size > MAX_BYTES:
         raise Refused(MALFORMED, "too_big")
     _layout(out)
-    # the manifest's `engineCompatibility` names the engine adapter by contract; everything else may not
-    _no_engine(*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(c for _, c in out),
-               *(r for r, _ in out))
+    # the manifest's `engineCompatibility` names the engine adapter by contract, with version numbers; everything else may not
+    texts, code = [*_strings({k: v for k, v in m.items() if k != "engineCompatibility"}), *(r for r, _ in out)], [c for _, c in out]
+    _no_engine(*texts, *code)
+    _no_hostile(MALFORMED, [*texts, *(VERSION_RE.sub("v", t) for t in _strings(m.get("engineCompatibility")))], code)
     if any(posixpath.splitext(r)[1].casefold() not in FILE_TYPES for r, _ in out):   # .py and .json only here
         raise Refused(MALFORMED, "file_type")
     if m.get("provides") != expected_provides(req):    # exactly the requested need: no extra artifact or capability
@@ -401,20 +231,36 @@ def check_draft(req: dict, text: str, owner: str) -> tuple[dict, list]:
     for rel, content in out:
         if rel.casefold().endswith(".json"):
             _json_fields(rel, content)
-        elif _FORMAT_CHARS.search(content) or any(unicodedata.category(c) == "Cf" for c in content):
-            raise Refused(MALFORMED, "format_characters")       # bidi and other invisible characters (L3)
     _deny(RIGID, *_strings(m), *(c for _, c in out), *paths)
-    manifest = dict(m, id=req["component_id"], kind="configurable", requires=[], owner={"github": owner},
-                    tests=[dict(t, blocking=True) for t in tests],
-                    **({"i18n": dict(m["i18n"], rtlVerified=False)} if isinstance(m.get("i18n"), dict) else {}), licence={"spdx": "LicenseRef-Proprietary"},
+    manifest = dict(unverified(m), id=req["component_id"], kind="configurable", requires=[], owner={"github": owner},
+                    licence={"spdx": "LicenseRef-Proprietary"},
                     origin={"source": "component_factory", "requestId": req["request_id"]},
-                    dataHandling={"storesPersonalData": False, "sendsDataToModels": False,
-                                  "promotableToLibrary": False},
                     certification={"level": "draft", "touchesLedgerOrTax": False, "reviewedBy": []})
     _, issues = admit([RawManifest("manifest.json", manifest)])
     if any(i.is_error for i in issues):
         raise Refused(MANIFEST, "admission:" + ",".join(sorted({i.code for i in issues if i.is_error})))
     return manifest, out
+
+
+def _request_block(record: dict, req: dict) -> dict:
+    return {"content_id": "request", "trust": "untrusted", "role": "user", "turn": 0, "data_class": "C1",
+            "source": f"factory_request:{req['request_id']}", "text": json.dumps(req, sort_keys=True, ensure_ascii=False)}
+
+
+@dataclass(frozen=True)
+class Part:
+    """What differs between the parts of a component AI drafts. Everything else is one path (`Drafter._run`)."""
+    name: str                   # in the audit record, the folder and the call key: two parts never share one
+    prompt: tuple               # a key of `prompts.PLATFORM`
+    block: Callable             # (record, request) -> the one untrusted block, or Refused before the model is asked
+    problems: Callable          # (record) -> every reason `block` would refuse, for a person who is asked to approve
+    vet: Callable               # (record, request, reply text, owner) -> (manifest, files), or Refused
+
+
+COMPONENT = Part("component", prompts.DRAFTER, _request_block, lambda record: (),
+                 lambda record, req, text, owner: check_draft(req, text, owner))
+TESTS = Part("tests", prompts.CODEGEN, lambda record, req: codegen.block(record), lambda record: codegen.problems(record),
+             lambda record, req, text, owner: codegen.vet(record, text))
 
 
 @dataclass
@@ -426,7 +272,12 @@ class Drafter:
     a tenant admin or a principal with no realm included, is refused before any model call. `audit` receives one record per outcome;
     if it raises, no draft is kept. Candidate tests are never run here (no OS sandbox before INF-014). `source` is the
     host's BPL-016 store, which holds the seal key: like the port and the principal it is wired by the host, never named
-    in a call."""
+    in a call.
+    A consumer trusts a draft only when the latest `factory.draft` record with its `call_id` is `drafted`: a sink that
+    stores the `drafted` record and then raises leaves `drafted` followed by `refused` (the draft removed). `draft.json`
+    is a copy. A folder that could not be removed is named in the `refused` record (`leftover`); one left by a process
+    that stopped after the move has only its `pending` record. In place, either stops every later call for that
+    approval with `draft_exists` until a person deletes it; a `.tmp-` folder is removed by a call an hour later."""
     port: object
     principal: dict
     sandbox_root: Path
@@ -435,14 +286,22 @@ class Drafter:
     source: ComponentRequests
 
     def draft(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
-        """Draft from the approved record `record_id`. A higher `attempt` asks the model again after a refused reply (the
-        port replays a stored one for 24 h); one sandbox root never holds two drafts of one approved version."""
-        rec = {"type": "factory.draft", "at": _safe(now, CLOCK_RE), "record_id": None, "approved_record": None, "attempt": None,
+        """Draft the component of the approved record `record_id`. A higher `attempt` asks the model again after a refused
+        reply (the port replays a stored one for 24 h); one sandbox root never holds two drafts of one approval."""
+        return self._run(COMPONENT, record_id, now, attempt)
+
+    def draft_tests(self, record_id: str, now: str, attempt: int = 1) -> Outcome:
+        """Draft the tests and translations of the approved draft in `record_id`; its manifest is kept as approved. Same
+        gate, same rules for `attempt`, and a folder of its own."""
+        return self._run(TESTS, record_id, now, attempt)
+
+    def _run(self, part: Part, record_id: str, now: str, attempt: int) -> Outcome:
+        rec = {"type": "factory.draft", "part": part.name, "at": _safe(now, CLOCK_RE), "record_id": None, "approved_record": None, "attempt": None,
                "request_sha256": None, "request_id": None, "component_id": None,
                "tenant_id": None, "requester": None, "owner": self.owner, "call_id": None, "model": None,
                "manifest_sha256": None, "files_sha256": None, "sandbox": None, "hits": [], "draft_dir": None,
                "replayed": False, "reviewed": False, "promotable": False,
-               "promotion": "manual only: a named reviewer who is not the requester (ADR-0034)"}
+               "promotion": "manual only: a named reviewer, not the requester or an approver (ADR-0034, Q-420)"}
         tmp = placed = None
         try:
             rec["record_id"] = _safe(record_id, RECORD_RE)      # first: every refusal names the record that was asked for
@@ -459,19 +318,21 @@ class Drafter:
             rec["attempt"] = attempt
             record = approved_record(self.source, record_id)
             version, req = record_version(record), request_of(record)
-            rec.update(approved_record=version, request_sha256=_sha([req, version["draft_digest"]]),
+            rec.update(approved_record=version, request_sha256=_sha([part.name, req, version["draft_digest"], version["decided_by_event"]]),
                        request_id=_safe(req["request_id"], ID_RE), component_id=_safe(req["component_id"], CID_RE))
             check_now(now, version["approved_at"], INVALID)
             check_request(req)
+            block = part.block(record, req)
             root = self._root()
             final = root / f"{req['request_id']}-{rec['request_sha256'][:8]}"
             if os.path.lexists(final):                 # before the model call: no spend on a duplicate
                 raise Refused(SANDBOX, "draft_exists")
-            reply = self._call(req, rec)
-            manifest, files = check_draft(req, reply["text"], self.owner)
+            reply = self._call(part, block, req, rec)
+            manifest, files = part.vet(record, req, reply["text"], self.owner)
             rec.update(manifest_sha256=_sha(manifest), files_sha256=_sha(sorted(
                 [r, hashlib.sha256(c.encode("utf-8")).hexdigest()] for r, c in files)))
-            tmp = self._write(root, final.name, manifest, files)
+            tmp = root / f".tmp-{final.name}-{secrets.token_hex(6)}"
+            self._write(tmp, manifest, files)
             rep = check(tmp / "component", run_tests=True, trusted_source=False)   # static only: FAC-012 expected
             errors = sorted({f.code for f in rep.findings if f.is_error})
             rec["sandbox"] = {"levelReached": rep.level_reached, "testsRun": rep.tests_run,
@@ -482,8 +343,7 @@ class Drafter:
             self.audit(copy.deepcopy(dict(rec, outcome="pending", status="pending")))   # before anything is in place
             (tmp / "draft.json").write_text(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                                             encoding="utf-8")
-            if record_version(approved_record(self.source, record_id)) != version:      # read again at the point of use
-                raise Refused(SEAL_INVALID, "record_changed_while_drafting")
+            self._unchanged(record_id, version)        # read again at the point of use
             try:
                 os.mkdir(final)                        # atomic reservation: refused if anything is already there
             except FileExistsError:
@@ -493,6 +353,7 @@ class Drafter:
             os.rename(tmp / "draft.json", final / "draft.json")
             os.rmdir(tmp)
             tmp = None
+            self._unchanged(record_id, version)        # and once it is in place: a change just before the move takes it back
             self.audit(copy.deepcopy(rec))             # final `drafted` record after the rename; a failing sink removes it
             placed = None
             return Outcome("drafted", None, None, rec, final)
@@ -505,8 +366,14 @@ class Drafter:
             for d in (tmp, placed):
                 if d is not None:
                     shutil.rmtree(d, ignore_errors=True)
+                    if os.path.lexists(d):
+                        rec["leftover"] = str(d)       # removal failed: the record says so
         self.audit(copy.deepcopy(rec))
         return Outcome(rec["outcome"], rec["code"], rec["reason"], rec)
+
+    def _unchanged(self, record_id: str, version: dict) -> None:
+        if record_version(approved_record(self.source, record_id)) != version:
+            raise Refused(SEAL_INVALID, "record_changed_while_drafting")
 
     def _root(self) -> Path:
         root = Path(self.sandbox_root)
@@ -521,19 +388,17 @@ class Drafter:
                 shutil.rmtree(d, ignore_errors=True)
         return r
 
-    def _call(self, req: dict, rec: dict) -> dict:
+    def _call(self, part: Part, block: dict, req: dict, rec: dict) -> dict:
         p, key = self.principal, f"factory:{req['request_id']}:{rec['request_sha256'][:16]}:{rec['attempt']}"
         rec["call_id"] = key
         caller = {k: p[k] for k in ("tenant_id", "actor_kind", "actor_id", "session_id", "on_behalf_of", "agent_id",
                                     "run_id", "thread_id", "token_id") if p.get(k) is not None}
         body = {"kind": "request", "contract_version": "0.3.0", "call_id": key, "idempotency_key": key,
                 "caller": dict(caller, correlation_id=req["request_id"], role_ids=list(p.get("role_ids", []))),
-                "tier": TIER, "purpose": PURPOSE, "prompt_version": PROMPT_VERSION,
-                "blocks": [{"content_id": PROMPT_BLOCK, "trust": "platform", "data_class": "C0"},
-                           {"content_id": "request", "trust": "untrusted", "role": "user", "turn": 0, "data_class": "C1",
-                            "source": f"factory_request:{req['request_id']}", "text": json.dumps(req, sort_keys=True, ensure_ascii=False)}],
+                "tier": TIER, "purpose": PURPOSE, "prompt_version": part.prompt[0],
+                "blocks": [prompts.reference(part.prompt), block],
                 "max_output_tokens": MAX_OUT, "min_output_tokens": MIN_OUT, "accepts_untrusted": True,
-                "thread_tainted": True, "locale": req["locale"], "metadata": {"feature": "factory.draft"}}
+                "thread_tainted": True, "locale": req["locale"], "metadata": {"feature": "factory.draft", "step": part.name}}
         try:
             reply = self.port.complete(body)
         except Exception as exc:                    # any port failure is a refusal: fail closed
@@ -542,28 +407,22 @@ class Drafter:
         if not isinstance(reply, dict):
             raise Refused(MALFORMED, "incomplete_reply")
         rec["replayed"] = reply.get("replayed") is True    # a stored reply (24 h) is replayed, not a new call (L2)
-        rec["model"] = {"tier": reply.get("tier"), "prompt_version": PROMPT_VERSION, "call_id": key,
+        rec["model"] = {"tier": reply.get("tier"), "prompt_version": part.prompt[0], "call_id": key,
                         "meter_event_id": reply.get("meter_event_id")}   # model id: in the meter event, by design
-        if reply.get("kind") != "reply" or reply.get("stop_reason") != "end" or not isinstance(reply.get("text"), str):
+        if reply.get("kind") != "reply" or reply.get("stop_reason") != "end" or not isinstance(reply.get("text"), str) \
+                or reply.get("call_id") != key or reply.get("tool_calls"):       # an answer to this call, and only text
             raise Refused(MALFORMED, "incomplete_reply")
         if reply.get("tier") != TIER or not isinstance(reply.get("meter_event_id"), str) or not reply["meter_event_id"]:
             raise Refused(MALFORMED, "untraceable_reply")
         return reply
 
-    def _write(self, root: Path, name: str, manifest: dict, files: list) -> Path:
-        tmp = root / f".tmp-{name}-{secrets.token_hex(6)}"
-        comp = tmp / "component"
-        comp.mkdir(parents=True, exist_ok=False)
-        try:
-            comp = comp.resolve()
-            for rel, content in [("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"), *files]:
-                target = (comp / rel).resolve()
-                if comp not in target.parents:      # belt and braces after check_relpath and _layout
-                    raise Refused(OUTSIDE, "path_outside_sandbox")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with open(target, "x", encoding="utf-8") as fh:
-                    fh.write(content)
-        except BaseException:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise
-        return tmp
+    def _write(self, tmp: Path, manifest: dict, files: list) -> None:
+        (tmp / "component").mkdir(parents=True, exist_ok=False)
+        comp = (tmp / "component").resolve()
+        for rel, content in [("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"), *files]:
+            target = (comp / rel).resolve()
+            if comp not in target.parents:          # belt and braces after check_relpath and _layout
+                raise Refused(OUTSIDE, "path_outside_sandbox")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "x", encoding="utf-8") as fh:
+                fh.write(content)

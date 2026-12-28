@@ -15,7 +15,7 @@ import { PackDetail } from './PackDetail';
 import styles from './PackPublish.module.css';
 
 /**
- * Staff screen for publishing country pack versions (WEB-050). Shows no data until the view audit resolved and none to
+ * Staff screen for publishing country pack versions (WEB-050). Shows nothing until the view audit resolved and nothing for
  * a session without the staff view permission (it reuses the factory view permission until a pack-specific one is
  * decided, Q-470). The default port is the in-memory fake: no backend.
  */

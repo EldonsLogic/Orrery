@@ -583,6 +583,11 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
     late_lost = (() if report.late_tail in ("", "ends_at_commit") else (f"late_log_tail:{report.late_tail}",)) + \
         (("late_rows_limit_reached",) if report.late_limit == "reached" else ())
     not_believed = {_text(raw[0]) for _, raw in late.bad_rows} - {None} if late is not None else set()
+    # #1129 Low 1: a late row not believed whose id column is damaged, or names no open row, cannot be linked to its
+    # unknown, so every unknown carries the mark (a bad late copy of a buffered record marks them too: the safe side).
+    if not_believed - {_text(raw[0]) for raw in open_rows} or \
+            (late is not None and any(_text(raw[0]) is None for _, raw in late.bad_rows)):
+        late_lost += ("late_row_not_believed_unlinked",)
     unknowns, open_ids = [], set()
     for raw in open_rows:
         key = _row(instance_id, stream, "open", raw)

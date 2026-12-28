@@ -373,6 +373,7 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -713,7 +714,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: pip install "pydantic>=2" "pymysql>=1.1"
+        run: pip install "pydantic>=2" "pymysql>=1.1" "werkzeug==3.1.3"
       - name: Find the MariaDB service container (the restore test runs mariadb-dump inside it)
         run: echo "ERP026_MARIADB_CONTAINER=${{ job.services.mariadb.id }}" >> "$GITHUB_ENV"
       - name: Adapter store, multi-worker, race and tenant binding tests on MariaDB (none may skip)

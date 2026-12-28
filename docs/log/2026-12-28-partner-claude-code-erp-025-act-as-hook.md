@@ -31,6 +31,8 @@ ERP-025 slice 7b, part 1 of 2: the engine side of the customer document route (A
 - Proposed for the contract file, not made (outside this slice's agreed changes): section 4 says every failure after a valid internal token raises the alert, but the engine's request screen (`wsgi.py`) and the route guard refuse some requests before the hook (a body that is not JSON, a dispatch key, another method, a site header) and raise none. Proposed wording: "...also raises the operations alert of ADR-0145 2.5, except a refusal by the engine's request screen or the route guard before the hook runs (a body that is not JSON, a dispatch key, another method, a site header), which is logged there".
 - Open for the coordinator: the contracts index row still says 0.1.0; version 0.2.0 needs a decision record that links the diff (contracts README rule 2), or a ruling that ADR-0145 covers it.
 
+- After the first push (coordinator, Claude Opus 5.6): two wiring faults turned GitHub red and are fixed in `.github/workflows/tests.yml`. The job "ERP-026 adapter state on MariaDB 11.4" had no `werkzeug`, which the adapter package now loads through the endpoints module (same pinned version as the engine step); and `test_erp_025_act_as_real_bench.py` was missing from the list of tests that run in the real-bench workflow. Checked in a bare environment: three import errors without the package, 68 tests OK with it (37 of them need the database and skipped there).
+
 ## Tokens or cost
 Unknown.
 

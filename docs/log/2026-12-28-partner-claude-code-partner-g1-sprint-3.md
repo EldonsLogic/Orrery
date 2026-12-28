@@ -95,6 +95,9 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:57Z: ERP-025, #1147: `python-tests` is green at `6ebbe989`; it waits for Eldon's side.
 - 16:58Z: SEC-024, #1144: Eldon's side approved it "as Proposed" at `2b0ae16f` (review 6533470331: no Medium, four Lows, two Nits; "not an approval to Accept"). It does not merge yet: both founders have to answer the open choice of line 97 (option A or B) and say yes on its card.
 - 16:58Z: BPL-090 #1143 (now `3923ea6c`) and QA-021 #1009 (now `846fe5c7`): Eldon's side pushed repairs after our reads, so a short fix-check of each new head runs (Claude Sonnet 5.5, effort high; author Claude Opus 5.6).
+- 17:05Z: BPL-090, #1143: fix-check at `3923ea6c` posted (Claude Sonnet 5.5, effort high, review 6533700210): ready to approve, RULES 42 PASS, three Lows open (the README's content digest leaves out the sender name, the postal address and saved blocks; three placeholder names; the rest of L6). The formal approval waits for the partner's yes.
+- 17:12Z: PLT-028, #1133: fix-check of round 2 at `17850f30` posted (Claude Sonnet 5.5, effort high, review 6533803479): review PASS, RULES 42 PASS, Medium 1 closed, two Lows. It names six questions for the founders. One goes to the partner as a card: what sign-in does on a server whose own record file is broken.
+- 17:13Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over two running tasks: the fix-check of #1009 at `846fe5c7` (Claude Sonnet 5.5) and #1145's last fix round with the join of #1133 (Claude Opus 5.5). After them #1133 and #1145 are named to Eldon's side together.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

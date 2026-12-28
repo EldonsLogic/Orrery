@@ -1,0 +1,59 @@
+# Session log: plt-028-retire-and-destroy
+
+Date: 2026-12-28
+Author: partner
+Tool and model: claude-code (Claude Opus 5.5, effort as configured; advisor: 2 calls)
+Plan IDs: PLT-028
+
+## Summary
+PLT-028 slice 7 covers the local half of leaving `failed_closed`, built against files on disk and a fake store:
+- the 4.5 retirement probe and its per-tenant twin (ADR-0069 5.5);
+- 7.4 step 3 (destroy) and step 4 (release keys);
+- GLB-T75, the spool half of GLB-T44 and the second half of GLB-T87.
+
+None of it is wired into the gateway, and the ADR-0040 deprovisioning workflow is not built.
+
+## Files touched
+- services/gateway/spool/retire.py (new):
+  - `probe` answers one of two questions: `deps(k)` with `key_id=`, or a tenant's rows with `tenant_id=`.
+  - It visits every place of the inventory and reports every refusal.
+  - It asks attached instances, and reads any other folder under its `flock`, never creating the lock, with `readonly_shm=1`.
+  - It refuses on an empty inventory, an unreachable folder, or a file that is not there unless the inventory records it as destroyed.
+  - It also refuses on: a side file or marker without its main file; `.destroying` or `.corrupt`; a held or missing lock; `file_guard`, `quick_check`, schema or owner failures; fewer rows than the checkpoint says; unread `-wal` bytes; a late `-wal` with no commit; an unknown spool name.
+  - `retire_key` calls the key administrator only on a clear probe, and never for the current key.
+- services/gateway/spool/destroy.py (new). A look that fails (`lstat`) is never taken as "not there":
+  - `destroy` runs for one stream per call.
+  - Facts passed in: the drain's report of that file, a `DestroyApproval`, and a spool-admin operator with step-up.
+  - Every run goes to the platform stream (`spool_destroy`).
+  - It refuses by name unless the drain finished, read everything, and the files' digest is unchanged since the drain.
+  - It also refuses a `.corrupt` file and a file with a second name.
+  - Order: `.destroying` first (fsynced); each main file before its side files, with a folder fsync after each; the late file; the other markers; the platform stream told; `.destroying` last.
+  - "Gone" is reported only after a last listing. A stopped run is safe to run again. Unknown names are never deleted.
+- services/gateway/spool/drain.py: the report carries `instance_id`, `stream` and `files`, a SHA-256 of the main file and `-wal` (and the late pair) taken under the drain's locks.
+- services/gateway/spool/file_guard.py: `files_digest`.
+- services/gateway/spool/spool.py, constants.py: a start refuses a file with `<name>.destroying` (`destroy_marker_present`), and writes nothing.
+- services/gateway/spool/reads.py: `tenant_dependents(tenant_id)`, the live accessor for the per-tenant probe; it counts the tenant's buffered records first, then the file.
+- services/gateway/spool/README.md: condition 11 now points to the new condition 21, which holds our readings and the questions.
+- docs/runbooks/gateway-audit-spool-markers.md: a row for `.destroying`, and a section on destroy and key release.
+- services/gateway/tests/test_plt_028_audit_spool_slice7.py (new, 12 tests).
+
+## Decisions
+No founder decision was taken. Our readings, marked provisional (P), are listed in README condition 21:
+- A `.corrupt` file is neither destroyed nor counted.
+- An empty folder counts as 0 only where the inventory records the destroy.
+- A drain that left something unread blocks the destroy, with no override.
+- The `.lock` files stay.
+- Rows are counted whether their MAC verifies or not.
+- `used_keys` does not count in `deps(k)`.
+- The late `-wal` must hold a commit.
+
+## Tests
+- All `test_plt_028_audit_spool*.py` files: 816 passed (12 new). `test_edge_gateway.py`: 46 passed.
+- 65 one-line breaks of the new lines, on a copy outside the repo, each red by a named test. In the first run of 50, two were green (the last listing before "gone", and a `.destroying` marker cut short); tests were added for them. After the review fixes, 15 more were added (the buffer in `tenant_dependents`, a failed look read as "not there", a lock opened for writing, `lock_unseen`, `lock_not_regular`, `place_malformed`, `probe_failed` and the new refusal rows of `destroy`), and all 65 were run again: all red.
+- `check_docs` 0 errors, `check_repo_hygiene` OK, `scan_secrets` 0 hits. No ruff here: compileall, an unused-import check and a 120-column check only.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+The coordinator joins this with the fix round of #1133 and opens the pull request, then asks for a review by a different model. Questions for the spec owner are in README condition 21 (a) to (f). By the row's closing text (partner, 2026-12-28), T78 (the power-cut test) and the speed measurement move to PLT-031, T82 and T98 (route registration) to PLT-029, and the workflow half of T44 to the ADR-0040 work. Still open on PLT-028 itself: Medium 1 of the read of #1133 (which file's report opens the sign-in window), waiting for Eldon.

@@ -25,6 +25,7 @@ from .constants import (
 from .crypto import key_id_ok
 from .errors import EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
 from .recovery import _Fail, _check_record_binding, strict_text
+from .rows import check_tenant_id
 from .store import read_snapshot
 
 _BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]
@@ -198,6 +199,23 @@ class ReadCalls:
                 {"key": key_id}).fetchone()[0]
 
         return self._read("key_dependents", count, key_missing=True)
+
+    def tenant_dependents(self, tenant_id: str) -> int:
+        """Slice 7 (ADR-0069 5.5, GLB-T44): this file's records still buffered for this tenant, then its rows of
+        `records` and `open_intents` whose `tenant_id` is this one (`preauth`: the host-tenant field). The buffer is
+        read first: a flush in between moves a record into the file, never out of both. Raises where it cannot count,
+        as `key_dependents`, never a 0."""
+        check_tenant_id(tenant_id, allow_empty=False)
+        buffered = self.buffered_units().get(tenant_id, 0)
+
+        def count(conn: sqlite3.Connection) -> int:
+            if self._late_file_present():
+                raise SpoolError("the rows of the late file cannot be counted")
+            return conn.execute(
+                "SELECT (SELECT count(*) FROM records WHERE tenant_id = :t) + (SELECT count(*) FROM open_intents "
+                "WHERE tenant_id = :t)", {"t": tenant_id}).fetchone()[0]
+
+        return buffered + self._read("tenant_dependents", count, key_missing=True)
 
     def oldest_unforwarded_ts(self) -> str | None:
         """6.6: the smallest `ts` of a record that is kept here, buffered ones included; None without any. Not the `ts`

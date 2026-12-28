@@ -18,6 +18,7 @@ LOCK_SUFFIX = ".lock"
 FAILED_MARKER_SUFFIX = ".failed"
 # (P), not in the spec (Q-926): for `fail_closed` on a corrupt file. The 7.4 exit, which destroys, is for `.failed`.
 CORRUPT_MARKER_SUFFIX = ".corrupt"
+DESTROY_MARKER_SUFFIX = ".destroying"  # slice 7 (7.4 step 3): a destroy began; every start refuses, until it ends
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 # Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
 # path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).

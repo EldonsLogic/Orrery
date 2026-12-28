@@ -53,7 +53,7 @@ from .constants import (
 )
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, key_id_ok
 from .errors import MainFileUnseen, StartInterrupted, sqlite_primary
-from .file_guard import look_all
+from .file_guard import files_digest, look_all
 from .late import _holds, _same_row
 from .late_start import LateCheck, LateRefused, _take_late_lock, _tenant_view, check_late_file
 from .recovery import _check_record_binding, _Fail, check_open_row_binding, check_open_row_mac
@@ -111,6 +111,9 @@ class DrainReport:
     late_tail: str = ""  # the late -wal, the same words; "" if the late file was not read (slice 5)
     late_limit: str = ""  # reached (rows at or over the 7.4 bound) or not_reached; "" if the late file was not read
     store: str = ""  # the 4.7 comparison: agrees, no_store_checkpoint, mismatch_now, marker or not_compared
+    instance_id: str = ""  # slice 7: which files this report is about, for the destroy (7.4 step 3)
+    stream: str = ""
+    files: str = ""  # `file_guard.files_digest` under the drain's locks after its reads; "" if it could not be taken
 
     def summary(self) -> str:
         handed = ", ".join(f"{self.handed[k]} {k}" for k in ("record", "late", "unknown", "evidence"))
@@ -179,6 +182,9 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
                                      f"{len(items)}: {type(exc).__name__}"
                     break
                 report.handed[item.kind] += 1
+            report.instance_id, report.stream = instance_id, stream
+            with contextlib.suppress(OSError):  # no digest: a destroy refuses this report
+                report.files = files_digest(path, _late_path(path) if stream == "tenant" else None)
             with contextlib.suppress(Exception):  # 6.8: the missing intents go to the platform stream (bounded)
                 told(outcome="stopped" if report.stopped else "finished",
                      **{f"handed_{k}": n for k, n in report.handed.items()}, held_back=sum(report.held_back.values()),
@@ -198,6 +204,10 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
         with contextlib.suppress(Exception):
             told(outcome="failed", reason=type(exc).__name__)
         raise
+
+
+def _late_path(path: str) -> str:
+    return os.path.join(os.path.dirname(path), LATE_FILE_NAME)
 
 
 def _instance_ok(instance_id: Any) -> bool:

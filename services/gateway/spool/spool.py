@@ -29,7 +29,8 @@ import urllib.parse
 import uuid
 
 from .constants import (
-    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, IDENTITY_FIELDS,
+    INSTANCE_ID_MAX_BYTES,
     ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_SYMLINK, OPEN_ROW_RESERVED_UNITS,
     OPEN_ROW_UNITS, OUTCOME_RETRY_MIN_SECONDS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
@@ -332,6 +333,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._lock_fd = fd
 
     def _open(self) -> None:
+        if _present(self.path + DESTROY_MARKER_SUFFIX, "the .destroying marker"):  # slice 7: 7.4 step 3 began here
+            self._stop_writer(STATE_FAILED_CLOSED, "destroy_marker_present")
+            return
         if _present(self.path + CORRUPT_MARKER_SUFFIX, "the .corrupt marker"):  # first; `quick_check` may find nothing
             self._stop_writer(STATE_CORRUPT, "corrupt_marker_present")
             return

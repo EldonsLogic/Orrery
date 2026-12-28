@@ -30,6 +30,7 @@ never reached the disk over older bytes looks like them (it was not durable, unl
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import struct
@@ -41,6 +42,27 @@ SIDES = ("-wal", "-shm", "-journal")
 WAL_WALK_MAX_BYTES = 64 * 1024 * 1024  # `journal_size_limit`; a larger `-wal` is not walked: its tail is unknown
 _WAL_MAGIC = (0x377F0682, 0x377F0683)
 _WAL_VERSION = 3007000
+
+
+def files_digest(path: str, late: str | None) -> str:
+    """Slice 7 (7.4 step 3): what a drain read and a destroy deletes is the same. SHA-256 over the main file and its
+    `-wal` (and the late file and its `-wal` at `late`), each named, with its length, or marked absent; the `-shm` holds
+    no row. Read without following a link; an `OSError` is for the caller (no digest is never a match)."""
+    digest = hashlib.sha256()
+    for name in (path, path + "-wal") + (() if late is None else (late, late + "-wal")):
+        digest.update(os.path.basename(name).encode() + b"\0")
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            digest.update(b"absent\0")
+            continue
+        try:
+            digest.update(os.fstat(fd).st_size.to_bytes(8, "big"))
+            while chunk := os.read(fd, 1 << 20):
+                digest.update(chunk)
+        finally:
+            os.close(fd)
+    return digest.hexdigest()
 
 
 def identity(found: os.stat_result | None) -> tuple[int, int] | None:

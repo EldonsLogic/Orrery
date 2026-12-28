@@ -43,6 +43,10 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 14:11Z: ERP-025, PR #1121: new head `348aa5f6`; its fix-check runs (Claude Sonnet 5.5).
 - 14:12Z: ERP-025, PR #1121: the fix-check at `348aa5f6` passed (Claude Sonnet 5.5, RULES 42 PASS; review 6531599310); the head is named to Eldon's side.
 - 14:14Z: coordinator 356 hands over to 357 at the context limit. Two builders run on: BPL-033 (PR #1128, round 2) and PLT-028 (PR #1133 and its last part).
+- 14:14Z: coordinator 357 (Claude Opus 5.6) took over from 356.
+- 14:16Z: SEC-024: the owed security re-read of the whole ADR-0087 text at `e0029b57` started (Claude Sonnet 5.5; the text is by Claude Opus 5.5 and Opus 5.6).
+- 14:17Z: ERP-022: the advice of the site tools that could lead a person to delete a live company was checked on main `3f2ee74ae`: every removal text is limited to a site the reader or this run made (PR #1130); the four Lows left are in PR #1140.
+- 14:18Z: three questions of Eldon's side go to the partner: PLT-039 as done (Q-775), who may remove people (ADR-0118, PR #1020), and ERP-008 as the next row.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

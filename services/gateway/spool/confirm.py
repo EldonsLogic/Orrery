@@ -4,8 +4,9 @@ PLT-032 reports each confirmed checkpoint with `report_confirmed(stream, monoton
 only: a new run counts nothing as confirmed until PLT-032 reports, so the 30 s count starts with the run. No confirmed
 report for 30 s raises `spool_unconfirmed`, and 300 s pages `spool_unconfirmed_page` (P); each once per stretch. A
 report keeps every event whose threshold its own age still passes (fix round 1, M1), so an old or repeated report
-neither re-raises an alert nor pages `spool_confirmed`; that page goes out only when the last raised event clears. It refuses nothing (A4): no admission path reads it. The sign-in window of 4.6, which also
-reads it, is a later slice.
+neither re-raises an alert nor pages `spool_confirmed`; that page goes out only when the last raised event clears.
+It refuses nothing (A4). The sign-in window of 4.6 (`signin.py`, slice 6) also reads it: it only lets a sign-in be
+served, never refuses one.
 """
 from __future__ import annotations
 

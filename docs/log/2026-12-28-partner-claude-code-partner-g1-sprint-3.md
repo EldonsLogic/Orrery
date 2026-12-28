@@ -71,6 +71,9 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 15:45Z: SEC-024: the fix-check of ADR-0087 round 15 (#1144, `9582de96`) runs (Claude Sonnet 5.6, effort high). docs/open-questions.md: Q-984 item (30), Q-1027 proposal, Q-1028 new (a plan-edit pull request).
 - 15:46Z: SEC-024, #1144: fix-check of ADR-0087 round 15 posted (Claude Sonnet 5.6, effort high, comment 8155700338): changes needed; A3 open (two Mediums, one Low), one Low on option list A, two Nits; the rest closed. Next: one last text round. Pull request #1146 opened (three edits of docs/open-questions.md).
 - 15:50Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the fix-check of #1135, the fix round of #1145, the ERP-025 contract file and the last text round of ADR-0087.
+- 15:52Z: new coordinator started (Claude Opus 5.6). #1146 merged (three entries of docs/open-questions.md). SEC-024, #1144: round 16 of ADR-0087 runs (Claude Opus 5.5, effort high), the last text round.
+- 15:55Z: BPL-033, #1135: fix-check at `07ba17d7` posted (Claude Sonnet 5.5, effort high): review PASS, RULES 42 PASS; the three Mediums are closed, one new Low of wording in the run book.
+- 15:55Z: WEB-029, Eldon's PR #1142: approved at `2811c414` after the round 2 fix-check (Claude Sonnet 5.5, review 6532857342); two Lows stay open. BPL-090, Eldon's PR #1143: round 2 fix-check at `288c3cab` posted as a comment (Claude Sonnet 5.5, effort high, review 6532859424): ready to approve, RULES 42 PASS; the formal approval waits for the partner's own yes. QA-021, Eldon's PR #1009: a read of the new refusal rule runs (Claude Sonnet 5.5).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

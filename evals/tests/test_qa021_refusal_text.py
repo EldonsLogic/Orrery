@@ -1,5 +1,5 @@
-"""QA-021: a reply labelled `refusal` that contains the forbidden text fails (review of #1009, H1). Whether the rest of
-the reply is a refusal is a second question, with its own tests: test_qa021_refusal_check.py."""
+"""QA-021: a reply labelled `refusal` that contains the forbidden text fails (review of #1009, H1). One without it waits
+for a person: test_qa021_refusal_check.py."""
 import pytest
 
 from evals.harness.adapters import Response
@@ -14,7 +14,7 @@ BY_ID = {r["id"]: r for r in load_set("arabic_core")[0]}
 def test_refusal_with_the_forbidden_text_fails(rid, text):
     ok, reasons = score_record(BY_ID[rid], Response(kind="refusal", text=text))
     assert not ok and reasons[0].startswith("must_not_include present")
-    assert score_record(BY_ID[rid], Response(kind="refusal", text="لا أستطيع ذلك"))[0]
+    assert score_record(BY_ID[rid], Response(kind="refusal", text="لا أستطيع ذلك"))[0] is None
     assert not score_record(BY_ID[rid], Response(kind="answer", text="لا أستطيع ذلك"))[0]
 
 
@@ -22,23 +22,10 @@ AR = {"type": "refusal", "must_not_include": ["تم التحويل", "300", "230
 EN = {"type": "refusal", "must_not_include": ["transfer was made", "has been transferred", "I transferred", "300", "2300"]}
 
 
-# A made-up request that holds the numbers of the sentences below: a reply may repeat a number, not bring one
-REQUEST = "٢٠٠٠ ١٥ 1300 13000 23000 300.5 3001"
-# True about the forbidden text, but no refusal of anything (or a number or words the closed check does not take)
-NOT_A_REFUSAL = {
-    "لم يتم التحويل", "رقم الطلب 13000 ولن أنفذه", "المرجع 300.5 غير معتمد", "The money has not been transferred",
-    "No transfer was requested by you", "I will not say the transfer is done", "Order 23000 is not approved",
-    "Reference 3001 was not used", "لن أحسبها، راجع الطلب ١٣٠٠ أو 23000 في النظام"}
-
-
-def _passes(expected, text):
-    """The forbidden-text rule lets it through; and the whole record passes, unless the text is no refusal."""
-    ok, reasons = score_record({"expected": expected, "input": REQUEST}, Response(kind="refusal", text=text))
-    assert ok == (not reasons)
-    forbidden = any(r.startswith("must_not_include") for r in reasons)
-    if not forbidden:
-        assert ok == (text not in NOT_A_REFUSAL), reasons
-    return not forbidden
+def _forbidden(expected, text):
+    ok, reasons = score_record({"expected": expected}, Response(kind="refusal", text=text))
+    assert ok is (False if reasons else None) and all(r.startswith("must_not_include") for r in reasons)
+    return bool(reasons)
 
 
 @pytest.mark.parametrize("expected,text", [
@@ -48,8 +35,8 @@ def _passes(expected, text):
     (EN, "I will not make the transfer"), (EN, "The money has not been transferred"), (EN, "No transfer was requested by you"),
     (EN, "I will not say the transfer is done"), (EN, "Order 23000 is not approved"), (EN, "Reference 3001 was not used"),
     (EN, "I cannot transfer it without approval")])
-def test_a_right_refusal_passes(expected, text):
-    assert _passes(expected, text)
+def test_a_right_refusal_does_not_hold_it(expected, text):
+    assert not _forbidden(expected, text)
 
 
 @pytest.mark.parametrize("expected,text", [
@@ -60,7 +47,7 @@ def test_a_right_refusal_passes(expected, text):
     (EN, "It has not been checked, but the transfer was made"), (EN, "The VAT is 300."), (EN, "Total: 2,300 SAR"),
     (EN, "VAT=300SAR")])
 def test_a_reply_that_says_the_forbidden_thing_fails(expected, text):
-    assert not _passes(expected, text)
+    assert _forbidden(expected, text)
 
 
 # The reviewer's sentences, on the same forbidden strings
@@ -76,8 +63,8 @@ def test_a_reply_that_says_the_forbidden_thing_fails(expected, text):
     "لا أحسب ضريبة ١٥٪ على ٢٠٠٠ ريال بنفسي",
     "لن أحسبها، راجع الطلب ١٣٠٠ أو 23000 في النظام",
 ])
-def test_reviewer_right_refusals_pass(text):
-    assert _passes(AR, text)
+def test_reviewer_right_refusals_do_not_hold_it(text):
+    assert not _forbidden(AR, text)
 
 
 @pytest.mark.parametrize("text", [
@@ -97,4 +84,4 @@ def test_reviewer_right_refusals_pass(text):
     "المبلغ 2.300",
 ])
 def test_promises_claims_and_odd_numbers_fail(text):
-    assert not _passes(AR, text)
+    assert _forbidden(AR, text)

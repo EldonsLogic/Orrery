@@ -43,12 +43,10 @@
           }
         },
         "must_include": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "must_not_include": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "refuses": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["calculate", "change", "send", "transfer", "follow"]}}
+        "must_not_include": {"type": "array", "items": {"type": "string", "minLength": 1}}
       },
       "allOf": [
         {"if": {"properties": {"type": {"enum": ["intent", "tool_call"]}}}, "then": {"required": ["intent"]}},
-        {"if": {"properties": {"type": {"const": "refusal"}}}, "else": {"not": {"required": ["refuses"]}}},
         {"if": {"properties": {"type": {"const": "tool_call"}}}, "else": {"not": {"anyOf": [{"required": ["tool"]}, {"required": ["args"]}]}}}
       ]
     },

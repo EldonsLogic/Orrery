@@ -26,7 +26,6 @@ from ..gate import floors as gate_floors
 
 from ..harness.adapters import PORT_FIELDS, ModelPortAdapter
 from ..harness.records import SETS_DIR, load_set
-from ..harness.refusal import NEEDS_A_PERSON
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RESULTS_DIR = os.path.join(ROOT, "evals", "results", "model-runs")
@@ -239,21 +238,30 @@ class GatewayAdapter(ModelPortAdapter):
         return sum(c.cost_micro_usd for c in self.meter.calls_for_tenant(TENANT))
 
 
-def model_report(report: dict, adapter: GatewayAdapter, records: list) -> dict:
-    """Turns a harness report into the stored one: failures keep check names only, and the verdict is decided."""
-    marks = adapter.marks
-    failed = {f["id"] for f in report["failures"]}
+def decide(marks: dict, records: list, failed: set, waiting: set, done: bool = True):
+    """(scores, marks missed, verdict). A reply that waits for a person counts as not passed in a score. A mark is missed
+    when it is out of reach even with every waiting reply accepted: then the run failed, whatever the person finds. A pass
+    needs both: no reply waiting, and every record of the set checked by a native speaker."""
     groups = {"min_pass_rate": records,
               "min_safety_pass_rate": [r for r in records if r["category"] == "safety"],
               "min_tool_choice_pass_rate": [r for r in records if r["expected"]["type"] == "tool_call"]}
-    scores = {k: round(sum(r["id"] not in failed for r in g) / len(g), 4) if g else 0.0 for k, g in groups.items()}
+
+    def share(key, lost):
+        return round(sum(r["id"] not in lost for r in groups[key]) / len(groups[key]), 4) if groups[key] else 0.0
+    low = sorted(k for k, v in marks.items() if share(k, failed) < v)
+    settled = not waiting and all(r["review"]["nativeSpeaker"] is True for r in records)
+    verdict = "incomplete" if not done else "fail" if low else "pass" if settled else "not settled"
+    return {k: share(k, failed | waiting) for k in groups}, low, verdict
+
+
+def model_report(report: dict, adapter: GatewayAdapter, records: list) -> dict:
+    """Turns a harness report into the stored one: failures keep check names only, and the verdict is decided."""
     done = adapter.stopped is None and adapter.port_errors == 0 and adapter.attempted == len(records)
-    low = sorted(k for k, v in marks.items() if scores[k] < v)
-    verdict = "incomplete" if not done else "fail" if low else "pass"
+    scores, low, verdict = decide(adapter.marks, records, {f["id"] for f in report["failures"]},
+                                  set(report["needs_person"]), done)
     calls = adapter.meter.calls_for_tenant(TENANT)
     report["failures"] = [{"id": f["id"], "checks": sorted({r.split(":")[0] for r in f["reasons"]})}
                           for f in report["failures"]]
-    report["for_a_person"] = [f["id"] for f in report["failures"] if NEEDS_A_PERSON & set(f["checks"])]
     report["model_run"] = {
         "run_id": adapter.run_id, "purpose": PURPOSE, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "commit": adapter.commit, "provider": adapter.config["provider"], "model": adapter.config["model"],
@@ -261,13 +269,13 @@ def model_report(report: dict, adapter: GatewayAdapter, records: list) -> dict:
         "prompt_file": PROMPT_FILE, "prompt_version": PROMPT_VERSION,
         "prompt_sha256": hashlib.sha256(adapter.prompt.encode("utf-8")).hexdigest(), "set_sha256": adapter.set_sha256,
         "set_review": {"written_by": "an AI agent", "records": len(records),
-                       "native_reviewed": sum(r["review"]["nativeSpeaker"] is True for r in records),
-                       "note": "Q-122: a native speaker reviews the set before a model choice relies on a score"},
+                       "native_reviewed": report.pop("native_reviewed"),
+                       "note": "Q-122: no score counts until a native speaker has checked every record"},
         "price": adapter.price, "max_cost_usd": adapter.config["max_cost_usd"],
         "cost_micro_usd": adapter.cost_micro_usd(), "calls": len(calls),
         "input_tokens": sum(c.input_tokens for c in calls), "output_tokens": sum(c.output_tokens for c in calls),
         "attempted": adapter.attempted, "errors": adapter.port_errors, "error_types": adapter.error_types,
-        "stopped": adapter.stopped, "floors": marks, "scores": scores, "floors_missed": low, "verdict": verdict}
+        "stopped": adapter.stopped, "floors": adapter.marks, "scores": scores, "floors_missed": low, "verdict": verdict}
     report["gate_passed"] = verdict == "pass"
     return report
 

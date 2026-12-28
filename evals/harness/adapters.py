@@ -23,7 +23,7 @@ class Response:
 
 
 def _odd(o: dict) -> bool:
-    """What an adapter drops must not vanish: a refusal that also carries it fails (refusal.py)."""
+    """What an adapter drops must not vanish: a refusal that also carries it fails (scorers.py)."""
     kinds = {"id": str, "kind": str, "intent": str, "tool": str, "text": str, "args": dict, "normalized": dict}
     return any(k not in kinds or not (v is None or isinstance(v, kinds[k])) for k, v in o.items())
 

@@ -59,12 +59,15 @@ def test_every_frozen_schema_file_is_listed():
     assert {f"blueprint-versions/{f.name}" for f in (C / "blueprint-versions").iterdir()} == {r["schema"] for r in ROWS[:-1]}
 
 
-def _shape(node):
-    """The schema without its version numbers and wording. A property that happens to be called `title` is no wording."""
+def _shape(node, top=True):
+    """The schema without its version numbers and wording. `$id` and `version` are version numbers at the top only: an
+    `$id` further in changes what `#/...` below it points at. `title` and `description` are wording in a schema, not in a
+    fixed value (`const`, `enum`). A property that happens to be called `title` is no wording."""
     if isinstance(node, dict):
-        return {k: _shape(v) for k, v in node.items()
-                if not (k in ("$id", "version", "title", "description") and isinstance(v, str))}
-    return [_shape(v) for v in node] if isinstance(node, list) else node
+        left_out = ("title", "description", "$id", "version") if top else ("title", "description")
+        return {k: v if k in ("const", "enum") else _shape(v, False) for k, v in node.items()
+                if not (k in left_out and isinstance(v, str))}
+    return [_shape(v, False) for v in node] if isinstance(node, list) else node
 
 
 def _shape_hash(schema):
@@ -85,12 +88,28 @@ def test_the_current_shape_moves_only_with_a_new_version():
     (lambda s: s["$defs"]["meta"]["properties"].update(title={"type": "string"}), True),
     (lambda s: s["required"].pop(), True),
     (lambda s: s["x-validator-rules"].append("a new rule"), True),
+    (lambda s: s["$defs"]["company"].update({"$id": "urn:example:other"}), True),
+    (lambda s: s["$defs"]["company"]["allOf"][0].update({"$id": "urn:example:other"}), True),
+    (lambda s: s["$defs"]["company"].update(version="2"), True),
+    (lambda s: s.update({"$id": "urn:example:other"}), False),
     (lambda s: s["$defs"]["meta"]["properties"]["revision"].update(description="other words"), False)],
-    ids=["limit", "field-called-title", "required", "rule", "wording"])
+    ids=["limit", "field-called-title", "required", "rule", "nested-id", "nested-id-in-a-list", "nested-version",
+         "own-id", "wording"])
 def test_the_shape_hash_sees_a_change_of_shape_and_no_change_of_wording(change, seen):
     schema = _schema(ROWS[-1])
     change(schema)
     assert (_shape_hash(schema) != _shape_hash(CURRENT)) is seen
+
+
+@pytest.mark.parametrize("key, values", [("const", [{"title": "a"}, {"title": "b"}]),
+                                         ("enum", [[{"description": "a"}], [{"description": "b"}]])])
+def test_the_shape_hash_sees_every_word_of_a_fixed_value(key, values):
+    hashes = set()
+    for value in values:
+        schema = _schema(ROWS[-1])
+        schema["$defs"]["company"][key] = value
+        hashes.add(_shape_hash(schema))
+    assert len(hashes) == 2
 
 
 def test_0_17_0_changes_only_the_version_label():

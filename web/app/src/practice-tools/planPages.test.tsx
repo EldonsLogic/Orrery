@@ -418,18 +418,16 @@ describe('each of the three pages', () => {
     await mount(<SearchPage />, locale);
     expect(messages[locale].demoSearch.intro).toMatch({ en: /made-up/, ar: /التجريبية/ }[locale]);
   });
-  it.each(['en', 'ar'] as const)('says which actions the assistant would not yet ask a yes for, and how many, in %s', async (locale) => {
-    const all = fixture.tools.types.flatMap((t) => t.actions);
-    const unasked = all.filter((a) => a.notAsked).length;
-    expect(unasked).toBeGreaterThan(0);
+  it.each(['en', 'ar'] as const)('says which actions the assistant asks a yes for, and how many, in %s', async (locale) => {
+    const asks = fixture.tools.types.flatMap((t) => t.actions).filter((a) => a.assistant === 'asks').length;
+    expect(asks).toBeGreaterThan(0);
     serve(ok(fixture.tools));
     await mount(<ToolsPage />, locale);
     const words = messages[locale].demoTools;
-    expect(host.textContent).toContain(words.notAsked.replace('{count}', String(unasked)));
+    expect(host.textContent).toContain(words.needYes.replace('{count}', String(asks)));
     await choose('all');
     for (const d of host.querySelectorAll('details')) d.open = true;
-    expect(host.textContent!.split(words.says.asksNotAsked)).toHaveLength(unasked + 1);
-    expect(host.textContent!.split(words.says.asks)).toHaveLength(all.filter((a) => a.assistant === 'asks' && !a.notAsked).length + 1);
+    expect(host.textContent!.split(words.says.asks)).toHaveLength(asks + 1);
   });
   it('has the rule for the accountant, not a fact about one', async () => {
     serve(ok(fixture.accountant));

@@ -2248,6 +2248,9 @@
       "reset-password": "Reset password",
       "projects": "Projects",
       "inbox": "Inbox",
+      "tools": "Actions",
+      "search": "Search",
+      "accountant": "For your accountant",
       "approval": "Owner approval"
     }
   },
@@ -2928,6 +2931,7 @@
       "no_binding": "This channel is not linked to this person.",
       "binding_expired": "The link to this channel expired. It must be verified again.",
       "budget_exhausted": "The message budget for this period is used up.",
+      "person_share_used": "This person has used their share of the message budget for this period. New reminders are in their inbox.",
       "lint_failed": "The message did not pass the content check and was not sent.",
       "template_unavailable": "The message text could not be loaded, so nothing was sent.",
       "adapter_failed": "The message could not be delivered.",
@@ -2941,6 +2945,32 @@
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    },
+    "consent": {
+      "push": {
+        "consent-v1": "I want {brand} to send reminders to this device. A reminder says that something is waiting for me and holds a link. It travels through the push service of Apple, Google, Microsoft or Mozilla. I can stop at any time in {brand}."
+      },
+      "whatsapp": {
+        "consent-v1": "I want {brand} to send reminders to my phone on WhatsApp. First I get one message with a code. A reminder says what kind of item is waiting, how many there are, and holds a link. WhatsApp belongs to Meta, which receives my phone number and the messages and may process them in another country. I can stop at any time in {brand}, or by answering STOP."
+      }
+    },
+    "code_message": "{code} is your code to link this phone to {brand}. It works for {minutes} minutes. Enter it only in {brand} and share it with nobody. If you did not ask for it, ignore this message.",
+    "person": {
+      "signed_out": "You are signed out. Sign in, then open this again.",
+      "confirm_identity": "Before you link a phone we need to be sure it is you. Sign in again with your second factor, then enter the number.",
+      "not_offered": "Reminders on WhatsApp are not available for your company yet. Your reminders are in your inbox.",
+      "no_role": "You have no role in this company yet, so there is nothing to remind you of. Ask your administrator for one, then start again.",
+      "phone_format": "This phone number is not complete. Start with + and the country code, for example +966, and then the number without the 0 at its start. Use digits only.",
+      "too_many_codes": "Too many codes were sent to this number today. Try again tomorrow. Your reminders stay in your inbox.",
+      "too_many_tries": "You asked for a code too often today. Try again tomorrow. Your reminders stay in your inbox.",
+      "code_not_sent": "We could not send a code to this phone. If it once answered STOP to our messages, send START from it in the same WhatsApp chat first. Then start again in a few minutes, or ask your administrator. Your reminders stay in your inbox.",
+      "code_wrong": "This code is not right. Check the last message on your phone and enter its 6 digits.",
+      "code_closed": "This code can no longer be used. Start again to get a new one.",
+      "phone_taken": "This number is linked to another account. Unlink it there first, then start again here. If that account is not yours, send STOP and then START from this phone in our WhatsApp chat, and start again here.",
+      "link_used": "This link was already opened. The reminder is in your inbox.",
+      "link_expired": "This link is too old to open. The reminder is in your inbox.",
+      "link_unknown": "This link does not open for the account you are signed in with. Sign in with the account that got the message, or open your inbox.",
+      "try_again": "We could not finish this. Try again in a few minutes."
     }
   },
   "notifications": {
@@ -3473,6 +3503,7 @@
     }
   },
   "practice": {
+    "slow": "This is taking longer than usual.",
     "nav": "Build and test month",
     "title": "Your practice company",
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
@@ -4127,5 +4158,68 @@
     "usageVerdict": "Refused",
     "usageWhy": "The {asked} more would pass the plan's limit, so none of them was counted.",
     "unreadable": "This example could not be shown."
+  },
+  "demoTools": {
+    "title": "What Seshna may do",
+    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4. The company in this demo is made up.",
+    "list": "This is a list of what your plan allows through the chat. A role that your plan keeps out of the chat, such as the auditor, is not named here. Nothing runs from this page, and no real system has been built from your plan. Parts of the code that checks these rights exist; they are not connected to a real system.",
+    "total": "Actions in your plan",
+    "assistant": "The assistant may do or prepare",
+    "people": "Only a person may do",
+    "levels": "Risk levels",
+    "level": {
+      "0": "Reads only",
+      "1": "Adds, changes or exports a record",
+      "2": "Moves stock, cancels a document or exports financial documents",
+      "3": "Writes to the books, sends goods or documents out, moves money or decides an approval",
+      "4": "Closes or reverses what was entered, or changes contact details, bank details or the plan"
+    },
+    "actions": "Actions",
+    "show": "Show",
+    "showPeople": "Only a person may do ({count})",
+    "showAll": "All actions ({count})",
+    "showLevel": "Risk {level} of 4 ({count})",
+    "shown": "Actions shown: {count}. Open one to see who may do it and who approves it.",
+    "levelOf": "Risk {level} of 4",
+    "says": {
+      "reads": "The assistant may read this for a person whose role allows it.",
+      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
+      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document.",
+      "never": "Only a person may do this. The assistant can't."
+    },
+    "roles": "Who may use it",
+    "someRoles": "Who may do one or more of its steps",
+    "approvers": "Who approves it",
+    "conditional": "when one of your approval rules applies",
+    "moves": "Its steps",
+    "person": "only a person",
+    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time.",
+    "notAsked": "Of these, the assistant's own check does not ask for that yes for {count}: connected as it is today, it would do them without it, unless it had first read a record or a document."
+  },
+  "demoSearch": {
+    "title": "Search",
+    "intro": "Search the made-up names in your practice company, in Arabic or English.",
+    "example": "Distribution",
+    "text": "Part of a name",
+    "role": "Search as",
+    "roleNote": "This role sees only what your plan allows.",
+    "send": "Search",
+    "sees": "What this role may find here",
+    "found": "Results for this role: {count}",
+    "results": "Results",
+    "nothing": "Nothing found for this role. Try another name or another role.",
+    "matched": "Found in",
+    "first": "The first {count} results. Type more of the name to narrow them."
+  },
+  "demoAccountant": {
+    "title": "For your accountant",
+    "intro": "What the plan you approved for {company} sets for your books. The company in this demo is made up.",
+    "signs": "These values come from the plan you approved, and no accountant has checked them. An accountant must check and sign a company's tax and account settings before it uses real data. In this demo nobody signs.",
+    "applies": "Applies to",
+    "when": "When",
+    "always": "Every time",
+    "steps": "Who approves, in order",
+    "later": "No answer within {hours} hours: it goes to {role}."
   }
 }

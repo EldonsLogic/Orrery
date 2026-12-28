@@ -639,7 +639,7 @@ class SimulatedFrappeDB:
                     "base_revision_hash": p[7],
                     "ddl_plan_statements": p[8],
                     "status": p[9],
-                    "outcome_json": None,
+                    "outcome_json": p[10] if len(p) > 10 else None,  # BPL-033 slice E: the door's intent names its user
                     "created_at": site.now() if "NOW(6)" in q_upper else None,
                 }
                 rec["updated_at"] = rec["created_at"]
@@ -659,6 +659,21 @@ class SimulatedFrappeDB:
                 cols = ("deployment_id", "status", "outcome_json", "site_id")
                 return [tuple(r.get(c) for c in cols) for r in tbl.values()
                         if r.get("site_id") in site_ids and r.get("doctype") == dt]
+            main = ("EVIDENCE_BASELINE", "EVIDENCE_DDL_DISPATCH", "EVIDENCE_DDL_COMPLETED")
+            if q_upper.startswith("SELECT STATUS, OUTCOME_JSON") and "ORDER BY CREATED_AT DESC" in q_upper:
+                # BPL-033 slice B: `_report_rows_newest_first` (the compare with our last write), one page of it
+                page, offset = (int(x) for x in re.search(r"LIMIT (\d+) OFFSET (\d+)", q_upper).groups())
+                rows = sorted((r for r in tbl.values() if r.get("site_id") in p and not r.get("fieldname")
+                               and r.get("status") in ("APPLIED", "ROLLED_BACK") and r.get("status") not in main),
+                              key=lambda r: (r.get("created_at") or datetime.min, r.get("deployment_id") or ""), reverse=True)
+                return [(r.get("status"), r.get("outcome_json")) for r in rows[offset:offset + page]]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS"):
+                # BPL-033 slice B: `report_named_by_adapter` (ids of the adapter's shape, `LIKE 'dep_rep_%'` without case)
+                *site_ids, like = p
+                return [(r.get("deployment_id"), r.get("outcome_json"), r.get("status")) for r in tbl.values()
+                        if r.get("site_id") in site_ids and not r.get("fieldname")
+                        and r.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED")
+                        and str(r.get("deployment_id") or "").lower().startswith(like.rstrip("%").lower())]
             if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON"):
                 # BPL-033 fix round 2: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
                 *site_ids, dt, fn = p

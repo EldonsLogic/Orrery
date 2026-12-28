@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional, Set, Union
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
@@ -26,6 +27,7 @@ except ImportError:
 from .safety_guardrails import ZONE_2_LOCKED_DOCTYPES, is_locked_doctype
 from .schema_reconciler import (
     TIMEOUT_NOT_EFFECTIVE,
+    DurableEvidenceError,
     IdempotencyConflictError,
     acquire_scoped_locks,
     begin_fresh_read_view_checked,
@@ -48,8 +50,7 @@ AUTHORIZED_REPORT_ROLES: Set[str] = {
     "System Manager",
     "Finance Director",
     "Operations Director",
-    "Sales Manager",
-}
+}  # Q-962 (both founders, option 1): not Sales Manager
 
 # DocTypes prohibited from report generation
 PROHIBITED_REPORT_DOCTYPES: Set[str] = set(ZONE_2_LOCKED_DOCTYPES).union({
@@ -372,7 +373,118 @@ _CHILD_ROW_BOOKKEEPING = frozenset({"name", "parent", "parenttype", "parentfield
                                     "modified_by", "owner", "docstatus", "doctype"})
 
 
-class ReportChangedSinceCheck(Exception):
+# BPL-033 slice E (#1120 point 5, ADR-0161 item 6): the stored outcome's keys that name a signed-in user: the user who sent
+# the door call, who started an undo, who finished one, and who tried one and was given back. Kept on record, never told:
+# an answer leaves them out and a replay of the apply key drops them all.
+USER_KEYS = ("requested_by", "revert_started_by", "reverted_by", "failed_revert", "earlier_failed_reverts")
+
+
+def signed_in_user(engine: Any) -> Optional[str]:
+    """The signed-in user of the engine's server session (``engine``: the engine module as the caller imported it), or
+    ``None`` (#979 Low 15). Never taken from the request. Whether it is a person or a service account depends on how the
+    gateway signs in (adapter README)."""
+    try:
+        user = getattr(getattr(engine, "session", None), "user", None) if engine else None
+    except Exception:
+        user = None
+    return user if isinstance(user, str) and user else None
+
+
+# BPL-033 slice F (M1 of the slice E read; both founders' answer, ADR-0161 item 2): reader names that open a report to
+# everybody (letter case and outer spaces folded). The door refuses them; an undo that puts them back says so.
+OPEN_READERS = frozenset({"all", "guest"})
+
+
+def readers_open(names: Any) -> bool:
+    """True when ``names`` (reader role names, or the engine's reader rows ``{"role": name}``) leave the report readable
+    by everybody: no reader at all, or "All" or "Guest" among them (slice F, M2 of the slice E read)."""
+    rows = names if isinstance(names, list) else []
+    folded = [(r.get("role") if isinstance(r, dict) else r) for r in rows]
+    folded = [n.strip().casefold() for n in folded if isinstance(n, str) and n.strip()]
+    return not folded or any(n in OPEN_READERS for n in folded)
+
+
+# Slice F fix round (M2 of the slice F read; both founders: "a direct call names real roles, "All" and "Guest" are
+# refused"): the door also refuses, by name, the engine's automatic roles "Desk User" (every staff member who signs in)
+# and "Administrator". These two, and the rules on blanks, doubled names, letter case and hidden characters, are our
+# strict reading of "real roles", not the founders' words.
+_DOOR_AUTOMATIC_READERS = {"desk user": "every staff member who signs in could read the report",
+                           "administrator": "a built-in role of the system, not one of your business's roles"}
+_HIDDEN_CHARACTERS = ("Cc", "Cf", "Co", "Cn", "Zl", "Zp")
+
+
+def _shown(name: str) -> str:
+    """A reader name as an answer may show it: quoted, hidden characters written as codes, at most 60 characters."""
+    out = "".join(f"\\u{ord(c):04x}" if unicodedata.category(c) in _HIDDEN_CHARACTERS
+                  or (unicodedata.category(c) == "Zs" and c != " ") else c for c in name)
+    return '"' + (out if len(out) <= 60 else out[:57] + "...") + '"'
+
+
+def _folded(name: str) -> str:
+    """A reader name compared as a person reads it: width and letter forms (NFKC), hidden characters dropped, outer
+    spaces and letter case folded."""
+    plain = "".join(c for c in unicodedata.normalize("NFKC", name) if unicodedata.category(c) not in _HIDDEN_CHARACTERS)
+    return plain.strip().casefold()
+
+
+def door_reader_refusals(roles: List[Any]) -> List[str]:
+    """Slice F (M1 of the slice E read; M2 of the slice F read): one plain phrase per reader name of a door call that is
+    refused before any lock, empty when none is: a name that is not text or is empty, blanks around it, a hidden or
+    unusual space character in it, a name given twice, "All" or "Guest" (everybody), "Desk User" or "Administrator".
+    Compared folded (`_folded`), so another width, letter case or a hidden character never passes as another name.
+    Whether each name is a role the engine holds is read under the locks (`missing_roles`)."""
+    out: List[str] = []
+    seen: Set[str] = set()
+    for role in roles:
+        if not isinstance(role, str):
+            out.append("a reader that is not a role name")
+            continue
+        folded = _folded(role)
+        if not role.strip():
+            out.append("an empty role name")
+        elif role != role.strip():
+            out.append(f"{_shown(role)} (blanks around the name)")
+        elif any(unicodedata.category(c) in _HIDDEN_CHARACTERS or (unicodedata.category(c) == "Zs" and c != " ")
+                 for c in role):
+            out.append(f"{_shown(role)} (a hidden character in the name)")
+        elif folded in OPEN_READERS:
+            out.append(f"{_shown(role)} (everybody could read the report)")
+        elif folded in _DOOR_AUTOMATIC_READERS:
+            out.append(f"{_shown(role)} ({_DOOR_AUTOMATIC_READERS[folded]})")
+        elif folded in seen:
+            out.append(f"{_shown(role)} (named twice)")
+        seen.add(folded)
+    return out
+
+
+def _reader_refusal(deployment_id: str, doctype: str, report_name: Any, start_time: float, why: List[str],
+                    stage: str) -> Dict[str, Any]:
+    """The door's answer to reader names it refuses: each named, in plain words; nothing was written."""
+    return {
+        "deployment_id": deployment_id,
+        "status": "REJECTED",
+        "success": False,
+        "stage": stage,
+        "disposition": "INVALID_REPORT_DEFINITION",
+        "reason_code": "invalid_report_definition",
+        "reason": ("A report can be shared only with roles of your own business, each named once. Not allowed: "
+                   + "; ".join(why) + ". Nothing was written."),
+        "doctype": doctype,
+        "report_name": report_name,
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
+
+
+def _untold(outcome: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in outcome.items() if k not in USER_KEYS}
+
+
+class ReportWriteNotStarted(Exception):
+    """A guarded report write stopped before it wrote anything: its locking read failed, timed out or deadlocked, or
+    (`ReportChangedSinceCheck`) found another row. Raised only before the write (slice D2, #979 M1)."""
+
+
+class ReportChangedSinceCheck(ReportWriteNotStarted):
     """The report is no longer the row the revert checked (or it went away): nothing was written."""
 
 
@@ -524,6 +636,35 @@ def execute_report_deployment(
             "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
         }
 
+    # BPL-033 slice E (#1120 point 4): the direct endpoint never makes or changes a report everybody can read. Its roles
+    # left out (the definition's default is "All"), empty or blank (the engine opens a report with no reader to all) are
+    # refused before any lock or intent, for a new report as for an update, as the plan path refuses a report with none.
+    door = kwargs.get("refuse_unowned_report") is True
+    if door and not ("roles" in rd.model_fields_set and any(isinstance(r, str) and r.strip() for r in rd.roles)):
+        logger.warning("report deployment %s refused before any lock: no reader role (%s)", deployment_id, doctype)
+        return {
+            "deployment_id": deployment_id,
+            "status": "REJECTED",
+            "success": False,
+            "stage": "VALIDATE",
+            "disposition": "INVALID_REPORT_DEFINITION",
+            "reason_code": "invalid_report_definition",
+            "reason": "The report definition names no reader role; nothing was written.",
+            "doctype": doctype,
+            "report_name": rd.report_name,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
+    # Slice F (M1 of the slice E read; the partner's answer, ADR-0161 item 2): each reader is named once and exactly;
+    # "All", "Guest", blanks around a name or a doubled name are refused before any lock, a change too.
+    # Slice F fix round (M2 of the slice F read): "Desk User", "Administrator" and a hidden character too, each by name.
+    refused_readers = door_reader_refusals(list(rd.roles)) if door else []
+    if refused_readers:
+        logger.warning("report deployment %s refused before any lock: %d reader name(s) not allowed (%s)",
+                       deployment_id, len(refused_readers), doctype)
+        return _reader_refusal(deployment_id, doctype, rd.report_name, start_time, refused_readers, "VALIDATE")
+    # Slice E (#1120 point 5): every outcome the door stores after its intent names the signed-in user; answers do not.
+    requested_by = {"requested_by": signed_in_user(frappe)} if door else {}
+
     # Step 3: Site-scoped idempotency lock, then the target lock (both <= 64 chars, §7.2), a fresh read view
     # after them, and a lookup that fails blocks (CE-SEC-011: the single-field path's discipline).
     lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
@@ -569,9 +710,32 @@ def execute_report_deployment(
                 raise IdempotencyConflictError(
                     f"IDEMPOTENCY_CONFLICT: Key '{idempotency_key}' was already used with a different payload."
                 )
-            cached_outcome = dict(existing["outcome"])
+            # no user is told to a retry: the door's, nor a later revert's (#979 Low 15, #1127 round 2 N1, slice E)
+            cached_outcome = _untold(dict(existing["outcome"]))
             cached_outcome["execution_time_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
             return cached_outcome
+
+        # Slice F fix round (M2 of the slice F read; both founders: "a direct call names real roles"): under the locks,
+        # before any intent, each reader must be a role the engine holds under exactly that name (`missing_roles`: the
+        # stored name read back, compared exactly, so a name the database matches in another width or case is refused).
+        # A missing or failed read refuses (`engine_unavailable`); nothing is written either way.
+        if door:
+            missing_roles = getattr(db, "missing_roles", None)
+            try:
+                if not callable(missing_roles):
+                    raise LookupError("the adapter has no role lookup")
+                missing = missing_roles(list(rd.roles))
+                if not isinstance(missing, list) or not all(isinstance(m, str) and m in rd.roles for m in missing):
+                    raise LookupError("the role lookup gave no clear answer")
+            except Exception:
+                logger.exception("the role lookup failed for %s", deployment_id)
+                return engine_refusal(blocked_response("reader role"), deployment_id, "ENGINE_UNAVAILABLE", start_time,
+                                      doctype=doctype)
+            if missing:
+                logger.warning("report deployment %s refused before any write: %d reader role(s) not held (%s)",
+                               deployment_id, len(missing), doctype)
+                return _reader_refusal(deployment_id, doctype, rd.report_name, start_time,
+                                       [f"{_shown(m)} (no such role in your business)" for m in missing], "INSPECT")
 
         # Step 4.5: Target DocType recovery state gate (§8.1)
         try:
@@ -624,6 +788,19 @@ def execute_report_deployment(
                 adapter_report = by_adapter(site_id, asked)
                 if adapter_report is not True and adapter_report is not False:
                     raise LookupError("the adapter-deployment lookup gave no clear answer")
+                # ADR-0161 (slice D, must-close): a plan's report step held with no report named may be this report
+                # on another record type, past the hold check above; refused while one exists on the site.
+                unnamed = adapter_report or db.adapter_report_held_unnamed(site_id)
+                if unnamed is not True and unnamed is not False:
+                    raise LookupError("the held plan step lookup gave no clear answer")
+            except DurableEvidenceError:
+                # slice D: a stored record that cannot be read (one plan row of the site) refuses every call until
+                # it is repaired; the text says so, and that sending the call again will not help.
+                logger.exception("a deployment record of the site cannot be read (%s)", deployment_id)
+                return engine_refusal({**blocked_response("report ownership"), "reason": (
+                    "A stored deployment record of this site cannot be read; the engine owner must repair it. Sending "
+                    "the call again will not help. Nothing was written.")},
+                    deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
             except Exception:
                 logger.exception("the adapter-deployment lookup failed for %s", deployment_id)
                 return engine_refusal(blocked_response("report ownership"), deployment_id, "ENGINE_UNAVAILABLE",
@@ -640,6 +817,22 @@ def execute_report_deployment(
                     "reason_code": "report_plan_only",
                     "reason": ("This report was made or changed through a plan; change it through a new plan and its "
                                "approval. Nothing was written."),
+                    "doctype": doctype,
+                    "report_name": rd.report_name,
+                    "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+            if unnamed is True:
+                logger.warning("report deployment %s refused before any write: recovery_hold (%s)", deployment_id,
+                               doctype)
+                return {
+                    "deployment_id": deployment_id,
+                    "status": "REJECTED",
+                    "success": False,
+                    "stage": "INSPECT",
+                    "disposition": "PLAN_REPORT_STEP_HELD",
+                    "reason_code": "recovery_hold",
+                    "reason": ("A report step of a plan on this site is in progress or held and its record names no "
+                               "report; nothing was written. Try again when it has finished or been recovered."),
                     "doctype": doctype,
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
@@ -756,7 +949,11 @@ def execute_report_deployment(
             return engine_refusal(TIMEOUT_NOT_EFFECTIVE, deployment_id, "LOCK_TIMEOUT_NOT_EFFECTIVE", start_time,
                                   doctype=doctype)
 
-        # Fail-closed prepare audit
+        # Fail-closed prepare audit. Slice E: the door's intent row names its user (`_insert_audit_row`; in memory the
+        # record keeps it), so a crash or a lost final record before its outcome still says who.
+        if requested_by.get("requested_by"):
+            prepare_record["requested_by"] = requested_by["requested_by"]
+            db.intent_requested_by = requested_by["requested_by"]
         try:
             db.persist_prepare_and_audit_intent(prepare_record)
         except Exception:
@@ -859,10 +1056,12 @@ def execute_report_deployment(
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
                 }
                 try:
-                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash, "outcome": outcome})
+                    db.persist_final_outcome_and_audit(deployment_id, {"payload_hash": payload_hash,
+                                                                       "outcome": {**outcome, **requested_by}})
                 except Exception:
                     logger.exception("finalization of %s failed after a refused write", deployment_id)
-                    outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+                    outcome = _untold(hold_failed_finalization(db, deployment_id, payload_hash,
+                                                               {**outcome, **requested_by}))
                 return outcome
 
         # Step 7: Create or update Report document
@@ -945,13 +1144,16 @@ def execute_report_deployment(
         try:
             db.persist_final_outcome_and_audit(
                 deployment_id,
-                {"payload_hash": payload_hash, "outcome": outcome, "baseline_snapshot": baseline_snapshot},
+                {"payload_hash": payload_hash, "outcome": {**outcome, **requested_by},
+                 "baseline_snapshot": baseline_snapshot},
             )
         except Exception:
             logger.exception("finalization of %s failed after the apply ran", deployment_id)
-            outcome = hold_failed_finalization(db, deployment_id, payload_hash, outcome)
+            outcome = _untold(hold_failed_finalization(db, deployment_id, payload_hash, {**outcome, **requested_by}))
 
         return outcome
 
     finally:
+        if requested_by.get("requested_by"):
+            db.intent_requested_by = None
         release_scoped_locks(db, held)

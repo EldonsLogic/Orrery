@@ -375,7 +375,8 @@ class WriteTests(SpoolTestCase):
         self.assert_failed_closed(s, "open_row_absent:nope")
 
     def test_commit_io_error_fails_closed(self) -> None:
-        """F7: an I/O error raised by COMMIT itself fails the file closed; TX1 then never reaches its handler."""
+        """GLB-T76 (F7): an I/O error raised by COMMIT itself fails the file closed and writes the `.failed` marker
+        (`assert_failed_closed`); TX1 raises, so it never reaches its handler."""
         s = self.start()
         real = s._conn
 

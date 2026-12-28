@@ -1344,10 +1344,16 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 v4["reports"].append({**copy.deepcopy(next(r for r in v4["reports"] if r["id"] == "receivables_aging")), "id": rid})
                 fwd = compile_revision(v4, self.bp)
                 self.assertEqual([(s["kind"], s["pointer"]) for s in fwd["steps"]], [("report.upsert", f"/reports/{rid}")])
-                out = self._run(fwd, f"idemp_bpl027_c245_hand_report_{rid}", self.FWD_APPROVALS)
-                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                # BPL-033 slice B: refused at plan now (it was refused at the write, then compensated)
+                plan = self.plan(fwd)
+                blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
+                self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "protected_subject")]), plan)
+                res = self.call("apply", {"idempotencyKey": f"idemp_bpl027_c245_hand_report_{rid}", "artifact": fwd,
+                                          "planToken": plan["planToken"], "approvals": self.FWD_APPROVALS})
+                self.assertTrue(res["ok"], res)
+                out = res["result"]
+                self.assertEqual((out["status"], out["site"]["state"]), ("rejected", "ready"), out)
                 self.assertEqual((out["error"]["code"], out["error"].get("details")), ("plan_rejected", {"stepSeq": 1, "reasonCode": "protected_subject"}), out)
-                self.assertEqual(out["exportHash"], self.state["applied"]["exportHash"])
                 self.assertEqual(engine_rows(), before, "a refused report changed the engine")
                 with site_db() as f:
                     self.assertEqual(f.get_doc("Report", rid).as_dict(), held)
@@ -2162,7 +2168,7 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
            door refuses (`report_not_ours`, the stored name is not the asked one) and writes nothing;
         2. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (the door asks with the stored
            name, ADR-0161 Low 6) and left as it was;
-        3. GAP for slice D: once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
+        3. KNOWN GAP, still open after slice D (ADR-0161 "Not covered", accents): once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
            door makes it (APPLIED), where ADR-0161 refuses a deleted plan report "for a new name too"; `MY_ORDERS ` (case
            and spaces) is refused. `my_orders` is put back at the end."""
         self.need("applied")
@@ -2193,7 +2199,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             folded = self._direct_apply(["Accounts User"], rid="MY_ORDERS ", doctype=doctype)
             self.assertEqual((folded["status"], folded.get("reason_code")), ("REJECTED", "report_plan_only"), folded)
             made = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
-            self.assertEqual(made["status"], "APPLIED", made)  # GAP (slice D): should be report_plan_only
+            self.assertEqual(made["status"], "APPLIED", f"KNOWN GAP BPL-033 (ADR-0161 Not covered, accents): ADR-0161 "
+                             f"refuses this (report_plan_only); if it now does, update this test: {made}")
             with site_db() as f:
                 self.assertEqual(f.db.exists("Report", "my_orders"), "my_ord\u00e9rs")
         finally:
@@ -2212,6 +2219,64 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             self.assertEqual((back.ref_doctype, json.loads(back.json), sorted(r.role for r in back.roles), int(back.disabled)),
                              (doctype, json.loads(plan_report["json"]), sorted(r["role"] for r in plan_report["roles"]),
                               int(plan_report["disabled"])))
+
+    def test_24_a_plan_never_writes_over_a_person_s_change_of_our_report_and_our_disable_is_stamped(self) -> None:
+        """BPL-033 slice B (Q-960 option 1) on the real engine: a person adds a reader to our report; the next plan of it
+        is blocked (`protected_subject`), the engine rows unchanged. Once the person takes
+        the change back, a plan that removes the report applies (`report.disable`, which now writes its own deployment
+        row), and its rollback (the report put back) is not read as a person's change: the real engine row after the
+        switch-off equals the stamp. The engine rows end as they began."""
+        self.need("applied")
+        before, rid = engine_rows(), self.REPORT
+        v3 = next_revision(self.bp)
+        next(r for r in v3["reports"] if r["id"] == rid)["visibleToRoles"].remove("auditor")
+        update = compile_revision(v3, self.bp)
+        with site_db() as f:  # a person adds a reader by hand
+            rep = f.get_doc("Report", rid)
+            rep.append("roles", {"role": "Sales User"})
+            rep.save(ignore_permissions=True)
+            f.db.commit()
+        held = engine_rows()
+        try:
+            plan = self.plan(update)
+            self.assertEqual([s["kind"] for s in update["steps"]], ["report.upsert"])
+            blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
+            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "protected_subject")]), plan)
+            self.assertEqual(engine_rows(), held, "the person's reader was written over")
+        finally:
+            with site_db() as f:  # the person takes the change back
+                rep = f.get_doc("Report", rid)
+                rep.set("roles", [r for r in rep.roles if r.role != "Sales User"])
+                rep.save(ignore_permissions=True)
+                f.db.commit()
+        removal = next_revision(self.bp)
+        removal["reports"] = [r for r in removal["reports"] if r["id"] != rid]
+        for role in removal["roles"]:  # the roles' home views name it too (BP-REF-001)
+            home = role.get("homeView")
+            if isinstance(home, dict) and isinstance(home.get("reports"), list):
+                home["reports"] = [x for x in home["reports"] if x != rid]
+        fwd = compile_revision(removal, self.bp)
+        # the roles whose home view named it are upserted too; the report's only step is the disable
+        self.assertEqual([s["kind"] for s in fwd["steps"] if s["kind"].startswith("report.")], ["report.disable"])
+        stamps = self._report_deployments(rid)
+
+        from change_engine.adapter.frappe_backend import _FieldDeploymentAdapter
+
+        def failed_update(dep, name, disabled=1):  # #1115 M1: the one UPDATE raises before it reaches the engine
+            raise RuntimeError("lock wait timeout")
+
+        with mock.patch.object(_FieldDeploymentAdapter, "set_report_disabled", failed_update):
+            out = self._run(fwd, "idemp_bpl033b_bench_disable_fails", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], out["site"]["state"], self._report_row()[3]), ("compensated", "ready", 0), out)
+        failed = [s for d, s in self._report_deployments(rid).items() if d not in stamps]
+        self.assertEqual(failed, ["FAILED_CLEAN"], "nothing was written, yet a hold was left")
+        stamps = self._report_deployments(rid)
+        out = self._run(fwd, "idemp_bpl033b_bench_disable", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], self._report_row()[3]), ("applied", 1), out)
+        new = {d: s for d, s in self._report_deployments(rid).items() if d not in stamps}
+        self.assertEqual(list(new.values()), ["APPLIED"], "the disable wrote no deployment row")
+        self._rollback(fwd, "idemp_bpl033b_bench_disable_back")
+        self.assertEqual(engine_rows(), before)
 
 
 if __name__ == "__main__":

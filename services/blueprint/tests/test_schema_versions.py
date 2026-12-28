@@ -31,7 +31,7 @@ def _with(case):
 
 
 def test_the_registry_knows_every_version_and_the_current_one():
-    assert versions.known_versions() == ("0.1.0", "0.16.0") and versions.current_version() == "0.16.0"
+    assert versions.known_versions() == ("0.1.0", "0.17.0") and versions.current_version() == "0.17.0"
     assert versions.current_version() == _load(C / "blueprint.schema.json")["version"]
 
 
@@ -45,8 +45,8 @@ def test_todays_samples_are_read_under_the_version_they_name(path):
 def test_the_schema_is_picked_by_the_document_never_by_trying_one():
     """The same content under each version gives the same findings, each against its own schema file."""
     old, new = _load(SAMPLES[2]), _load(SAMPLES[2])
-    new["meta"]["schemaVersion"] = "0.16.0"
-    assert load_schema(None, old)["$id"].endswith(":0.15.0") and load_schema(None, new)["$id"].endswith(":0.16.0")
+    new["meta"]["schemaVersion"] = "0.17.0"
+    assert load_schema(None, old)["$id"].endswith(":0.16.0") and load_schema(None, new)["$id"].endswith(":0.17.0")
     assert validate(old) == validate(new)
     for doc in (old, new):
         doc["meta"]["revision"] = 0
@@ -61,7 +61,7 @@ def test_a_bad_version_is_the_one_error_and_names_the_field_and_the_fix(case):
     (issue,) = validate(doc).errors
     assert (issue.code, issue.path) == (CODES[case["kind"]], "/meta/schemaVersion")
     assert issue.message.startswith("meta.schemaVersion ") and doc == before
-    fix = "Open it with the release that wrote it" if case["kind"] == "newer" else "0.1.0 or 0.16.0"
+    fix = "Open it with the release that wrote it" if case["kind"] == "newer" else "0.1.0 or 0.17.0"
     assert fix in issue.message
     with pytest.raises(versions.VersionRefused) as e:
         versions.schema_of(doc)
@@ -116,8 +116,8 @@ def _moved_out(named):
 BROKEN = {
     **{f"{x} leads out of the folder": _moved_out(x) for x in ("a relative path", "an absolute path", "a link")},
     "an older schema file was edited": _edit("blueprint-versions/blueprint-0.1.0.schema.json", '"title"', '"title" '),
-    "the current file has another version": _edit("blueprint.schema.json", '"version": "0.16.0"', '"version": "0.17.0"'),
-    "the current file accepts another version": _edit("blueprint.schema.json", '"const": "0.16.0"', '"const": "0.1.0"'),
+    "the current file has another version": _edit("blueprint.schema.json", '"version": "0.17.0"', '"version": "0.18.0"'),
+    "the current file accepts another version": _edit("blueprint.schema.json", '"const": "0.17.0"', '"const": "0.1.0"'),
     "the order is wrong": lambda rows, _: rows.reverse(),
     "a version is listed twice": lambda rows, _: rows.insert(0, dict(rows[0])),
     "an older row has no sha256": lambda rows, _: rows[0].pop("sha256"),
@@ -127,7 +127,7 @@ BROKEN = {
 
 
 def test_the_copied_registry_loads_unchanged(tmp_path):
-    assert list(versions.load_versions(str(_registry(tmp_path, lambda rows, _: None)))) == ["0.1.0", "0.16.0"]
+    assert list(versions.load_versions(str(_registry(tmp_path, lambda rows, _: None)))) == ["0.1.0", "0.17.0"]
 
 
 @pytest.mark.parametrize("name", BROKEN)

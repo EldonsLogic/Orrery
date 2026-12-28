@@ -259,7 +259,8 @@ def test_only_the_migrate_package_and_tests_name_the_grant():
 # something else.
 _MAY_MIGRATE = ["services/blueprint/migrate/__init__.py", "services/blueprint/migrate/__main__.py",
                 "services/control-plane/blueprintmigration/__init__.py",
-                "services/control-plane/blueprintmigration/service.py"]
+                "services/control-plane/blueprintmigration/service.py",
+                "services/control-plane/blueprintmigration/stepup.py"]  # names the service in its docstring, calls nothing
 _BY_TEXT = re.compile(r"blueprintmigration|MigrationGrantService|migrate_stored|blueprint/migrate\b"
                       r"|\bmigrate/__main__"
                       r"|-m[\"',\s]+(?:[\w.]+\.)?migrate\b"

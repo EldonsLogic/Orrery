@@ -22,7 +22,7 @@ These are independent. A schema migration changes the encoding of a document, no
 - Each hop returns a change list (JSON pointer, add, remove or replace, before and after) so a reviewer can see exactly what moved.
 - Migrating a document already at the target runs no step (idempotent) and returns a copy, after the same check by the whole validator.
 - The document is checked against the schema of its own version before the first step and after every step; the result also passes the whole validator. A document that fails, or a version without a schema, is refused (`MIG-VALID-001`); no partial output.
-- Today there is one step, 0.1.0 to 0.16.0, and it changes the label only: every Blueprint carried 0.1.0 while the contract file went on to 0.15.0.
+- Today there is one step, 0.1.0 to 0.17.0, and it changes the label only: every Blueprint carried 0.1.0 while the contract file went on to 0.16.0.
 
 ### Revision decision
 A migration does not bump `meta.revision`. The revision counts approved business changes; a re-encoding is not one, and bumping it would make the diff between revisions show a change nobody decided. The cost is that two byte-different documents can share a revision, so anything that needs to detect the difference compares `schemaVersion` as well as the revision. ADR-0057 confirms this (Q-86); a control-plane migration marker can be added later without changing the rule.
@@ -46,7 +46,7 @@ One PR contains all of: the schema and its `version`; the validator update; a re
 
 - Diff ([blueprint diff](../../services/blueprint/README.md)): diffs are between revisions of one schema version. Migrate both sides to the same version first, then diff; a diff across schema versions, or with a version on one side only, is refused (`BPD-INPUT-004`) rather than guessed. A migration does not create a diff entry in the change engine's history.
 - Compiler: consumers pin the schema versions they support and the control plane refuses to route a Blueprint to a compiler that does not support its `schemaVersion` (contracts/README.md, rule 7). The platform migrates a draft before compiling; the compiler never migrates on its own.
-- Validator and every other reader: the schema is the one the document's `meta.schemaVersion` names (`versions.schema_of`, Q-89). A missing, malformed, unknown or newer version is refused (`BP-VER-001` to `BP-VER-003`). Production paths accept only the current version once the templates, the samples and the way of a live plan are ready (ADR-0144, point 1; Eldon's side yes on the general word, partner pending).
+- Validator and every other reader: the schema is the one the document's `meta.schemaVersion` names (`versions.schema_of`, Q-89). A missing, malformed, unknown or newer version is refused (`BP-VER-001` to `BP-VER-003`). Production paths accept only the current version once the templates, the samples and the way of a live plan are ready (ADR-0144, point 1; both founders yes).
 - Events: a migration performed by the platform is an audited action. The event type for it is not defined yet.
 
 ## Not covered

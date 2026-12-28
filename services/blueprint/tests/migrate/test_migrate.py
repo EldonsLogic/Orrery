@@ -152,7 +152,7 @@ def test_cli(tmp_path, capsys):
     f.write_text(json.dumps(FIXTURE))
     assert main([str(f)]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["ok"] and [(s["from"], s["to"]) for s in out["steps"]] == [("0.1.0", "0.16.0")] and out["to"] == "0.16.0"
+    assert out["ok"] and [(s["from"], s["to"]) for s in out["steps"]] == [("0.1.0", "0.17.0")] and out["to"] == "0.17.0"
     assert main([str(f), "--to", "9.9.9"]) == 1
     assert json.loads(capsys.readouterr().out)["errors"][0]["code"] == "MIG-VER-003"
     assert main([str(tmp_path / "missing.json")]) == 1

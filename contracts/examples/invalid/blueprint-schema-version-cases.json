@@ -9,14 +9,14 @@
     { "name": "empty", "set": { "/meta/schemaVersion": "" }, "kind": "malformed" },
     { "name": "two-parts", "set": { "/meta/schemaVersion": "0.1" }, "kind": "malformed" },
     { "name": "prefix", "set": { "/meta/schemaVersion": "v0.1.0" }, "kind": "malformed" },
-    { "name": "pre-release", "set": { "/meta/schemaVersion": "0.16.0-rc1" }, "kind": "malformed" },
+    { "name": "pre-release", "set": { "/meta/schemaVersion": "0.17.0-rc1" }, "kind": "malformed" },
     { "name": "leading-zero", "set": { "/meta/schemaVersion": "00.1.0" }, "kind": "malformed" },
     { "name": "trailing-newline", "set": { "/meta/schemaVersion": "0.1.0\n" }, "kind": "malformed" },
     { "name": "arabic-digit", "set": { "/meta/schemaVersion": "0.١.0" }, "kind": "malformed" },
     { "name": "too-long", "set": { "/meta/schemaVersion": "0.1.000000000000000000000000000000000000001" }, "kind": "malformed" },
-    { "name": "contract-version-no-document-had", "set": { "/meta/schemaVersion": "0.15.0" }, "kind": "unknown" },
+    { "name": "contract-version-no-document-had", "set": { "/meta/schemaVersion": "0.16.0" }, "kind": "unknown" },
     { "name": "never-existed", "set": { "/meta/schemaVersion": "0.1.1" }, "kind": "unknown" },
-    { "name": "next-minor", "set": { "/meta/schemaVersion": "0.17.0" }, "kind": "newer" },
+    { "name": "next-minor", "set": { "/meta/schemaVersion": "0.18.0" }, "kind": "newer" },
     { "name": "next-major", "set": { "/meta/schemaVersion": "1.0.0" }, "kind": "newer" }
   ]
 }

@@ -56,9 +56,9 @@ def test_a_plan_the_machine_recorded_cannot_be_approved_after_a_migration_yet(st
     w.to(state)
     old = copy.deepcopy(w.bps.d[(T, BP)])
     old["meta"]["buildState"] = state
-    grant = None if state == "draft" else OperatorGrant("op_1", True, "aud_1", BP, 3, "0.16.0")
+    grant = None if state == "draft" else OperatorGrant("op_1", True, "aud_1", BP, 3, "0.17.0")
     r = migrate(old, validate_result=False, allow_non_draft=grant, grant_verifier=lambda g: True)  # the real chain
-    assert r.ok and r.to_version == "0.16.0" and r.blueprint["meta"]["revision"] == 3
+    assert r.ok and r.to_version == "0.17.0" and r.blueprint["meta"]["revision"] == 3
     if state == "owner_approved":
         w.m.roll_back("owner", **w.args(to_state="draft", reason="content_changed"))
     w.bps.d[(T, BP)] = r.blueprint
@@ -75,7 +75,7 @@ def test_a_plan_the_machine_never_recorded_is_created_and_approved_after_a_migra
     plan = w.bps.d[(T, BP)]
     plan["meta"]["schemaVersion"] = "0.1.0"
     r = migrate(plan, validate_result=False)  # the real chain
-    assert r.ok and r.to_version == "0.16.0"
+    assert r.ok and r.to_version == "0.17.0"
     w.bps.d[(T, BP)] = r.blueprint
     w.to("draft")
     w.approve()

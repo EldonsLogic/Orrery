@@ -1,6 +1,6 @@
 {
   "$schema": "../blueprint.schema.json",
-  "meta": { "id": "example-current-001", "schemaVersion": "0.16.0", "revision": 1, "locales": ["ar", "en"], "defaultLocale": "ar", "buildState": "draft" },
+  "meta": { "id": "example-current-001", "schemaVersion": "0.17.0", "revision": 1, "locales": ["ar", "en"], "defaultLocale": "ar", "buildState": "draft" },
   "company": {
     "legalName": { "ar": "شركة المثال للتجارة", "en": "Example Trading Co." },
     "country": "SA",

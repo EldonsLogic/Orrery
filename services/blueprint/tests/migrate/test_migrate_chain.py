@@ -58,7 +58,7 @@ def test_an_old_sample_moves_to_the_current_version_and_only_its_label_changes(p
     r = migrate(json.loads(text))
     assert r.ok and r.blueprint == json.loads(text.replace(OLD, f'"schemaVersion": "{CURRENT_SCHEMA_VERSION}"'))
     (step,) = r.steps
-    assert step.changes == ({"path": "/meta/schemaVersion", "op": "replace", "before": "0.1.0", "after": "0.16.0"},)
+    assert step.changes == ({"path": "/meta/schemaVersion", "op": "replace", "before": "0.1.0", "after": "0.17.0"},)
     again = migrate(r.blueprint)
     assert again.noop and again.blueprint == r.blueprint
     assert path.read_text(encoding="utf-8") == text
@@ -74,7 +74,7 @@ def test_the_smallest_old_document_gains_no_field():
 # ---- a step is checked before and after ------------------------------------------------------------------------
 def _reg(fn=lambda d: d):
     reg = Registry(known=versions.known_versions())
-    reg.register("0.1.0", "0.16.0")(fn)
+    reg.register("0.1.0", "0.17.0")(fn)
     return reg
 
 
@@ -94,7 +94,7 @@ def test_a_step_whose_result_breaks_the_next_schema_is_refused(spoil):
         return d
     doc = _load()
     r = _refused(migrate(doc, registry=_reg(bad)), "MIG-VALID-001", doc, _load())
-    assert all("0.1.0->0.16.0" in i.message for i in r.errors)
+    assert all("0.1.0->0.17.0" in i.message for i in r.errors)
 
 
 def _unknown_entity(d):
@@ -133,7 +133,7 @@ def test_a_middle_step_is_checked_too(monkeypatch):
     middle = copy.deepcopy(versions.schema_of(_load()))
     middle["$defs"]["meta"]["properties"]["schemaVersion"] = {"const": "0.2.0"}
     old, new = versions.load_versions().values()
-    monkeypatch.setattr(versions, "load_versions", lambda path=None: {"0.1.0": old, "0.2.0": middle, "0.16.0": new})
+    monkeypatch.setattr(versions, "load_versions", lambda path=None: {"0.1.0": old, "0.2.0": middle, "0.17.0": new})
     reg, ran = Registry(known=("0.1.0",)), []
 
     @reg.register("0.1.0", "0.2.0")
@@ -141,7 +141,7 @@ def test_a_middle_step_is_checked_too(monkeypatch):
         d["x_wrong"] = True
         return d
 
-    @reg.register("0.2.0", "0.16.0")
+    @reg.register("0.2.0", "0.17.0")
     def two(d):
         ran.append(1)
         d.pop("x_wrong", None)
@@ -162,7 +162,7 @@ def test_a_step_to_a_version_without_a_schema_is_refused():
 def test_a_middle_version_without_a_schema_is_refused_before_the_next_step():
     reg, ran = Registry(known=("0.1.0",)), []
     reg.register("0.1.0", "0.2.0")(lambda d: d)
-    reg.register("0.2.0", "0.16.0")(lambda d: ran.append(1) or d)
+    reg.register("0.2.0", "0.17.0")(lambda d: ran.append(1) or d)
     doc = _load()
     r = _refused(migrate(doc, registry=reg), "MIG-VALID-001", doc, _load())
     assert ran == [] and r.errors[0].path == "/meta/schemaVersion" and "0.1.0->0.2.0" in r.errors[0].message
@@ -171,7 +171,7 @@ def test_a_middle_version_without_a_schema_is_refused_before_the_next_step():
 def test_a_missing_step_refuses_and_says_where_the_chain_stops():
     doc = _load()
     r = _refused(migrate(doc, registry=Registry(known=versions.known_versions())), "MIG-PATH-001", doc, _load())
-    assert r.errors[0].message == "no registered path from 0.1.0 to 0.16.0 (stops at 0.1.0)"
+    assert r.errors[0].message == "no registered path from 0.1.0 to 0.17.0 (stops at 0.1.0)"
 
 
 def test_a_loop_is_refused():
@@ -289,8 +289,8 @@ def test_random_documents_lose_and_gain_nothing():
             assert r.blueprint is None and set(_codes(r)) == {"MIG-VALID-001"}
             refused += 1
             continue
-        assert r.blueprint["meta"].pop("schemaVersion") == "0.16.0"
-        r.blueprint["meta"]["schemaVersion"] = "0.16.0"
+        assert r.blueprint["meta"].pop("schemaVersion") == "0.17.0"
+        r.blueprint["meta"]["schemaVersion"] = "0.17.0"
         back = copy.deepcopy(r.blueprint)
         back["meta"] = {k: "0.1.0" if k == "schemaVersion" else back["meta"][k] for k in doc["meta"]}
         assert json.dumps(back, ensure_ascii=False) == text

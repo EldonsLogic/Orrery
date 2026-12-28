@@ -335,7 +335,7 @@ def test_no_model_or_network_imports():
         assert bad not in src
 
 
-@pytest.mark.parametrize("version", ["0.15.0", "0.17.0", "x", None])
+@pytest.mark.parametrize("version", ["0.16.0", "0.18.0", "x", None])
 def test_a_draft_in_a_version_we_do_not_know_is_refused_with_the_field(version):
     """The schema is the one the draft names (BPL-047, ADR-0144)."""
     d = draft()
@@ -344,5 +344,5 @@ def test_a_draft_in_a_version_we_do_not_know_is_refused_with_the_field(version):
         TemplateFlow(d, clock=lambda: "2026-01-01T00:00:00Z")
     assert (e.value.code, e.value.pointer) == ("TFL-SCHEMA-001", "/meta/schemaVersion")
     assert e.value.detail.startswith("meta.schemaVersion ")
-    d["meta"]["schemaVersion"] = "0.16.0"
+    d["meta"]["schemaVersion"] = "0.17.0"
     assert TemplateFlow(d, clock=lambda: "2026-01-01T00:00:00Z").draft == d

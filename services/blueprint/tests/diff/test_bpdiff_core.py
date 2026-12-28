@@ -272,7 +272,7 @@ def test_public_api():
 def test_revisions_in_different_schema_versions_are_refused_both_ways():
     """A migrated document against its old self would show a change nobody decided (ADR-0144)."""
     old, new = h.base(), h.base()
-    new["meta"]["schemaVersion"] = "0.16.0"
+    new["meta"]["schemaVersion"] = "0.17.0"
     for a, b in ((old, new), (new, old)):
         with pytest.raises(bpdiff.BpdError) as e:
             bpdiff.diff(a, b)

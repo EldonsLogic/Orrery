@@ -14,7 +14,7 @@ CURRENT = json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"))
 CASES = json.loads((C / "examples" / "invalid" / "blueprint-schema-version-cases.json").read_text(encoding="utf-8"))
 SAMPLES = sorted((C / "examples").glob("blueprint-*.json"))
 # The current version and the hash of its shape (_shape_hash).
-CURRENT_SHAPE = ("0.16.0", "218bf049bd42fbed5e598cbe7f82a37dcd1bb0dc712d194b941ded57c8c43b2f")
+CURRENT_SHAPE = ("0.17.0", "1f1200658e595854ef15bb36a5847aa68afbcd4eef3f5931fca7125e27b6a5f7")
 
 
 def _schema(row):
@@ -93,11 +93,11 @@ def test_the_shape_hash_sees_a_change_of_shape_and_no_change_of_wording(change, 
     assert (_shape_hash(schema) != _shape_hash(CURRENT)) is seen
 
 
-def test_0_16_0_changes_only_the_version_label():
-    """Why the step from 0.1.0 to 0.16.0 changes no content. The two files are read by version, so this stays true
+def test_0_17_0_changes_only_the_version_label():
+    """Why the step from 0.1.0 to 0.17.0 changes no content. The two files are read by version, so this stays true
     when a later version becomes current. Wording may differ: the current file may still get other words."""
-    old, new = (_schema(next(r for r in ROWS if r["schemaVersion"] == v)) for v in ("0.1.0", "0.16.0"))
-    assert old["version"] == "0.15.0" and new["version"] == "0.16.0"
+    old, new = (_schema(next(r for r in ROWS if r["schemaVersion"] == v)) for v in ("0.1.0", "0.17.0"))
+    assert old["version"] == "0.16.0" and new["version"] == "0.17.0"
     for s in (old, new):
         s["$id"] = s["version"] = None
         s["$defs"]["meta"]["properties"]["schemaVersion"] = None

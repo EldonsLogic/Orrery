@@ -7,7 +7,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.16.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.17.0 |
 | - | Blueprint schema versions: every value `meta.schemaVersion` can have and its schema file, older ones in `blueprint-versions/` (ADR-0144 Proposed; negative examples `examples/invalid/blueprint-schema-version-cases.json`, tests `tests/test_blueprint_versions.py`) | [blueprint-versions.json](blueprint-versions.json) | 0.1.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.9.0 |

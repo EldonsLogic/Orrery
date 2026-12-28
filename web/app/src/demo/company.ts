@@ -53,6 +53,10 @@ export async function ask<T>(path: string, init: RequestInit, read: (body: unkno
 export const readCompany = <T>(part: Part, sound: (body: unknown) => boolean, signal?: AbortSignal) =>
   ask(`/v1/demo/${part}`, { signal }, (body) => (sound(body) ? (body as T) : undefined));
 
+/** The name on the approved plan, for the line above the pages of the practice company. */
+export const readName = (signal?: AbortSignal) =>
+  ask('/v1/demo/company', { signal }, (body) => (record(body) && text(body.company) ? body.company : undefined));
+
 /** Approves items that wait. The pages read their figures again afterwards; asking twice for the same item changes nothing. */
 export const approveItems = (ids: ReadonlyArray<string>, planDigest: string) =>
   ask('/v1/demo/practice/release', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, planDigest }) }, (body) =>

@@ -11,7 +11,7 @@ MIN_SQLITE_VERSION = (3, 37, 0)
 # Section 2: the schema version written in `owner.schema_version`. 2: the `used_keys` table (Q-925, option (a)).
 SCHEMA_VERSION = 2
 
-# Section 1 (P): files. Slice 1 builds `tenant` and `preauth`; the late file is slice 2 (TX10).
+# Section 1 (P): files. The late file holds `tenant` rows only and is written by TX10 (slice 2b-8, `late.py`).
 FILE_NAMES = {"tenant": "spool-tenant.db", "preauth": "spool-preauth.db"}
 LATE_FILE_NAME = "spool-late.db"
 LOCK_SUFFIX = ".lock"
@@ -57,6 +57,7 @@ CHAIN_ZERO = bytes(CHAIN_BYTES)
 K_CHAIN_LABEL = b"seshna.spool.chain.v1"
 K_MAC_LABEL = b"seshna.spool.rowmac.v1"
 OPEN_ROW_MAC_TAG = "open"
+LATE_ROW_MAC_TAG = "late"
 SOURCE_MAC_TAG = "source"  # provisional: the spec names no key or tag for the source digest of section 3
 # Q-634: the field of a `key_rotation` body naming the new key. TX7 is slice 2; recovery step 4 reads it.
 KEY_ROTATION_NEW_KEY_FIELD = "new_key_id"
@@ -108,6 +109,21 @@ FLUSH_INTERVAL_SECONDS = 0.2
 FLUSH_BATCH_RECORDS = 256
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
+# (P) #1114 N1: after the flusher's last operation the drain keeps at least 30 s less one 5 s `busy_timeout`, so one
+# slow last operation alone cannot use up the drain's time (its own slow attempts still can).
+SHUTDOWN_FLUSH_FLOOR_SECONDS = 25.0
+# Section 4.2: a failed TX2 is retried in memory, 0.1 s to 5 s (the delay doubles, as for TX9). (P) At most 256 writes
+# in flight per file, so at most 256 outcomes are kept: the number of 7.4 item 4 (one outcome per in-flight request,
+# 256 per instance, ADR-0069 4), enforced at TX1 so that an outcome is never refused for room.
+OUTCOME_RETRY_MIN_SECONDS, OUTCOME_RETRY_MAX_SECONDS = 0.1, 5.0
+WRITES_IN_FLIGHT_CAP = 256
+# Sections 4.2 and 7.4 item 4: TX10 is retried every 5 s; the late file holds at most 1,024 + 256 rows per failure
+# (the whole buffer plus one outcome per write in flight). (P) At most 256 rows per transaction, as TX9.
+LATE_RETRY_SECONDS = 5.0
+LATE_ROWS_CAP = 1024 + 256
+LATE_BATCH_ROWS = 256
+# Sections 5.2 step 2 and 6.5: no confirmed report for 30 s raises `spool_unconfirmed`; a page after 300 s (P).
+UNCONFIRMED_ALERT_SECONDS, UNCONFIRMED_PAGE_SECONDS = 30.0, 300.0
 
 # Sections 6.4 (the defaults, and here also the most a caller may ask for) and 3 (M6).
 READ_BATCH_RECORDS, READ_BATCH_BYTES = 500, 1024**2

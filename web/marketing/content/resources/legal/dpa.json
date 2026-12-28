@@ -1,0 +1,225 @@
+{
+ "sources": {
+  "status": "docs/legal/dpa-outline-for-counsel.md",
+  "roles": "docs/legal/dpa-outline-for-counsel.md",
+  "instructions": "docs/legal/dpa-outline-for-counsel.md",
+  "security": "web/marketing/content/resources/trust.json",
+  "providers": "docs/legal/dpa-outline-for-counsel.md",
+  "requests": "docs/security/data-retention.md",
+  "breach": "docs/legal/dpa-outline-for-counsel.md",
+  "end": "web/marketing/content/resources/trust.json",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
+  "metaTitle": "Data processing summary",
+  "metaDescription": "A plain summary of the planned data processing agreement between a customer and Seshna.",
+  "h1": "Data processing summary",
+  "answer": "A summary of how we plan to handle a customer’s data. The signed agreement, not this summary, will set the duties.",
+  "sections": [
+   {
+    "id": "status",
+    "heading": "Where this stands",
+    "body": [
+     "Seshna is not open to customers yet. This describes the design and the intended agreement."
+    ]
+   },
+   {
+    "id": "roles",
+    "heading": "Who is responsible for what",
+    "body": [
+     "For the data a company puts into Seshna, the company is the controller and Seshna processes it for the company. For this website, see the privacy policy."
+    ]
+   },
+   {
+    "id": "instructions",
+    "heading": "We act on your instructions",
+    "body": [
+     "Instructions are the contract, your settings and the actions of the people you authorise. A draft by {assistant} is not an instruction until an authorised person approves it."
+    ]
+   },
+   {
+    "id": "patterns",
+    "heading": "Anonymised setup patterns",
+    "gap": "What we may keep from a company setup after anonymising it, and how to refuse (LEG-013 anonymised-reuse clause)"
+   },
+   {
+    "id": "ai",
+    "heading": "How AI models process your data",
+    "gap": "Which model providers receive what, where, and their terms on keeping and training"
+   },
+   {
+    "id": "security",
+    "heading": "Security measures, as designed",
+    "list": [
+     "A separate database and storage area for each company, with its own keys.",
+     "Encryption in transit and at rest.",
+     "Roles, approvals and a log of who did what and when.",
+     "The trust centre shows the state of each control."
+    ],
+    "links": [
+     {
+      "page": "trust",
+      "label": "Trust centre"
+     }
+    ]
+   },
+   {
+    "id": "providers",
+    "heading": "Other companies we use",
+    "body": [
+     "We plan to publish the list of providers that process company data, and to tell you before we add or replace one."
+    ]
+   },
+   {
+    "id": "requests",
+    "heading": "Requests from people about their data",
+    "body": [
+     "These go to the company as controller, and we help it answer. Where the law requires a record such as an issued invoice to be kept, personal details in it are restricted until the period ends rather than erased."
+    ]
+   },
+   {
+    "id": "breach",
+    "heading": "If something goes wrong",
+    "body": [
+     "If a breach affects your data we tell you what happened, what data was affected and what we are doing."
+    ]
+   },
+   {
+    "id": "end",
+    "heading": "When the service ends",
+    "body": [
+     "A full export and a verified deletion of your company’s data are planned before the first paying customer. Records the law requires us to keep are the exception, and backup copies remain until they expire."
+    ]
+   },
+   {
+    "id": "timing",
+    "heading": "Notice periods and time limits",
+    "gap": "Breach notice period, provider change notice, export window and deletion times"
+   },
+   {
+    "id": "transfers",
+    "heading": "Where data is processed",
+    "gap": "Hosting location per market and the transfer basis: founders and counsel"
+   },
+   {
+    "id": "audit",
+    "heading": "Audits",
+    "gap": "Audit rights: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
+  "metaTitle": "ملخص معالجة البيانات",
+  "metaDescription": "ملخص مبسّط لاتفاقية معالجة البيانات المزمعة بين العميل وSeshna.",
+  "h1": "ملخص معالجة البيانات",
+  "answer": "ملخص لكيفية تعاملنا المزمع مع بيانات العميل. والاتفاقية الموقعة، لا هذا الملخص، هي التي تحدد الالتزامات.",
+  "sections": [
+   {
+    "id": "status",
+    "heading": "وضع هذه الوثيقة",
+    "body": [
+     "<bdi>Seshna</bdi> غير متاحة للعملاء بعد. وما يلي وصف للتصميم وللاتفاقية المزمعة."
+    ]
+   },
+   {
+    "id": "roles",
+    "heading": "من المسؤول عن ماذا",
+    "body": [
+     "في البيانات التي تضعها الشركة في <bdi>Seshna</bdi> تكون الشركة هي المتحكم، وتعالجها <bdi>Seshna</bdi> نيابة عنها. أما هذا الموقع فتسري عليه سياسة الخصوصية."
+    ]
+   },
+   {
+    "id": "instructions",
+    "heading": "نعمل بتعليماتك",
+    "body": [
+     "التعليمات هي العقد وإعداداتك وأفعال من تخوّلهم. ومسودة <bdi>{assistant}</bdi> ليست تعليمة حتى يعتمدها شخص مخوّل."
+    ]
+   },
+   {
+    "id": "patterns",
+    "heading": "أنماط الإعداد المجهّلة الهوية",
+    "gap": "What we may keep from a company setup after anonymising it, and how to refuse (LEG-013 anonymised-reuse clause)"
+   },
+   {
+    "id": "ai",
+    "heading": "كيف تعالج نماذج الذكاء الاصطناعي بياناتك",
+    "gap": "Which model providers receive what, where, and their terms on keeping and training"
+   },
+   {
+    "id": "security",
+    "heading": "إجراءات الأمن بحسب التصميم",
+    "list": [
+     "قاعدة بيانات ومساحة تخزين مستقلة لكل شركة بمفاتيحها.",
+     "تشفير البيانات أثناء النقل وعند التخزين.",
+     "أدوار واعتمادات وسجل بمن فعل ماذا ومتى.",
+     "يعرض مركز الثقة حالة كل إجراء."
+    ],
+    "links": [
+     {
+      "page": "trust",
+      "label": "مركز الثقة"
+     }
+    ]
+   },
+   {
+    "id": "providers",
+    "heading": "الشركات الأخرى التي نستعين بها",
+    "body": [
+     "نعتزم نشر قائمة المزوّدين الذين يعالجون بيانات الشركات، وإبلاغك قبل إضافة أحدهم أو استبداله."
+    ]
+   },
+   {
+    "id": "requests",
+    "heading": "طلبات الأشخاص بشأن بياناتهم",
+    "body": [
+     "تُوجَّه إلى الشركة بصفتها المتحكم، ونساعدها على الرد. وحين يوجب القانون حفظ سجل مثل فاتورة صادرة، تُقيَّد البيانات الشخصية فيه حتى انتهاء المدة بدلا من محوها."
+    ]
+   },
+   {
+    "id": "breach",
+    "heading": "إذا وقع حادث",
+    "body": [
+     "إذا مسّ خرق بياناتك أبلغناك بما حدث والبيانات المتأثرة وما نقوم به."
+    ]
+   },
+   {
+    "id": "end",
+    "heading": "عند انتهاء الخدمة",
+    "body": [
+     "من المزمع قبل أول عميل يدفع توفير تصدير كامل لبيانات شركتك وحذف متحقق منه. ويُستثنى من الحذف ما يوجب القانون حفظه، وتبقى النسخ الاحتياطية حتى تنتهي مدتها."
+    ]
+   },
+   {
+    "id": "timing",
+    "heading": "مهل الإشعار والمدد",
+    "gap": "Breach notice period, provider change notice, export window and deletion times"
+   },
+   {
+    "id": "transfers",
+    "heading": "أين تُعالج البيانات",
+    "gap": "Hosting location per market and the transfer basis: founders and counsel"
+   },
+   {
+    "id": "audit",
+    "heading": "التدقيق",
+    "gap": "Audit rights: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

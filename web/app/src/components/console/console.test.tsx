@@ -104,8 +104,8 @@ describe('team console', () => {
   });
   it('labels every audit action in both languages with no next-intl error, and unknown codes stay readable (WEB-029)', () => {
     const want = {
-      en: ['Access requested', 'Approval attempt', 'Access granted', 'Access revoked', 'Tenant access check', 'Other action (support.new_thing)', 'Other action (constructor)'],
-      ar: ['طلب وصول', 'محاولة اعتماد', 'تم منح الوصول', 'تم إلغاء الوصول', 'فحص الوصول إلى المستأجر', 'إجراء آخر (support.new_thing)', 'إجراء آخر (constructor)'],
+      en: ['Access requested', 'Approval attempt', 'Access granted', 'Access revoked', 'Customer access check', 'Other action (support.new_thing)', 'Other action (constructor)'],
+      ar: ['طلب وصول', 'محاولة اعتماد', 'تم منح الوصول', 'تم إلغاء الوصول', 'فحص الوصول إلى العميل', 'إجراء آخر (support.new_thing)', 'إجراء آخر (constructor)'],
     };
     const codes = ['support.request', 'support.approve', 'support.granted', 'support.revoke', 'support.access', 'support.new_thing', 'constructor'];
     const data = fixtureData(NOW);

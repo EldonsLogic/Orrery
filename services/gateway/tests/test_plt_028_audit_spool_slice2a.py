@@ -21,7 +21,8 @@ import test_plt_028_audit_spool as base  # noqa: E402
 from test_plt_028_audit_spool_checks import _FailingConn, _sqlite_error  # noqa: E402
 
 from gateway.spool import (  # noqa: E402
-    BodyTooLarge, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, rotate_keys,
+    BodyTooLarge, RecordRefused, SpoolError, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing, StartInterrupted,
+    rotate_keys,
 )
 from gateway.metering import TENANT_ID_RE  # noqa: E402
 from gateway.spool import rows  # noqa: E402
@@ -59,12 +60,18 @@ class EldonLowTests(Case):
     """#789 Lows carried to this slice (merge record 7813300731)."""
 
     def test_item17_non_corrupt_error_in_step4_fails_closed_not_raised(self) -> None:
-        """4.4 step 4: any failure other than SQLITE_CORRUPT/NOTADB is a local-volume failure; start() returns."""
+        """4.4 step 4: a failure other than SQLITE_CORRUPT/NOTADB is a local-volume failure; start() returns.
+        Changed on purpose in 2b-6h (#1034 item 19): a passing read error (here SQLITE_IOERR_READ) now ends the start
+        with `StartInterrupted` and no marker; one that is no SQLite read error still fails closed."""
         self.start().close()
         io = _sqlite_error(sqlite3.OperationalError, sqlite3.SQLITE_IOERR_READ, "SQLITE_IOERR_READ")
-        with mock.patch("gateway.spool.spool.verify_file", side_effect=io):
+        with mock.patch("gateway.spool.spool.verify_file", side_effect=io), self.assertRaises(StartInterrupted):
+            self.start()
+        self.assertFalse(os.path.exists(self.db + ".failed"))
+        with mock.patch("gateway.spool.spool.verify_file", side_effect=_sqlite_error(
+                sqlite3.OperationalError, sqlite3.SQLITE_ERROR, "SQLITE_ERROR")):
             s = self.start()
-        self.assert_failed_closed(s, "step4:SQLITE_IOERR_READ")
+        self.assert_failed_closed(s, "step4:SQLITE_ERROR")
 
     def test_item17_usage_rewrite_failure_fails_closed_not_raised(self) -> None:
         s = self.start()
@@ -75,7 +82,14 @@ class EldonLowTests(Case):
         def boom(conn, usage):
             raise FULL
 
-        with mock.patch.object(SpoolFile, "_rewrite_usage", staticmethod(boom)):
+        with mock.patch.object(SpoolFile, "_rewrite_usage", staticmethod(boom)), self.assertRaises(StartInterrupted):
+            self.start()  # changed on purpose in 2b-6h: a full disk here writes no marker (#947, #1034 item 19)
+        self.assertFalse(os.path.exists(self.db + ".failed"))
+
+        def bad(conn, usage):
+            raise ValueError("x")
+
+        with mock.patch.object(SpoolFile, "_rewrite_usage", staticmethod(bad)):
             s = self.start()
         self.assert_failed_closed(s, "step4_usage_rewrite:")
 

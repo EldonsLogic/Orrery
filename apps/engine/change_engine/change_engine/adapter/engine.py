@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 import secrets
 import time
@@ -40,6 +41,8 @@ from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_s
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
 from change_engine.guarded_apply.safety_guardrails import is_locked_doctype
 
+_LOGGER = logging.getLogger(__name__)
+
 ADAPTER_ID = "change_engine"
 # Q-53 / ADR-0086 (Proposed): "frappe" is the legacy target id. It is still accepted so old
 # artifacts and stored state keep working; remove it when ADR-0086 is Accepted.
@@ -56,6 +59,9 @@ ARTIFACT_INPUT_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artif
 # Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
 # allowed for no class and a class not listed here allows nothing.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+# The site states a stored site can hold: contracts/engine-adapter/common.schema.json `siteStatus.state` without "absent"
+# (a state no row holds). A saved copy naming any other state is damaged (ERP-022).
+SITE_STATES = frozenset({"provisioning", "ready", "applying", "recovery_required", "failed"})
 _DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
 VERSION_SETS = ["set-example", "set-example-2"]
 PLAN_TOKEN_TTL = 900
@@ -505,7 +511,17 @@ class ChangeEngineAdapter:
         if backend is None or not callable(loader) or tenant_id == "platform":
             return
         try:
-            seen = loader(tenant_id)
+            try:
+                seen = loader(tenant_id)
+                expect = seen.get("write_token") if seen else None
+            except Exception as exc:
+                if not hasattr(exc, "damaged_copy_token"):
+                    raise  # a failed read writes nothing
+                # ERP-022 (#1047 round 2): a damaged copy is rewritten from the store like a lagging one, as a
+                # compare-and-set on the token in its row, so it is fenced too; only when the store holds the site.
+                _LOGGER.warning("state copy of tenant %s refused (%s); rewritten from the operation store if it holds "
+                                "the site", tenant_id, getattr(exc, "code", type(exc).__name__))
+                seen, expect, rotate = None, exc.damaged_copy_token, True
             site = self.store.get_site(tenant_id)
             if site is None or site.lock is not None:
                 return
@@ -516,12 +532,11 @@ class ChangeEngineAdapter:
             if (not rotate and seen is not None
                     and self._mirror_key(seen, with_state=True) == self._mirror_key(want, with_state=True)):
                 return
-            backend.persist_site_state(
-                tenant_id,
-                self._site_snapshot(site, token=self._new_id("cp"), expect=seen.get("write_token") if seen else None),
-            )
-        except Exception:
-            pass  # retried by the next recovery sweep, replay or already_applied
+            backend.persist_site_state(tenant_id, self._site_snapshot(site, token=self._new_id("cp"), expect=expect))
+        except Exception as exc:
+            # retried by the next recovery sweep, replay or already_applied; no row content in the log
+            _LOGGER.warning("state copy repair of tenant %s failed (%s); the next sweep retries",
+                            tenant_id, getattr(exc, "code", type(exc).__name__))
 
     def _execute_as_caller(
         self,
@@ -648,6 +663,14 @@ class ChangeEngineAdapter:
         site.sync_version = int(snap["sync_version"])
         site.config = copy.deepcopy(snap["config"])
         site.retained = copy.deepcopy(snap["retained"])
+        try:
+            # ERP-022 (#1047 review High 2): a nested value the adapter's own export cannot read (a field list that is
+            # null, an element with no id) was never written by it: damaged, never hydrated, like a copy that fails the
+            # reader's checks (contract 5.6.5). export_config, plan and preview all read the config this way.
+            self._export(site)
+        except Exception:
+            _LOGGER.warning("state copy of tenant %s refused: its config cannot be exported", tenant_id)
+            raise AdapterError("recovery_required", stage="acquire") from None
         # ADR-0086 item 3: a read only normalises in memory. Save the row as the copy holds it, then report the canonical
         # id; the copy and the row keep agreeing, so the next recovery sweep has nothing to rewrite.
         return self._canonical_site(self.store.hydrate_site(site))
@@ -795,15 +818,22 @@ class ChangeEngineAdapter:
     def _dispatch(self, op: str, context: Any, inp: Any, audit: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         if op not in OPERATIONS:
             raise AdapterError("invalid_request", {"fields": ["/operation"]})
-        size = len(canon({"context": context, "input": inp})) if isinstance(inp, dict) else 0
+        # measured for every input: an input that is no object is refused only after the state read (below), unless it
+        # cannot even be measured (no JSON value; only an in-process caller can send one), which stays invalid_request
+        try:
+            size = len(canon({"context": context, "input": inp}))
+        except (TypeError, ValueError):
+            if isinstance(inp, dict):
+                raise
+            raise AdapterError("invalid_request", {"fields": ["/input"]}) from None
         if size > MAX_REQUEST_BYTES:
             raise AdapterError(
                 "limit_exceeded",
                 {"limit": "request_bytes", "allowed": MAX_REQUEST_BYTES, "actual": size},
             )
         ctx_fields = validate_context(context)
-        if ctx_fields or not isinstance(inp, dict):
-            raise AdapterError("invalid_request", {"fields": ctx_fields or ["/input"]})
+        if ctx_fields:
+            raise AdapterError("invalid_request", {"fields": ctx_fields})
 
         audit.update(
             requestId=context["requestId"],
@@ -814,8 +844,15 @@ class ChangeEngineAdapter:
             inputHash=sha(inp),
         )
         tenant = context["tenantId"]
-        site = self._get_or_hydrate_site(tenant)
+        # ERP-022, contract 5.6.5 (one order for every operation): the calling service; then the site's state, read
+        # from the saved copy when the store has no record (a damaged copy answers recovery_required here, whoever the
+        # call is made for, and no permission.denied); then the onBehalfOf rule; then every other check, the input's
+        # own shape included. `capabilities` needs no state and never reads the copy.
+        self._authorize_service(op, context)
+        site = None if op == "capabilities" else self._get_or_hydrate_site(tenant)
         self._authorize(op, context, site)
+        if not isinstance(inp, dict):
+            raise AdapterError("invalid_request", {"fields": ["/input"]})
         self._check_contract_version(context["contractVersion"])
         self._prechecks(op, inp, context["contractVersion"])
         req_fields = validate_operation_request(op, context, inp)
@@ -848,6 +885,19 @@ class ChangeEngineAdapter:
         handler = getattr(self, "_op_" + op)
         return handler(context, inp, site, audit)
 
+    def _deny(self, op: str, context: dict[str, Any]) -> None:
+        self._emit(
+            "permission.denied",
+            {"action": op, "resource": "engine_adapter", "reason_code": "service_or_caller_not_allowed"},
+            context["tenantId"],
+        )
+        raise AdapterError("permission_denied", stage="authorize")
+
+    def _authorize_service(self, op: str, context: dict[str, Any]) -> None:
+        """Contract 4.2 and 5.6.5 step 2: only the calling service, before the site's saved copy is read."""
+        if context["caller"]["service"] not in AUTHZ[op][0]:
+            self._deny(op, context)
+
     def _authorize(self, op: str, context: dict[str, Any], site: SiteRecord | None) -> None:
         services, rule = AUTHZ[op]
         who = context["caller"]["onBehalfOf"]
@@ -861,13 +911,10 @@ class ChangeEngineAdapter:
             ok = kind is not None
         if ok and rule == "change" and site is None:
             ok = kind is not None
+        if ok and rule == "change" and site is not None and site.site_class not in ELIGIBLE_LEVELS:
+            ok = False  # ERP-022: a site class no rule names is refused (fail closed)
         if not ok:
-            self._emit(
-                "permission.denied",
-                {"action": op, "resource": "engine_adapter", "reason_code": "service_or_caller_not_allowed"},
-                context["tenantId"],
-            )
-            raise AdapterError("permission_denied", stage="authorize")
+            self._deny(op, context)
 
     def _check_contract_version(self, version: str) -> None:
         mm = ".".join(version.split(".")[:2])
@@ -1247,16 +1294,30 @@ class ChangeEngineAdapter:
             refusals(site.tenant_id, artifact["steps"], inverse_steps if isinstance(inverse_steps, list) else None)
             if callable(refusals) else set()
         )
+        # BPL-033 slice 5 B: a field order a person set on the engine, or one this adapter cannot write without moving a
+        # field it did not place, read on the engine before any write. #985 item 27: the stored inverse's reorders too, on
+        # the order the forward would leave, so a change whose undo could not place the fields never plans
+        order_refusals = getattr(self.frappe_backend, "field_order_refusals", None) if self.frappe_backend is not None else None
+        inv_list = inverse_steps if isinstance(inverse_steps, list) else []
+        bad_orders: dict[int, str] = (
+            dict(order_refusals(site.tenant_id, artifact["steps"], inv_list))
+            if callable(order_refusals) and any(isinstance(s, dict) and s.get("kind") == "field.reorder"
+                                                for s in [*artifact["steps"], *inv_list]) else {}
+        )
         for index, step in enumerate(artifact["steps"]):
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if index in bad_defaults and disp in ("ok", "gated"):
                 disp, reason = "blocked", "unsupported_value_type"
+            if index in bad_orders and disp in ("ok", "gated"):
+                # #985 item 15: the refusal's own plan reason (`subject_missing`, `protected_subject`), else a conflict
+                disp, reason = "blocked", (bad_orders[index] if bad_orders[index] in ("subject_missing", "protected_subject")
+                                           else "definition_conflict")
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
             # Eldon F4 on ERP-046, BPL-050 slice 1: `_exec` now keys options by `value`, so the in-memory adapter runs
             # an option step (and its `order` check above). On the engine the option kinds (`option.add`,
-            # `option.quarantine`, `option.reorder`) run in dev and test only, and `field.reorder` has no branch: the
-            # check below refuses whatever the backend does not run, so a real site never reports `applied`.
+            # `option.quarantine`, `option.reorder`) run in dev and test only (slice 5 B: `field.reorder` has its write):
+            # the check below refuses whatever the backend does not run, so a real site never reports `applied`.
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):

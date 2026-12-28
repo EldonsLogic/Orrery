@@ -16,8 +16,9 @@ for sub in ("services/discovery", "services/discovery/templates"):
 from instantiate import instantiate  # noqa: E402
 from interview.apply_answers import apply_answers  # noqa: E402
 
+from services.datasets import plan_stock  # noqa: E402
 from services.datasets.loader import load_market  # noqa: E402
-from services.datasets.plan_month import sample_month  # noqa: E402
+from services.datasets.plan_month import _Month, sample_month  # noqa: E402
 
 TEMPLATE = REPO / "services/discovery/templates/trading-distribution/blueprint.template.json"
 COUNTRIES = ("AE", "SA", "EG", "QA")
@@ -47,6 +48,10 @@ def dataset_ids(country):
 
 def special_orders(month, country="AE"):
     return [o for o in month["documents"]["sales_order"] if o["id"] not in dataset_ids(country)]
+
+
+def special_purchases(month):
+    return [o for o in month["documents"]["purchase_order"] if "made_up" not in o]
 
 
 def every_document(month):
@@ -144,7 +149,7 @@ def test_amounts_are_exact_text_and_references_resolve(country, registered):
     start, end = month["period"]
     for kind, doc in every_document(month):
         assert start <= doc["date"] <= end
-        assert doc["party"] in (suppliers if kind.startswith("purchase") else customers)
+        assert doc["party"] in (suppliers if kind.startswith("purchase") or doc.get("payment_type") == "pay" else customers)
         assert doc.get("due_date", doc["date"]) >= doc["date"]
         if kind == "payment":
             assert doc["lines"] == [] and isinstance(doc["amount"], str) and Decimal(doc["amount"]) > 0
@@ -168,11 +173,12 @@ def test_bills_are_at_cost_and_orders_at_selling_price():
 @pytest.mark.parametrize("country,registered", REGISTERED)
 def test_payments_match_their_invoice(country, registered):
     month = sample_month(plan(country, registered))
-    invoices = {i["id"]: i for i in month["documents"]["sales_invoice"]}
+    invoices = {i["id"]: i for kind in ("sales_invoice", "purchase_invoice") for i in month["documents"][kind]}
     rate = month["tax"]["rate"]
     paid = []
     for payment in month["documents"]["payment"]:
         invoice = invoices[payment["against"]]
+        assert payment["payment_type"] == ("pay" if payment["against"].startswith("BILL") else "receive")
         assert payment["party"] == invoice["party"] and payment["date"] >= invoice["date"]
         amount = Decimal(payment["amount"])
         if amount == total(invoice, rate):
@@ -181,7 +187,28 @@ def test_payments_match_their_invoice(country, registered):
         else:
             assert 0 < amount < total(invoice, rate)
             paid.append("part")
-    assert sorted(paid) == ["full", "part"]
+    assert sorted(paid) == ["full", "full", "part"]   # two from customers, one to a supplier
+
+
+@pytest.mark.parametrize("inside", [False, True])
+@pytest.mark.parametrize("currency,coin", [("KWD", "0.001"), ("BHD", "0.001"), ("OMR", "0.001"), ("JOD", "0.001"), ("USD", "0.01")])
+@pytest.mark.parametrize("country", ["AE", "SA", "EG"])
+def test_a_payment_is_rounded_once_in_the_coins_of_the_plans_currency(country, currency, coin, inside):
+    month = sample_month(plan(country, currency=currency, answers={"q_prices_include_vat": inside}))
+    rate, amounts = Decimal(0) if inside else Decimal(RATE[country]), {p["id"]: p["amount"] for p in month["documents"]["payment"]}
+    due = {}
+    for doc in month["documents"]["sales_invoice"] + month["documents"]["purchase_invoice"]:
+        net = sum(Decimal(ln["quantity"]) * Decimal(ln["unit_price"]) for ln in doc["lines"])
+        due[doc["id"]] = net + (net * rate).quantize(Decimal(coin), ROUND_HALF_UP)
+    assert {len(n.split(".")[1]) for n in amounts.values()} == {len(coin.split(".")[1])}
+    assert (Decimal(amounts["PAY-0002"]), Decimal(amounts["PAY-0003"])) == (due["INV-0004"], due["BILL-0001"])   # paid in full, to the last coin
+    assert 0 < Decimal(amounts["PAY-0001"]) < due["INV-0003"]
+
+
+@pytest.mark.parametrize("currency,half,up", [("SAR", "0.005", "0.01"), ("SAR", "2.345", "2.35"), ("KWD", "0.0005", "0.001"), ("KWD", "2.3445", "2.345")])
+def test_half_a_coin_is_rounded_up(currency, half, up):
+    """Away from zero, not to the even coin next to it."""
+    assert _Month(load_market("SA"), plan("SA", currency=currency)).rounded(Decimal(half)) == Decimal(up)
 
 
 def test_prices_that_include_vat_are_not_taxed_twice():
@@ -198,7 +225,7 @@ def test_orders_just_above_and_below_each_limit(country, registered, sales, purc
     price = {i["id"]: Decimal(i["selling_price"]) for i in month["items"]}
     step = price["ITEM-008"] * (1 + Decimal(rate)) + 2  # the cheapest item used to top up
     plain = [o for o in special_orders(month, country) if "discount_percent" not in o]
-    for orders, limit in ((plain, sales), (month["documents"]["purchase_order"], purchase)):
+    for orders, limit in ((plain, sales), (special_purchases(month), purchase)):
         assert all(ln["item"] != "ITEM-013" for o in orders for ln in o["lines"])
         totals = sorted(total(o, rate) for o in orders)
         assert len(totals) == 2
@@ -315,8 +342,7 @@ def test_orders_differ_and_stay_within_the_customers_credit_limit(country, regis
     assert len({json.dumps([o["party"], o["lines"]]) for o in orders}) == len(orders)
     limits = {c["id"]: Decimal(c["credit_limit"]) for c in month["customers"]}
     assert all(total(o, month["tax"]["rate"]) <= limits[o["party"]] for o in orders)
-    for pair in ([o for o in special_orders(month, country) if "discount_percent" not in o],
-                 month["documents"]["purchase_order"]):
+    for pair in ([o for o in special_orders(month, country) if "discount_percent" not in o], special_purchases(month)):
         assert len({o["party"] for o in pair}) == 2
 
 
@@ -324,3 +350,89 @@ def test_qatar_parties_carry_no_vat_number():
     for country in COUNTRIES:
         month = sample_month(plan(country, False))
         assert any("vat_number" in r for r in month["customers"] + month["suppliers"]) == (country != "QA")
+
+
+def levels(month):
+    return {i["id"]: i["reorder_level"] for i in month["items"]}
+
+
+@pytest.mark.parametrize("country", COUNTRIES)
+def test_the_items_of_a_purchase_order_that_waits_have_a_round_reorder_level_just_above_what_is_left(country):
+    """By hand: the opening stock, less the sales orders below the limits, plus the purchase orders below theirs, and the next round number.
+    In Egypt the order brings so few pallets that a round number would keep them low, so that level is what is left. The others keep 20."""
+    month = sample_month(plan(country, False, branches=2))
+    [order] = [o for o in special_purchases(month) if total(o, "0") > 100000]
+    left, later = dict.fromkeys(levels(month), 0), dict.fromkeys(levels(month), 0)   # later: more, once everything is approved
+    for row in month["stock"]["opening"]:
+        left[row["item"]] += int(row["quantity"])
+    for sign, kind, limit in ((-1, "sales_order", 50000), (1, "purchase_order", 100000)):
+        for doc in month["documents"][kind]:
+            for ln in doc["lines"]:
+                (left if total(doc, "0") <= limit and "discount_percent" not in doc else later)[ln["item"]] += sign * int(ln["quantity"])
+    wanted = {ln["item"] for ln in order["lines"]}
+
+    def round_number(n):
+        step = 100 if n >= 1000 else 50 if n >= 500 else 10 if n >= 100 else 5
+        return str((n // step + 1) * step)
+    few = {i for i in wanted if later[i] <= 5}
+    assert len(wanted) == 3 and few == ({"ITEM-012"} if country == "EG" else set())
+    assert levels(month) == {i: "20" if i not in wanted else str(left[i]) if i in few else round_number(left[i]) for i in left}
+
+
+@pytest.mark.parametrize("left,room,level", [
+    (2098, 3188, 2100), (1198, 1307, 1200), (91, 71, 95), (104, 71, 110), (520, 400, 550), (2100, 500, 2200), (0, 20, 5),   # by size
+    (2012, 88, 2050), (2012, 38, 2020), (2012, 8, 2015), (2012, 3, 2012), (91, 4, 91)])   # the next smaller step where the first goes too far
+def test_a_reorder_level_is_round_and_stays_below_what_the_approval_brings(left, room, level):
+    assert plan_stock._round_above(left, room) == level and left <= level < left + room
+
+
+@pytest.mark.parametrize("country,branches,sales,purchase", [("AE", 50, 2000, 900), ("EG", 50, 5000, 10000), ("SA", 1, 50000, 10000)])
+def test_with_other_limits_a_level_is_round_wherever_a_round_number_fits(country, branches, sales, purchase):
+    """By hand: a level stays below what is left once the smallest waiting order of its item is approved, and every waiting sales order too.
+    Where the sales orders take more than that order brings, the item stays low whatever its level, and the sales orders do not count."""
+    month = sample_month(plan(country, False, {"q_sales_order_threshold": str(sales), "q_po_threshold": str(purchase)}, branches=branches))
+    left, takes, brings = dict.fromkeys(levels(month), 0), dict.fromkeys(levels(month), 0), {}
+    for row in month["stock"]["opening"]:
+        left[row["item"]] += int(row["quantity"])
+    for sign, kind, limit in ((-1, "sales_order", sales), (1, "purchase_order", purchase)):
+        for doc in month["documents"][kind]:
+            waits = total(doc, "0") > limit or "discount_percent" in doc
+            for item in {ln["item"] for ln in doc["lines"]}:
+                pieces = sum(int(ln["quantity"]) for ln in doc["lines"] if ln["item"] == item)
+                if not waits:
+                    left[item] += sign * pieces
+                elif sign < 0:
+                    takes[item] += pieces
+                else:
+                    brings.setdefault(item, []).append(pieces)
+    assert brings and any(len(orders) > 1 or takes[item] for item, orders in brings.items())
+    for item, orders in brings.items():
+        room = min(orders) - takes[item] if min(orders) > takes[item] else min(orders)
+        round_ones = [n for n in range(left[item] + 1, left[item] + room) if n % 5 == 0]
+        assert int(levels(month)[item]) in (round_ones or [left[item]] if left[item] >= 0 else [20]), item
+
+
+def test_reorder_levels_stay_as_they_are_where_no_purchase_order_waits_or_the_plan_has_no_stock_or_no_levels():
+    twenty = {"20"}
+    blueprint = plan("AE", branches=2)
+    blueprint["approvals"] = [r for r in blueprint["approvals"] if r["appliesTo"]["entity"] != "purchase_order"]
+    assert set(levels(sample_month(blueprint)).values()) == twenty
+    blueprint = plan("AE", branches=2)
+    blueprint["entities"] = [e for e in blueprint["entities"] if e["id"] not in ("stock_transfer", "delivery_note", "purchase_receipt")]
+    assert set(levels(sample_month(blueprint)).values()) == twenty
+    assert not any("reorder_level" in i for i in sample_month(plan("AE", answers={"q_reorder_levels": False}))["items"])
+
+
+@pytest.mark.parametrize("op,waits", [("gt", False), ("gte", True)])
+def test_an_order_of_exactly_the_limit_waits_only_when_the_rule_says_from_there_up(op, waits, monkeypatch):
+    """SO-0006 is the only order of the dataset with ITEM-010. While it waits, its pieces are not taken off the level (here not rounded)."""
+    monkeypatch.setattr(plan_stock, "STEPS", ())
+    blueprint = plan("AE", False, branches=2)
+    exact = total(next(o for o in sample_month(blueprint)["documents"]["sales_order"] if o["id"] == "SO-0006"), "0")
+
+    def level(limit):
+        blueprint["approvals"][0]["conditions"] = [{"field": "total_amount", "op": op, "value": str(limit)}]
+        month = sample_month(blueprint)
+        below = [o for o in special_orders(month) if "discount_percent" not in o and total(o, "0") < limit]   # it follows the limit
+        return int(levels(month)["ITEM-010"]) + sum(int(ln["quantity"]) for o in below for ln in o["lines"] if ln["item"] == "ITEM-010")
+    assert level(exact) - level(exact + 1) == (12 if waits else 0)

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from .limits import refundable, send_limits
 from .render import ContentRefused, outbound_filter, render, template_hash
 from .sandbox_provider import ProviderRefused
-from .suppression import active_matches
+from .suppression import active_matches, when
 
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
 REF_FIELDS = ("connectionRef", "senderDomainRef", "replyToRef", "contactRef", "consentRef",
@@ -31,6 +31,11 @@ ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A
 PROVIDER_ID = re.compile(r"[A-Za-z0-9_.:=+/<>@-]{1,200}")
 # claim_counted results; any other answer (the clock went backwards or moved too far either way) is "unavailable"
 CLAIM_CODES = {"claimed": None, "exists": "outcome_unknown", "over_limit": "EML-007"}
+# Countries a recipient of marketing may be in. Every other country, and a contact with none, is refused.
+# Saudi Arabia (SA) and the UAE (AE) stay out until LEG-011 holds the consent answer for that country and
+# this connector applies it (ADR-0165, DSC-026): add a country here only together with its consent rule.
+MARKETING_COUNTRIES = ("EG", "QA")
+ENTERED_BY = {"complaint": "complained", "unsubscribe": "unsubscribed", "hard_bounce": "bounced"}  # reason: event type
 SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
 
 
@@ -70,9 +75,72 @@ def recipient_set_hash(contact_refs):
     return sha256_of(canonical_json(sorted(contact_refs)))
 
 
+def usable_key(key):
+    """At least 32 bytes, the length of the hash (RFC 2104 section 3), and more than blanks, zeros or one repeated byte."""
+    return isinstance(key, bytes) and len(key) >= 32 and len(set(key.strip(b"\0 \t\r\n\v\f"))) > 1
+
+
+def key_check(tenant, version, key):
+    """The check value of a key version, written once when the version is made (key_rotation.record_key_check).
+
+    It is an HMAC under the key itself, so it gives away neither key nor address: a key of 32 random bytes cannot be
+    found from it by trying, and the text under it holds no address and, with its spaces and line breaks, is never
+    one that ``single_address`` accepts, so it is nobody's address hash. Tenant and version are in the text: the
+    value of another version or company does not fit.
+    """
+    return hmac.new(key, ("address-hash key check\n%s\n%s" % (tenant, version)).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def held_keys(store, tenant):
+    """{version: key} of the address-hash keys that can be used; the only reader of the table ``hash_keys``.
+
+    A key counts only if it is usable and gives the check value stored for its version. A weak, wrong or changed key,
+    or one without a check value, counts as gone: a hash under it matches nobody, and an opted-out address would
+    look free.
+    """
+    return {version: key for version, key in (store.get("hash_keys", tenant) or {}).items()
+            if usable_key(key) and store.get("hash_key_checks", (tenant, version)) == key_check(tenant, version, key)}
+
+
 def address_hash(key, address):
-    normalised = address.strip().lower()
-    return "hmac-sha256:" + hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()
+    return "hmac-sha256:" + hmac.new(key, _normalised(address).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mail_ref(connection, message):
+    """Which mail an event is about, the same whatever key is held; ``message`` is the event's id if it names no mail."""
+    return sha256_of(canonical_json([connection, message]))
+
+
+def event_ref(dedup):
+    """The id our own records give an event, made from its dedup key."""
+    return "eev_" + dedup[len("sha256:"):][:32]
+
+
+def same_event(one, other):
+    """Two deliveries of one event: the same event id and time, and the same mail unless one of them names none.
+
+    The id alone does not say so: it can come back with other content (webhook._content makes these records).
+    """
+    return (one["dedupKey"], one["occurred"]) == (other["dedupKey"], other["occurred"]) \
+        and (one["mail"] == other["mail"] or None in (one["mail"], other["mail"]))
+
+
+def answers(given, waits, later):
+    """Whether ``given``, an event that was answered, is the event ``waits``. The caller compares address and type.
+
+    It is the same event, or the same mail and time under another event id, as a provider may send an event again under
+    a new one. That counts only if it was answered ``later`` than the last delivery that waits.
+    """
+    return same_event(given, waits) or (later and waits["mail"] is not None
+                                        and (given["mail"], given["occurred"]) == (waits["mail"], waits["occurred"]))
+
+
+def _normalised(address):
+    return address.strip().lower()
+
+
+def same_address(one, other):
+    return isinstance(one, str) and isinstance(other, str) and _normalised(one) == _normalised(other)
 
 
 def single_address(address):
@@ -108,13 +176,60 @@ def _check_fields(send):
 def suppressed(store, tenant, address, purpose):
     """EML-005: an active entry whose scope covers the purpose, under any held key, not validly lifted.
 
+    A complaint, unsubscribe or hard bounce that waits for a lost key (webhook._keep_open) counts like an entry, until
+    the list decides for it (settled_waits). The waiting ones are read first: one that is applied meanwhile is on the
+    list by the time the list is read.
     Lifts are re-validated on every read (suppression.lift_valid), so an invalid lift still suppresses.
+    "No" is said only when the keys that were read cover every active entry and the current version: a key change
+    between the reads moves entries to a version not read yet (key_rotation.py), so all are read again. An entry
+    under a key that is gone could be anyone's: nothing is sent, and the lost version is alerted.
     """
-    keys = store.get("hash_keys", tenant) or {}
-    if not keys:
-        raise SendRefused("unavailable", "no address-hash key for tenant")
-    hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
-    return bool(active_matches(store, tenant, hashes, purpose))
+    for _ in range(3):
+        current = store.get("hash_key_current", tenant)
+        keys = held_keys(store, tenant)
+        waiting = [e for (owner, _), e in store.items("events_waiting_for_key") if owner == tenant]
+        listed = [e for e in store.rows("suppressions") if e.get("tenantId") == tenant]
+        hashes = {(k, address_hash(key, address)) for k, key in keys.items()}
+        settled = settled_waits(store, tenant, waiting, listed, hashes)
+        rows = [e for e in waiting if e not in settled] + listed
+        if active_matches(store, tenant, rows, hashes, purpose):
+            return True
+        named = {e.get("addressHashKeyId") for e in rows if e.get("state") == "active"} | ({current} if current else set())
+        gone = named - set(keys)
+        if keys and not gone:
+            return False
+    _alert_lost_keys(store, tenant, gone)
+    raise SendRefused("unavailable", "an address-hash key is not held")
+
+
+def settled_waits(store, tenant, waiting, listed, hashes):
+    """The ``waiting`` rows that say nothing more about the address of ``hashes``, whatever key they stand under.
+
+    Each event in such a row has an entry of this very address and type that was written for it (``answers``), and that
+    entry decides instead, with its own lift. Anything else leaves the address closed. An entry is read with its own
+    record only, never with what another row says about its event id. The two are compared here, as only here the
+    address is known.
+    """
+    entries = [e for e in (listed if waiting else ())
+               if e.get("state") == "active" and (e.get("addressHashKeyId"), e.get("addressHash")) in hashes]
+    if not entries:
+        return []
+    written = [(ENTERED_BY.get(e.get("reason")), when(e["createdAt"]), store.get("entered_events", (tenant, e["suppressionId"])))
+               for e in entries]
+    return [w for w in waiting
+            if all(any(etype == w["type"] and event is not None and answers(event, waits, w["seen"] <= at) for etype, at, event in written)
+                   for waits in w["events"])]
+
+
+def _alert_lost_keys(store, tenant, gone):
+    """One alert for each key version, not for each mail: nobody of this tenant can send until it is back (README).
+
+    The row and the mark that it was written are one step of the store, so no failure can leave the mark alone. A
+    store that fails here refuses the send all the same, and the next send tries again.
+    """
+    for version in sorted(gone, key=str):
+        store.append_once("audit", {"event": "email.send_refused", "tenantId": tenant, "code": "optout_key_missing",
+                                    "addressHashKeyId": version, "alert": True}, "optout_key_alerts", (tenant, version))
 
 
 def _when(value):
@@ -198,6 +313,9 @@ def _execute(store, provider, send, bound_tenant, bound_user, config):
     domain = store.get("domains", (tenant, send["senderDomainRef"]))
     if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
         raise SendRefused("EML-003")
+
+    if "replyToRef" in send:  # nothing holds a tenant's verified reply-to addresses yet, so no ref can be looked up
+        raise SendRefused("EML-014", "replyToRef")
 
     # Fail closed until the EML-010 per-recipient tracking-consent gate is built.
     if send["tracking"].get("opens") or send["tracking"].get("clicks"):
@@ -326,15 +444,17 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
     A cap reached (EML-007) stops the run, single or batch: a retry after the window mails only the rest.
     """
     tenant, purpose, single = send["tenantId"], send["purpose"], send["mode"] == "single"
+    connector = cap["connectorId"]
     skipped = {}
     for contact_ref in recipients:
         if contact_ref in record["sent"]:
             continue
-        code = _recipient_check(store, tenant, send, contact_ref, allowlist)
+        contact = store.get("contacts", (tenant, contact_ref))  # read once: the address checked is the one mailed
+        code = _recipient_check(store, tenant, send, contact_ref, contact, allowlist)
         if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
             raise SendRefused("permission_denied", "approval voided during the batch")
         claim_key = (tenant, send["idempotencyKey"], contact_ref)
-        claim, address = _claim_record(store, send, contact_ref, config) if code is None else (None, None)
+        claim = _claim_record(store, send, contact_ref, contact["address"]) if code is None else None
         if code is None:  # limits read again for each recipient, so a lowered cap applies at once
             limits = send_limits(store, send)
             code = CLAIM_CODES.get(store.claim_counted(claim_key, claim, limits, lambda: _stamped(claim, config)),
@@ -353,14 +473,16 @@ def _send_all(store, provider, send, cap, recipients, allowlist, record, config,
             store.release_counted(claim_key, refundable(limits))  # no provider call: certainly not sent
             raise
         message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
-                   "to": address,
+                   "to": contact["address"],
                    "from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"]),
                    "templateId": send["templateId"], "templateVersion": send["templateVersion"],
                    "language": send["language"], "subject": content["subject"], "body": content["body"]}
         if token:
-            store.append("unsubscribe_tokens", {
-                "tokenHash": sha256_of(token), "tenantId": tenant, "connectionRef": send["connectionRef"],
-                "idempotencyKey": send["idempotencyKey"], "contactRef": contact_ref, "purpose": purpose})
+            store.put("unsubscribe_tokens", sha256_of(token), dict(
+                {k: claim[k] for k in ("sendRef", "country", "addressHash", "addressHashKeyId")},
+                tokenHash=sha256_of(token), tenantId=tenant, connectorId=connector,
+                connectionRef=send["connectionRef"], idempotencyKey=send["idempotencyKey"], contactRef=contact_ref,
+                purpose=purpose))
             message["headers"] = {"List-Unsubscribe": "<%s>" % url, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
         try:
             provider_message_id = provider.send(message)
@@ -390,8 +512,8 @@ def message_key(provider_message_id):
 def current_key(store, tenant):
     """The tenant's current address-hash key, named explicitly (a store need not keep key order, review L7)."""
     key_id = store.get("hash_key_current", tenant)
-    key = (store.get("hash_keys", tenant) or {}).get(key_id)
-    if not isinstance(key_id, str) or not isinstance(key, bytes):
+    key = held_keys(store, tenant).get(key_id)
+    if not isinstance(key_id, str) or key is None:
         raise SendRefused("unavailable", "no current address-hash key")
     return key_id, key
 
@@ -410,25 +532,18 @@ def _stamped(claim, config):
     return now.timestamp()
 
 
-def _claim_record(store, send, contact_ref, config):
-    """Returns (claim, address): the address is the one hashed and mailed, never stored in the claim.
-
-    The recipient claim, written before the provider call, holds what the send record will hold.
+def _claim_record(store, send, contact_ref, address):
+    """The recipient claim, written before the provider call: what the send record will hold, never the address.
 
     If the send record then fails to write, a bounce, complaint or unsubscribe for the message is still
-    tied to this claim by the recipient's address hash (webhook._unrecorded_send), never dropped.
+    tied to this claim by the recipient's address hash (webhook._open_claims), never dropped.
     """
-    tenant = send["tenantId"]
-    contact = store.get("contacts", (tenant, contact_ref))
-    if contact is None:
-        raise SendRefused("unavailable", "claim")
-    key_id, key = current_key(store, tenant)
-    address = contact["address"]
+    key_id, key = current_key(store, send["tenantId"])
     return {"state": "claimed", "claimedAt": None,  # written by claim_counted's clock (_stamped)
             "connectionRef": send["connectionRef"], "senderDomain": send["fromDomain"].lower(),
             "sendRef": "snd_" + send["idempotencyKey"],
             "contactRef": contact_ref, "purpose": send["purpose"], "country": send["country"],
-            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}, address
+            "addressHash": address_hash(key, address), "addressHashKeyId": key_id, "providerMessageId": None}
 
 
 def _record_message(store, send, claim, provider_message_id):
@@ -447,9 +562,8 @@ def _record_message(store, send, claim, provider_message_id):
                                      "claimedAt")})
 
 
-def _recipient_check(store, tenant, send, contact_ref, allowlist):
+def _recipient_check(store, tenant, send, contact_ref, contact, allowlist):
     """Checked at execution for each recipient; returns a refusal code or None."""
-    contact = store.get("contacts", (tenant, contact_ref))
     if contact is None:
         return "EML-014"
     if not single_address(contact.get("address")):
@@ -459,6 +573,8 @@ def _recipient_check(store, tenant, send, contact_ref, allowlist):
     if suppressed(store, tenant, contact["address"], send["purpose"]):
         return "EML-005"
     if send["purpose"] == "marketing":
+        if contact.get("country") not in MARKETING_COUNTRIES:  # whatever consent is on record
+            return "EML-004"
         if contact.get("country") != send["country"]:  # consent country from the contact (review L6)
             return "EML-004"
         consent = marketing_consent(store, tenant, contact_ref, send["country"])

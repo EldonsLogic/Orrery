@@ -23,6 +23,10 @@ private image the sender may not open is not inlined (test_13, with a positive c
 them); a print that arrives ready-made is refused (test_12); a refusal leaves a notice for the owner (test_14);
 the stored copy sits on the queue row (test_10); upstream's send code is pinned by source (test_01).
 
+Slice 8c (Eldon's review of #970): queueing with test mode off saves nothing of the caller's work, with a
+control that the engine's print view does commit (test_15, M1); a sender limited to another company is
+refused at send (test_16) and an invoice cancelled after queueing is not sent and is retried (test_17, L5).
+
 Mail is captured with ``frappe.flags.in_test`` (upstream then keeps the message instead of calling SMTP).
 The invoice, roles, users, permission rows, property setter, notification and mail account made here
 are removed at the end. All data is synthetic and the CI site is throwaway.
@@ -40,6 +44,7 @@ import struct
 import zlib
 import threading
 import uuid
+from unittest import mock
 
 try:
     import frappe  # type: ignore[import-not-found]
@@ -82,7 +87,11 @@ def _attachment(message) -> bytes:
 # Source pins of the upstream code queued_invoice_email mirrors or reuses (frappe 15.131.0, 60bcacf2).
 UPSTREAM_PINS = {"EmailQueue.send": "0441ea764c9b3ae3d053bf41abf0449888f1f6a3b0c03b7c421da05d59b7bee0",
                  "SendMailContext.attachments": "f563dc1b68a7768d37a7015cea8598c76d7243fb1673c5d5767e1c68c42dbe39",
-                 "SendMailContext._store_file": "ea79c53bd581a77b4f0a4c1873113c0eb1ff7b87503642cf23434c8b8919e432"}
+                 "SendMailContext._store_file": "ea79c53bd581a77b4f0a4c1873113c0eb1ff7b87503642cf23434c8b8919e432",
+                 "printview.get_html_and_style": "b1b551588fce19dea63a7d0f52347f6c04a2b999a1edba8140c9ef9e4657c604",
+                 # slice 8d: outgoing_mail.NoInvoiceMailAutoRepeat overrides the first; the second calls it
+                 "AutoRepeat.send_notification": "b000da35e506c434ae7bc5dd8f37f7245712c79485a86110919bdd3af7f1ad6f",
+                 "AutoRepeat.create_documents": "39cd4bfe2577ecf691bbb7a66e6509966ab50edb641b5e936cb9eedd1dd10f72"}
 SECRET_SIZE = (7, 5)  # the private image's size, unlike any other image of a print
 
 
@@ -250,21 +259,21 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         finally:
             frappe.set_user("Administrator")
 
-    def _mail(self, user, *, now, job=False, subject=None, print_format=PF):
+    def _mail(self, user, *, now, job=False, subject=None, print_format=PF, invoice=None, in_test=True):
         """The form email (``communication.email.make``) as ``user``; returns the queue row or raises."""
         from frappe.core.doctype.communication.email import make
 
-        subject = subject or f"ERP025 {uuid.uuid4().hex[:8]}"
+        subject, invoice = subject or f"ERP025 {uuid.uuid4().hex[:8]}", invoice or self._invoice
         frappe.set_user(user)
         frappe.local.job = frappe._dict(job_id="erp025b") if job else None
-        frappe.flags.in_test, frappe.flags.sent_mail = True, None
+        frappe.flags.in_test, frappe.flags.sent_mail = in_test, None
         try:
-            make(doctype="Sales Invoice", name=self._invoice, content="Your invoice", subject=subject,
+            make(doctype="Sales Invoice", name=invoice, content="Your invoice", subject=subject,
                  recipients=RECIPIENT, send_email=1, print_format=print_format, now=now)
         finally:
             frappe.local.job = None
             frappe.set_user("Administrator")
-        return frappe.get_doc("Email Queue", {"reference_name": self._invoice, "message": ["like", f"%{subject}%"]})
+        return frappe.get_doc("Email Queue", {"reference_name": invoice, "message": ["like", f"%{subject}%"]})
 
     def _flush(self, row):
         """Send a queued row as the scheduled flush does: as Administrator, through ``get_doc``."""
@@ -275,6 +284,13 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         doc.send()
         frappe.flags.in_test = False
         return frappe.get_doc("Email Queue", row.name), frappe.flags.sent_mail
+
+    def _engine_send(self, doc):
+        """The engine's own send, as before slice 8b, for a control. Since slice 8d our ``attachments_list``
+        refuses an invoice print read by any other mail context, so the engine's reader is put back here only."""
+        upstream = self._queue_class.__mro__[1]
+        with mock.patch.object(self._queue_class, "attachments_list", upstream.attachments_list):
+            upstream.send(doc)
 
     def _assert_refused_send(self, row, code):
         row, sent = self._flush(row)
@@ -304,11 +320,16 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
     def test_01b_upstream_send_code_is_the_pinned_one(self):
         upstream = self._queue_class.__mro__[1]
         from frappe.email.doctype.email_queue.email_queue import SendMailContext
+        from frappe.automation.doctype.auto_repeat.auto_repeat import AutoRepeat
+        from frappe.www.printview import get_html_and_style
 
         self.assertEqual(self._queue_class.__module__, "change_engine.queued_invoice_email")  # no other app overrides it
         self.assertEqual({"EmailQueue.send": _source_pin(upstream.send),
                           "SendMailContext.attachments": _source_pin(SendMailContext.attachments.func),
-                          "SendMailContext._store_file": _source_pin(SendMailContext._store_file)}, UPSTREAM_PINS)
+                          "SendMailContext._store_file": _source_pin(SendMailContext._store_file),
+                          "printview.get_html_and_style": _source_pin(get_html_and_style),
+                          "AutoRepeat.send_notification": _source_pin(AutoRepeat.send_notification),
+                          "AutoRepeat.create_documents": _source_pin(AutoRepeat.create_documents)}, UPSTREAM_PINS)
 
     def test_02_print_view_and_pdf_refuse_each_restricted_user_and_pass_the_permitted_one(self):
         self.assertIn(CUSTOMER, self._print(PERMITTED))
@@ -347,7 +368,7 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         self.assertEqual(ours_row.status, "Sent")
         frappe.flags.in_test, frappe.flags.sent_mail = True, None
         old = frappe.get_doc("Email Queue", before.name)
-        self._queue_class.__mro__[1].send(old)  # the engine's own send: renders as Administrator
+        self._engine_send(old)  # the engine's own send: renders as Administrator
         frappe.flags.in_test = False
         new_bytes, old_bytes = _attachment(ours_sent), _attachment(frappe.flags.sent_mail)
         as_pdf = frappe.db.get_single_value("Print Settings", "send_print_as_pdf")
@@ -525,7 +546,7 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
             self.assertFalse(frappe.has_permission("File", "read", doc=secret, user=PERMITTED))
             before = self._mail(PERMITTED, now=False, print_format="Standard")
             frappe.flags.in_test, frappe.flags.sent_mail = True, None
-            self._queue_class.__mro__[1].send(frappe.get_doc("Email Queue", before.name))  # the engine's own send
+            self._engine_send(frappe.get_doc("Email Queue", before.name))  # the engine's own send
             frappe.flags.in_test = False
             self.assertTrue(_has_secret_image(_attachment(frappe.flags.sent_mail)))  # the hole this closes
             row, sent = self._flush(self._mail(PERMITTED, now=False, print_format="Standard"))
@@ -566,7 +587,201 @@ class TestErp025QueuedInvoiceEmailRealBench(_sec005_bench.RealBenchTestCase):
         frappe.db.commit()
 
 
+    def test_15_queueing_with_test_mode_off_saves_nothing_of_the_callers_work(self):
+        """Review M1: the check when queueing used the print view, which writes an access log line and commits
+        outside test mode (so earlier tests could not see it). A marker row the caller has not saved must still
+        go with the caller's rollback. Control first: the print view itself does commit it."""
+        from frappe.automation.doctype.auto_repeat.auto_repeat import AutoRepeat
+        from frappe.www.printview import get_html_and_style
+
+        def marker():
+            return frappe.get_doc({"doctype": "ToDo", "description": f"ERP025 marker {uuid.uuid4().hex}"}).insert(
+                ignore_permissions=True).name
+
+        def logs():
+            return frappe.db.count("Access Log", {"user": PERMITTED})
+
+        frappe.db.commit()
+        before, todo = logs(), marker()
+        frappe.set_user(PERMITTED)
+        frappe.flags.in_test = False
+        try:
+            page = frappe.get_print("Sales Invoice", self._invoice, print_format=PF)
+            body = get_html_and_style("Sales Invoice", self._invoice, print_format=PF, no_letterhead=False)["html"]
+        finally:
+            frappe.set_user("Administrator")
+        frappe.db.rollback()
+        try:
+            self.assertTrue(frappe.db.exists("ToDo", todo))  # committed by the print view's access log
+            self.assertEqual(logs(), before + 1)
+            self.assertIn(CUSTOMER, body)
+            self.assertIn(body, page)  # the same page as the print view renders, without its wrapper
+        finally:
+            frappe.delete_doc("ToDo", todo, ignore_permissions=True, force=True)
+            frappe.db.delete("Access Log", {"user": PERMITTED})
+            frappe.db.commit()
+        before, todo, subject = logs(), marker(), f"ERP025 nocommit {uuid.uuid4().hex[:8]}"
+        row = self._mail(PERMITTED, now=False, subject=subject, in_test=False)
+        self.assertEqual((row.status, frappe.flags.in_test), ("Not Sent", False))  # checked and queued, test mode off
+        frappe.db.rollback()
+        self.assertFalse(frappe.db.exists("ToDo", todo))
+        self.assertFalse(frappe.db.exists("Email Queue", row.name))
+        self.assertFalse(frappe.db.exists("Communication", {"subject": subject}))
+        self.assertEqual(logs(), before)
+        with self.assertRaises(InvoiceReadRefused):  # the check still refuses on this path
+            self._mail(NO_CUSTOMER, now=False, in_test=False)
+        frappe.db.rollback()
+
+    def test_16_a_sender_limited_to_another_company_is_refused_at_send(self):
+        company = frappe.db.get_value("Sales Invoice", self._invoice, "company")
+        other = next(co["company"] for co in (_e37.KSA, _e37.UAE) if co["company"] != company)
+        for allowed, expected in ((other, ("Error", "invoice_not_available")), (company, ("Sent", None))):
+            with self.subTest(allowed=allowed):
+                row = self._mail(PERMITTED, now=False)
+                limit = frappe.get_doc({"doctype": "User Permission", "user": PERMITTED, "allow": "Company",
+                                        "for_value": allowed}).insert(ignore_permissions=True)
+                frappe.clear_cache(user=PERMITTED)
+                try:
+                    row, sent = self._flush(row)
+                    self.assertEqual((row.status, row.error if expected[1] else None), expected)
+                    self.assertEqual(sent is None, expected[0] == "Error")
+                finally:
+                    frappe.db.rollback()
+                    frappe.db.delete("User Permission", {"name": limit.name})
+                    frappe.clear_cache(user=PERMITTED)
+                    frappe.db.commit()
+
+    def test_17_an_invoice_cancelled_after_queueing_is_not_sent_and_the_row_is_retried(self):
+        """The engine refuses to print a cancelled invoice (Print Settings, off by default) before our template
+        runs: not one of our refusals, so the row is retried as any other error, and nothing is sent."""
+        allowed_was = frappe.db.get_single_value("Print Settings", "allow_print_for_cancelled")
+        frappe.db.set_single_value("Print Settings", "allow_print_for_cancelled", 0)
+        e37 = _e37.TestErp037BrandedRealBench
+        invoice = e37._ksa_invoice(e37, customer=CUSTOMER,
+                                   customer_address=frappe.db.get_value("Sales Invoice", self._invoice,
+                                                                        "customer_address")).name
+        self._created.append(("Sales Invoice", invoice))
+        try:
+            row = self._mail(PERMITTED, now=False, invoice=invoice)
+            frappe.get_doc("Sales Invoice", invoice).cancel()
+            frappe.db.commit()
+            with self.assertRaises(frappe.PermissionError) as caught:  # printview.py:140-141
+                self._flush(row)
+            self.assertIsNone(refusal_in(caught.exception))
+            self.assertIsNone(frappe.flags.sent_mail)
+            frappe.db.rollback()
+            row = frappe.get_doc("Email Queue", row.name)
+            self.assertEqual((row.status, row.retry), ("Not Sent", 1))
+        finally:
+            frappe.flags.in_test = False
+            frappe.db.rollback()
+            for name in frappe.get_all("Email Queue", {"reference_name": invoice}, pluck="name"):
+                frappe.db.delete("Email Queue Recipient", {"parent": name})
+                frappe.db.delete("Email Queue", {"name": name})
+            for name in frappe.get_all("Communication", {"reference_name": invoice}, pluck="name"):
+                frappe.delete_doc("Communication", name, ignore_permissions=True, force=True)
+            frappe.db.set_single_value("Print Settings", "allow_print_for_cancelled", allowed_was or 0)
+            frappe.db.commit()
+
+
+    def test_18_old_stored_copies_on_the_email_record_are_moved_or_detached_by_the_patch(self):
+        """Slice 8d, open path 1: before slice 8b the engine kept each mailed print, made as the job, on the email
+        record, which an Inbox User who reads the invoice may open. The patch moves a copy to its queue row, or
+        detaches it when that row is gone; a second run changes nothing."""
+        from change_engine.patches.erp_025_move_stored_invoice_copies import move_stored_invoice_copies
+
+        frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 1)
+        try:
+            frappe.get_doc("User", NO_CUSTOMER).add_roles("Inbox User")
+            copies = []
+            for _ in range(2):
+                row = self._mail(PERMITTED, now=False)
+                frappe.flags.in_test = True
+                self._engine_send(frappe.get_doc("Email Queue", row.name))  # as before slice 8b
+                frappe.flags.in_test = False
+                stored = frappe.get_all("File", {"attached_to_doctype": "Communication",
+                                                 "attached_to_name": row.communication}, pluck="name")
+                self.assertEqual(len(stored), 1)
+                self.assertTrue(frappe.has_permission("File", "read", doc=stored[0], user=NO_CUSTOMER))  # the old leak
+                copies.append((row.name, stored[0]))
+            frappe.db.delete("Email Queue Recipient", {"parent": copies[1][0]})
+            frappe.db.delete("Email Queue", {"name": copies[1][0]})  # cleared by the old-log cleanup: cannot be tied
+            reply = frappe.get_doc({"doctype": "Communication", "communication_type": "Communication",  # review M2
+                                    "sent_or_received": "Received", "subject": "Re: invoice", "content": "attached",
+                                    "reference_doctype": "Sales Invoice", "reference_name": self._invoice,
+                                    "sender": RECIPIENT}).insert(ignore_permissions=True)
+            theirs = frappe.get_doc({"doctype": "File", "file_name": f"{self._invoice}.pdf", "is_private": 1,
+                                     "attached_to_doctype": "Communication", "attached_to_name": reply.name,
+                                     "content": frappe.get_doc("File", copies[1][1]).get_content()  # a real PDF
+                                     }).insert(ignore_permissions=True)
+            could_read = frappe.has_permission("File", "read", doc=theirs.name, user=NO_CUSTOMER)
+            done = move_stored_invoice_copies()
+            self.assertEqual([(m[0], m[2]) for m in done["moved"]], [(copies[0][1], copies[0][0])])
+            self.assertEqual([d[0] for d in done["detached"]], [copies[1][1]])
+            self.assertIn((theirs.name, reply.name), done["left"])
+            self.assertEqual(frappe.db.get_value("File", theirs.name, ["attached_to_doctype", "attached_to_name"]),
+                             ("Communication", reply.name))
+            self.assertEqual(frappe.has_permission("File", "read", doc=theirs.name, user=NO_CUSTOMER), could_read)
+            again = move_stored_invoice_copies()
+            self.assertEqual((again["moved"], again["detached"]), ([], []))
+            moved, detached = (frappe.get_doc("File", name) for _, name in copies)
+            self.assertEqual((moved.attached_to_doctype, moved.attached_to_name), ("Email Queue", copies[0][0]))
+            self.assertEqual((detached.attached_to_doctype, detached.attached_to_name), (None, None))
+            for file in (moved, detached):
+                self.assertFalse(frappe.has_permission("File", "read", doc=file, user=NO_CUSTOMER))
+        finally:
+            frappe.db.rollback()
+            frappe.db.delete("Has Role", {"parent": NO_CUSTOMER, "role": "Inbox User"})
+            frappe.clear_cache(user=NO_CUSTOMER)
+            frappe.db.set_single_value("System Settings", "store_attached_pdf_document", 0)
+            frappe.db.commit()
+
+    def test_19_an_auto_repeat_of_the_invoice_makes_the_new_invoice_and_mails_nothing(self):
+        """Slice 8d, open path 3: the scheduled run makes the new invoice, then mailed it as a file made as
+        Administrator. Now nothing is rendered, stored or queued, the owner is told, and the schedule stays on.
+        Auto Repeat of invoices is off on a fresh site; a tenant switches it on in Customize Form, as here."""
+        frappe.make_property_setter({"doctype": "Sales Invoice", "doctype_or_field": "DocType",
+                                     "property": "allow_auto_repeat", "value": "1", "property_type": "Check"})
+        frappe.clear_cache(doctype="Sales Invoice")
+        try:
+            repeat = frappe.get_doc({"doctype": "Auto Repeat", "reference_doctype": "Sales Invoice",
+                                     "reference_document": self._invoice, "frequency": "Daily",
+                                     "start_date": frappe.utils.today(), "notify_by_email": 1,
+                                     "recipients": RECIPIENT}).insert(ignore_permissions=True)
+            files = frappe.db.count("File")
+            repeat.create_documents()
+            made = frappe.get_all("Sales Invoice", {"auto_repeat": repeat.name, "name": ["!=", self._invoice]},
+                                  pluck="name")  # the original invoice carries the link too
+            self.assertEqual(len(made), 1, frappe.get_all("Error Log", {"reference_name": repeat.name}, pluck="error"))
+            self.assertEqual((frappe.db.count("Email Queue", {"reference_name": made[0]}),
+                              frappe.db.count("Communication", {"reference_name": made[0]}), frappe.db.count("File")),
+                             (0, 0, files))
+            notices = frappe.get_all("Notification Log", {"document_name": repeat.name}, pluck="subject")
+            self.assertTrue(notices and all(s.endswith("(invoice_mail_no_sender)") for s in notices))
+            self.assertEqual(frappe.db.get_value("Auto Repeat", repeat.name, "disabled"), 0)
+        finally:
+            frappe.db.rollback()
+            frappe.db.delete("Property Setter", {"doc_type": "Sales Invoice", "property": "allow_auto_repeat"})
+            frappe.clear_cache(doctype="Sales Invoice")
+            frappe.db.commit()
+
+
+    def test_20_the_mailed_invoice_pdf_names_the_engine_only_in_the_print_views_hidden_link(self):
+        """ADR-0016 covers PDFs. Made without the engine's stylesheet (as here), the one engine name left in a
+        mailed invoice PDF is the print view page's "Get PDF" link (open; with the stylesheet, UNVERIFIED)."""
+        from change_engine.tests.test_erp_025_outgoing_mail_real_bench import pdf_engine_names
+
+        row, sent = self._flush(self._mail(PERMITTED, now=False))
+        in_pdf = pdf_engine_names(sent if isinstance(sent, bytes) else sent.encode())
+        print(f"ERP-025 8d: engine names in the mailed invoice PDF: {in_pdf}")
+        self.assertEqual((row.status, [n for n in in_pdf if "print_format.download_pdf" not in n]), ("Sent", []))
+
+
 def _user(email_id: str, roles) -> None:
     if not frappe.db.exists("User", email_id):
         frappe.get_doc({"doctype": "User", "email": email_id, "first_name": "ERP025b", "send_welcome_email": 0,
                         "user_type": "System User", "roles": [{"role": r} for r in roles]}).insert(ignore_permissions=True)
+
+
+# ERP-025 slice 8d: the outgoing mail class is collected here, as the real-bench runner lists this module only.
+from change_engine.tests.test_erp_025_outgoing_mail_real_bench import TestErp025OutgoingMailRealBench  # noqa: E402,F401

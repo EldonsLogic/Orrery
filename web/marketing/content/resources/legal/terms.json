@@ -1,0 +1,175 @@
+{
+ "sources": {
+  "site": "web/marketing/content/resources/facts.json",
+  "information": "web/marketing/content/resources/facts.json",
+  "tools": "web/marketing/src/components/site/tools/ToolWidgets.tsx",
+  "service": "web/marketing/content/pages/accountants.json",
+  "price": "web/marketing/content/resources/facts.json",
+  "name": "docs/brand/02-logo.md",
+  "contact": "docs/brand/brand.json"
+ },
+ "en": {
+  "draft": "Draft. Not reviewed by a lawyer.",
+  "metaTitle": "Terms of service",
+  "metaDescription": "The terms for using the Seshna website, and how the service is designed to work.",
+  "h1": "Terms of service",
+  "answer": "These terms cover this website. Seshna is pre-launch and not open for sign-up.",
+  "sections": [
+   {
+    "id": "site",
+    "heading": "This website",
+    "body": [
+     "This website describes a product that is still being built. Nothing on it is an offer to sell. Customers will get the service under a written agreement."
+    ]
+   },
+   {
+    "id": "information",
+    "heading": "Information on the site",
+    "body": [
+     "Pages about tax, e-invoicing and payroll rules are general information with the date we read the source. They are not tax or legal advice. Rules change, so check with your accountant or the authority before you act.",
+     "Pages may describe features as designed that are not built yet."
+    ]
+   },
+   {
+    "id": "tools",
+    "heading": "Calculators",
+    "body": [
+     "The calculators work out an estimate in your browser from what you type. Check any figure with your accountant before you rely on it."
+    ]
+   },
+   {
+    "id": "service",
+    "heading": "How the service is designed to work",
+    "list": [
+     "{assistant} drafts, code computes amounts, and a person approves anything that moves money or reaches a customer.",
+     "You are responsible for what you approve.",
+     "Your company files its own tax returns. Seshna does not file them for you."
+    ]
+   },
+   {
+    "id": "price",
+    "heading": "Price",
+    "body": [
+     "No price is published. Price, payment and ending the service will be in the written agreement."
+    ]
+   },
+   {
+    "id": "name",
+    "heading": "Our name and logo",
+    "body": [
+     "You may use the Seshna name and logo to refer to us, following the press page. That does not let you suggest we endorse you."
+    ],
+    "links": [
+     {
+      "page": "press",
+      "label": "Press and brand"
+     }
+    ]
+   },
+   {
+    "id": "party",
+    "heading": "Who you are dealing with",
+    "gap": "Contracting company legal name, address and registration number"
+   },
+   {
+    "id": "liability",
+    "heading": "Liability",
+    "gap": "Liability limits and warranties: for counsel"
+   },
+   {
+    "id": "law",
+    "heading": "Law and disputes",
+    "gap": "Governing law, courts and which language prevails: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "Questions",
+    "body": [
+     "Email hello@seshna.com."
+    ]
+   }
+  ]
+ },
+ "ar": {
+  "draft": "مسودة. لم يراجعها محامٍ.",
+  "metaTitle": "شروط الخدمة",
+  "metaDescription": "شروط استخدام موقع Seshna، وكيف صُمِّمت الخدمة لتعمل.",
+  "h1": "شروط الخدمة",
+  "answer": "تشمل هذه الشروط هذا الموقع. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق والتسجيل غير متاح.",
+  "sections": [
+   {
+    "id": "site",
+    "heading": "هذا الموقع",
+    "body": [
+     "يصف هذا الموقع منتجا ما زال قيد البناء. وليس في الموقع ما يُعدّ عرضا للبيع. وسيحصل العملاء على الخدمة بموجب اتفاقية مكتوبة."
+    ]
+   },
+   {
+    "id": "information",
+    "heading": "المعلومات في الموقع",
+    "body": [
+     "صفحات قواعد الضرائب والفوترة الإلكترونية والرواتب معلومات عامة مع تاريخ قراءتنا للمصدر. وليست مشورة ضريبية أو قانونية. والقواعد تتغير، فراجع محاسبك أو الجهة المختصة قبل أن تتصرف.",
+     "قد تصف الصفحات خصائص بحسب تصميمها وهي لم تُبنَ بعد."
+    ]
+   },
+   {
+    "id": "tools",
+    "heading": "الحاسبات",
+    "body": [
+     "تحسب الحاسبات تقديرا في متصفحك مما تكتبه. راجع أي رقم مع محاسبك قبل أن تعتمد عليه."
+    ]
+   },
+   {
+    "id": "service",
+    "heading": "كيف صُمِّمت الخدمة لتعمل",
+    "list": [
+     "يجهّز <bdi>{assistant}</bdi> المسودات، ويحسب الكود المبالغ، ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل.",
+     "أنت مسؤول عمّا تعتمده.",
+     "تقدّم شركتك إقراراتها الضريبية بنفسها، ولا تقدّمها <bdi>Seshna</bdi> عنك."
+    ]
+   },
+   {
+    "id": "price",
+    "heading": "السعر",
+    "body": [
+     "لا يوجد سعر منشور. وسيرد السعر والدفع وإنهاء الخدمة في الاتفاقية المكتوبة."
+    ]
+   },
+   {
+    "id": "name",
+    "heading": "اسمنا وشعارنا",
+    "body": [
+     "يجوز لك استخدام اسم <bdi>Seshna</bdi> وشعارها للإشارة إلينا وفق صفحة الصحافة، دون الإيحاء بأننا نؤيدك."
+    ],
+    "links": [
+     {
+      "page": "press",
+      "label": "الصحافة والعلامة التجارية"
+     }
+    ]
+   },
+   {
+    "id": "party",
+    "heading": "من تتعامل معه",
+    "gap": "Contracting company legal name, address and registration number"
+   },
+   {
+    "id": "liability",
+    "heading": "المسؤولية",
+    "gap": "Liability limits and warranties: for counsel"
+   },
+   {
+    "id": "law",
+    "heading": "القانون والنزاعات",
+    "gap": "Governing law, courts and which language prevails: for counsel"
+   },
+   {
+    "id": "contact",
+    "heading": "الأسئلة",
+    "body": [
+     "راسلنا على <bdi>hello@seshna.com</bdi>."
+    ]
+   }
+  ]
+ }
+}

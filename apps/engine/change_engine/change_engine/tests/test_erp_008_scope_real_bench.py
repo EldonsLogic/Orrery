@@ -2,15 +2,21 @@
 
 Measures the engine, not the adapter: roles, rules and User Permission rows are written by hand on the real site, the
 way a sync would leave them, and each case reads stored Sales Orders as a user through a single read
-(`frappe.client.get`) and a list (`frappe.get_list`). Every deny has an allowed control. Cases: DENY-16 (branch),
-DENY-17 (owner only), DENY-39 (link search and `validate_link`), strict user permissions off and on, an empty link
-field, a link held only in a child row, list against single read, a warehouse tree, and whether a branch reaches a
-warehouse. A test states what the engine DOES; where that differs from the design, the docstring names the design line.
+(`frappe.client.get`) and a list (`frappe.get_list`). Every deny has an allowed control, except the `hide_descendants`
+one in test_04 (only the descendant is read, not an order of the group itself). Cases: DENY-16 (branch), DENY-17
+(owner only), DENY-39 (link search and `validate_link`), strict user permissions off and on, an empty link field, a
+link held only in a child row, list against single read, a warehouse tree, and whether a branch reaches a warehouse. A
+test states what the engine DOES; where that differs from the design, the docstring names the design line.
 
-This alone does not meet ADR-0039 item 14: DENY-34, DENY-35 and the empty-values case need adapter code. Sales Order
-has no native branch field, so this test adds a custom Link field to Branch for the duration of the class. The adapter
-makes no Branch or Department record today (`location.upsert` writes a Warehouse only). Same skip and fail-closed rules
-as the CE-SEC-005 live suites (`CE_SEC_005_REAL_BENCH=1`); synthetic data only, all of it removed after.
+This alone does not meet ADR-0039 item 14. Not measured: DENY-16 links on save, DENY-39 on Customer and Employee and
+through `search_link`, any search with strict on, an empty warehouse on a line, Department, ignore flags, DENY-34,
+DENY-35 and empty values. DENY-16 (a line link in the list) and DENY-39 (`validate_link`, the reference type of a
+search) fail on the raw engine and need our own code around it. Sales Order has no native branch field, so this test
+adds a custom Link field to Branch for the duration of the class. The adapter makes no Branch or Department record
+today (`location.upsert` writes a Warehouse only). Same skip and fail-closed rules as the CE-SEC-005 live suites
+(`CE_SEC_005_REAL_BENCH=1`); synthetic data only. Users, roles, rules, rows, orders, warehouses, branches, the custom
+field record and the strict setting are put back after; audit rows (Deleted Document), event outbox rows of the
+warehouses, possibly Contacts, and an empty `custom_erp008_branch` column stay on the throwaway site.
 """
 from __future__ import annotations
 

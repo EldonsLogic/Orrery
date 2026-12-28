@@ -33,6 +33,15 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 - 23:47Z: #1132 (BPL-033 slice E): read and RULES 42 PASS at f5091a70 (Claude Sonnet 5.5, review 6524494874), two Mediums that are founders' choices (readers named "All"; an undo that puts back open readers): asked of both founders. #1098 (OPR-013, Eldon's side): fix-check and RULES 42 PASS at c9cd1286 (review 6524496637); it conflicts with main in the decision index only.
 - 23:58Z: the partner answered all open cards (12 to 21), verbatim: "answers are as recommended for all opened cards" (typed ~23:56Z). Approved for our side at their heads: #1007 cad8946a, #1051 acca5735, #1070 dd8b466e, #1038 4ed3a46b, #1040 bea97bc2 (reviews 6524541347, 6524541346, 6524541351, 6524541337, 6524541338). The other answers are on #950; the open-questions rows follow in one plan-edit PR. Slice F of BPL-033 also builds the answer on reports everybody can read.
 - 23:58Z: PLT-028 slice 6, the sign-in window, is built (Claude Opus 5.5 high; 845 tests passed); commit and push running. 352 is over the soft limit and hands over to 353 (automatic start 219 of 275); BPL-033 slice F still runs.
+- 00:04Z: #1133 (PLT-028 slice 6, the sign-in window) opened as a draft at 209e59fc on top of #1129; its read is the first step of 353. 352 retired.
+- 00:06Z: 353 started: read of #1133 (Claude Sonnet 5.5 high) and the record of the partner's answers (Claude Haiku 5.5) are running; advisor Opus 5.5 asked once on the plan.
+- 00:08Z: the partner, verbatim: "after the running tasks in this thread, stop auto start and don't create more threads or more tasks further notice from me". Automatic start off, watchdog paused; three running children may finish, nothing new starts.
+- 00:09Z: BPL-033 slice F (Claude Opus 5.5 high) ended and was taken over from thread 352: 4,051 engine tests passed with its patch of three older tests; ships as a draft on #1132; its read is NOT started (the partner's stop).
+- 00:09Z: six rows Q-1015 to Q-1020 with the partner's answers of 2026-12-27 (Claude Haiku 5.5, checked against the sources by the coordinator); plan-edit pull request.
+- 00:15Z: #1134 opened (Q-1015 to Q-1020, documents only).
+- 00:15Z: #1135 opened as a draft at 76ecdb87 on #1132 (BPL-033 slice F); no review started (the partner's stop).
+- 00:19Z: #1133 read at 209e59fc by Claude Sonnet 5.5 high: PASS and PASS (RULES 42), 0 Blocker, 0 High, 1 Medium (the window looks only at the main file; a conflict inside the spec), 4 Low; review 6524639232. All running children have ended; 353 stops here on the partner's word, no successor.
+- 00:19Z: #1134 merged at 366cd3ae, all checks green (the partner's own documents-only pull request).
 
 ## Files touched
 - docs/log/: this file.
@@ -44,4 +53,4 @@ Second part of the live coordinator log of the partner lane's G1 finishing sprin
 Kept in the coordinator's own measurements, outside the repo.
 
 ## Next step
-The four reads, then the approvals of Eldon's side for #1120, #1124, #1127 and #1126.
+Paused by the partner on 2026-12-28 (see 00:08Z). When work resumes: check whether #1128 answers the two Mediums of Eldon's side on #1118; the reads of #1135 and of the join on #1016; then the question of Medium 1 of #1133 for the spec owner.

@@ -6,7 +6,7 @@ Tool and model: claude-code / claude-opus-5-6
 Plan IDs: OPR-004
 
 ## Summary
-`main` at 6869b6d00 is joined into #1011 (head before: 22725d9e5). The Tool API of this PR is 0.10.0 now, the live feed asks the place rule of the tool calls, and the two places the partner side's read of 22725d9e5 called unproved are tested: each had a hole, and both are closed.
+`main` is joined into #1011 (head before: 22725d9e5): 6869b6d00, and at the end 9aa452668, which touches nothing of this PR and merged by itself. The Tool API of this PR is 0.10.0 now, the live feed asks the place rule of the tool calls, and the two places the partner side's read of 22725d9e5 called unproved are tested: each had a hole, and both are closed.
 
 ## The join
 - `runtime/allowlist.py`, `resolve_allowlist`: both rules hold. A tool with nothing in it for these roles is not offered (`main`), and an offered one that wants a person is proposed (this branch). New test in `test_allowlist_by_value.py`; it is red without either half.

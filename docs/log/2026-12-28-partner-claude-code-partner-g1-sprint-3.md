@@ -57,6 +57,8 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 14:56Z: BPL-033, PR #1128: security read at `3b527cc8` posted (Claude Sonnet 5.5, effort high): PASS and RULES 42 PASS, no Blocker, High or Medium, 4 Lows (review 6532130523). #1128 joined into #1132 (`53b028dc`, three text conflicts, both sides kept) and on into #1135; the fix round of #1135 follows.
 - 15:02Z: WEB-029, Eldon's PR #1142: changes requested at `5002e6ad` (Claude Sonnet 5.5, review 6532202366): one High, the contrast check still looks for a colour this PR replaced, so the web job is red; 5 Lows.
 - 15:03Z: BPL-033, PR #1135: joined with #1132 (`7df149b2`, not pushed yet); its one fix round started (Claude Opus 5.5): the three Mediums of the read, Eldon's point 2 of today, and the Lows of the #1128 read.
+- 15:06Z: BPL-090, Eldon's PR #1143: changes requested at `d8186cde` (Claude Sonnet 5.5, effort high, review 6532247933), RULES 42 FAIL: one High (the required check python-tests is red), one Medium (the approval check would accept a principal that is not a person); 7 Lows.
+- 15:08Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the PLT-028 builder, the fix round of #1135 and the whole-text read of ADR-0087 (#1144).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

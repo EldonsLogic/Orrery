@@ -93,6 +93,8 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:56Z: PLT-028, #1133: fix round 2 pushed at `17850f30` (author Claude Opus 5.5, effort high): the sign-in window opens for a missing report of either file; spec 4.6 gives each founder's words. By the author's count 874 tests pass in three groups and 26 one-line breaks are all red. Its fix-check runs (Claude Sonnet 5.5, effort high, the round 1 reader).
 - 16:57Z: PLT-028, #1145: #1133 is being joined into it, together with its three open Lows and two nits (Claude Opus 5.5, effort high; the last round on our side).
 - 16:57Z: ERP-025, #1147: `python-tests` is green at `6ebbe989`; it waits for Eldon's side.
+- 16:58Z: SEC-024, #1144: Eldon's side approved it "as Proposed" at `2b0ae16f` (review 6533470331: no Medium, four Lows, two Nits; "not an approval to Accept"). It does not merge yet: both founders have to answer the open choice of line 97 (option A or B) and say yes on its card.
+- 16:58Z: BPL-090 #1143 (now `3923ea6c`) and QA-021 #1009 (now `846fe5c7`): Eldon's side pushed repairs after our reads, so a short fix-check of each new head runs (Claude Sonnet 5.5, effort high; author Claude Opus 5.6).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

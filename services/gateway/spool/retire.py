@@ -12,10 +12,10 @@ the tenant lock. Anything that is not a clean count is a refusal, never a 0: an 
 listed, or whose spool names changed while it was read; a file that is not there unless the inventory says it was
 destroyed (a `.destroyed.<id>` marker beside it does not say so); a side file or marker without its main file; a
 `.destroying` or `.corrupt` marker; a held or missing lock; a file that fails the checks of `file_guard`,
-`integrity_check` (#1145 round 3: `quick_check` does not compare an index with its table) or the schema, names another
-instance or stream, or whose rows are fewer than its checkpoint says; a `.lock` that is not an empty plain file with one
-name (`lock_not_plain`); `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool that is
-not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
+`integrity_check` (#1145 round 3: `quick_check` does not compare an index's entries with its table) or the schema,
+names another instance or stream, or whose rows are fewer than its checkpoint says; a `.lock` that is not an empty plain
+file with one name (`lock_not_plain`); `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the
+spool that is not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
 `file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a copy
 beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
 

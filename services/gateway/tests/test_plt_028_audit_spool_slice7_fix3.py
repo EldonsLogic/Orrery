@@ -1,9 +1,12 @@
 """PLT-028 slice 7, fix round 3 of #1145: the Medium of the other founder's review and the Lows of round 3.
 
-M: `quick_check` does not compare an index with its table, and a count may be answered from an index, so a damaged
-index page made the probe answer 0 and `retire_key` retire a key whose rows were still there. The probe and the drain
-now run `integrity_check` (any damage refuses) and read the tables themselves (`NOT INDEXED`), and so do the live
+M: `quick_check` does not compare an index's entries with its table, and a count may be answered from an index, so a
+damaged index page made the probe answer 0 and `retire_key` retire a key whose rows were still there. The probe and the
+drain now run `integrity_check` (any damage refuses) and read the tables themselves (`NOT INDEXED`), and so do the live
 counts. Low 1: a file moved onto a `.lock` name. Low 3: the write of `.destroying`. Nit: `O_NONBLOCK` of `tombstone_at`.
+Fix round 4: the second guard is measured alone with a check that always says ok (the damage made here is not the same
+to every SQLite: 3.45.1's `quick_check` passes an emptied index, 3.50.4's counts its entries and refuses it); N-1, the
+drain's count of the late file reads its table; N-2, an older, longer `.destroying` leaves no tail.
 
 Real files on disk; a fake sender and a fake store. Nothing sleeps; the two waits that could hang have a time limit.
 """
@@ -27,12 +30,13 @@ import test_plt_028_audit_spool_slice7_fix2 as fix2  # noqa: E402
 from gateway.spool import destroy as destroy_mod  # noqa: E402
 from gateway.spool import drain as drain_mod  # noqa: E402
 from gateway.spool import file_guard  # noqa: E402
+from gateway.spool import late_start as late_mod  # noqa: E402
 from gateway.spool import retire as retire_mod  # noqa: E402
 from gateway.spool.drain import DrainRefused  # noqa: E402
 from gateway.spool.retire import probe, retire_key  # noqa: E402
 
 FIELDS, OK, BOTH, GONE = s7.FIELDS, s7.OK, s7.BOTH, s7.GONE
-QUICK = "PRAGMA quick_check"  # the check before this round: it passes every damage made here
+SAYS_OK = "SELECT 'ok'"  # in place of the check, so only the second guard (`NOT INDEXED`) is measured, on any SQLite
 
 
 class Hung(BaseException):
@@ -70,7 +74,8 @@ def page_of(path: str, name: str, *, checkpoint: bool = True) -> tuple[int, int]
 
 
 def swap_in_index(path: str, name: str, old: bytes, new: bytes, **kw) -> None:
-    """The index's entries name another value: the page stays well formed, so `quick_check` says ok."""
+    """The index's entries name another value: the page stays well formed and the number of entries is right, so
+    `quick_check` says ok (3.45.1 and 3.50.4 both); only `integrity_check` compares the entries with the table."""
     offset, size = page_of(path, name, **kw)
     with open(path, "r+b") as f:
         f.seek(offset)
@@ -81,11 +86,39 @@ def swap_in_index(path: str, name: str, old: bytes, new: bytes, **kw) -> None:
 
 
 def empty_index(path: str, name: str, **kw) -> None:
-    """The index's root page made an empty leaf: well formed, so `quick_check` says ok."""
+    """The index's root page made an empty leaf: well formed, so 3.45.1's `quick_check` says ok; 3.50.4's counts
+    the entries and refuses it. `integrity_check` refuses it on both."""
     offset, size = page_of(path, name, **kw)
     with open(path, "r+b") as f:
         f.seek(offset)
         f.write(bytes([10, 0, 0, 0, 0]) + struct.pack(">H", size) + b"\x00")
+
+
+def commit_in_wal(path: str) -> None:
+    """A commit in its `-wal` again, as TX10 leaves it (`page_of` emptied it)."""
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    try:
+        conn.execute("PRAGMA user_version = 1")
+    finally:
+        conn.close()
+
+
+class SaysOk:
+    """The late file's connection with its `quick_check` (the start's, kept there: 2.3) answered ok, so only what the
+    drain reads after it is measured; every answered check is listed in `asked`."""
+
+    def __init__(self, conn: sqlite3.Connection, asked: list[str]) -> None:
+        self.conn, self.asked = conn, asked
+
+    def execute(self, sql: str, *args):
+        if sql == "PRAGMA quick_check":
+            self.asked.append(sql)
+            sql = SAYS_OK
+        return self.conn.execute(sql, *args)
+
+    def __getattr__(self, name: str):
+        return getattr(self.conn, name)
 
 
 class Keys:
@@ -128,7 +161,7 @@ class IndexDamageTests(s7.Case):
         answer = retire_key([place], "k1", keys=Keys(), retire=retired.append)
         self.assertEqual((answer.retired, retired, answer.clear), (False, [], False))
         self.assertEqual(self.names(place.directory), before)  # read only
-        with mock.patch.object(retire_mod, "INTEGRITY_CHECK", QUICK):  # the second guard alone: the table's rows
+        with mock.patch.object(retire_mod, "INTEGRITY_CHECK", SAYS_OK):  # the second guard alone: the table's rows
             self.assertEqual(self.answers(place), whole)
 
     def test_damaged_indexes_of_the_tenant_file_refuse_too(self) -> None:
@@ -146,13 +179,9 @@ class IndexDamageTests(s7.Case):
         folder = self.copy()
         late = os.path.join(folder, "spool-late.db")
         empty_index(late, "sqlite_autoindex_late_1")
-        conn = sqlite3.connect(late, isolation_level=None)  # a commit in its `-wal` again, as TX10 leaves it
-        conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
-        try:
-            conn.execute("PRAGMA user_version = 1")
-        finally:
-            conn.close()
-        with mock.patch.object(retire_mod, "INTEGRITY_CHECK", QUICK):
+        commit_in_wal(late)
+        with mock.patch.object(retire_mod, "INTEGRITY_CHECK", SAYS_OK):  # no index covers key_id: a table scan either
+            # way, so the guard here is `integrity_check` (below)
             self.assertIn((folder, "spool-late.db", 1), probe([self.place(folder)], key_id="k1").found)
         for question in ({"key_id": "k1"}, {"tenant_id": "t1"}):
             self.assertEqual(probe([self.place(folder)], **question).refused, [(folder, "integrity_check")])
@@ -166,11 +195,36 @@ class IndexDamageTests(s7.Case):
         whole = self.drained().handed
         self.assertGreater(whole["unknown"] + whole["evidence"], 0)
         empty_index(path, "sqlite_autoindex_open_intents_2")
-        with mock.patch.object(drain_mod, "INTEGRITY_CHECK", QUICK):  # the second guard alone: the table's rows
+        with mock.patch.object(drain_mod, "INTEGRITY_CHECK", SAYS_OK):  # the second guard alone: the table's rows
             self.assertEqual(self.drained().handed, whole)
         with self.assertRaises(DrainRefused) as caught:
             self.run_drain(stream="tenant")
         self.assertEqual(caught.exception.reason, "drain_file_corrupt")
+
+    def test_the_drain_counts_the_late_file_from_its_table(self) -> None:
+        """N-1 (late_start.py): the drain's count of the late file was answered from its index; an emptied one made the
+        bound `not_reached` and the destroy said gone. At the bound (patched to the one late row), with the check
+        answering ok, the count still reaches it and the destroy is refused."""
+        self.failed_pair()
+        late = os.path.join(self.dir, "spool-late.db")
+        empty_index(late, "sqlite_autoindex_late_1")
+        commit_in_wal(late)
+        asked: list[str] = []
+        connect = late_mod._connect_ro
+
+        def says_ok(path, *a, **kw):
+            conn = connect(path, *a, **kw)
+            return SaysOk(conn, asked) if os.path.basename(path) == "spool-late.db" else conn
+
+        with mock.patch.object(late_mod, "LATE_ROWS_CAP", 1), mock.patch.object(late_mod, "_connect_ro", says_ok):
+            report = self.drained()
+        self.assertEqual(asked, ["PRAGMA quick_check"])  # the check was there, and answered ok
+        self.assertEqual((report.late, report.late_tail, report.late_limit), ("rows", "ends_at_commit", "reached"))
+        before = self.names()
+        with self.assertRaises(destroy_mod.DestroyRefused) as caught:
+            self.destroy("tenant", report)
+        self.assertEqual(caught.exception.reason, "destroy_drain_left_late_file_unread")
+        self.assertEqual(self.names(), before)
 
     def test_the_counts_of_a_live_instance_read_the_tables(self) -> None:
         """reads.py: an index page damaged under a serving file made `key_dependents` 5 -> 1 and `tenant_dependents`
@@ -269,6 +323,17 @@ class MarkerWriteTests(fix2.Case):
             self.assertEqual(os.read(reader, 100), b"")
         finally:
             os.close(reader)
+
+    def test_an_older_longer_content_at_destroying_leaves_no_tail(self) -> None:
+        """N-2: the marker is opened without `O_TRUNC`, so it is emptied (`ftruncate`) before the write: an older,
+        longer content that is not a marker must leave no tail, or the marker it becomes is not one."""
+        self.failed_pair()
+        report = self.drained()
+        Path(self.db + ".destroying").write_bytes(b"x" * 5000)  # not JSON, and longer than any marker
+        answer = self.destroy("tenant", report)
+        self.assertEqual((answer.gone, answer.left), (True, []))
+        marker = json.loads(Path(self.db + GONE).read_bytes())  # one whole marker, nothing after it
+        self.assertEqual((marker["instance_id"], marker["stream"]), (fix2.MARKER["instance_id"], "tenant"))
 
     def test_a_link_or_a_folder_at_destroying_is_refused(self) -> None:
         self.failed_pair()

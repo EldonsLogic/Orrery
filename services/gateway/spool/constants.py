@@ -20,7 +20,8 @@ FAILED_MARKER_SUFFIX = ".failed"
 CORRUPT_MARKER_SUFFIX = ".corrupt"
 DESTROY_MARKER_SUFFIX = ".destroying"  # slice 7 (7.4 step 3): a destroy began; every start refuses, until it ends
 # #1145 round 3 (M): what the probe and the drain ask before a count or a read says "none". `quick_check` does not
-# compare an index with its table, so a damaged index page could hide rows; the start keeps `quick_check` (2.3).
+# compare an index's entries with its table (SQLite 3.50.4 counts them, 3.45.1 does not even that), so a damaged index
+# page could hide rows; the start keeps `quick_check` (2.3), and so does the drain's read of the late file (shared).
 INTEGRITY_CHECK = "PRAGMA integrity_check"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 # Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the

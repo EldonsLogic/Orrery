@@ -145,4 +145,4 @@ Partner log: `python3 scripts/new_log.py --author partner --tool <tool> --slug e
 - **Phase exit wording:** add the header `Phase exit: 1A` only to the log of the run that closes Phase 1A. That run needs every one of E1A-1 to E1A-4 recorded as `PASS` with a note, plan rows BPL-028, BPL-029 and ERP-022 `done`, a line `Reviewed by: <name> (<model>)` from the other founder or a different model, and `python3 scripts/phase_exit_check.py --phase 1A` passing. A log with any `FAIL` line must not carry that header.
 
 ## 11. Rollback
-The site is disposable. Drop it, or stop only your Compose project (`docker compose ... stop`); removing volumes destroys the synthetic data. Keep exports and rendered invoices outside the repo.
+The site is disposable only when it is a site you made yourself on the dev bench for this run, with synthetic data. Drop only such a site, never one that holds a company, or stop only your Compose project (`docker compose ... stop`); removing volumes destroys the synthetic data. Keep exports and rendered invoices outside the repo.

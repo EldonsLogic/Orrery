@@ -9,10 +9,12 @@ import pytest
 from rq_support import BP, code
 
 from identity import Membership, Person, PrincipalKind, StaffIdentity, VerifiedWorkload
+from identity.repository import AUDITED
 from identity.tokens import AccessClaims
 from reviewqueue import ReviewQueue
 
 TEXT = "p-owner approved this, call 555"
+SAID = "p-owner?approved?this??call?555"  # the same text in a platform line
 ISSUER = "https://workload.example.test"
 
 # every route of the queue that names a company: (queue, sign-in, company, item) -> the call
@@ -117,14 +119,16 @@ def test_a_stranger_writes_nothing_into_the_log_of_the_company_they_name(m, rout
         _, e = refused(m, ROUTES[route], caller, "t-b", item)
         assert e.tenant is None and "company=t-b" in e.detail
         if route in WITH_ITEM:
-            assert f"item={item if isinstance(item, str) else '-'}" in e.detail  # the platform log keeps what was tried
+            shown = {TEXT: SAID, real: real}.get(item, "-")
+            assert e.detail.endswith(f" item={shown}")  # the platform log keeps what was tried
     assert m.audit.for_tenant("t-b") == lines and len(lines) == 1
 
 
-@pytest.mark.parametrize("over", [False, True], ids=["live", "ended"])
+@pytest.mark.parametrize("moved", [0, 3600, -3600], ids=["live", "ended", "not yet valid"])
 @pytest.mark.parametrize("route", SIGNED)
-def test_a_member_of_another_company_is_recorded_in_their_own(m, route, over):
-    c = ended(m, member(m)) if over else member(m)
+def test_a_member_of_another_company_is_recorded_in_their_own(m, route, moved):
+    c = member(m)
+    m.clock.t += moved
     got, e = refused(m, SIGNED[route], c, "t-b", TEXT)
     assert (got, e.tenant, e.subject) == ("RQ-003", "t-a", "p-clerk") and "company=t-b" in e.detail
     assert m.audit.for_tenant("t-b") == ()
@@ -136,6 +140,24 @@ def test_a_members_refusal_in_their_own_company_is_the_line_it_was(m, route):
     _, e = refused(m, SIGNED[route], member(m), "t-a", iid)
     assert m.audit.for_tenant("t-a")[-1] == e
     assert (e.code, e.subject, e.detail) == ("RQ-003", "p-clerk", f"item={iid if route in WITH_ITEM else '-'} why=realm")
+
+
+def deactivate(w):
+    row = w.repo.get_staff("s-rev1")
+    w.repo.put_staff_audited(dataclasses.replace(row, active=False), AUDITED, expected=row)
+
+
+@pytest.mark.parametrize("why, age, change", [
+    ("IDN-013", 3000, lambda w: None),  # signed in with MFA, but too long ago to claim
+    ("staff", 0, deactivate),
+    ("role", 0, lambda w: w.roles.map.update({"s-rev1": ()})),
+], ids=["stale step-up", "deactivated", "role removed"])
+def test_a_reviewer_who_fails_the_check_is_recorded_in_the_platform_log(m, why, age, change):
+    iid, c = m.submit(), m.claims("s-rev1", auth_age=age)
+    change(m)
+    got, e = refused(m, SIGNED["claim"], c, "t-a", iid)
+    assert (got, e.tenant, e.subject, e.detail) == ("RQ-003", None, "s-rev1", f"why={why} company=t-a item={iid}")
+    assert len(m.audit.for_tenant("t-a")) == 1  # its submission only
 
 
 # --- a checked reviewer works in every company: the line stays there, without an unknown item -----------------------
@@ -174,6 +196,15 @@ def test_long_text_does_not_push_the_reason_or_the_company_out(m):
     assert e.detail.startswith("why=IDN-006 company=t-b item=xxx") and len(e.detail) == 200
     e = refused(m, SIGNED["get"], None, "y" * 5000, "rq-1")[1]
     assert e.detail == f"why=tenant company={'y' * 64} item=rq-1"
+    for c in (None, m.claims("s-rev1")):  # no company named
+        e = refused(m, SIGNED["get"], c, None, "x" * 5000)[1]
+        assert e.detail.startswith("why=tenant company=- item=xxx") and len(e.detail) == 200
+
+
+def test_the_callers_text_cannot_pass_for_a_field_of_the_line(m):
+    for c, log in ((None, None), (member(m), "t-a")):
+        e = refused(m, SIGNED["get"], c, "t-b why=OK item=rq-1", "rq-2\ncompany=t-b why=OK")[1]
+        assert (e.tenant, e.detail) == (log, "why=tenant company=t-b?why?OK?item?rq-1 item=rq-2?company?t-b?why?OK")
 
 
 def test_a_log_or_an_identity_service_that_fails_never_turns_a_refusal_into_a_yes(m, monkeypatch):

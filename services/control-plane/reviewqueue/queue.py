@@ -33,8 +33,10 @@ How it stays honest.
 - Time is the identity (host) clock only, never the caller's: whole seconds inside a fixed window; an act older than
   the item's last event is refused (RQ-002). Claims expire. Checklists are data (checklists.json).
 - Items hold ids, digests and flags only, never the content. Audit lines carry the note's hash and length, never text.
-- A company's log gets a refusal only when the caller passed the reviewer check or is signed in to that company; every
-  other one, `submit` and `resubmit` included (they take no sign-in), goes to the platform log (`_refused`, Q-155).
+- A company's log gets a refusal only when the caller passed the reviewer check or holds a sign-in that identity sealed
+  for that company. Only the seal counts there: a call with a sign-in that has ended, or whose member was suspended
+  since, is still recorded in that company. Every other refusal, `submit` and `resubmit` included (they take no
+  sign-in), goes to the platform log (`_refused`, Q-155).
 - `hold` (quarantine) can be set at submit or later by a verified staff principal (`hold_item`, any state); it bars
   approval and makes evidence ineligible. A resubmission never lifts it: only an explicit `clear_hold` by a verified
   staff human other than the author and the involved ids does, audited.
@@ -53,6 +55,7 @@ import copy
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,6 +76,7 @@ NEEDS_INVOLVED = ("component_request", "simulation_signoff")
 REVIEWER_ROLE = "team_reviewer"
 READER_ROLES = frozenset({"team_reviewer", "evidence_reader"})   # evidence_reader: proposed service role for BPL-020 and DSC-009 (Q-490)
 HOLD_ROLES = frozenset({"team_reviewer", "hold_issuer"})         # hold_issuer: proposed service role for scanners (Q-490)
+NOT_ID = re.compile(r"[^A-Za-z0-9_.:\-]")  # what no id contains: a space, `=`, a line break, any other script
 EARLIEST, LATEST = 1_577_836_800, 4_102_444_800  # 2020-01-01 .. 2100-01-01
 MIN_CLAIM, MAX_CLAIM, DEFAULT_CLAIM = 60, 86_400, 1_800
 HOLD_ATTEMPTS = 3  # hold_item retries a `moved` append this many times in all (SEC-026)
@@ -421,8 +425,8 @@ class ReviewQueue:
             pass
 
     def _own_company(self, claims) -> str | None:
-        """The company of a sign-in that identity sealed, also of one that has ended. None for staff, for no sign-in
-        and for anything identity did not make."""
+        """The company of a sign-in that identity sealed, also of one that has ended or whose member was suspended since.
+        None for staff, for no sign-in, for anything identity did not make and when the identity clock fails."""
         try:
             check_live(claims, self._idn.now())
         except IdentityError as e:
@@ -442,7 +446,8 @@ class ReviewQueue:
         """Record a refusal. The company and the item of a call are the caller's own text until the reviewer check has
         passed (`checked`, Q-155). Then the line goes to the company the call names, and an item is named only when it
         is that company's. Any other refusal goes to the company of the caller's sealed sign-in, or to the platform log
-        (no company), with what the call named in the detail; the reason first, because a long detail is cut."""
+        (no company), with what the call named in the detail: the reason first, because a long detail is cut, and `?` for
+        every character no id contains, so that the caller's text cannot pass for another field."""
         named = tenant_id if type(tenant_id) is str else None
         item = item_id if type(item_id) is str else "-"
         if checked and named is not None and TENANT_RE.fullmatch(named):
@@ -451,8 +456,11 @@ class ReviewQueue:
                 item = "unknown"
         else:
             tenant = self._own_company(claims)
-        detail = (f"item={item} why={why}" if tenant == named
-                  else f"why={why} company={'-' if named is None else named[:64]} item={item}")
+        if tenant is not None and tenant == named:
+            detail = f"item={item} why={why}"
+        else:
+            company = "-" if named is None else NOT_ID.sub("?", named[:64])
+            detail = f"why={why} company={company} item={NOT_ID.sub('?', item[:200])}"
         self._audit(f"review.{action}", code, subject, tenant, detail[:200])
 
     def _run(self, action, tenant_id, item_id, claims, fn):

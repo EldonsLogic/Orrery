@@ -69,6 +69,8 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 15:44Z: PLT-028, #1145: full security read posted (Claude Sonnet 5.5, effort high, review 6532722042): PASS, RULES 42 PASS, one Medium, seven Lows, one founder question (Q-1028). Fix round 1 runs (Claude Opus 5.5, effort high).
 - 15:44Z: BPL-033, #1135: fix round 1 committed as `07ba17d7` (Claude Opus 5.5; the coordinator renamed one made-up test value that the secret scan flagged, 60 tests of the three files pass); its fix-check runs (Claude Sonnet 5.5, effort high).
 - 15:45Z: SEC-024: the fix-check of ADR-0087 round 15 (#1144, `9582de96`) runs (Claude Sonnet 5.6, effort high). docs/open-questions.md: Q-984 item (30), Q-1027 proposal, Q-1028 new (a plan-edit pull request).
+- 15:46Z: SEC-024, #1144: fix-check of ADR-0087 round 15 posted (Claude Sonnet 5.6, effort high, comment 8155700338): changes needed; A3 open (two Mediums, one Low), one Low on option list A, two Nits; the rest closed. Next: one last text round. Pull request #1146 opened (three edits of docs/open-questions.md).
+- 15:50Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the fix-check of #1135, the fix round of #1145, the ERP-025 contract file and the last text round of ADR-0087.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

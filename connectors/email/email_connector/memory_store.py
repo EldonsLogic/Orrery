@@ -19,9 +19,10 @@ class StoreUnavailable(Exception):
 class MemoryStore:
     TABLES = ("capabilities", "domains", "contacts", "allowlists", "segments", "templates",
               "documents", "link_allowlists", "users", "confirmations", "approvals", "sends", "hash_keys", "hash_key_current",
+              "hash_key_checks", "events_waiting_for_key", "entered_events", "platform_operators",
               "recipient_claims", "send_budgets", "domain_warmups", "send_counts",
               "provider_messages", "endpoints", "webhook_secrets", "dedup", "mailgun_tokens",
-              "platform_counters")
+              "platform_counters", "sns_subscriptions", "unsubscribe_tokens", "recent", "optout_key_alerts")
 
     def __init__(self):
         self.fail = False
@@ -30,7 +31,6 @@ class MemoryStore:
             setattr(self, name, {})
         self.consents = []
         self.suppressions = []
-        self.unsubscribe_tokens = []
         self.delivery_events = []
         self.audit = []
         self.unmatched_email_events = []  # platform level: suppressing webhook events no send of ours matched
@@ -63,10 +63,19 @@ class MemoryStore:
         self._check(table)
         getattr(self, table).append(value)
 
+    def append_once(self, table, value, marks, key, mark=True):
+        """Append ``value`` and set ``key`` to ``mark`` in the table ``marks`` in one atomic step; nothing if it is there."""
+        with self._lock:
+            self._check(table)
+            self._check(marks)
+            if key not in getattr(self, marks):
+                getattr(self, table).append(value)
+                getattr(self, marks)[key] = mark
+
     def claim(self, table, key, value, may_take):
         """Atomically set key if absent, or if may_take(existing) is true; return whether it was taken."""
         with self._lock:
-            self._check()
+            self._check(table)
             rows = getattr(self, table)
             if key in rows and not (may_take and may_take(rows[key])):
                 return False
@@ -120,7 +129,29 @@ class MemoryStore:
             self.send_counts.update(kept)
             self.recipient_claims.pop(key, None)
 
-    def release(self, table, key):
+    def count_recent(self, scope, seconds, now):
+        """Add one to ``scope`` and return how many fell in the last ``seconds``, in one atomic step."""
+        with self._lock:
+            self._check("recent")
+            hits = [t for t in self.recent.get(scope, []) if (now - t).total_seconds() < seconds] + [now]
+            self.recent[scope] = hits
+            return len(hits)
+
+    def swap_rows(self, table, old, new):
+        """Replace the rows ``old`` with ``new`` in one atomic step, only if every one of them is still unchanged."""
+        with self._lock:
+            self._check(table)
+            rows = getattr(self, table)
+            places = [next((i for i, r in enumerate(rows) if r is o), None) for o in old]
+            if None in places:
+                return False
+            for i, row in zip(places, new):
+                rows[i] = row
+            return True
+
+    def release(self, table, key, was=None):
+        """Remove ``key``; with ``was``, only a row that still says what it said when it was read."""
         with self._lock:
             self._check()
-            getattr(self, table).pop(key, None)
+            if was is None or getattr(self, table).get(key) == was:
+                getattr(self, table).pop(key, None)

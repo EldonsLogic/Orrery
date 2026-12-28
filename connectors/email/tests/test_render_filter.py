@@ -31,7 +31,7 @@ def with_template(store, source, key=(T, "tpl_promo", 1, "en"), purpose="marketi
 
 def no_side_effects(store, provider):
     assert provider.outbox == [] and store.sends == {} and store.recipient_claims == {}
-    assert store.unsubscribe_tokens == []
+    assert store.unsubscribe_tokens == {}
 
 
 def test_marketing_message_is_rendered_from_the_pinned_revision():

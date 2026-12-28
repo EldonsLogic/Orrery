@@ -219,8 +219,8 @@ class SupportGrantService:
 
     def revoke(self, caller: AccessClaims, grant_id: str,
                step_up_ticket: Optional[str] = None) -> None:
-        """An owner or admin of any part of the company ends a grant early: a stop, which only takes
-        access away, for good, and changes nothing else. `step_up_ticket` comes from
+        """Any owner or admin role of the company, whatever scope it states or if it states none, ends a grant
+        early: a stop, which only takes access away, for good, and changes nothing else. `step_up_ticket` comes from
         `MfaService.step_up_for(caller, code, REVOKE_ACTION, grant_id,
         support_grant_digest(grant))` and is spent once, after the role checks; an
         approval ticket, or any missing, reused or expired one, is IDN-065. The store asks
@@ -229,9 +229,11 @@ class SupportGrantService:
                                self._log_of(caller, grant_id), grant_id) as ctx:
             check_live(caller, self.idn.now())  # authenticate before reading the grant
             ctx["subject"] = caller.subject
+            if caller.realm is not Realm.CUSTOMER:  # our staff ask a customer to end it
+                raise IdentityError("IDN-006")
             grant = self.idn.repo.get_grant(grant_id)
-            elsewhere = grant is not None and own_tenant(caller) not in (None, grant.tenant_id)
-            if grant is None or elsewhere or grant.status is GrantStatus.REVOKED:  # as in `_approvable`
+            if (grant is None or grant.tenant_id != caller.tenant  # as in `_approvable`
+                    or grant.status is GrantStatus.REVOKED):
                 raise IdentityError("IDN-042")
             if not is_owner_or_admin(self.idn.caller_roles(caller, grant.tenant_id)):
                 raise IdentityError("IDN-040")

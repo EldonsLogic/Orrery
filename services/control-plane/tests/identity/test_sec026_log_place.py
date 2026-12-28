@@ -184,6 +184,13 @@ def test_the_answer_does_not_tell_whether_a_visit_of_another_company_exists(m, a
     assert m.repo.get_grant(gid).status is status
 
 
+@pytest.mark.parametrize("act, want", [("approve", "IDN-041"), ("end", "IDN-006")])
+def test_our_staff_read_the_same_for_a_visit_and_for_an_id_nobody_has(m, act, want):
+    """Neither act is for staff, so the answer needs no look at the visit."""
+    gid = m.support.request(m.staff_claims(), "t-b", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    assert [code(lambda: DECIDE[act](m, m.staff_claims(), shown)) for shown in (gid, "no-such-visit")] == [want] * 2
+
+
 # --- acts of staff and of the platform --------------------------------------------------------------------------
 def test_a_support_visit_is_named_only_in_the_log_of_its_own_company(m):
     staff = m.staff_claims()

@@ -156,6 +156,22 @@ def test_the_store_asks_for_the_requester_inside_the_write(s, lost):
     assert code(lambda: approve(s, cid)) == "IDN-085" and not suspended(s)
 
 
+@pytest.mark.parametrize("suspend", [True, False], ids=["suspension", "lift"])
+def test_the_store_applies_no_request_from_before_another_suspension_and_lift(s, suspend):
+    if not suspend:
+        approve(s, ask(s))
+    cid, write = ask(s, suspend), s.repo.apply_tenant_change
+
+    def late(*a):  # both land after the last check of the service and before its write
+        s.repo.apply_tenant_change = write
+        approve(s, ask(s, suspend))
+        approve(s, ask(s, not suspend))
+        return write(*a)
+    s.repo.apply_tenant_change = late
+    assert code(lambda: approve(s, cid)) == "IDN-085"
+    assert suspended(s) is not suspend and s.repo.get_tenant("t-a").suspension_seq == (2 if suspend else 3)
+
+
 # --- the ticket ---------------------------------------------------------------------------------------
 def test_each_step_needs_its_own_ticket(s):
     c = s.staff_claims("s-admin")
@@ -363,6 +379,18 @@ def test_a_suspension_and_a_lift_while_identity_answers_leave_no_open_visit(v):
     t = v.put_ticket(c, APPROVE_ACTION, gid, support_grant_digest(v.repo.get_grant(gid)))
     assert code(lambda: v.support.approve(c, gid, t)) == "IDN-009"  # the lift ended this session
     assert v.repo.get_grant(gid).status is GrantStatus.PENDING and code(lambda: look(v, gid)) == "IDN-042"
+
+
+def test_the_time_of_a_visit_starts_after_the_ticket(v):
+    gid, redeem = visit(v), v.idn.step_up_redeemer
+
+    def slow(*a):
+        redeem(*a)
+        v.clock.advance(SOON)
+    v.support, asked = SupportGrantService(v.idn, step_up=slow), v.clock()
+    c = v.claims("p-owner")
+    grant = v.support.approve(c, gid, v.put_ticket(c, APPROVE_ACTION, gid, support_grant_digest(v.repo.get_grant(gid))))
+    assert (grant.approved_at, grant.expires_at) == (asked + SOON, asked + SOON + grant.duration)
 
 
 def test_requests_that_a_suspension_ended_leave_room_for_new_ones_after_the_lift(v):

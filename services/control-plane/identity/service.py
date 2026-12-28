@@ -304,18 +304,20 @@ class IdentityService(Revocation):
         `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
         MFA_FOR_ALL_ACTION, tenant_id, tenant_mfa_digest(tenant_id, enabled))` and is
         spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
-        expired or otherwise bound ticket is IDN-065 and changes nothing."""
+        expired or otherwise bound ticket is IDN-065 and changes nothing. The role is asked for again
+        after it, and the store asks inside the write whether the caller is still signed in."""
+        def check():
+            if not is_company_owner(self.caller_roles(caller, tenant_id)):
+                raise IdentityError("IDN-015")
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
                            getattr(caller, "subject", None), own_tenant(caller)):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
             if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
-            if not is_company_owner(self.caller_roles(caller, tenant_id)):
-                raise IdentityError("IDN-015")
-            self._spend(caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
-                        tenant_mfa_digest(tenant_id, enabled))
-            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+            self._pay(check, caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
+                      tenant_mfa_digest(tenant_id, enabled))
+            if not self.repo.set_tenant_fields(tenant_id, caller, mfa_for_all=enabled):
                 raise IdentityError("IDN-011")
             if enabled:
                 self._bump_all(self.repo.memberships_for_tenant(tenant_id))

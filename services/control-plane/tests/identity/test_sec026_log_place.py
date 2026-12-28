@@ -100,6 +100,33 @@ def test_an_act_that_is_recorded_where_the_call_says_carries_no_text_of_the_call
     assert [(e.subject, e.detail) for e in m.audit.for_tenant("t-b")] in ([], [(None, "")])
 
 
+DECIDE = {"approve": lambda w, c, gid: w.support.approve(c, gid), "end": lambda w, c, gid: w.support.revoke(c, gid)}
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["signed in", "sign-in has ended"])
+@pytest.mark.parametrize("act", DECIDE)
+def test_an_owner_who_decides_on_the_visit_of_another_company_is_named_only_in_their_own_log(m, act, ended):
+    c = m.claims("p-owner")
+    m.clock.advance(3600 if ended else 0)
+    gid = m.support.request(m.staff_claims(), "t-b", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    before = m.audit.for_tenant("t-b")
+    assert code(lambda: DECIDE[act](m, c, gid)) == ("IDN-004" if ended else "IDN-006")
+    assert m.audit.for_tenant("t-b") == before
+    e = m.audit.for_tenant("t-a")[-1]
+    assert (e.decision, e.subject, e.detail) == ("deny", None if ended else "p-owner", gid)
+
+
+@pytest.mark.parametrize("act", DECIDE)
+def test_a_company_sees_when_our_staff_try_to_decide_on_a_visit_to_it(m, act):
+    gid = m.support.request(m.staff_claims(), "t-b", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    code(lambda: DECIDE[act](m, m.staff_claims(), gid))
+    e = m.audit.for_tenant("t-b")[-1]
+    assert (e.decision, e.subject, e.detail) == ("deny", "s-1", gid)
+    code(lambda: DECIDE[act](m, forged(m.claims("p-owner"), subject=TEXT), gid))  # and no text of anybody else
+    e = m.audit.for_tenant("t-b")[-1]
+    assert (e.decision, e.subject, e.detail) == ("deny", None, gid)
+
+
 # --- acts of staff and of the platform --------------------------------------------------------------------------
 def test_a_support_visit_is_named_only_in_the_log_of_its_own_company(m):
     staff = m.staff_claims()

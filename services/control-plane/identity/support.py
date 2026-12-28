@@ -18,7 +18,7 @@ from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant, TenantState
 from .policy import is_company_owner_or_admin, is_owner_or_admin
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
-from .tokens import AccessClaims, check_live
+from .tokens import AccessClaims, check_live, own_tenant
 
 MAX_SUPPORT_SECONDS = 4 * 3600
 MAX_REASON_LEN = 500
@@ -118,8 +118,13 @@ class SupportGrantService:
             raise IdentityError("IDN-011")
         return tenant
 
-    def _tenant(self, grant_id):
-        """Tenant of a grant, for the tenant-visible audit; None if unknown."""
+    def _log_of(self, caller, grant_id):
+        """Whose log gets a decision on a visit. A customer's own company, also when they name the visit of another
+        one. For our staff, and for claims that identity did not make, the company of the stored grant, which sees
+        every step of ours; None if unknown."""
+        own = own_tenant(caller)
+        if own is not None:
+            return own
         grant = self.idn.repo.get_grant(grant_id) if isinstance(grant_id, str) else None
         return grant.tenant_id if grant else None
 
@@ -152,43 +157,50 @@ class SupportGrantService:
         `step_up_ticket` comes from `MfaService.step_up_for(approver, code,
         APPROVE_ACTION, grant_id, support_grant_digest(grant))` and is spent here,
         once, after the role checks: a missing, reused, expired or otherwise bound
-        ticket is IDN-065 and approves nothing."""
+        ticket is IDN-065 and approves nothing. Every check is made again after it, and the store asks
+        inside the write whether the approver is still signed in."""
         with self.idn.decision("support.approve", Realm.CUSTOMER, None,
-                               self._tenant(grant_id), grant_id) as ctx:
+                               self._log_of(approver, grant_id), grant_id) as ctx:
             now = self.idn.now()  # one clock read for the TTL check and the approval
             check_live(approver, now)
             ctx["subject"] = approver.subject
             if approver.realm is not Realm.CUSTOMER:
                 raise IdentityError("IDN-041")
-            grant = self.idn.repo.get_grant(grant_id)
-            if (grant is None or grant.status is not GrantStatus.PENDING
-                    or not _pending_live(grant, now)):
-                raise IdentityError("IDN-042")
-            staff = self.idn.repo.get_staff(grant.staff_id)
-            if staff is None or not staff.active:
-                raise IdentityError("IDN-010")
-            person = self.idn.repo.get_person(approver.subject)
-            channels = person.verified_channels if person else frozenset()
-            if (approver.subject in staff.linked_person_ids
-                    or channels & staff.verified_channels):
-                raise IdentityError("IDN-041")
-            if not is_company_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
-                raise IdentityError("IDN-040")
-            if self._open_tenant(grant.tenant_id).suspension_seq != grant.suspension_seq:
-                raise IdentityError("IDN-042", "suspended_since")
+            grant = self._approvable(approver, grant_id, now)
             self._spend(approver, step_up_ticket, APPROVE_ACTION, grant)
+            self._approvable(approver, grant_id, now)  # identity may answer late
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
             approved = self.idn.repo.transition_grant(
                 grant_id, frozenset({GrantStatus.PENDING}),
                 {"status": GrantStatus.APPROVED, "approved_by": approver.subject,
-                 "approved_at": now, "expires_at": now + grant.duration})
+                 "approved_at": now, "expires_at": now + grant.duration}, approver)
             if approved is None:
                 raise IdentityError("IDN-042")
             self.idn.audit.record(at=now, action="support.granted", decision="allow", code="OK",
                                   realm=Realm.STAFF.value, subject=grant.staff_id,
                                   tenant=grant.tenant_id, detail=grant_id)
             return approved
+
+    def _approvable(self, approver, grant_id, now) -> SupportGrant:
+        """Every check of an approval except its ticket."""
+        grant = self.idn.repo.get_grant(grant_id)
+        if (grant is None or grant.status is not GrantStatus.PENDING
+                or not _pending_live(grant, now)):
+            raise IdentityError("IDN-042")
+        staff = self.idn.repo.get_staff(grant.staff_id)
+        if staff is None or not staff.active:
+            raise IdentityError("IDN-010")
+        person = self.idn.repo.get_person(approver.subject)
+        channels = person.verified_channels if person else frozenset()
+        if (approver.subject in staff.linked_person_ids
+                or channels & staff.verified_channels):
+            raise IdentityError("IDN-041")
+        if not is_company_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
+            raise IdentityError("IDN-040")
+        if self._open_tenant(grant.tenant_id).suspension_seq != grant.suspension_seq:
+            raise IdentityError("IDN-042", "suspended_since")
+        return grant
 
     def _spend(self, claims, ticket, action, grant) -> None:
         """Redeem a step-up ticket bound to `action`, the grant id and the digest
@@ -206,9 +218,10 @@ class SupportGrantService:
         access away, for good, and changes nothing else. `step_up_ticket` comes from
         `MfaService.step_up_for(caller, code, REVOKE_ACTION, grant_id,
         support_grant_digest(grant))` and is spent once, after the role checks; an
-        approval ticket, or any missing, reused or expired one, is IDN-065."""
+        approval ticket, or any missing, reused or expired one, is IDN-065. The store asks
+        inside the write whether the caller is still signed in."""
         with self.idn.decision("support.revoke", Realm.CUSTOMER, None,
-                               self._tenant(grant_id), grant_id) as ctx:
+                               self._log_of(caller, grant_id), grant_id) as ctx:
             check_live(caller, self.idn.now())  # authenticate before reading the grant
             ctx["subject"] = caller.subject
             grant = self.idn.repo.get_grant(grant_id)
@@ -221,7 +234,7 @@ class SupportGrantService:
             # Only the status changes, so a racing approval's fields are kept.
             if self.idn.repo.transition_grant(
                     grant_id, frozenset({GrantStatus.PENDING, GrantStatus.APPROVED}),
-                    {"status": GrantStatus.REVOKED}) is None:
+                    {"status": GrantStatus.REVOKED}, caller) is None:
                 raise IdentityError("IDN-042")
 
     def check_access(self, staff: AccessClaims, grant_id: str, tenant_id: str,

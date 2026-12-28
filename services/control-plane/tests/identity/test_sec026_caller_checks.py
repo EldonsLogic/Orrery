@@ -9,7 +9,7 @@ from conftest import ADMIN, OWNER, SALES
 from mfa_helpers import MfaWorld
 from test_plt034 import Roles, code, staff
 
-from identity import IdentityError, MembershipStatus, Realm, RoleInfo, TenantStatus
+from identity import IdentityError, MembershipStatus, PrincipalKind, Realm, RoleInfo, TenantStatus
 from identity.bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, SESSION_REVOKE, STAFF_SESSION_REVOKE, member_act_digest,
                                staff_session_digest)
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR, public_text
@@ -301,13 +301,16 @@ def row(w, get, put, *key, **now):
     getattr(w.repo, put)(dataclasses.replace(getattr(w.repo, get)(*key), **now))
 
 
-@pytest.mark.parametrize("lost", [
-    lambda w: row(w, "get_membership", "put_membership", "p-owner", "t-a", status=MembershipStatus.SUSPENDED),
-    lambda w: w.repo.delete_membership("p-owner", "t-a"),
-    lambda w: w.repo.bump_membership_session("p-owner", "t-a"),
-    lambda w: row(w, "get_person", "put_person", "p-owner", active=False),
-    lambda w: row(w, "get_tenant", "put_tenant", "t-a", status=TenantStatus.SUSPENDED)],
-    ids=["suspended", "removed", "signed out", "account closed", "company suspended"])
+LOST = {  # how p-owner stops counting
+    "suspended": lambda w: row(w, "get_membership", "put_membership", "p-owner", "t-a",
+                               status=MembershipStatus.SUSPENDED),
+    "removed": lambda w: w.repo.delete_membership("p-owner", "t-a"),
+    "signed out": lambda w: w.repo.bump_membership_session("p-owner", "t-a"),
+    "account closed": lambda w: row(w, "get_person", "put_person", "p-owner", active=False),
+    "company suspended": lambda w: row(w, "get_tenant", "put_tenant", "t-a", status=TenantStatus.SUSPENDED)}
+
+
+@pytest.mark.parametrize("lost", LOST.values(), ids=LOST)
 @pytest.mark.parametrize("target", ["p-clerk", "p-owner2"])
 @pytest.mark.parametrize("act", ACTS)
 def test_somebody_who_lost_access_just_before_the_write_completes_nothing(s, act, target, lost):
@@ -383,6 +386,27 @@ def test_another_account_needs_a_platform_admin_and_a_ticket(st):
     assert st.repo.get_staff("s-1").session_version == 2
     event = st.audit.events()[-1]
     assert (event.subject, event.tenant, event.detail) == ("s-admin", None, "staff=s-1")
+
+
+@pytest.mark.parametrize("lost", [
+    lambda w: w.repo.bump_staff_session("s-admin"),
+    lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), active=False)),
+    lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), kind=PrincipalKind.SERVICE)),
+    lambda w: w.repo._staff.pop("s-admin")], ids=["signed out", "account closed", "no person any more", "removed"])
+@pytest.mark.parametrize("step", ["bump_staff_session", "_cas_staff_pair"], ids=["before the store", "inside it"])
+def test_a_staff_admin_who_lost_access_just_before_the_write_ends_nobodys_sessions(st, step, lost):
+    c = st.staff_claims("s-admin")
+    t, write = staff_ticket(st, c, "s-1"), getattr(st.repo, step)
+
+    def late(*a):  # after every check of the service; `inside it`: also after the store has read both rows
+        setattr(st.repo, step, write)
+        lost(st)
+        return write(*a)
+    setattr(st.repo, step, late)
+    assert code(lambda: st.idn.revoke_staff_sessions(c, "s-1", t)) == "IDN-009"
+    assert st.repo.get_staff("s-1").session_version == 1
+    deny = st.audit.events()[-1]
+    assert (deny.decision, deny.subject, deny.tenant) == ("deny", "s-admin", None) and "caller_gone" in deny.detail
 
 
 def test_a_real_code_pays_for_the_act(s):

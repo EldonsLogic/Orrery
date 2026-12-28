@@ -4,8 +4,8 @@ Each method takes the caller's verified claims and checks them itself, so no rou
 Every other act needs the right role and a single-use step-up ticket for exactly this act (`bindings.py`): all checks,
 then the ticket, then all checks again, then the write. A refusal before the ticket costs no code; what changed while
 identity answered writes nothing and the ticket stays spent. Anything that cannot be read refuses. A write on another
-member asks once more, in the same step, whether the caller is still signed in. The record goes to the log of the
-caller's own company, never to one that the call names."""
+member or staff account asks once more, in the same step, whether the caller is still signed in. The record goes to
+the log of the caller's own company, never to one that the call names."""
 import secrets
 
 from .audit import ALLOW, DENY
@@ -167,7 +167,7 @@ class Revocation:
                 self._pay(check, caller, step_up_ticket, STAFF_SESSION_REVOKE, staff_id,
                           staff_session_digest(staff_id))
             # one field on the current row: a concurrent staff change cannot undo it
-            if not self.repo.bump_staff_session(staff_id):
+            if not self.repo.bump_staff_session(staff_id, None if me == staff_id else caller):
                 raise IdentityError("IDN-010")
 
     # -- tenant suspension: two staff admins, and the same two-person rule to lift it ------------

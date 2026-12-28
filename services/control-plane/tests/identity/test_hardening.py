@@ -130,8 +130,9 @@ def test_verify_allow_audit_records_subject(w):
 
 # -- Q-153 ---------------------------------------------------------------
 class RacingRepo(InMemoryRepository):
-    """Runs `hook` once, right after the get_grant that precedes the compare-and-set
-    (the second read: the first is the audit tenant lookup), to interleave a rival.
+    """Runs `hook` once, right after the get_grant that precedes the compare-and-set, to
+    interleave a rival. An approval reads twice, before and after the ticket (`skip` 1); a
+    revoke reads once (set `skip` to 0).
     `cap_hook` runs once just before the atomic capped insert."""
 
     def __init__(self):
@@ -157,17 +158,17 @@ class RacingRepo(InMemoryRepository):
 
 
 def test_transition_grant_is_compare_and_set(w):
-    gid = request(w)
+    gid, c = request(w), w.claims("p-owner")
     pending = frozenset({GrantStatus.PENDING})
-    revoked = w.repo.transition_grant(gid, pending, {"status": GrantStatus.REVOKED})
+    revoked = w.repo.transition_grant(gid, pending, {"status": GrantStatus.REVOKED}, c)
     assert revoked is not None and revoked.status is GrantStatus.REVOKED
-    assert w.repo.transition_grant(gid, pending, {"status": GrantStatus.APPROVED}) is None
+    assert w.repo.transition_grant(gid, pending, {"status": GrantStatus.APPROVED}, c) is None
     assert w.repo.get_grant(gid).status is GrantStatus.REVOKED
-    assert w.repo.transition_grant("nope", pending, {"status": GrantStatus.REVOKED}) is None
+    assert w.repo.transition_grant("nope", pending, {"status": GrantStatus.REVOKED}, c) is None
     # immutable fields cannot change through a transition
     gid2 = request(w)
     assert w.repo.transition_grant(gid2, pending, {"status": GrantStatus.APPROVED,
-                                                   "staff_id": "s-2"}) is None
+                                                   "staff_id": "s-2"}, c) is None
 
 
 def _racing(w):
@@ -217,7 +218,7 @@ def test_revoke_racing_approve_that_commits_first_still_wins(w):
     t = w.ticket(owner, gid, repo=repo)
     # revoke reads PENDING, then a rival approve commits before the revoke writes
     rt = w.ticket(owner, gid, action="support.revoke", repo=repo)
-    repo.hook = lambda: approved.setdefault("g", support.approve(owner, gid, t))
+    repo.hook, repo.skip = lambda: approved.setdefault("g", support.approve(owner, gid, t)), 0
     support.revoke(owner, gid, rt)
     g = repo.get_grant(gid)
     assert approved["g"].status is GrantStatus.APPROVED
@@ -234,7 +235,7 @@ def test_revoke_racing_revoke_second_refused(w):
     support.approve(owner, gid, w.ticket(owner, gid, repo=repo))
     # revoke reads APPROVED, a rival revoke lands first: second revoke is refused
     rival, mine = (w.ticket(owner, gid, action="support.revoke", repo=repo) for _ in range(2))
-    repo.hook = lambda: support.revoke(owner, gid, rival)
+    repo.hook, repo.skip = lambda: support.revoke(owner, gid, rival), 0
     assert code(lambda: support.revoke(owner, gid, mine)) == "IDN-042"
     assert repo.get_grant(gid).status is GrantStatus.REVOKED
 

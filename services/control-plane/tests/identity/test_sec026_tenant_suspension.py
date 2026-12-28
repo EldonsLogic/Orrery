@@ -15,7 +15,7 @@ from identity.errors import public_text
 from identity.models import PrincipalKind, TenantState
 from identity.repository import AUDITED, InMemoryRepository
 from identity.revocation import TENANT_CHANGE_TTL
-from identity.support import APPROVE_ACTION, REVOKE_ACTION, support_grant_digest
+from identity.support import APPROVE_ACTION, MAX_PENDING, REVOKE_ACTION, support_grant_digest
 
 ADMINS = ("s-admin", "s-admin2", "s-admin3")
 SOON = 10
@@ -359,9 +359,22 @@ def test_a_suspension_and_a_lift_while_identity_answers_leave_no_open_visit(v):
         redeem(*a)
         approve(v, ask(v))
         approve(v, ask(v, False))
-    v.support = SupportGrantService(v.idn, step_up=slow)
-    decide(v, gid)
-    assert code(lambda: look(v, gid)) == "IDN-042"
+    v.support, c = SupportGrantService(v.idn, step_up=slow), v.claims("p-owner")
+    t = v.put_ticket(c, APPROVE_ACTION, gid, support_grant_digest(v.repo.get_grant(gid)))
+    assert code(lambda: v.support.approve(c, gid, t)) == "IDN-009"  # the lift ended this session
+    assert v.repo.get_grant(gid).status is GrantStatus.PENDING and code(lambda: look(v, gid)) == "IDN-042"
+
+
+def test_requests_that_a_suspension_ended_leave_room_for_new_ones_after_the_lift(v):
+    old = [visit(v) for _ in range(MAX_PENDING)]
+    assert code(lambda: visit(v)) == "IDN-045"
+    approve(v, ask(v))
+    approve(v, ask(v, False))
+    new = [visit(v) for _ in range(MAX_PENDING)]
+    assert code(lambda: visit(v)) == "IDN-045"  # the new ones count as before
+    decide(v, new[0])
+    look(v, new[0])
+    assert code(lambda: decide(v, old[0])) == "IDN-042"
 
 
 def test_a_suspension_leaves_the_visits_of_other_companies_open(v):

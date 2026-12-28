@@ -1210,6 +1210,19 @@ def shadow_user_email(member_ref: str) -> str:
     return f"mem_{digest}@shadow.internal.invalid"
 
 
+def enabled_shadow_user(db: Any, member_ref: str) -> str | None:
+    """The memberRef's shadow user when it exists and is enabled, read on the caller's own connection ``db``.
+
+    The one helper of ADR-0145 1.5: the act-as hook passes the live request's connection, `resolve_frappe_user`
+    the connection of its site session. None when the user is missing, disabled or not readable.
+    """
+    email = shadow_user_email(member_ref)
+    exists = getattr(db, "exists", None)
+    if exists is None or not exists("User", email):
+        return None
+    return email if int(db.get_value("User", email, "enabled") or 0) == 1 else None
+
+
 def shadow_user_label(member_ref: str) -> str:
     """Derive deterministic non-PII display label for Frappe User.first_name."""
     digest = hashlib.sha256(member_ref.encode("utf-8")).hexdigest()[:8]
@@ -4696,13 +4709,10 @@ class FrappeRuntimeBackend:
         if not isinstance(who, dict) or who.get("kind") != "user" or not who.get("id"):
             raise FrappeBackendError("permission_denied", stage="authorize")
 
-        email = shadow_user_email(str(who["id"]))
         with self._site_session(tenant_id) as (f, _):
-            if not (hasattr(f.db, "exists") and f.db.exists("User", email)):
-                raise FrappeBackendError("permission_denied", stage="authorize")
-            enabled = f.db.get_value("User", email, "enabled")
-            if int(enabled or 0) != 1:
-                raise FrappeBackendError("permission_denied", stage="authorize")
+            email = enabled_shadow_user(f.db, str(who["id"]))
+        if email is None:
+            raise FrappeBackendError("permission_denied", stage="authorize")
         return email
 
     def _execute_as_caller(
@@ -4751,6 +4761,7 @@ __all__ = [
     "FrappeBackendError",
     "FrappeRuntimeBackend",
     "FrappeSiteResolver",
+    "enabled_shadow_user",
     "shadow_user_email",
     "shadow_user_label",
 ]

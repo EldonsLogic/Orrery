@@ -1,0 +1,239 @@
+"""ERP-025 slice 7b: the engine side of the customer document route (ADR-0145 1.5, 1.6, 1.7, 2.5).
+
+`enforce_act_as` is a `before_request` hook for the one method path only. It runs the request checks, the proof
+(`act_as.verify`), spends the nonce in the site's own database, checks the shadow user through the shared helper and
+then sets that user. Every refusal is the route guard's bare 404, and every refusal after a valid internal token
+raises the operations alert. `render_document_pdf_as_member` answers only the contract's 200 refusal form; until 7c's
+lease store exists it answers `other` to every request (contracts/document-routes.md section 4).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from typing import Any
+
+from werkzeug.exceptions import NotFound
+from werkzeug.wrappers import Response
+
+from change_engine.api import act_as
+from change_engine.api.route_guard import METHOD_PREFIX, PREVIOUS_TOKEN_ENV, TOKEN_ENV, TOKEN_HEADER, decide
+
+try:
+    import frappe
+except ImportError:  # offline tests hand in a stand-in
+    frappe = None
+
+PATH = METHOD_PREFIX + act_as.METHOD
+NONCE_TABLE = "tabChange Engine Act As Nonce"
+NONCE_KEEP_SECONDS = 3600  # the daily job deletes rows whose expires_at is more than one hour past (ADR-0145 1.6)
+ALERT_LOGGER = "act_as_alert"
+_ALERT_KEY = "act_as_alert:{reason}:{minute}"
+_USER_KEY = "act_as_user"  # frappe.local attribute: the shadow user the hook set
+_AUDIT_KEY = "act_as_audit_id"
+# Hand-back codes after an accepted proof (contracts/document-routes.md section 4, "Refused after an accepted proof").
+PASSED_ON = (
+    "document_not_available", "document_request_invalid", "document_kind_unsupported", "statement_rows_may_be_hidden",
+    "statement_too_long", "document_pdf_too_long", "statement_account_not_receivable", "statement_currency_unsupported",
+    "receipt_not_posted", "receipt_not_incoming", "receipt_payer_not_customer",
+    "receipt_currency_conversion_unsupported", "receipt_currency_unsupported", "receipt_invalid",
+    "receipt_deductions_unsupported", "receipt_taxes_unsupported", "receipt_difference_unsupported",
+    "receipt_amounts_disagree", "receipt_amount_not_positive", "receipt_amount_off_grid",
+    "receipt_site_today_required", "receipt_date_in_future", "unreviewed_arabic_label", "document_render_limit",
+)
+# Engine codes answered as `other` (section 3, row `500 other`); any code in neither list is `other` too.
+AS_OTHER = (
+    "document_engine_unavailable", "document_amount_inexact", "document_pdf_failed", "document_pdf_fetch_refused",
+    "document_pdf_unavailable", "statement_balance_failed", "statement_report_failed", "statement_report_shape",
+    "statement_invalid", "statement_amount_invalid", "statement_party_not_customer",
+    "statement_document_type_unsupported", "statement_foreign_entry", "statement_cancelled_entry",
+    "statement_mixed_currency", "statement_entry_outside_period", "statement_entries_out_of_order",
+    "statement_total_disagrees", "statement_balance_disagrees", "statement_closing_balance_disagrees",
+)
+
+def _not_found() -> NotFound:
+    return NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
+
+
+def _cache() -> Any:
+    cache = frappe.cache
+    return cache if hasattr(cache, "incr") else cache()
+
+
+def _send(reason: str, held_back: int = 0) -> None:
+    record = {"alert": "act_as_refused", "reason": reason, "site": str(getattr(frappe.local, "site", ""))}
+    if held_back:
+        record["held_back"] = held_back
+    frappe.logger(ALERT_LOGGER, allow_site=True).error(json.dumps(record, sort_keys=True))
+
+
+def raise_alert(reason: str) -> None:
+    """One alert per site, reason and minute; more are counted. A store fault sends every alert (ADR-0145 2.5)."""
+    reason = reason if reason in act_as.REASONS else "error"
+    try:
+        cache = _cache()
+        key = cache.make_key(_ALERT_KEY.format(reason=reason, minute=int(time.time()) // 60))
+        count = int(cache.incr(key))
+        cache.expire(key, 300)
+    except Exception:
+        count = 1
+    if count <= 1:
+        _send(reason)
+
+
+def send_held_alerts() -> None:
+    """Every minute (scheduler cron): send the count of alerts held back in the minutes that ended."""
+    cache = _cache()
+    minute = int(time.time()) // 60
+    for reason in act_as.REASONS:
+        for past in (minute - 1, minute - 2, minute - 3, minute - 4):
+            key = cache.make_key(_ALERT_KEY.format(reason=reason, minute=past))
+            count = cache.get(key)
+            cache.delete(key)
+            if count is not None and int(count) > 1:
+                _send(reason, held_back=int(count) - 1)
+
+
+def delete_spent_nonces() -> None:
+    """Daily: drop rows past expiry by more than an hour, on the earlier of the two clocks (a forward jump keeps rows)."""
+    frappe.db.sql(f"DELETE FROM `{NONCE_TABLE}` WHERE expires_at < LEAST(%(now)s, UNIX_TIMESTAMP()) - %(keep)s",
+                  {"now": int(time.time()), "keep": NONCE_KEEP_SECONDS})
+    frappe.db.commit()
+
+
+def _request_checks(request: Any) -> bytes:
+    if frappe.session.user != "Guest" or request.headers.get("Authorization") is not None:
+        raise act_as.Refused("request")  # auth runs after this hook (app.py): a credential would switch the user
+    if "Cookie" in request.headers or "X-Frappe-Site-Name" in request.headers:
+        raise act_as.Refused("request")
+    if request.method != "POST" or request.headers.get("Content-Type") != "application/json":
+        raise act_as.Refused("request")
+    if request.query_string:
+        raise act_as.Refused("request")
+    length = request.headers.get("Content-Length")
+    if length is None or not length.isdigit() or int(length) > act_as.MAX_BODY:
+        raise act_as.Refused("request")
+    body = request.get_data(cache=True)
+    if len(body) != int(length):
+        raise act_as.Refused("request")
+    return body
+
+
+def _spend(nonce: str, expires_at: int) -> None:
+    """ADR-0145 1.6: insert and commit in its own transaction, before set_user and any read."""
+    conf = frappe.local.conf or {}
+    if frappe.flags.read_only or conf.get("maintenance_mode") or conf.get("read_only"):
+        raise act_as.Refused("nonce")
+    try:
+        frappe.db.rollback()
+        frappe.db.sql(f"INSERT INTO `{NONCE_TABLE}` (nonce, expires_at) VALUES (%s, %s)", (nonce, expires_at))
+        frappe.db.commit()
+    except Exception:
+        try:
+            frappe.db.rollback()
+        except Exception:
+            pass
+        raise act_as.Refused("nonce") from None
+
+
+def _shadow_user(member_ref: str) -> str:
+    from change_engine.adapter.frappe_backend import enabled_shadow_user
+
+    user = enabled_shadow_user(frappe.db, member_ref)
+    if user is None or user in ("Administrator", "Guest"):
+        raise act_as.Refused("shadow_user")
+    return user
+
+
+def _accept(request: Any) -> tuple[str, str]:
+    body = _request_checks(request)
+    from change_engine.adapter.record_events import _site_tenant
+
+    now = int(time.time())
+    try:
+        tenant = _site_tenant(frappe)
+    except Exception:
+        raise act_as.Refused("tenant") from None
+    proof = act_as.verify(request.headers.getlist(act_as.HEADER), site=str(frappe.local.site), tenant=tenant,
+                          body=body, keys=lambda: act_as.load_keys(frappe.local.conf or {}, now), now=now)
+    _spend(proof.nonce, proof.expires_at)
+    return _shadow_user(proof.member_ref), proof.audit_id
+
+
+def enforce_act_as() -> None:
+    """Before dispatch, for this one method path only (ADR-0145 1.5). Registered after the route guard."""
+    try:
+        request = frappe.local.request
+        if request.path != PATH:
+            return
+        token = decide(request.method, request.path, request.headers.get(TOKEN_HEADER), os.environ.get(TOKEN_ENV),
+                       previous_token=os.environ.get(PREVIOUS_TOKEN_ENV))
+    except Exception:
+        raise _not_found() from None
+    if not token.allowed:  # the route guard's own refusal: logged there, no alert (ADR-0145 2.5)
+        raise _not_found()
+    try:
+        user, audit_id = _accept(request)
+        setattr(frappe.local, _USER_KEY, user)
+        setattr(frappe.local, _AUDIT_KEY, audit_id)
+        frappe.set_user(user)
+    except Exception as exc:
+        for key in (_USER_KEY, _AUDIT_KEY):
+            setattr(frappe.local, key, None)
+        try:  # an alert fault never changes the answer
+            raise_alert(exc.reason if isinstance(exc, act_as.Refused) else "error")
+        except Exception:
+            pass
+        raise _not_found() from None
+
+
+def answer_code(exc: BaseException) -> str:
+    """The code handed back for a reader exception: listed codes of the four readers pass, everything else `other`."""
+    from change_engine.print_formats.customer_statement import StatementRefused
+    from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+    from change_engine.print_formats.document_reader import DocumentReadRefused
+    from change_engine.print_formats.payment_receipt import PaymentReceiptRefused
+
+    code = getattr(exc, "code", None)
+    readers = (DocumentReadRefused, PaymentReceiptRefused, StatementRefused, UnreviewedArabicLabelError)
+    return code if isinstance(exc, readers) and type(code) is str and code in PASSED_ON else "other"
+
+
+def refusal(code: str) -> Response:
+    """The 200 refusal form: exactly `{"code": "<code>"}` and its Content-Length, no X-Document-* header."""
+    body = json.dumps({"code": code if code in PASSED_ON else "other"}).encode("ascii")
+    return Response(body, status=200, headers=[("Content-Type", "application/json"),
+                                               ("Content-Length", str(len(body)))])
+
+
+def render_document_pdf_as_member() -> Response:
+    """The engine method (ADR-0145 1.7). Takes no arguments; never `allow_guest`."""
+    expected = getattr(frappe.local, _USER_KEY, None)
+    if not expected:
+        raise _not_found()  # no accepted proof in this request
+    if frappe.session.user != expected:  # switched after the hook: a valid token came with this request
+        try:
+            raise_alert("switched_user")
+        except Exception:
+            pass
+        raise _not_found()
+    audit_id = getattr(frappe.local, _AUDIT_KEY, None)
+    try:
+        # No render slot can be taken before 7c's lease store exists, so every request is `other` (ADR-0145 3.3,
+        # contracts/document-routes.md section 4). Part 2 of 7b adds the reader call, mapped through `answer_code`.
+        code = "other"
+    finally:
+        setattr(frappe.local, _USER_KEY, None)
+        setattr(frappe.local, _AUDIT_KEY, None)
+        try:
+            frappe.db.rollback()
+        finally:
+            frappe.set_user("Guest")  # if this raises, the request ends in an error with no document bytes
+    try:  # the method, the outcome code and the accepted proof's audit_id only (ADR-0145 2.6)
+        log = frappe.logger("act_as", allow_site=True)
+        log.setLevel(logging.INFO)  # the engine's default level outside dev is ERROR, which would drop the line
+        log.info(json.dumps({"method": act_as.METHOD, "outcome": code, "audit_id": audit_id}))
+    except Exception:
+        pass
+    return refusal(code)

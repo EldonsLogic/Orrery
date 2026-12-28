@@ -205,7 +205,8 @@ class RqJobSiteScopeTests(unittest.TestCase):
         """Round 1: the refusal is its own before_request hook, so it still runs when the SEC-004 harness drops the guard."""
         self.assertEqual(
             self._hooks()["before_request"],
-            ["change_engine.api.route_guard.enforce_internal_only", "change_engine.rq_job_controller.refuse_override_bypass"],
+            ["change_engine.api.route_guard.enforce_internal_only", "change_engine.rq_job_controller.refuse_override_bypass",
+             "change_engine.api.act_as_hook.enforce_act_as"],  # ERP-025 7b: last, it sets the user on its one path
         )
 
     def test_single_job_load_is_overridden_and_refuses_once(self):

@@ -89,6 +89,10 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:30Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the sign-in window of #1133, and naming #1135 and #1147 to Eldon's side when their tests are green.
 - 16:29Z: BPL-033, ERP-025: #1135 marked ready at `07ba17d7` (all checks green); #1135 and #1147 (`6ebbe989`, Tier 3) named to Eldon's side for their reads (comment 8156905676). `python-tests` of #1147 was still running then. The comment repeats that #1126 waits only for Eldon's own yes on its card, and asks his side to leave #1133 and #1145 until their heads stop moving.
 - 16:36Z: PLT-028: the row Q-1025 gets both founders' answers in a bookkeeping pull request; Eldon's read of #1133 confirms or refuses the detail he was not shown ("either file").
+- 16:38Z: PLT-028: #1149 merged (merge `4fd4b947e`): the row Q-1025 on `main` quotes both founders.
+- 16:56Z: PLT-028, #1133: fix round 2 pushed at `17850f30` (author Claude Opus 5.5, effort high): the sign-in window opens for a missing report of either file; spec 4.6 gives each founder's words. By the author's count 874 tests pass in three groups and 26 one-line breaks are all red. Its fix-check runs (Claude Sonnet 5.5, effort high, the round 1 reader).
+- 16:57Z: PLT-028, #1145: #1133 is being joined into it, together with its three open Lows and two nits (Claude Opus 5.5, effort high; the last round on our side).
+- 16:57Z: ERP-025, #1147: `python-tests` is green at `6ebbe989`; it waits for Eldon's side.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

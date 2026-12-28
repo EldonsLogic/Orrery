@@ -71,6 +71,7 @@ never_skip_patches = [
     "change_engine.patches.erp_030_net_total_discount",
     "change_engine.patches.cmp_046_uae_invoice_facts",
     "change_engine.patches.cmp_046_uae_profit_margin",  # ADR-0142 point 7
+    "change_engine.patches.cmp_046_uae_party_facts",  # ADR-0142 point 8
 ]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal

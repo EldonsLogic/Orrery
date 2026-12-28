@@ -2006,30 +2006,21 @@ def _line_vat_rate_and_source(item: Any, doc_default_rate: Decimal | None) -> tu
     return _ZERO, False
 
 
-def sales_invoice_to_zatca_dict(
+def invoice_parties(
     doc: Any,
+    fm: Any,
     *,
-    frappe_module: Any = None,
     company_doc: Any = None,
     company_address_doc: Any = None,
     customer_doc: Any = None,
     customer_address_doc: Any = None,
-    timezone: str | None = None,
-    mode: str = "auto",
-) -> tuple[dict[str, Any], str]:
-    """Convert an ERPNext Sales Invoice doc into an invoice dictionary and resolved print mode.
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The seller and the buyer of ``doc`` as the print shows them, read from the records it links to.
 
-    Never recomputes document totals; reads ``net_total``, ``total_taxes_and_charges``, and
-    ``grand_total`` directly from the engine document (ADR-0031).
+    On the engine every record is read with the signed-in user's rights (ERP-025 slice 8); cards given
+    as arguments are the caller's (only tests pass them). The UAE posting check copies the same
+    parties (CMP-046, ADR-0142 point 8, ``uae_party_facts``).
     """
-    if mode not in ("auto", "zatca_sa", "neutral"):
-        raise ValueError(f"Unsupported mode '{mode}'; expected 'auto', 'zatca_sa', or 'neutral'")
-
-    fm = _resolve_frappe_module(frappe_module)
-
-    # ERP-025 slice 8: on the engine every record is read with the signed-in user's rights.
-    # Cards given as arguments are the caller's; only tests pass them.
-    doc = _readable_invoice(doc, fm)
     user = _reading_user(fm) if fm is not None else ""
 
     company_name = _get_attr_or_key(doc, "company")
@@ -2049,13 +2040,6 @@ def sales_invoice_to_zatca_dict(
     )
     if customer_address_doc is None and cust_addr_name and fm is not None:
         customer_address_doc = _load_doc_safe(fm, user, "Address", cust_addr_name)
-
-    resolved_tz = (timezone or _get_attr_or_key(doc, "timezone") or "").strip()
-    if not resolved_tz and fm is not None:
-        try:
-            resolved_tz = str(fm.db.get_single_value("System Settings", "time_zone") or "").strip()
-        except Exception:
-            resolved_tz = ""
 
     seller_country = _country_to_iso(_get_attr_or_key(company_doc, "country"))
     seller_vat = str(
@@ -2110,6 +2094,47 @@ def sales_invoice_to_zatca_dict(
         }
         if buyer_addr:
             buyer_dict["address"] = buyer_addr
+    return seller_dict, buyer_dict
+
+
+def sales_invoice_to_zatca_dict(
+    doc: Any,
+    *,
+    frappe_module: Any = None,
+    company_doc: Any = None,
+    company_address_doc: Any = None,
+    customer_doc: Any = None,
+    customer_address_doc: Any = None,
+    timezone: str | None = None,
+    mode: str = "auto",
+) -> tuple[dict[str, Any], str]:
+    """Convert an ERPNext Sales Invoice doc into an invoice dictionary and resolved print mode.
+
+    Never recomputes document totals; reads ``net_total``, ``total_taxes_and_charges``, and
+    ``grand_total`` directly from the engine document (ADR-0031).
+    """
+    if mode not in ("auto", "zatca_sa", "neutral"):
+        raise ValueError(f"Unsupported mode '{mode}'; expected 'auto', 'zatca_sa', or 'neutral'")
+
+    fm = _resolve_frappe_module(frappe_module)
+
+    # ERP-025 slice 8: on the engine every record is read with the signed-in user's rights.
+    # Cards given as arguments are the caller's; only tests pass them.
+    doc = _readable_invoice(doc, fm)
+    seller_dict, buyer_dict = invoice_parties(
+        doc, fm, company_doc=company_doc, company_address_doc=company_address_doc,
+        customer_doc=customer_doc, customer_address_doc=customer_address_doc)
+    seller_country = seller_dict.get("country_code", "")
+    seller_vat = seller_dict["vat_number"] or ""
+    buyer_vat = (buyer_dict or {}).get("vat_number") or ""
+    buyer_addr = (buyer_dict or {}).get("address") or {}
+
+    resolved_tz = (timezone or _get_attr_or_key(doc, "timezone") or "").strip()
+    if not resolved_tz and fm is not None:
+        try:
+            resolved_tz = str(fm.db.get_single_value("System Settings", "time_zone") or "").strip()
+        except Exception:
+            resolved_tz = ""
 
     is_return = bool(_get_attr_or_key(doc, "is_return", 0))
     is_debit_note = bool(_get_attr_or_key(doc, "is_debit_note", 0))
@@ -2302,8 +2327,13 @@ def render_frappe_sales_invoice_html(
         frappe_module=frappe_module,
         mode=mode,
     )
+    from .uae_party_facts import with_fixed_parties  # imports this module
+
+    # CMP-046 (ADR-0142 point 8): a UAE invoice prints the parties copied when it was posted, also to
+    # choose the layout below; the records were still read above with the reader's own rights.
+    invoice_dict = with_fixed_parties(doc, invoice_dict)
     if mode != "neutral" and invoice_dict["seller"].get("country_code") == "AE":
-        # CMP-046: the Company record's country decides, never ``mode``; an explicit "neutral" is
+        # CMP-046: the Company record's country decides, or the copy's once posted, never ``mode``; an explicit "neutral" is
         # refused below. The UAE layout shows no Hijri date, so the locale settings do not apply.
         from .uae_invoice_routing import render_uae_sales_invoice_html  # imports this module
 

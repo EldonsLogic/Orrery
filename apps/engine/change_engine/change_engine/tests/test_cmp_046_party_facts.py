@@ -1,0 +1,231 @@
+"""CMP-046 (ADR-0142 point 8): the parties of a UAE tax invoice are copied when it is posted, and the page
+prints them from that copy; every record is still read with the reader's own rights. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from change_engine import hooks
+from change_engine.i18n.document_label_catalogue import CATALOGUE_PATH
+from change_engine.print_formats import render_frappe_sales_invoice_html as print_page  # the engine's, no copy made
+from change_engine.print_formats import uae_invoice_facts as facts
+from change_engine.print_formats import uae_invoice_routing as routing
+from change_engine.print_formats import uae_party_facts as parties
+from change_engine.print_formats.bilingual_tax_invoice import InvoiceReadRefused, sales_invoice_to_zatca_dict
+from change_engine.print_formats.document_labels import DOCUMENT_LABELS
+from change_engine.tests import test_cmp_046_invoice_facts as facts_tests  # a module: its tests run there
+from change_engine.tests.test_cmp_046_invoice_facts import ANSWERED, _Engine, _Invoice, _Refused
+from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, _Site, _pack, _posted
+from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
+
+F = parties.PARTY_FACTS_FIELD
+
+
+def setUpModule():
+    _ENV_PATCH.start()
+
+
+def tearDownModule():
+    _ENV_PATCH.stop()
+
+
+class _Edited(_Site):
+    """The same site after the owner renamed the company and moved both addresses."""
+
+    def __init__(self, *args, name="Renamed & Co", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = name
+
+    def get_doc(self, doctype, name):
+        record = super().get_doc(doctype, name)
+        if doctype == "Company":
+            record.company_name, record.company_name_in_arabic = self.name, "اسم جديد"
+        if doctype == "Address":
+            record.address_line1 = "New <street>"
+        return record
+
+
+class _Denied(_Site):
+    """A reader who may not read one kind of record."""
+
+    def __init__(self, doctype):
+        super().__init__()
+        self.denied = doctype
+
+    def has_permission(self, doctype, ptype="read", doc=None, throw=False):
+        return doc is not None and doctype != self.denied
+
+
+class TestCopyAtPosting(unittest.TestCase):
+    def setUp(self):
+        self.engine = _Engine()
+
+    def _post(self, doc):
+        facts.check_before_posting(doc, frappe_module=self.engine)
+        return doc
+
+    def test_posting_writes_the_copy_once_every_check_passed(self):
+        data = json.loads(getattr(self._post(_Invoice(**ANSWERED)), F))
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["seller"]["name"], "Gulf LLC")
+        self.assertEqual(data["seller"]["country_code"], "AE")
+        self.assertEqual(data["buyer"]["address"]["country_code"], "AE")
+        self.assertNotIn("vat_number", data["buyer"], "the buyer's TRN is the invoice's own tax_id")
+
+    def test_a_refused_invoice_a_note_or_another_company_gets_no_copy(self):
+        with self.assertRaises(_Refused):
+            self._post(doc := _Invoice(**{**ANSWERED, facts.SUPPLY_DATE_FIELD: None}))
+        self.assertIsNone(getattr(doc, F))
+        for doc in (_Invoice(company="Riyadh Co", **ANSWERED), _Invoice(is_return=1), _Invoice(is_debit_note=1)):
+            with self.subTest(doc=(doc.company, doc.is_return, doc.is_debit_note)):
+                self.assertIsNone(getattr(self._post(doc), F))
+
+    def test_a_record_the_posting_user_may_not_read_refuses_posting(self):
+        self.engine.unreadable.add("Dubai office")
+        with self.assertRaises(_Refused) as caught:
+            self._post(doc := _Invoice(**ANSWERED))
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS[parties.NOT_READABLE][1])
+        self.assertIsNone(getattr(doc, F))
+
+    def test_a_lost_database_is_raised_again_never_a_refusal(self):
+        lost = type("OperationalError", (Exception,), {})
+        self.engine.db.OperationalError = lost
+        self.engine.get_doc = mock.Mock(side_effect=lost("gone"))
+        with self.assertRaises(lost):
+            self._post(_Invoice(**ANSWERED))
+
+
+class TestEverySaveClearsTheCopy(unittest.TestCase):
+    """The engine keeps a value a client sends for a read-only field, and Amend copies it: only posting writes it."""
+
+    def test_a_copy_sent_with_a_save_is_dropped(self):
+        engine = _Engine()
+        for doc in (_Invoice(), _Invoice(docstatus=1, **ANSWERED), _Invoice(company="Riyadh Co"),
+                    _Invoice(is_return=1), _Invoice(amended_from="SINV-1")):
+            setattr(doc, F, '{"version": 1, "seller": {"name": "Someone else"}, "buyer": null}')
+            with self.subTest(doc=(doc.docstatus, doc.company, doc.is_return)):
+                facts.fill_defaults(doc, frappe_module=engine)
+                self.assertEqual(getattr(doc, F), "")
+        cancelled = _Invoice(docstatus=2, **{F: "kept"})
+        facts.fill_defaults(cancelled, frappe_module=engine)
+        self.assertEqual(getattr(cancelled, F), "kept")
+
+
+class TestPrintFromTheCopy(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        use_signed_vat_copy(self)
+
+    def _posted_on(self, site, **changes):
+        doc = _posted(**changes)
+        setattr(doc, F, parties.party_copy(site, doc))
+        return doc
+
+    def _codes(self, doc, site=None):
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            print_page(doc, frappe_module=site or _Site())
+        return caught.exception.codes
+
+    def test_a_reprint_after_the_records_changed_is_the_same_page(self):
+        doc = self._posted_on(_Site())
+        first = print_page(doc, frappe_module=_Site())
+        self.assertEqual(print_page(doc, frappe_module=_Edited()), first)
+        self.assertIn("Synthetic Trading LLC", first)
+        self.assertNotIn("Renamed", first)
+
+    def test_the_tax_rounding_setting_is_the_one_of_the_day_of_posting(self):
+        off = self._posted_on(_Site(row_rounding=0))
+        self.assertEqual(print_page(off, frappe_module=_Site(row_rounding=1)), print_page(off, frappe_module=_Site()))
+        for posted_with in (1, "1", RuntimeError("unreadable")):  # unreadable at posting counts as on
+            with self.subTest(posted_with=posted_with):
+                on = self._posted_on(_Site(row_rounding=posted_with))
+                self.assertIs(json.loads(getattr(on, F))["rounds_tax_per_row"], True)
+                self.assertEqual(self._codes(on, _Site(row_rounding=0)), ("uae_row_tax_rounding_unsupported",))
+
+    def test_the_router_called_on_its_own_prints_the_copy_too(self):
+        doc = self._posted_on(_Site())
+        invoice, _mode = sales_invoice_to_zatca_dict(doc, frappe_module=_Edited())
+        self.assertEqual(routing.render_uae_sales_invoice_html(doc, invoice, frappe_module=_Site()),
+                         print_page(doc, frappe_module=_Site()))
+
+    def test_a_company_whose_country_changed_after_posting_still_prints_its_uae_page(self):
+        doc = self._posted_on(_Site())
+        self.assertEqual(print_page(doc, frappe_module=_Site("Saudi Arabia")), print_page(doc, frappe_module=_Site()))
+
+    def test_no_copy_or_a_broken_one_is_refused_and_never_read_from_the_records(self):
+        good = json.loads(parties.party_copy(_Site(), _posted()))
+        broken = ["", "not json", "[]", json.dumps({**good, "version": 2}), json.dumps({**good, "extra": 1}),
+                  json.dumps({**good, "seller": ["a"]}), json.dumps({**good, "buyer": {"vat_number": "1"}}),
+                  json.dumps({**good, "seller": {**good["seller"], "address": {"city": 5}}}),
+                  json.dumps({**good, "rounds_tax_per_row": 0}), json.dumps({k: v for k, v in good.items()
+                                                                          if k != "rounds_tax_per_row"}), 7]
+        for value in broken:
+            with self.subTest(value=value):
+                self.assertEqual(self._codes(_posted(**{F: value})), (parties.MISSING,))
+        self.assertEqual(self._codes(_posted()), (parties.MISSING,), "posted before the copy existed")
+
+    def test_a_reader_who_may_not_read_a_record_is_refused_although_the_copy_has_it(self):
+        doc = self._posted_on(_Site())
+        for doctype in ("Company", "Customer", "Address", "Sales Invoice"):
+            with self.subTest(doctype=doctype), self.assertRaises(InvoiceReadRefused):
+                print_page(doc, frappe_module=_Denied(doctype))
+
+    def test_names_with_markup_quotes_and_arabic_are_kept_and_escaped(self):
+        name = 'A & B <b>"C"</b> شركة'
+        doc = self._posted_on(_Edited(name=name))
+        self.assertEqual(parties.stored_parties(doc)[0]["name"], name)
+        page = print_page(doc, frappe_module=_Site())
+        self.assertIn("A &amp; B &lt;b&gt;", page)
+        self.assertIn("شركة", page)
+        self.assertNotIn("<b>", page)
+        self.assertIn("New &lt;street&gt;", page)
+
+    def test_the_copy_holds_what_the_page_reads_from_the_records_and_nothing_more(self):
+        doc = _posted()
+        invoice, _mode = sales_invoice_to_zatca_dict(doc, frappe_module=_Site())
+        seller, buyer = parties.stored_parties(SimpleNamespace(**{F: parties.party_copy(_Site(), doc)}))
+        self.assertEqual(seller, {k: v for k, v in invoice["seller"].items() if k != "cr_number"})
+        self.assertEqual(buyer, {k: v for k, v in invoice["buyer"].items() if k != "vat_number"})
+
+
+class TestFieldAndPatch(unittest.TestCase):
+    def test_a_hidden_read_only_text_locked_after_posting_and_not_copied(self):
+        self.assertEqual(facts.INSTALLED_FIELDS[-1], F)
+        row = {r["fieldname"]: r for r in facts.field_definitions()}[F]
+        self.assertEqual((row["fieldtype"], row["hidden"], row["read_only"], row["no_copy"], row["allow_on_submit"],
+                          row["print_hide"], row["default"]), ("Long Text", 1, 1, 1, 0, 1, None))
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        for key in (facts.LABEL_KEYS[F], parties.MISSING, parties.NOT_READABLE):
+            with self.subTest(key=key):
+                self.assertIs(group[key]["reviewed"], False)
+                self.assertTrue(group[key]["ar"].strip() and group[key]["en"].strip())
+
+    def test_a_site_without_the_field_cannot_post_a_uae_invoice(self):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(_Invoice(installed=facts.INSTALLED_FIELDS[:-1], **ANSWERED),
+                                       frappe_module=_Engine())
+        self.assertEqual(str(caught.exception), DOCUMENT_LABELS["uae_invoice_facts_not_installed"][1])
+
+    def test_its_own_patch_runs_at_migration_and_names_its_repair(self):
+        from change_engine.patches import cmp_046_uae_party_facts as patch
+
+        self.assertIn(patch.PATCH, hooks.never_skip_patches)
+        lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(lines.index(patch.PATCH), lines.index("change_engine.patches.cmp_046_uae_profit_margin"))
+        install = facts_tests.TestFieldsAndInstall
+        engine = install._engine_with_meta(None, {})
+        with mock.patch.dict(sys.modules, {"frappe": engine, **install._custom_field_module(None, mock.Mock())}):
+            with self.assertRaises(RuntimeError) as caught:
+                patch.execute()
+        self.assertIn(f"run-patch --force {patch.PATCH}", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

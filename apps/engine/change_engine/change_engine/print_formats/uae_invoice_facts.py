@@ -21,7 +21,8 @@ suggested. This module:
   rate pin says signed, a UAE credit or debit note gets the same VAT account, VAT row and rate checks,
   read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice), and is then
   compared line by line with its original (``uae_note_compare``, ADR-0179, Proposed); the facts of a
-  note (Art. 60) are not asked, and the print still refuses every note.
+  note (Art. 60) are not asked, and the print still refuses every note. When every check passed, the
+  parties are copied onto the invoice for the page (``uae_party_facts``, ADR-0142 point 8).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -39,6 +40,7 @@ from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
 from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
+from . import uae_party_facts as party_facts
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -65,7 +67,9 @@ ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
-INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
+# Hidden, read only: the parties copied at posting (ADR-0142 point 8, ``uae_party_facts``).
+PARTY_FACTS_FIELD = party_facts.PARTY_FACTS_FIELD
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD, PARTY_FACTS_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
@@ -97,6 +101,8 @@ def field_definitions() -> list[dict[str, Any]]:
             row["fieldtype"] = "Date"
         elif field == SOURCE_FIELD:
             row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        elif field == PARTY_FACTS_FIELD:
+            row.update({"fieldtype": "Long Text", "read_only": 1, "hidden": 1})
         else:
             row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
         if field in HELP_KEYS:
@@ -343,6 +349,8 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus in (0, 1) and _has_field(doc, PARTY_FACTS_FIELD):
+        party_facts.clear(doc)  # any company: only the posting check writes the copy (ADR-0142 point 8)
     # The Company is read with the system's rights on purpose: an unreadable one would read as not
     # in the UAE, and the checks would then be skipped (fail open).
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
@@ -357,10 +365,12 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
 
 
 def _has_fields(doc: Any) -> bool:
+    return all(_has_field(doc, field) for field in INSTALLED_FIELDS)
+
+
+def _has_field(doc: Any, field: str) -> bool:
     meta = getattr(doc, "meta", None)
-    if meta is None:
-        return isinstance(doc, dict) and all(field in doc for field in INSTALLED_FIELDS)
-    return all(meta.has_field(field) for field in INSTALLED_FIELDS)
+    return isinstance(doc, dict) and field in doc if meta is None else bool(meta.has_field(field))
 
 
 def _as_date(value: Any) -> date | None:
@@ -595,6 +605,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     codes += rate_codes
     if codes:
         _refuse(fm, doc, codes, typed)
+    # Last, once nothing refuses: read with the posting user's own rights (ADR-0142 point 8).
+    party_facts.copy_at_posting(fm, doc, lambda refused: _refuse(fm, doc, refused, ([], [], [])))
     _warn_if_late(fm, doc)
 
 
@@ -623,8 +635,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PROFIT_MARGIN_UNSUPPORTED",
-           "SOURCE_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

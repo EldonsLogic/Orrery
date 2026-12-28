@@ -9,6 +9,9 @@ is computed here (ADR-0031):
   invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
+* the supplier, the buyer and the per-row tax rounding setting come from the copy made when the
+  invoice was posted (ADR-0142 point 8, ``uae_party_facts``); without one the invoice is refused. The records are still read first, with
+  the printing user's own rights, by the converter;
 * the TRN pattern comes from the AE country pack. The standard VAT rate comes from the one UAE VAT
   file the pack's ``tax.taxCodesRef`` names (Q-945, ADR-0142 point 3; ``uae_vat_rates``), for the
   invoice's date of supply; the pack holds no rate (Q-657). Until that file is reviewed, an invoice
@@ -58,6 +61,7 @@ from .uae_tax_invoice import (
     _refuse_unbuilt_cases,
     render_branded_uae_tax_invoice_html,
 )
+from .uae_party_facts import MISSING as PARTIES_MISSING, stored_parties, stored_rounding, with_fixed_parties
 from .uae_vat_account import NOT_IN_FORCE, NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
@@ -156,7 +160,8 @@ def _has_item_discount(item: Any) -> bool:
 
 
 def _rounds_tax_per_row(fm: Any) -> bool:
-    """False only when the engine says per-row tax rounding is off; unreadable counts as on."""
+    """False only when the engine says per-row tax rounding is off; unreadable counts as on. Read at
+    posting, with the system's rights, into the copy (``uae_party_facts``)."""
     try:
         value = fm.db.get_single_value("Accounts Settings", "round_row_wise_tax")
     except Exception:
@@ -315,7 +320,7 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")
-    if _rounds_tax_per_row(fm):
+    if stored_rounding(doc):  # the setting when the invoice was posted (ADR-0142 point 8)
         codes.append("uae_row_tax_rounding_unsupported")
     # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
     if account_code == NOT_IN_FORCE and payload["supply_date"] is None:
@@ -361,6 +366,7 @@ def render_uae_sales_invoice_html(
     """
     if _get_attr_or_key(doc, "docstatus") != 1:
         raise UaeInvoiceNotPrintable(["uae_invoice_not_posted"])
+    invoice = with_fixed_parties(doc, invoice)  # as ``render_frappe_sales_invoice_html`` already did
     payload = _uae_payload(doc, invoice)
     try:  # first: a credit note is not a list of missing answers
         _refuse_unbuilt_cases(payload)
@@ -369,6 +375,8 @@ def render_uae_sales_invoice_html(
     pack = _ae_pack()
     if not _released(pack):
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
+    if stored_parties(doc) is None:  # posted before the copy existed: never read from the records
+        raise UaeInvoiceNotPrintable([PARTIES_MISSING])
     rates, account_code, vat_row = line_rates(doc, frappe_module)
     if rates is not None:
         payload = _uae_payload(doc, invoice, rates)

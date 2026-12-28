@@ -50,10 +50,20 @@ class _Engine:
         self.unreadable = set()
         self.messages = []
 
-    def has_permission(self, doctype, ptype="read", doc=None):
-        if (doctype, doc) not in self.rows:
+    session = SimpleNamespace(user="Administrator")
+
+    def has_permission(self, doctype, ptype="read", doc=None, throw=False):
+        name = doc if isinstance(doc, str) else getattr(doc, "name", None)  # a name, or a loaded record
+        if doctype != "Customer" and (doctype, name) not in self.rows:
             raise LookupError("the engine loads the record and fails on a missing one")
-        return ptype == "read" and doc not in self.unreadable
+        return ptype == "read" and name not in self.unreadable
+
+    def get_doc(self, doctype, name):
+        """The records the posting check copies the parties from (ADR-0142 point 8); any customer exists."""
+        if doctype != "Customer" and (doctype, name) not in self.rows:
+            raise LookupError(name)
+        return SimpleNamespace(name=name, company_name=name, address_line1=f"{name} street",
+                               country=self.rows.get((doctype, name)))
 
     @staticmethod
     def throw(message):
@@ -365,7 +375,11 @@ class TestPosting(unittest.TestCase):
             with self.subTest(address=address):
                 self.assertEqual(self._refusal(_Invoice(customer_address=address, **{**ANSWERED, REG: "No"})),
                                  DOCUMENT_LABELS["uae_buyer_country_needed"][1])
-                self._post(_Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None}))
+                doc = _Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None})
+                if address in ("gone", "Paris office"):  # its parties cannot be copied (ADR-0142 point 8)
+                    self.assertEqual(self._refusal(doc), DOCUMENT_LABELS["uae_party_facts_not_readable"][1])
+                else:
+                    self._post(doc)
 
     def test_every_reason_is_given_at_once(self):
         message = self._refusal(_Invoice(tax_id=None, **{REG: "Yes"}))
@@ -478,7 +492,7 @@ class TestFieldsAndInstall(unittest.TestCase):
     def test_six_answers_and_a_hidden_source_locked_after_posting_and_not_copied(self):
         rows = {row["fieldname"]: row for row in facts.field_definitions()}
         self.assertEqual(tuple(rows), facts.INSTALLED_FIELDS)
-        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE))
+        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE, facts.PARTY_FACTS_FIELD))
         self.assertEqual(rows[SUPPLY]["fieldtype"], "Date")
         self.assertEqual(rows[SUPPLY]["description"], DOCUMENT_LABELS["uae_field_supply_date_help"][1])
         self.assertEqual(rows[REG]["description"], DOCUMENT_LABELS["uae_field_buyer_vat_registered_help"][1])

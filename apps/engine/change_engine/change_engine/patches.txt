@@ -7,3 +7,4 @@ change_engine.patches.erp_030_net_total_discount
 change_engine.patches.cmp_046_uae_invoice_facts
 change_engine.patches.erp_025_move_stored_invoice_copies
 change_engine.patches.cmp_046_uae_profit_margin
+change_engine.patches.cmp_046_uae_party_facts

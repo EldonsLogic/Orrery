@@ -149,16 +149,20 @@ class TemplateFlow:
                 raise FlowError(STALE, "correction was written against another version of the draft")
             segs = pathing.parse_pointer(ed["pointer"])
             spec = next((for_draft(f, work) for f in self._registry if pathing.match(f["segs"], segs)), None)
-            if spec is None or not spec.get("editable", True):
+            remove = ed.get("op") == "remove"
+            if spec is None or not (spec.get("removable", False) if remove else spec.get("editable", True)):
                 raise FlowError(PATH_NOT_EDITABLE, "this item cannot be corrected here", ed["pointer"])
-            parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")))
-            new = values.normalise(ed["value"], spec)
+            parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")) and not remove)
+            new = None if remove else values.normalise(ed["value"], spec)
             old = copy.deepcopy(parent.get(leaf)) if exists else None
-            if exists and old == new and type(old) is type(new):
+            if remove:
+                del parent[leaf]
+            elif exists and old == new and type(old) is type(new):
                 raise FlowError(EDIT_NOOP, "value is unchanged", ed["pointer"])
-            parent[leaf] = new
+            else:
+                parent[leaf] = new
             self._mark(ancestors)
-            body = {"seq": len(self._history) + len(entries) + 1, "editId": ed["id"], "op": "set",
+            body = {"seq": len(self._history) + len(entries) + 1, "editId": ed["id"], "op": "remove" if remove else "set",
                     "pointer": "/" + "/".join(segs), "before": old, "after": copy.deepcopy(new),
                     "actor": self._actor, "at": at, "revision": revision, "prevHash": prev}
             entries.append(body)
@@ -184,12 +188,14 @@ class TemplateFlow:
     # ---- helpers ---------------------------------------------------------------------------
     @staticmethod
     def _check_shape(raw: Any) -> dict:
-        if not isinstance(raw, dict) or set(raw) - EDIT_KEYS or not {"id", "pointer", "value"} <= set(raw):
-            raise FlowError(EDIT_SHAPE, "a correction has exactly: id, pointer, value (and optionally op, baseHash)")
+        if not isinstance(raw, dict) or set(raw) - EDIT_KEYS or not {"id", "pointer"} <= set(raw) \
+                or ("value" in raw) is (raw.get("op") == "remove"):
+            raise FlowError(EDIT_SHAPE, "a correction has exactly: id, pointer, value (none with op remove), and optionally "
+                                        "op, baseHash")
         if not isinstance(raw["id"], str) or not _ID.match(raw["id"]):
             raise FlowError(EDIT_SHAPE, "correction id must be 8 to 64 characters of A-Z a-z 0-9 _ -")
-        if raw.get("op", "set") != "set":
-            raise FlowError(EDIT_SHAPE, "only the set operation exists")
+        if raw.get("op", "set") not in ("set", "remove"):
+            raise FlowError(EDIT_SHAPE, "only the set and remove operations exist")
         if "baseHash" in raw and not (isinstance(raw["baseHash"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["baseHash"])):
             raise FlowError(EDIT_SHAPE, "baseHash must be a SHA-256 hex string")
         return raw

@@ -28,7 +28,7 @@ The label 0.1.0 keeps `main`'s 0.16.0 file, byte for byte. ADR-0170 names this o
 
 ## Tests
 - The new tests were shown red in a copy: the 0.15.0 file under the label 0.1.0 (6 failed), a step that changes the number (3), a step that makes one up (7), no check before the first step (24).
-- On the joined tree, each suite as CI runs it: `services/blueprint/tests` 6062 passed; `contracts/tests` and `scripts/tests` 3015 passed, 1 skipped; `services/control-plane/tests` 3164 passed; `services/operate/tests/toolapi` 1765 passed; `services/studio/tests` STUDIO. `services/discovery` 3295 passed, 5 expected failures; the reports and document template tests of `services/operate` passed.
+- On the joined tree, each suite as CI runs it: `services/blueprint/tests` 6062 passed; `contracts/tests` and `scripts/tests` 3015 passed, 1 skipped; `services/control-plane/tests` 3164 passed; `services/operate/tests/toolapi` 1765 passed; `services/studio/tests` 5070 passed. `services/discovery` 3295 passed, 5 expected failures; the reports and document template tests of `services/operate` passed.
 - `check_docs.py`, `check_repo_hygiene.py`, `check_plan_independence.py` and `check_contracts.py` pass.
 - Not run here: the web suites, the engine suites, the evals, a real bench.
 

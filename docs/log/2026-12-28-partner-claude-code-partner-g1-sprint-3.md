@@ -50,6 +50,7 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 14:31Z: SEC-024: the read of the whole ADR-0087 text at `e0029b57` is done (Claude Sonnet 5.5, effort high): changes needed before Accept, 4 Medium, 8 Low, 1 Nit; posted on PR #997 (8153586197). Its limit: Sonnet 5.5 wrote the text of 3 to 9 December, so another model still has to read the whole text. Round 14 started (Claude Opus 5.5).
 - 14:31Z: SEC-024: one question for both founders: what putting back an honest co-Owner costs (the exception to rule 6 and the end of earlier freezes). Asked, not answered.
 - 14:34Z: BPL-033, PR #1128: round 2 pushed at `3b527cc8` (Claude Opus 5.5): after an undo a role reads a closed field only if it read it right before the undo or right before the plan; answer to review 6529700143 posted (8153671593); its security read runs (Claude Sonnet 5.5).
+- 14:36Z: handover: the coordinator thread changed at its context limit; the next one (Claude Opus 5.6) took over three running tasks: the security read of #1128 (BPL-033), round 14 of ADR-0087 (SEC-024) and the audit-spool fix, parts A and B (PLT-028).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

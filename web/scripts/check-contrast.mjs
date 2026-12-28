@@ -17,7 +17,10 @@ export function readThemes(css, proposedCss = '') {
   const grab = (re, text = css) => {
     const m = text.match(re);
     if (!m) throw new Error(`token block not found: ${re}`);
-    return Object.fromEntries([...m[1].matchAll(/--(color-[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)].map((x) => [x[1], x[2]]));
+    const colours = [...m[1].matchAll(/--(color-[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)].map((x) => [x[1], x[2]]);
+    // The state layers (hover, selected) are rgba() tints: kept as [colour, alpha], laid over a base with tint().
+    const states = [...m[1].matchAll(/--(state-[a-z]+):\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)].map((x) => [x[1], [`#${x.slice(2, 5).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`, Number(x[5])]]);
+    return Object.fromEntries([...colours, ...states]);
   };
   const light = grab(/:root\s*\{([^}]*)\}/);
   const dark = grab(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
@@ -36,10 +39,11 @@ const P = [];
 const add = (id, label, file, snippet, fg, bg, min) => P.push({ id, label, file, snippet, fg, bg, min });
 const S = (c) => c.surface, B = (c) => c.background;
 const dimOn = (p, base) => (c) => mix(c.text, p, base(c));
+const tint = (state, base) => (c) => mix(...c[state], base(c));
 for (const [bn, base] of [['surface', S], ['background', B]]) {
   add(`text/${bn}`, `text on ${bn}`, 'ui/Card.module.css', 'color: var(--color-text)', (c) => c.text, base, N);
   add(`secondary70/${bn}`, `text 70% on ${bn} (helper, meta, placeholder)`, 'ui/Field.module.css', 'var(--color-text) 70%', dimOn(0.7, base), base, N);
-  add(`secondary75/${bn}`, `text 75% on ${bn} (factory, console)`, 'components/factory/Factory.module.css', 'var(--color-text) 75%', dimOn(0.75, base), base, N);
+  add(`secondary75/${bn}`, `text 75% on ${bn} (pack publishing)`, 'components/packpublish/PackPublish.module.css', 'var(--color-text) 75%', dimOn(0.75, base), base, N);
   add(`primary-link/${bn}`, `primary text on ${bn} (links)`, 'components/auth/Auth.module.css', 'color: var(--color-primary)', (c) => c.primary, base, N);
   add(`danger/${bn}`, `danger text on ${bn}`, 'ui/Field.module.css', 'color: var(--color-danger)', (c) => c.danger, base, N);
   add(`focus-primary/${bn}`, `focus ring (primary) on ${bn}`, 'ui/control.module.css', 'solid var(--color-primary)', (c) => c.primary, base, UI);
@@ -73,6 +77,14 @@ for (const [bn, base] of [['surface', S], ['background', B]]) {
 }
 // The upcoming stage's mark (primary) is dimmed to 70% on the page band (bandShare above, read from foundation.css); SC 1.4.11 graphic.
 add('stage-upcoming-mark/band', 'upcoming build-stage mark (primary at 70%) on the page band', 'components/marks/Marks.module.css', 'opacity: 0.7', (c) => mix(c.primary, 0.7, pageBand(c)), pageBand, UI);
+// Component requests: muted text (the code and the notes) on a card, on the page, and on the tints of a list item, which lie on the page.
+for (const [on, bg, snippet] of [
+  ['surface', S, 'color: var(--color-text-muted)'],
+  ['background', B, 'color: var(--color-text-muted)'],
+  ['hover', tint('state-hover', B), 'background: var(--state-hover)'],
+  ['selected', tint('state-selected', B), 'background: var(--state-selected)'],
+]) add(`request-muted/${on}`, `component request: muted text on ${on}`, 'components/factory/Factory.module.css', snippet, (c) => c['text-muted'], bg, N);
+add('request-open-edge', 'component request: start edge of the open item (primary) on its tint', 'components/factory/Factory.module.css', 'border-inline-start-width: var(--space-0_5)', (c) => c.primary, tint('state-selected', B), UI);
 add('muted/surface', 'muted text on surface (popover, panel, footer)', 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], S, N);
 add('border-control/surface', 'control border (select, active language) on surface', 'components/shell/Shell.module.css', 'var(--color-border-control)', (c) => c['border-control'], S, UI);
 add('option-active-ring/hover', 'active option ring (primary) on hover tint over surface', 'components/shell/Shell.module.css', ".option[data-active='true']", (c) => c.primary, (c) => mix(c.text, 0.06, c.surface), UI);

@@ -215,7 +215,7 @@ describe('component factory screens', () => {
       expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).toContain(name);
       expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).not.toContain('CR-');
       expect(out).toMatch(/data-code[^>]*>CR-718293041526a7b8</);
-      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} → ${messages[l].console.factory.status.in_review}`);
+      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} ${l === 'ar' ? '←' : '→'} ${messages[l].console.factory.status.in_review}`);
     }
     for (const r of fixtureRequests) for (const l of ['en', 'ar'] as const) expect(Object.keys(messages[l].console.factory.sample)).toContain(r.need.ref);
   });

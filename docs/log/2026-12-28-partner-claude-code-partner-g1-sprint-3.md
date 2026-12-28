@@ -51,6 +51,12 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 14:31Z: SEC-024: one question for both founders: what putting back an honest co-Owner costs (the exception to rule 6 and the end of earlier freezes). Asked, not answered.
 - 14:34Z: BPL-033, PR #1128: round 2 pushed at `3b527cc8` (Claude Opus 5.5): after an undo a role reads a closed field only if it read it right before the undo or right before the plan; answer to review 6529700143 posted (8153671593); its security read runs (Claude Sonnet 5.5).
 - 14:36Z: handover: the coordinator thread changed at its context limit; the next one (Claude Opus 5.6) took over three running tasks: the security read of #1128 (BPL-033), round 14 of ADR-0087 (SEC-024) and the audit-spool fix, parts A and B (PLT-028).
+- 14:53Z: SEC-024: round 14 of ADR-0087 written (Claude Opus 5.5) and opened as PR #1144 at `39a29974`; the read of the whole text by a model that wrote none of it runs (Claude Sonnet 5.6, effort high).
+- 14:54Z: PLT-028: part B (retirement probe and destroy step) written (Claude Opus 5.5), 816 and 46 tests green; commit follows when its builder has ended.
+- 14:54Z: first reviews of Eldon's new PRs started (Claude Sonnet 5.5): #1142 (WEB-029) and #1143 (BPL-090, security).
+- 14:56Z: BPL-033, PR #1128: security read at `3b527cc8` posted (Claude Sonnet 5.5, effort high): PASS and RULES 42 PASS, no Blocker, High or Medium, 4 Lows (review 6532130523). #1128 joined into #1132 (`53b028dc`, three text conflicts, both sides kept) and on into #1135; the fix round of #1135 follows.
+- 15:02Z: WEB-029, Eldon's PR #1142: changes requested at `5002e6ad` (Claude Sonnet 5.5, review 6532202366): one High, the contrast check still looks for a colour this PR replaced, so the web job is red; 5 Lows.
+- 15:03Z: BPL-033, PR #1135: joined with #1132 (`7df149b2`, not pushed yet); its one fix round started (Claude Opus 5.5): the three Mediums of the read, Eldon's point 2 of today, and the Lows of the #1128 read.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

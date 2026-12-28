@@ -15,7 +15,7 @@ from __future__ import annotations
 from .classify import tokens
 
 UNKNOWN = "*"
-UNREAD = "unread_by_role"  # in `field_access` of `get`, only when there is something to say
+UNREAD = "unread_by_role"  # in `field_access` of every `get`; `{}` when there is nothing to say
 _NUMBERS = frozenset({"money", "decimal", "percent", "integer"})
 _COUNTED = _NUMBERS | {"date", "datetime", "link"}
 # Read whole (get and list) by everybody whose role may read them, whatever their scope (ADR-0153, question 1). Price
@@ -159,9 +159,10 @@ class Hidden:
         return frozenset(e for e in SHARED if not whole(e))
 
     def unread(self, roles=None) -> set:
-        """The records that no tool reads and of which the plan hides something from one of `roles` (None: from anybody)."""
-        said = [t for t in self.records.values() if UNREAD in t["field_access"]]
-        return {e for t in said for e in rules(t, t["field_access"][UNREAD] if roles is None else roles, UNREAD)}
+        """The records that no tool reads and of which the plan hides something from one of `roles` (None: from anybody).
+        Every `get` says it; one that does not raises."""
+        gets = [t for t in self.records.values() if t["name"] == f"{t['entity']}.get"]
+        return {e for t in gets for e in rules(t, t["field_access"][UNREAD] if roles is None else roles, UNREAD)}
 
     def of(self, held, narrow=frozenset(), also=()) -> dict:
         """{record: the fields to keep from a person with these roles}. A rule counts whichever role gives the tool and

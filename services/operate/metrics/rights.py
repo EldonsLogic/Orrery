@@ -6,8 +6,11 @@ A role gives a right to a figure only if it covers the whole company, is named b
 type the figure counts (`MetricDef.records`). One role has to hold all of it: rights are never added up. Every figure
 covers the whole company, the metric layer cannot narrow one, and nothing says which fields it is counted from, so one
 hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). A value that the tool
-calls keep back because it is made through a link to a hidden record (ADR-0153 item 14) counts as one. The setup is the
-live one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
+calls keep from this person because it is made through a link (ADR-0153 item 14, `toolapi/made_of.py`) counts as one,
+whichever way asks: a record that no tool reads for this person counts as unread, also when a role of theirs that the
+chat may not act for reads it. What the tool calls leave out of an item because of a second, narrower role (ADR-0153
+item 11) holds no figure back: the company role alone gives it. The setup is the live one of the person's company, read
+at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -19,13 +22,15 @@ def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
     """(`person` with only the roles that cover the whole company and what each of them may read, all their roles ->
     does it cover the whole company). With anything hidden, no role is left. A role that the setup does not have, or
     has twice, counts as one that hides: nobody knows what it hides.
-    `chat`: a role the chat may not act for is left out of both; what it hides stays hidden."""
+    `chat`: a role the chat may not act for is left out of both; what it hides stays hidden, and what only it reads
+    counts as unread, with `chat` and without."""
     held = [r for r in setup["roles"] if r["id"] in person.role_ids]
     entities = {e["id"]: e for e in setup["entities"]}
     hidden = sorted(r["id"] for r in held) != sorted(person.role_ids) or any(
         _hides(r["id"], p, entities) for r in held for p in r["permissions"])
-    asked = [r for r in held if not chat or r.get("canUseChatActions", True) is True]
-    hidden = hidden or _told_by_a_link(asked, setup["roles"], entities)
+    with_tools = [r for r in held if r.get("canUseChatActions", True) is True]
+    hidden = hidden or _told_by_a_link(with_tools, setup["roles"], entities)
+    asked = with_tools if chat else held
     whole = {r["id"]: r["scope"] == COMPANY for r in asked}
     giving = [] if hidden else [r for r in asked if whole[r["id"]]]
     return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=_reads(giving)), whole
@@ -52,10 +57,13 @@ def opens(held: dict, readers) -> bool:
     return bool(mine) and all(mine)
 
 
-def _told_by_a_link(asked: list, roles: list, entities: dict) -> bool:
-    """Is some value made through a link to a record that none of these roles may read, while the plan hides a field of that
-    record or of its rows from anybody? The tool calls hide such a value and all that is made of it (`toolapi/made_of.py`)."""
-    through = {t for e in entities.values() for t in _linked(e)} - {entity for _, entity in _reads(asked)}
+def _told_by_a_link(with_tools: list, roles: list, entities: dict) -> bool:
+    """Is some value made through a link to a record that no tool reads for this person, while the plan hides a field of that
+    record or of its rows from anybody? The tool calls hide such a value and all that is made of it (`toolapi/made_of.py`,
+    `Hidden.of`). `with_tools`: the person's roles that the chat may act for. No other role gives a tool, and a record that
+    is only there for rows has none."""
+    read = {entity for _, entity in _reads(with_tools) if entities[entity].get("kind") != "child"}
+    through = {t for e in entities.values() for t in _linked(e)} - read
     parts = through | {r["target"] for e in entities.values() if e["id"] in through for r in _tables(e)}
     return any(p["entity"] in parts and _hides(r["id"], p, entities) for r in roles for p in r["permissions"])
 

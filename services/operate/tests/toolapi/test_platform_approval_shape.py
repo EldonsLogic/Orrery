@@ -147,13 +147,13 @@ def test_unknown_nested_key_refused(defs, key):
 
 # ---- shape of the fields the checker cannot recompute ---------------------------------------------------------------
 @pytest.mark.parametrize("bad", [
-    None, [], {"hidden_by_role": {}}, {"hidden_by_role": {}, "read_only_by_role": {}, "visible": {}},
-    {"hidden_by_role": {"owner": "amount"}, "read_only_by_role": {}},
-    {"hidden_by_role": {"owner": [1]}, "read_only_by_role": {}},
-    {"hidden_by_role": {"owner": ["amount", "amount"]}, "read_only_by_role": {}},
-    {"hidden_by_role": {"owner": []}, "read_only_by_role": {}},
-    {"hidden_by_role": {}, "read_only_by_role": {"nobody_has_this_role": ["amount"]}},
-    {"hidden_by_role": {"No role id": ["amount"]}, "read_only_by_role": {}},
+    None, [], {"hidden_by_role": {}}, {"hidden_by_role": {}, "read_only_by_role": {}, "visible": {}, "unread_by_role": {}},
+    {"hidden_by_role": {"owner": "amount"}, "read_only_by_role": {}, "unread_by_role": {}},
+    {"hidden_by_role": {"owner": [1]}, "read_only_by_role": {}, "unread_by_role": {}},
+    {"hidden_by_role": {"owner": ["amount", "amount"]}, "read_only_by_role": {}, "unread_by_role": {}},
+    {"hidden_by_role": {"owner": []}, "read_only_by_role": {}, "unread_by_role": {}},
+    {"hidden_by_role": {}, "read_only_by_role": {"nobody_has_this_role": ["amount"]}, "unread_by_role": {}},
+    {"hidden_by_role": {"No role id": ["amount"]}, "read_only_by_role": {}, "unread_by_role": {}},
 ])
 def test_field_access_shape(defs, bad):
     entity_tool(defs, "get")["field_access"] = bad
@@ -162,7 +162,7 @@ def test_field_access_shape(defs, bad):
 
 def test_only_get_names_the_rule_of_a_role_that_may_not_read(defs):
     rule = {"hidden_by_role": {"another_role": ["amount"]}, "read_only_by_role": {}}
-    entity_tool(defs, "get")["field_access"] = rule
+    entity_tool(defs, "get")["field_access"] = {**rule, "unread_by_role": {}}
     assert not rechecked(defs) & {"TAPI-SHAPE-004", "TAPI-SHAPE-005"}
     entity_tool(defs, "list")["field_access"] = rule
     assert "TAPI-SHAPE-005" in rechecked(defs)

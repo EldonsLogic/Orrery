@@ -178,7 +178,7 @@ def test_the_check_of_a_stored_set_reads_the_rules_on_records_that_no_tool_reads
     assert gets and all(g["unread_by_role"] == {"auditor_ui": ["visit_report"]} for g in gets)
     assert not any("unread_by_role" in t.get("field_access", {}) for t in defs["tools"] if not t["name"].endswith(".get"))
     assert check_tool_api(defs, classes(mini)) == []
-    for bad in ({}, None, [], "auditor_ui", {"auditor_ui": []}, {"auditor_ui": "visit_report"}, {"auditor_ui": ["b", "a"]},
+    for bad in (None, [], "auditor_ui", {"auditor_ui": []}, {"auditor_ui": "visit_report"}, {"auditor_ui": ["b", "a"]},
                 {"Auditor UI": ["visit_report"]}, {"auditor_ui": ["visit_report.amount"]}, {"auditor_ui": [1]}):
         broken = copy.deepcopy(defs)
         next(t for t in broken["tools"] if t["name"] == "customer.get")["field_access"]["unread_by_role"] = bad
@@ -188,14 +188,34 @@ def test_the_check_of_a_stored_set_reads_the_rules_on_records_that_no_tool_reads
     assert "TAPI-SHAPE-004" in {i.code for i in check_tool_api(broken, classes(mini))}
 
 
-@pytest.mark.parametrize("bad", [None, [], "auditor_ui", {"auditor_ui": "visit_report"}, {"auditor_ui": [1]}, {"auditor_ui": None}])
+@pytest.mark.parametrize("name", PLANS)
+def test_every_get_says_what_no_tool_reads_and_a_set_that_leaves_it_out_is_refused(name):
+    """Also when there is nothing to say, as in the sample plans. Silence could come from a set that was made before the rule."""
+    bp, registry = plan(name)
+    defs = json.loads(json.dumps(generate_tool_api(bp, registry).definition_set()))
+    gets = [i for i, t in enumerate(defs["tools"]) if t["name"].endswith(".get")]
+    assert gets and all(defs["tools"][i]["field_access"]["unread_by_role"] == {} for i in gets)
+    assert check_tool_api(defs, registry) == []
+    for i in gets:
+        broken = copy.deepcopy(defs)
+        del broken["tools"][i]["field_access"]["unread_by_role"]
+        said = [x for x in check_tool_api(broken, registry) if x.code == "TAPI-SHAPE-004"]
+        assert len(said) == 1 and "unread_by_role" in said[0].fact, broken["tools"][i]["name"]
+
+
+@pytest.mark.parametrize("bad", [None, [], "auditor_ui", {"auditor_ui": "visit_report"}, {"auditor_ui": [1]}, {"auditor_ui": None}, "missing"])
 def test_such_a_rule_that_cannot_be_read_shows_nothing(mini, tmp_path, bad):
     w = World(with_visits(mini, False), tmp_path, classes(mini))
     w.member("boss", "owner")
     w.data.put("customer", "C", owner="boss")
     assert code(w.call("boss", "customer.get", {"id": "C"})) == "ok"
-    next(t for t in w.plans["t-a"].tools if t["name"] == "item.get")["field_access"]["unread_by_role"] = bad
+    rules = next(t for t in w.plans["t-a"].tools if t["name"] == "item.get")["field_access"]
+    rules["unread_by_role"] = bad
+    if bad == "missing":
+        del rules["unread_by_role"]
     assert code(w.call("boss", "customer.get", {"id": "C"})) == "permission_denied"
+    with pytest.raises((KeyError, ValueError, AttributeError, TypeError)):
+        Hidden(w.plans["t-a"].tools).of(("owner",))
 
 
 # ---- values that name themselves ----------------------------------------------------------------------------------------

@@ -21,6 +21,23 @@ def test_field_access_names_the_fields_of_rows():
     assert (C.parent / "docs/decisions/ADR-0153-who-may-call-which-tool.md").is_file()
 
 
+def test_every_get_says_which_records_no_tool_reads():
+    row = _line("| `field_access` |")
+    assert "Every `<entity>.get` also has `unread_by_role: {role: [entity ids]}`, `{}` when there is nothing to say" in row
+    assert "A set with a `get` that lacks it is refused (`TAPI-SHAPE-004`)" in row
+
+
+def test_an_answer_in_the_wrong_form_is_refused():
+    step = _line("5. Check field-level")
+    assert "does not have the form of the tool's `output_schema`" in step and "is refused as a whole" in step
+    assert "A read then answers `permission_denied`." in step and "`engine_error` with `details.outcome` `unknown`" in step
+    assert "never when `details.outcome` is `unknown`" in _line("| `engine_error` |")
+
+
+def test_a_value_made_through_a_link_holds_back_every_figure():
+    assert "made through a link to a record that none of their tools reads (`x-made-of`), gets no figure" in _line("4. For each report")
+
+
 def test_sets_in_an_older_format_are_refused():
     row = _line("The stored set is ")
     assert "`0.3.0` since `field_access` names the fields of rows and `x-rows-of` what they are made of, and `x-made-of` says it for each field" in row and "`TAPI-SHAPE-003`" in row

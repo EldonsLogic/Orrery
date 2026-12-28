@@ -235,7 +235,8 @@ class _Gen(TransitionTools, PlatformTools):
     @cached_property
     def unread_by_role(self) -> dict:
         """{role: the records of which the plan hides something from it and that no tool reads}: rows, and records that no role
-        reads for which the chat may act. They have no `get` to carry the rule, so every other `get` names them."""
+        reads for which the chat may act. They have no `get` to carry the rule, so every other `get` names them, or says with
+        `{}` that there are none."""
         out: dict[str, list] = {}
         for eid in sorted(self.entities):
             if self.entities[eid].get("kind") == "child" or not self.roles_with(eid, "read"):
@@ -339,8 +340,7 @@ class _Gen(TransitionTools, PlatformTools):
             hidden = {}
             for rid in sorted(self.roles):
                 hidden.update(self.hides(eid, rid))
-            unread = {"unread_by_role": copy.deepcopy(self.unread_by_role)} if self.unread_by_role else {}
-            return {**fa("read"), "hidden_by_role": hidden, **unread}
+            return {**fa("read"), "hidden_by_role": hidden, "unread_by_role": copy.deepcopy(self.unread_by_role)}
 
         def mk(verb, in_s, out_s, perm_action, extra=None, kind="write", risk=None, egress=False):
             risk = risk or P.RISK[cls][verb]

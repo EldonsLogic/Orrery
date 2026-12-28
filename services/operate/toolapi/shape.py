@@ -184,11 +184,11 @@ def _requires(t, add, p) -> list:
 
 
 def _field_access(fa, roles, add, p, any_role=False) -> None:
-    """`any_role`: the hide rules of `get` also name roles that give no tool, and records that no tool reads."""
-    unread = any_role and isinstance(fa, dict) and UNREAD in fa
-    if not _keys(fa, FIELD_ACCESS_KEYS | ({UNREAD} if unread else set()), add, p, "field_access"):
+    """`any_role`: the hide rules of `get` also name roles that give no tool, and records that no tool reads. A `get` that
+    says nothing of such records (not even `{}`) is refused: nobody knows whether there are none."""
+    if not _keys(fa, FIELD_ACCESS_KEYS | ({UNREAD} if any_role else set()), add, p, "field_access"):
         return
-    if unread and not (isinstance(fa[UNREAD], dict) and fa[UNREAD] and all(
+    if any_role and not (isinstance(fa[UNREAD], dict) and all(
             isinstance(r, str) and _ID.match(r) and _id_list(v, allow_empty=False) for r, v in fa[UNREAD].items())):
         add("TAPI-SHAPE-005", f"{p}/{UNREAD}", "must map role ids to sorted lists of distinct entity ids")
     for k in sorted(FIELD_ACCESS_KEYS):

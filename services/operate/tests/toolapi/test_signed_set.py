@@ -308,6 +308,21 @@ def test_empty_key_id_never_trusted(ks, signed):
     assert defs is None and codes(issues) & {"TAPI-SIG-001", "TAPI-SIG-002"}
 
 
+def test_a_signed_set_that_does_not_say_what_no_tool_reads_is_refused(bp, ks, monkeypatch):
+    """ADR-0153 item 6: such a set was made before the rule. Its signature, its hashes and its format number are all good."""
+    import toolapi.signing as S
+    d = generate_tool_api(bp).definition_set()
+    for t in d["tools"]:
+        if t["name"].endswith(".get"):
+            del t["field_access"]["unread_by_role"]
+    d["contentHash"] = hash_tools(d["tools"])
+    monkeypatch.setattr(S, "check_tool_api", lambda *a, **k: [])  # the signer of that time accepted this shape
+    record = sign_set(d, ks, KID, TENANT)
+    monkeypatch.undo()
+    got, issues = load(record, ks)
+    assert got is None and codes(issues) == {"TAPI-SHAPE-004"}
+
+
 def test_pre_0_5_0_signed_set_with_bundled_r4_move_is_refused(bp, ks, monkeypatch):
     """Q-104 (ADR-0128): a set signed before Tool API 0.5.0 bundles R4 moves in the shared tool; loading rechecks it."""
     import toolapi.signing as S

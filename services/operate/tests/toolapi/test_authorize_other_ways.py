@@ -31,6 +31,8 @@ from runtime.metric_tool import MetricToolPort  # noqa: E402
 from runtime.models import ToolRequest  # noqa: E402
 from search.memory import InMemoryBackend, Meta  # noqa: E402
 from search.service import INBOX, Found, SearchService  # noqa: E402
+from toolapi.generate import generate_tool_api  # noqa: E402
+from toolapi.made_of import Hidden  # noqa: E402
 
 
 # ---- search -------------------------------------------------------------------------------------------------------------
@@ -327,6 +329,75 @@ def test_a_rule_that_only_an_unread_record_has_holds_back_every_figure(mini, tmp
     w.member("boss", "owner")
     assert code(w.call("boss", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok"
     assert figures(mini, ["owner"]) == [1]
+
+
+def reads_visits(bp, *who):
+    """These roles read the reports of visits too, without a rule of their own."""
+    for r in who:
+        role(bp, r)["permissions"].append({"entity": "visit_report", "actions": ["read"]})
+    return bp
+
+
+def silent_reader(bp):
+    """A second role that the chat may not act for: it reads the reports of visits and the plan hides nothing from it."""
+    bp["roles"].append({**copy.deepcopy(role(bp, "auditor_ui")), "id": "clerk_ui", "permissions": []})
+    return reads_visits(bp, "clerk_ui")
+
+
+@pytest.mark.parametrize("case", ["the owner reads rows", "only a silent role of the owner reads it", "a tool that the owner may not call"])
+def test_a_figure_is_kept_back_when_no_tool_reads_the_linked_record_for_this_person(mini, tmp_path, case):
+    """The plan hides the amount of a visit from the auditor alone. The worth of a customer is read from the last visit, so
+    the tool calls keep it from everybody for whom no tool reads visits, also when a role of theirs may read them."""
+    with_visits(with_report(mini, COUNT), chat=False, link=True, kind="child" if case == "the owner reads rows" else "master")
+    held = ("owner",) if case == "the owner reads rows" else ("owner", "clerk_ui")
+    if case == "the owner reads rows":
+        reads_visits(mini, "owner")
+    else:
+        silent_reader(mini)
+    if case == "a tool that the owner may not call":
+        reads_visits(mini, "accountant")
+    w = World(mini, tmp_path, classes(mini))
+    tools = {t["name"]: t for t in w.tools}
+    assert ("visit_report.get" in tools) is (case == "a tool that the owner may not call")
+    assert everywhere(w, tools, held, "customer", {"worth", "balance"})
+    no_figure(w, held)
+
+
+def test_a_person_for_whom_a_tool_reads_the_linked_record_keeps_the_figures(mini, tmp_path):
+    reads_visits(with_visits(with_report(mini, COUNT), chat=False, link=True), "owner")
+    w = World(mini, tmp_path, classes(mini))
+    assert everywhere(w, {t["name"]: t for t in w.tools}, ("owner",), "customer", set())
+    w.member("boss", "owner")
+    assert code(w.call("boss", "report.run", {"report_id": "sales_month", "period": PERIOD})) == "ok"
+    assert figures(mini, ["owner"]) == [1] == figures(mini, ["owner"], port=True, metric=COUNT)
+
+
+def test_nobody_has_a_right_to_a_figure_while_the_tool_calls_keep_a_value_back(mini):
+    """The two ways side by side for every role and every two roles of made-up plans, with rows that no tool reads and with
+    roles that the chat may not act for. In two of three plans the plan hides fields only from `auditor_ui`, so that links decide.
+    Not asked here: what item 11 leaves out of an item for a second, narrower role. The company role gives the figure then."""
+    kept_back = given = 0
+    for seed in range(240):
+        rng = random.Random(5000 + seed)
+        bp = with_silent_roles(random_plan(mini, rng, rings=seed % 2 == 0), rng)
+        for e in bp["entities"]:
+            if e["id"] in ("l1", "l2") and rng.random() < .5:
+                e["kind"] = "child"
+            for f in e["fields"] if seed % 3 else ():
+                f.pop("visibleToRoles", None)
+        for p in (p for r in bp["roles"] if seed % 3 and r["id"] != "auditor_ui" for p in r["permissions"]):
+            p.pop("hiddenFields", None)
+        made = generate_tool_api(bp, classes(bp))
+        assert made.ok, (seed, made.errors)
+        plan_ = Hidden(made.tools)
+        for held in held_by(bp):
+            person = Principal("t-a", "u1", frozenset(held))
+            right = {chat: with_rights(person, bp, chat=chat)[0].role_ids for chat in (True, False)}
+            if any(plan_.of(held).values()):
+                assert not any(right.values()), (seed, held)
+                kept_back += any(role(bp, r)["scope"]["type"] == "company" for r in held)
+            given += bool(right[True])
+    assert kept_back >= 500 and given >= 500, (kept_back, given)
 
 
 @pytest.mark.parametrize("seed", range(10))

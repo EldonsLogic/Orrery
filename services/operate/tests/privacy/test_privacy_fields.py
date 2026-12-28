@@ -22,7 +22,7 @@ EMPLOYEE_GET = {"name": "employee.get", "entity": "employee", "output_schema": R
                 "agent_creatable": True, "requires": {"roles": ["hr", "manager"]}, "description": "employee",
                 "input_schema": {"type": "object"},
                 "field_access": {"hidden_by_role": {"hr": ["private_note"], "manager": ["department", "private_note"]},
-                                 "read_only_by_role": {}}}
+                                 "read_only_by_role": {}, "unread_by_role": {}}}
 EMPLOYEE_LIST = {**EMPLOYEE_GET, "name": "employee.list", "output_schema": {"type": "object", "properties": {
     "rows": {"type": "array", "items": ROW}, "next_cursor": {"type": "string"}}}}
 RECORD = {"id": "EMP-7", "employee_name": "Sara", "department": "Sales", "mobile": "+966551234567",
@@ -44,7 +44,7 @@ def test_a_hidden_field_of_a_row_is_dropped_from_the_rows_only():
     typed = {"type": "string", "x-made-of": []}
     row = {"type": "object", "properties": {"note": typed, "city": typed}}
     schema = {"type": "object", "properties": {**ROW["properties"], "note": typed, "trips": {"type": "array", "x-rows-of": "trip", "items": row}}}
-    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}}}
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}, "unread_by_role": {}}}
     rows = {**get, "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": schema}}}}
     record = {"id": "EMP-7", "note": "shown", "trips": [{"note": "CANARY", "city": "Jeddah"}]}
     want = {"id": "EMP-7", "note": "shown", "trips": [{"city": "Jeddah"}]}
@@ -65,7 +65,8 @@ def test_payroll_and_identity_documents_withheld(entity):
 
 
 @pytest.mark.parametrize("tool", [None, "x", {**EMPLOYEE_GET, "field_access": None},
-                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {"hr": "private_note"}}},
+                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}},
+                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {"hr": "private_note"}, "unread_by_role": {}}},
                                   {**EMPLOYEE_GET, "entity": 7}, {**EMPLOYEE_GET, "output_schema": None}])
 def test_fail_closed_on_malformed_definitions(tool):
     assert filter_result(tool, ("hr",), RECORD) == WITHHELD
@@ -149,11 +150,11 @@ def test_the_chat_knows_what_the_other_records_of_the_plan_hide():
     schema = copy.deepcopy(ROW)
     schema["properties"].update(grade={"type": "string", "x-entity-ref": "grade", "x-made-of": []},
                                 perk={"type": "string", "x-made-of": ["grade"]})
-    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
     grade = {**EMPLOYEE_GET, "name": "grade.get", "entity": "grade", "output_schema": {"type": "object", "properties": {
         "id": {"type": "string", "x-made-of": []}, "step": {"type": "string", "x-made-of": []}}}}
     for hides, sent in (({}, True), ({"hr": ["step"]}, False)):
-        both = [get, {**grade, "field_access": {"hidden_by_role": hides, "read_only_by_role": {}}}]
+        both = [get, {**grade, "field_access": {"hidden_by_role": hides, "read_only_by_role": {}, "unread_by_role": {}}}]
         model = Script(_reply("", [("employee.get", {"id": "EMP-7"})]), _reply("done"))
         tools = Tools({**RECORD, "perk": "CANARY-PERK"})
         AgentLoop(model=PrivacyModelPort(model, "SA"), tools=tools, allow=resolve_allowlist(both, ("hr",)), limits=Limits(),

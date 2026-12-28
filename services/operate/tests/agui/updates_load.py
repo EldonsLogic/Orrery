@@ -53,7 +53,7 @@ CLIENT_PATIENCE = 30.0  # seconds: `idleTimeoutMs` in web/app/src/updates/ssePor
 TOOL = {"name": "leave_request.get", "kind": "read", "entity": "leave_request",
         "requires": {"roles": ["hr"], "scopes_by_role": {"hr": {"type": "company"}}},
         "output_schema": {"type": "object", "properties": {"subject": {"type": "string"}}},
-        "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+        "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
 
 
 @dataclass(frozen=True)

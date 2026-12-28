@@ -3,7 +3,9 @@
 Each method takes the caller's verified claims and checks them itself, so no route has to. Own sessions are free.
 Every other act needs the right role and a single-use step-up ticket for exactly this act (`bindings.py`): all checks,
 then the ticket, then all checks again, then the write. A refusal before the ticket costs no code; what changed while
-identity answered writes nothing and the ticket stays spent. Anything that cannot be read refuses."""
+identity answered writes nothing and the ticket stays spent. Anything that cannot be read refuses. A write on another
+member asks once more, in the same step, whether the caller is still signed in. The record goes to the log of the
+caller's own company, never to one that the call names."""
 import secrets
 
 from .audit import ALLOW, DENY
@@ -15,6 +17,7 @@ from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, Te
                      TenantState, TenantStatus)
 from .policy import is_company_owner, is_company_owner_or_admin, is_owner, resolve_roles
 from .repository import AUDITED
+from .tokens import own_tenant
 
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
 TENANT_CHANGE_TTL = 24 * 3600  # a pending suspension or lift expires after a day, like a staff change
@@ -59,7 +62,7 @@ class Revocation:
     def end_own_sessions(self, caller) -> None:
         """Sign out everywhere: every session of the caller in every tenant, this one too."""
         with self.decision("session.revoke_own", Realm.CUSTOMER, getattr(caller, "subject", None),
-                           getattr(caller, "tenant", None)):
+                           own_tenant(caller)):
             self.require_human(caller)
             self._live_member(caller, caller.tenant)
             self._end_person_sessions(caller.subject, "logout")
@@ -99,7 +102,8 @@ class Revocation:
         """End a member's sessions in this tenant. One's own cost nothing; someone else's need
         `step_up_for(caller, code, SESSION_REVOKE, person_id, member_act_digest(...))`."""
         me = getattr(caller, "subject", None)
-        with self.decision("session.revoke", Realm.CUSTOMER, me, tenant_id, f"reason={reason} person={person_id}"):
+        with self.decision("session.revoke", Realm.CUSTOMER, me, own_tenant(caller),
+                           f"reason={reason} person={person_id}"):
             if not isinstance(reason, str) or reason not in REVOKE_REASONS:
                 raise IdentityError("IDN-034")
             if me == person_id:
@@ -108,33 +112,33 @@ class Revocation:
             else:
                 self._pay(lambda: self._may_act_on(caller, person_id, tenant_id), caller, step_up_ticket,
                           SESSION_REVOKE, person_id, member_act_digest(SESSION_REVOKE, tenant_id, person_id, reason))
-            if not self.repo.bump_membership_session(person_id, tenant_id):
+            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller):
                 raise IdentityError("IDN-083")
 
     def suspend_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:
-        with self._ending(MEMBER_SUSPEND, caller, person_id, tenant_id):
+        with self._ending(MEMBER_SUSPEND, caller, person_id):
             owners = self._pay_to_end(MEMBER_SUSPEND, caller, person_id, tenant_id, step_up_ticket)
-            if not self.repo.bump_membership_session(person_id, tenant_id, other_owners=owners,
+            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners,
                                                      status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-083")
 
     def remove_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:
         """Keeps the session high-water mark so a re-admission starts above every
         old token, and tombstones every refresh family of the membership. IDN-075 (the
-        row stayed busy) or a late IDN-082 (the other owner went at the same moment)
-        means not removed: the refresh families are already revoked, access tokens live
-        until expiry."""
-        with self._ending(MEMBER_REMOVE, caller, person_id, tenant_id):
+        row stayed busy), a late IDN-082 (the other owner went at the same moment) or a late
+        IDN-009 (the caller did) means not removed: the refresh families are already revoked,
+        access tokens live until expiry."""
+        with self._ending(MEMBER_REMOVE, caller, person_id):
             owners = self._pay_to_end(MEMBER_REMOVE, caller, person_id, tenant_id, step_up_ticket)
             for family_id in self.repo.families_for(person_id, tenant_id):
                 self.repo.revoke_family(family_id)
             # delete only the row whose version was recorded, so a bump that lands
             # in between is counted in the high-water mark (#651 review)
-            if not self.repo.remove_membership_recording_version(person_id, tenant_id, other_owners=owners):
+            if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners):
                 raise IdentityError("IDN-083")
 
-    def _ending(self, action, caller, person_id, tenant_id):
-        return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), tenant_id,
+    def _ending(self, action, caller, person_id):
+        return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), own_tenant(caller),
                              f"person={person_id}")
 
     def _pay_to_end(self, action, caller, person_id, tenant_id, ticket):

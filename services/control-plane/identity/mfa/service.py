@@ -69,7 +69,7 @@ from ..errors import IdentityError
 from ..models import PrincipalKind, Realm, TokenPair
 from ..policy import mfa_required, resolve_roles
 from ..service import STEP_UP_MAX_AGE, IdentityService
-from ..tokens import AccessClaims, check_live
+from ..tokens import AccessClaims, check_live, own_tenant
 from . import recovery, stepup, totp
 from .ports import BootstrapAuthority, PasswordVerifier, SecretBox, SourceThrottle
 from .store import FactorRepository, FactorStatus, RecoveryRecord, TotpFactor
@@ -497,8 +497,7 @@ class MfaService:
         never a value from the request body; without it the call is refused."""
         audit_realm = realm if isinstance(realm, Realm) else Realm.CUSTOMER
         with self.idn.decision("mfa.signin", audit_realm,
-                               subject_id if _ok_text(subject_id) else None,
-                               tenant_id if _ok_text(tenant_id) else None):
+                               subject_id if _ok_text(subject_id) else None, None) as ctx:
             if (not isinstance(realm, Realm) or not _ok_text(subject_id)
                     or not isinstance(password, str) or not 0 < len(password) <= MAX_SECRET_INPUT
                     or (code is not None and not isinstance(code, str))
@@ -506,6 +505,9 @@ class MfaService:
                     or (realm is Realm.CUSTOMER and not _ok_text(tenant_id))
                     or (realm is Realm.STAFF and tenant_id is not None)):
                 raise IdentityError("IDN-060")
+            # anybody can type a name: only a member's goes into the company's log, any other into ours
+            if realm is Realm.CUSTOMER and self._io(self.idn.repo.get_membership, subject_id, tenant_id) is not None:
+                ctx["tenant"] = tenant_id
             with_code = code is not None and 0 < len(code) <= MAX_SECRET_INPUT
             counted, lane = self._password_gate(realm, subject_id, source, with_code)
             password_ok = self._password_ok(realm, subject_id, password, counted)
@@ -570,7 +572,7 @@ class MfaService:
     def step_up(self, claims: AccessClaims, code) -> TokenPair:
         """Fresh factor check on a live session; returns a token with auth_time=now."""
         realm, sid = self._caller_safe(claims)
-        with self.idn.decision("mfa.step_up", realm, sid, getattr(claims, "tenant", None)):
+        with self.idn.decision("mfa.step_up", realm, sid, own_tenant(claims)):
             self._fresh_factor(claims, code)
             return self._issue(realm, sid, claims.tenant, mfa=True)
 
@@ -591,7 +593,7 @@ class MfaService:
         session, `action`, `target` and the payload's SHA-256 `digest` (hex)."""
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
-        with self.idn.decision("mfa.step_up_grant", realm, sid, getattr(claims, "tenant", None),
+        with self.idn.decision("mfa.step_up_grant", realm, sid, own_tenant(claims),
                                f"{action} {target}" if ok else ""):
             if not ok or not _ok_text(getattr(claims, "session_id", None)):
                 raise IdentityError("IDN-065")  # empty session id: defence in depth, verified claims never carry one
@@ -613,7 +615,7 @@ class MfaService:
         mismatch, reuse or expiry is IDN-065 and burns the ticket."""
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
-        with self.idn.decision("mfa.step_up_redeem", realm, sid, getattr(claims, "tenant", None),
+        with self.idn.decision("mfa.step_up_redeem", realm, sid, own_tenant(claims),
                                f"{action} {target}" if ok else ""):
             self._caller(claims)
             if not stepup.ticket_ok(ticket) or not _ok_text(claims.session_id):
@@ -677,7 +679,7 @@ class MfaService:
         `_first_factor_proof`). Any further factor, or a staff factor, needs a
         recent MFA step-up. `source` (gateway-supplied) is required with a password."""
         realm, sid = self._caller_safe(claims)
-        with self.idn.decision("mfa.enrol_begin", realm, sid, getattr(claims, "tenant", None)):
+        with self.idn.decision("mfa.enrol_begin", realm, sid, own_tenant(claims)):
             realm, sid = self._caller(claims)
             if self._active(realm, sid) or realm is Realm.STAFF:
                 self.idn.require_step_up(claims)
@@ -759,7 +761,7 @@ class MfaService:
 
     def regenerate_recovery_codes(self, claims: AccessClaims) -> tuple:
         realm, sid = self._caller_safe(claims)
-        with self.idn.decision("mfa.recovery_regenerate", realm, sid, getattr(claims, "tenant", None)):
+        with self.idn.decision("mfa.recovery_regenerate", realm, sid, own_tenant(claims)):
             realm, sid = self._caller(claims)
             self.idn.require_step_up(claims)
             if not self._active(realm, sid):
@@ -771,7 +773,7 @@ class MfaService:
     # -- removal ----------------------------------------------------------
     def remove_factor(self, claims: AccessClaims, factor_id) -> None:
         realm, sid = self._caller_safe(claims)
-        with self.idn.decision("mfa.remove", realm, sid, getattr(claims, "tenant", None)):
+        with self.idn.decision("mfa.remove", realm, sid, own_tenant(claims)):
             realm, sid = self._caller(claims)
             self.idn.require_step_up(claims)
             f = self._io(self.factors.get_factor, factor_id) if _ok_text(factor_id) else None

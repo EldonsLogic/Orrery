@@ -21,7 +21,7 @@ from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
 from .policy import RoleInfo, is_company_owner, mfa_required, resolve_roles, role_requires_mfa
 from .repository import AUDITED, Repository
 from .revocation import RESTRICTED_STAFF_ROLE, Revocation
-from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
+from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode, own_tenant
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
@@ -99,14 +99,16 @@ class IdentityService(Revocation):
 
     @contextmanager
     def decision(self, action, realm: Realm, subject, tenant, detail: str = ""):
-        """Audit allow on success, deny with the reason code on any failure."""
-        ctx = {}  # a caller may set "subject" once a token has been verified
+        """Audit allow on success, deny with the reason code on any failure. `tenant` is the company whose log gets
+        the record: from the sealed claims (`own_tenant`) or a stored row, or named without any text of the caller's."""
+        ctx = {}  # a caller may set "subject", "tenant" and "detail" once they have been verified
         try:
             yield ctx
         except Exception as err:
             if ctx.get("no_deny"):
                 raise  # the caller wrote its own non-deny record (unknown outcome, ADR-0110)
-            subject = ctx.get("subject", subject)
+            subject, tenant, detail = (ctx.get(k, v) for k, v in (
+                ("subject", subject), ("tenant", tenant), ("detail", detail)))
             code = err.code if isinstance(err, IdentityError) else "ERROR"
             why = err.reason if isinstance(err, IdentityError) else ""
             # first, because the audit cuts a long detail at its end
@@ -117,7 +119,8 @@ class IdentityService(Revocation):
         if ctx.get("recorded"):
             return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
-                          realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
+                          realm=realm.value, subject=ctx.get("subject", subject),
+                          tenant=ctx.get("tenant", tenant), detail=ctx.get("detail", detail))
 
     def active_membership(self, person_id, tenant_id) -> Membership:
         person = self.repo.get_person(person_id)
@@ -283,7 +286,9 @@ class IdentityService(Revocation):
         """Call before the tenant assigns `role`. An MFA-mandatory role needs an
         enrolled person; the membership is flagged and sessions are bumped so
         tokens issued without MFA stop working at once."""
-        with self.decision("role.grant", Realm.CUSTOMER, person_id, tenant_id):
+        with self.decision("role.grant", Realm.CUSTOMER, person_id, None) as ctx:
+            if self.repo.get_membership(person_id, tenant_id) is not None:
+                ctx["tenant"] = tenant_id  # a member there, so no made-up text goes into its log
             if not isinstance(role, RoleInfo):
                 raise IdentityError("IDN-012")
             m = self.active_membership(person_id, tenant_id)
@@ -301,7 +306,7 @@ class IdentityService(Revocation):
         spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
         expired or otherwise bound ticket is IDN-065 and changes nothing."""
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
-                           getattr(caller, "subject", None), tenant_id):
+                           getattr(caller, "subject", None), own_tenant(caller)):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
             if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:

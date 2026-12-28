@@ -32,10 +32,11 @@ reclaimed after the lease, while an applied one is never applied again. A real s
 must re-check the last-founder and human-kind rules inside that same transaction (the
 service checks them under its process lock) and compare the claim's random
 `claim_id`. `put_staff_audited` and `put_staff_pair` also compare against the rows the
-caller read (ADR-0110). ADR-0118: a write that suspends or removes an owner checks inside
-the same transaction that another owner's membership and person are active (lock those
-rows), and `apply_tenant_change` writes the tenant row and the change row in one
-transaction. Who is an owner comes from the tenant's own role store, outside it."""
+caller read (ADR-0110). ADR-0118: a write on somebody else's membership checks inside the
+same transaction that the person who acts is still signed in, and one that suspends or
+removes an owner that another owner's membership and person are active (lock those rows),
+and `apply_tenant_change` writes the tenant row and the change row in one transaction.
+Who is an owner comes from the tenant's own role store, outside it."""
 
 import secrets
 import threading
@@ -175,9 +176,10 @@ class Repository(ABC):
         atomic step (a conditional UPDATE); `new` None deletes it (a conditional
         DELETE). False otherwise."""
     @abstractmethod
-    def _cas_membership_keeping_owner(self, expected, new, other_owners) -> bool:
-        """`_cas_membership`, and in the same atomic step IDN-082 with nothing written
-        unless `has_active_member(tenant, other_owners)`."""
+    def _cas_membership_by(self, actor, expected, new, other_owners) -> bool:
+        """`_cas_membership` for an act of `actor` on somebody else. In the same atomic step, with
+        nothing written: IDN-082 unless `other_owners` is None or `has_active_member(tenant,
+        other_owners)`, and IDN-009 unless `still_signed_in(actor, tenant)`."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected`, atomically."""
@@ -192,13 +194,26 @@ class Repository(ABC):
                 return True
         return False
 
-    def _write_membership(self, cur, new, other_owners) -> bool:
-        """`other_owners`: the tenant's other owners when `cur` is an owner's, else None."""
-        if other_owners is None:
-            return self._cas_membership(cur, new)
-        return self._cas_membership_keeping_owner(cur, new, other_owners)
+    def still_signed_in(self, actor, tenant_id: str) -> bool:
+        """The rule of `IdentityService._live_member` for the store: the tenant is open, the account and the
+        membership of `actor` (verified claims) are active and no session ended since."""
+        if actor is None:
+            return False
+        t, p, m = (self.get_tenant(tenant_id), self.get_person(actor.subject),
+                   self.get_membership(actor.subject, tenant_id))
+        return (t is not None and t.status in OPEN_TENANT and p is not None and p.active
+                and m is not None and m.status is MembershipStatus.ACTIVE
+                and m.session_version == actor.session_version)
 
-    def bump_membership_session(self, person_id: str, tenant_id: str, other_owners=None,
+    def _write_membership(self, cur, new, actor, other_owners) -> bool:
+        """`actor`: the verified claims of somebody who acts on another member; None for one's own sessions
+        and for the service's own steps. `other_owners`: the tenant's other owners when `cur` is an owner's,
+        else None."""
+        if actor is None and other_owners is None:
+            return self._cas_membership(cur, new)
+        return self._cas_membership_by(actor, cur, new, other_owners)
+
+    def bump_membership_session(self, person_id: str, tenant_id: str, actor=None, other_owners=None,
                                 **fields) -> bool:
         """End every session of this membership: raise its session version by one
         (and set `status` or `mfa_required` when given) on the current row, changing
@@ -211,7 +226,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             new = replace(cur, session_version=cur.session_version + 1, **fields)
-            if self._write_membership(cur, new, other_owners):
+            if self._write_membership(cur, new, actor, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -311,7 +326,7 @@ class Repository(ABC):
                 return done
         raise IdentityError("IDN-075")
 
-    def remove_membership_recording_version(self, person_id: str, tenant_id: str,
+    def remove_membership_recording_version(self, person_id: str, tenant_id: str, actor=None,
                                             other_owners=None) -> bool:
         """Raise the session high-water mark to the current row's version, then
         delete that row only if it is unchanged, so a bump landing in between is
@@ -321,7 +336,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             self.raise_session_high_water(person_id, tenant_id, cur.session_version)
-            if self._write_membership(cur, None, other_owners):
+            if self._write_membership(cur, None, actor, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -614,10 +629,12 @@ class InMemoryRepository(Repository):
         with self._staff_lock:
             return self._swap_membership(expected, new)
 
-    def _cas_membership_keeping_owner(self, expected, new, other_owners):
+    def _cas_membership_by(self, actor, expected, new, other_owners):
         with self._staff_lock:
-            if not self.has_active_member(expected.tenant_id, other_owners):
+            if other_owners is not None and not self.has_active_member(expected.tenant_id, other_owners):
                 raise IdentityError("IDN-082")
+            if not self.still_signed_in(actor, expected.tenant_id):
+                raise IdentityError("IDN-009", "caller_gone")
             return self._swap_membership(expected, new)
 
     def _swap_membership(self, expected, new):

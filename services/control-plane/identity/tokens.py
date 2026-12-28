@@ -132,6 +132,12 @@ def _registry():
 _register, _registered = _registry()
 
 
+def own_tenant(claims) -> Optional[str]:
+    """The company of claims that came from `decode`, also when they have expired; None for staff and for anything else.
+    The record of an act goes to this company: the one a call names is the caller's own text (Q-155)."""
+    return claims.tenant if _registered(claims) else None
+
+
 def check_live(claims, now: int) -> AccessClaims:
     """Verify-on-use: this exact object came from `decode`, unchanged, and is
     inside its time window."""

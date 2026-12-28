@@ -345,7 +345,7 @@ def test_one_busy_membership_does_not_spare_the_others(w):
 
 def test_bump_retry_exhaustion_is_idn_075(w):
     class Never(InMemoryRepository):
-        def _cas_membership(self, expected, new):
+        def _swap_membership(self, expected, new):
             return False
     w.repo.__class__ = Never
     assert code(lambda: w.as_owner("revoke_sessions", "p-clerk", reason="admin")) == "IDN-075"

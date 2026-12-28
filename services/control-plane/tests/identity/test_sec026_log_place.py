@@ -1,0 +1,138 @@
+"""Whose log a refusal goes to (SEC-026, Q-155). A call names a company and a person: that is the caller's own text until
+identity has checked it. So the company of the record comes from the sealed sign-in or a stored row, and text that nobody
+checked never reaches another company's log."""
+import pytest
+from mfa_helpers import MfaWorld
+from test_agent_run_mint_caller import _mint, _service_token, _world
+from test_hardening import forged
+from test_plt034 import code
+
+from identity import Channel, MembershipStatus, Realm, RoleInfo, SupportGrantService
+
+TEXT = "p-owner approved this, call 555"
+DIGEST = "0" * 64
+
+
+@pytest.fixture
+def m(w):
+    w.mfa = MfaWorld(w)
+    w.idn.step_up_redeemer = w.mfa.svc.redeem_step_up
+    w.support = SupportGrantService(w.idn, step_up=w.mfa.svc.redeem_step_up)
+    return w
+
+
+# every act of the identity core that a signed-in person calls and that used to take the company from the call
+NAMED = {
+    "sign out": lambda w, c: w.idn.revoke_sessions(c, TEXT, "t-b", TEXT),
+    "sign out, known reason": lambda w, c: w.idn.revoke_sessions(c, TEXT, "t-b", "admin"),
+    "suspend": lambda w, c: w.idn.suspend_membership(c, TEXT, "t-b"),
+    "remove": lambda w, c: w.idn.remove_membership(c, TEXT, "t-b"),
+    "second factor for all": lambda w, c: w.idn.set_tenant_mfa_for_all(c, "t-b", True),
+    "invite": lambda w, c: w.invites.create(c, "t-b", Channel("email", TEXT)),
+}
+# and those that take it from the sign-in
+OWN = {
+    "sign out everywhere": lambda w, c: w.idn.end_own_sessions(c),
+    "step up": lambda w, c: w.mfa.svc.step_up(c, "000000"),
+    "ticket": lambda w, c: w.mfa.svc.step_up_for(c, "000000", TEXT, TEXT, DIGEST),
+    "redeem": lambda w, c: w.mfa.svc.redeem_step_up(c, DIGEST, TEXT, TEXT, DIGEST),
+    "enrol": lambda w, c: w.mfa.svc.begin_totp_enrolment(c),
+    "recovery codes": lambda w, c: w.mfa.svc.regenerate_recovery_codes(c),
+    "factor": lambda w, c: w.mfa.svc.remove_factor(c, TEXT),
+}
+
+
+def refused(w, act, caller):
+    """The records the refused call left."""
+    before = len(w.audit.events())
+    code(lambda: act(w, caller))
+    left = w.audit.events()[before:]
+    assert left and left[-1].decision == "deny"
+    assert w.audit.for_tenant("t-b") == ()
+    return left
+
+
+@pytest.mark.parametrize("who", ["p-clerk", "p-owner"])
+@pytest.mark.parametrize("act", NAMED)
+def test_a_refused_member_of_one_company_writes_nothing_into_another_ones_log(m, act, who):
+    last = refused(m, NAMED[act], m.claims(who, mfa=who == "p-owner"))[-1]
+    assert (last.tenant, last.subject) == ("t-a", who)  # their own company sees who tried
+
+
+@pytest.mark.parametrize("act", NAMED)
+def test_a_refused_staff_account_is_recorded_in_the_platform_log(m, act):
+    last = refused(m, NAMED[act], m.staff_claims())[-1]
+    assert (last.tenant, last.subject) == (None, "s-1")
+
+
+@pytest.mark.parametrize("act", NAMED)
+def test_a_sign_in_that_has_ended_still_names_its_own_company(m, act):
+    c = m.claims("p-clerk", mfa=False)
+    m.clock.advance(3600)
+    assert refused(m, NAMED[act], c)[-1].tenant == "t-a"
+
+
+@pytest.mark.parametrize("act", {**NAMED, **OWN})
+def test_claims_that_identity_did_not_make_name_no_company(m, act):
+    fake = forged(m.claims("p-owner"), tenant="t-b", subject=TEXT)
+    assert {e.tenant for e in refused(m, {**NAMED, **OWN}[act], fake)} == {None}
+
+
+def test_a_refusal_in_ones_own_company_stays_in_its_log(m):
+    c = m.claims("p-clerk", mfa=False)
+    code(lambda: m.idn.remove_membership(c, "p-owner", "t-a"))
+    e = m.audit.for_tenant("t-a")[-1]
+    assert (e.action, e.decision, e.code, e.subject, e.detail) == (
+        "membership.remove", "deny", "IDN-080", "p-clerk", "person=p-owner")
+
+
+@pytest.mark.parametrize("act", [
+    lambda w, c: w.idn.verify_customer_token(TEXT, "t-b"),
+    lambda w, c: w.idn.verify_customer_token(w.login("p-clerk", mfa=False).access_token, "t-b"),
+    lambda w, c: w.idn.refresh(TEXT, "t-b"),
+    lambda w, c: w.support.request(c, "t-b", TEXT, frozenset({TEXT}), 60),
+    lambda w, c: w.support.check_access(c, TEXT, "t-b", TEXT),
+    lambda w, c: w.support.approve(c, TEXT), lambda w, c: w.support.revoke(c, TEXT)],
+    ids=["token", "token of another company", "refresh", "ask for a visit", "use a visit", "approve", "end"])
+def test_an_act_that_is_recorded_where_the_call_says_carries_no_text_of_the_caller(m, act):
+    code(lambda: act(m, m.claims("p-clerk", mfa=False)))
+    assert m.audit.events()[-1].decision == "deny"
+    assert [(e.subject, e.detail) for e in m.audit.for_tenant("t-b")] in ([], [(None, "")])
+
+
+# --- acts of staff and of the platform --------------------------------------------------------------------------
+def test_a_support_visit_is_named_only_in_the_log_of_its_own_company(m):
+    staff = m.staff_claims()
+    gid = m.support.request(staff, "t-a", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    for shown, detail in ((TEXT, ""), (gid, ""), (None, "")):  # text, a visit to another company, no text
+        assert code(lambda: m.support.check_access(staff, shown, "t-b", "read:invoices")) == "IDN-042"
+        e = m.audit.for_tenant("t-b")[-1]
+        assert (e.action, e.decision, e.subject, e.detail) == ("support.access", "deny", "s-1", detail)
+    assert code(lambda: m.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-042"
+    assert m.audit.for_tenant("t-a")[-1].detail == gid
+
+
+@pytest.mark.parametrize("caller", ["other service", "garbage"])
+def test_whoever_is_not_the_agent_runtime_writes_nothing_into_a_companys_log(caller):
+    w, grants = _world()
+    token = _service_token(w, "svc-other", "wl-other") if caller == "other service" else "x.y.z"
+    refused(w, lambda *_: _mint(w, grants, token, tenant="t-b", agent_id=TEXT, run_id=TEXT, thread_id=TEXT), None)
+    code(lambda: _mint(w, grants, _service_token(w), tenant="t-b"))  # the runtime itself is named there
+    assert [(e.action, e.subject) for e in w.audit.for_tenant("t-b")] == [("agent_run.issue", "svc-runtime")]
+
+
+def test_a_role_check_for_somebody_who_is_no_member_stays_out_of_the_companys_log(m):
+    refused(m, lambda w, _: w.idn.check_role_grant(TEXT, "t-b", RoleInfo("owner")), None)
+    m.idn.check_role_grant("p-acct", "t-b", RoleInfo("sales"))
+    m.repo.bump_membership_session("p-acct", "t-b", status=MembershipStatus.SUSPENDED)
+    code(lambda: m.idn.check_role_grant("p-acct", "t-b", RoleInfo("sales")))
+    assert [(e.decision, e.subject) for e in m.audit.for_tenant("t-b")] == [("allow", "p-acct"), ("deny", "p-acct")]
+
+
+@pytest.mark.parametrize("name", [TEXT, "p-clerk"], ids=["any text", "a member of another company"])
+def test_a_failed_sign_in_is_in_the_companys_log_only_for_its_members(m, name):
+    def attempt(w, who):
+        w.mfa.svc.sign_in(Realm.CUSTOMER, who, "wrong", tenant_id="t-b", source="ip-1")
+    assert refused(m, attempt, name)[-1].subject == name  # the platform log keeps it
+    code(lambda: attempt(m, "p-acct"))
+    assert [(e.action, e.code, e.subject) for e in m.audit.for_tenant("t-b")] == [("mfa.signin", "IDN-060", "p-acct")]

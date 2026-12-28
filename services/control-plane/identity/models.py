@@ -196,6 +196,7 @@ class SupportGrant:
     approved_by: Optional[str] = None
     approved_at: Optional[int] = None
     expires_at: Optional[int] = None
+    suspension_seq: int = 0  # the tenant's when it was asked for: any suspension since ends it for good
 
 
 @dataclass(frozen=True)

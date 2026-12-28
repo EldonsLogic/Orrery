@@ -3,8 +3,9 @@ the screens). A staff member requests access to one tenant with a reason, scope
 and duration. An owner or admin of the whole company approves it; an owner or admin of
 any part of it can end it early. Each needs a single-use step-up ticket bound to that
 grant (SEC-026, ADR-0047 F2).
-The grant expires on its own. Staff never approve, and nobody approves a grant
-for themselves. Every step lands in the tenant-visible audit."""
+The grant expires on its own, and a suspension of the tenant ends every request and
+visit from before it: the lift brings none back (ADR-0118). Staff never approve, and
+nobody approves a grant for themselves. Every step lands in the tenant-visible audit."""
 
 import hashlib
 import json
@@ -14,7 +15,7 @@ import unicodedata
 from typing import Callable, Optional
 
 from .errors import IdentityError
-from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
+from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant, TenantState
 from .policy import is_company_owner_or_admin, is_owner_or_admin
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
 from .tokens import AccessClaims, check_live
@@ -111,10 +112,11 @@ class SupportGrantService:
             raise IdentityError("IDN-009")
         return claims
 
-    def _open_tenant(self, tenant_id) -> None:
+    def _open_tenant(self, tenant_id) -> TenantState:
         tenant = self.idn.repo.get_tenant(tenant_id) if isinstance(tenant_id, str) else None
         if tenant is None or tenant.status not in OPEN_TENANT:
             raise IdentityError("IDN-011")
+        return tenant
 
     def _tenant(self, grant_id):
         """Tenant of a grant, for the tenant-visible audit; None if unknown."""
@@ -133,14 +135,14 @@ class SupportGrantService:
                     or isinstance(duration, bool) or not isinstance(duration, int)
                     or not 0 < duration <= MAX_SUPPORT_SECONDS):
                 raise IdentityError("IDN-043")
-            self._open_tenant(tenant_id)
+            tenant = self._open_tenant(tenant_id)
             now = self.idn.now()
             grant_id = secrets.token_urlsafe(16)
             # count and insert in one atomic repository step, so concurrent requests
             # cannot each see room under the cap
             if not self.idn.repo.put_grant_if_under_cap(
-                    SupportGrant(grant_id, staff.subject, tenant_id, reason, scope,
-                                 now, duration), MAX_PENDING, now, PENDING_TTL):
+                    SupportGrant(grant_id, staff.subject, tenant_id, reason, scope, now, duration,
+                                 suspension_seq=tenant.suspension_seq), MAX_PENDING, now, PENDING_TTL):
                 raise IdentityError("IDN-045")
             return grant_id
 
@@ -172,6 +174,8 @@ class SupportGrantService:
                 raise IdentityError("IDN-041")
             if not is_company_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
                 raise IdentityError("IDN-040")
+            if self._open_tenant(grant.tenant_id).suspension_seq != grant.suspension_seq:
+                raise IdentityError("IDN-042", "suspended_since")
             self._spend(approver, step_up_ticket, APPROVE_ACTION, grant)
             # compare-and-set: only a still-PENDING grant can be approved, so a
             # concurrent revoke or approval wins and nothing is extended (Q-153)
@@ -223,12 +227,13 @@ class SupportGrantService:
     def check_access(self, staff: AccessClaims, grant_id: str, tenant_id: str,
                      scope_item: str) -> SupportGrant:
         """Call on every staff request to tenant data, after verify_staff_human_token."""
-        with self.idn.decision("support.access", Realm.STAFF, None, tenant_id,
-                               grant_id) as ctx:
+        with self.idn.decision("support.access", Realm.STAFF, None, tenant_id) as ctx:
             staff = self._live_staff(staff)
             ctx["subject"] = staff.subject
-            self._open_tenant(tenant_id)
             grant = self.idn.repo.get_grant(grant_id)
+            if grant is not None and grant.tenant_id == tenant_id:
+                ctx["detail"] = grant.grant_id  # its own visit; any other text stays out of the company's log
+            tenant = self._open_tenant(tenant_id)
             now = self.idn.now()
             if (grant is None or grant.status is not GrantStatus.APPROVED
                     or grant.staff_id != staff.subject or grant.tenant_id != tenant_id
@@ -238,6 +243,8 @@ class SupportGrantService:
                     or grant.expires_at > grant.approved_at + min(grant.duration,
                                                                   MAX_SUPPORT_SECONDS)):
                 raise IdentityError("IDN-042")
+            if grant.suspension_seq != tenant.suspension_seq:
+                raise IdentityError("IDN-042", "suspended_since")
             if scope_item not in grant.scope:
                 raise IdentityError("IDN-044")
             return grant

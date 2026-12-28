@@ -481,6 +481,66 @@ class TestSiteSession(unittest.TestCase):
         self.assertNotIn("sites folder", text)
         self._assert_names_nothing(text)
 
+    def test_a_settings_file_that_cannot_be_looked_at_is_a_refusal_through_the_open_handle(self) -> None:
+        """#1052 r2 Low 5: an error other than "no such file" on the site's own site_config.json is "could not tell",
+        never "absent"; both look-ups go through the one handle on the sites folder, and that handle is closed."""
+        os.makedirs(os.path.join(self.sites_dir, SITE_B))  # the engine does not know B: its init raises "does not exist"
+        target, real_open, real_stat, real_close = os.path.join(SITE_B, "site_config.json"), os.open, os.stat, os.close
+        opened, closed, looks = [], [], []
+
+        def spy_open(path, flags, *a, **k):
+            fd = real_open(path, flags, *a, **k)
+            opened.append(fd)
+            return fd
+
+        def spy_stat(path, *a, dir_fd=None, **k):
+            looks.append((path, dir_fd))
+            if path == target:  # exactly B's own file, not the sites folder's common_site_config.json
+                raise PermissionError("denied")
+            return real_stat(path, *a, dir_fd=dir_fd, **k)
+        mod = "change_engine.adapter.frappe_backend.os."
+        with mock.patch(mod + "open", spy_open), mock.patch(mod + "stat", spy_stat), \
+                mock.patch(mod + "close", lambda fd: closed.append(fd) or real_close(fd)), \
+                self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            err = self._refused(self.backend.load_site_state, TB)
+        self.assertFalse(getattr(err, "site_missing", False))
+        self.assertIn("could not tell whether the site folder exists", " ".join(logs.output))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(closed, opened, "the handle on the sites folder is closed")
+        mine = [d for path, d in looks if not os.path.isabs(path)]  # os.path.isdir elsewhere stats absolute paths
+        self.assertEqual(mine, [opened[0]] * 2, "the marker and the file are looked at through the handle")
+        self.assertIn((target, opened[0]), looks)
+
+    def test_provision_site_for_a_company_whose_folder_is_not_there_is_refused_and_makes_nothing(self) -> None:
+        """#1052 r2 Low 6: through the adapter's own provision_site on the real-engine backend (no auto-create)."""
+        from change_engine.adapter import make_frappe_adapter
+        from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):  # ERP-027: the in-memory store, tests only
+            adapter = make_frappe_adapter(site_resolver=FrappeSiteResolver(site_map={TA: SITE_A, TB: SITE_B}),
+                                          frappe_factory=lambda: self.eng, sites_path=self.sites_dir)
+        # a create the engine would offer is never used: sites are made only by the setup script
+        self.eng.ensure_site = lambda site: os.makedirs(os.path.join(self.sites_dir, site))
+        before, start = sorted(os.listdir(self.sites_dir)), len(self.eng.log)
+        result = adapter.call("provision_site", {**bpl027.ctx(), "tenantId": TB},
+                              {"idempotencyKey": "idemp_erp022_nofolder", "blueprintId": "bp-b", "siteClass": "sandbox",
+                               "countryPack": "sa", "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"}})
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(self.eng.log[start:], [], "no statement ran")
+        self.assertEqual(sorted(os.listdir(self.sites_dir)), before, "no folder was made")
+        self.assertEqual(self.eng.databases["db_b"], {})
+        self.assert_unbound()
+
+    def test_without_the_marker_a_site_with_its_file_is_still_served_and_the_log_says_so(self) -> None:
+        """#1052 r2 Low 4: the log line must not say every site is refused; A, folder and file there, is still read."""
+        os.remove(os.path.join(self.sites_dir, "common_site_config.json"))
+        self.assertEqual(self.backend.load_site_state(TA)["blueprint_id"], "bp-a")
+        with self.assertLogs("change_engine.adapter.frappe_backend", "ERROR") as logs:
+            self._refused(self.backend.load_site_state, TB)
+        text = " ".join(logs.output)
+        self.assertIn("this call is refused and nothing is taken as new", text)
+        self.assertIn("a site whose own settings file can still be read is still served", text)
+        self.assertNotIn("every site is refused", text)
+
     def _assert_names_nothing(self, text: str) -> None:
         for name in (TA, TB, SITE_A, SITE_B, "db_a", "db_b", "s3cret", self.sites_dir, os.path.basename(self.sites_dir)):
             self.assertNotIn(name, text)
@@ -670,8 +730,9 @@ class TestProvisioningScriptMessages(unittest.TestCase):
 
     def test_a_failed_new_site_never_advises_removing_a_site_that_existed(self) -> None:
         shown = self._cli(fail_new_site=True)
-        self.assertIn("if t-cairo.localhost did not exist before this run, it may be part-made", shown)
-        self.assertIn("if it existed, do not remove it", shown)
+        # ERP-022 (#1052 Low 1): a live company on a lost sites folder fails here too; never advise removal
+        self.assertIn("do not remove anything", shown)
+        self.assertNotIn("start again", shown)
 
     def test_a_failed_credentials_write_after_success_says_the_site_exists(self) -> None:
         self.assertIn("the site t-cairo.localhost exists, but its credentials could not be written", self._cli(creds_write_fails=True))

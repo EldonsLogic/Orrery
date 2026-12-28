@@ -1223,8 +1223,9 @@ class FrappeRuntimeBackend:
         the engine's own message names the site."""
         if state == "sites_unusable":
             _LOGGER.error("engine unavailable: the sites folder is missing, not a folder, cannot be opened or holds no "
-                          "common_site_config.json (a volume not mounted?); every site is refused, none is taken as new "
-                          "(run book adapter-recovery-required, case: sites folder unavailable)")
+                          "common_site_config.json (a volume not mounted?); this call is refused and nothing is taken as "
+                          "new, while a site whose own settings file can still be read is still served (run book "
+                          "adapter-recovery-required, case: sites folder unavailable)")
         elif state == "no_file":
             _LOGGER.error("engine refused: a site folder is there without its site_config.json (part-made or half "
                           "restored); it is not taken as new (run book adapter-recovery-required, case: site folder "

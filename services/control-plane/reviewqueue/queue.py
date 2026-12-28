@@ -33,6 +33,8 @@ How it stays honest.
 - Time is the identity (host) clock only, never the caller's: whole seconds inside a fixed window; an act older than
   the item's last event is refused (RQ-002). Claims expire. Checklists are data (checklists.json).
 - Items hold ids, digests and flags only, never the content. Audit lines carry the note's hash and length, never text.
+- A company's log gets a refusal only when the caller passed the reviewer check or is signed in to that company; every
+  other one, `submit` and `resubmit` included (they take no sign-in), goes to the platform log (`_refused`, Q-155).
 - `hold` (quarantine) can be set at submit or later by a verified staff principal (`hold_item`, any state); it bars
   approval and makes evidence ineligible. A resubmission never lifts it: only an explicit `clear_hold` by a verified
   staff human other than the author and the involved ids does, audited.
@@ -55,7 +57,7 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from .canon import DIGEST_RE, content_digest, id_list, ident, note_text, tenant as _tenant_id
+from .canon import DIGEST_RE, TENANT_RE, content_digest, id_list, ident, note_text, tenant as _tenant_id
 from .errors import ReviewError
 
 from identity import IdentityError, PrincipalKind, Realm  # services/control-plane is on sys.path
@@ -418,18 +420,58 @@ class ReviewQueue:
         except Exception:  # an audit failure must not turn a refusal into an allow; the action already ran or raised
             pass
 
+    def _own_company(self, claims) -> str | None:
+        """The company of a sign-in that identity sealed, also of one that has ended. None for staff, for no sign-in
+        and for anything identity did not make."""
+        try:
+            check_live(claims, self._idn.now())
+        except IdentityError as e:
+            if e.code not in ("IDN-004", "IDN-005"):  # it asks for the seal first: these two are sealed, only out of time
+                return None
+        except Exception:
+            return None
+        return claims.tenant
+
+    def _owns(self, tenant_id, item_id) -> bool:
+        try:
+            return self._manifest_map()[item_id][0] == tenant_id
+        except Exception:  # no such item, no id at all, or a manifest that proves nothing
+            return False
+
+    def _refused(self, action, code, why, subject, tenant_id, item_id, claims, checked) -> None:
+        """Record a refusal. The company and the item of a call are the caller's own text until the reviewer check has
+        passed (`checked`, Q-155). Then the line goes to the company the call names, and an item is named only when it
+        is that company's. Any other refusal goes to the company of the caller's sealed sign-in, or to the platform log
+        (no company), with what the call named in the detail; the reason first, because a long detail is cut."""
+        named = tenant_id if type(tenant_id) is str else None
+        item = item_id if type(item_id) is str else "-"
+        if checked and named is not None and TENANT_RE.fullmatch(named):
+            tenant = named
+            if item_id is not None and not self._owns(named, item_id):
+                item = "unknown"
+        else:
+            tenant = self._own_company(claims)
+        detail = (f"item={item} why={why}" if tenant == named
+                  else f"why={why} company={'-' if named is None else named[:64]} item={item}")
+        self._audit(f"review.{action}", code, subject, tenant, detail[:200])
+
     def _run(self, action, tenant_id, item_id, claims, fn):
-        subject, extra = None, ""
+        """Run one act and record it once. `fn` gets the reviewer check for the sign-in of this call."""
+        subject, extra, checked = None, "", False
+
+        def reviewer(**rule):
+            nonlocal checked
+            who = self._reviewer(claims, **rule)
+            checked = True
+            return who
         try:
             subject = getattr(claims, "subject", None) if claims is not None else None
-            out, extra = fn()
+            out, extra = fn(reviewer)
         except ReviewError as e:
-            self._audit(f"review.{action}", e.code, subject, tenant_id if isinstance(tenant_id, str) else None,
-                        f"item={item_id if isinstance(item_id, str) else '-'} why={e.detail}"[:200])
+            self._refused(action, e.code, e.detail, subject, tenant_id, item_id, claims, checked)
             raise
         except Exception:  # never let a raw error escape unaudited and untyped
-            self._audit(f"review.{action}", "RQ-001", subject, tenant_id if isinstance(tenant_id, str) else None,
-                        f"item={item_id if isinstance(item_id, str) else '-'} why=unexpected"[:200])
+            self._refused(action, "RQ-001", "unexpected", subject, tenant_id, item_id, claims, checked)
             raise ReviewError("RQ-001", "unexpected") from None
         self._audit(f"review.{action}", "OK", subject, tenant_id, f"item={item_id} {extra}"[:200])
         return out
@@ -439,7 +481,7 @@ class ReviewQueue:
         """Open a review. `author`, `involved` (requester, attesters, signers) and `linked_staff` (staff accounts of
         the same human as the author; required, an empty list means the host asserts none) are ids the host vouches
         for. Component requests and sign-offs need a non-empty `involved`. The content is digested, not stored."""
-        def go():
+        def go(_):
             t, at = _tenant_id(tenant_id), self._now()
             if kind not in KINDS or type(hold) is not bool:
                 raise ReviewError("RQ-001", "kind")
@@ -474,7 +516,7 @@ class ReviewQueue:
         """The author answers `changes_requested` (or a hold) with new content: a new revision, back to pending. The
         ids in `involved` and `linked_staff` are ADDED to the stored list; nobody is ever removed. A resubmission never
         changes the hold: a held item stays held until `clear_hold` (N1)."""
-        def go():
+        def go(_):
             t, at = _tenant_id(tenant_id), self._now()
             it = self._fold(item_id, t)
             if not (it.status == "changes_requested" or (it.hold and it.status in ("pending", "claimed", "approved"))):
@@ -501,10 +543,10 @@ class ReviewQueue:
         its append (RQ-005 `moved`) it re-folds, re-checks and retries, up to HOLD_ATTEMPTS times; a hold needs no
         ticket and is valid in any state, so a retry is safe. If the item got held meanwhile the answer is RQ-005 (it is
         held). After the last attempt `moved` reaches the caller, who must retry: a lost hold is never silent."""
-        def go():
+        def go(reviewer):
             t = _tenant_id(tenant_id)
             self._now()
-            who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
+            who, _ = reviewer(step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
             for attempt in range(1, HOLD_ATTEMPTS + 1):
@@ -529,9 +571,9 @@ class ReviewQueue:
         `MfaService.step_up_for(claims, code, CLEAR_HOLD_ACTION, item_id, clear_hold_digest(...))` over the item as
         shown (revision, content digest, head seq); it is spent once, after every other check (SEC-026, #832 L3). A
         missing, reused, expired or otherwise bound ticket is RQ-003."""
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            who, linked = self._reviewer(claims, step_up=False)
+            who, linked = reviewer(step_up=False)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -560,9 +602,9 @@ class ReviewQueue:
 
     # ----- reviewer acts --------------------------------------------------------------------------------------
     def claim(self, claims, *, tenant_id, item_id) -> dict:
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            who, linked = self._reviewer(claims, step_up=True)
+            who, linked = reviewer(step_up=True)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -576,9 +618,9 @@ class ReviewQueue:
         return self._run("claim", tenant_id, item_id, claims, go)
 
     def release(self, claims, *, tenant_id, item_id) -> dict:
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            who, _ = self._reviewer(claims, step_up=False)
+            who, _ = reviewer(step_up=False)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -594,9 +636,9 @@ class ReviewQueue:
         `step_up_ticket` comes from `MfaService.step_up_for(claims, code, DECIDE_ACTION, item_id,
         decision_digest(...))` over the item as shown (revision, content digest) and what is decided; it is spent
         once, after every other check. A missing, reused, expired or otherwise bound ticket is RQ-003."""
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            who, linked = self._reviewer(claims, step_up=False)
+            who, linked = reviewer(step_up=False)
             it = self._fold(item_id, t)
             if at < it.last_at:
                 raise ReviewError("RQ-002", "regression")
@@ -645,18 +687,18 @@ class ReviewQueue:
 
     # ----- reads (verified staff only; items hold ids, digests and reviewer notes, never content) ---------------
     def get(self, claims, *, tenant_id, item_id) -> dict:
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES)
+            reviewer(step_up=False, roles_ok=READER_ROLES)
             return self._view(self._fold(item_id, t), at), ""
         return self._run("get", tenant_id, item_id, claims, go)
 
     def list_items(self, claims, *, tenant_id=None, state=None) -> list:
         """Items for a verified reviewer. A log that fails its checks is listed with state `invalid` (never hidden);
         a state filter keeps lapsed claims under `pending`."""
-        def go():
+        def go(reviewer):
             at = self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES)
+            reviewer(step_up=False, roles_ok=READER_ROLES)
             if tenant_id is not None:
                 _tenant_id(tenant_id)
             if state is not None and state not in STATES + ("invalid",):
@@ -692,9 +734,9 @@ class ReviewQueue:
         """What BPL-020 may read for one item. Recomputed from the sealed log, its anchors and the host's current
         content; fresh means the approved digest equals the digest of that content. `seq` and `headSeal` let BPL-020
         pin what it read. Never an instruction to promote."""
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
+            reviewer(step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
             it = self._fold(item_id, t)
             fresh = content_digest(current_content) == it.digest
             approved = it.status == "approved" and not it.hold
@@ -728,9 +770,9 @@ class ReviewQueue:
         """Evidence for one subject across kinds: `required` maps kind -> the host's current content. The Blueprint
         draft is always required. The newest item per kind (by the sealed submission number, not by time) counts; a
         missing, open, rejected, held or stale item, or any broken log of the tenant, blocks."""
-        def go():
+        def go(reviewer):
             t, at = _tenant_id(tenant_id), self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
+            reviewer(step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
             ref = ident(subject_ref)
             if type(required) is not dict or "blueprint_draft" not in required or any(k not in KINDS for k in required):
                 raise ReviewError("RQ-001", "required")

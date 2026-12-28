@@ -9,9 +9,11 @@ hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-01
 calls keep from this person because it is made through a link (ADR-0153 item 14, `toolapi/made_of.py`) counts as one,
 whichever way asks: a record that no tool reads for this person counts as unread, also when a role of theirs that the
 chat may not act for reads it. What the tool calls leave out of an item because of a narrower role (ADR-0153 item 11)
-closes each figure that counts a record made of it: a person with a company role and a narrower one gets no figure whose
-parts the tool calls keep from them. The setup is the live one of the person's company, read at every call. If it cannot
-be read, `with_rights` raises and the caller refuses."""
+closes each figure that counts a record made of it. When a company role and a narrower one both read a record type with
+different scopes (any but a shared one), the tool calls refuse the single record (ADR-0153 item 4), and the company
+role's figure still opens if no rule above closes it: no field is hidden and no scopes are added up. The setup is the
+live one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller
+refuses."""
 from __future__ import annotations
 
 from dataclasses import replace

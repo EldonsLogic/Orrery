@@ -39,13 +39,14 @@ BLUEPRINT = {
         role("rep", {"type": "own_records"}, "contact"),
         role("picker", {"type": "assigned_records"}, "contact"),
         role("outsider", COMPANY, "contact", "lead"),
-        role("no_read", COMPANY, "lead")],
+        role("no_read", COMPANY, "lead"),
+        role("lead_boss", COMPANY, "lead")],
     "modules": {
         "crm": {"entities": {"contact": "contact", "lead": "lead"}},
         "marketing": {"segments": [
             segment("vip", "owner", "marketer", "riyadh", "jeddah", "both_branches", "rep", "picker", "no_read"),
             segment("nobody"),
-            segment("leads", "owner", audience="lead")]}},
+            segment("leads", "owner", "lead_boss", audience="lead")]}},
 }
 
 

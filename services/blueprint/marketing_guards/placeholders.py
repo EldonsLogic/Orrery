@@ -4,14 +4,13 @@ The contract names no placeholder and no way to write one. Here a placeholder is
 the closed list that the marketing component hands in. Everything else that looks like a placeholder is unknown: any other
 brace, the ways other mail tools write them, and each of these written in percent codes, HTML codes or wide characters. A known
 one written in codes is unknown too, because nothing would fill it. Signs that ordinary text uses as well, such as `[ ]`, count
-when what is inside reads like a field. So `[ghost]` is not seen: this check is safe only with a renderer that fills nothing but
-`{{name}}` (README)."""
+when what is inside reads like a field. Signs nobody sees are looked through. So `[ghost]` is not seen: this check is safe only
+with a renderer that fills nothing but `{{name}}` (README)."""
 from __future__ import annotations
 
 import html
 import re
 import unicodedata
-from urllib.parse import unquote
 
 from privacy.fields import field_class
 
@@ -21,14 +20,17 @@ _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # The contract: "never an email address, phone number, contact id or token". `field_class` knows some of them as whole words.
 # These are the parts of a word that give one away: `emailaddress`, `userid`, `unsubscribe_link`.
 _IDENTIFIER = re.compile(r"mail|phone|(?<!auto)mobile|whatsapp|telegram|contact|recipient|subscri|token|session|auth(?!ors?$|entic$)"
-                         r"|^(?:tel|telno|wa|jwt)$|(?:id|ref|link|ur[il])s?$")
+                         r"|login|username|inbox|identifier|^(?:tel|telno|wa|jwt|gsm|cell|sms)$|(?:id|ref|link|ur[il])s?$")
 _ORDINARY = {"paid", "prepaid", "unpaid", "valid", "kid", "kids"}  # words that only end like one
-_NUMBER = re.compile(r"number$|(?:^|_)(?:no|nr|num)$")  # `customer_number`, but `number_of_guests`
+# `subscription_price`, `eid_offer`. `eid` can also be the Emirates ID, so only in front of a word of the feast.
+_HARMLESS = re.compile(r"(?:^|_)(?:subscription(?=_[a-z])|eid(?=_(?:offer|sale|discount|gift|greeting|holiday)))")
+# On the whole name: `customer_number`, but `number_of_guests`; `to_address`, but `branch_address`, a place of our customer.
+_WHOLE = re.compile(r"number$|user_name$|(?:^|_)(?:no|nr|num|key)$|(?<!^branch_)(?<!^store_)address")
 
-# U+FFFD: codes that are no character, as in `%date%`, where %da is not one. The braces of the second line are not folded by NFKC.
-_SIGNS = re.compile("[{}\ufffd]|\\*\\||\\|\\*|\\[\\[|\\]\\]|<%|%>"
+# U+FFFD: codes that are no character. The braces of the second line are not folded by NFKC.
+_SIGNS = re.compile("[{}\ufffd]|\\*\\||\\|\\*|\\[\\[|\\]\\]|<%"
                     "|[\u2774\u2775\u2983\u2984\u27e6\u27e7\u301a\u301b]|\u3010\u3010|\u3011\u3011"
-                    r"|(?<![A-Za-z0-9])\$[^\W\d]"  # `$name`; a price has a digit there
+                    r"|(?<![A-Za-z0-9])\$(?!USD?\b)[^\W\d]"  # `$name`; a price has a digit there, or is `$USD`
                     r"|@[^\W\d][\w.-]*@(?![A-Za-z0-9])")  # `@name@`; an address goes on after its last `@`
 _PERCENT = re.compile(r"%%|%[A-Za-z_][\w.-]*%")  # only on decoded text: `%D8%A7` is an Arabic letter in a link
 # `[x]`, `<x>`, `<<x>>`, `__x__` and `||x||` are used in ordinary text too, so `_reads_like_a_field` looks at x. A `[` right after
@@ -41,6 +43,11 @@ _FIELD = re.compile(
     r"|(?:(?:your|customer|client|user|contact|recipient|member)_?)?(?:(?:e_?)?mail|phone|mobile)(?:_?(?:address|number|no))?"
     r"|(?:unsubscribe_?)?(?:link|url)"
     r"|(?:الاسم|اسم|اسمك)(?:_(?:الأول|الأخير|الكامل|العميل|الشركة))?|(?:البريد|بريدك)_الإلكتروني|رقم_(?:الهاتف|الجوال|الموبايل)")
+# Signs nobody sees, after NFKC: Unicode's Default_Ignorable_Code_Point, U+FFF9 to U+FFFB, and control characters that are no
+# white space.
+_UNSEEN = re.compile("[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+                     "\ufe00-\ufe0f\ufeff\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+_CODES = re.compile("(?:%[0-9A-Fa-f]{2})+")
 _ROUNDS = 5
 
 
@@ -48,14 +55,16 @@ def closed_list(names) -> tuple:
     """The component's list, checked once. A mistake in it is a mistake in code: ValueError, before anything is sent."""
     names = (None,) if isinstance(names, (str, bytes)) or not hasattr(names, "__iter__") else tuple(names)
     for name in names:
-        if not isinstance(name, str) or not _NAME.fullmatch(name) or field_class(name) or _identifies(name):
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or _identifies(name):
             raise ValueError("a placeholder list holds plain names, and none of an address, a phone number, an id or a token")
     return names
 
 
 def _identifies(name: str) -> bool:
-    name = re.sub(r"\d", "", name)
-    return bool(_NUMBER.search(name)) or any(_IDENTIFIER.search(word) for word in name.split("_") if word not in _ORDINARY)
+    name = _HARMLESS.sub("", name)
+    letters = re.sub(r"\d", "", name)
+    return bool(field_class(name) or _WHOLE.search(letters)) \
+        or any(_IDENTIFIER.search(word) for word in letters.split("_") if word not in _ORDINARY)
 
 
 def check(content, known: tuple) -> None:
@@ -95,13 +104,22 @@ def _unknown(text: str, known: tuple) -> bool:
         text = text.replace("{{" + name + "}}", " ")
     for _ in range(_ROUNDS):
         seen = unicodedata.normalize("NFKC", text)
-        if _SIGNS.search(seen) or any(_reads_like_a_field(found[1], known) for found in _LOOSE.finditer(seen)):
+        bare = _UNSEEN.sub("", seen)
+        if any(_SIGNS.search(view) or any(_reads_like_a_field(found[1], known) for found in _LOOSE.finditer(view)) for view in (seen, bare)):
             return True
-        decoded = html.unescape(unquote(seen))
+        decoded = html.unescape(_CODES.sub(_decoded, seen))
         if decoded == seen:
-            return bool(_PERCENT.search(seen))
+            return bool(_PERCENT.search(bare))
         text = decoded
     return True  # still not plain after this many rounds: nobody writes a link like that
+
+
+def _decoded(codes: re.Match) -> str:
+    """The text of `%D8%A7`. A byte that is no character stays as it is written when both its signs are letters, as in
+    `20%Cashback`: such a byte is never part of a sign of a placeholder. Any other one gives U+FFFD."""
+    signs = bytes.fromhex(codes[0].replace("%", "")).decode("utf-8", "surrogateescape")
+    broken = {sign: f"{ord(sign) - 0xDC00:02X}" for sign in signs if "\udc80" <= sign <= "\udcff"}
+    return "".join(sign if sign not in broken else "%" + broken[sign] if broken[sign].isalpha() else "\ufffd" for sign in signs)
 
 
 def _reads_like_a_field(inside: str, known: tuple) -> bool:

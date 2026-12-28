@@ -58,8 +58,9 @@ class MarketingGuards:
 
     @closed("MKG-003")
     def check_approval(self, person: Principal, campaign: Campaign) -> None:
-        """May this person approve this campaign, as frozen? Only a human (`_view`) with a role over the whole company: an
-        approver sees everybody on the list, and the answer must not depend on who is on it."""
+        """May this person approve this campaign, as frozen? Only a human (`_view`) with a role over the whole company for every
+        segment: an approver sees everybody on the list, and the answer must not depend on who is on it. For the moment of the
+        approval only; what a job checks when a planned send runs is condition 2 of the README."""
         plan = self._applied(person)
         try:
             views = _views(plan, person, campaign)

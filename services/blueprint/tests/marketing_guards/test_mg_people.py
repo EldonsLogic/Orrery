@@ -1,5 +1,6 @@
 """BPL-090, guards 1 and 3: who sees the count, the people, the frozen list and the reach, and who may approve."""
 import copy
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -55,10 +56,17 @@ def test_the_rule_on_places_is_the_shared_one():
     assert (guards._inside, guards._readers, guards._reading) == (rights._inside, rights._readers, rights._reading)
 
 
-@pytest.mark.parametrize("roles", [("riyadh", "jeddah"), ("rep", "marketer"), ("riyadh", "outsider"), ("owner", "picker")])
+@pytest.mark.parametrize("roles", [("riyadh", "jeddah"), ("rep", "marketer"), ("riyadh", "outsider"), ("owner", "picker"), ("owner", "riyadh")])
 def test_roles_with_different_scopes_are_never_added_up(world, roles):
     for call in everything(world, person(*roles)):
         refused(*call)
+
+
+def test_one_id_in_two_record_types_is_two_people(world):
+    """Two record types may use the same ids: only the same id of the same type is a doubled entry."""
+    mixed = world.campaign("vip", "leads", recipients=[contact("x1", "u_2"), contact("x1", "u_2", entity="lead")])
+    assert world.guards.reach(person("owner"), mixed) == 2
+    assert world.guards.check_approval(person("owner"), mixed) is None
 
 
 def test_a_scope_nobody_can_apply_yet_shows_nothing(world):
@@ -144,7 +152,17 @@ def test_roles_of_the_wrong_shape_or_unknown_open_nothing(world, roles):
         assert refused(*call).code == "MKG-003"
 
 
+def test_a_role_as_text_is_no_list_of_roles(world):
+    """Text gives its letters one by one: for a role with a name of one letter that would be a list of one role."""
+    for part in (world.blueprint["roles"], world.segment()["visibleToRoles"], world.tools):
+        part[:] = json.loads(json.dumps(part).replace('"marketer"', '"m"'))
+    assert world.guards.member_count(person("m"), "vip", PEOPLE) == len(PEOPLE)
+    for call in everything(world, replace(person("owner"), role_ids="m")):
+        assert refused(*call).code == "MKG-003"
+
+
 @pytest.mark.parametrize("who", [None, "u_rep", {"role_ids": ["owner"]}, SimpleNamespace(tenant_id=TENANT, subject="u", role_ids=("owner",)),
+                                 SimpleNamespace(tenant_id=TENANT, subject="u", role_ids=("owner",), kind="human"),
                                  person("owner", subject=""), person("owner", subject=None), person("owner", tenant=""),
                                  person("owner", tenant="t_other")], ids=repr)
 def test_nobody_is_judged_without_a_verified_person_of_this_company(world, who):
@@ -256,6 +274,23 @@ def test_a_campaign_needs_the_right_to_every_segment_it_uses(world):
         refused(*call)
 
 
+def test_an_approver_covers_every_segment_not_only_one(world):
+    """Contacts and leads, each through a role of its own. One of the two roles over the whole company is not enough."""
+    mixed = world.campaign("vip", "leads", recipients=[PEOPLE[0], contact("l1", "u_2", "riyadh", entity="lead")])
+    assert world.guards.check_approval(person("marketer", "lead_boss"), mixed) is None
+    for roles in (("riyadh", "lead_boss"), ("rep", "lead_boss"), ("lead_boss",), ("marketer",)):
+        assert refused(world.guards.check_approval, person(*roles), mixed).code == "MKG-002"
+    assert ids(world.guards.recipients(person("riyadh", "lead_boss"), mixed)) == ["c1", "l1"]
+
+
+@pytest.mark.parametrize("recipients", [(), (PEOPLE[0],)], ids=["nobody", "one"])
+def test_a_campaign_without_segments_is_nobodys(world, recipients):
+    """No segment names a role, so nobody may see it: also when its list is empty."""
+    for who in (person("owner"), person("outsider")):
+        for call in everything(world, who, Campaign(TENANT, (), recipients))[2:]:
+            assert refused(*call).code == ("MKG-002" if call[0] == world.guards.check_approval else "MKG-001")
+
+
 def frozen_then(world, change):
     campaign = world.campaign()
     change(world.segment())
@@ -291,6 +326,15 @@ def test_a_segment_changed_after_the_freeze_stops_the_approval_but_not_the_look_
     campaign = frozen_then(world, change)
     assert refused(world.guards.check_approval, person("owner"), campaign).code == "MKG-005"
     assert world.guards.reach(person("owner"), campaign) == len(PEOPLE)
+
+
+def test_the_order_of_the_keys_of_a_segment_is_no_change(world):
+    """The frozen copy may come back from a store that keeps another order."""
+    def turn(seg):
+        turned = dict(reversed(seg.items()))
+        seg.clear()
+        seg.update(turned)
+    assert world.guards.check_approval(person("owner"), frozen_then(world, turn)) is None
 
 
 def test_a_new_audience_stops_the_approval(world):

@@ -53,7 +53,8 @@ UNKNOWN = [
     "%7B%7Bemail%7D%7D", "%7b%7bemail%7d%7d", "%257B%257Bemail%257D%257D", "%7B%7Bmonth%7D%7D", "&#123;&#123;email&#125;&#125;",
     "&#x7b;email&#x7d;", "&lcub;email&rcub;", "%26%23123%3Bemail", "\uff5b\uff5bemail\uff5d\uff5d", "\ufe5bemail\ufe5c", "%EF%BD%9Bemail%EF%BD%9D",
     "*|EMAIL|*", "[[email]]", "%5B%5Bemail%5D%5D", "<%= email %>", "%%email%%", "%email%", "%date%", "%ad_id%", "%25email%25", "\uff05email\uff05",
-    "%C1%BBemail",
+    "%C1%BBemail", "%C1;email", "%c0", "%81", "%FC%80%80%80%81%BBemail", "&#xD800;", "\ufffd", "%cart%", "50%date%",
+    "[[ghost]]", "[[ghost", "ghost]]", "<%", "<% ghost", "%3C%25= ghost %25%3E",
 ]
 
 
@@ -75,6 +76,25 @@ def test_an_unknown_placeholder_in_a_link_stops_the_send(g, bad, href):
     assert (said.code, said.where) == ("MKG-006", "blocks/cta/href")
 
 
+# Signs nobody sees, inside a placeholder: a mail tool or a copy and paste may drop them.
+INVISIBLE = ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u061c", "\u00ad", "\u2060", "\u2063", "\u202e", "\u2066", "\ufeff", "\ufe0f", "\u034f",
+             "\u115f", "\u3164", "\u180b", "\u180e", "\U000e0061", "\U000e0100", "\x00", "\x1b", "\x7f", "\x90", "\ufff9",
+             "\uffa0", "\u17b5", "\U0001bca0", "\U0001d173"]
+
+
+@pytest.mark.parametrize("sign", INVISIBLE, ids=ascii)
+@pytest.mark.parametrize("bad", ["__e·mail__", "_·_email__", "$·name", "[e·mail]", "[·email·]", "<<first· name>>", "|·|name||", "@·name@", "%·email%", "%em·ail%",
+                                 "【·【x", "<·%= x", "*·|EMAIL", "{{mon·th}}", "{·{month}}", "[mon·th]", "Hi·$name"])
+def test_an_invisible_sign_hides_no_placeholder(g, bad, sign):
+    for text in (bad.replace("·", sign), f"Hi {bad.replace('·', sign * 3)}, 50% off"):
+        assert refused(g.check_template, text).code == refused(g.check_template, button(f"https://example.com/?u={quote(text)}")).code == "MKG-006"
+
+
+def test_an_invisible_sign_written_as_a_code_hides_no_placeholder(g):
+    for text in ("__e&shy;mail__", "__e&#8203;mail__", "$&ZeroWidthSpace;name", "$%E2%80%8Bname", "[e&zwnj;mail]"):
+        assert refused(g.check_template, text).code == "MKG-006"
+
+
 def test_known_names_that_nest_do_not_add_up_to_a_known_one(g):
     """Taking `{{month}}` out of the first one must not leave `{{offer_name}}` behind."""
     for text in ("{{offer_{{month}}name}}", "{{mon{{offer_name}}th}}", "{{offer_{{month}}{{month}}name}}", "{{{month}}{month}}",
@@ -91,7 +111,7 @@ FIELDS_OF_OTHER_TOOLS = [
     "__name__", "__first_name__", "__EMAIL__", "||name||", "||first name||", "||month||", "||a||name||",
 ]
 FIELDS_WITH_A_SIGN_OF_THEIR_OWN = [
-    "$name", "$first_name", "$NAME", "$email", "$ghost", "مرحبا$name", "＄name", "$الاسم",
+    "$USD_price", "$USER", "$US1", "$usd", "$name", "$first_name", "$NAME", "$email", "$ghost", "مرحبا$name", "＄name", "$الاسم",
     "@name@", "@first_name@", "@NAME@", "@ghost@", "@first-name@", "@الاسم@",
     "❴❴email❵❵", "❴month❵", "⦃⦃email⦄⦄", "⦃email⦄", "【【x】】", "【【x】", "x】】",
     "⟦ghost⟧", "〚ghost〛",
@@ -116,6 +136,9 @@ ORDINARY = [
     "__Sale__ ends __Friday__", "Name: ______ Phone: ______", "Name ____ Phone ____", "_name_", "A || B || C", "A||B||C", "Product || Name || Price",
     "مرحبا، لا تفوت عرض الصيف: خصم ٥٠٪ على كل شيء!", "الاسم: Seshna",
     "Your name, your email and your phone number stay with us.", "#name_your_price", "5 * 3 = 15 *", "~name~",
+    "Price in $USD", "50 $US", "$USD 50", "All prices ($USD)", "20%Cashback", "100%Cashmere", "20%de descuento", "50%Dates, 30%Falafel", "%Cashback",
+    "50%>> Shop now", "<<Save 50%>>", "Up to 70%>", "50% > 30%",
+    "خصم 50$\u200f على كل شيء", "می\u200cخواهم", "❤️ 👨\u200d👩\u200d👧 عرض", "\u200f{{month}}\u200f", "\u206650%\u2069 خصم",
 ]
 
 
@@ -127,9 +150,17 @@ def test_ordinary_marketing_text_is_sent(g, text):
 @pytest.mark.parametrize("href", [
     "https://example.com/?filter[brand_name]=x&a[name]=y", "https://example.com/?filter%5Bbrand_name%5D=x", "https://example.com/__media__/a.png",
     "https://example.com/@seshna", "https://example.com/?q=%2450&to=info%40example.com", "https://example.com/a$b/c",
+    "https://example.com/?q=1%DA%A9%D8%AA", "https://example.com/?next=https%253A%252F%252Fshop.example.com%252F%2525D8%2525A7",
 ])
 def test_ordinary_links_with_such_signs_are_sent(g, href):
     assert g.check_template(button(href)) is None
+
+
+@pytest.mark.parametrize("text", ["$ave", "$ale ends today", "[Brand name]", "[Mobile] deals", "@__my_store__", "https://example.com/?a[b[0]]=1"])
+def test_ordinary_text_written_exactly_like_a_field_stops_the_send(g, text):
+    """Nobody can tell `$ave` from `$name`. The README says so, and the text of the refusal names the case."""
+    said = refused(g.check_template, text)
+    assert said.code == "MKG-006" and "$name" in said.labels["en"] and "$" in said.labels["ar"]
 
 
 CODES_FOR_BRACES = {
@@ -144,6 +175,18 @@ CODES_FOR_BRACES = {
 def test_a_placeholder_written_in_codes_twice_over_is_still_found(g, written, inner, outer):
     coded = CODES_FOR_BRACES[outer](CODES_FOR_BRACES[inner](written))
     assert refused(g.check_template, button(f"https://example.com/?u={coded}")).code == "MKG-006"
+
+
+@pytest.mark.parametrize("layers", range(8))
+def test_a_link_may_be_coded_four_times_over(g, layers):
+    """A redirect in a redirect is ordinary; a link that still is not plain after five rounds is not."""
+    href = " x"
+    for _ in range(layers):
+        href = quote(href)
+    if layers <= 4:
+        assert g.check_template(f"https://example.com/?next={href}") is None
+    else:
+        assert refused(g.check_template, f"https://example.com/?next={href}").code == "MKG-006"
 
 
 def test_text_that_stays_encoded_after_many_rounds_is_refused(g):
@@ -185,6 +228,15 @@ def test_the_path_for_our_log_keeps_plain_names(g):
     assert refused(g.check_template, content).where == "variants/summer_2/sender/from_name"
 
 
+@pytest.mark.parametrize("content, part", [
+    ({"sender": {"fromName": {"en": "{{ghost}}"}}}, "fromName"), ({"sender": {"postalAddress": {"ar": "{{ghost}}"}}}, "postalAddress"),
+    ({"text": {"href": "{{ghost}}"}}, "href"), ({"label": [{"alt": ["{{ghost}}"]}]}, "alt"), ({"sender": {"note": "{{ghost}}"}}, "other"),
+], ids=["sender", "address", "link in a text", "image in a button", "a part without a name"])
+def test_the_refusal_names_the_part_next_to_the_placeholder(g, content, part):
+    said = refused(g.check_template, content)
+    assert PARTS["en"][part] in said.labels["en"] and PARTS["ar"][part] in said.labels["ar"]
+
+
 def test_a_saved_block_that_is_only_named_is_refused(g):
     """Its text would go out unread: the caller puts the block itself in first."""
     said = refused(g.check_template, variant(blocks=[{"id": "header", "type": "saved", "ref": "brand_header"}]))
@@ -208,6 +260,9 @@ def test_the_list_of_placeholders_holds_plain_names_and_no_identifier(names):
     "guid", "cid", "customer_uuid", "unsubscribe_url", "unsubscribe_link", "unsubscribe", "unsubscribelink", "url", "urls", "link_text", "links", "href", "uri", "auth",
     "auth_code", "authcode", "oauth", "authorization", "session", "sessionkey", "session_id", "usersession", "accesstoken", "tokens", "jwt", "contacts",
     "contactname", "recipientname", "customer_number", "membernumber", "customer_no", "subscriber", "telegram", "iban", "otp", "password",
+    "to_address", "address", "from_address", "e_address", "customer_address", "ipaddress", "my_branch_address", "gsm", "customer_gsm", "cell", "sms_to", "inbox", "login",
+    "login_name", "userlogin", "username", "user_name", "identifier", "customer_key", "key", "customer_key2", "customer_number2",
+    "eid", "customer_eid", "eid2", "eid_no", "eid_number", "eid_id", "eid_card", "eid_copy", "eid_offerid", "eid_offer_id", "birth_date", "subscription", "my_subscription", "subscription_id", "subscription_ref", "subscriptions_list",
 ])
 def test_a_name_that_holds_part_of_an_identifier_is_refused(name):
     with pytest.raises(ValueError):
@@ -218,6 +273,7 @@ def test_a_name_that_holds_part_of_an_identifier_is_refused(name):
     "month", "offer_name", "first_name", "company_name", "brand", "city", "branch", "season", "price", "old_price", "discount", "discount_percent", "promo_code",
     "valid_until", "amount_paid", "prepaid", "unpaid", "kids_menu", "hotel", "hotel_name", "hourly_rate", "author", "author_name", "guide_name", "refund_days",
     "preferred_branch", "number_of_guests", "notes", "holiday", "video_title", "product", "color2", "event_date",
+    "eid_offer", "eid_offers", "summer_eid_sale", "eid_gift_price", "subscription_price", "new_subscription_price", "branch_address", "store_address", "key_benefit", "blog_name",
 ])
 def test_ordinary_names_are_accepted_and_filled(name):
     g = MarketingGuards(lambda t: None, ["month", name])
@@ -268,7 +324,7 @@ def test_every_refusal_has_a_text_in_both_languages_and_nothing_else():
     assert set(labels) == {"en", "ar"}
     for lang in labels.values():
         assert set(lang) == {f"refusal.{c}" for c in CODES} | {f"part.{p}" for p in PARTS["en"]}
-        assert all(v.strip() for v in lang.values())
+        assert all(v.strip() for v in lang.values()) and len(set(lang.values())) == len(lang)
     assert all(re.search("[\u0600-\u06ff]", v) and not re.search("[A-Za-z]", v.replace("{part}", "")) for v in labels["ar"].values())
 
 

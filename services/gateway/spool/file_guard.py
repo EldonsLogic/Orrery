@@ -90,8 +90,13 @@ def changed(path: str, what: str, main: os.stat_result | None,
     return None
 
 
-def ro_uri(path: str) -> str:
-    return "file:" + urllib.parse.quote(path) + "?mode=ro"
+def ro_uri(path: str, *, shm_ro: bool = False) -> str:
+    """`shm_ro` (slice 4, the 7.4 drain, which changes no side file): `readonly_shm=1` as well. Probed on SQLite 3.45.1:
+    the `-shm` stays byte-identical, and a frame cut or damaged after a good log header gives the same rows as the plain
+    read (SQLite reads the log itself, not the `-shm`). A log header that does not hold (one byte flipped, or the log
+    cut to its header) gives `SQLITE_PROTOCOL`, where the plain read gives the rows of the main file alone, or "no such
+    table"; a missing `-shm` gives `SQLITE_CANTOPEN`. The drain refuses both by name."""
+    return "file:" + urllib.parse.quote(path) + "?mode=ro" + ("&readonly_shm=1" if shm_ro else "")
 
 
 def _checksum(data: bytes, s0: int, s1: int, order: str) -> tuple[int, int]:

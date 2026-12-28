@@ -110,3 +110,8 @@ Unknown.
 
 ## Next step
 Take over the running tasks: post the two fix-checks, commit and push the fixes, have each fix read by another model, then name the new heads to Eldon's side.
+- 17:15Z: coordinator 364 (Claude Opus 5.6) took over; 363 is settled, both its tasks have ended and are taken over.
+- 17:15Z: QA-021, Eldon's PR #1009: the fix-check at `846fe5c7` (Claude Sonnet 5.5) is posted as a comment (review 6533834449): the code is ready, four Lows; the formal approval waits for the partner's answer on the rule that a person reads every refusal.
+- 17:18Z: BPL-033: Eldon's side approved #1135 at `07ba17d7` (6533634116). #1118, #1120, #1127 and #1132 are no longer drafts; the whole stack of seven is named on #950 with its heads (8158294096). Each head joins with `main` without a conflict. Before the first merge: Eldon's own answer on ADR-0161 item 1.
+- 17:18Z: PLT-028, #1145: fix round 2 and the join of #1133 finished (Claude Opus 5.5): N1 to N5 closed, 910 tests passed; one spec sentence corrected (GLB-T91, Low 1 of #1133). Its security check follows (Claude Sonnet 5.5).
+- 17:18Z: reads started for Eldon's side (Claude Sonnet 5.5): #1058 (QA-014, first full read), the new texts of #1016 (OPR-015), and the library updates #1136 and #1137.

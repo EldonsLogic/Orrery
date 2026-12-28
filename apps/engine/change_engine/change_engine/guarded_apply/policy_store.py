@@ -13,11 +13,17 @@ Security properties:
 - The revision is read with SELECT ... FOR UPDATE in the same transaction as the write.
 - The audit table is append-only in this code (no update or delete path). The database does
   not enforce immutability; that would need grants or triggers and is not claimed here.
+- ERP-022: each site has its own database, so rows under another site id mean the database was
+  restored, cloned or renamed from another site. Reads that need a stored rule then raise
+  PolicySiteMismatchError instead of returning nothing, until an operator runs
+  `rekey_site_policies` (never at migrate, never from a request).
 """
 
 import copy
 import datetime
+import hashlib
 import json
+import logging
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -41,6 +47,30 @@ def _db_datetime(value: Optional[str]) -> Optional[str]:
 
 class PolicyStoreError(RuntimeError):
     """The policy store could not be read or written. Callers must deny, never skip."""
+
+
+_LOG = logging.getLogger(__name__)
+_REKEY_HINT = ("bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies "
+               "--kwargs \"{'from_site': '<old site>', 'actor': '<your name>'}\"")
+# The rule itself, compared when a restored row and this site's row share a policy id.
+_RULE_FIELDS = ("doctype", "policy_type", "target_field", "governance_tier", "condition_expr", "required_role",
+                "error_message", "active", "stage")
+# Who and when: carried whole into the audit rows of a re-key so a deleted row can be put back, never compared.
+_PROVENANCE_FIELDS = ("created_by", "created_at", "updated_by", "updated_at")
+
+
+class PolicySiteMismatchError(PolicyStoreError):
+    """ERP-022: stored rules in this database belong to another site name (restore, clone or rename).
+
+    The message may reach a user, so it names neither the other site nor the repair command (ADR-0016);
+    `foreign_sites` and the log line do.
+    """
+
+    def __init__(self, site: str, foreign_sites: Dict[str, int]):
+        self.site = site
+        self.foreign_sites = dict(foreign_sites)
+        super().__init__("Stored rules belong to another site name; changes that need them are refused until an "
+                         "operator re-keys them.")
 
 
 def _frappe_site() -> Optional[str]:
@@ -121,6 +151,29 @@ class PolicyStore:
         if site:
             raise PolicyStoreError("Frappe runtime without a usable database interface (fail closed)")
 
+    def _foreign_sites(self, site: str, doctype: Optional[str] = None, policy_id: Optional[str] = None) -> Dict[str, int]:
+        """Row counts per other site id (all rows, active or not), narrowed to the doctype or policy id when given."""
+        query = f"SELECT site_id, COUNT(*) AS n FROM `{self.POLICY_TABLE}` WHERE site_id <> %s"
+        params: List[Any] = [site]
+        if doctype:
+            query += " AND doctype = %s"
+            params.append(doctype)
+        if policy_id:
+            query += " AND policy_id = %s"
+            params.append(policy_id)
+        try:
+            rows = self._frappe.db.sql(query + " GROUP BY site_id", tuple(params), as_dict=True) or []
+            return {str(r["site_id"]): int(r["n"]) for r in rows}
+        except Exception as exc:
+            raise PolicyStoreError(f"Policy read failed: {exc}") from exc
+
+    def _refuse_foreign_rows(self, site: str, doctype: Optional[str] = None, policy_id: Optional[str] = None) -> None:
+        foreign = self._foreign_sites(site, doctype=doctype, policy_id=policy_id)
+        if foreign:
+            _LOG.error("ERP-022: site %s holds stored rules under other site ids %s; refused until re-keyed: %s",
+                       site, sorted(foreign), _REKEY_HINT)
+            raise PolicySiteMismatchError(site, foreign)
+
     def get_policy(
         self, policy_id: str, site_id: Optional[str] = None, for_update: bool = False
     ) -> Optional[RuntimePolicy]:
@@ -128,6 +181,7 @@ class PolicyStore:
         self._require_backend()
         site = get_current_site_id(site_id)
         if self.is_live_frappe:
+            self._refuse_foreign_rows(site, policy_id=policy_id)
             lock = " FOR UPDATE" if for_update else ""
             try:
                 res = self._frappe.db.sql(
@@ -183,6 +237,7 @@ class PolicyStore:
         norm_stage = normalize_stage(stage)
 
         if self.is_live_frappe:
+            self._refuse_foreign_rows(site, doctype=doctype)
             try:
                 query = f"""
                     SELECT policy_id, doctype, policy_type, target_field,
@@ -547,3 +602,163 @@ class PolicyStore:
 
 # Default singleton instance
 policy_store = PolicyStore()
+
+
+def _conflict_code(conflicts: List[Tuple[Dict[str, Any], Dict[str, Any]]], moved_as_is: List[Dict[str, Any]]) -> str:
+    """A short code over both sides of every differing conflict and over the restored rules that move in as they are
+    (rule fields and revision). The operator copies it from the refusal into `confirm`, so a choice is made only after
+    all of it was shown, and a row that changed since makes the code stale."""
+    keep = _RULE_FIELDS + ("revision",)
+    data = sorted([r["policy_id"], {f: str(r[f]) for f in keep}, {f: str(c[f]) for f in keep}] for r, c in conflicts)
+    data += sorted([r["policy_id"], {f: str(r[f]) for f in keep}] for r in moved_as_is)
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+def _invalid_restored_rule(row: Dict[str, Any]) -> Optional[str]:
+    """The reason a restored row could not be registered as a new rule today (the same checks), or None."""
+    from .policy_enforcer import policy_catalog
+    try:
+        policy = RuntimePolicy(
+            policy_id=row["policy_id"], doctype=row["doctype"], policy_type=row["policy_type"],
+            target_field=row["target_field"],
+            governance_tier=1 if row["governance_tier"] is None else int(row["governance_tier"]),
+            condition_expr=row["condition_expr"], required_role=row["required_role"],
+            error_message=row["error_message"] or "", active=bool(row["active"]), stage=row["stage"])
+        policy_catalog.validate_registrable(policy)
+    except Exception as exc:
+        return f"{row['policy_id']}: {exc}"
+    return None
+
+
+def rekey_site_policies(
+    from_site: Optional[str] = None, actor: Optional[str] = None, on_conflict: str = "refuse",
+    confirm: Optional[str] = None,
+) -> Dict[str, Any]:
+    """ERP-022 operator command: move stored rules restored under `from_site` to this site, in one transaction.
+
+    Run it by hand with `bench --site <this site> execute ...` (it is not whitelisted and nothing calls it at
+    migrate or from a request; it refuses inside a web request, and does not detect a background job). Without
+    `from_site` it only reports the other site ids and their row counts. Where this site already holds a rule with
+    the same id: an identical restored copy is dropped; differing ones are refused, with each differing field and
+    both values, the restored rules this site lacks (they move in as they are) and a code over all of it, unless the operator chooses `on_conflict="keep_restored"` or `"keep_current"` (one
+    choice for all of them) and passes that code as `confirm`. Every restored rule that would survive must pass the
+    checks a new rule passes. All of this is checked before the first write. Every row changed gets an audit row
+    naming the operator and the old site, with whole rows (who and when included); old audit rows stay as they are.
+    Each moved rule gets its own row name `<this site>::<policy id>`; the report names other old site ids still left.
+    """
+    store = policy_store
+    if not store.is_live_frappe:
+        raise PolicyStoreError("Re-keying needs a site database: run it with bench --site <site> execute")
+    if getattr(getattr(store._frappe, "local", None), "request", None) is not None:
+        raise PolicyStoreError("Re-keying is refused inside a web request; run it by hand with bench execute")
+    site = get_current_site_id()
+    foreign = store._foreign_sites(site)
+    if from_site is None:
+        return {"site": site, "foreign_sites": foreign, "changed": False}
+    if not isinstance(actor, str) or not actor.strip():
+        raise PolicyStoreError("Name the operator who re-keys: actor='<your name>'")
+    if from_site == site or from_site not in foreign:
+        raise PolicyStoreError(f"No stored rules under {from_site!r} in this database; found {sorted(foreign)}")
+    if on_conflict not in ("refuse", "keep_restored", "keep_current"):
+        raise PolicyStoreError("on_conflict must be 'refuse', 'keep_restored' or 'keep_current'")
+    actor = actor.strip()
+    db = store._frappe.db
+    table = store.POLICY_TABLE
+    cols = "name, policy_id, revision, " + ", ".join(_RULE_FIELDS + _PROVENANCE_FIELDS)
+    report: Dict[str, Any] = {"site": site, "from_site": from_site, "changed": True, "rekeyed": [],
+                              "dropped_identical": [], "replaced_current": [], "dropped_restored": [],
+                              "inactive_after": [], "differing": {}, "other_sites_left": {}}
+    try:
+        restored = db.sql(f"SELECT {cols} FROM `{table}` WHERE site_id = %s ORDER BY policy_id FOR UPDATE",
+                          (from_site,), as_dict=True) or []
+        current = {r["policy_id"]: r for r in db.sql(
+            f"SELECT {cols} FROM `{table}` WHERE site_id = %s FOR UPDATE", (site,), as_dict=True) or []}
+
+        if not restored:  # a second operator who waited on the lock: the first one already moved them
+            raise PolicyStoreError(f"No stored rules under {from_site!r} any more; nothing was changed")
+
+        # Plan every row first; nothing is written until every check below has passed.
+        def diff(row: Dict[str, Any]) -> List[str]:
+            return [f for f in _RULE_FIELDS if str(row[f]) != str(current[row["policy_id"]][f])]
+
+        conflicts = [(r, current[r["policy_id"]]) for r in restored if r["policy_id"] in current and diff(r)]
+        moved_as_is = [r for r in restored if r["policy_id"] not in current]
+        report["differing"] = {r["policy_id"]: diff(r) for r, _ in conflicts}
+        if conflicts:
+            code = _conflict_code(conflicts, moved_as_is)
+            if on_conflict == "refuse" or confirm != code:
+                shown = "; ".join(f"{r['policy_id']}: " + ", ".join(
+                    f"{f} restored={r[f]!r} current={c[f]!r}" for f in diff(r)) for r, c in conflicts)
+                only = ", ".join(r["policy_id"] for r in moved_as_is) or "none"
+                raise PolicyStoreError(
+                    f"Restored rules differ from this site's rules with the same id: {shown}. Restored rules this "
+                    f"site does not have, which move in as they are: {only}. Nothing was changed. "
+                    f"To choose for all of them, run again with on_conflict='keep_restored' or "
+                    f"on_conflict='keep_current' and confirm='{code}'.")
+        plan: List[Tuple[Dict[str, Any], str, str]] = []
+        problems: List[str] = []
+        for row in restored:
+            pid = row["policy_id"]
+            name = f"{site}::{pid}"  # the row's own name (the primary key); a save later writes exactly this name
+            if pid in current and not diff(row):
+                key = "dropped_identical"
+            elif pid in current and on_conflict == "keep_current":
+                key = "dropped_restored"
+            else:
+                key = "replaced_current" if pid in current else "rekeyed"
+                bad = _invalid_restored_rule(row)
+                if bad:
+                    problems.append(bad)
+                if len(name) > 140:
+                    problems.append(f"{pid}: the re-keyed row name is longer than 140 characters")
+            plan.append((row, key, name))
+        if problems:
+            raise PolicyStoreError("Restored rules that would not pass as a new rule today: "
+                                   f"{'; '.join(problems)}; nothing was changed.")
+
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+        where = "WHERE site_id = %s AND policy_id = %s"
+        actions = {"dropped_identical": "REKEY_DROPPED_DUPLICATE", "dropped_restored": "REKEY_DROPPED_RESTORED",
+                   "replaced_current": "REKEY_REPLACED_CURRENT", "rekeyed": "REKEYED"}
+        for row, key, name in plan:
+            pid = row["policy_id"]
+            as_restored = row
+            if key.startswith("dropped"):
+                db.sql(f"DELETE FROM `{table}` {where}", (from_site, pid))
+            else:
+                if key == "replaced_current":
+                    db.sql(f"DELETE FROM `{table}` {where}", (site, pid))
+                    # The surviving rule's revision moves past both, so revision numbers never repeat or go back.
+                    row = {**row, "revision": max(int(row["revision"] or 1), int(current[pid]["revision"] or 1)) + 1}
+                db.sql(f"UPDATE `{table}` SET site_id = %s, name = %s, revision = %s {where}",
+                       (site, name, int(row["revision"] or 1), from_site, pid))
+            # payload_after is the surviving rule (get_policy_revisions reads it as a snapshot). Every deleted row is
+            # kept whole (name, who and when included) so it can be put back by hand: the restored row in
+            # payload_before, and a replaced rule of this site in payload_before["replaced_current"].
+            kept = current[pid] if key.startswith("dropped") else row
+            if str(kept["active"]) in ("0", "False"):
+                report["inactive_after"].append(pid)
+            replaced = {"replaced_current": {**current[pid], "site_id": site}} if key == "replaced_current" else {}
+            audit_id = f"aud_pol_{uuid.uuid4().hex[:12]}"
+            db.sql(
+                f"""
+                INSERT INTO `{store.AUDIT_TABLE}` (
+                    name, audit_id, site_id, policy_id, doctype, revision,
+                    action, changed_by, payload_before, payload_after, timestamp
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (f"{site}::{audit_id}", audit_id, site, pid, row["doctype"], int(kept["revision"] or 1), actions[key],
+                 actor, json.dumps({**as_restored, "site_id": from_site, **replaced}, default=str),
+                 json.dumps({**kept, "site_id": site, "name": name}, default=str), now),
+            )
+            report[key].append(pid)
+        # Rows under any other old site id stay refused; name them, so one run does not read as the whole repair.
+        report["other_sites_left"] = store._foreign_sites(site)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, PolicyStoreError):
+            raise
+        raise PolicyStoreError(f"Re-keying failed; nothing was changed: {exc}") from exc
+    _LOG.warning("ERP-022: %s re-keyed stored rules from %s to %s: %s", actor, from_site, site, report)
+    return report

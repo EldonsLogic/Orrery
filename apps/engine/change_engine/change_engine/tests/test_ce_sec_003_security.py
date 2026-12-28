@@ -298,8 +298,10 @@ class TestFailClosed(unittest.TestCase):
         db = _RecordingDB()
         store = PolicyStore(frappe_module=types.SimpleNamespace(db=db))
         store.save_policy(_policy())
-        self.assertTrue(db.queries[0].startswith("SELECT"))
-        self.assertTrue(db.queries[0].endswith("FOR UPDATE"))
+        # ERP-022: the first read counts rows under other site ids; the revision read comes next and locks the row.
+        self.assertIn("site_id <> %s", db.queries[0])
+        self.assertTrue(db.queries[1].startswith("SELECT"))
+        self.assertTrue(db.queries[1].endswith("FOR UPDATE"))
         self.assertFalse(any("CREATE TABLE" in q for q in db.queries))
 
 

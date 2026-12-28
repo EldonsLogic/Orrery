@@ -37,19 +37,19 @@ def test_retry_that_sees_current_after_a_lost_answer_is_stored_as_moved_and_roll
     w = World()
     sid = w.create()["schedule"]["id"]
     w.at(2)
-    w.mover.boom_after.add("tenant-c1")
+    w.mover.boom_after.add("t_co_c1")
     assert w.advance(sid)["schedule"]["state"] == "held"
-    assert w.mover.pins["tenant-c1"] == "0.3.0"  # the pin moved, the answer was lost
+    assert w.mover.pins["t_co_c1"] == "0.3.0"  # the pin moved, the answer was lost
     w.mover.done.clear()  # the registry no longer replays the first answer: the retry reads the pin as it is
     w.release(sid)
     w.advance(sid)
-    upgrades = [c for c in w.mover.calls if c["op"] == "upgrade" and c["tenantId"] == "tenant-c1"]
+    upgrades = [c for c in w.mover.calls if c["op"] == "upgrade" and c["tenantId"] == "t_co_c1"]
     assert len(upgrades) == 2  # the retry really reached the mover and got `current`
-    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    m = w.store.schedules[sid]["moves"]["t_co_c1"]
     assert m["status"] == "moved" and m["fromVersion"] == "0.2.0"
     w.rollback(sid)
     w.advance(sid)
-    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert w.mover.pins["t_co_c1"] == "0.2.0"
 
 
 def _held(w):

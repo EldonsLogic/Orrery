@@ -1,7 +1,7 @@
 """BPL-017 review, finding M1: the store refuses a weak, malformed or missing sealing key when it is built.
 Every approval, and so the drafting gate, rests on this key: a host that passes a bad one must not start. Written first."""
 import pytest
-from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, ask, build, gap, good_draft
+from cr_support import approve, AGENT, CLERK, REVIEWER, T0, T1, T2, T3, ask, build, gap, good_draft
 
 from component_request import RequestError, codes
 
@@ -70,7 +70,7 @@ def test_a_store_with_proper_keys_approves_and_reads_back(kw, active):
     rid = ask(s, gap(), T0)["request"]["id"]
     s.draft(rid, T1, AGENT)
     s.submit_for_review(rid, T2, CLERK)
-    assert s.approve(rid, REVIEWER, T3)["status"] == "approved"
+    assert approve(s, rid, T3)["status"] == "approved"
     assert s.get(rid)["key_id"] == active and s.invalid() == []
 
 

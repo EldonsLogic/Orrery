@@ -80,3 +80,17 @@
 .s-help-contact { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-sp-3); padding: var(--s-sp-4); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); }
 .s-help-contact p { margin-block-start: var(--s-sp-half); color: var(--site-muted); line-height: 1.7; }
 @media (max-width: 40rem) { .s-help-contact { grid-template-columns: minmax(0, 1fr); } }
+/* About, partners, press and legal pages (WEB-042): one reading column. */
+.s-doc { display: grid; gap: var(--s-sp-6); }
+.s-doc-section { display: grid; gap: var(--s-sp-2); align-content: start; }
+.s-doc-links { display: grid; gap: var(--s-sp-1h); }
+.s-doc-links a { display: inline-block; padding-block: var(--s-sp-half); color: var(--color-primary); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.s-doc-logo { display: grid; justify-items: start; }
+.s-doc-logo img { inline-size: min(16rem, 100%); block-size: auto; }
+.s-doc-logo-dark { display: none; border-radius: var(--radius-card); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .s-doc-logo-light { display: none; }
+  :root:not([data-theme='light']) .s-doc-logo-dark { display: block; }
+}
+:root[data-theme='dark'] .s-doc-logo-light { display: none; }
+:root[data-theme='dark'] .s-doc-logo-dark { display: block; }

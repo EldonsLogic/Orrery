@@ -9,6 +9,7 @@ from connectors.detect import instruction_hits
 from connectors.sanitise import comparison_copy, strip_controls
 
 from .catalog import Question
+from .number_words import _GROUP, MAX_DIGITS, PERCENT_AFTER, RUN, day_values, number, number_copy, number_values, read, unknown_unit
 
 MAX_OWNER_TEXT = 4000
 MAX_DOC_TEXT = 20000
@@ -21,7 +22,14 @@ NO = {"no", "n", "nope", "false", "لا", "كلا", "لأ", "لاء", "مو", "�
 UNKNOWN = ("i dont know", "i do not know", "not sure", "no idea", "dont know", "skip", "later",
            "لا اعرف", "ما اعرف", "مش عارف", "مو متاكد", "لست متاكد", "ما ادري", "لا ادري", "تخطي", "لاحقا", "مدري",
            "مش متاكد", "مو عارف", "لا اعلم", "no clue", "لا اذكر", "مش فاكر", "لا فكرة", "no opinion")
-_NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+_RUN = re.compile(RUN)
+_NUM = re.compile(rf"(?<![\w.])(?<![\d.,][.,]){RUN}(?!\w|[.,]+\d)")
+_SPACED = re.compile(rf"(?<![\d+])(?<!\d[ '\u2019\-])[1-9]\d{{0,2}}(?:{_GROUP})+(?![ \-]?\d)")  # not a part of a code or a phone number
+_DASH = r"[-\u2010-\u2015\u2212]"
+_BELOW_ZERO = re.compile(rf"(?:(?<!\d)(?<![a-z]{{4}})(?<![\u0621-\u064a]){_DASH}(?=\.?\d)|^ *{_DASH} +(?=\S+ ?%?$)|(?<![^\W_])(?:minus|negative|سالب|ناقص) )")
+_MINUS_AFTER = re.compile(rf" ?{_DASH}\s*$")  # "5-", when nothing follows
+_DOCUMENT = re.compile(r"(?<![^\W_])(?:po|lpo|pr|rfq|inv|invoice|ref)[ .:#]{1,3}\d+(?![.,]?\d)|#\d")  # "PO 12345", but not "PO 50,000"
+_DOTS_AS_GROUPS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+")
 
 
 def detect_language(text: str, fallback: str = "en") -> str:
@@ -105,19 +113,66 @@ def over(text: str) -> bool:
     return bool(_OVER.search(comparison_copy(text)))
 
 
-def number_copy(text: str) -> str:
-    """`comparison_copy` with the Arabic thousands and decimal marks as "," and "."."""
-    return comparison_copy(text).replace("\u066c", ",").replace("\u066b", ".")
-
-
 def numbers(text: str) -> list:
-    out = []
-    for m in _NUM.findall(number_copy(text)):
-        try:
-            out.append(float(m.replace(",", "")))
-        except ValueError:
-            pass
-    return out
+    return [n for run in _NUM.findall(number_copy(text)) if (n := number(run)) is not None]
+
+
+def unclear_number(text: str) -> str:
+    """The first number whose comma, dot or space may be a decimal or a thousands mark, or "". A date (1.5.2026) is not one."""
+    copy = number_copy(text)
+    return next((m[0] for m in _RUN.finditer(copy) if number(m[0]) is None
+                 and ("," in m[0] or _DOTS_AS_GROUPS.fullmatch(m[0]) or _SPACED.match(copy, m.start()))), "")
+
+
+def long_number(text: str) -> bool:
+    """The text has a number with more digits than `number` can keep."""
+    return any(sum(map(str.isdigit, run)) > MAX_DIGITS for run in _RUN.findall(number_copy(text)))
+
+
+def _passed_over(text: str) -> bool:
+    """The text has a number that `number` does not read and that is no date (1.5.2026): a message is never read without it."""
+    return any(number(run) is None and run.count(".") < 2 for run in _RUN.findall(number_copy(text)))
+
+
+def _other_amount(text: str, value: float) -> bool:
+    """The text has an amount in words, or one that is not read, beside the only `value` in digits: "over 50k 2 signatures".
+    A percent says itself what it is: "10% for orders above 50k"."""
+    copy, found = read(text)
+    return (any(not p.typed and (p.value is None or p.value >= 100) and p.value != value for p in found)
+            and not any(p.value == value and PERCENT_AFTER.match(copy, p.to) for p in found))
+
+
+def below_zero(text: str) -> set:
+    """The numbers the text states with a minus: "-5", "minus 5" and "5-" are not 5."""
+    copy, found = read(text)
+    minus = {m.end() for m in _BELOW_ZERO.finditer(copy)}
+    return {p.value for p in found if p.at in minus or _MINUS_AFTER.match(copy, p.to)}
+
+
+def no_limit(q: Question, text: str) -> set:
+    """The numbers of the text that cannot be the limit `q` asks for: one below zero, and for an amount also a percent."""
+    copy, found = read(text)
+    return below_zero(text) | {p.value for p in found if q.id != "q_discount_threshold" and PERCENT_AFTER.match(copy, p.to) or unknown_unit(text, copy, p)}
+
+
+TERMS = ("q_customer_terms", "q_supplier_terms")
+
+
+def stated(q: Question, text: str) -> set:
+    """The numbers of the text that may answer `q`: each one whole, a period in days, and none that cannot be the limit."""
+    return day_values(text) if q.id in TERMS else number_values(text) - (no_limit(q, text) if q.type == "number" else set())
+
+
+@lru_cache(maxsize=4096)
+def _flat(c: str) -> str:
+    copy = number_copy(c)
+    return "," if copy == "\u060c" else copy if len(copy) == 1 else "_"
+
+
+@lru_cache(maxsize=16)
+def number_spans(text: str) -> tuple:
+    """(start, end) in `text` itself of every number as typed."""
+    return tuple(m.span() for m in _RUN.finditer("".join(map(_flat, text))))
 
 
 # Everyday names of a country or a kind of business, beside the full label and the code of the question list.
@@ -225,7 +280,7 @@ def _business(q: Question, text: str) -> Optional[str]:
 
 
 # "50 thousand" is not 50, "2 months" is not 2 days and "not 3" is not 3: the question is asked again. `_norm` has made "آ" and "أ" "ا".
-_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
+_NOT_BARE = re.compile(r"^(?:not|مش|مو) (?=\d)|(?:^| )(?:k|hundreds?|thousands?|grand|lakhs?|lacs?|crores?|m|mn|millions?|bn|billions?|half|weeks?|months?|years?"
                        r"|(?:و|ب)?(?:ال)?(?:مي[هة]|م[اي]?ئ[هة]|الف|الاف|تلاف|الفين|مليون|مليونين|ملايين|مليار|نص|نصف|اسبوع|اسبوعين|اسابيع"
                        r"|شهر|شهرين|شهور|اشهر|سن[هة]|سنتين|سنين|سنوات))(?= |$)")
 
@@ -254,7 +309,11 @@ def parse_deterministic(q: Question, text: str) -> Optional[dict]:
         nums = numbers(text)
         if q.id == "q_discount_threshold":
             n = _PERCENT.sub("", n)
-        if len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not asks(text) and not _NOT_BARE.search(n):
+        if (len(nums) == 1 and (q.type == "number" or nums[0].is_integer()) and not unclear_number(text) and not _passed_over(text)
+                and nums[0] in number_values(text)  # not a part of a longer one: "one hundred 5"
+                and not (q.type == "number" and _other_amount(text, nums[0]))
+                and not (no_limit(q, text) or _DOCUMENT.search(number_copy(text)) if q.type == "number" else below_zero(text))
+                and not asks(text) and not _NOT_BARE.search(n)):
             return {q.keys[0]: int(nums[0]) if q.type == "integer" else nums[0]}
     return None
 
@@ -301,6 +360,6 @@ def grounded(q: Question, values: dict, text: str) -> bool:
         hay = _norm(text)
         return all(_norm(str(v)) in hay for v in values.values())
     if q.type in ("integer", "number"):
-        have = numbers(text)
-        return all(float(v) in have for v in values.values())
+        codes = {p.value for p in read(text)[1] if p.typed} - set(numbers(text))  # "INV2031"
+        return {float(v) for v in values.values()} <= stated(q, text) - codes
     return True

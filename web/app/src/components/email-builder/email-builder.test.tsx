@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
@@ -12,12 +13,12 @@ import { EmailLibrary } from './EmailScreens';
 import {
   blockTypes, controlChars, dateProblem, gapAt, duplicateBlock, headerOk, hiddenChars, httpsPattern, issuesOf, linkOk, MAX_BLOCKS, moveItem, moveToGap, newBlock, saudiNow,
   resolveBlock, savedBlocks, sender, sendWindows, subjectTest, templates, textStyleList, timeInWindow, toneList, visibleChar,
-  type Block, type Variant,
+  limits, type Block, type Variant,
 } from './fixture';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
-    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder }} timeZone="UTC" onError={(e) => { throw e; }}>
+    <NextIntlClientProvider locale={locale} messages={{ marketing: (locale === 'ar' ? ar : en).marketing, emailBuilder: (locale === 'ar' ? ar : en).emailBuilder, shell: (locale === 'ar' ? ar : en).shell }} timeZone="UTC" onError={(e) => { throw e; }}>
       {el}
     </NextIntlClientProvider>,
   );
@@ -34,6 +35,7 @@ describe('email fixture follows the BPL-066 contract', () => {
     expect(sendWindows).toEqual(m.channels.email.sendWindows);
     const test = m.abTests[0]!;
     expect(subjectTest).toEqual({
+      subjects: test.variants.map((v) => v.subject),
       templateId: test.templateId, testAudiencePercent: test.testAudiencePercent, variants: test.variants.length,
       metric: test.winnerRule.metric, decideAfterHours: test.winnerRule.decideAfterHours,
     });
@@ -48,6 +50,21 @@ describe('email fixture follows the BPL-066 contract', () => {
     expect(controlChars).toBe(d.noControlChars.not.pattern);
     expect(hiddenChars).toBe(d.headerText.not.pattern);
     expect(visibleChar).toBe(d.headerText.pattern);
+  });
+  it('uses the schema length limits', () => {
+    const d = schema.$defs;
+    const [text, image, button] = d.emailBlock.oneOf;
+    const v = d.emailTemplateVariant.properties;
+    expect(limits).toEqual({
+      text: text!.properties.text!.maxLength,
+      alt: image!.properties.alt!.maxLength,
+      label: button!.properties.label!.maxLength,
+      link: d.httpsLink.maxLength,
+      subject: v.subject.maxLength,
+      preheader: v.preheader.maxLength,
+      plainText: v.plainText.maxLength,
+    });
+    expect(MAX_BLOCKS).toBe(v.blocks.maxItems);
   });
   it('has both languages with the matching direction, and nothing that would stop a send', () => {
     for (const t of templates) {
@@ -72,6 +89,14 @@ describe('editing rules', () => {
         expect(newBlock(type, [first], lang).id).not.toBe(first.id);
         expect(issuesOf({ ...variantOf(lang), blocks: [first] })).toEqual([]);
       }
+    }
+  });
+  it('takes the starting words of a new block from the messages of the email language', () => {
+    for (const lang of ['ar', 'en'] as const) {
+      const words = (lang === 'ar' ? ar : en).emailBuilder.newBlock;
+      expect(newBlock('text', [], lang)).toMatchObject({ text: words.text });
+      expect(newBlock('image', [], lang)).toMatchObject({ alt: words.alt });
+      expect(newBlock('button', [], lang)).toMatchObject({ label: words.button });
     }
   });
   it('accepts only https links with an ASCII host and no hidden characters in headers', () => {
@@ -149,6 +174,12 @@ describe.each(['en', 'ar'] as const)('email screens (%s)', (ui) => {
     expect(out).toContain('draggable="true"');
     expect(out).not.toContain(t.send.request);
   });
+  it('says whose address a test goes to, also where the person has no name to show', () => {
+    for (const name of ['Sample Person', '']) {
+      const out = render(ui, <Builder initial={offer} userName={name} roleIds={['owner']} initialStep="send" />).replace(/<[^>]+>/g, '');
+      expect(out).toContain(name ? t.test.about.replace('<name></name>', name) : t.test.aboutYou);
+    }
+  });
   it('asks for approval and never offers to send; the test goes to the user only', () => {
     const out = render(ui, <Builder initial={offer} userName="Sample Person" roleIds={['owner']} initialStep="send" />);
     const buttons = [...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''));
@@ -184,5 +215,47 @@ describe('duplicateBlock', () => {
     const full = Array.from({ length: MAX_BLOCKS }, (_, i): Block => ({ id: `divider_${i + 1}`, type: 'divider' }));
     expect(duplicateBlock(full, 0)).toHaveLength(MAX_BLOCKS);
     expect(duplicateBlock(list, 5)).toEqual(list);
+  });
+});
+
+// jsdom does not apply CSS modules, so the preview's line heights are checked in the source against the tokens.
+describe('preview line heights follow the email language, not the screen language', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const css = read('./EmailBuilder.module.css');
+  const latin = /:root \{([\s\S]*?)\n\}/.exec(read('../../../../../docs/brand/tokens/tokens.css'))![1]!;
+  const styleNames = ['display', 'h1', 'h2', 'body', 'caption'];
+  it('gives Arabic line heights to Arabic text only', () => {
+    for (const s of styleNames) {
+      expect(css).toContain(`.ts_${s}:lang(ar) {`);
+      expect(css).not.toContain(`:lang(ar) .ts_${s}`);
+    }
+  });
+  it('takes the line height from the direction of the email itself', () => {
+    expect(/\n\.mail \{([^}]*)\}/.exec(css)![1]).toContain('line-height: var(--text-body-line);');
+  });
+  it('puts the Latin line heights back on an English email', () => {
+    const block = /\.mail:lang\(en\) \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    for (const s of [...styleNames, 'small']) {
+      const value = new RegExp(`--text-${s}-line: ([^;]+);`).exec(latin)![1];
+      expect(block).toContain(`--text-${s}-line: ${value};`);
+    }
+  });
+});
+
+describe('touch targets', () => {
+  it('lets the tools of a block row take a second line on touch, so the name stays readable', () => {
+    const css = readFileSync(new URL('./EmailBuilder.module.css', import.meta.url), 'utf8');
+    const block = css.slice(css.indexOf('@media (pointer: coarse)'));
+    expect(block).toMatch(/\.row \{\s*flex-wrap: wrap;/);
+    expect(block).toMatch(/\.rowName \{\s*flex-basis: calc/);
+  });
+  it('sizes every builder control for touch, after the rules that size it for a mouse', () => {
+    const css = readFileSync(new URL('./EmailBuilder.module.css', import.meta.url), 'utf8');
+    const at = css.indexOf('@media (pointer: coarse)');
+    const block = css.slice(at, css.indexOf('\n}', at));
+    for (const name of ['.segment', '.rowName', '.tool', '.chip', '.fix']) {
+      expect(block).toContain(name);
+      expect(at, name).toBeGreaterThan(css.indexOf(`\n${name} {`));
+    }
   });
 });

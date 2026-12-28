@@ -8,9 +8,18 @@
   max-inline-size: 72rem;
 }
 
-.screen > p {
+.screen p {
   margin: 0;
+}
+
+.screen > p {
   max-inline-size: var(--measure);
+}
+
+/* "Try again" stands clear of the words above it. */
+.retry {
+  align-self: start;
+  margin-block-start: var(--space-1);
 }
 
 .layout {
@@ -88,11 +97,13 @@
   }
 }
 
-/* The open request: a tint and a thick start edge, which also shows without colour. */
+/* The open request: a tint and a thick start edge, which also shows without colour. The edge takes its room from the
+   padding, so the words stay where they are. */
 .item[aria-current='true'] {
   background: var(--state-selected);
   border-color: var(--color-primary);
   border-inline-start-width: var(--space-0_5);
+  padding-inline-start: calc(var(--space-2) + var(--border-width) - var(--space-0_5));
 }
 
 .item:focus-visible {

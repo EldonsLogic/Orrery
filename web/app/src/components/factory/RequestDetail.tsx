@@ -294,7 +294,8 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
 
       <Card as="section" className={styles.block} aria-labelledby={`hist-${r.id}`}>
         <h3 id={`hist-${r.id}`}>{t('history.title')}</h3>
-        <ol className={styles.history}>
+        {/* role="list": list-style none drops list semantics in Safari and VoiceOver. */}
+        <ol role="list" className={styles.history}>
           {asList(r.history).map((e) => (
             <li key={e.seq}>
               <Code v={e.at} /> <Badge tone="neutral">{known('actorKind', e.actor_kind) ?? <Code v={e.actor_kind} />}</Badge> <Code v={e.actor} />{' '}

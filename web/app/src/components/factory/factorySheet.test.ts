@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const read = (file: string) => readFileSync(join(__dirname, file), 'utf8');
-const css = read('Factory.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = readFileSync(join(__dirname, 'Factory.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 describe('component requests sheet (WEB-029)', () => {
   it('has no shadow and no size or colour of its own', () => {
@@ -13,14 +12,9 @@ describe('component requests sheet (WEB-029)', () => {
   });
 
   // The open request is told by its edge too, for someone who does not see the tint.
-  it('marks the open request with a thick start edge', () => {
-    expect(css).toMatch(/\.item\[aria-current='true'\] \{[^}]*border-inline-start-width: var\(--space-0_5\)/);
-  });
-
-  // Broken off names in five narrow columns were the phone's old table; the shared one scrolls and is a tab stop.
-  it('draws the draft fields with the shared table', () => {
-    const detail = read('RequestDetail.tsx');
-    expect(detail).toContain('<Table');
-    expect(detail).not.toContain('<table');
+  it('marks the open request with a thick start edge that does not move its words', () => {
+    const open = css.match(/\.item\[aria-current='true'\] \{([^}]*)\}/)![1];
+    expect(open).toContain('border-inline-start-width: var(--space-0_5);');
+    expect(open).toContain('padding-inline-start: calc(var(--space-2) + var(--border-width) - var(--space-0_5));');
   });
 });

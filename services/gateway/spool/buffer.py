@@ -190,7 +190,7 @@ class BufferWrites:
             self._retry_markers()
             self._alert_undecided()
             self._alert_unconfirmed()
-            self._signin_tick()  # 4.6: the window moves also with no sign-in
+            self._signin_tick(tell=True)  # 4.6: the window moves also with no sign-in; changes page
             try:
                 self.retry_outcomes()
             except Exception as exc:  # noqa: BLE001 - what is kept stays kept

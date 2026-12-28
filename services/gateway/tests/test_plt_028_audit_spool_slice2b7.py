@@ -66,8 +66,9 @@ class Case(base.SpoolTestCase):
 
 class RetryTests(Case):
     def test_disk_full_refuses_intent_retries_outcome_and_keeps_buffer(self) -> None:
-        """GLB-T63 (7.2, 4.2): with the disk full, TX1 is refused, the buffer is kept, and TX2's real outcome is kept
-        in memory with its open row and reservation, then written by the retry once space is back."""
+        """GLB-T63 and GLB-T53 (7.2, 4.2): with the disk full, TX1 is refused, the buffer is kept, and TX2's real
+        outcome is kept in memory with its open row and reservation (`record_outcome` returns, so the caller returns
+        the real result), then written by the retry once space is back."""
         s = self.start()
         s.write_intent("w1", "t1", FIELDS)
         self.assertIs(s.buffer_record("b1", "t1", FIELDS, {"status": 200}), True)
@@ -301,7 +302,8 @@ class KeyAndStopTests(Case):
         self.assertEqual((s.state, s.ready), ("serving", True))
 
     def test_io_error_on_commit_holds_the_outcome(self) -> None:
-        """F4: an I/O error on COMMIT fails the file closed; the outcome is held for the late file, never retried.
+        """GLB-T53 and F4: an I/O error on COMMIT fails the file closed, `record_outcome` returns and the open row
+        stays; the outcome is held for the late file, never retried.
         Slice 2b-8: TX10 then writes it there, so it is neither kept nor lost."""
         s = self.start()
         s.write_intent("w1", "t1", FIELDS)

@@ -32,3 +32,10 @@ Unknown.
 
 ## Next step
 Eldon approves or changes `contracts/document-routes.md` (ADR-0145 founder question 3); then ERP-025 slices 7b and 7c start, with the `S09` window settled before 7b's key loading.
+
+## Fix round 1 (review of PR #1147: one Medium, nine Low)
+Same session task, claude-code / claude-opus-5.5 (advisor, two calls). Only `contracts/document-routes.md` changed; it stays 0.1.0 draft (not merged yet), so the index row is unchanged.
+- M1: both 200 hand-back forms need exactly one digits-only `Content-Length` equal to the body and no `Transfer-Encoding`; a missing, repeated, short or long length is `500 other`; one rule splits a cut answer: 30 s passing is `503 document_render_limit`, no complete head is `503 engine_error`, a cut after the head is `500 other`. The gateway reads up to the stated length plus one byte, and the engine request now also sends `Connection: close` (six headers, not five), so a body longer than stated is seen and refused.
+- L5 (a changed choice): an unreachable engine (connect refused or over 2 s, reset before the head) is now `503 engine_error` as ADR-0069 section 4 says, not `document_render_limit`; the 30 s limit keeps `document_render_limit`.
+- L1 to L4, L6, L8, L9: the hook's shadow-user step (ADR-0145 1.5) written out and a disabled shadow user moved to the hook's 404; 7c's order of account choice; the error table matched to the gateway core (`invalid_arguments` retryable, `details.retry_after_s`, what 7e adds, no engine `Set-Cookie`); query string and body size answered by the core's `invalid_arguments`; an exact `audit_id` pattern; the missing tests; the site name from the gateway's own tenant-to-site record; the clock rule written out; an internal audit `reason`; the audit route as its template.
+- L7 stays a reading for Eldon to confirm (the version item's length prefix), now also in the open list; the shared vector waits on it. The previous key id's window stays open for both founders.

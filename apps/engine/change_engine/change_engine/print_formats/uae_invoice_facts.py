@@ -18,8 +18,9 @@ answers code suggested. This module:
   taxed invoice while the VAT account file is not reviewed; once the pinned file is signed, also a
   taxed invoice whose rate cannot be used (``rate_refusals``, ADR-0142 point 3, ADR-0148). Once the
   rate pin says signed, a UAE credit or debit note gets the same VAT account, VAT row and rate checks,
-  read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice); the facts
-  of a note (Art. 60) are not asked, and the print still refuses every note.
+  read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice), and is then
+  compared line by line with its original (``uae_note_compare``, ADR-0179, Proposed); the facts of a
+  note (Art. 60) are not asked, and the print still refuses every note.
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -36,6 +37,7 @@ from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
+from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -556,8 +558,9 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
-    that date cannot be found. OPEN (ADR on notes at posting): the note's VAT is judged on the rate
-    file only, never against its original's VAT, so a note with no VAT row or at 0 % posts."""
+    that date cannot be found; when those pass, its lines against its original's (VAT rate and
+    amount, currency, and for a credit note what is left of the original; ``compare_refusals``,
+    ADR-0179)."""
     fm = frappe_module or _frappe()
     note = _is_note(doc)
     if (note and not pinned_signed()) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
@@ -569,8 +572,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             return
         view = _on_supply_day(doc, day)
         rate_codes, typed = _rate_refusals(view, fm)
-        if rate_codes:
-            _refuse(fm, view, rate_codes, typed)
+        codes, accounts = (rate_codes, []) if rate_codes else compare_refusals(fm, doc, day)
+        _refuse(fm, view, codes, typed, accounts)
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
     rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
@@ -580,8 +583,10 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     _warn_if_late(fm, doc)
 
 
-def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows]) -> None:
-    """Throw every reason in the catalogue's English words, with the names each one needs."""
+def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
+            accounts: list[str] | None = None) -> None:
+    """Throw every reason in the catalogue's English words, with the names each one needs
+    (``accounts``: the note's own accounts named by ``compare_refusals``, quoted and escaped)."""
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -594,6 +599,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows])
             elif code in NUMBERED and (number := named_number(doc)):
                 # The account to look for: the number in force on the date of supply.
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
+            elif code == CHARGE_EXCEEDS and accounts:
+                text += " " + ", ".join(accounts)
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))

@@ -150,12 +150,13 @@ def test_cap_boundary_is_allowed():
     assert first_run(s, clock, lambda ctx: None).outcome == "completed"   # 0 + 2500 == cap
 
 
-@pytest.mark.parametrize("port_kw,spec", [({"meter_up": False}, {}), ({}, {"run_cap": 10})])
-def test_reservation_failing_at_the_port_fails_closed_and_discards_drafts(port_kw, spec):
+@pytest.mark.parametrize("port_kw,spec,detail", [({"meter_up": False}, {}, "budget_unavailable"),
+                                                 ({}, {"run_cap": 10}, "budget_refused")])
+def test_reservation_failing_at_the_port_fails_closed_and_discards_drafts(port_kw, spec, detail):
     s, clock, events, _ = make(port_kw=port_kw)
     sch = s.create(OWNER, **(SPEC | spec))
     rec = first_run(s, clock)
-    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "port_refused", "budget_refused", ())
+    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "port_refused", detail, ())
     assert s.period_spent(OWNER, sch.id) == 0 and s.period_held(OWNER, sch.id) == 0
     assert events[-1]["type"] == "agent.run_failed" and not any(e["type"] == "agent.tool_proposed" for e in events)
 
@@ -168,6 +169,10 @@ class BadMeter(FakeModelCallPort):
         self.events[-1] = copy.deepcopy(self.events[-1])
         self.events[-1]["data"]["cost_micro_usd"] = self.bad
         return out
+
+
+class Dear(BadMeter):
+    bad = 2_000                                                     # a cost that can be read: the whole run cap
 
 
 @pytest.mark.parametrize("bad", [math.nan, -500, True, 12.5, "100", None, 10**15])
@@ -189,7 +194,7 @@ class Noisy(FakeModelCallPort):
         return out
 
 
-def test_only_this_runs_events_count_and_no_feed_means_the_hold():
+def test_only_this_runs_events_count_and_no_feed_means_no_run():
     s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=Noisy))
     s.create(OWNER, **SPEC)
     plain, pclock, _, _ = make()
@@ -206,10 +211,11 @@ def test_only_this_runs_events_count_and_no_feed_means_the_hold():
             return {"kind": "reply", "text": "x"}
     class Silent(NoFeed):
         events = ()                                                 # a feed, but no event for a charged reply
-    for cls in (NoFeed, Silent):
+    for cls, cost in ((NoFeed, 0), (Silent, 2_000)):                # Q-599: no call goes out; one did, so the hold
         s2, clock2, _, _ = make(factory=lambda p, b: cls(p))
         s2.create(OWNER, **SPEC)
-        assert first_run(s2, clock2, lambda ctx: call(ctx)).cost == 2_000
+        rec = first_run(s2, clock2, lambda ctx: call(ctx))
+        assert (rec.outcome, rec.detail, rec.cost) == ("failed", "cost_unreadable", cost)
 
 
 def test_context_exposes_no_port_drafts_or_schedule_and_forces_taint():
@@ -666,7 +672,7 @@ def test_far_future_first_reading_recovers_ticking_without_replay():
 
 
 def test_rebase_keeps_the_cap_and_never_replays_a_slot():
-    s, clock, events, _ = make(factory=lambda p, b: fake_port(p, b, cls=BadMeter))  # runs settle at the 2,000 hold
+    s, clock, events, _ = make(factory=lambda p, b: fake_port(p, b, cls=Dear))      # runs settle at 2,000
     spec = SPEC | {"cadence_s": 3600, "period_s": DAY, "period_cap": 2_500, "run_cap": 2_000}
     s.create(OWNER, **spec)
     t0 = 1000 + 5 * DAY + 10 * 3600
@@ -848,8 +854,7 @@ def test_forward_step_past_the_owner_window_is_a_clock_gap_event():
 
 
 def test_owner_window_counts_real_time_so_a_late_slot_then_an_on_time_tick_cannot_double_spend():
-    cls = type("B", (BadMeter,), {"bad": None})                    # an invalid meter settles at the 2,000 hold
-    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=Dear))           # a run settles at 2,000
     sch = s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 2_500, "run_cap": 2_000}))
     clock.t = 1000 + 1                                             # the slot's first second would be 1000; run late
     assert s.tick(digest_agent)[0].outcome == "completed"          # settles 2,000 against a 2,500 cap
@@ -860,8 +865,7 @@ def test_owner_window_counts_real_time_so_a_late_slot_then_an_on_time_tick_canno
 
 
 def test_jitter_with_a_cap_that_covers_two_runs_keeps_the_schedule_running():
-    cls = type("B", (BadMeter,), {"bad": None})
-    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=Dear))
     s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 4_000, "run_cap": 2_000}))
     clock.t = 1025                                                 # 25 s of jitter after the slot
     assert s.tick(digest_agent)[0].outcome == "completed"
@@ -1033,8 +1037,7 @@ def test_drafts_per_run_are_capped():
 
 
 def test_spend_is_dated_when_it_settles_so_a_charge_after_the_tick_still_binds_the_next_day():
-    cls = type("B", (BadMeter,), {"bad": None})                    # an invalid meter settles at the 2,000 hold
-    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=Dear))           # a run settles at 2,000
     sch = s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 2_500, "run_cap": 2_000}))
 
     def slow_charge(ctx):

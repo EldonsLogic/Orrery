@@ -42,6 +42,7 @@ def test_both_languages_hold_every_text_with_the_same_places():
 @pytest.mark.parametrize("code,detail,has", [
     ("kill_switch_engaged", "engaged", "stopped"), ("kill_switch_engaged", "unreachable", "could not"),
     ("grant_not_active", "unreachable", "could not check it"), ("grant_not_active", "revoked", "no valid permission"),
+    ("grant_not_active", "missing", "no valid permission"),
     ("port_refused", "daily_cap_reached", "today"), ("port_refused", "permission_denied", "right"),
     ("port_refused", "", "our side"), ("draft_not_from_run", "", "our side"), ("something_new", "", "our side"), ("owner_permission_lost", "", "role")])
 def test_the_text_names_the_problem(code, detail, has):

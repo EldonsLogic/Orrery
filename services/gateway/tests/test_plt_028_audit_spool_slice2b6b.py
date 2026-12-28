@@ -330,7 +330,8 @@ class EveryReadTests(Case):
 
 class AccessorTests(Case):
     def test_key_dependents(self) -> None:
-        """4.5: rows of `records` and `open_intents`, and 1 for the active key. Per file."""
+        """GLB-T75, the live half only (4.5): rows of `records` and `open_intents`, and 1 for the active key. Per
+        file; with a late file beside it, it raises, never 0. The probe over every volume is not here."""
         s, preauth = self.start(), self.preauth()
         self.assertEqual((s.key_dependents("k1"), s.key_dependents("k2")), (1, 0))
         s.write_intent("a", "t1", FIELDS)

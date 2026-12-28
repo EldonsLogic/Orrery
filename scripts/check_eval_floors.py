@@ -81,6 +81,7 @@ def evaluate(ref, root=ROOT):
     n_th, n_bl, n_hi, n_ar, n_lanes = (now(p, root) for p in (TH, BL, HI, AR, LANES))
     n_folded = folded(lambda p: now(p, root), n_th)
     bad = floors.numeric_problems(n_folded, "thresholds") + floors.numeric_problems(n_bl, "baseline")
+    bad += floors.mark_problems(n_ar, "arabic_core")
     if bad:
         raise ValueError("; ".join(bad))
     loose = []

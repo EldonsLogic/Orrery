@@ -7,7 +7,7 @@ import math
 import pytest
 from channel_helpers import DOMAIN, LINK_ID, Rig, by_channel, note
 
-from channels import ChannelFailure, Outbound, lint_text
+from channels import ChannelFailure, NotSent, Outbound, lint_text
 from channels.models import Binding, Consent
 
 LINK = f"https://{DOMAIN}/n/{LINK_ID}"
@@ -119,7 +119,7 @@ def test_audit_rows_carry_the_event_id():
 def test_attempt_sent_and_adapter_failed_rows_carry_consent_id():
     r = Rig(whatsapp=True)
     r.opt_in("push"); r.opt_in("whatsapp")
-    r.wa.fail_with = RuntimeError("provider")
+    r.wa.fail_with = NotSent("provider")
     r.svc.notify(note())
     ids = {c: r.consent._rows[("t1", "u1", c, "notifications")].consent_id for c in ("push", "whatsapp")}
     rows = {(e["channel"], e["outcome"]): e for e in r.audit_log}
@@ -262,7 +262,7 @@ def test_claim_released_when_nothing_was_sent_so_redelivery_works():
 def test_claim_kept_after_a_send_attempt_even_if_the_provider_fails():
     r = Rig()
     r.opt_in("push")
-    r.push.fail_with = RuntimeError("provider")
+    r.push.fail_with = NotSent("provider")
     assert _push(r).reason == "adapter_failed"
     r.push.fail_with = None
     assert _push(r).reason == "duplicate" and r.push.sent == []

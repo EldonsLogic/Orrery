@@ -12,6 +12,7 @@ from agentdefs.usage import UsageStore
 from runtime.schedule import Principal
 from runtime.schedule_store import ScheduleStore
 from toolapi import generate_tool_api
+from toolapi.authorize import Allowed, Denied
 from toolapi.calls import ToolCallService
 from toolapi.dedup import DedupStore
 
@@ -67,10 +68,12 @@ class Rights:
 
     def authorize_call(self, req, tool):
         self.seen.append(req)
-        return (req.tenant_id, tool["name"]) not in self.gone
+        if (req.tenant_id, tool["name"]) in self.gone:
+            raise Denied("role")
+        return Allowed(tool, tuple(req.role_ids), lambda result: result)
 
-    def authorize_replay(self, req, tool, result):
-        return False
+    def authorize_replay(self, req, tool, stored):
+        raise Denied("role")
 
 
 class Log(list):

@@ -157,7 +157,7 @@ class Session:
         answer = self._as_owner(tool, args)
         if answer.get("status") != "ok":
             raise ReadRefused(answer["error"]["code"])
-        got = filter_result(self._tools[tool], self._roles, answer["result"])
+        got = filter_result(self._tools[tool], self._roles, answer["result"], self._tools.values())
         if tool != LIST:
             if not isinstance(got, dict) or got.get("id") != args.get("id"):
                 raise ReadRefused("bad_answer")

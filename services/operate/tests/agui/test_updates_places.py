@@ -1,9 +1,7 @@
 """OPR-027 and OPR-004: a person sees a record in the live feed exactly when a tool call may read it. Both are asked
 here through their own front door, for each kind of scope and every pair of places.
 
-The two still have a rule of their own each (`agui/rights.py`, `toolapi/authorize.py`). The feed's is the stricter one: it
-knows nothing of a branch above a warehouse. Until both are on one tree this is skipped; then it is red until the feed
-asks the rule of the tool calls. The change is written out in PR #1013 and in its log."""
+There is one rule for places, that of the tool calls (`toolapi/authorize.py`); the feed asks it (`agui/rights.py`)."""
 from itertools import combinations
 from types import SimpleNamespace
 
@@ -11,9 +9,7 @@ import pytest
 
 from agui.rights import Record
 from test_updates_rights import BLUEPRINT, notice, person, rights_for, role
-from toolapi import generate_tool_api
-
-authorize = pytest.importorskip("toolapi.authorize", reason="the check of tool calls (OPR-004) is not on this tree yet")
+from toolapi import authorize, generate_tool_api
 
 LOCATIONS = [{"id": i, "kind": kind, **({"parent": parent} if parent else {})} for i, kind, parent in (
     ("riyadh", "branch", None), ("jeddah", "branch", None), ("riyadh_store", "warehouse", "riyadh"),

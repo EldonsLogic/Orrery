@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from privacy.fields import filter_result
-from search.service import _LOCATION_SCOPES, Scope, _scope
+from search.service import Scope, _scope
+from toolapi.authorize import AppliedPlan, RecordFacts, reads
 
 from .notifications import MAX_PARAM_CHARS, SURFACES, NameChanged, Notification
 from .outbox import APPROVAL_REQUESTED, ENTITIES, Target
@@ -29,13 +30,9 @@ from .ports import Principal
 
 
 @dataclass(frozen=True)
-class Record:
-    """Facts about one record, read with the platform's own access. Nothing of it is shown before `authorize` agreed."""
-    tenant_id: str
-    entity: str
-    id: str  # our own id, the one in the event's subject; never the engine's name for the record
-    owner: str = ""  # person id
-    places: tuple = ()  # the plan's location ids in all its location fields: both warehouses of a transfer
+class Record(RecordFacts):
+    """Facts about one record, read with the platform's own access. Nothing of it is shown before `authorize` agreed. `id`
+    is our own id, the one in the event's subject, never the engine's name for the record."""
     title_field: str = ""  # the Blueprint field the title comes from
     title: str = ""
     deleted: bool = False  # owner and places are the last ones it had; the title is not used
@@ -76,7 +73,8 @@ class FeedRights:
 
     def authorize(self, principal: Principal, n: Notification) -> frozenset | None:
         """The parts of the text this person may see of this record now, or None: not this record."""
-        tools = list(self._applied(principal.tenant_id).tools)
+        plan = self._applied(principal.tenant_id)
+        tools = list(plan.tools)
         tool, held = _reading(tools, n.entity), frozenset(principal.role_ids)
         scopes = {scope for role, scope in _readers(tool).items() if role in held}
         if len(scopes) != 1 or None in scopes:  # no role that reads it, a scope we cannot apply, or roles whose scopes
@@ -85,11 +83,11 @@ class FeedRights:
             return None
         removal = n.kind == "item_removed"
         record = self._read(principal.tenant_id, n.entity, n.ref_id, removal)
-        if record is None or not _inside(scopes.pop(), record, principal.subject):
+        if record is None or not _inside(plan, scopes.pop(), record, principal.subject):
             return None
         if removal:
             return frozenset()
-        shown = filter_result(tool, tuple(principal.role_ids), {record.title_field: record.title})
+        shown = filter_result(tool, tuple(principal.role_ids), {record.title_field: record.title}, tools)
         if not record.title or shown.get(record.title_field) != record.title:
             return frozenset()
         if n.params.get("name") != record.title[:MAX_PARAM_CHARS]:  # renamed since: the old name may say what this person
@@ -134,12 +132,7 @@ def _approvers(tools: list, entity: str) -> frozenset:
     return frozenset(r for b in blocks if isinstance(b, dict) for r in b.get("approver_roles") or () if isinstance(r, str))
 
 
-def _inside(scope: Scope, record: Record, person: str) -> bool:
-    """Each place of the record has to be one the role names itself. That is never more than the tool calls allow; their
-    rule (`toolapi/authorize.py`, OPR-004) also knows which branch a warehouse belongs to, and takes the place of this
-    one as soon as both are on one tree (ADR-0097 item 10)."""
-    if scope.type == "company":
-        return True
-    if scope.type == "own_records":
-        return bool(person) and record.owner == person
-    return scope.type in _LOCATION_SCOPES and bool(record.places) and set(record.places) <= set(scope.values)
+def _inside(plan: AppliedPlan, scope: Scope, record: Record, person: str) -> bool:
+    """The rule of the tool calls."""
+    facts = RecordFacts(record.tenant_id, record.entity, record.id, owner=record.owner, places=record.places)
+    return reads(plan, facts, {"type": scope.type, **({"values": list(scope.values)} if scope.values else {})}, person)

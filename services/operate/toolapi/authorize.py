@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from functools import cached_property, partial
+from types import SimpleNamespace
 from typing import Callable, Mapping, Protocol
 
 from .made_of import SHARED, Hidden, paid, rows_of, rules
@@ -354,3 +355,12 @@ class _Check:
         if tool["kind"] == "read" and not self.inside(tool["entity"], ids, scope):
             raise Denied("result_outside_scope", "not_found")
         return _visible(result, tool["output_schema"], frozenset(f"rows.{f}" for f in hidden) if listed else hidden)
+
+
+def reads(plan: AppliedPlan, facts: RecordFacts, scope: dict, user_id: str) -> bool:
+    """Is this record inside this scope of this person? The rule of the tool calls, for the live feed (`agui/rights.py`)."""
+    asked = SimpleNamespace(tenant_id=plan.tenant_id, user_id=user_id)
+    try:
+        return bool(user_id) and _Check(asked, plan, (), None).holds(facts, facts.entity, facts.id, _scope(scope))
+    except Exception:
+        return False  # a place the plan does not know, as for a call

@@ -38,6 +38,11 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 14:05Z: SEC-024, PR #997 merged at `e0029b57` after the approval for Eldon (6531389554) and our own read (6531406556). ADR-0087 stays Proposed. Owed before it is accepted: one Low (the way back is also a new invitation, line 97), the read of the text added after the first security review, and both founders' acceptance.
 - 14:05Z: ERP-025, PR #1121: the two points of review 6531389174 are written (both founders accepted reading only; the posted card is named). A short read of that commit follows.
 - 14:06Z: Eldon's five answers of 28 December (8152065685) go into Q-1016, Q-1017, Q-1019, Q-1020 and Q-1024 in their own small pull request.
+- 14:07Z: ERP-022, PR #1140: the fix-check at `937883c6` passed (Claude Sonnet 5.5, RULES 42 PASS; review 6531533938); the head is named to Eldon's side.
+- 14:10Z: PR #1141 (Eldon's five answers in the question rows) merged at `68707069`.
+- 14:11Z: ERP-025, PR #1121: new head `348aa5f6`; its fix-check runs (Claude Sonnet 5.5).
+- 14:12Z: ERP-025, PR #1121: the fix-check at `348aa5f6` passed (Claude Sonnet 5.5, RULES 42 PASS; review 6531599310); the head is named to Eldon's side.
+- 14:14Z: coordinator 356 hands over to 357 at the context limit. Two builders run on: BPL-033 (PR #1128, round 2) and PLT-028 (PR #1133 and its last part).
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

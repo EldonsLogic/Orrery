@@ -83,13 +83,15 @@ def outcomes(recs):
 
 
 @pytest.mark.parametrize("lookup", ["flag", "grant"])
-def test_a_source_that_never_answers_stops_its_agent_and_no_other(lookup, hang, caplog):
+def test_a_source_that_never_answers_stops_its_agent_and_for_one_tick_its_company(lookup, hang, caplog):
+    """The wait of the first day costs the company its other drafts of that tick (ADR-0064 item 10). After that the
+    agent is refused without a wait, and the other one works."""
     s, clock, events, _, ks = make()
     first, stuck, last = three(s)
     h = hang(ks, gateway_agent_id(stuck), lookup)
-    done, dropped = ("completed", ""), ("refused", "kill_switch_engaged")
+    done, dropped, withheld = ("completed", ""), ("refused", "kill_switch_engaged"), ("failed", "kill_switch_engaged")
     for day in range(3):
-        assert outcomes(in_time(at_day, s, clock, day)) == {first: done, stuck: dropped, last: done}
+        assert outcomes(in_time(at_day, s, clock, day)) == {first: done if day else withheld, stuck: dropped, last: done}
     told = of(events, "agent.run_refused")
     assert [(e["subject"], e["data"]["code"], e["data"]["detail"]) for e in told] == [(stuck, *NO_ANSWER)] * 3
     assert h.calls == 1 and len(ks._open) == 1, "one thread is stuck, however many slots came due"

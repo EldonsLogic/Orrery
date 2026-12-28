@@ -50,3 +50,29 @@ SEC-024:
 - A check of the round 17 text by a model that wrote none of it.
 - The coordinator updates Q-984 (24), (30)(a), (30)(f) and the Q-661 row, and records the Low 1 gap.
 - The human line-by-line pass and both founders' acceptance.
+
+## Round 18
+Tool and model: claude-code / claude-opus-5.5 (advisor, two calls). Text only; status stays Proposed.
+
+Closes the Medium and the two Lows of our own fix-check of round 17 (Claude Sonnet 5.6).
+- Medium: a drift run that does not finish now has an outcome, on the refusing side. It records no mismatch, moves no epoch, raises an alert and is retried. A new writer step, `record_drift_run`, keeps the signed time of the last finished run; `bootstrap_owner` writes the first one. Once that time is older than the drift limit (or missing, not verified, or ahead of database time), the company is denied and the writer accepts only closes, reconciliation steps, `bump_epoch` and `record_drift_run`, with an alert. The next run that finishes ends it, with no founder. No number for the drift limit is decided; it is an open point (P5) for the build part, and while none is set the company is denied. Every claim that rested on the drift interval now names the limit too. Cost: an outage of the drift check or of what it needs, or runs that keep overlapping honest writes, for longer than the limit, denies every company it covers; an apply receipt refused for this reason fences the company like any refused receipt.
+- Low (lines 36 and 97): a co-Owner restore that becomes `effective` leaves the earlier state as it was, freeze or none; rule 5 governs. Line 97 now also names the D22 lift case that line 36 had.
+- Low (item 13): a `refused` row (added, changed or deleted) is named as not caught. Section 6 now says, table by table, where ADR-0060 item 13 is met and where it is not: not for `applied_approval`, `applied_revision`, `tenant_blueprint_roles`, `founder_pin_set` between acceptances, or the records the section does not name. These gaps are open and not superseded.
+
+### Files touched (round 18)
+- docs/decisions/ADR-0087-regional-role-assignment-store-design.md, lines:
+  - 5 and 33: authors and the round 18 marker.
+  - 36 and 97: the restore Low.
+  - 168, 195, 209, 217 and 247: the Medium (168: the new `record_drift_run` step).
+  - 11, 136, 195, 205, 229, 247 and 259: the item 13 Low.
+  - 259: a company denied only for unfinished drift runs is not a Q-661 case.
+- docs/log/2026-12-28-partner-claude-code-sec-024-adr-0087-round-17.md: this part.
+
+### Decisions (round 18)
+No founder decision is written. Author additions: the outcome of a drift run that does not finish, and the item 13 list. Open: the number for the drift limit (P5).
+
+### Next step (round 18)
+SEC-024:
+- A fix-check of round 18 by the same reader.
+- The coordinator updates Q-984 (24), (30)(a), (30)(f), adds (30)(g) and updates the Q-661 row.
+- The human line-by-line pass and both founders' acceptance.

@@ -141,11 +141,18 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   the person that the engine owner must repair it); one unnamed held plan step refuses both doors for the whole site
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct
   deployment whose stored outcome is missing or unreadable is not counted by the undo's later-deployment check (on its
-  own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); the adapter's own `_report_ours` counts any applied `dep_rep_` row, the report
-  door's own ids included, so a plan can still change a report the report door made. Open between the founders: the
-  partner answered on 2026-12-27 that a later approved plan may replace such a change ("2. A", same link as in item 1);
-  the review of Eldon's side on #1115 (its M2) asks that the plan refuses. The next pull request of BPL-033 builds the
-  refusal and waits for the answer; the texts are English only until a screen shows them.
+  own type the type hold refuses; on another type, possible only for rows from before ADR-0161, nothing does); before the older-Mediums pull request the adapter's own `_report_ours` counted any applied `dep_rep_`
+  row, the report door's own ids included, so a plan could change a report the report door made; since that pull request it
+  counts only rows of the adapter's own id shape, so the plan refuses such a report, and does not make it again after a
+  person deleted it. Both founders decided that a plan refuses such a report for now: it stops and names the report.
+  Asked whether an approved plan may change a report somebody set up directly, with the recommended answer "not yet:
+  the plan refuses and names the report; later it may, once the approval screen says so first", the partner typed
+  on 2026-12-27 at about 23:56Z, verbatim, "answers are as recommended for all opened cards"
+  (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8133730399); asked on 2026-12-28 "May a plan refuse,
+  for now, to change a report someone set up by hand?", Eldon answered, verbatim, "Yes, refuse for now"
+  (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8151327313). No plan changes such a report today. A
+  plan may do so only after a later decision, once the approval screen says so first. The texts are English only until
+  a screen shows them.
 - After an engine upgrade that adds a field to the report record, every direct change and undo of an older report
   answers `report_changed` for good; the way out is a new report under a new name (runbook adapter-recovery-required).
 - Plan row BPL-033 (no new row).

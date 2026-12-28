@@ -54,6 +54,7 @@ from change_engine.guarded_apply.property_setter_engine import (
     execute_property_setter_deployment,
 )
 from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.guarded_apply.rollback_engine import adapter_made
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
 from change_engine.guarded_apply.policy_store import PolicyStore
@@ -934,7 +935,8 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
     is a gap of "*" too, and only its role ids count as
     allowed (fix round 1, Low 1: refused, never a retryable error). A role whose grant is withheld (its scope, or a hidden
     field the engine cannot keep from it) still counts as a reader (fail closed); `read_widens` judges a step that would
-    give such a role its first real read."""
+    give such a role its first real read. A grant is matched to an entity by the engine's type name (`entity_to_doctype`,
+    N1 of #1118): a grant on `widget_` reads the fields of `widget`, one engine type."""
     cfg = config if isinstance(config, dict) else {}
     entities = [e for e in cfg.get("entities") or [] if isinstance(e, dict)]
     roles = [r for r in cfg.get("roles") or [] if isinstance(r, dict)]
@@ -953,8 +955,12 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
                 todo.append(up)
         return seen
 
+    def engine_type(eid: Any) -> str | None:
+        return entity_to_doctype(eid) if isinstance(eid, str) and eid else None
+
     gaps: set[tuple[str, str, str]] = set()
     for ent in entities:
+        own_type = engine_type(ent.get("id"))
         for fld in ent.get("fields") or []:
             vis = fld.get("visibleToRoles") if isinstance(fld, dict) else None
             if not vis:
@@ -965,11 +971,12 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
             for role in roles:
                 if role.get("id") in allowed:
                     continue
-                perms = [p for p in role.get("permissions") or [] if isinstance(p, dict) and p.get("entity") == ent.get("id")]
+                perms = [p for p in role.get("permissions") or [] if isinstance(p, dict)
+                         and (p.get("entity") == ent.get("id") or (own_type and engine_type(p.get("entity")) == own_type))]
                 hides = [isinstance(p.get("hiddenFields"), list) and fld.get("id") in p["hiddenFields"] for p in perms]
                 if ent.get("id") in children:
-                    reads = {p.get("entity") for p in role.get("permissions") or [] if isinstance(p, dict)}
-                    if reads & held_by(ent.get("id")):
+                    reads = {engine_type(p.get("entity")) for p in role.get("permissions") or [] if isinstance(p, dict)}
+                    if (reads - {None}) & {engine_type(e) for e in held_by(ent.get("id"))}:
                         gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
                 elif not all(hides):
                     gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
@@ -1936,6 +1943,8 @@ class FrappeRuntimeBackend:
             if dep.is_target_in_recovery_required(tenant_id, doctype):
                 return ("blocked", "recovery_required")
             if getattr(f.db, "table_exists", None) and f.db.table_exists(doctype):
+                if defn.get("visibleToRoles") and self._native_unmaskable(f.get_meta(doctype), entity_id, str(defn.get("id"))):
+                    return ("blocked", "unsupported_value_type")
                 plan = dep.inspect_ddl_plan(doctype, frappe_field_def)
                 is_approved = plan.inspectable and plan.is_approved_additive_only
                 if (
@@ -1951,6 +1960,23 @@ class FrappeRuntimeBackend:
                     reason = "unique_or_index" if (defn.get("unique") or defn.get("indexed")) else "storage_not_additive"
                     return ("gated", reason)
         return None
+
+    @staticmethod
+    def _native_unmaskable(meta: Any, entity: str, field_id: str) -> bool:
+        """Fix round 1 (L4): True when a field with a `visibleToRoles` rule would share its data with a native field of
+        the type that sits on level 0 (its own name, or the contract's native field), or one the contract keeps on
+        another record. `_hidden_fields` never moves a native field, so every grant that hides such a field is withheld
+        whole, and while the field is put aside every role outside the rule loses its access to the type. A first-time
+        `field.add` of it is refused at plan (`inspect_step_plan`); a restore, an `entity.add` and a site that already
+        holds one are not (README, N4)."""
+        names = {getattr(d, "fieldname", None) for d in meta.fields}
+        natives = {field_id} & names
+        if (entity, field_id) in CONTRACT_NATIVE_FIELDS:
+            contract = CONTRACT_NATIVE_FIELDS[(entity, field_id)]
+            if contract is None or contract not in names:
+                return True
+            natives.add(contract)
+        return any(int(getattr(meta.get_field(n), "permlevel", 0) or 0) < 1 for n in natives)
 
     def _to_frappe_field_def(self, doctype: str, fieldname: str, defn: dict[str, Any]) -> dict[str, Any]:
         bp_type = defn.get("type", "string")
@@ -2087,8 +2113,10 @@ class FrappeRuntimeBackend:
     def _report_ours(self, f: Any, tenant_id: str, row: dict[str, Any]) -> bool:
         """BPL-033 slice 4: did this adapter make the report the engine holds under this name? Read on the engine, as
         `_adapter_placed` reads a field: the row is in the adapter's module and not standard, and an `APPLIED` audit row
-        of a report deployment (`dep_rep_`) for this site, on the report's type, names exactly the stored name. A report
-        made by hand, shipped with the engine, or held under another spelling is none of these. A failed read raises.
+        of a report deployment of this adapter (a `dep_rep_` id of the adapter's own shape, `adapter_made`) for this site,
+        on the report's type, names exactly the stored name. A report made by hand, shipped with the engine, held under
+        another spelling, or made by the direct report endpoint (its ids are never of that shape: it refuses them; #1115
+        M2) is none of these. A failed read raises.
         Not proven: a report of ours deleted and made again by hand in the adapter's module under the same name."""
         name = row.get("name")
         if not isinstance(name, str) or row.get("module") != "Change Engine" or row.get("is_standard") != "No":
@@ -2103,8 +2131,9 @@ class FrappeRuntimeBackend:
                 stored = json.loads(outcome_json or "null")
             except (TypeError, ValueError):
                 continue
-            if (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and status == "APPLIED"
-                    and site_id in read_ids and isinstance(stored, dict) and stored.get("report_name") == name):
+            if (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and adapter_made(deployment_id)
+                    and status == "APPLIED" and site_id in read_ids and isinstance(stored, dict)
+                    and stored.get("report_name") == name):
                 return True
         return False
 
@@ -2127,7 +2156,9 @@ class FrappeRuntimeBackend:
         - our report whose deciding row recorded nothing to compare (written before slice 5 A): `report_unverifiable`
           (the stricter reading, Q-960 and ADR-0161 are silent);
         - no report, while a deployment of the adapter names it: no code of ours deletes a report, so a person did:
-          `report_changed`, never made again. A name no adapter deployment ever named is a new report.
+          `report_changed`, never made again. The same when only a deployment of the direct report endpoint names it,
+          applied or undone (#1115 M2, the strict answer: `_named_by_direct_door`). A name no deployment ever named is
+          a new report.
         Read-only. A failed read is a side-effect-free `engine_unavailable`."""
         try:
             if row is None:
@@ -2135,7 +2166,9 @@ class FrappeRuntimeBackend:
                     raise LookupError("a read said no report for a report the engine holds")  # never taken for none
                 if not f.db.table_exists(self._AUDIT_TABLE):
                     return None
-                return "report_changed" if dep.report_named_by_adapter(tenant_id, rep_id) is not False else None
+                if dep.report_named_by_adapter(tenant_id, rep_id) is not False:
+                    return "report_changed"
+                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id) else None
             if not self._report_ours(f, tenant_id, row):
                 return "protected_subject"
             differs = dep.report_differs_from_last_write(tenant_id, row)
@@ -2147,6 +2180,26 @@ class FrappeRuntimeBackend:
             return None
         return "report_changed" if differs is True else "report_unverifiable"
 
+    @staticmethod
+    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str) -> bool:
+        """#1115 M2: does an `APPLIED` or `ROLLED_BACK` report deployment of this site that the adapter did not make (an
+        id not of the adapter's shape: the direct report endpoint's) name the report, compared with letter case and outer
+        spaces folded as `report_named_by_adapter` compares? Read newest first through `_report_rows_newest_first`, whose
+        rows carry no id: a row naming it that is not the adapter's is told by `report_named_by_adapter` having said no
+        (an adapter row is never `ROLLED_BACK`: the revert endpoint refuses its ids). A failed read raises; an
+        unreadable row raises only when no readable row names the report (never "no")."""
+        wanted, unreadable = rep_id.strip().casefold(), None
+        for _status, outcome in dep._report_rows_newest_first(tenant_id):
+            if isinstance(outcome, Exception):
+                unreadable = unreadable or outcome
+                continue
+            named = outcome.get("report_name") if isinstance(outcome, dict) else None
+            if isinstance(named, str) and named.strip().casefold() == wanted:
+                return True
+        if unreadable is not None:
+            raise unreadable
+        return False
+
     def _unfinished_switch(self, f: Any, dep: Any, tenant_id: str, row: dict[str, Any]) -> bool:
         """#1115 M3: is the report exactly what a held switch of ours (a `dep_rep_` row `PREPARED` or `RECOVERY_REQUIRED`
         whose stored outcome names it) meant to write (`written_report`, readers included)? Then the change since our
@@ -2157,7 +2210,7 @@ class FrappeRuntimeBackend:
                         (*read_ids, row.get("ref_doctype")))
         now = report_fingerprint({**row, "custom_role_readers": dep._custom_role_readers(row.get("name"))})
         for deployment_id, status, outcome_json, _site in rows or []:
-            if not (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_")
+            if not (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and adapter_made(deployment_id)
                     and status in ("PREPARED", "RECOVERY_REQUIRED")):
                 continue
             try:
@@ -2202,8 +2255,10 @@ class FrappeRuntimeBackend:
         """#1115 review of Eldon's side, M1: the `_report_write_refusal` of a `report.disable`, except that a report whose
         deciding row recorded no stamp may still be switched off when that row is our own unstamped switch
         (`switched_report`, `_switch_record_refusal`) and the report is still exactly what that switch left. It writes only
-        the `disabled` column and is never stamped (`stamp` in the disable branch). Only the disable asks this: every
-        other write still reads such a report as `report_unverifiable`. Read-only."""
+        the `disabled` column and is never stamped (`stamp` in the disable branch). Only the disable asks this: a plan's
+        upsert with an entity, the direct door and the deploy path still read such a report as `report_unverifiable`;
+        the put-back and the fix in place judge a report with no stamp by the old code's content instead
+        (`_legacy_refusal`; #1115 FC4). Read-only."""
         reason = self._report_write_refusal(f, dep, tenant_id, rep_id, row)
         if reason != "report_unverifiable" or row is None:
             return reason
@@ -4133,6 +4188,17 @@ class FrappeRuntimeBackend:
         if scope not in ("company", "own_records"):
             return {}  # branch, warehouse, department: withheld until record scoping on holders exists (ADR-0051)
         metas = {doctype: f.get_meta(doctype) for doctype in resolved}
+        for doctype, p in list(resolved.items()):
+            # N4 of #1118: a hide the engine adapter added for a quarantined field with a rule (`_quarantinedHides`,
+            # `_engine_role_step`) is dropped when the type no longer holds the field in any form: there is nothing to read,
+            # and an unplaced hide would withhold the whole grant for good. A hide the Blueprint wrote is never dropped.
+            soft = p.get("_quarantinedHides")
+            if isinstance(soft, list) and soft and isinstance(p.get("hiddenFields"), list):
+                names = {getattr(d, "fieldname", None) for d in metas[doctype].fields}
+                gone = {str(h) for h in soft if (p["entity"], str(h)) not in CONTRACT_NATIVE_FIELDS
+                        and str(h) not in names and _sanitize_custom_fieldname(str(h)) not in names}
+                if gone:
+                    resolved[doctype] = {**p, "hiddenFields": [h for h in p["hiddenFields"] if str(h) not in gone]}
         # BPL-068: the engine judges a child row on its parent's rules, never the child type's own (frappe 15.126.0
         # Document.get_permissions and has_child_permission), so a child grant cannot be enforced as written and
         # nothing hidden on a child can be hidden from a role that reads the parent. Fail closed: a grant on a table

@@ -1350,6 +1350,7 @@ class ChangeEngineAdapter:
                 entry["reasonCode"] = reason
             steps.append(entry)
         if self.frappe_backend is not None and forward:
+            self._refuse_aliases(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
@@ -1436,6 +1437,110 @@ class ChangeEngineAdapter:
                     items = defn.get(key) if isinstance(defn, dict) and isinstance(defn.get(key), list) else []
                     added |= {(entity_to_doctype(segs[1]), _sanitize_custom_fieldname(str(x.get("id"))))
                               for x in items if isinstance(x, dict)}
+
+    @staticmethod
+    def _quarantined_rules(site: SiteRecord, art_steps: list[dict[str, Any]] = (),
+                           with_retained: bool = True) -> list[tuple[str, str, set[str]]]:
+        """N4 of #1118: (entity id, field id, the role ids its `visibleToRoles` lists) for each field with a rule that is
+        quarantined: put aside on the site (`retained`, the field alone or its whole entity; left out with
+        `with_retained=False`), or quarantined by a step of this artifact (read from the site's record, else the step's
+        definition). Its column stays on the engine."""
+        found: list[tuple[str, str, set[str]]] = []
+
+        def add(eid: str, fld: Any) -> None:
+            vis = fld.get("visibleToRoles") if isinstance(fld, dict) else None
+            if vis and isinstance(fld.get("id"), str):
+                found.append((eid, fld["id"], {r for r in vis if isinstance(r, str)} if isinstance(vis, list) else set()))
+
+        def add_all(segs: list[str], defn: Any) -> None:
+            if len(segs) == 4 and segs[0] == "entities" and segs[2] == "fields":
+                add(segs[1], defn)
+            elif len(segs) == 2 and segs[0] == "entities" and isinstance(defn, dict):
+                for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
+                    add(segs[1], fld)
+
+        for pointer, held in site.retained.items() if with_retained else ():
+            if isinstance(held, dict) and held.get("state") == "quarantined":
+                add_all(_segs(pointer), held.get("definition"))
+        for step in art_steps:
+            if step.get("kind") in ("field.quarantine", "entity.quarantine"):
+                segs = _segs(step.get("pointer") or "")
+                defn = _walk(site.config, segs)
+                if defn is _MISSING:
+                    defn = (step.get("params") or {}).get("definition") if isinstance(step.get("params"), dict) else None
+                add_all(segs, defn)
+        return found
+
+    @staticmethod
+    def _engine_role_step(site: SiteRecord, step: dict[str, Any], rules: list[tuple[str, str, set[str]]]) -> dict[str, Any]:
+        """N4 of #1118: the `role.upsert` the engine is given: each grant also hides every quarantined field with a rule
+        (`_quarantined_rules`) on the same engine type that the role is not listed for, so a ruled column the engine keeps
+        is never read by a role kept from it, also once the Blueprint drops the hide with the field (BP-REF-001 asks it
+        to). A grant with no `hiddenFields` (or an empty value) counts as hiding nothing; any other value that is not a
+        list is left as it is (the engine backend withholds such a grant). The hides added are named in
+        `_quarantinedHides`, so the backend drops one whose field the type no longer holds (nothing to read; an unplaced
+        hide would withhold the grant). The record keeps the role as written. Any other step, or nothing to add: the
+        step itself. Used for readiness, the forward write, a rollback (the same path) and a compensation."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        defn = params.get("definition")
+        if step.get("kind") != "role.upsert" or not rules or not isinstance(defn, dict) \
+                or not isinstance(defn.get("permissions"), list):
+            return step
+        perms, changed = [], False
+        for perm in defn["permissions"]:
+            hidden = perm.get("hiddenFields") or [] if isinstance(perm, dict) else None
+            if isinstance(perm, dict) and isinstance(perm.get("entity"), str) and isinstance(hidden, list):
+                own = entity_to_doctype(perm["entity"])
+                extra = [f for e, f, allowed in rules if entity_to_doctype(e) == own and defn.get("id") not in allowed]
+                extra = [f for f in dict.fromkeys(extra) if f not in hidden]
+                if extra:
+                    perm = {**perm, "hiddenFields": [*hidden, *extra], "_quarantinedHides": extra}
+                    changed = True
+            perms.append(perm)
+        return {**step, "params": {**params, "definition": {**defn, "permissions": perms}}} if changed else step
+
+    @staticmethod
+    def _named_entities(step: dict[str, Any]) -> set[str]:
+        """N1 of #1118: the entity ids a step names: its `/entities/<id>` pointer, and every `entity` or `target` string in
+        its definition (a role's grants, a report's or a workflow's entity, a relation's target, inline ones included)."""
+        segs = _segs(step.get("pointer") or "")
+        out = {segs[1]} if len(segs) > 1 and segs[0] == "entities" else set()
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        todo, seen = [params.get("definition")], 0
+        while todo and seen < 10_000:  # bounded: a definition is a tree of plain values
+            node, seen = todo.pop(), seen + 1
+            if isinstance(node, dict):
+                out |= {v for k, v in node.items() if k in ("entity", "target") and isinstance(v, str) and v}
+                todo.extend(node.values())
+            elif isinstance(node, list):
+                todo.extend(node)
+        return out
+
+    def _refuse_aliases(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+                        trial: SiteRecord | None) -> None:
+        """N1 of #1118: on a forward run (with `_refuse_unenforced`), block as `definition_conflict` each step that names an
+        entity id whose engine type (`entity_to_doctype`) another id also names (`widget` and `widget_`, `customer_` and
+        `customer`): the engine holds one type for both, so a rule on one id would be judged without the grants on the
+        other. The ids are the site's entities, held or put aside (`retained`), the entities the artifact leaves, and the
+        ids its steps name. A pair the site already holds both of is not refused here (an older site is never stuck on
+        it, and can quarantine one of the two; `visibility_gaps` matches its grants by the engine's type). The same id
+        twice is no pair."""
+        def entity_ids(rec: SiteRecord | None) -> set[str]:
+            if rec is None:
+                return set()
+            out = {e["id"] for e in rec.config.get("entities") or [] if isinstance(e, dict) and isinstance(e.get("id"), str)}
+            return out | {segs[1] for segs in map(_segs, rec.retained) if len(segs) == 2 and segs[0] == "entities"}
+
+        held = entity_ids(site)
+        named = [self._named_entities(step) for step in art_steps]
+        by_type: dict[str, set[str]] = {}
+        for eid in held | entity_ids(trial) | set().union(*named):
+            by_type.setdefault(entity_to_doctype(eid), set()).add(eid)
+        for index, step in enumerate(art_steps):
+            if steps[index]["disposition"] not in ("ok", "gated"):
+                continue
+            if any(x not in held or y not in held for x in named[index] for y in by_type[entity_to_doctype(x)] - {x}):
+                steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
 
     def _gives_first_read(self, site: SiteRecord, role_id: str, defn: Any, fields: set[tuple[str, str]],
                           added: set[tuple[str, str]] = frozenset(), new_types: set[str] = frozenset()) -> bool:
@@ -2311,9 +2416,11 @@ class ChangeEngineAdapter:
         # BPL-033: a read-only readiness check of the engine site before the first step, so a site that cannot take the
         # artifact fails clean here (nothing ran, contract 5.6) instead of compensating after earlier steps committed.
         check_ready = getattr(self.frappe_backend, "check_ready", None) if self.frappe_backend is not None else None
+        rules = self._quarantined_rules(site, artifact["steps"])  # N4 of #1118: what each role write also hides
+        start_rules = self._quarantined_rules(site)  # fix round 1 (M1): put aside before this run, for a compensation
         if callable(check_ready):
             try:
-                check_ready(site.tenant_id, artifact["steps"])
+                check_ready(site.tenant_id, [self._engine_role_step(site, s, rules) for s in artifact["steps"]])
             except Exception as exc:
                 code = getattr(exc, "code", None)
                 details = getattr(exc, "details", None) if isinstance(code, str) else None  # the reason code, as on execute
@@ -2321,13 +2428,25 @@ class ChangeEngineAdapter:
                 finish("failed_clean", AdapterError(code if isinstance(code, str) else "engine_unavailable",
                                                     details if isinstance(details, dict) else None, stage="prepare").to_error())
                 return
+        # Medium 1 of the review of #1128: what each role reads on the engine before the first write (closed fields, and
+        # the types it holds rules on), so a compensation never leaves a role a closed field it could not read before.
+        # A read that fails raises: no step ran, so the run ends failed_clean, engine_unavailable (`_run`).
+        ruled = self._ruled_fields(site, artifact["steps"])
+        held_ids = {r["id"] for r in site.config.get("roles") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)}
+        named_ids = {segs[1] for s in artifact["steps"]
+                     if s["kind"].startswith("role.") and len(segs := _segs(s["pointer"])) == 2}
+        read_roles = sorted(held_ids | named_ids)
+        before_reads = self._closed_reads(site, read_roles, ruled)
+        # Round 2: an apply keeps that read with its intent; a rollback may also give back what the plan it undoes found.
+        intent = {"lockKey": lock_key, "operation": operation, "stepCount": len(artifact["steps"])}
+        if operation == "apply":
+            intent["closedReads"] = sorted(list(t) for t in before_reads[1]) if before_reads else []
+        undone, saved, kept, rb_reads = [], None, [], before_reads
+        if operation == "rollback" and before_reads is not None and counterpart is not None:
+            undone, saved = self._saved_reads(site.tenant_id, counterpart["artifactId"])
+            rb_reads = (before_reads[0], before_reads[1] | (saved or set()))
 
-        self.store.save_prepare_intent(
-            op_id,
-            site.tenant_id,
-            artifact["artifactId"],
-            {"lockKey": lock_key, "operation": operation, "stepCount": len(artifact["steps"])},
-        )
+        self.store.save_prepare_intent(op_id, site.tenant_id, artifact["artifactId"], intent)
         journal: list[dict[str, Any]] = []
         stages.append({"stage": "prepare", "status": "done"})
         failure: AdapterError | None = None
@@ -2360,7 +2479,8 @@ class ChangeEngineAdapter:
             try:
                 entry_j["legacyReport"] = self._legacy_report(site, step)  # slice 3: what compensation puts back
                 gone = self._report_gone(site, step)  # #1115 M2 (b): read before the step
-                self._exec(site, step, persist_storage=True, guard=guard, legacy_report=entry_j["legacyReport"])
+                self._exec(site, step, persist_storage=True, guard=guard, legacy_report=entry_j["legacyReport"],
+                           backend_step=self._rollback_role_step(site, step, rules, operation, rb_reads, ruled, kept))
             except _LeaseLost:
                 raise
             except Exception as exc:
@@ -2409,8 +2529,20 @@ class ChangeEngineAdapter:
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
 
         if failure:
-            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard)
+            self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, guard,
+                             start_rules, (before_reads, ruled, read_roles))
             return
+
+        # Round 2 of the fix of Medium 1 (#1128): a rollback that finished is read again, like a compensation; a role
+        # that now reads a closed field it read neither before the rollback nor before the plan stops it before finalize.
+        if operation == "rollback" and rb_reads is not None:
+            opened = self._closed_reads(site, read_roles, ruled)[1] - rb_reads[1]
+            if opened:
+                _LOGGER.error("rollback opened a closed field: tenant=%s reads=%s", site.tenant_id, sorted(opened))
+                site.state = "recovery_required"
+                stages.append({"stage": "finalize", "status": "failed"})
+                finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
+                return
 
         if self._take_fault("finalize"):
             site.state = "recovery_required"
@@ -2418,6 +2550,13 @@ class ChangeEngineAdapter:
             finish("recovery_required", AdapterError("recovery_required", stage="finalize").to_error())
             return
 
+        if operation == "apply":  # round 2: the read of this finished apply, for the rollback that undoes it
+            self.store.save_prepare_intent(op_id, site.tenant_id, artifact["artifactId"], {**intent, "finalized": True})
+        for undone_op, payload in undone:  # that read is spent: an apply of it again keeps its own
+            self.store.save_prepare_intent(undone_op, site.tenant_id, counterpart["artifactId"], {**payload, "undone": True})
+        if kept and saved is None:
+            _LOGGER.warning("rollback kept a closed field hidden, no saved read of the plan it undoes: tenant=%s fields=%s",
+                            site.tenant_id, sorted(set(kept)))
         if operation == "rollback":
             site.history.pop()
             site.applied = copy.deepcopy(site.history[-1]) if site.history else None
@@ -2484,8 +2623,20 @@ class ChangeEngineAdapter:
         comp_fault: bool,
         counterpart: dict[str, Any] | None,
         guard: Callable[[], None] | None = None,
+        start_rules: list[tuple[str, str, set[str]]] = (),
+        reads: tuple[Any, list[tuple[str, str, set[str], frozenset[str] | None]], list[str]] = (None, [], []),
     ) -> None:
         used: set[int] = set()
+        before_reads, ruled, read_roles = reads
+        # Fix round 1 (M1): the hides of every role the compensation writes on the engine. Its undo puts aside again what
+        # this run added (a restore of a ruled field, or a first-time add), so the list as the site is at each undo
+        # misses those fields: add the rules put aside before the run and the rules of the fields this run added (each
+        # executed `field.add` / `entity.add`, read as its quarantine while the field is still in the record).
+        added = [{**e["step"], "kind": e["step"]["kind"][:-4] + ".quarantine"} for e in journal
+                 if e["executed"] and e["step"]["kind"] in ("field.add", "entity.add")]
+        added_rules = self._quarantined_rules(site, added, with_retained=False)
+        comp_rules = [*start_rules, *added_rules]
+        rewritten: set[str] = set()
         try:
             for entry in reversed(journal):
                 if comp_fault:
@@ -2521,13 +2672,28 @@ class ChangeEngineAdapter:
                             **legacy, "entity": self.frappe_backend.NO_ENTITY_REPORT_TYPE}}}
                     # Fix round 2 (Eldon's change 2): the engine row must still be what the fix wrote (readers too),
                     # compared before the write and under the report engine's locks; a person's change since holds the run.
+                    if on_engine is None:  # N4 of #1118: the role the engine gets back hides the quarantined ruled fields
+                        on_engine = self._clamp_reads(
+                            self._engine_role_step(site, undo, [*comp_rules, *self._quarantined_rules(site)]),
+                            before_reads, ruled)
+                        if undo["kind"] == "role.upsert" and not record_only:
+                            rewritten.add(undo["pointer"])  # written on the engine just now, with those hides
                     self._exec(site, undo, persist_storage=not record_only, guard=guard, backend_step=on_engine,
                                legacy_report=entry["step"]["params"]["definition"] if legacy is not None else None)
                     status["status"] = "compensated"
                 else:
                     status["status"] = "failed"
+            self._rehide_added(site, added_rules, rewritten, guard, before_reads, ruled)
             if sha(self._export(site)) != pre_hash:
                 raise RuntimeError("compensated state differs from pre-apply export")
+            # Medium 1 of the review of #1128: read again; a closed field a role reads now and did not read before the
+            # run fails the compensation closed (recovery_required), whatever path opened it. With no step that took
+            # effect nothing on the engine changed, so a read that would fail there cannot strand the site.
+            if before_reads is not None and any(e["executed"] for e in journal):
+                opened = self._closed_reads(site, read_roles, ruled)[1] - before_reads[1]
+                if opened:
+                    _LOGGER.error("compensation opened a closed field: tenant=%s reads=%s", site.tenant_id, sorted(opened))
+                    raise RuntimeError("compensation opened a closed field")
         except _LeaseLost:
             raise
         except Exception:
@@ -2538,6 +2704,242 @@ class ChangeEngineAdapter:
 
         stages.append({"stage": "compensate", "status": "done"})
         finish("compensated", failure.to_error(), pre_hash)
+
+    def _rehide_added(self, site: SiteRecord, added_rules: list[tuple[str, str, set[str]]], rewritten: set[str],
+                      guard: Callable[[], None] | None, before_reads: Any = None,
+                      ruled: list[tuple[str, str, set[str], frozenset[str] | None]] = ()) -> None:
+        """Fix round 1 (M1, the run that fails before its role steps): a ruled field this run added is put aside again by
+        the compensation and its column stays on the engine, but a role the record holds that the compensation did not
+        write back was written before the field existed, so nothing on the engine hides it. Each such role with a grant
+        on the field's engine type that the rule does not list is written again on the engine alone (the record is not
+        changed), with the hides of `_engine_role_step`. A failed write fails the compensation closed."""
+        if self.frappe_backend is None or not added_rules:
+            return
+        for held in [r for r in site.config.get("roles") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]:
+            pointer = "/roles/" + held["id"].replace("~", "~0").replace("/", "~1")
+            grants = {entity_to_doctype(p["entity"]) for p in held.get("permissions") or []
+                      if isinstance(p, dict) and isinstance(p.get("entity"), str)}
+            if pointer in rewritten or not any(
+                    held["id"] not in allowed for e, _, allowed in added_rules if entity_to_doctype(e) in grants):
+                continue
+            step = {"seq": 0, "kind": "role.upsert", "pointer": pointer, "subject": {"kind": "role", "id": held["id"]},
+                    "params": {"definition": copy.deepcopy(held)}}
+            on_engine = self._engine_role_step(site, step, [*added_rules, *self._quarantined_rules(site)])
+            if on_engine is not step:
+                if guard is not None:
+                    guard()
+                self.frappe_backend.execute_step(site.tenant_id, self._clamp_reads(on_engine, before_reads, ruled))
+
+    @staticmethod
+    def _ruled_fields(site: SiteRecord, art_steps: list[dict[str, Any]] = ()
+                      ) -> list[tuple[str, str, set[str], frozenset[str] | None]]:
+        """Medium 1 of the review of #1128: every field with a `visibleToRoles` rule the site or this run can hold, live,
+        put aside (`retained`) or added by a step of the artifact, as (entity id, field id, the role ids the rule lists
+        (none for a rule that is not a list of ids), None, or for a field of an entity held as a child the entity ids that
+        hold it, up the child-table relations: a reader of a holder reads it)."""
+        ents: list[tuple[str, Any]] = []  # (entity id, entity definition)
+        flds: list[tuple[str, Any]] = []  # (entity id, field definition)
+        for e in site.config.get("entities") or []:
+            if isinstance(e, dict) and isinstance(e.get("id"), str):
+                ents.append((e["id"], e))
+        for pointer, held in site.retained.items():
+            segs = _segs(pointer)
+            if isinstance(held, dict) and segs[:1] == ["entities"] and len(segs) == 2:
+                ents.append((segs[1], held.get("definition")))
+            elif isinstance(held, dict) and segs[:1] == ["entities"] and len(segs) == 4 and segs[2] == "fields":
+                flds.append((segs[1], held.get("definition")))
+        for step in art_steps:
+            segs, defn = _segs(step.get("pointer") or ""), (step.get("params") or {}).get("definition")
+            if step.get("kind") == "entity.add" and len(segs) == 2:
+                ents.append((segs[1], defn))
+            elif step.get("kind") == "field.add" and len(segs) == 4:
+                flds.append((segs[1], defn))
+        holders: dict[str, set[str]] = {}
+        children: set[str] = set()
+        for eid, e in ents:
+            if not isinstance(e, dict):
+                continue
+            if e.get("kind") == "child":
+                children.add(eid)
+            for fld in e.get("fields") if isinstance(e.get("fields"), list) else []:
+                flds.append((eid, fld))
+            for rel in e.get("relations") if isinstance(e.get("relations"), list) else []:
+                if isinstance(rel, dict) and rel.get("kind") == "child_table" and isinstance(rel.get("target"), str):
+                    holders.setdefault(rel["target"], set()).add(eid)
+                    children.add(rel["target"])
+
+        def held_by(eid: str) -> frozenset[str]:
+            seen, todo = set(), [eid]
+            while todo:
+                for up in holders.get(todo.pop(), set()) - seen:
+                    seen.add(up)
+                    todo.append(up)
+            return frozenset(seen)
+
+        found: dict[tuple[str, str], tuple[str, str, set[str], frozenset[str] | None]] = {}
+        for eid, fld in flds:
+            vis = fld.get("visibleToRoles") if isinstance(fld, dict) else None
+            if vis and isinstance(fld.get("id"), str):
+                allowed = {r for r in vis if isinstance(r, str)} if isinstance(vis, list) else set()
+                found.setdefault((eid, fld["id"]), (eid, fld["id"], allowed, held_by(eid) if eid in children else None))
+        return list(found.values())
+
+    def _closed_reads(self, site: SiteRecord, role_ids: list[str],
+                      ruled: list[tuple[str, str, set[str], frozenset[str] | None]]
+                      ) -> tuple[set[tuple[str, str]], set[tuple[str, str, str]]] | None:
+        """Medium 1 of the review of #1128, read only: on the engine as it is now, the (role id, engine type) pairs where
+        the role holds a rule, and the (role id, entity, field) triples of each ruled field (`_ruled_fields`) a role
+        outside its rule reads: a rule of the role reads the level an engine field of it sits on (its own name, the
+        contract's native field, its `custom_` column; a child entity's own type included), or, for a field held as a
+        child, a holder's level 0. A type or
+        column the engine does not hold is read by nobody. None with no ruled field or no engine to read; an error is
+        raised, never "not read"."""
+        backend = self.frappe_backend
+        session = getattr(backend, "_site_session", None)
+        rule_rows = getattr(backend, "_rule_rows", None)
+        if not ruled or not callable(session) or not callable(rule_rows):
+            return None
+        from change_engine.adapter.mapping import CONTRACT_NATIVE_FIELDS, EngineNameError, engine_role_name
+
+        names: dict[str, str] = {}
+        for rid in role_ids:
+            try:
+                names[rid] = engine_role_name(rid)
+            except EngineNameError:
+                continue  # not a role the engine can hold
+        by_name = {v: k for k, v in names.items()}
+        typed: set[tuple[str, str]] = set()
+        closed: set[tuple[str, str, str]] = set()
+        with session(site.tenant_id) as (f, _):
+            cache: dict[str, Any] = {}
+
+            def reads_on(doctype: str) -> tuple[Any, dict[str, set[int]]] | None:
+                """(meta, {role id: the levels it reads}) on a type the engine holds, else None; each role with a rule
+                there is noted in `typed`."""
+                if doctype not in cache:
+                    db = f.db
+                    exists = db.table_exists(doctype) if hasattr(db, "table_exists") else db.exists("DocType", doctype)
+                    if not exists:
+                        cache[doctype] = None
+                    else:
+                        levels: dict[str, set[int]] = {}
+                        for row in rule_rows(f, doctype):
+                            rid = by_name.get(row["role"])
+                            if rid is not None:
+                                typed.add((rid, doctype))
+                                if row["read"]:
+                                    levels.setdefault(rid, set()).add(int(row["permlevel"]))
+                        cache[doctype] = (f.get_meta(doctype), levels)
+                return cache[doctype]
+
+            for rid in names:  # the types each role writes a grant on, so a type it holds no rule on is known
+                held = next((r for r in site.config.get("roles") or [] if isinstance(r, dict) and r.get("id") == rid), {})
+                for perm in held.get("permissions") if isinstance(held.get("permissions"), list) else []:
+                    if isinstance(perm, dict) and isinstance(perm.get("entity"), str):
+                        reads_on(entity_to_doctype(perm["entity"]))
+            for eid, fid, allowed, via in ruled:
+                outside = [rid for rid in names if rid not in allowed]
+                if not outside:
+                    continue
+                holding = [reads_on(entity_to_doctype(h)) for h in sorted(via or ())]
+                for rid in outside:
+                    if any(h is not None and 0 in h[1].get(rid, set()) for h in holding):
+                        closed.add((rid, eid, fid))
+                held_type = reads_on(entity_to_doctype(eid))  # a child entity's own type too, where a grant reads it
+                if held_type is None:
+                    continue
+                meta, levels = held_type
+                present = {d.fieldname for d in meta.fields if getattr(d, "fieldname", None)}
+                at = {int(getattr(meta.get_field(fn), "permlevel", 0) or 0)
+                      for fn in present & {fid, CONTRACT_NATIVE_FIELDS.get((eid, fid)), _sanitize_custom_fieldname(fid)}}
+                for rid in outside:
+                    if at & levels.get(rid, set()):
+                        closed.add((rid, eid, fid))
+        return typed, closed
+
+    def _rollback_role_step(self, site: SiteRecord, step: dict[str, Any], rules: list[tuple[str, str, set[str]]],
+                            operation: str, before: Any, ruled: list[tuple[str, str, set[str], frozenset[str] | None]],
+                            kept: list[tuple[str, str, str]]) -> dict[str, Any]:
+        """The step the engine is given on a forward run (`_engine_role_step`); on a rollback, also held to what each role
+        read right before the rollback or right before the plan it undoes (round 2 of the fix of Medium 1 of #1128): a
+        closed field it read at neither moment is hidden as well (noted in `kept`). A grant the plan took away comes back,
+        except on a type that holds a closed field as a child the role read at neither moment."""
+        out = self._engine_role_step(site, step, rules)
+        return self._clamp_reads(out, before, ruled, drop=False, kept=kept) if operation == "rollback" else out
+
+    def _saved_reads(self, tenant_id: str, artifact_id: str
+                     ) -> tuple[list[tuple[str, dict[str, Any]]], set[tuple[str, str, str]] | None]:
+        """Round 2 of the fix of Medium 1 of #1128: the closed fields each role read right before the apply of this
+        artifact that finished and is not yet undone, from its prepare intent (this tenant's only), with those intents.
+        Several (none expected): only what all of them found. None when there is none (an apply from before this
+        change) or a row does not read as written: the rollback then holds to the read right before it alone."""
+        chosen: list[tuple[str, dict[str, Any]]] = []
+        saved: set[tuple[str, str, str]] | None = None
+        for op, raw in self.store.prepare_intents(tenant_id, artifact_id):
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                return [], None
+            if not isinstance(payload, dict):
+                return [], None
+            if payload.get("finalized") is not True or payload.get("undone"):  # only an apply that finished is marked
+                continue
+            reads = payload.get("closedReads")
+            if not isinstance(reads, list) or not all(
+                    isinstance(r, list) and len(r) == 3 and all(isinstance(x, str) for x in r) for r in reads):
+                return [], None
+            got = {(r[0], r[1], r[2]) for r in reads}
+            saved = got if saved is None else saved & got
+            chosen.append((op, payload))
+        return chosen, saved
+
+    @staticmethod
+    def _clamp_reads(step: dict[str, Any], before: tuple[set[tuple[str, str]], set[tuple[str, str, str]]] | None,
+                     ruled: list[tuple[str, str, set[str], frozenset[str] | None]], drop: bool = True,
+                     kept: list[tuple[str, str, str]] | None = None) -> dict[str, Any]:
+        """Medium 1 of the review of #1128: the role a compensation gives the engine never reads a closed field it did not
+        read before the run. Per grant: on a type where the role held no rule before the run (the engine withheld the
+        grant, or it had none), the grant is left out, so the role again holds no rule there (this also covers a field
+        held as a child read through its holder); on a type where it held one, each ruled field there that the
+        role is outside of and did not read is hidden as well (named in `_quarantinedHides`, so a hide whose field the
+        type does not hold is dropped, never withholding the grant). A grant on a type that holds a closed field as a
+        child the role is outside of and did not read is left out too: a hide there cannot close it. `drop=False` (a
+        rollback) keeps every other grant; `kept` collects what each role is kept from (an added hide, a grant left out
+        for a child's field; a grant without read writes nothing on the engine anyway). Only the engine's step changes; the record
+        keeps the role as written. Any other step, or no reading taken before the run: the step itself."""
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        defn = params.get("definition")
+        if before is None or step.get("kind") != "role.upsert" or not isinstance(defn, dict) \
+                or not isinstance(defn.get("permissions"), list):
+            return step
+        typed, closed = before
+        rid, perms, changed = defn.get("id"), [], False
+        for perm in defn["permissions"]:
+            if not isinstance(perm, dict) or not isinstance(perm.get("entity"), str):
+                perms.append(perm)  # the engine backend refuses it: the compensation fails closed
+                continue
+            doctype = entity_to_doctype(perm["entity"])
+            through = [(rid, eid, fid) for eid, fid, allowed, via in ruled  # a hide here cannot close a child's field
+                       if via is not None and doctype in {entity_to_doctype(h) for h in via} and rid not in allowed
+                       and (rid, eid, fid) not in closed]
+            if (drop and (rid, doctype) not in typed) or through:
+                if kept is not None:
+                    kept.extend(through)
+                changed = True
+                continue
+            hidden = perm.get("hiddenFields") or []
+            if isinstance(hidden, list):
+                extra = [fid for eid, fid, allowed, _via in ruled if entity_to_doctype(eid) == doctype
+                         and rid not in allowed and (rid, eid, fid) not in closed and fid not in hidden]
+                extra = list(dict.fromkeys(extra))
+                if extra:
+                    if kept is not None:
+                        kept.extend((rid, perm["entity"], fid) for fid in extra)
+                    soft = perm.get("_quarantinedHides") if isinstance(perm.get("_quarantinedHides"), list) else []
+                    perm = {**perm, "hiddenFields": [*hidden, *extra], "_quarantinedHides": [*soft, *extra]}
+                    changed = True
+            perms.append(perm)
+        return {**step, "params": {**params, "definition": {**defn, "permissions": perms}}} if changed else step
 
     # ------------------------------------------------------------------ members
     def _op_sync_members(self, context, inp, site, audit):

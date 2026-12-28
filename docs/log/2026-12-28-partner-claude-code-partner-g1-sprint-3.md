@@ -87,6 +87,8 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 16:25Z: BPL-033, #1135: CORRECTION of the 15:55Z line: the fix-check at `07ba17d7` was written but not posted then. It is posted now (Claude Sonnet 5.5, effort high, review 6533219358): review PASS, RULES 42 PASS, one Low of wording in the run book.
 - 16:28Z: PLT-028, #1133: Eldon had answered Q-1025 on 2026-12-28 at 13:45Z ("Yes, let them in", comment 8152280834); the log and the question row had it as open. The sign-in window for either file is being built now (Claude Opus 5.5, effort high; code, tests, spec 4.6). #1133 and #1145 are named to Eldon's side after it.
 - 16:30Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the sign-in window of #1133, and naming #1135 and #1147 to Eldon's side when their tests are green.
+- 16:29Z: BPL-033, ERP-025: #1135 marked ready at `07ba17d7` (all checks green); #1135 and #1147 (`6ebbe989`, Tier 3) named to Eldon's side for their reads (comment 8156905676). `python-tests` of #1147 was still running then. The comment repeats that #1126 waits only for Eldon's own yes on its card, and asks his side to leave #1133 and #1145 until their heads stop moving.
+- 16:36Z: PLT-028: the row Q-1025 gets both founders' answers in a bookkeeping pull request; Eldon's read of #1133 confirms or refuses the detail he was not shown ("either file").
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

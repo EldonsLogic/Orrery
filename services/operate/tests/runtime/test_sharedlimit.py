@@ -46,10 +46,11 @@ def down(*_):
 
 def world(rules=USER2, servers=2, n=None, clock=None, **kw):
     """`n` servers (default: all of them) with one clock each, on one store that has run for a day. They ask it again
-    at once after a failure; the tests of the rest say how long it lasts."""
+    at once after a failure; the tests of the rest say how long it lasts. They give it five seconds to answer, so that a
+    slow machine is not taken for an outage; the tests of the time limit say a shorter time."""
     clock = clock or Clock()
     store = Switch(MemoryCounterStore(clock, DAY))
-    kw = {"sync_every_s": FAR, "rest_s": 0, **kw}
+    kw = {"sync_every_s": FAR, "rest_s": 0, "wait_s": 5.0, **kw}
     return [SharedRateLimiter(clock, store, servers, SECRET, rules, **kw) for _ in range(n or servers)], store, clock
 
 
@@ -112,7 +113,7 @@ def test_servers_with_their_own_clocks_share_one_count():
     """A monotonic clock starts anywhere on each machine, so no server's time is ever compared with another's."""
     clock = Clock()
     lims, store, _ = world(clock=clock)
-    other = SharedRateLimiter(Clock(9_000_000.0), store, 2, SECRET, USER2, sync_every_s=FAR)
+    other = SharedRateLimiter(Clock(9_000_000.0), store, 2, SECRET, USER2, sync_every_s=FAR, wait_s=5.0)
     assert admitted([lims[0], other], 6) == 2
 
 
@@ -172,7 +173,7 @@ def test_keys_hold_no_personal_data_and_need_the_secret():
     key = store.inner.calls[0][0][0].key
     lims[1].admit("turn", "acme-trading", "layla@acme.example")
     assert store.inner.calls[1][0][0].key == key  # every server finds the same counter
-    SharedRateLimiter(clock, store, 2, b"z" * 32, USER2).admit("turn", "acme-trading", "layla@acme.example")
+    SharedRateLimiter(clock, store, 2, b"z" * 32, USER2, wait_s=5.0).admit("turn", "acme-trading", "layla@acme.example")
     assert store.inner.calls[2][0][0].key != key  # a guessed id cannot be checked without the secret
     lims[0].admit("turn", "other-company", "layla@acme.example")
     assert not set(store.inner.calls[3][0][0].key.split(".")) & set(key.split("."))  # one person, two companies
@@ -456,7 +457,7 @@ def test_no_way_to_the_store_is_our_fault_and_not_too_fast():
 
 
 def test_an_answer_that_comes_too_late_is_counted_once():
-    lims, store, _ = world((RateRule("turn", "user", 60, 4),), wait_s=0.1)
+    lims, store, _ = world((RateRule("turn", "user", 60, 4),), wait_s=1.0)
     go, done = threading.Event(), threading.Event()
 
     def late(*a):
@@ -564,13 +565,15 @@ def test_one_call_tries_a_store_that_rests_and_all_return_when_it_answers(monkey
     assert admitted([lim], 5) == 5 and len(store.inner.calls) == before + 5
 
 
-def test_a_store_whose_try_fails_rests_again():
+def test_a_store_whose_try_fails_rests_again(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(sharedlimit, "time", SimpleNamespace(monotonic=lambda: now[0]))
     (lim, _), store, _ = world((RateRule("turn", "user", 60, 100),), rest_s=0.3)
     asked = []
     store.mode = lambda *_: (asked.append(1), down())
     admitted([lim], 10)
     assert len(asked) == REST_AFTER
-    time.sleep(0.3)
+    now[0] += 0.3
     admitted([lim], 10)
     assert len(asked) == REST_AFTER + 1
 
@@ -586,27 +589,75 @@ def test_failures_with_an_answer_between_them_do_not_make_it_rest():
         assert len(store.inner.calls) == before + 1
 
 
-def test_a_busy_tenant_does_not_make_a_store_rest_that_answers():
-    """Most of a burst finds no slot. The store answered others of it meanwhile, so it is not out."""
-    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), wait_s=1.0, rest_s=60)
-    other, gate, answered = lim._key(lim.rules[0], "t_b", "u_1"), threading.Event(), []
+class TestSaysWhen(threading.Condition):
+    """The wait for a slot ends without one when the test says so, not after `wait_s` on a real clock."""
+    __test__, over = False, False
 
-    def slow(windows, *a):
-        if windows[0].key != other:
-            if len(answered) >= 4:  # the last two hold both slots until the test is over
-                gate.wait(30)
-            time.sleep(0.02)
-            answered.append(1)
-        return store.inner.take(windows, *a)
-    store.mode = slow
-    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", "u_1")) for _ in range(40)]
+    def wait_for(self, predicate, timeout=None):
+        super().wait_for(lambda: predicate() or self.over)
+        return predicate()
+
+
+def until(true):
+    end = time.monotonic() + LONG
+    while not true() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert true()
+
+
+def test_a_busy_tenant_does_not_make_a_store_rest_that_answers():
+    """Two calls of a tenant get no answer and the rest of its burst finds no slot. Two calls are not enough to call the
+    store out, however many wait behind them: another tenant is still counted there. The test says when the burst gives
+    up and when the two fail, not a clock."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), rest_s=60)
+    store.mode = down
+    lim.admit("turn", "t_a", "u_1")
+    store.mode = None
+    lim.admit("turn", "t_a", "u_1")  # an answer ends the row, for the queue as well
+    lim._slots._changed, gate, held = TestSaysWhen(), threading.Event(), []
+
+    def fails(*_):
+        held.append(1)
+        gate.wait(LONG)
+        raise TimeoutError
+    store.mode = fails
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", "u_1"), daemon=True) for _ in range(40)]
     try:
         [t.start() for t in ts]
-        [t.join() for t in ts]
-        lim.admit("turn", "t_b", "u_1")
-        assert other in [windows[0].key for windows, _, _ in store.inner.calls]
+        until(lambda: len(held) == TENANT_WORKERS and sum(lim._slots._waiting.values()) == 40 - TENANT_WORKERS)
+        with lim._slots._changed:
+            lim._slots._changed.over = True
+            lim._slots._changed.notify_all()
+        until(lambda: sum(t.is_alive() for t in ts) <= TENANT_WORKERS)
     finally:
         gate.set()
+    [t.join(LONG) for t in ts]
+    before, store.mode = len(store.inner.calls), None
+    lim.admit("turn", "t_b", "u_1")
+    assert (len(held), len(store.inner.calls)) == (TENANT_WORKERS, before + 1)
+
+
+def test_calls_that_fail_while_others_are_answered_do_not_make_a_store_rest():
+    """Four calls of two tenants are on their way when a third tenant gets its answer; then they fail."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), rest_s=60)
+    gate, held = threading.Event(), []
+
+    def fails(*_):
+        held.append(1)
+        gate.wait(LONG)
+        raise TimeoutError
+    store.mode = fails
+    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", t, "u_1"), daemon=True) for t in ("t_a", "t_c") * 2]
+    try:
+        [t.start() for t in ts]
+        until(lambda: len(held) == 4 > REST_AFTER)
+        store.mode = None
+        lim.admit("turn", "t_b", "u_1")
+    finally:
+        gate.set()
+    [t.join(LONG) for t in ts]
+    lim.admit("turn", "t_b", "u_1")
+    assert len(store.inner.calls) == 2
 
 
 def _ends_with_a_store_that_hangs():
@@ -749,7 +800,7 @@ def test_the_hand_over_is_one_call_for_many_counters_of_a_tenant(monkeypatch):
 
 
 def test_a_busy_tenant_does_not_hold_up_the_hand_over_of_the_others():
-    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=0.1)
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=1.0)
     store.mode = down
     names = [f"t_{i}" for i in range(6)]
     assert all(admitted([lim], 1, "turn", t, "u_1") for t in names)
@@ -763,7 +814,7 @@ def test_a_busy_tenant_does_not_hold_up_the_hand_over_of_the_others():
 
 def test_one_call_that_times_out_does_not_end_the_hand_over_of_the_others():
     """A tenant whose call got its slot late, or takes too long, is passed over like a busy one."""
-    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=0.3)
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 6),), wait_s=1.0)
     store.mode = down
     assert all(admitted([lim], 1, "turn", f"t_{i}", "u_1") for i in range(6))
     first, gate = min(lim._owing), threading.Event()  # the pass goes by key
@@ -815,7 +866,7 @@ def test_a_server_that_alone_loses_the_store_adds_at_most_its_share():
     inner = MemoryCounterStore(clock, DAY)
     near, far = Switch(inner), Switch(inner)
     rules = (RateRule("turn", "user", 60, 6),)
-    one, two = (SharedRateLimiter(clock, s, 2, SECRET, rules, sync_every_s=FAR, rest_s=0) for s in (near, far))
+    one, two = (SharedRateLimiter(clock, s, 2, SECRET, rules, sync_every_s=FAR, rest_s=0, wait_s=5.0) for s in (near, far))
     far.mode = down
     assert (admitted([one], 9), admitted([two], 9)) == (6, 3)
     far.mode = None
@@ -828,7 +879,7 @@ def test_a_server_that_alone_loses_the_store_adds_at_most_its_share():
 def test_a_restarted_server_finds_its_counts_in_the_store():
     lims, store, clock = world()
     assert admitted(lims, 4) == 2
-    fresh = SharedRateLimiter(clock, store, 2, SECRET, USER2, sync_every_s=FAR)
+    fresh = SharedRateLimiter(clock, store, 2, SECRET, USER2, sync_every_s=FAR, wait_s=5.0)
     assert admitted([fresh], 4) == 0
 
 
@@ -846,7 +897,7 @@ def test_a_jumping_server_clock_does_not_change_the_shared_count(jump):
     clock = Clock()
     lims, store, _ = world(clock=clock)
     jumpy = Clock()
-    lim = SharedRateLimiter(jumpy, store, 2, SECRET, USER2, sync_every_s=FAR)
+    lim = SharedRateLimiter(jumpy, store, 2, SECRET, USER2, sync_every_s=FAR, wait_s=5.0)
     assert admitted([lim], 1) == 1
     jumpy.t += jump
     assert admitted([lim, lims[0]], 6) == 1

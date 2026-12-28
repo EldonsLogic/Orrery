@@ -206,6 +206,7 @@ class SharedRateLimiter(RateLimiter):
         self._closed, self._slots = False, _Slots()
         self._answered = -math.inf         # when the last usable answer came in time (`time.monotonic`, as all waiting)
         self._faults, self._rest_until = 0, 0.0  # calls in a row without a usable answer; none before this time
+        self._failed = math.inf            # when the last of them ended (inf: there is none)
         self._start()
         _COPIED.add(self)
 
@@ -345,9 +346,11 @@ class SharedRateLimiter(RateLimiter):
 
     def _no_answer(self, why: str, began: float) -> _Answer:
         with self._lock:
-            if self._answered < began:  # nobody got an answer meanwhile: not a queue, the store itself
-                self._faults += 1
-                self._rest_until = time.monotonic() + self.rest_s
+            # A failure counts when nobody got an answer meanwhile. "busy" is most often a tenant's own queue behind its
+            # two slots, so it starts no row, and of those that waited side by side only one goes on with it.
+            if self._answered < began and (why != "busy" or self._failed <= began):
+                self._faults, self._failed = self._faults + 1, time.monotonic()
+                self._rest_until = self._failed + self.rest_s
             if not 0 <= self._last - self._logged < LOG_EVERY_S:
                 self._logged = self._last
                 log.error("rate limit store not usable reason=%s servers=%d: this server counts alone", why,
@@ -367,7 +370,7 @@ class SharedRateLimiter(RateLimiter):
         now = time.monotonic()
         if fault is None and now - began <= self.wait_s:
             with self._lock:
-                self._answered, self._faults = now, 0
+                self._answered, self._faults, self._failed = now, 0, math.inf
         self._slots.give(tenant)
         future.set_exception(fault) if fault else future.set_result(reply)
 

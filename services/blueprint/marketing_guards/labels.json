@@ -1,0 +1,38 @@
+{
+  "en": {
+    "refusal.MKG-001": "You cannot open this segment or campaign with your role. If you need it, ask the owner to check your roles and who may see the segment.",
+    "refusal.MKG-002": "You cannot approve this campaign with your role. Ask a person who may see its segments, and whose role covers the whole company, to approve it.",
+    "refusal.MKG-003": "Your access could not be checked, so nothing was shown or approved. Try again. If it happens again, ask the owner to check your roles.",
+    "refusal.MKG-004": "The list of people is empty, damaged or out of date, so nothing was shown or approved. Make the list again. If it happens again, tell support.",
+    "refusal.MKG-005": "A segment of this campaign was changed after the list of recipients was made. Make the list again, check it, then approve.",
+    "refusal.MKG-006": "This message was not sent: {part} has a placeholder that cannot be filled. Remove it, or choose one from the list of placeholders, then send again.",
+    "refusal.MKG-007": "This message was not sent: its template could not be read. Open the template, save it again, then send.",
+    "refusal.MKG-008": "This email was not sent: the unsubscribe link and the sender's address cannot be read clearly on their background. Tell support, and send it again once the colours are corrected.",
+    "part.subject": "the subject line",
+    "part.preheader": "the preview line",
+    "part.text": "a text block",
+    "part.label": "the text of a button",
+    "part.href": "a link",
+    "part.alt": "the description of an image",
+    "part.plainText": "the plain-text version",
+    "part.other": "the template"
+  },
+  "ar": {
+    "refusal.MKG-001": "لا يتيح لك دورك فتح هذه الشريحة أو الحملة. إن كنت تحتاج إليها، فاطلب من المالك مراجعة أدوارك ومن يحق لهم رؤية الشريحة.",
+    "refusal.MKG-002": "لا يتيح لك دورك اعتماد هذه الحملة. اطلب اعتمادها من شخص يحق له رؤية شرائحها ويشمل دوره الشركة كلها.",
+    "refusal.MKG-003": "تعذّر التحقق من صلاحياتك، لذلك لم يُعرض شيء ولم يُعتمد شيء. حاول مرة أخرى. إذا تكرر ذلك، فاطلب من المالك مراجعة أدوارك.",
+    "refusal.MKG-004": "قائمة الأشخاص فارغة أو تالفة أو قديمة، لذلك لم يُعرض شيء ولم يُعتمد شيء. أنشئ القائمة من جديد. إذا تكرر ذلك، فأبلغ الدعم.",
+    "refusal.MKG-005": "تغيّرت شريحة في هذه الحملة بعد إعداد قائمة المستلمين. أنشئ القائمة من جديد وراجعها، ثم اعتمد الحملة.",
+    "refusal.MKG-006": "لم تُرسل هذه الرسالة: يوجد في {part} حقل متغيّر لا يمكن ملؤه. احذفه أو اختر حقلًا من قائمة الحقول المتغيّرة، ثم أرسلها مرة أخرى.",
+    "refusal.MKG-007": "لم تُرسل هذه الرسالة: تعذّرت قراءة قالبها. افتح القالب واحفظه من جديد، ثم أرسلها.",
+    "refusal.MKG-008": "لم يُرسل هذا البريد: رابط إلغاء الاشتراك وعنوان المُرسل غير واضحين على خلفيتهما. أبلغ الدعم، ثم أرسله مرة أخرى بعد تصحيح الألوان.",
+    "part.subject": "سطر الموضوع",
+    "part.preheader": "سطر المعاينة",
+    "part.text": "مقطع نصي",
+    "part.label": "نص زر",
+    "part.href": "رابط",
+    "part.alt": "وصف صورة",
+    "part.plainText": "النسخة النصية",
+    "part.other": "القالب"
+  }
+}

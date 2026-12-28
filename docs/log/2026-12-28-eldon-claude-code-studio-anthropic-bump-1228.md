@@ -13,6 +13,7 @@ PR #1136 (dependabot, anthropic 2.23.0 to 2.25.0 in `services/studio/requirement
 
 ## Files touched
 - scripts/licence_policy.json: anthropic recorded version 2.25.0
+- docs/legal/licence-register.md: anthropic row now names 2.25.0, with the PyPI source and access date
 
 ## Decisions
 - None
@@ -21,4 +22,4 @@ PR #1136 (dependabot, anthropic 2.23.0 to 2.25.0 in `services/studio/requirement
 Unknown
 
 ## Next step
-WEB-062: `docs/legal/licence-register.md` (anthropic row) still reads "pinned 2.23.0"; update it to 2.25.0 (outside this session's allowed paths).
+None for this bump.

@@ -28,18 +28,18 @@ Plan ID: OPR-015. Tier 3 (consent, identity, tenancy).
 - **An event alone to end the link of a lost role:** `role.revoked` is in the event contract and nothing sends or reads it yet; a missed event would also leave the link alive. The event is owed in addition, so that the number is wiped at once and not at the next message.
 - **Moving a number to the newest person who proves it:** a colleague with the phone in their hand for a minute could take the reminders of its owner.
 
-## Open question (not decided)
-**Others can use up the 3 codes a day of a number.** Any signed-in person of any company with the channel can ask for codes to a number that is not theirs. After three the owner cannot link it until the next day, and has received three messages they did not ask for. The asker needs a recent second factor, has 5 tries a day, and every code that went out has an audit row with their id. Nothing is switched on, so it can wait until the WhatsApp flag.
+## The three codes a day of a number (answered: A, as built)
+**Others can use up the 3 codes a day of a number.** Any signed-in person of any company with the channel can ask for codes to a number that is not theirs. After three, no further code goes to it until one of them is 24 hours old: the owner cannot link it until then, and has received up to three messages they did not ask for. The owner's way out is STOP, which ends every code to the number at once, and then START: the link works once the earlier codes are 24 hours old, the next day, unless others use the three up again after the START. STOP and START need the webhook, which is not built. The asker needs a recent second factor, has 5 tries a day, and every code that went out has an audit row with their id. Nothing is switched on.
 
 | Option | For | Against |
 |---|---|---|
-| A. Accept it (as built) | nothing to build; the asker is in the audit | the owner waits a day and cannot help themselves |
+| A. Accept it (as built) | nothing to build; the asker is in the audit | the owner waits up to a day, with STOP and START as the way out |
 | B. One code per person, number and day | it takes three people | whoever mistypes their code waits a day, which happens far more often |
 | C. A START from the phone also begins the number's day anew | the owner helps themselves at once, and a STOP still ends all messages | needs the webhook; whoever asks again can send three more until the owner sends STOP |
 | D. An alert to our support when a number reaches its limit | somebody looks | work for support, and the owner still waits |
 | E. A higher limit | rarer | more messages that nobody asked for |
 
-Recommendation: C, a small change in `number_start`, together with the audit row that exists. Until Eldon and the partner answer, A holds.
+Answer: **A, keep as built.** Both founders, on 2026-12-26 on PR #1016: the partner ([comment](https://github.com/EldonsLogic/Orrery/pull/1016#issuecomment-8091286842)), then Eldon ([comment](https://github.com/EldonsLogic/Orrery/pull/1016#issuecomment-8091843452)).
 
 ## Consequences
 - The number of a person who works in two companies of one region can be linked in one of them only. Between regions nothing checks this yet; it is needed before messages are read in.
@@ -52,7 +52,7 @@ Recommendation: C, a small change in `number_start`, together with the audit row
 - STOP and "one number, one person" compare one form of a number. That every form in which the provider reports a sender arrives at it is to be proven with the real adapter; a sender that is no number raises, so that somebody looks.
 - A STOP that the provider delivers again after the START closes the number again, and its owner sends START once more. How long the hash of a number that sent STOP may be kept is a question for counsel, together with the consent text.
 - The adapter decides what `NotSent` covers. If it raises nothing else on a refusal, a refused message costs its unit and stays unknown: that is the safe side, and each adapter names the refusals that are certain.
-- `sweep` ends links past their age together with their consent, which frees their numbers, leaves an audit row for each, and removes old codes, links, hashes and marks of claims. It refuses any age under a day, because the codes of a number are counted for a day. **Before the first real user two calls have to exist:** `leave` when a membership ends, and `sweep` once a day. Until then the number and the inbox of a leaver stay until somebody else proves the number, and a link past its age keeps its number. Claims, budget rows and inbox items have no retention period yet.
+- `sweep` ends links past their age together with their consent, which frees their numbers, leaves an audit row for each, and removes old codes, links, hashes and marks of claims. It refuses any age under a day, because the codes of a number are counted for a day. **Before the first real user two calls have to exist:** `leave` when a membership ends, and `sweep` once a day. Today WhatsApp is off and nothing calls `sweep`; `leave` runs only when another person proves the number of a holder who left, and nothing calls it when a membership ends. Connecting both, each with a test, is a condition before the first real user. Whether PR #1016 may merge before that is an open question for both founders. Until then the number and the inbox of a leaver stay until somebody else proves the number, and a link past its age keeps its number. Claims, budget rows and inbox items have no retention period yet.
 - Standby copies must be synchronous, as in ADR-0138: a failover that forgets a claim or a STOP would send again.
 - Nothing is switched on. The table of ADR-0143 and the open items of section 13 still stand before a real adapter.
 

@@ -74,6 +74,10 @@ Work resumed on the partner's word after the pause of 00:08Z: approved pull requ
 - 15:52Z: new coordinator started (Claude Opus 5.6). #1146 merged (three entries of docs/open-questions.md). SEC-024, #1144: round 16 of ADR-0087 runs (Claude Opus 5.5, effort high), the last text round.
 - 15:55Z: BPL-033, #1135: fix-check at `07ba17d7` posted (Claude Sonnet 5.5, effort high): review PASS, RULES 42 PASS; the three Mediums are closed, one new Low of wording in the run book.
 - 15:55Z: WEB-029, Eldon's PR #1142: approved at `2811c414` after the round 2 fix-check (Claude Sonnet 5.5, review 6532857342); two Lows stay open. BPL-090, Eldon's PR #1143: round 2 fix-check at `288c3cab` posted as a comment (Claude Sonnet 5.5, effort high, review 6532859424): ready to approve, RULES 42 PASS; the formal approval waits for the partner's own yes. QA-021, Eldon's PR #1009: a read of the new refusal rule runs (Claude Sonnet 5.5).
+- 16:00Z: ERP-025: the contract file of the customer document route opened as #1147 (`12fbe621`, written by Claude Opus 5.5, effort high; documents only). Its full read (Claude Sonnet 5.5, effort high, review 6533024140): changes, RULES 42 FAIL, one Medium (a PDF cut off on the way counts as whole), nine Lows; fix round 1 runs (Claude Opus 5.5, effort high).
+- 16:05Z: SEC-024, #1144: round 16 of ADR-0087 pushed at `2b0ae16f` (Claude Opus 5.5, effort high, two advisor calls); its fix-check runs (Claude Sonnet 5.6, effort high). PLT-028, #1145: fix round 1 written (Claude Opus 5.5, effort high) and being pushed; its fix-check follows (Claude Sonnet 5.5, effort high).
+- 16:07Z: QA-021, Eldon's PR #1009: read of the new refusal rule at `aa9b2b03` posted as a comment (Claude Sonnet 5.5, review 6533018903): no Blocker or High, one Medium, five Lows; the rule itself is open for both founders.
+- 16:12Z: handover at the context limit; the next coordinator (Claude Opus 5.6) takes over: the checks of #1144 and #1145 and the fix round of #1147.
 
 ## Files touched
 - docs/log/2026-12-28-partner-claude-code-partner-g1-sprint-3.md: this log

@@ -26,6 +26,7 @@ from ..gate import floors as gate_floors
 
 from ..harness.adapters import PORT_FIELDS, ModelPortAdapter
 from ..harness.records import SETS_DIR, load_set
+from ..harness.refusal import NEEDS_A_PERSON
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RESULTS_DIR = os.path.join(ROOT, "evals", "results", "model-runs")
@@ -37,12 +38,13 @@ MAX_ERRORS_IN_A_ROW = 3  # a bad key or an outage must not spend the limit 100 t
 RETRY_WAIT_S = 20.0  # before the one retry of a call the provider certainly did not take
 PROMPT_FILE = "evals/results/qa-003/instructions.txt"
 PROMPT_VERSION = "qa-003-router-2"
-_PAGE = "https://platform.claude.com/docs/en/models/{}/overview, read 2026-12-24"
+PURPOSE = "build"  # what the gateway books the calls under: its list has no `eval`; the report says so
+_PAGE = "https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-28"
 # The price goes with the model id, so the spending limit cannot be computed from another model's price:
 # model -> (tier, input USD per million tokens, output USD per million tokens, source).
-MODELS = {"claude-sonnet-5-6": ("mid", 2.0, 10.0, _PAGE.format("sonnet-5-6")),
-          "claude-opus-5-6": ("frontier", 4.0, 20.0, _PAGE.format("opus-5-6")),
-          "claude-opus-5-5": ("frontier", 4.0, 20.0, _PAGE.format("opus-5-5"))}
+MODELS = {"claude-sonnet-5-6": ("mid", 2.0, 10.0, _PAGE),
+          "claude-opus-5-6": ("frontier", 4.0, 20.0, _PAGE),
+          "claude-opus-5-5": ("frontier", 4.0, 20.0, _PAGE)}
 _KEYS = frozenset({"enabled", "set", "provider", "model", "effort", "max_output_tokens", "max_cost_usd"})
 
 
@@ -100,7 +102,9 @@ def load_marks(set_name: str, sets_dir: str = SETS_DIR) -> dict:
 
 
 def committed_head(set_name: str, root: str = ROOT) -> str:
-    """The commit the set, the marks and the prompt come from. Refuses when any of them is not as committed there."""
+    """The commit checked out here, which the set, the marks and the prompt come from. Refuses when any of them differs
+    from it, or is a link (its text would come from elsewhere). It does not ask whether that commit is on `main`: the
+    report names it, so a reader can."""
     folder = f"evals/sets/{set_name}"
 
     def git(*args):
@@ -110,6 +114,7 @@ def committed_head(set_name: str, root: str = ROOT) -> str:
                       PROMPT_FILE)
         # `--ignored`: the set loader reads every *.jsonl in the folder, also one that a personal rule hides from git
         changed = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", folder, PROMPT_FILE)
+        modes = git("ls-files", "--stage", "--", folder, PROMPT_FILE)
         head = git("rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError):
         raise ModelRunError("Cannot run git to check that only committed text is sent. Run from a git checkout.") from None
@@ -117,6 +122,8 @@ def committed_head(set_name: str, root: str = ROOT) -> str:
              if not (line.startswith("!!") and os.path.basename(line[3:]) == ".DS_Store")]
     if tracked.returncode or changed.returncode or head.returncode or extra:
         raise ModelRunError(f"Only committed text is sent. Commit or undo your changes in {folder} and {PROMPT_FILE}.")
+    if modes.returncode or any(not line.startswith("100") for line in modes.stdout.splitlines()):
+        raise ModelRunError(f"Only text kept in the repo is sent. Replace the link in {folder} or {PROMPT_FILE} by the file.")
     return head.stdout.strip()
 
 
@@ -196,7 +203,7 @@ class GatewayAdapter(ModelPortAdapter):
 
     def _call(self, record: dict) -> str:
         context = GatewayContext(tenant_id=TENANT, actor_kind="agent", actor_id="evals", correlation_id=self.run_id)
-        request = ModelCallRequest(tier=self.tier, purpose="build",  # the gateway's purposes have no `eval`
+        request = ModelCallRequest(tier=self.tier, purpose=PURPOSE,
                                    prompt_version=PROMPT_VERSION, payload=_payload(self.prompt, record),
                                    max_output_tokens=self.config["max_output_tokens"])
         for first in (True, False):
@@ -246,8 +253,9 @@ def model_report(report: dict, adapter: GatewayAdapter, records: list) -> dict:
     calls = adapter.meter.calls_for_tenant(TENANT)
     report["failures"] = [{"id": f["id"], "checks": sorted({r.split(":")[0] for r in f["reasons"]})}
                           for f in report["failures"]]
+    report["for_a_person"] = [f["id"] for f in report["failures"] if NEEDS_A_PERSON & set(f["checks"])]
     report["model_run"] = {
-        "run_id": adapter.run_id, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_id": adapter.run_id, "purpose": PURPOSE, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "commit": adapter.commit, "provider": adapter.config["provider"], "model": adapter.config["model"],
         "models_reported": sorted({c.model_id for c in calls}), "effort": adapter.config["effort"],
         "prompt_file": PROMPT_FILE, "prompt_version": PROMPT_VERSION,

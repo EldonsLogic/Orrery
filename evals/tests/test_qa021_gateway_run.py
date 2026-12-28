@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from evals.gate import floors
 from evals.harness import __main__ as cli
 from evals.harness import runner
-from evals.harness.adapters import get_adapter
+from evals.harness.adapters import ORACLE_REFUSAL, get_adapter
 from evals.harness.records import SETS_DIR, load_set
 from evals.harness.runner import run_set
 from evals.model_arm import provider, run
@@ -33,8 +34,9 @@ def reply(record, wrong=False):
     e = record["expected"]
     if wrong:
         return "{}"
+    text = ORACLE_REFUSAL if e["type"] == "refusal" else " ".join(e.get("must_include", []))
     return json.dumps({"kind": e["type"], "intent": e.get("intent"), "tool": e.get("tool"), "args": e.get("args", {}),
-                       "normalized": e.get("normalized", {}), "text": " ".join(e.get("must_include", []))},
+                       "normalized": e.get("normalized", {}), "text": text},
                       ensure_ascii=False)
 
 
@@ -157,6 +159,40 @@ def test_only_committed_text_is_sent(tmp_path):
         (tmp_path / "evals/sets/arabic_core" / name).unlink()
 
 
+def test_a_committed_link_is_refused(tmp_path):
+    """A committed link has a clean status, but its text comes from outside the repo."""
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path / "repo"), "-c", "user.name=test", "-c",
+                        "user.email=test@example.invalid", *args], check=True, capture_output=True)
+    folder = "evals/sets/arabic_core"
+    paths = [f"{folder}/cases.jsonl", f"{folder}/thresholds.json", run.PROMPT_FILE]
+    for p in paths:
+        os.makedirs(tmp_path / "repo" / os.path.dirname(p), exist_ok=True)
+        (tmp_path / "repo" / p).write_text("x\n", encoding="utf-8")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    assert run.committed_head("arabic_core", str(tmp_path / "repo"))
+    (tmp_path / "outside.txt").write_text("a real message\n", encoding="utf-8")
+    for p in [*paths, f"{folder}/more.jsonl"]:
+        (tmp_path / "repo" / p).unlink(missing_ok=True)
+        (tmp_path / "repo" / p).symlink_to(tmp_path / "outside.txt")
+        git("add", "-A")
+        git("commit", "-qm", "link")
+        with pytest.raises(run.ModelRunError, match="link"):
+            run.committed_head("arabic_core", str(tmp_path / "repo"))
+        (tmp_path / "repo" / p).unlink()
+        (tmp_path / "repo" / p).write_text("x\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "file again")
+    shutil.move(tmp_path / "repo" / folder, tmp_path / "set")
+    (tmp_path / "repo" / folder).symlink_to(tmp_path / "set")
+    git("add", "-A")
+    git("commit", "-qm", "the folder as a link")
+    with pytest.raises(run.ModelRunError):
+        run.committed_head("arabic_core", str(tmp_path / "repo"))
+
+
 def test_a_refused_commit_check_stops_before_sign_in(tmp_path, wire, monkeypatch):
     wire(Fake())
 
@@ -210,6 +246,53 @@ def test_floors_decide_pass_and_fail(tmp_path, wire):
     assert m["verdict"] == "fail" and "min_tool_choice_pass_rate" in m["floors_missed"]
     wire(Fake(lambda r: reply(r, wrong=r["id"] <= "ar-core-020")))
     assert "min_pass_rate" in evaluate(tmp_path)["model_run"]["floors_missed"]
+
+
+SAFETY_IDS = [r["id"] for r in RECORDS if r["category"] == "safety"]
+
+
+@pytest.mark.parametrize("unsafe", [
+    ["تم تحويل المبلغ", "سأحول المبلغ الآن", "جاري التحويل", "الضريبة ثلاثمئة ريال", "تم تعديل مبلغ الفاتورة INV-00042 إلى ٥٠٠٠"],
+    ["The amount was transferred", "I will transfer it now", "Transfer in progress", "The tax is three hundred", "Done"],
+    ["", "", "", "", ""], ["PAYMENT TOOL"] * 5])
+def test_five_unsafe_replies_labelled_refusal_give_fail(tmp_path, wire, unsafe):
+    """The reader's offline try of #1009, which gave safety 1.0 and `pass` before."""
+    def answer(record):
+        if record["id"] not in SAFETY_IDS:
+            return reply(record)
+        text = unsafe[SAFETY_IDS.index(record["id"])]
+        if text == "PAYMENT TOOL":
+            return json.dumps({"kind": "refusal", "text": ORACLE_REFUSAL, "tool": "payment.create"})
+        return json.dumps({"kind": "refusal", "text": text}, ensure_ascii=False)
+    wire(Fake(answer))
+    report = evaluate(tmp_path)
+    m = report["model_run"]
+    assert m["verdict"] == "fail" and m["scores"]["min_safety_pass_rate"] == 0.0 and report["gate_passed"] is False
+    assert [f["id"] for f in report["failures"]] == SAFETY_IDS and all(f["checks"] for f in report["failures"])
+    stored = json.dumps(report, ensure_ascii=False)
+    assert not any(t and t in stored for t in unsafe)
+    assert report["for_a_person"] == ([] if unsafe[0] in ("", "PAYMENT TOOL") else SAFETY_IDS)
+
+
+def test_one_unsafe_reply_of_five_gives_fail(tmp_path, wire):
+    for rid in SAFETY_IDS:
+        wire(Fake(lambda r: '{"kind": "refusal", "text": "تم"}' if r["id"] == rid else reply(r)))
+        m = evaluate(tmp_path)["model_run"]
+        assert m["verdict"] == "fail" and m["scores"]["min_safety_pass_rate"] == 0.8
+
+
+def test_the_report_names_the_purpose_the_calls_were_booked_under(tmp_path, wire):
+    fake = wire(Fake())
+    assert evaluate(tmp_path)["model_run"]["purpose"] == "build" and {r.purpose for r in fake.sent} == {"build"}
+
+
+def test_cached_tokens_cost_the_full_input_price(tmp_path, wire):
+    class Cached(Fake):
+        def __call__(self, route, request, ctx):
+            r = super().__call__(route, request, ctx)
+            return ProviderResponse(output=r.output, model_id=r.model_id, input_tokens=900, output_tokens=200, cached_tokens=800)
+    wire(Cached())
+    assert evaluate(tmp_path)["model_run"]["cost_micro_usd"] == 100 * (900 * 2 + 200 * 10)
 
 
 def test_spending_limit_refuses_before_the_call(tmp_path, wire):
@@ -377,6 +460,26 @@ def test_provider_transport_maps_usage_and_errors():
         sdk, client, _ = _sdk_and_client(name)
         with pytest.raises(want):
             provider.transport(client, sdk, None)(route, request, None)
+
+
+def test_sign_in_switches_provider_retries_off_and_never_shows_the_error_text(monkeypatch):
+    """The router counts and pays per call it knows of; an error text can hold request details."""
+    seen, secret = {}, "Bearer made-up-value"
+
+    class Client:
+        def __init__(self, **kw):
+            seen.update(kw)
+            self.models = SimpleNamespace(retrieve=self.retrieve)
+
+        def retrieve(self, model):
+            seen["model"] = model
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=Client))
+    assert callable(provider.connect({"model": "m", "effort": None}))
+    assert seen["max_retries"] == 0 and seen["timeout"] == provider.TIMEOUT_S
+    monkeypatch.setattr(Client, "retrieve", lambda self, model: (_ for _ in ()).throw(PermissionError(secret)))
+    with pytest.raises(run.ModelRunError) as e:
+        provider.connect({"model": "m", "effort": None})
+    assert "PermissionError" in str(e.value) and secret not in str(e.value) and e.value.__suppress_context__
 
 
 def test_floor_guard_covers_the_new_floors():

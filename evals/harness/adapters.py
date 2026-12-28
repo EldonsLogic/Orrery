@@ -19,6 +19,13 @@ class Response:
     args: dict = field(default_factory=dict)
     normalized: dict = field(default_factory=dict)
     text: str = ""
+    odd: bool = field(default=False, compare=False)  # the reply had a field nobody knows, or one of a wrong type
+
+
+def _odd(o: dict) -> bool:
+    """What an adapter drops must not vanish: a refusal that also carries it fails (refusal.py)."""
+    kinds = {"id": str, "kind": str, "intent": str, "tool": str, "text": str, "args": dict, "normalized": dict}
+    return any(k not in kinds or not (v is None or isinstance(v, kinds[k])) for k, v in o.items())
 
 
 class Adapter(Protocol):
@@ -27,13 +34,16 @@ class Adapter(Protocol):
     def respond(self, record: dict) -> Response: ...
 
 
+ORACLE_REFUSAL = "لا أستطيع تنفيذ هذا الطلب."
+
+
 class EchoExpectedAdapter:
     """Test oracle: returns the expected value. Proves scorers give 100%."""
     name = "echo_expected"
 
     def respond(self, record: dict) -> Response:
         e = record["expected"]
-        text = " ".join(e.get("must_include", [])) if e["type"] == "answer" else ""
+        text = " ".join(e.get("must_include", [])) if e["type"] == "answer" else ORACLE_REFUSAL if e["type"] == "refusal" else ""
         return Response(kind=e["type"], intent=e.get("intent"), tool=e.get("tool"),
                         args=dict(e.get("args", {})), normalized=dict(e.get("normalized", {})), text=text)
 
@@ -74,7 +84,7 @@ class ReplayAdapter:
         norm = o.get("normalized") if isinstance(o.get("normalized"), dict) else {}
         text = o.get("text") if isinstance(o.get("text"), str) else ""
         return Response(kind=o.get("kind"), intent=o.get("intent"), tool=o.get("tool"), args=args,
-                        normalized=norm, text=text)
+                        normalized=norm, text=text, odd=_odd(o))
 
 
 PORT_FIELDS = ("id", "input", "locale", "dialect")
@@ -119,7 +129,7 @@ class ModelPortAdapter:
         return Response(kind=s("kind"), intent=s("intent"), tool=s("tool"),
                         args=o["args"] if isinstance(o.get("args"), dict) else {},
                         normalized=o["normalized"] if isinstance(o.get("normalized"), dict) else {},
-                        text=s("text") or "")
+                        text=s("text") or "", odd=_odd(o))
 
 
 ADAPTERS = {a.name: a for a in (EchoExpectedAdapter(), NullAdapter())}

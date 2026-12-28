@@ -1,7 +1,8 @@
 """The facts of a UAE tax invoice on the Sales Invoice itself (CMP-046 slice 2, ADR-0142).
 
-Six fields state what Art. 59 needs and the engine does not hold; a seventh, hidden, records which
-answers code suggested. This module:
+Six fields state what Art. 59 needs and the engine does not hold, and a seventh whether the sale is
+under the profit margin scheme (ADR-0142 point 7); a hidden field records which answers code
+suggested. This module:
 
 * defines them, and installs them on every site (``install_fields``, from a patch that runs once per
   site at install or migration; run it again with ``run-patch --force`` after a failure);
@@ -9,7 +10,7 @@ answers code suggested. This module:
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
   answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
-  five are asked again when the customer changes or the invoice is an amendment. Who answered is
+  six are asked again when the customer changes or the invoice is an amendment. Who answered is
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
@@ -47,11 +48,18 @@ FLAG_FIELDS = {
     "raised_by_buyer": "custom_uae_raised_by_buyer",
     "agent_supply": "custom_uae_agent_supply",
     "implementing_state_supply": "custom_uae_implementing_state_supply",
+    # ADR-0142 point 7: Executive Regulation Art. 29(7) asks for an invoice without the VAT amount, which
+    # this layout always prints, so ``Yes`` is refused (``PROFIT_MARGIN_UNSUPPORTED``). The wording that
+    # article asks for is still a question for the UAE tax lawyer (ADR-0142 "Still to answer"). Last, so
+    # a record of who answered stored before it keeps its five letters in place (``_sources``).
+    "profit_margin_scheme": "custom_uae_profit_margin_scheme",
 }
+PROFIT_MARGIN_UNSUPPORTED = "uae_profit_margin_scheme_unsupported"
 ANSWER_FIELDS = (BUYER_REGISTERED_FIELD, *FLAG_FIELDS.values())
 ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # Hidden: one letter per answer, in ANSWER_FIELDS order. "c" code suggested the stored value,
-# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-". Read only
+# "p" a person gave or cleared it, "-" nobody answered. A record of one letter fewer was stored before
+# the profit margin answer and reads with "-" for it; anything else reads as all "-". Read only
 # from the stored invoice: the engine (15.131.0) keeps a value a client sends for a read-only field
 # (it resets only fields on a permission level the user lacks), so the value a save carries is
 # never read and is overwritten on every save (ADR-0142 point 1).
@@ -170,7 +178,7 @@ def registered_default(tax_id: Any, billing_in_uae: bool) -> str:
 
 
 def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool) -> dict[str, str]:
-    """The four special cases (ADR-0142 point 1). Every answer in doubt stays blank.
+    """The five special cases (ADR-0142 points 1 and 7). Every answer in doubt stays blank.
 
     * Reverse charge: ``No`` only when the buyer is answered not registered and both the billing
       and the delivery address are in the UAE. Between two UAE registrants it is ordinary trade for
@@ -178,6 +186,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
     * Implementing State: ``No`` only when both addresses are in the UAE (Art. 27(3), Art. 66).
     * Raised by the buyer, agent: ``No``; a Sales Invoice is the supplier's own, and the engine has
       no agent record for a sale.
+    * Profit margin scheme: ``No`` (point 7); a sale under it is the user's to state.
     """
     domestic = billing_in_uae and delivery_in_uae
     return {
@@ -185,6 +194,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
         FLAG_FIELDS["raised_by_buyer"]: "No",
         FLAG_FIELDS["agent_supply"]: "No",
         FLAG_FIELDS["implementing_state_supply"]: "No" if domestic else "",
+        FLAG_FIELDS["profit_margin_scheme"]: "No",
     }
 
 
@@ -210,6 +220,8 @@ def _set(doc: Any, field: str, value: str) -> None:
 def _sources(doc: Any) -> dict[str, str]:
     """The record of the stored invoice ``doc`` (the before-copy), never of the save itself."""
     raw = _raw(doc, SOURCE_FIELD)
+    if len(raw) == len(ANSWER_FIELDS) - 1:  # stored before the profit margin answer (ADR-0142 point 7)
+        raw += _NOBODY
     if len(raw) != len(ANSWER_FIELDS) or set(raw) - {_CODE, _PERSON, _NOBODY}:
         raw = _NOBODY * len(ANSWER_FIELDS)
     return dict(zip(ANSWER_FIELDS, raw))
@@ -221,7 +233,7 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     before = _before(doc)
     # The stored record only; a new invoice has none, and the value the save carries is ignored.
     source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
-    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all five again.
+    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all six again.
     restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
                or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
     tax_id = _get_attr_or_key(doc, "tax_id")
@@ -367,7 +379,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
     when unknown. Only a customer abroad (a stated country other than ``AE``) may be
     answered ``No`` with a VAT number on file; the page does not print that number as a TRN. A
     missing billing address, or one without a country, is not abroad: posting is refused and the
-    message asks for the address (ADR-0142 point 1)."""
+    message asks for the address (ADR-0142 point 1). A sale stated as under the profit margin scheme
+    is refused (point 7), here too: the stricter reading, as the fields lock after posting."""
     if not _has_fields(doc):
         return ["uae_invoice_facts_not_installed"]
     codes = []
@@ -391,6 +404,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
         codes.append("uae_buyer_country_needed")
     if missing_special_cases(doc):
         codes.append("uae_special_cases_missing")
+    if _answer(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
     return codes
 
 
@@ -608,7 +623,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PROFIT_MARGIN_UNSUPPORTED",
+           "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

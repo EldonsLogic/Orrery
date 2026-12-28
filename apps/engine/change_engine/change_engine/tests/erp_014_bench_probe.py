@@ -120,6 +120,7 @@ def _invoice(fr, c, case, lines):
         "custom_uae_supply_date": "2026-02-10", "custom_uae_buyer_vat_registered": "No",
         "custom_uae_reverse_charge": "No", "custom_uae_raised_by_buyer": "No",
         "custom_uae_agent_supply": "No", "custom_uae_implementing_state_supply": "No",
+        "custom_uae_profit_margin_scheme": "No",  # ADR-0142 point 7
         **({"apply_discount_on": "Net Total", "additional_discount_percentage": pct} if pct else {}),
         "taxes": [{"charge_type": "On Net Total", "account_head": c["vat_account"], "rate": c["vat"],
                    "description": f"VAT {c['vat']}%"}],

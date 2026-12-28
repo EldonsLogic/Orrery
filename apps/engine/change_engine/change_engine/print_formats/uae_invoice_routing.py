@@ -5,7 +5,7 @@ builds the layout's payload from the posted invoice and refuses, in the words of
 catalogue, whatever the layout needs and the record does not say. Nothing is assumed and no amount
 is computed here (ADR-0031):
 
-* the four special-case flags, the recipient's registration and the supply date come only from the
+* the five special-case flags (the fifth: the profit margin scheme, ADR-0142 point 7), the recipient's registration and the supply date come only from the
   invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;

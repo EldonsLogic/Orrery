@@ -1,7 +1,8 @@
 """Staff just-in-time support grants (ADR-0007 item 7; PLT-019 and SEC-008 build
 the screens). A staff member requests access to one tenant with a reason, scope
-and duration. An owner or admin of that tenant approves it, and can end it early,
-each with a single-use step-up ticket bound to that grant (SEC-026, ADR-0047 F2).
+and duration. An owner or admin of the whole company approves it; an owner or admin of
+any part of it can end it early. Each needs a single-use step-up ticket bound to that
+grant (SEC-026, ADR-0047 F2).
 The grant expires on its own. Staff never approve, and nobody approves a grant
 for themselves. Every step lands in the tenant-visible audit."""
 
@@ -14,7 +15,7 @@ from typing import Callable, Optional
 
 from .errors import IdentityError
 from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
-from .policy import is_owner_or_admin
+from .policy import is_company_owner_or_admin, is_owner_or_admin
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
 from .tokens import AccessClaims, check_live
 
@@ -169,7 +170,7 @@ class SupportGrantService:
             if (approver.subject in staff.linked_person_ids
                     or channels & staff.verified_channels):
                 raise IdentityError("IDN-041")
-            if not is_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
+            if not is_company_owner_or_admin(self.idn.caller_roles(approver, grant.tenant_id)):
                 raise IdentityError("IDN-040")
             self._spend(approver, step_up_ticket, APPROVE_ACTION, grant)
             # compare-and-set: only a still-PENDING grant can be approved, so a
@@ -197,7 +198,8 @@ class SupportGrantService:
 
     def revoke(self, caller: AccessClaims, grant_id: str,
                step_up_ticket: Optional[str] = None) -> None:
-        """A tenant owner or admin ends a grant early. `step_up_ticket` comes from
+        """An owner or admin of any part of the company ends a grant early: a stop, which only takes
+        access away, for good, and changes nothing else. `step_up_ticket` comes from
         `MfaService.step_up_for(caller, code, REVOKE_ACTION, grant_id,
         support_grant_digest(grant))` and is spent once, after the role checks; an
         approval ticket, or any missing, reused or expired one, is IDN-065."""

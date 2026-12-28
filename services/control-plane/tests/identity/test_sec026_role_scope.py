@@ -8,8 +8,9 @@ from test_plt034 import code
 from test_sec026_caller_checks import s  # noqa: F401  (a fixture)
 from test_sec026_caller_checks import ACTS, ENDING, binding, members, pay, refused, run, unspent
 
-from identity import MembershipStatus
+from identity import GrantStatus, MembershipStatus
 from identity.service import MFA_FOR_ALL_ACTION, tenant_mfa_digest
+from identity.support import APPROVE_ACTION, REVOKE_ACTION, SupportGrantService, support_grant_digest
 
 NOT_COMPANY = ["branch", "warehouse", "department", "own_records", "assigned_records", "Company", "", None]
 
@@ -112,3 +113,62 @@ def test_mfa_for_all_ends_every_session_so_it_takes_an_owner_of_the_whole_compan
     t = s.put_ticket(c, *b)
     assert code(lambda: s.idn.set_tenant_mfa_for_all(c, "t-a", True, t)) == "IDN-015"
     assert members(s) == before and s.repo.get_tenant("t-a").mfa_for_all is False and unspent(s, c, t, b)
+
+
+# --- support visits: letting one in takes the whole company, ending one does not ------------------------------------
+@pytest.fixture
+def visit(s):  # noqa: F811
+    s.support = SupportGrantService(s.idn, step_up=s.mfa.svc.redeem_step_up)
+    s.gid = s.support.request(s.staff_claims(), "t-a", "Customer ticket 12", frozenset({"read:invoices"}), 3600)
+    return s
+
+
+def ticket_for(w, c, action):
+    return w.put_ticket(c, action, w.gid, support_grant_digest(w.repo.get_grant(w.gid)))
+
+
+def let_in(w):
+    c = w.claims("p-owner")
+    w.support.approve(c, w.gid, ticket_for(w, c, APPROVE_ACTION))
+
+
+@pytest.mark.parametrize("role", [ADMIN, OWNER], ids=["admin", "owner"])
+@pytest.mark.parametrize("scope", NOT_COMPANY)
+def test_a_role_for_a_part_of_the_company_lets_no_support_in(visit, role, scope):
+    hold(visit, "p-admin", scoped(role, scope), scoped(SALES, "company"))
+    c, before = visit.claims("p-admin"), visit.repo.get_grant(visit.gid)
+    t = ticket_for(visit, c, APPROVE_ACTION)
+    assert code(lambda: visit.support.approve(c, visit.gid, t)) == "IDN-040"
+    assert visit.repo.get_grant(visit.gid) == before and before.status is GrantStatus.PENDING
+    assert unspent(visit, c, t, (APPROVE_ACTION, visit.gid, support_grant_digest(before)))
+    assert code(lambda: visit.support.check_access(visit.staff_claims(), visit.gid, "t-a", "read:invoices")) == "IDN-042"
+
+
+@pytest.mark.parametrize("who", ["p-owner", "p-admin"])
+def test_an_owner_or_admin_of_the_whole_company_lets_support_in(visit, who):
+    c = visit.claims(who)
+    visit.support.approve(c, visit.gid, ticket_for(visit, c, APPROVE_ACTION))
+    visit.support.check_access(visit.staff_claims(), visit.gid, "t-a", "read:invoices")
+
+
+@pytest.mark.parametrize("role", [ADMIN, OWNER], ids=["admin", "owner"])
+@pytest.mark.parametrize("scope", ["company", *NOT_COMPANY])
+@pytest.mark.parametrize("live", [True, False], ids=["a visit", "a request"])
+def test_an_admin_of_any_part_ends_a_visit_and_changes_nothing_else(visit, role, scope, live):
+    if live:
+        let_in(visit)
+    hold(visit, "p-admin", scoped(role, scope))
+    c, before, people = visit.claims("p-admin"), visit.repo.get_grant(visit.gid), members(visit)
+    assert code(lambda: visit.support.revoke(c, visit.gid)) == "IDN-065"  # the code is still asked for
+    visit.support.revoke(c, visit.gid, ticket_for(visit, c, REVOKE_ACTION))
+    assert visit.repo.get_grant(visit.gid) == dataclasses.replace(before, status=GrantStatus.REVOKED)
+    assert members(visit) == people and visit.audit.events()[-1].subject == "p-admin"
+    owner = visit.claims("p-owner")  # an ended visit does not come back
+    assert code(lambda: visit.support.approve(owner, visit.gid, ticket_for(visit, owner, APPROVE_ACTION))) == "IDN-042"
+
+
+def test_somebody_who_is_neither_owner_nor_admin_ends_no_visit(visit):
+    let_in(visit)
+    c = visit.claims("p-acct")
+    assert code(lambda: visit.support.revoke(c, visit.gid, ticket_for(visit, c, REVOKE_ACTION))) == "IDN-040"
+    assert visit.repo.get_grant(visit.gid).status is GrantStatus.APPROVED

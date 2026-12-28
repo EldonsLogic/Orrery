@@ -215,11 +215,17 @@ refused before all of this (`report_plan_only`, ADR-0161), also under a name a p
 The adapter's own report steps keep their own check (`_report_ours`).
 **Readers and who** (BPL-033 slice E, #1120 points 1, 4 and 5). The endpoint refuses a call whose `roles` are left out,
 empty or blank, for a new report and for a change (`invalid_report_definition`, before any lock): the definition's
-default is "All" and the engine opens a report with no reader to everyone. An explicit "All" is still taken. What
+default is "All" and the engine opens a report with no reader to everyone. Slice F: "All", "Guest", a name with
+blanks around it, an empty or a doubled name is refused the same way; fix round (M2 of the slice F read): so are
+"Desk User", "Administrator", a hidden character in a name, and, under the locks before any intent, a name the engine
+holds no role for under exactly that name (`missing_roles`: the stored name read back and compared exactly; a failed
+read refuses, `engine_unavailable`), each named in the answer. An undo that puts back such readers, or none, says so
+(`open_to_everyone`), also in a held answer, its hold row and a repeat once its restore landed. What
 either door stores names the engine session's signed-in user: `requested_by` (the call: its intent row, whose outcome is
 the held answer with that user until the final one replaces it, so a crash, a discarded session or a lost final record
 still says who; then applied, failed clean or held), `revert_started_by` (an undo's hold), `reverted_by` (a finished
-undo, which keeps `requested_by`) and `failed_revert` (a try given back). No answer and no replay shows them. Whether
+undo, which keeps `requested_by` and the failed lines), `failed_revert` and up to four `earlier_failed_reverts` (tries
+given back; slice F). No answer and no replay shows them. Whether
 that user is the person or a service account depends on how the gateway signs in to the engine (UNVERIFIED here). A
 plan's report step on a record type held for recovery, the legacy fix in place too, is blocked at plan
 (`recovery_required`), and readiness refuses it before step 1 (`failed_clean`, site `ready`), as for `field.add`.
@@ -413,7 +419,8 @@ for it: it puts back what the record held before.
   that gives nothing new, but a role step is refused when it would give that role its first real read of the field or a
   wider one (fix round 1, M1, `read_widens`): its scope reaches further (a branch, warehouse or department limit reads
   nothing, own records some, the company all), a hidden field goes away, a grant on the field's entity or one holding it
-  gains `read`, or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
+  gains `read`, `create`, `update`, `delete` or `export` (by the engine's type name; slice F, Low 1 of #1118: a role that
+  already reads such a field gets no write or export of it either), or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
   would give the role a read of the field it does not have today (`role_gives_first_read`, read only at plan: a hidden
   field that had no place on the type withholds the grant until the field is added). That question reads the engine as it
   is before the plan, so what an earlier step of the same plan adds is taken as already there (fix round 2, M1 and Low 4,
@@ -493,14 +500,20 @@ rule, R a role that reads its type, H a field with no rule.
   `_quarantinedHides`, so a hide whose field the type does not hold is dropped). After the compensation the same read is
   taken again; a role that now reads such a field it did not read before ends the compensation `recovery_required`
   (runbook `adapter-recovery-required.md`), whatever opened it. Reads a role can lose in a compensation, named here
-  (never silent): a field put aside before the run that the role still read (a site written before N4) is hidden from
+  and, when one is lost, in a log warning `compensation left a role without a read it had before the run` with the
+  tenant, each (role id, entity id, field id) read and each (role id, engine type) rule lost, ids only, never a value
+  (taken from the read after, so only when a step took effect; no contract field carries it): a field put aside
+  before the run that the role still read (a site written before N4) is hidden from
   it, as above; an added hide that cannot be placed (a ruled field on a native level 0 field, or one the contract keeps
   on another record) withholds the role's whole grant on that type, as the bullet below says. A grant left out loses
   nothing: the role held no rule on that type before the run. A ruled field of an entity of kind child is judged on its
   own engine type and through the level 0 of every entity holding it (this backend writes no child table); a hide on a
   holder cannot close such a field, so a grant on a holder type is left out when the role is outside the child field's
   rule and did not read it. With no step that took effect the read after is not taken (nothing on the engine changed).
-  Not covered: a role made by hand in the engine is not read (below).
+  Not covered: a role made by hand in the engine is not read (below). Not fail closed (L4 of the read of #1128): the
+  read is taken only through the runtime backend's `_site_session` and `_rule_rows`; a backend without either (none
+  today; a rename would do it) takes no read, so no compensation or rollback is held to one and nothing is logged. The
+  tests of this fix break when either name goes; making that case refuse the run is a follow-up.
 - Closed (round 2 of the same fix): after a rollback a role reads a closed field (a ruled field outside its rule) only
   if it read it on the engine right before the rollback, or right before the plan the rollback undoes; a rollback gives
   back what was there, never more. On the older site of the review (`mgr` hides only `later`, which the type lacks, so it
@@ -512,7 +525,8 @@ rule, R a role that reads its type, H a field with no rule.
   rollback marks it `undone` when it finishes, so an apply of the same artifact again keeps its own; a replay saves
   nothing new; several, none expected: only what all of them found). Each role step of the rollback is given to the
   engine with the hide of every ruled field outside its rule that the role read at neither moment
-  (`_rollback_role_step`; no other grant is left out, so a grant the plan took away comes back, and a grant the engine
+  (`_rollback_role_step`; no grant is left out but one on a type that holds a child entity's ruled field the role
+  read at neither moment, so a grant the plan took away comes back, and a grant the engine
   withheld before can be given with those hides: `mgr` above then reads `customer` without `secret`, as the record
   grants; "never more" is about closed fields), and a read before
   finalize ends the rollback `recovery_required` (stage `finalize`, the log line `rollback opened a closed field`; runbook)

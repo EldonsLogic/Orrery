@@ -985,6 +985,7 @@ def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
 
 _RETRY_CODES = frozenset({"engine_unavailable", "timeout", "concurrent_change", "site_not_ready"})  # engine RETRYABLE
 _REACH = {"own_records": 1, "company": 2}  # `_role_grants`: every other scope withholds every grant (reach 0)
+_OPENING_ACTIONS = ("read", "create", "update", "delete", "export")  # what reads, writes or carries a field away
 
 
 def read_widens(before: Any, after: Any, config: Any, entities: set[str]) -> bool:
@@ -994,7 +995,9 @@ def read_widens(before: Any, after: Any, config: Any, entities: set[str]) -> boo
     department or missing scope reads nothing, own records some, the company all), when a (entity, hidden field) pair
     goes away (a hidden field the engine cannot keep from the role withholds its grant, and one held in a table field
     withholds every grant that embeds that table: `_role_grants`), when a grant on one of `entities` (the entities whose
-    fields the role reads outside their rule) or on an entity holding one of them gains `read`, or when a grant on a
+    fields the role reads outside their rule) or on an entity holding one of them gains `read`, `create`, `update`,
+    `delete` or `export` (slice F, Low 1 of #1118: on an older site a role that reads such a field gets no write or
+    export of it either; compared by the engine's type name, so `widget_` is `widget`), or when a grant on a
     child entity goes away (a grant on a table type withholds the grants that embed it). Adding hidden fields, taking
     actions away, narrowing the scope and a grant on an unrelated entity give nothing. Not a dict: nothing is known, so
     it widens (fail closed)."""
@@ -1019,15 +1022,19 @@ def read_widens(before: Any, after: Any, config: Any, entities: set[str]) -> boo
         return {(str(p.get("entity")), str(h)) for p in _items(r.get("permissions"))
                 for h in (p.get("hiddenFields") if isinstance(p.get("hiddenFields"), list) else [])}
 
-    def reading(r: dict[str, Any]) -> set[str]:
-        return {str(p.get("entity")) for p in _items(r.get("permissions"))
-                if isinstance(p.get("actions"), list) and "read" in p["actions"]}
+    def engine_type(entity: Any) -> str:
+        return entity_to_doctype(entity) if isinstance(entity, str) and entity else str(entity)
+
+    def opening(r: dict[str, Any]) -> set[tuple[str, str]]:  # slice F (Low 1 of #1118): what the role may do, by type
+        return {(engine_type(p.get("entity")), a) for p in _items(r.get("permissions"))
+                for a in (p.get("actions") if isinstance(p.get("actions"), list) else []) if a in _OPENING_ACTIONS}
 
     def granted(r: dict[str, Any]) -> set[str]:
         return {str(p.get("entity")) for p in _items(r.get("permissions"))}
 
     return (reach(after) > reach(before) or not hidden(before) <= hidden(after)
-            or bool((reading(after) - reading(before)) & relevant) or bool((granted(before) - granted(after)) & children))
+            or bool({t for t, _ in opening(after) - opening(before)} & {engine_type(e) for e in relevant})
+            or bool((granted(before) - granted(after)) & children))
 
 
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,

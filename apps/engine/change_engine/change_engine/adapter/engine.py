@@ -2690,10 +2690,18 @@ class ChangeEngineAdapter:
             # run fails the compensation closed (recovery_required), whatever path opened it. With no step that took
             # effect nothing on the engine changed, so a read that would fail there cannot strand the site.
             if before_reads is not None and any(e["executed"] for e in journal):
-                opened = self._closed_reads(site, read_roles, ruled)[1] - before_reads[1]
+                after_reads = self._closed_reads(site, read_roles, ruled)
+                opened = after_reads[1] - before_reads[1]
                 if opened:
                     _LOGGER.error("compensation opened a closed field: tenant=%s reads=%s", site.tenant_id, sorted(opened))
                     raise RuntimeError("compensation opened a closed field")
+                # L3 of the read of #1128: a read a role had before the run and lost in the compensation (a closed field
+                # now hidden from it, or a type where it no longer holds a rule) is named in the log, ids only, as the
+                # rollback names its own; the owner is not told (README).
+                lost_reads, lost_types = before_reads[1] - after_reads[1], before_reads[0] - after_reads[0]
+                if lost_reads or lost_types:
+                    _LOGGER.warning("compensation left a role without a read it had before the run: tenant=%s reads=%s "
+                                    "types=%s", site.tenant_id, sorted(lost_reads), sorted(lost_types))
         except _LeaseLost:
             raise
         except Exception:

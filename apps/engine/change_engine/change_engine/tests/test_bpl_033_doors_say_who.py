@@ -177,7 +177,17 @@ class TestItem2And3TheDoorsSayWho(_Door):
         self.assertNotIn("revert_started_by", plain, "only a report revert names it")
 
 
+def hold_role(eng, name: str = "System Manager") -> None:
+    """The simulated site holds the role ``name`` (the report door reads each reader role back; fix round, M2)."""
+    eng.current_site_db().rows.setdefault("tabRole", {})[name] = {"doctype": "Role", "name": name, "role_name": name,
+                                                                   "disabled": 0}
+
+
 class TestItem2OnTheSimulatedEngine(_Direct):
+    def setUp(self) -> None:
+        super().setUp()
+        hold_role(self.eng)
+
     def test_the_audit_row_carries_the_maker(self) -> None:
         with signed_in(MAKER), self.backend._site_session(bpl027.TENANT) as (f, _):
             out = execute_report_deployment(

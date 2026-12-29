@@ -180,7 +180,7 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | Deletion certificate | Tenant ID, scope, dates, store checklist, hash of the export manifest, sub-processor confirmations, and the compliance-store and archive data kept under ADR-0040 item 16 (answer 4d), listed as an exception | Proof to the tenant and to a regulator that deletion happened |
 | Tombstone | Tenant ID and deletion date, erased-subject pseudonymous ID | Stops a restore or a replay from resurrecting data |
 | Our commercial records | Contract, invoices we issued, payments | Our own statutory duty as a company |
-| Platform audit events about the tenant | Staff access, support sessions, the deletion events themselves; no tenant business content | Accountability for our own actions |
+| Platform audit events about the tenant | Staff access, support sessions, the deletion events themselves; no tenant business content. The staff-access lines of the role-assignment store (one per staff reference it computes: staff account, tenant, action, reference, action id) are kept in the tenant's country and read only by the two founders (ADR-0087 section 8, Q-836 option (c)) | Accountability for our own actions |
 | Anonymised patterns already promoted | Output of DAT-008, class C1 | Not tenant data once anonymised under the contract clause; cannot be traced back |
 | Compliance-store and archive data | The tenant's compliance-store and archive data, under the compliance store's own key, readable after `crypto_shred` | Each country's statutory retention period (counsel confirms the periods, UNVERIFIED until then); then destroyed and the destruction logged (ADR-0040 item 16, answers 4 and 4d) |
 

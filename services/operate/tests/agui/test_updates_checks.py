@@ -14,6 +14,8 @@ from test_updates_alerts import soon
 from test_updates_async import until
 from test_updates_rights import T0, tools, world  # noqa: F401  (fixtures)
 
+from identity import MembershipStatus  # on the path since test_updates_rights
+
 MINUTE = T0 // 60 * 60
 
 
@@ -64,7 +66,7 @@ def test_a_refusal_in_an_open_stream_is_a_record_by_itself(world, checks):
     for frame in res.body:
         seen.append(frame)
         if len(seen) == 2:
-            world.identity.suspend_membership("u_1", "t_acme")
+            world.identity.repo.bump_membership_session("u_1", "t_acme", status=MembershipStatus.SUSPENDED)
     assert b"permission_denied" in seen[-1]
     assert [e.code for e in records(world, "token.verify", "deny")] == ["IDN-009"]
     assert numbers(world)["hr", MINUTE] == len(checks) - 2  # neither the opening nor the refusal

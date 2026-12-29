@@ -69,6 +69,11 @@ def is_owner_or_admin(roles: tuple) -> bool:
     return any(r.is_admin or OWNER_FUNCTION in r.functions for r in roles)
 
 
+def is_company_owner(roles: tuple) -> bool:
+    """An owner through a role that holds for the whole company; the same rule as `is_company_owner_or_admin`."""
+    return is_owner(tuple(r for r in roles if r.scope_type == COMPANY_SCOPE))
+
+
 def is_company_owner_or_admin(roles: tuple) -> bool:
     """An owner or admin through a role that holds for the whole company. Fail closed: a narrower scope, or one the
     store did not state, does not count."""

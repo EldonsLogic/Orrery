@@ -14,13 +14,13 @@ def test_revocation_is_immediate(w, revoke):
     tok = w.login("p-clerk", mfa=False).access_token
     w.idn.verify_customer_token(tok, "t-a")
     if revoke == "compromise":
-        w.idn.revoke_sessions("p-clerk", "t-a", "compromise")
+        w.as_owner("revoke_sessions", "p-clerk", reason="compromise")
     elif revoke == "suspend":
-        w.idn.suspend_membership("p-clerk", "t-a")
+        w.as_owner("suspend_membership", "p-clerk")
     elif revoke == "remove":
-        w.idn.remove_membership("p-clerk", "t-a")
+        w.as_owner("remove_membership", "p-clerk")
     else:
-        w.idn.suspend_tenant("t-a")
+        w.suspend_tenant("t-a")
     expected = "IDN-011" if revoke == "tenant" else "IDN-009"
     assert code(lambda: w.idn.verify_customer_token(tok, "t-a")) == expected
     if revoke == "compromise":  # a fresh sign-in gets the new session version
@@ -30,7 +30,7 @@ def test_revocation_is_immediate(w, revoke):
 
 
 def test_revoke_reason_must_be_known(w):
-    assert code(lambda: w.idn.revoke_sessions("p-clerk", "t-a", "owner@example.test")) == "IDN-034"
+    assert code(lambda: w.as_owner("revoke_sessions", "p-clerk", reason="owner@example.test")) == "IDN-034"
 
 
 def test_non_member_and_unknown_person_denied(w):
@@ -40,7 +40,7 @@ def test_non_member_and_unknown_person_denied(w):
 
 
 def test_suspended_tenant_blocks_issue(w):
-    w.idn.suspend_tenant("t-a")
+    w.suspend_tenant("t-a")
     assert w.repo.get_tenant("t-a").status is TenantStatus.SUSPENDED
     assert code(lambda: w.login("p-owner")) == "IDN-011"
 
@@ -77,7 +77,7 @@ def test_refresh_denials(w):
 
 def test_refresh_after_session_bump_denied(w):
     pair = w.login("p-clerk", mfa=False)
-    w.idn.revoke_sessions("p-clerk", "t-a", "logout")
+    w.idn.revoke_sessions(w.claims("p-clerk", mfa=False), "p-clerk", "t-a", "logout")
     assert code(lambda: w.idn.refresh(pair.refresh_token, "t-a")) == "IDN-009"
 
 
@@ -98,7 +98,7 @@ def test_staff_tokens(w):
     assert code(lambda: w.idn.issue_staff_token("s-1", mfa_satisfied=False,
                                                 auth_time=w.clock())) == "IDN-013"
     tok = w.idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=w.clock()).access_token
-    w.idn.revoke_staff_sessions("s-1")
+    w.idn.revoke_staff_sessions(w.idn.verify_staff_human_token(tok), "s-1")  # their own: free
     assert code(lambda: w.idn.verify_staff_human_token(tok)) == "IDN-009"
     assert code(lambda: w.idn.issue_staff_token("s-x", mfa_satisfied=True,
                                                 auth_time=w.clock())) == "IDN-010"

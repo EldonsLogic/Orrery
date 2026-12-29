@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Icon, Mark, type IconName } from '../../ui';
 import { canSeeAudit, canSeeGrants, can } from '../../console/access';
+import { listComma } from '../../lib/format';
 import { useSettings } from '../Providers';
 import { GrantBanner } from './GrantBanner';
 import { useConsole } from './ConsoleProvider';
@@ -90,7 +91,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             {t('session.mfa')}
           </Badge>
           <span className={styles.meta}>
-            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(', ')}
+            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(listComma(locale))}
           </span>
           <span className={styles.meta}>
             {t('session.version')} <bdi dir="ltr">{session.sessionVersion}</bdi>

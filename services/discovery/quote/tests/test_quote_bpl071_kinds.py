@@ -62,6 +62,13 @@ def test_not_analysed_statutory_area_is_accepted_unpriced_and_incomplete(kind):
     assert r["complete"] is False and r["blocks_production"] is True and r["production_eligible"] is False
 
 
+def test_a_missing_vat_number_blocks_production_and_is_no_part_without_a_price():
+    """WEB-062: the owner still has to give it. It costs nothing, so the quote is as complete as without it."""
+    r = run(gap([req("vat", "vat.number", "not_analysed")]))
+    assert r["unpriced"] == [] and r["complete"] is True and r["blocks_production"] is True and r["production_eligible"] is False
+    assert r["totals"] == run(gap([]))["totals"]
+
+
 @pytest.mark.parametrize("kind", STATUTORY)
 def test_covered_statutory_kind_is_a_module_line(kind):
     r = run(gap([eligible(kind, f"{kind}.sa", f"ksa.{kind}")], env="production"))

@@ -33,7 +33,7 @@ describe('records list', () => {
     expect(en).toContain('data-icon="statusStopped"');
   });
   it('groups figures, keeps them left-to-right and mutes the currency code', () => {
-    for (const out of [en, ar]) expect(out).toMatch(/<bdi dir="ltr" class="[^"]*money[^"]*"><span class="[^"]*figure[^"]*">70,380\.00<\/span> <span class="[^"]*currency[^"]*">SAR<\/span><\/bdi>/);
+    for (const out of [en, ar]) expect(out).toMatch(/<bdi dir="ltr" class="[^"]*money[^"]*"><span class="[^"]*currency[^"]*">SAR<\/span> <span class="[^"]*figure[^"]*">70,380\.00<\/span><\/bdi>/);
   });
   it('has a toolbar with a labelled search and compact filters', () => {
     expect(en).toContain('placeholder="Search by number or name"');

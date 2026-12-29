@@ -115,6 +115,21 @@ CONTRACT_NATIVE_FIELDS: dict[tuple[str, str], str | None] = {
     ("purchase_invoice_line", "line_total"): "amount",
 }
 
+# BPL-033, Q-968 point 2 (answered on both sides; Eldon's side on a general word, not point by point): the lists the mapping contract names, {(parent, relation): (child, engineField)},
+# from each child entry's `parent` (contracts/examples/engine-mapping-*.json; a test pins this table to those files). An
+# inline list on a mapped type is accepted only when it is one of these, pointing to exactly that child
+# (`mapped_child_list`); every other list is refused (point 2). An inline single reference there is refused too, by point
+# 1 and the first sentence of contract 5.4: an `entity.add` makes no engine field for it. That the engine type holds the
+# list in `engineField` is read on the bench (test_bpl_027_fixture_real_adapter test_05), not by the adapter.
+CONTRACT_CHILD_LISTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("sales_order", "lines"): ("sales_order_line", "items"),
+    ("delivery_note", "lines"): ("delivery_note_line", "items"),
+    ("sales_invoice", "lines"): ("sales_invoice_line", "items"),
+    ("purchase_order", "lines"): ("purchase_order_line", "items"),
+    ("purchase_receipt", "lines"): ("purchase_receipt_line", "items"),
+    ("purchase_invoice", "lines"): ("purchase_invoice_line", "items"),
+}
+
 PROTECTED_ENTITY_IDS = {
     "general_ledger",
     "tax_ledger",
@@ -212,6 +227,21 @@ def entity_to_doctype(entity_id: str) -> str:
 def is_contract_mapped_entity(entity_id: Any) -> bool:
     """True when the mapping contract maps this entity to a built-in engine document type (BPL-031)."""
     return isinstance(entity_id, str) and entity_id in ENTITY_TO_DOCTYPE
+
+
+def mapped_child_list(entity_id: Any, relation: Any) -> bool:
+    """True when `relation`, inline on mapped `entity_id`, is the list the mapping names (`CONTRACT_CHILD_LISTS`): its `id`
+    is the mapping's relation and its `target` that child, both compared exactly, and it is a child table of cardinality
+    many, both stated. The child must itself have a reviewed mapping, unprotected. Anything else is False."""
+    if not (isinstance(entity_id, str) and isinstance(relation, dict)):
+        return False
+    rel_id, target = relation.get("id"), relation.get("target")
+    if not (isinstance(rel_id, str) and isinstance(target, str)):
+        return False
+    if relation.get("kind") != "child_table" or relation.get("cardinality") != "many":
+        return False
+    named = CONTRACT_CHILD_LISTS.get((entity_id, rel_id))
+    return named is not None and named[0] == target and reviewed_grant_doctype(target) is not None
 
 
 # The Blueprint contract's id grammar (contracts/blueprint.schema.json `$defs/id`). Checked at plan time

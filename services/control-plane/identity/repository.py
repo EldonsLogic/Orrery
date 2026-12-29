@@ -8,7 +8,8 @@ revocation is a durable tombstone: `put_refresh` must check it and store in one
 atomic step, so a rotation racing reuse detection cannot mint a live token in a
 revoked family. `transition_grant` must be one atomic compare-and-set (a
 conditional UPDATE or single transaction) that sets only the named fields on the
-current row; support grant approve and revoke rely on it. `put_grant_if_under_cap`
+current row, and asks in the same step whether the person who acts is still signed in;
+support grant approve and revoke rely on it. `put_grant_if_under_cap`
 must count the live pending requests and insert in one atomic step (a single
 transaction or conditional insert), or concurrent requests bypass the cap. A real
 store should take `now` from the database clock for these. The session high-water mark per person and tenant must survive
@@ -32,10 +33,12 @@ reclaimed after the lease, while an applied one is never applied again. A real s
 must re-check the last-founder and human-kind rules inside that same transaction (the
 service checks them under its process lock) and compare the claim's random
 `claim_id`. `put_staff_audited` and `put_staff_pair` also compare against the rows the
-caller read (ADR-0110). ADR-0118: a write that suspends or removes an owner checks inside
-the same transaction that another owner's membership and person are active (lock those
-rows), and `apply_tenant_change` writes the tenant row and the change row in one
-transaction. Who is an owner comes from the tenant's own role store, outside it."""
+caller read (ADR-0110). ADR-0118: a write on somebody else's membership or staff sessions,
+on a support grant or on the tenant's second-factor switch checks inside the
+same transaction that the person who acts is still signed in, and one that suspends or
+removes an owner that another owner's membership and person are active (lock those rows),
+and `apply_tenant_change` writes the tenant row and the change row in one transaction.
+Who is an owner comes from the tenant's own role store, outside it."""
 
 import secrets
 import threading
@@ -163,14 +166,25 @@ class Repository(ABC):
                     or new.session_version < cur.session_version):
                 raise IdentityError("IDN-071", "repository_restricted_field")
 
-    def bump_staff_session(self, staff_id: str) -> bool:
+    def bump_staff_session(self, staff_id: str, actor) -> bool:
         """Revoke every session of this staff account: raise its session version by
-        one on the current row, changing nothing else. False if there is no row."""
+        one on the current row, changing nothing else. False if there is no row.
+        `actor`: the verified claims of somebody who ends the sessions of another account; the same
+        transaction compares their row, and IDN-009 if they no longer count. None, said in words, for one's
+        own sessions and for the service's own steps."""
         for _ in range(self._CAS_TRIES):
             cur = self.get_staff(staff_id)
             if cur is None:
                 return False
-            if self._cas_staff(cur, replace(cur, session_version=cur.session_version + 1)):
+            new = replace(cur, session_version=cur.session_version + 1)
+            if actor is None:
+                done = self._cas_staff(cur, new)
+            else:
+                me = self._live_staff_row(actor.subject, actor.session_version)
+                if me is None:
+                    raise IdentityError("IDN-009", "caller_gone")
+                done = self._cas_staff_pair(me, me, cur, new)
+            if done:
                 return True
         raise IdentityError("IDN-071", "staff_row_busy")
 
@@ -181,9 +195,10 @@ class Repository(ABC):
         atomic step (a conditional UPDATE); `new` None deletes it (a conditional
         DELETE). False otherwise."""
     @abstractmethod
-    def _cas_membership_keeping_owner(self, expected, new, other_owners) -> bool:
-        """`_cas_membership`, and in the same atomic step IDN-082 with nothing written
-        unless `has_active_member(tenant, other_owners)`."""
+    def _cas_membership_by(self, actor, expected, new, other_owners) -> bool:
+        """`_cas_membership` for an act of `actor` on somebody else. In the same atomic step, with
+        nothing written: IDN-082 unless `other_owners` is None or `has_active_member(tenant,
+        other_owners)`, and IDN-009 unless `still_signed_in(actor, tenant)`."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
@@ -198,13 +213,30 @@ class Repository(ABC):
                 return True
         return False
 
-    def _write_membership(self, cur, new, other_owners) -> bool:
-        """`other_owners`: the tenant's other owners when `cur` is an owner's, else None."""
-        if other_owners is None:
-            return self._cas_membership(cur, new)
-        return self._cas_membership_keeping_owner(cur, new, other_owners)
+    def still_signed_in(self, actor, tenant_id: str) -> bool:
+        """The rule of `IdentityService._live_member` for the store: the tenant is open, the account and the
+        membership of `actor` (verified claims) are active and no session ended since."""
+        if actor is None:
+            return False
+        t, p, m = (self.get_tenant(tenant_id), self.get_person(actor.subject),
+                   self.get_membership(actor.subject, tenant_id))
+        return (t is not None and t.status in OPEN_TENANT and p is not None and p.active
+                and m is not None and m.status is MembershipStatus.ACTIVE
+                and m.session_version == actor.session_version)
 
-    def bump_membership_session(self, person_id: str, tenant_id: str, other_owners=None,
+    def _refuse_if_gone(self, actor, tenant_id: str) -> None:
+        if not self.still_signed_in(actor, tenant_id):
+            raise IdentityError("IDN-009", "caller_gone")
+
+    def _write_membership(self, cur, new, actor, other_owners) -> bool:
+        """`actor`: the verified claims of somebody who acts on another member; None for one's own sessions
+        and for the service's own steps. `other_owners`: the tenant's other owners when `cur` is an owner's,
+        else None."""
+        if actor is None and other_owners is None:
+            return self._cas_membership(cur, new)
+        return self._cas_membership_by(actor, cur, new, other_owners)
+
+    def bump_membership_session(self, person_id: str, tenant_id: str, actor=None, other_owners=None,
                                 **fields) -> bool:
         """End every session of this membership: raise its session version by one
         (and set `status`, `mfa_required` or `owner_role_ending` when given) on the current row, changing
@@ -217,7 +249,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             new = replace(cur, session_version=cur.session_version + 1, **fields)
-            if self._write_membership(cur, new, other_owners):
+            if self._write_membership(cur, new, actor, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -240,8 +272,9 @@ class Repository(ABC):
 
     # -- tenant rows and new memberships (SEC-026, #651 follow-up) -----------------
     @abstractmethod
-    def _cas_tenant(self, expected, new) -> bool:
-        """Write `new` only if the stored tenant row still equals `expected`, atomically."""
+    def _cas_tenant(self, expected, new, actor) -> bool:
+        """Write `new` only if the stored tenant row still equals `expected`; IDN-009 in the same atomic
+        step, with nothing written, unless `still_signed_in(actor, tenant)`."""
     @abstractmethod
     def insert_membership(self, membership) -> bool:
         """Insert only if no row exists for this person and tenant and its session
@@ -253,10 +286,11 @@ class Repository(ABC):
         INSERT that fails on the key plus a plain read of the mark is not enough
         under the usual isolation level (#673 review F8)."""
 
-    def set_tenant_fields(self, tenant_id: str, **fields) -> bool:
+    def set_tenant_fields(self, tenant_id: str, actor, **fields) -> bool:
         """Set only `mfa_for_all` (a bool) on the current tenant row, so a concurrent
         suspension is never undone (N2); the status changes only through
-        `apply_tenant_change`. False if there is no row. IDN-075 after the bounded
+        `apply_tenant_change`. False if there is no row. `actor`: the verified claims of the person who
+        acts, asked for also when the value stays the same. IDN-075 after the bounded
         retries: nothing was written."""
         if set(fields) != {"mfa_for_all"} or type(fields["mfa_for_all"]) is not bool:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
@@ -264,8 +298,7 @@ class Repository(ABC):
             cur = self.get_tenant(tenant_id)
             if cur is None:
                 return False
-            new = replace(cur, **fields)
-            if new == cur or self._cas_tenant(cur, new):
+            if self._cas_tenant(cur, replace(cur, **fields), actor):
                 return True
         raise IdentityError("IDN-075")
 
@@ -321,7 +354,7 @@ class Repository(ABC):
                 return done
         raise IdentityError("IDN-075")
 
-    def remove_membership_recording_version(self, person_id: str, tenant_id: str,
+    def remove_membership_recording_version(self, person_id: str, tenant_id: str, actor=None,
                                             other_owners=None) -> bool:
         """Raise the session high-water mark to the current row's version, then
         delete that row only if it is unchanged, so a bump landing in between is
@@ -331,7 +364,7 @@ class Repository(ABC):
             if cur is None:
                 return False
             self.raise_session_high_water(person_id, tenant_id, cur.session_version)
-            if self._write_membership(cur, None, other_owners):
+            if self._write_membership(cur, None, actor, other_owners):
                 return True
         raise IdentityError("IDN-075")
 
@@ -408,9 +441,13 @@ class Repository(ABC):
         """The staff row of the person who asked for `change`, while they still count: a
         human, active, and no session ended since they asked. None otherwise. The role
         lives in another store: the service asks for it."""
-        row = self.get_staff(change.requested_by)
+        return self._live_staff_row(change.requested_by, change.requester_session)
+
+    def _live_staff_row(self, staff_id, session_version) -> Optional[StaffIdentity]:
+        """The staff row of an active human with no session ended since `session_version`, else None."""
+        row = self.get_staff(staff_id)
         counts = (row is not None and row.active and row.kind is PrincipalKind.HUMAN
-                  and row.session_version == change.requester_session)
+                  and row.session_version == session_version)
         return row if counts else None
 
     @abstractmethod
@@ -498,17 +535,19 @@ class Repository(ABC):
     def get_grant(self, grant_id: str) -> Optional[SupportGrant]: ...
     @abstractmethod
     def transition_grant(self, grant_id: str, from_statuses: frozenset,
-                         changes: dict) -> Optional[SupportGrant]:
+                         changes: dict, actor) -> Optional[SupportGrant]:
         """Atomically apply `changes` (which must include `status`) to the current
         row only if its status is in `from_statuses`; only status, approved_by,
         approved_at and expires_at may change, other fields keep their stored
-        values. Return the new row, or None if unknown or already moved on."""
+        values. Return the new row, or None if unknown or already moved on. IDN-009 in the same
+        atomic step, with nothing written, unless `still_signed_in(actor, the grant's tenant)`."""
     @abstractmethod
     def put_grant_if_under_cap(self, grant: SupportGrant, max_pending: int, now: int,
                                pending_ttl: int) -> bool:
         """Atomically insert `grant` only if fewer than `max_pending` PENDING grants
-        with `requested_at + pending_ttl > now` exist for its staff member and tenant;
-        False if the cap is reached."""
+        with `requested_at + pending_ttl > now` and the `suspension_seq` of `grant` exist for its staff
+        member and tenant; False if the cap is reached. One from before a suspension is over and does
+        not count (ADR-0118)."""
 
 
 _MUTABLE_GRANT_FIELDS = frozenset({"status", "approved_by", "approved_at", "expires_at"})
@@ -627,10 +666,11 @@ class InMemoryRepository(Repository):
         with self._staff_lock:
             return self._swap_membership(expected, new)
 
-    def _cas_membership_keeping_owner(self, expected, new, other_owners):
+    def _cas_membership_by(self, actor, expected, new, other_owners):
         with self._staff_lock:
-            if not self.has_active_member(expected.tenant_id, other_owners):
+            if other_owners is not None and not self.has_active_member(expected.tenant_id, other_owners):
                 raise IdentityError("IDN-082")
+            self._refuse_if_gone(actor, expected.tenant_id)
             return self._swap_membership(expected, new)
 
     def _swap_membership(self, expected, new):
@@ -644,8 +684,9 @@ class InMemoryRepository(Repository):
             self._members[key] = new
         return True
 
-    def _cas_tenant(self, expected, new):
+    def _cas_tenant(self, expected, new, actor):
         with self._staff_lock:
+            self._refuse_if_gone(actor, new.tenant_id)
             if self._tenants.get(new.tenant_id) != expected:
                 return False
             self._tenants[new.tenant_id] = new
@@ -765,18 +806,21 @@ class InMemoryRepository(Repository):
     def get_grant(self, grant_id):
         return self._grants.get(grant_id)
 
-    def transition_grant(self, grant_id, from_statuses, changes):
-        cur = self._grants.get(grant_id)
-        if (cur is None or cur.status not in from_statuses or "status" not in changes
-                or not set(changes) <= _MUTABLE_GRANT_FIELDS):
-            return None
-        new = replace(cur, **changes)
-        self._grants[grant_id] = new
-        return new
+    def transition_grant(self, grant_id, from_statuses, changes, actor):
+        with self._staff_lock:
+            cur = self._grants.get(grant_id)
+            if (cur is None or cur.status not in from_statuses or "status" not in changes
+                    or not set(changes) <= _MUTABLE_GRANT_FIELDS):
+                return None
+            self._refuse_if_gone(actor, cur.tenant_id)
+            new = replace(cur, **changes)
+            self._grants[grant_id] = new
+            return new
 
     def put_grant_if_under_cap(self, grant, max_pending, now, pending_ttl):
         live = sum(1 for g in self._grants.values()
                    if g.staff_id == grant.staff_id and g.tenant_id == grant.tenant_id
+                   and g.suspension_seq == grant.suspension_seq
                    and g.status is GrantStatus.PENDING and g.requested_at + pending_ttl > now)
         if live >= max_pending or grant.grant_id in self._grants:
             return False

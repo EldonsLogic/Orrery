@@ -12,8 +12,12 @@ import unsupported from '../../../../../contracts/examples/connector-messaging-i
 import draft from '../../../../../contracts/examples/connector-messaging-send-agent-draft-reply.json';
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
-import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
-import { ConversationList, Thread, nameMatches } from './InboxViews';
+import igConversation from '../../../../../contracts/examples/connector-messaging-conversation-instagram-open.json';
+import igInbound from '../../../../../contracts/examples/connector-messaging-inbound-instagram-text.json';
+import igWithdrawn from '../../../../../contracts/examples/connector-messaging-inbound-instagram-withdrawn.json';
+import igReply from '../../../../../contracts/examples/connector-messaging-send-instagram-reply.json';
+import { byTime, conversations, filterConversations, deliveryOf, maySee, messages, sampleFor, threadOf, timeOf, type Message } from './fixture';
+import { Bubble, ConversationList, Preview, Thread, nameMatches } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
   renderToStaticMarkup(
@@ -35,9 +39,24 @@ describe('inbox fixture follows the DSC-022 contract', () => {
     expect(deliveryOf(delivered.messageId)).toBe(delivered.status);
     expect(deliveryOf(failed.messageId)).toBe(failed.status);
   });
+  it('mirrors the Instagram examples, the withdrawn message included', () => {
+    const { conversationId, channel, contactRef, state, windowOpenUntil } = igConversation;
+    expect(conversations).toContainEqual({ conversationId, channel, contactRef, state, windowOpenUntil });
+    const ig = threadOf(conversationId);
+    expect(ig.find((x) => x.messageId === igInbound.messageId)).toMatchObject({ providerSentAt: igInbound.providerSentAt, content: { type: 'text', text: igInbound.content.text } });
+    // Its sender took it back: the time stays, the words are in neither the example nor the fixture.
+    expect(ig.find((x) => x.messageId === igWithdrawn.messageId)).toEqual({
+      kind: 'inbound_message', messageId: igWithdrawn.messageId, conversationId, providerSentAt: igWithdrawn.providerSentAt, content: { type: 'withdrawn', flags: [] },
+    });
+    expect(ig.find((x) => x.kind === 'send_request')).toMatchObject({ text: igReply.text, origin: igReply.origin });
+    // Instagram takes free text only: no thread may show a template there.
+    for (const c of conversations.filter((x) => x.channel === 'instagram')) {
+      for (const m of threadOf(c.conversationId)) if (m.kind === 'send_request') expect(m.templateId).toBeUndefined();
+    }
+  });
   it('carries only channels the contract allows traffic on, and no SMS window', () => {
     for (const c of conversations) {
-      expect(['whatsapp', 'messenger', 'sms']).toContain(c.channel);
+      expect(['whatsapp', 'instagram', 'messenger', 'sms']).toContain(c.channel);
       if (c.channel === 'sms') expect(c.windowOpenUntil).toBeNull();
     }
     for (const m of messages) expect(conversations.some((c) => c.conversationId === m.conversationId)).toBe(true);
@@ -83,6 +102,7 @@ describe('inbox filter', () => {
 
 describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).inbox;
+  const { contactNames, conversations } = sampleFor(locale);
   const all = (allowed: boolean) => [
     <ConversationList key="l" allowed={allowed} rows={conversations} />,
     ...conversations.map((c) => <Thread key={c.conversationId} allowed={allowed} id={c.conversationId} />),
@@ -97,19 +117,20 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     for (const el of all(false)) {
       const out = render(locale, el);
       expect(out).toContain(t.denied);
-      expect(out).not.toContain('Sample Buyer');
+      expect(out).not.toContain(contactNames.ct_0042);
       expect(out).not.toContain('SO-0012');
     }
   });
-  it('lists WhatsApp, Messenger and SMS threads newest first, and says Instagram is not available', () => {
+  it('lists WhatsApp, Instagram, Messenger and SMS threads newest first', () => {
     const out = render(locale, <ConversationList allowed rows={conversations} />);
     for (const c of conversations) {
       expect(out).toMatch(new RegExp(`href="/inbox/${c.conversationId}/?"`));
       expect(out).toContain(t.channel[c.channel]);
     }
+    expect(new Set(conversations.map((c) => c.channel))).toEqual(new Set(['whatsapp', 'instagram', 'messenger', 'sms']));
+    expect(out.indexOf('conv_0060')).toBeLessThan(out.indexOf('conv_0001'));
     expect(out.indexOf('conv_0001')).toBeLessThan(out.indexOf('conv_0002'));
     expect(out.indexOf('conv_0002')).toBeLessThan(out.indexOf('conv_0003'));
-    expect(out).toContain(t.instagram);
     expect(render(locale, <ConversationList allowed rows={[]} />)).toContain(t.empty);
   });
   it('offers channel and state filters, and says when none match', () => {
@@ -122,6 +143,11 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     const sms = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'sms', state: 'all' }} />);
     expect(sms).toMatch(/href="\/inbox\/conv_0003\/?"/);
     expect(sms).not.toContain('href="/inbox/conv_0001');
+    // Every channel can be picked, and Instagram narrows the list to its own thread.
+    for (const c of ['whatsapp', 'instagram', 'messenger', 'sms']) expect(out).toMatch(new RegExp(`<option value="${c}"`));
+    const instagram = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'instagram', state: 'all' }} />);
+    expect(instagram.match(/href="\/inbox\/conv_/g)).toHaveLength(1);
+    expect(instagram).toMatch(/href="\/inbox\/conv_0060\/?"/);
     expect(sms.match(/role="status"/g)).toHaveLength(1);
     expect(sms).not.toContain(t.noMatch);
     expect(none.match(/role="status"/g)).toHaveLength(1);
@@ -152,7 +178,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     const out = render(locale, <ConversationList allowed rows={conversations} />);
     expect(out).toContain(t.filter.search);
     expect(out).toMatch(/<input\b[^>]*type="search"/);
-    const hit = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'shop' }} />);
+    const hit = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: contactNames.ct_0063 }} />);
     expect(hit).toMatch(/href="\/inbox\/conv_0003\/?"/);
     expect(hit).not.toContain('href="/inbox/conv_0001');
     const none = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query: 'zzz' }} />);
@@ -160,7 +186,7 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     expect(none).not.toContain('href="/inbox/conv_');
   });
   it('searches names only: a word found only in message text finds no thread', () => {
-    for (const query of ['invoice', 'STOP', 'متوفر']) {
+    for (const query of ['invoice', 'STOP', 'الفواتير', 'إيقاف', 'متوفر']) {
       const out = render(locale, <ConversationList allowed rows={conversations} initial={{ channel: 'all', state: 'all', query }} />);
       expect(out).toContain(t.noMatch);
       expect(out).not.toContain('href="/inbox/conv_');
@@ -179,6 +205,37 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     for (const s of [t.unsupported, t.origin.agent_draft, t.delivery.failed, t.delivery.delivered]) expect(out).toContain(s);
     expect(out).not.toMatch(/MSG-\d|wamid|sha256|secret:/);
   });
+  it('says a message was deleted by the customer, in the thread and in the list, with its time and none of its words', () => {
+    const out = render(locale, <Thread allowed id="conv_0060" />);
+    expect(out).toContain(t.withdrawn);
+    const [deleted] = threadOf('conv_0060', sampleFor(locale).messages); // the page shows the days later than the contract's example
+    expect(deleted!.messageId).toBe(igWithdrawn.messageId);
+    expect(out).toContain(`<time dateTime="${timeOf(deleted!)}">`);
+    expect(out).toContain(igInbound.content.text);
+    expect(out).not.toContain(t.unsupported);
+    const last: Message = { kind: 'inbound_message', messageId: 'm', conversationId: 'c', providerSentAt: '2026-01-01T09:00:00Z', content: { type: 'withdrawn', flags: ['opt_out_keyword'] } };
+    expect(render(locale, <Preview message={last} />)).toBe(t.withdrawn);
+    // A withdrawn STOP still counts, so its mark stays on the bubble.
+    const bubble = render(locale, <Bubble message={last} name="Sample Buyer" />);
+    expect(bubble).toContain(t.withdrawn);
+    expect(bubble).toContain(t.flag.opt_out_keyword);
+  });
+  it('shows a kind of message it does not know as unsupported, never as an internal code', () => {
+    // A button reply is in the contract (0.2.0) and not in the fixture; `render` throws on a text key that is missing.
+    const reply = { kind: 'inbound_message', messageId: 'm', conversationId: 'c', providerSentAt: '2026-01-01T09:00:00Z', content: { type: 'button_reply', text: 'Yes', payload: 'yes', flags: [] } } as unknown as Message;
+    expect(render(locale, <Preview message={reply} />)).toBe(t.unsupported);
+    const bubble = render(locale, <Bubble message={reply} name="Sample Buyer" />);
+    expect(bubble).toContain(t.unsupported);
+    expect(bubble).not.toContain('button_reply');
+  });
+  it('never shows the hash the platform keeps of a message (MT-T71)', () => {
+    for (const e of [igWithdrawn, igInbound]) {
+      const message = e as unknown as Message;
+      const out = render(locale, <><Preview message={message} /><Bubble message={message} name="Sample Buyer" /></>);
+      expect(e.content.contentHash).toMatch(/[0-9a-f]{64}/);
+      expect(out).not.toMatch(/[0-9a-f]{64}/);
+    }
+  });
   it('names a contact it cannot resolve in words, never by internal id', () => {
     const out = render(locale, <ConversationList allowed rows={[{ ...conversations[0]!, contactRef: 'ct_9999' }]} />);
     expect(out).toContain(t.unknownContact);
@@ -186,14 +243,17 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   });
   it('says what may be sent on each thread', () => {
     const allowedUntil = t.reply.window.split('{time}')[0]!;
-    const at = (iso: string) => render(locale, <Thread allowed id="conv_0001" now={Date.parse(iso)} />);
+    const ends = (id: string) => Date.parse(sampleFor(locale).conversations.find((c) => c.conversationId === id)!.windowOpenUntil!);
+    const until = ends('conv_0001');
+    const at = (hours: number) => render(locale, <Thread allowed id="conv_0001" now={until + hours * 3_600_000} />);
+    const said = threadOf('conv_0001', sampleFor(locale).messages)[0]!;
     expect(render(locale, <Thread allowed id="conv_0003" />)).toContain(t.reply.blocked);
-    expect(at('2026-01-01T10:00:00Z')).toContain('<time dateTime="2026-01-01T08:59:58Z">');
-    expect(at('2026-01-01T10:00:00Z')).toContain(allowedUntil);
+    expect(at(-23)).toContain(`<time dateTime="${timeOf(said)}">`);
+    expect(at(-23)).toContain(allowedUntil);
     // Once the window time has passed, the thread must not say replies are still allowed.
-    for (const iso of ['2026-01-02T08:59:58Z', '2026-03-01T00:00:00Z']) {
-      expect(at(iso)).toContain(t.reply.noWindow);
-      expect(at(iso)).not.toContain(allowedUntil);
+    for (const hours of [0, 1500]) {
+      expect(at(hours)).toContain(t.reply.noWindow);
+      expect(at(hours)).not.toContain(allowedUntil);
     }
     // Without a `now` from the caller the screen reads the current time.
     expect(render(locale, <Thread allowed id="conv_0001" />)).toContain(t.reply.noWindow);
@@ -201,18 +261,35 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     const closed = render(locale, <Thread allowed id="conv_0002" />);
     expect(closed).toContain(t.reply.noWindow);
     expect(closed).not.toContain(allowedUntil);
+    // Instagram has no templates: the hint says to wait for the customer, never to send a template.
+    const ig = (hours: number) => render(locale, <Thread allowed id="conv_0060" now={ends('conv_0060') + hours * 3_600_000} />);
+    const instagramUntil = t.reply.instagramWindow.split('{time}')[0]!;
+    expect(ig(-23)).toContain(instagramUntil);
+    for (const hours of [0, 1500]) {
+      expect(ig(hours)).toContain(t.reply.instagramNoWindow);
+      expect(ig(hours)).not.toContain(instagramUntil);
+    }
+    // Neither hint names a template; the hint of the other channels shows that the pattern finds the word.
+    const template = /template|قالب/i;
+    expect(t.reply.noWindow).toMatch(template);
+    for (const hint of [t.reply.instagramWindow, t.reply.instagramNoWindow]) expect(hint).not.toMatch(template);
+    // A closed thread gets the same hint while its window may still be ahead, so the hint says nothing about time.
+    expect(t.reply.instagramNoWindow).not.toMatch(/time|over|until|مهلة|انتهت|حتى/i);
+    for (const hours of [-23, 1500]) {
+      expect(ig(hours)).not.toContain(t.reply.noWindow);
+      expect(ig(hours)).not.toContain(allowedUntil);
+    }
     expect(render(locale, <Thread allowed id="nope" />)).toContain(t.notFound);
   });
 });
 
 describe('inbox list layout (WEB-029)', () => {
   const css = readFileSync(join(__dirname, 'Inbox.module.css'), 'utf8');
-  it.each(['en', 'ar'] as const)('keeps both notices in the page header and one heading (%s)', (locale) => {
+  it.each(['en', 'ar'] as const)('keeps the notice in the page header and one heading (%s)', (locale) => {
     const html = render(locale, <ConversationList allowed rows={conversations} />);
     const header = html.match(/<header[^>]*>(.*?)<\/header>/s)?.[1] ?? '';
     const t = (locale === 'ar' ? ar : en).inbox;
     expect(header).toContain(t.sampleNotice);
-    expect(header).toContain(t.instagram);
     expect(header.match(/<h1/g)).toHaveLength(1);
   });
   it.each(['en', 'ar'] as const)('gives the denied list the same page header (%s)', (locale) => {

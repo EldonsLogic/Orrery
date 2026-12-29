@@ -100,6 +100,9 @@ function PlanTypes({ data, caller, period }: { data: RecordsData; caller: Caller
   );
 }
 
+/** The field in which an invoice names its order, which is also that order's type. An invoice may be entered, and paid, before its order is approved. */
+const ORDER_OF: Readonly<Record<string, string>> = { sales_invoice: 'sales_order', purchase_invoice: 'purchase_order' };
+
 /** Why the record waits and who approves it, from the plan's own rules. */
 function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
   const t = useTranslations('records.plan.held');
@@ -116,8 +119,8 @@ function HeldNote({ row, owed }: { row: RecordRow; owed: boolean }) {
 /** The records of the judge's own practice company: all types, one list, or one page of it. Every state says what to do next. */
 function PlanScreen({ type, page }: { type?: string; page?: string }) {
   const t = useTranslations('records.plan');
+  const busy = useTranslations('practice');
   const tf = useTranslations('records.form');
-  const td = useTranslations('demo');
   const locale = useLocale();
   const router = useRouter();
   const { session } = useSession();
@@ -157,7 +160,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (answer.kind === 'notApproved') return says(t('title'), <Alert tone="info" title={t('notApproved.text')}><a href="/approval/">{t('notApproved.link')}</a></Alert>);
     const again = <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{t('error.retry')}</Button>;
     if (answer.kind === 'refused') {
-      return says(t('title'), <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
+      return says(t('title'), <Alert tone="warning" title={answer.again ? busy('busy') : t('refused.title')}><p className={styles.body}>{answer.message[locale === 'ar' ? 'ar' : 'en']}</p>{answer.again ? again : <a href="/chat/">{t('refused.link')}</a>}</Alert>);
     }
     if (!plan || !data) {
       return says(t('title'), (
@@ -193,12 +196,15 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     if (!row && page !== 'new') {
       return says(pick(entity.labels, locale, type), <Alert tone="info" title={t('noRecord')} />, toList);
     }
+    const orders = ORDER_OF[type];
+    const order = orders && row?.[orders] ? data.rows[orders]?.find((r) => r.id === row[orders] && r.waiting) : undefined;
+    const also = order ? <p className={styles.note}><Icon name="statusWaiting" /><span>{t.rich('orderWaits', { order: () => <bdi dir="ltr">{order.id}</bdi> })}</span></p> : null;
     const line = lineOf(data, type);
     const summed = line && entity.fields.some((f) => f.type === 'money' && f.computed !== undefined);
     const writable = buildFormModel(data, type, caller, locale, row?.id)?.saveAction !== undefined;
     const note = row?.waiting ? <HeldNote row={row} owed={entity.fields.some((f) => f.id === 'outstanding_amount')} />
       : writable ? <Alert tone="info"><p className={styles.body}>{t('visit')} {summed ? t('visitTotals') : null}</p></Alert> : undefined;
-    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} line={line && !row ? { quantity: line.quantity && pick(line.quantity.labels, locale, line.quantity.id) } : undefined} />;
+    return <RecordForm key={`${type}/${page}/${locale}`} data={data} entityId={type} caller={caller} recordId={row?.id} save={save} note={note} also={also} line={line && !row ? { quantity: line.quantity && pick(line.quantity.labels, locale, line.quantity.id) } : undefined} />;
   };
   /** Links between these pages change the address only, so the records are not fetched again; every other click is the browser's. */
   const follow = (e: MouseEvent) => {
@@ -207,12 +213,7 @@ function PlanScreen({ type, page }: { type?: string; page?: string }) {
     e.preventDefault();
     router.push(href);
   };
-  return (
-    <div ref={box} onClick={follow}>
-      {type && data ? <p className={styles.caption}>{td('short')}</p> : null}
-      {show()}
-    </div>
-  );
+  return <div ref={box} onClick={follow}>{show()}</div>; // the frame says above every page that the data is made up
 }
 
 /** `/records/` of the online demo: the type and the record are in the address, `?type=` and `?id=` (records/href.ts). */

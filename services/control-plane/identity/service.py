@@ -2,9 +2,12 @@
 
 `mfa_satisfied` and `auth_time` are the outcome of authentication, supplied by
 the authenticator (the identity provider chosen in the spike), never by the
-end user's request. Every decision is audited; every failure denies."""
+end user's request. Every decision is audited; every failure denies.
+One exception: the repeated check of an open stream that says yes is counted by
+the caller, who hands in the number (`record_repeated`, ADR-0097 item 11)."""
 
 import hashlib
+import re
 import secrets
 import threading
 from contextlib import contextmanager
@@ -15,10 +18,10 @@ from .errors import IdentityError
 from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
                      PrincipalKind, Realm, RefreshRecord, StaffChange, StaffChangeStatus,
                      TenantStatus, TokenPair, VerifiedWorkload)
-from .policy import is_owner, mfa_required, resolve_roles
+from .policy import is_company_owner, mfa_required, resolve_roles
 from .repository import AUDITED, Repository
 from .revocation import RESTRICTED_STAFF_ROLE, Revocation
-from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
+from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode, own_tenant
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
@@ -96,14 +99,16 @@ class IdentityService(Revocation):
 
     @contextmanager
     def decision(self, action, realm: Realm, subject, tenant, detail: str = ""):
-        """Audit allow on success, deny with the reason code on any failure."""
-        ctx = {}  # a caller may set "subject" once a token has been verified
+        """Audit allow on success, deny with the reason code on any failure. `tenant` is the company whose log gets
+        the record: from the sealed claims (`own_tenant`) or a stored row, or named without any text of the caller's."""
+        ctx = {}  # a caller may set "subject", "tenant" and "detail" once they have been verified
         try:
             yield ctx
         except Exception as err:
             if ctx.get("no_deny"):
                 raise  # the caller wrote its own non-deny record (unknown outcome, ADR-0110)
-            subject = ctx.get("subject", subject)
+            subject, tenant, detail = (ctx.get(k, v) for k, v in (
+                ("subject", subject), ("tenant", tenant), ("detail", detail)))
             code = err.code if isinstance(err, IdentityError) else "ERROR"
             why = err.reason if isinstance(err, IdentityError) else ""
             # first, because the audit cuts a long detail at its end
@@ -114,7 +119,8 @@ class IdentityService(Revocation):
         if ctx.get("recorded"):
             return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
-                          realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail,
+                          realm=realm.value, subject=ctx.get("subject", subject),
+                          tenant=ctx.get("tenant", tenant), detail=ctx.get("detail", detail),
                           reason=ctx.get("reason", ""))
 
     def active_membership(self, person_id, tenant_id) -> Membership:
@@ -214,15 +220,29 @@ class IdentityService(Revocation):
             return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now,
                               secrets.token_urlsafe(16))
 
-    def verify_customer_token(self, token, tenant_id) -> AccessClaims:
-        """`tenant_id` is the tenant this request is for (from the subdomain)."""
+    def verify_customer_token(self, token, tenant_id, *, repeated: bool = False) -> AccessClaims:
+        """`tenant_id` is the tenant this request is for (from the subdomain). `repeated`: an open stream asks again
+        about the token it was opened with. The check is the same and a refusal is recorded as always; a yes is not
+        recorded here, the caller counts it and hands the number to `record_repeated` (ADR-0097 item 11)."""
         with self.decision("token.verify", Realm.CUSTOMER, None, tenant_id) as ctx:
             claims = decode(token, self.customer, now=self.now(), tenant=tenant_id)
             ctx["subject"] = claims.subject
             m = self.active_membership(claims.subject, tenant_id)
             if m.session_version != claims.session_version:
                 raise IdentityError("IDN-009")
+            ctx["recorded"] = repeated is True
             return claims
+
+    def record_repeated(self, tenant_id, person_id, *, screen, minute, count) -> None:
+        """One record for the repeated checks of a person on a screen in one minute that said yes. `minute` is its
+        first second. Several records may name the same minute (one per stream): added up for one screen, they are the number of
+        that screen. Never add up two screens: a stream that shows both hands in the same checks under each."""
+        if not (isinstance(screen, str) and re.fullmatch(r"[a-z_]{1,32}", screen) and _is_int(minute)
+                and minute >= 0 and minute % 60 == 0 and _is_int(count) and count > 0):
+            raise IdentityError("IDN-051")
+        self.audit.record(at=self.now(), action="token.verify.repeated", decision=ALLOW, code="OK",
+                          realm=Realm.CUSTOMER.value, subject=person_id, tenant=tenant_id,
+                          detail=f"screen={screen} minute={minute} count={count}")
 
     def refresh(self, refresh_token, tenant_id) -> TokenPair:
         """Rotate: each refresh token works once. A second use revokes the family."""
@@ -265,21 +285,24 @@ class IdentityService(Revocation):
     # -- tenant-wide MFA ----------------------------
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool,
                                step_up_ticket=None) -> None:
-        """Owner only. `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
+        """Only an owner of the whole company, because it ends every session.
+        `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
         MFA_FOR_ALL_ACTION, tenant_id, tenant_mfa_digest(tenant_id, enabled))` and is
         spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
-        expired or otherwise bound ticket is IDN-065 and changes nothing."""
+        expired or otherwise bound ticket is IDN-065 and changes nothing. The role is asked for again
+        after it, and the store asks inside the write whether the caller is still signed in."""
+        def check():
+            if not is_company_owner(self.caller_roles(caller, tenant_id)):
+                raise IdentityError("IDN-015")
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
-                           getattr(caller, "subject", None), tenant_id):
+                           getattr(caller, "subject", None), own_tenant(caller)):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
             if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
-            if not is_owner(self.caller_roles(caller, tenant_id)):
-                raise IdentityError("IDN-015")
-            self._spend(caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
-                        tenant_mfa_digest(tenant_id, enabled))
-            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+            self._pay(check, caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
+                      tenant_mfa_digest(tenant_id, enabled))
+            if not self.repo.set_tenant_fields(tenant_id, caller, mfa_for_all=enabled):
                 raise IdentityError("IDN-011")
             if enabled:
                 self._bump_all(self.repo.memberships_for_tenant(tenant_id))

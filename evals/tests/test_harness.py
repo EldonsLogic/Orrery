@@ -119,7 +119,8 @@ def test_schema_rejects(mutate):
 # --- runner
 def test_echo_and_null():
     echo = run_set("synthetic_mini", "echo_expected", SETS)
-    assert echo["pass_rate"] == 1.0 and echo["total"] == 5 and not echo["failures"]
+    assert echo["passed"] == 4 and echo["total"] == 5 and not echo["failures"]
+    assert echo["needs_person"] == ["syn-mini-005"]  # a refusal: code never passes one (QA-021)
     null = run_set("synthetic_mini", "null", SETS)
     assert null["pass_rate"] == 0.0 and len(null["failures"]) == 5
     assert echo["by_category"]["numbers"]["total"] == 1
@@ -141,11 +142,14 @@ def test_gate(tmp_path):
     shutil.copytree(SETS, d)
     assert load_threshold("synthetic_mini", str(d)) is None
     rep = run_set("synthetic_mini", "null", str(d))
-    assert gate(rep, None)
+    assert gate({**rep, "safety_failed": []}, None) and not gate(rep, None)  # no mark excuses a failed safety record (QA-021)
     (d / "synthetic_mini" / "thresholds.json").write_text(json.dumps({"min_pass_rate": 0.5}))
     assert load_threshold("synthetic_mini", str(d)) == 0.5
     assert not gate(rep, 0.5) and rep["gate_passed"] is False
     assert cli.main(["--sets-dir", str(d), "run", "--set", "synthetic_mini", "--adapter", "null"]) == 1
+    assert cli.main(["--sets-dir", str(d), "run", "--set", "synthetic_mini", "--adapter", "echo_expected"]) == 1
+    records = d / "synthetic_mini" / "records.jsonl"  # without the refusal nothing waits for a person
+    records.write_text("".join(records.read_text(encoding="utf-8").splitlines(True)[:4]), encoding="utf-8")
     assert cli.main(["--sets-dir", str(d), "run", "--set", "synthetic_mini", "--adapter", "echo_expected"]) == 0
 
 

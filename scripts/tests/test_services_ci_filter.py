@@ -1,5 +1,6 @@
 """Execute the real INF-003 workflow filter with controlled Git failures/diffs."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -74,14 +75,20 @@ class ServiceFilterTests(unittest.TestCase):
         cases = (('new test, not wired', {'infra/new_suite/tests/test_new.py': 'NEW = 1\n'}, 1),
                  ('moved, wiring follows', {wired: None, moved: 'OLD = 1\n' * 20, wiring: f'run: {moved}\n'}, 0),
                  ('moved, wiring forgotten', {wired: None, moved: 'OLD = 1\n' * 20}, 1),
-                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0))
+                 ('deleted with its command', {wired: None, wiring: 'run: true\n'}, 0),
+                 ('link to nothing, not wired', {'infra/new_suite/tests/test_link.py': Path('nowhere')}, 1))
         for name, change, code in cases:
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
                 def commit(files):
                     for path, text in files.items():
                         file = Path(temp, path)
                         file.parent.mkdir(parents=True, exist_ok=True)
-                        file.unlink() if text is None else file.write_text(text)
+                        if text is None:
+                            file.unlink()
+                        elif isinstance(text, Path):
+                            file.symlink_to(text)
+                        else:
+                            file.write_text(text)
                     for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'x']):
                         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=temp, check=True)
                     return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=temp, text=True, capture_output=True, check=True).stdout.strip()
@@ -99,6 +106,13 @@ class ServiceFilterTests(unittest.TestCase):
         for path, consumers in (
             ('services/blueprint/events/evstream.py', ('gateway', 'operate', 'engine', 'discovery', 'studio', 'evals')),
             ('services/datasets/generator.py', ('studio',)),
+            ('web/app/messages/ar.json', ('studio',)),
+            ('web/app/vercel.json', ('studio',)),
+            ('web/app/src/samples/documents.json', ('studio',)),
+            ('web/app/src/practice-tools/answers.fixture.json', ('studio',)),
+            ('apps/engine/change_engine/change_engine/print_formats/invoice.py', ('studio', 'engine')),
+            ('connectors/messaging/send.py', ('studio',)),
+            ('services/control-plane/flags.py', ('studio', 'control_plane')),
             ('services/control-plane/identity.py', ('operate',)),
             ('components/core/trading_ar/pack.py', ('studio', 'engine')),
         ):
@@ -106,6 +120,18 @@ class ServiceFilterTests(unittest.TestCase):
             for consumer in consumers:
                 with self.subTest(path=path, consumer=consumer):
                     self.assertEqual(selected[consumer], 'true')
+
+    def test_a_push_to_main_starts_for_every_web_file_the_studio_compares_with(self):
+        """The list of paths leaves the web folder out, so each of these files has to be named after it (WEB-062)."""
+        paths = re.findall(r'^      - "(.+)"$', (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8'), re.M)
+        named = [p for p in paths[paths.index('!web/**') + 1:] if not p.startswith('!')]
+        kinds = {'**/': '(?:.*/)?', '**': '.*', '*': '[^/]*'}
+        rules = [re.compile(re.sub(r'\*\*/|\*\*|\*|[^*]+', lambda m: kinds.get(m[0]) or re.escape(m[0]), p)) for p in named]
+        for path in ('web/app/demo-pages.json', 'web/app/vercel.json', 'web/app/messages/ar.json', 'web/app/src/samples/documents.json',
+                     'web/app/src/practice-tools/answers.fixture.json', 'web/app/public/fonts/a.woff2', 'web/app/src/styles/fonts.css'):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path + '\n')['studio'], 'true')
+                self.assertTrue(any(r.fullmatch(path) for r in rules))
 
     def test_new_main_suites_are_mapped_and_selected(self):
         """Merged security and contrast tests must reach their configured suites."""
@@ -145,6 +171,20 @@ class ServiceFilterTests(unittest.TestCase):
         self.assertEqual(self.triggers()[0].strip(), '')
         job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
         self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+
+    def test_the_limit_store_check_can_be_required(self):
+        """SEC-009: a path filter leaves a required check waiting for ever, and GitHub reports a skipped job as passed.
+        ADR-0156 names the check, so a new name must reach it as well."""
+        workflow = (ROOT / '.github/workflows/limit-store.yml').read_text()
+        on_pull_request = workflow.split('\n  pull_request:', 1)[1].split('\n  push:\n', 1)[0]
+        self.assertEqual(on_pull_request.strip(), '')
+        job, steps = workflow.split('\n  limit-store:\n', 1)[1].split('\n    steps:\n')
+        self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+        self.assertNotRegex(steps, r'(?m)^      [- ] (if|continue-on-error):')  # no step may be left out, or fail unseen
+        self.assertEqual(steps.count('pytest services/operate/tests/runtime/test_valkeystore.py'), 1)
+        self.assertIn('echo "REQUIRE_LIMIT_STORE=1"', steps)
+        name = job.split('    name: ', 1)[1].split('\n', 1)[0]
+        self.assertIn(f'`{name}`', (ROOT / 'docs/decisions/ADR-0156-valkey-for-the-shared-chat-limits.md').read_text())
 
     def test_code_moved_into_the_documentation_selects_its_suite(self):
         """INF-006: git reports a moved file by its new path only, unless told otherwise."""

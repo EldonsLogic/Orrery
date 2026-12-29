@@ -24,6 +24,10 @@ class SimulatedPermissionError(PermissionError):
     """Equivalent to frappe.PermissionError for T36 and DocPerm checks."""
 
 
+class SimulatedIncorrectSitePath(RuntimeError):
+    """Equivalent to frappe.IncorrectSitePath: the site has no folder, so it does not exist (ERP-022)."""
+
+
 class SimulatedColumnDesc(dict):
     def __init__(self, name: str, type: str, default: Any = None, index: int = 0, unique: int = 0) -> None:
         super().__init__(name=name, type=type, default=default, index=int(bool(index)), unique=int(bool(unique)))
@@ -302,7 +306,7 @@ class SimulatedSiteDB:
         if doctype == "Custom Field":
             return f"{data['dt']}-{data['fieldname']}"
         if doctype == "Property Setter":
-            return f"{data['doc_type']}-{data.get('field_name') or ''}-{data['property']}"
+            return f"{data['doc_type']}-{data.get('field_name') or 'main'}-{data['property']}"  # the engine's autoname
         if doctype == "User":
             return str(data.get("email") or data.get("name"))
         if doctype == "Role":
@@ -333,10 +337,17 @@ class SimulatedSiteDB:
             return copy.deepcopy(rec)
 
         name = self._doc_name(dt, data)
-        doc = copy.deepcopy(data)
-        doc["name"] = name
         tbl = f"tab{dt}"
         self.rows.setdefault(tbl, {})
+        if dt == "Report":
+            # BPL-033: the store's primary key compares by its collation; another spelling of a stored report is it
+            stored = stored_report_name(self.rows[tbl], name)
+            if stored is not None and stored != name:
+                if is_insert:
+                    raise RuntimeError(f"(1062, \"Duplicate entry '{name}' for key 'PRIMARY'\")")
+                name = stored
+        doc = copy.deepcopy(data)
+        doc["name"] = name
         self.table_columns.setdefault(tbl, _std_columns())
 
         if dt in ("Report", "Workflow") and not doc.get("modified"):
@@ -429,6 +440,21 @@ def engine_cint(value: Any) -> int:
         return 0
 
 
+def stored_report_name(rows: dict[str, Any], name: Any) -> str | None:
+    """BPL-033 (accents): the stored Report name the engine's store finds for ``name``. The real store compares report
+    names by its column's collation (`utf8mb4_unicode_ci` on the pinned MariaDB: accents, letter case, width, trailing
+    spaces and more); here the exact name first, then `report_name_fold`, which agrees with it on the pairs measured
+    there (it is wider in places and narrower in others, ADR-0161 "Not covered")."""
+    from change_engine.guarded_apply.report_engine import report_name_fold
+
+    if not isinstance(name, str):
+        return None
+    if name in rows:
+        return name
+    key = report_name_fold(name)
+    return next((n for n in rows if report_name_fold(n) == key), None)
+
+
 class SimulatedFrappeDB:
     """Exposed as ``frappe.db`` on SimulatedFrappeRuntime."""
 
@@ -459,6 +485,8 @@ class SimulatedFrappeDB:
                 if all(r.get(k) == v for k, v in name_or_filters.items()):
                     return n
             return None
+        if doctype == "Report":
+            return stored_report_name(rows, name_or_filters)  # BPL-033: the store's collation
         return name_or_filters if name_or_filters in rows else None
 
     def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False,
@@ -478,7 +506,7 @@ class SimulatedFrappeDB:
                     match = r
                     break
         else:
-            match = rows.get(str(filters))
+            match = rows.get(stored_report_name(rows, str(filters)) if doctype == "Report" else str(filters))
         if match is None:
             return None
         if isinstance(fieldname, list):
@@ -486,6 +514,11 @@ class SimulatedFrappeDB:
                 return {f: match.get(f) for f in fieldname}
             return tuple(match.get(f) for f in fieldname)
         return match.get(fieldname)
+
+    def get_values(self, doctype: str, filters: dict[str, Any], fieldname: list[str], for_update: bool = False) -> list[tuple]:
+        """Every matching row as a tuple of `fieldname` (the engine's `db.get_values`; `for_update`: one session here)."""
+        rows = self._site.rows.get(f"tab{doctype}", {}).values()
+        return [tuple(r.get(f) for f in fieldname) for r in rows if all(r.get(k) == v for k, v in filters.items())]
 
     def set_value(self, doctype: str, name: str, fieldname: str, value: Any) -> None:
         site = self._site
@@ -507,6 +540,14 @@ class SimulatedFrappeDB:
 
         if q_upper == "SELECT 1":
             return [(1,)]
+
+        if "FROM INFORMATION_SCHEMA.COLUMNS" in q_upper and "'TABREPORT'" in q_upper:
+            return [("utf8mb4", "utf8mb4_unicode_ci")]  # BPL-033: what the pinned bench reads (test_23)
+        if q_upper.startswith("SELECT CONVERT(%S USING"):
+            # BPL-033: `same_report_names` asks the store whether pairs of report names are one, by its collation
+            from change_engine.guarded_apply.report_engine import report_name_fold
+
+            return [tuple(int(report_name_fold(a) == report_name_fold(b)) for a, b in zip(p[::2], p[1::2]))]
 
         if "GET_LOCK(" in q_upper:
             lock_key = str(p[0])
@@ -630,7 +671,7 @@ class SimulatedFrappeDB:
                     "base_revision_hash": p[7],
                     "ddl_plan_statements": p[8],
                     "status": p[9],
-                    "outcome_json": None,
+                    "outcome_json": p[10] if len(p) > 10 else None,  # BPL-033 slice E: the door's intent names its user
                     "created_at": site.now() if "NOW(6)" in q_upper else None,
                 }
                 rec["updated_at"] = rec["created_at"]
@@ -650,6 +691,32 @@ class SimulatedFrappeDB:
                 cols = ("deployment_id", "status", "outcome_json", "site_id")
                 return [tuple(r.get(c) for c in cols) for r in tbl.values()
                         if r.get("site_id") in site_ids and r.get("doctype") == dt]
+            main = ("EVIDENCE_BASELINE", "EVIDENCE_DDL_DISPATCH", "EVIDENCE_DDL_COMPLETED")
+            if q_upper.startswith("SELECT STATUS, OUTCOME_JSON") and "ORDER BY CREATED_AT DESC" in q_upper:
+                # BPL-033 slice B: `_report_rows_newest_first` (the compare with our last write), one page of it
+                page, offset = (int(x) for x in re.search(r"LIMIT (\d+) OFFSET (\d+)", q_upper).groups())
+                rows = sorted((r for r in tbl.values() if r.get("site_id") in p and not r.get("fieldname")
+                               and r.get("status") in ("APPLIED", "ROLLED_BACK") and r.get("status") not in main),
+                              key=lambda r: (r.get("created_at") or datetime.min, r.get("deployment_id") or ""), reverse=True)
+                return [(r.get("status"), r.get("outcome_json")) for r in rows[offset:offset + page]]
+            if q_upper.startswith("SELECT CREATED_AT FROM") and "WHERE DEPLOYMENT_ID = %S" in q_upper:
+                # #1167 L5: `later_report_deployments` reads its own row's time (main rows only)
+                return [(r.get("created_at"),) for r in tbl.values()
+                        if r.get("deployment_id") == p[0] and r.get("status") not in main]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS") and "DEPLOYMENT_ID <> %S" in q_upper:
+                # #1167 L5: `later_report_deployments` (the other rows of the site from that time on)
+                *site_ids, dep_id, since = p
+                return [(r.get("deployment_id"), r.get("outcome_json"), r.get("status")) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("deployment_id") != dep_id
+                        and r.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED")
+                        and (r.get("created_at") or datetime.min) >= since]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS"):
+                # BPL-033 slice B: `report_named_by_adapter` (ids of the adapter's shape, `LIKE 'dep_rep_%'` without case)
+                *site_ids, like = p
+                return [(r.get("deployment_id"), r.get("outcome_json"), r.get("status")) for r in tbl.values()
+                        if r.get("site_id") in site_ids and not r.get("fieldname")
+                        and r.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED")
+                        and str(r.get("deployment_id") or "").lower().startswith(like.rstrip("%").lower())]
             if q_upper.startswith("SELECT DEPLOYMENT_ID, STATUS, OUTCOME_JSON"):
                 # BPL-033 fix round 2: the rows `_adapter_placed` reads (its SQL is run on sqlite in the slice's tests)
                 *site_ids, dt, fn = p
@@ -719,11 +786,33 @@ class SimulatedFrappeDB:
             if q_upper.startswith("INSERT INTO"):
                 tbl, columns = re.match(r"INSERT INTO `([^`]+)` \(([^)]+)\)", q, flags=re.IGNORECASE).groups()
                 row = dict(zip([c.strip() for c in columns.split(",")], p, strict=True))
-                site.rows[tbl][row["name"]] = row
+                rows = site.rows[tbl]
+                # As MariaDB: a clash on the primary key `name` (checked first) or on uq_site_policy (site_id,
+                # policy_id) updates only the listed columns of the row it hit; a plain INSERT that clashes fails.
+                hit = rows.get(row["name"])
+                if hit is None and tbl == "tabChange Engine Policy":
+                    hit = next((r for r in rows.values()
+                                if (r["site_id"], r["policy_id"]) == (row["site_id"], row["policy_id"])), None)
+                if hit is None:
+                    rows[row["name"]] = row
+                elif "ON DUPLICATE KEY UPDATE" in q_upper:
+                    for col, src in re.findall(r"(\w+) = VALUES\((\w+)\)", q):
+                        hit[col] = row[src]
+                else:
+                    raise RuntimeError(f"(1062, \"Duplicate entry '{row['name']}' for key 'PRIMARY'\")")
                 return ()
             if "WHERE SITE_ID = %S AND POLICY_ID = %S" in q_upper:
                 return [copy.deepcopy(r) for r in site.rows["tabChange Engine Policy"].values()
                         if (r["site_id"], r["policy_id"]) == p]
+            if q_upper.startswith("SELECT SITE_ID, COUNT(*)"):  # ERP-022: rows under other site ids (a moved site)
+                own, *rest = p
+                doctype = rest.pop(0) if "AND DOCTYPE = %S" in q_upper else None
+                policy_id = rest.pop(0) if "AND POLICY_ID = %S" in q_upper else None
+                counts: dict[str, int] = {}
+                for r in site.rows.get("tabChange Engine Policy", {}).values():
+                    if r["site_id"] != own and doctype in (None, r["doctype"]) and policy_id in (None, r["policy_id"]):
+                        counts[r["site_id"]] = counts.get(r["site_id"], 0) + 1
+                return [{"site_id": k, "n": n} if as_dict else (k, n) for k, n in sorted(counts.items())]
 
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)
@@ -757,6 +846,58 @@ class SimulatedFrappeDB:
         return None
 
 
+def _sort_fields(fields: list[dict[str, Any]], field_order: Any) -> list[dict[str, Any]]:
+    """BPL-033 slice 5 B: the engine's own field sort (frappe v15.131.0 model/meta.py:476-541 `sort_fields` and :916-938),
+    copied rule for rule: a type-level `field_order` setter first; a native field after the one before it; a custom
+    field after its `insert_after`, or at the top when it has none."""
+    names = {f["fieldname"]: f for f in fields}
+    order: list[str] = []
+    if field_order:
+        order = [n for n in json.loads(field_order) if n in names]
+        if len(order) == len(fields):
+            return [names[n] for n in order]
+        if fields and fields[0]["fieldname"] not in order:
+            prepend: list[str] = []
+            found = False
+            for n, fd in names.items():
+                if fd.get("is_custom_field"):
+                    break
+                if n in order:
+                    found = True
+                    break
+                prepend.append(n)
+            order = prepend + order if found else prepend
+    existing = set(order) if order else False
+    after: dict[str, list[str]] = {}
+    for i, fd in enumerate(fields):
+        n = fd["fieldname"]
+        if existing and n in existing:
+            continue
+        if not fd.get("is_custom_field"):
+            if existing:
+                after.setdefault(fields[i - 1]["fieldname"], []).append(n)
+            else:
+                order.append(n)
+        elif fd.get("insert_after"):
+            after.setdefault(fd["insert_after"], []).append(n)
+        else:
+            order.insert(0, n)
+    retry = True
+    while retry:
+        retry = False
+        for anchor in list(after):
+            if anchor not in order:
+                continue
+            at = order.index(anchor)
+            for n in after.pop(anchor):
+                at += 1
+                order.insert(at, n)
+            retry = True
+    for rest in after.values():
+        order.extend(rest)
+    return [names[n] for n in order]
+
+
 class SimulatedMeta:
     def __init__(self, site: SimulatedSiteDB, doctype: str) -> None:
         self._site = site
@@ -772,15 +913,18 @@ class SimulatedMeta:
             by_name[f["fieldname"]] = dict(f)
         for r in self._site.rows.get("tabCustom Field", {}).values():
             if r.get("dt") == doctype:
-                by_name[r["fieldname"]] = dict(r)
+                by_name[r["fieldname"]] = {**r, "is_custom_field": 1}
+        field_order = None
         for r in self._site.rows.get("tabProperty Setter", {}).values():
-            if r.get("doc_type") == doctype and r.get("field_name") in by_name:
+            if r.get("doc_type") == doctype and r.get("doctype_or_field") == "DocType" and r.get("property") == "field_order":
+                field_order = r.get("value")
+            elif r.get("doc_type") == doctype and r.get("field_name") in by_name:
                 prop = r["property"]
                 val = r["value"]
                 if prop in ("permlevel", "hidden", "reqd", "read_only"):
                     val = int(val)
                 by_name[r["field_name"]][prop] = val
-        return [SimpleNamespace(**fd) for fd in by_name.values()]
+        return [SimpleNamespace(**fd) for fd in _sort_fields(list(by_name.values()), field_order)]
 
     @property
     def fields(self) -> list[SimpleNamespace]:
@@ -797,6 +941,7 @@ class SimulatedFrappeRuntime:
     """Thread/instance-local Frappe runtime simulator supporting multi-site isolation."""
 
     PermissionError = SimulatedPermissionError
+    IncorrectSitePath = SimulatedIncorrectSitePath
 
     def __init__(self) -> None:
         self.sites: dict[str, SimulatedSiteDB] = {}
@@ -806,8 +951,10 @@ class SimulatedFrappeRuntime:
 
     def current_site_db(self) -> SimulatedSiteDB:
         site_name = self.local.site
-        if not site_name or site_name not in self.sites:
+        if not site_name:
             raise RuntimeError(f"Unknown or unconnected site: {site_name}")
+        if site_name not in self.sites:  # as the engine: a site with no folder does not exist
+            raise SimulatedIncorrectSitePath(f"Unknown or unconnected site: {site_name}")
         return self.sites[site_name]
 
     def ensure_site(self, site_name: str) -> SimulatedSiteDB:
@@ -822,7 +969,7 @@ class SimulatedFrappeRuntime:
         if site:
             self.local.site = site
         if self.local.site not in self.sites:
-            raise RuntimeError(f"Site not initialized: {self.local.site}")
+            raise SimulatedIncorrectSitePath(f"Site not initialized: {self.local.site}")
 
     def destroy(self) -> None:
         self.local.site = None
@@ -863,7 +1010,8 @@ class SimulatedFrappeRuntime:
         if doctype:
             site.cleared_caches.append(doctype)
 
-    def get_doc(self, arg1: Any, arg2: str | None = None) -> SimulatedDocument:
+    def get_doc(self, arg1: Any, arg2: str | None = None, for_update: bool = False) -> SimulatedDocument:
+        # #1167 L5: ``for_update`` is accepted (an undo's locked re-read); the simulated store holds no row locks
         site = self.current_site_db()
         if isinstance(arg1, dict):
             return SimulatedDocument(site, arg1, is_new=True)
@@ -873,6 +1021,8 @@ class SimulatedFrappeRuntime:
             return SimulatedDocument(site, data, is_new=False)
         name = str(arg2)
         tbl = f"tab{doctype}"
+        if doctype == "Report":
+            name = stored_report_name(site.rows.get(tbl, {}), name) or name  # BPL-033: the store's collation
         row = site.rows.get(tbl, {}).get(name)
         if row is None:
             raise KeyError(f"{doctype} {name} not found")
@@ -911,11 +1061,13 @@ class SimulatedFrappeRuntime:
         payload = dict(args if isinstance(args, dict) else kwargs)
         doc = {
             "doctype": "Property Setter",
+            "doctype_or_field": payload.get("doctype_or_field") or "DocField",
             "doc_type": payload["doctype"],
             "field_name": payload.get("fieldname"),
             "property": payload["property"],
             "value": payload["value"],
             "property_type": payload.get("property_type", "Data"),
+            "is_system_generated": int(kwargs.get("is_system_generated", 1)),
         }
         return self.get_doc(doc).insert(ignore_permissions=True)
 

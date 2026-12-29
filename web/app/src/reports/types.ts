@@ -26,7 +26,8 @@ export type ResultRow = {
   watermark: number;
 };
 
-export type ReportResult = { report_id: string; labels: Loc; rows: ReadonlyArray<ResultRow> };
+/** `branch`: the name of the one branch the figures are limited to (contract 0.3.0); without it they cover the company. */
+export type ReportResult = { report_id: string; labels: Loc; rows: ReadonlyArray<ResultRow>; branch?: Loc };
 
 /** Refusal codes of the builder (errors.py). Shown as plain sentences by code; the code itself stays internal. */
 export type ReportCode = 'RPT-001' | 'RPT-002' | 'RPT-003' | 'RPT-004' | 'RPT-005' | 'RPT-007';
@@ -36,6 +37,7 @@ export type PeriodOption = { period: string; as_of: string };
 
 /** The only way the screens reach figures. The live adapter is httpPort.ts; no engine call happens here. */
 export interface ReportsPort {
-  list(): Promise<ReadonlyArray<ReportDefinition>>;
+  /** `onCut` is called when the caller may see more reports than the list holds. */
+  list(onCut?: () => void): Promise<ReadonlyArray<ReportDefinition>>;
   run(reportId: string, params: ReportParams): Promise<RunAnswer>;
 }

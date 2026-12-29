@@ -9,7 +9,7 @@ from conftest import ADMIN, OWNER, SALES
 from mfa_helpers import MfaWorld
 from test_plt034 import Roles, code, staff
 
-from identity import IdentityError, MembershipStatus, Realm, RoleInfo
+from identity import IdentityError, MembershipStatus, PrincipalKind, Realm, RoleInfo, TenantStatus
 from identity.bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, SESSION_REVOKE, STAFF_SESSION_REVOKE, member_act_digest,
                                staff_session_digest)
 from identity.errors import MESSAGES, PUBLIC_TEXT, PUBLIC_TEXT_AR, public_text
@@ -290,6 +290,65 @@ def test_two_owners_who_end_each_other_at_the_same_moment_leave_one(s, first, se
     assert s.repo.has_active_member("t-a", ("p-owner", "p-owner2"))
 
 
+# --- the person who acts still counts inside the write ---------------------------------------------------
+def row(w, get, put, *key, **now):
+    """One field alone, so that each question of the store has its own test."""
+    getattr(w.repo, put)(dataclasses.replace(getattr(w.repo, get)(*key), **now))
+
+
+LOST = {  # how p-owner stops counting
+    "suspended": lambda w: row(w, "get_membership", "put_membership", "p-owner", "t-a",
+                               status=MembershipStatus.SUSPENDED),
+    "removed": lambda w: w.repo.delete_membership("p-owner", "t-a"),
+    "signed out": lambda w: w.repo.bump_membership_session("p-owner", "t-a"),
+    "account closed": lambda w: row(w, "get_person", "put_person", "p-owner", active=False),
+    "company suspended": lambda w: row(w, "get_tenant", "put_tenant", "t-a", status=TenantStatus.SUSPENDED)}
+
+
+@pytest.mark.parametrize("lost", LOST.values(), ids=LOST)
+@pytest.mark.parametrize("target", ["p-clerk", "p-owner2"])
+@pytest.mark.parametrize("act", ACTS)
+def test_somebody_who_lost_access_just_before_the_write_completes_nothing(s, act, target, lost):
+    s.add_person("p-owner3", "owner3@example.test", mfa=True)  # so an owner stays, whoever goes
+    s.resolver.roles[("t-a", "p-owner3")] = (OWNER,)
+    c, write = s.claims("p-owner"), s.repo._write_membership
+    t = pay(s, act, c, target)
+    left = []
+
+    def late(*a):  # after every check of the service
+        s.repo._write_membership = write
+        lost(s)
+        left.append(s.repo.get_membership(target, "t-a"))
+        return write(*a)
+    s.repo._write_membership = late
+    assert code(lambda: run(s, act, c, target, t)) == "IDN-009"
+    assert s.repo.get_membership(target, "t-a") == left[0] and left[0].status is MembershipStatus.ACTIVE
+    deny = s.audit.events()[-1]
+    assert (deny.decision, deny.subject, deny.tenant) == ("deny", "p-owner", "t-a") and "caller_gone" in deny.detail
+
+
+@pytest.mark.parametrize("act", ACTS)
+def test_the_store_asks_for_the_person_who_acts_in_the_same_step_as_the_write(s, act):
+    asks, held = s.repo.still_signed_in, []
+
+    def watched(*a):
+        held.append(s.repo._staff_lock.locked())
+        return asks(*a)
+    s.repo.still_signed_in = watched
+    c = s.claims("p-owner")
+    run(s, act, c, "p-clerk", pay(s, act, c, "p-clerk"))
+    assert held == [True]
+
+
+def test_the_store_skips_neither_question_when_only_one_is_handed_in(s):
+    def write(**kw):
+        return s.repo.bump_membership_session("p-clerk", "t-a", **kw)
+    c = s.claims("p-owner")
+    assert write(actor=c) is True  # not an owner's row
+    assert code(lambda: write(actor=c, other_owners=())) == "IDN-082"
+    assert code(lambda: write(other_owners=("p-owner2",))) == "IDN-009"  # nobody is named who acts
+
+
 # --- staff sessions ---------------------------------------------------------------------------------
 @pytest.fixture
 def st(s):
@@ -324,6 +383,27 @@ def test_another_account_needs_a_platform_admin_and_a_ticket(st):
     assert (event.subject, event.tenant, event.detail) == ("s-admin", None, "staff=s-1")
 
 
+@pytest.mark.parametrize("lost", [
+    lambda w: w.repo.bump_staff_session("s-admin", None),
+    lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), active=False)),
+    lambda w: w.repo._store_staff(dataclasses.replace(w.repo.get_staff("s-admin"), kind=PrincipalKind.SERVICE)),
+    lambda w: w.repo._staff.pop("s-admin")], ids=["signed out", "account closed", "no person any more", "removed"])
+@pytest.mark.parametrize("step", ["bump_staff_session", "_cas_staff_pair"], ids=["before the store", "inside it"])
+def test_a_staff_admin_who_lost_access_just_before_the_write_ends_nobodys_sessions(st, step, lost):
+    c = st.staff_claims("s-admin")
+    t, write = staff_ticket(st, c, "s-1"), getattr(st.repo, step)
+
+    def late(*a):  # after every check of the service; `inside it`: also after the store has read both rows
+        setattr(st.repo, step, write)
+        lost(st)
+        return write(*a)
+    setattr(st.repo, step, late)
+    assert code(lambda: st.idn.revoke_staff_sessions(c, "s-1", t)) == "IDN-009"
+    assert st.repo.get_staff("s-1").session_version == 1
+    deny = st.audit.events()[-1]
+    assert (deny.decision, deny.subject, deny.tenant) == ("deny", "s-admin", None) and "caller_gone" in deny.detail
+
+
 def test_a_real_code_pays_for_the_act(s):
     """The one test here with `step_up_for` and a TOTP code; the others plant the ticket."""
     s.enable_step_up(("p-owner",))
@@ -335,12 +415,39 @@ def test_a_real_code_pays_for_the_act(s):
 
 
 # --- texts and vectors ---------------------------------------------------------------------------------
-def test_each_new_refusal_has_a_text_in_both_languages():
-    codes = ["IDN-013", "IDN-014", *(f"IDN-08{n}" for n in range(10))]
+def test_each_refusal_of_these_acts_has_a_text_in_both_languages():
+    codes = ["IDN-012", "IDN-013", "IDN-014", "IDN-015", "IDN-040", "IDN-042", "IDN-074",
+             *(f"IDN-08{n}" for n in range(10))]
     for c in codes:
         assert c in MESSAGES and public_text(c) == PUBLIC_TEXT[c] and public_text(c, "ar") == PUBLIC_TEXT_AR[c]
         assert public_text(c) != public_text(c, "ar") and any("؀" <= ch <= "ۿ" for ch in public_text(c, "ar"))
     assert public_text("IDN-001", "ar") == public_text("nope", "ar") != public_text("nope")
+
+
+@pytest.mark.parametrize("c, en, ar", [
+    ("IDN-015", "owner of the whole company", "مالك للشركة كلها"),
+    ("IDN-040", "owner or an admin of the whole company", "للشركة كلها"),
+    ("IDN-080", "owner or an admin of the whole company", "على الشركة كلها"),
+    ("IDN-081", "Only an owner of the whole company", "مالك للشركة كلها"),
+    ("IDN-082", "another person is an owner of the whole company", "للشركة كلها مالك آخر"),
+    ("IDN-012", "contact support", "تواصل مع الدعم")])
+def test_a_refusal_names_who_can_really_do_it(c, en, ar):
+    """An owner or admin of one branch cannot, and signing in again changes nothing."""
+    assert en in public_text(c) and ar in public_text(c, "ar")
+    assert "ign in again" not in public_text(c) and "سجّل الدخول" not in public_text(c, "ar")
+
+
+def test_signing_in_again_with_the_second_factor_is_the_way_out_of_idn_013(s):
+    """Somebody became an admin during a sign-in without one."""
+    s.repo.put_person(dataclasses.replace(s.repo.get_person("p-clerk"), mfa_enrolled=True))
+    c = s.claims("p-clerk", mfa=False)
+    s.resolver.roles[("t-a", "p-clerk")] = (ADMIN,)
+    with pytest.raises(IdentityError) as refusal:
+        run(s, "suspend", c, "p-acct")
+    assert refusal.value.code == "IDN-013" and "Sign in again" in refusal.value.public_message
+    assert "سجّل الدخول من جديد" in public_text("IDN-013", "ar")
+    c = s.claims("p-clerk")
+    run(s, "suspend", c, "p-acct", pay(s, "suspend", c, "p-acct"))
 
 
 def test_the_digests_are_pinned():

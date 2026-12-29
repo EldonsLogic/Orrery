@@ -90,6 +90,8 @@ describe('the request', () => {
     ['does not say stand-in', 200, changed((d) => void delete (d as Partial<typeof d>).standIn), 'error'],
     ['an amount that is a number', 200, changed((d) => void ((d.held[0] as { amount: unknown }).amount = 2845.8)), 'error'],
     ['a yes that is a word', 200, { ...fixture, vatRegistered: 'yes' }, 'error'],
+    ['a count of the build that is not the length of its list', 200, { ...fixture, build: { ...fixture.build, steps: [{ ...fixture.build.steps[0]!, count: 2, names: { en: ['One', 'Two'], ar: ['واحد'] } }] } }, 'error'],
+    ['a sum that is no amount', 200, { ...fixture, month: { ...fixture.month, owed: { sum: '1.00', less: 'much', rest: '1.00' } } }, 'error'],
     ['a part missing', 200, changed((d) => void delete (d as Partial<typeof d>).month), 'error'],
   ] as const)('reads %s', async (_name, status, body, kind) => {
     answer(status, body);
@@ -121,6 +123,8 @@ describe('the states', () => {
     await mount(locale);
     const m = messages[locale].practice.notApproved;
     expect(host.textContent).toContain(m.text);
+    // an approved plan with a question open in the chat has no practice company either
+    for (const words of { en: ['Approve your plan first', 'the open question in the chat'], ar: ['اعتمد خطتك أولًا', 'السؤال المفتوح في المحادثة'] }[locale]) expect(host.textContent).toContain(words);
     const link = host.querySelector('a')!;
     expect(link.textContent).toBe(m.link);
     expect(link.getAttribute('href')).toMatch(/^\/approval\/?$/);
@@ -183,8 +187,55 @@ describe('the practice company', () => {
     expect(rows[0]!.textContent).toContain('6,444.28');
     expect(rows[0]!.textContent).toContain(m.month.notYet);
     expect(rows[4]!.textContent).toContain('0.00');
-    expect(host.textContent).toContain(fixture.notices.company[locale]);
+    // the company sentence is said above the page by GroupNotice, so the page does not say it again
+    expect(host.textContent).not.toContain(fixture.notices.company[locale]);
     expect(await axeClean()).toEqual([]);
+  });
+  it.each(['en', 'ar'] as const)('opens each number of the build to a list that is as long (%s)', async (locale) => {
+    const names = { en: ['Head office', 'Branch 2'], ar: ['المقر الرئيسي', 'الفرع 2'] };
+    const steps = [{ kind: 'location.branch', label: { en: 'Branches', ar: 'الفروع' }, count: 2, names }, ...fixture.build.steps.slice(1)];
+    answer(200, { ...fixture, build: { ...fixture.build, steps } });
+    await mount(locale);
+    const [first, second] = host.querySelectorAll('section:first-of-type ol > li');
+    expect(first!.querySelector('summary')!.textContent).toBe(`1${steps[0]!.label[locale]}2`);
+    expect([...first!.querySelectorAll('details li')].map((li) => li.textContent)).toEqual(names[locale]);
+    expect(second!.querySelector('details')).toBeNull(); // an answer from before the names has none
+    expect(await axeClean()).toEqual([]);
+  });
+  describe('the parts switched on', () => {
+    const names = { en: ['Customers', 'E-invoicing - ZATCA', 'Sales overview'], ar: ['العملاء', 'الفوترة الإلكترونية - هيئة الزكاة', 'نظرة عامة على المبيعات'] };
+    const parts = { ...fixture.build.steps[1]!, count: 3, names };
+    const read = (step: object) => void answer(200, { ...fixture, build: { ...fixture.build, steps: [step] } });
+    it.each([
+      ['en', '(sample)'],
+      ['ar', '(تجريبي)'],
+    ] as const)('marks each one that is only a sample, and no other (%s)', async (locale, mark) => {
+      read({ ...parts, samples: [0, 1] });
+      await mount(locale);
+      const [customers, invoicing, overview] = names[locale];
+      expect([...host.querySelectorAll('details li')].map((li) => li.textContent)).toEqual([`${customers} ${mark}`, `${invoicing} ${mark}`, overview]);
+      expect([...host.querySelectorAll('details bdi')].map((b) => b.textContent)).toEqual(names[locale]); // the mark stands outside the name, in the direction of the page
+      expect(await axeClean()).toEqual([]);
+    });
+    it('keeps the list shut when the answer does not say which are samples', async () => {
+      read(parts);
+      await mount('en');
+      expect(host.querySelector('details')).toBeNull();
+      expect(host.querySelector('ol > li')!.textContent).toBe('1Parts switched on3');
+    });
+    it.each([['a place that is not in the list', [3]], ['a word', ['0']], ['one mark', 0]] as const)('refuses samples given as %s', async (_name, samples) => {
+      read({ ...parts, samples });
+      expect((await readPractice()).kind).toBe('error');
+    });
+  });
+  it.each(['en', 'ar'] as const)('leads from the invoices to what customers owe in the end (%s)', async (locale) => {
+    const said = { en: 'customers owe 3,202.75: 9,604.68 less 6,401.93 of payments that wait', ar: 'يبقى على العملاء 3,202.75: 9,604.68 ناقص 6,401.93 من الدفعات المنتظرة' }[locale];
+    const words = () => host.querySelectorAll('section')[1]!.textContent!.replace(/[\u200e\u200f]/g, '');
+    await mount(locale);
+    expect(words()).not.toContain(said);
+    answer(200, { ...fixture, month: { ...fixture.month, owed: { sum: '9604.68', less: '6401.93', rest: '3202.75' } } });
+    await mount(locale);
+    expect(words()).toContain(said);
   });
   it('lists the orders the approval rules stopped first, with who approves in order', async () => {
     await mount();

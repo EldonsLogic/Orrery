@@ -59,6 +59,27 @@ describe('app shell (Arabic, rtl)', () => {
       fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [] } } : fixtureSession;
     expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
   });
+  it('links to users and roles only for a role that may open them (WEB-010)', () => {
+    const as = (role: string): SessionState =>
+      fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [role] } } : fixtureSession;
+    const out = render(<HomeView />, as('owner'));
+    expect(out).toMatch(/href="\/settings\/users\/?"/);
+    expect(out).toContain(`data-label="${ar.nav.users}"`);
+    for (const role of ['accountant', 'sales_rep', 'general_manager', 'warehouse_keeper', 'nobody']) {
+      expect(render(<HomeView />, as(role))).not.toMatch(/href="\/settings\/users/);
+    }
+  });
+  it('links everybody signed in to users and roles on the real port, where the server decides (WEB-010)', () => {
+    vi.stubEnv('NEXT_PUBLIC_MEMBERS_LIVE', '1');
+    try {
+      for (const roles of [['it_admin'], ['sales_rep'], []]) {
+        const as: SessionState = fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles } } : fixtureSession;
+        expect(render(<HomeView />, as)).toMatch(/href="\/settings\/users\/?"/);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('links to the owner approval only when the local demo host is set (WEB-062)', () => {
     expect(render(<HomeView />)).not.toMatch(/href="\/approval\/?"/);
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');
@@ -182,7 +203,8 @@ describe('shell chrome (WEB-029)', () => {
   it('keeps the phone dock off content: exact bottom padding, hidden with the keyboard or the inline Ask in view', () => {
     const sheet = read('Shell.module.css');
     expect(sheet).toMatch(/\.dock\[data-hidden='true'\] \{[^}]*visibility: hidden/);
-    expect(sheet).toContain('var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width)');
+    expect(sheet).toContain('padding-block-end: calc(var(--dock-height) + var(--space-3))');
+    expect(readFileSync(join(process.cwd(), 'app/src/styles/foundation.css'), 'utf8')).toContain('--dock-height: calc(var(--space-1) + var(--control-lg) + max(var(--space-1), var(--safe-block-end)) + var(--border-width));');
     expect(render(<HomeView />)).not.toMatch(/<nav[^>]*dock[^>]*data-hidden/);
   });
   it('gives the phone dock the look of a secondary button, so a page keeps one main button (WEB-062)', () => {

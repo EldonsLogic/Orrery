@@ -221,7 +221,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
             site_id="test_site.local",
             doctype="Sales Order",
             report_def=rd.model_dump(),
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
         )
 
         self.assertTrue(outcome["success"])
@@ -276,7 +276,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
     def test_6_unauthorized_role_rejected(self):
         """
         Test 6: Callers without authorized report roles are rejected.
-        Only System Manager, Finance Director, Operations Director, Sales Manager can deploy.
+        Only System Manager, Finance Director, Operations Director can deploy (Q-962: not Sales Manager).
         """
         rd = self._build_valid_report_def("Sales Order")
 
@@ -316,7 +316,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
             site_id="test_site.local",
             doctype="Sales Order",
             report_def=rd.model_dump(),
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
         )
         self.assertTrue(outcome["success"])
 
@@ -327,7 +327,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
         # Execute rollback
         rb_outcome = execute_rollback(
             deployment_id=dep_id,
-            caller_roles=["Sales Manager"],
+            caller_roles=["Operations Director"],
             db=self.adapter,
         )
 
@@ -417,7 +417,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
             site_id="test_site.local",
             doctype="Sales Order",
             report_def=rd.model_dump(),
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
             idempotency_key=idemp_key,
         )
         self.assertEqual(outcome_1["status"], "APPLIED")
@@ -430,7 +430,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
             site_id="test_site.local",
             doctype="Sales Order",
             report_def=rd.model_dump(),
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
             idempotency_key=idemp_key,
         )
         self.assertEqual(outcome_2["status"], "APPLIED")
@@ -448,7 +448,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
                 site_id="test_site.local",
                 doctype="Sales Order",
                 report_def=rd_conflicting.model_dump(),
-                user_roles=["Sales Manager"],
+                user_roles=["Operations Director"],
                 idempotency_key=idemp_key,
             )
 
@@ -470,7 +470,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
                 "report_def": rd.model_dump(),
             },
             adapter=self.adapter,
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
         )
 
         self.assertTrue(prop_res["success"])
@@ -484,7 +484,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
             deployment_id="dep_rep_e2e_api",
             report_def=rd.model_dump(),
             adapter=self.adapter,
-            user_roles=["Sales Manager"],
+            user_roles=["Operations Director"],
         )
 
         self.assertTrue(apply_res["success"])
@@ -495,7 +495,7 @@ class TestPhase4ReportEngine(unittest.TestCase):
         rev_res = revert_configuration_change(
             deployment_id="dep_rep_e2e_api",
             adapter=self.adapter,
-            caller_roles=["Sales Manager"],
+            caller_roles=["Operations Director"],
         )
 
         self.assertTrue(rev_res["success"])

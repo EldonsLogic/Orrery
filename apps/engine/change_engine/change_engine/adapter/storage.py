@@ -590,6 +590,17 @@ class SQLiteAdapterStore:
                 (operation_id, tenant_id, artifact_id, json.dumps(payload)),
             )
 
+    def prepare_intents(self, tenant_id: str, artifact_id: str) -> list[tuple[str, str]]:
+        """Round 2 of Medium 1 of #1128: (operation id, payload JSON as stored) of each prepare intent of this tenant for
+        this artifact, unparsed, so a damaged payload is the caller's to refuse. Never another tenant's row."""
+        self._check_tenant(tenant_id)
+        rows = self.conn.execute(
+            "SELECT operation_id, payload_json FROM adapter_prepare_intents WHERE tenant_id = ? AND artifact_id = ?"
+            " ORDER BY operation_id",
+            (tenant_id, artifact_id),
+        ).fetchall()
+        return [(row["operation_id"], row["payload_json"]) for row in rows]
+
     def append_journal(self, tenant_id: str, artifact_id: str, seq: int, phase: str) -> None:
         self._check_tenant(tenant_id)
         with self.conn:

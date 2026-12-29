@@ -3,7 +3,8 @@ nothing the model or a document says can add a tool. An empty or unreadable inpu
 
 Menu (what the model sees): tools the caller's roles may use, `agent_creatable`, at most R2, not in the forbidden set,
 and, when an assistant is configured (ADR-0043), listed there with `confirm: true` for every R2 tool and not refused by
-`authority.tool_refusal`. Classification (what happens to a call): run | propose | needs_approval | refused. A
+`authority.tool_refusal`. For `report.run` and `metric.query` it holds only the reports and metrics one of the caller's
+roles may ask for. Classification (what happens to a call): run | propose | needs_approval | refused. A
 transition call is checked against the chosen transition's own risk, flags and `allowed_roles`, and, for an
 assistant, against its `transitions` list and the ADR-0043 refusals (`authority.py`)."""
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from toolapi.policy import AGENT_FORBIDDEN_KINDS, AGENT_FORBIDDEN_TOOLS, RISK_ORDER
+from toolapi.shape import BY_VALUE_TOOLS
 
 from . import authority as A
 from .models import ToolSpec
@@ -57,6 +59,21 @@ def _text(d: dict) -> str:
         return desc[:500]
     labels = d.get("labels")
     return str(labels.get("en", ""))[:200] if isinstance(labels, dict) else ""
+
+
+def _schema_for(d: dict, roles: frozenset) -> dict | None:
+    """The input schema with only the values one of the caller's roles may pass (`requires_by_value`): what the model is not
+    shown it cannot tell. None, and the tool is not shown, when nothing is left or the definition leaves it open."""
+    schema = d.get("input_schema")
+    schema = schema if isinstance(schema, dict) else {}
+    if d["name"] not in BY_VALUE_TOOLS:
+        return schema
+    try:
+        arg, by_value, props = d["requires_by_value"]["argument"], d["requires_by_value"]["roles"], schema["properties"]
+        left = [v for v in props[arg]["enum"] if roles & set(by_value[v])]
+    except (KeyError, TypeError):
+        return None
+    return {**schema, "properties": {**props, arg: {**props[arg], "enum": left}}} if left else None
 
 
 @dataclass
@@ -131,7 +148,8 @@ def resolve_allowlist(tool_defs, role_ids, assistant: AssistantConfig | None = N
         if listed is not None and (name not in listed or (risk == "R2" and not listed[name])
                                    or A.tool_refusal(name, d)):
             continue
-        schema = d.get("input_schema")
-        out.menu[name] = ToolSpec(name, _text(d), schema if isinstance(schema, dict) else {}, risk,
-                                  "propose" if risk == "R2" else "run")
+        schema = _schema_for(d, roles)
+        if schema is None:
+            continue
+        out.menu[name] = ToolSpec(name, _text(d), schema, risk, "propose" if risk == "R2" else "run")
     return out

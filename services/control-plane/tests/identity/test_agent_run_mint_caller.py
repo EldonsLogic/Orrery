@@ -128,7 +128,7 @@ def test_missing_or_garbage_caller_refused(bad):
 def test_revoked_or_deactivated_runtime_refused():
     w, grants = _world()
     tok = _service_token(w)
-    w.repo.bump_staff_session("svc-runtime")
+    w.repo.bump_staff_session("svc-runtime", None)
     assert _code(lambda: _mint(w, grants, tok)) == "IDN-009"
     tok = _service_token(w)
     row = w.repo.get_staff("svc-runtime")

@@ -42,14 +42,24 @@ def arm_after_step_up(w, hook):
     w.idn.step_up_redeemer = step_up
 
 
-def test_tenant_mfa_change_keeps_a_concurrent_suspension(w):
+def test_a_concurrent_suspension_stands_and_stops_the_tenant_mfa_change(w):
     repo = racing(w)
     arm_after_step_up(w, lambda row: InMemoryRepository.put_tenant(
         repo, replace(row, status=TenantStatus.SUSPENDED)))
-    w.idn.set_tenant_mfa_for_all(w.claims("p-owner"), "t-a", True)
+    assert code(lambda: w.idn.set_tenant_mfa_for_all(w.claims("p-owner"), "t-a", True)) == "IDN-009"
     t = repo.get_tenant("t-a")
     assert t.status is TenantStatus.SUSPENDED  # never reopened by a stale row
-    assert t.mfa_for_all is True
+    assert t.mfa_for_all is False  # nobody in a suspended company is signed in
+
+
+def test_tenant_mfa_change_keeps_a_concurrent_change_of_another_field(w):
+    repo, owner = racing(w), w.claims("p-owner")
+
+    def meanwhile(row):
+        InMemoryRepository.put_tenant(repo, replace(row, status=TenantStatus.TRIAL, suspension_seq=2))
+    repo.tenant_hook = meanwhile  # between the writer's read of the row and its write
+    assert repo.set_tenant_fields("t-a", owner, mfa_for_all=True) is True
+    assert repo.get_tenant("t-a") == TenantState("t-a", TenantStatus.TRIAL, True, None, 2)
 
 
 def test_tenant_mfa_change_for_a_missing_tenant_is_refused(w):
@@ -61,18 +71,18 @@ def test_tenant_mfa_change_for_a_missing_tenant_is_refused(w):
 
 
 def test_tenant_field_write_names_only_tenant_fields(w):
-    assert code(lambda: w.repo.set_tenant_fields("t-a", name="t-b")) == "IDN-051"
-    assert code(lambda: w.repo.set_tenant_fields("t-a")) == "IDN-051"
+    assert code(lambda: w.repo.set_tenant_fields("t-a", w.claims("p-owner"), name="t-b")) == "IDN-051"
+    assert code(lambda: w.repo.set_tenant_fields("t-a", w.claims("p-owner"))) == "IDN-051"
 
 
 def test_tenant_field_write_gives_up_after_bounded_retries(w):
-    repo = racing(w)
+    repo, owner = racing(w), w.claims("p-owner")
 
     def always(row):
         InMemoryRepository.put_tenant(repo, replace(row, suspension_seq=row.suspension_seq + 1))
         repo.tenant_hook = always
     repo.tenant_hook = always
-    assert code(lambda: repo.set_tenant_fields("t-a", mfa_for_all=True)) == "IDN-075"
+    assert code(lambda: repo.set_tenant_fields("t-a", owner, mfa_for_all=True)) == "IDN-075"
 
 
 # -- invite acceptance: insert only if absent, above the high-water mark ---------
@@ -144,7 +154,7 @@ def test_insert_membership_refuses_an_existing_row_or_a_used_version(w):
                                     {"mfa_for_all": 1}, {"mfa_for_all": "yes"},
                                     {"mfa_for_all": None}])
 def test_tenant_field_write_refuses_a_wrong_value_type(w, fields):
-    assert code(lambda: w.repo.set_tenant_fields("t-a", **fields)) == "IDN-051"
+    assert code(lambda: w.repo.set_tenant_fields("t-a", w.claims("p-owner"), **fields)) == "IDN-051"
     assert w.repo.get_tenant("t-a") == TenantState("t-a")
 
 

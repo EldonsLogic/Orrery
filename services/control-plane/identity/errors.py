@@ -64,6 +64,16 @@ MESSAGES = {
 # Plain words for the gateway to show (Q-431). Codes stay internal; these name what
 # to do next. Codes without an entry fall back to a generic line.
 PUBLIC_TEXT = {
+    "IDN-012": "We could not check the roles for this. Try again in a few minutes. If it happens again, a role "
+               "in this company may be incomplete and has to be corrected: contact support.",
+    "IDN-013": "This needs a sign-in with your second factor. Sign in again with the code from your "
+               "authenticator app. If you have not set one up yet, do that first.",
+    "IDN-015": "Only an owner of the whole company can change this setting. Ask one of them.",
+    "IDN-040": "You cannot decide on this support visit. Ask an owner or an admin of the whole company.",
+    "IDN-042": "This cannot be done with this support request now. Reload the page to see how it stands. It is "
+               "over if it was turned down or has ended, if nobody said yes within 24 hours, or if the company was "
+               "suspended after it was sent: support has to send a new one, even if the page still shows it as "
+               "waiting. Any other waiting request first needs a yes from an owner or an admin of the whole company.",
     "IDN-065": "This approval needs a fresh check with your second factor. Confirm with "
                "your authenticator again, then retry.",
     "IDN-070": "This action needs a signed-in person, not a service or an agent. "
@@ -78,15 +88,13 @@ PUBLIC_TEXT = {
     "IDN-075": "Your account was changed by another request at the same moment. "
                "Try again.",
     "IDN-076": "This staff change is already applied. Nothing more is needed.",
-    "IDN-013": "This needs a second factor. Set up an authenticator app, sign in again with it, then try "
-               "again.",
     "IDN-014": "This role needs a second factor. Ask the person to set up an authenticator app first, then "
                "give them the role.",
-    "IDN-080": "Only an owner or an admin of this company can do this for someone else. Ask one of them.",
-    "IDN-081": "This is about an owner or the owner role, so only an owner can do it. Ask an owner of this "
-               "company.",
-    "IDN-082": "This is the last owner who can sign in, and a company needs one. First make another "
-               "person an owner who has an authenticator app set up, then try again.",
+    "IDN-080": "Only an owner or an admin of the whole company can do this for someone else. Ask one of them.",
+    "IDN-081": "This is about an owner or the owner role. Only an owner of the whole company can do this. Ask one "
+               "of them.",
+    "IDN-082": "This is the last owner of the whole company who can sign in, and a company needs one. It works "
+               "once another person is an owner of the whole company and has an authenticator app set up.",
     "IDN-083": "This person is not a member of this company any more. Reload the list of members.",
     "IDN-084": "This company cannot be suspended or reopened now. Check its status: it may already "
                "be suspended, reopened or closed.",
@@ -101,16 +109,20 @@ PUBLIC_TEXT = {
     "IDN-089": "Write why this company should be suspended: 10 to 500 characters of plain text. Then send "
                "the request again.",
 }
-# The same in Arabic, for the codes a member or a staff admin gets from ADR-0118. The older
-# codes above have no Arabic text yet; `public_text` answers those with the general line.
+# The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
+# those with the general line.
 PUBLIC_TEXT_AR = {
-    "IDN-013": "يتطلب هذا عاملًا ثانيًا للتحقق. أعدّ تطبيق المصادقة وسجّل الدخول به من جديد، ثم أعد المحاولة.",
+    "IDN-012": "لم نتمكن من التحقق من الأدوار اللازمة لهذا الإجراء. حاول مرة أخرى بعد دقائق. إذا تكرر ذلك فربما كان أحد الأدوار في هذه الشركة غير مكتمل ويجب تصحيحه: تواصل مع الدعم.",
+    "IDN-013": "يتطلب هذا تسجيل الدخول بالعامل الثاني. سجّل الدخول من جديد برمز تطبيق المصادقة. إذا لم تكن قد أعددت التطبيق بعد، فأعدّه أولًا.",
     "IDN-014": "يتطلب هذا الدور عاملًا ثانيًا للتحقق. اطلب من الشخص إعداد تطبيق المصادقة أولًا، ثم امنحه الدور.",
+    "IDN-015": "لا يستطيع تغيير هذا الإعداد إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
+    "IDN-040": "لا يمكنك اتخاذ قرار بشأن زيارة الدعم هذه. اطلب ذلك من مالك أو مشرف للشركة كلها.",
+    "IDN-042": "لا يمكن تنفيذ هذا على طلب الدعم الآن. أعد تحميل الصفحة لترى حالة الطلب. يسقط الطلب إذا رُفض أو انتهى، أو لم يوافق عليه أحد خلال 24 ساعة، أو أُوقفت الشركة بعد إرساله: عندئذ على الدعم إرسال طلب جديد، حتى لو ظلت الصفحة تعرضه في انتظار الموافقة. أما أي طلب آخر ينتظر الموافقة، فيجب أن يوافق عليه أولًا مالك أو مشرف للشركة كلها.",
     "IDN-065": "تحتاج هذه الموافقة إلى تحقق جديد بالعامل الثاني. أكّد من تطبيق المصادقة ثم أعد المحاولة.",
     "IDN-074": "لم نتمكن من تأكيد حفظ هذا التغيير والإعلان عنه. انتظر دقيقة ثم كرّر الخطوة نفسها لإكماله.",
-    "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو أحد مشرفيها. اطلب ذلك من أحدهم.",
-    "IDN-081": "يخص هذا الإجراء مالكًا أو دور المالك، فلا يستطيع تنفيذه إلا مالك. اطلب ذلك من أحد ملاك الشركة.",
-    "IDN-082": "هذا آخر مالك يستطيع تسجيل الدخول، ولا بد للشركة من مالك. عيّن أولًا مالكًا آخر أعدّ تطبيق المصادقة، ثم أعد المحاولة.",
+    "IDN-080": "لا يستطيع فعل هذا لشخص آخر إلا مالك الشركة أو مشرف على الشركة كلها. اطلب ذلك من أحدهم.",
+    "IDN-081": "يخص هذا الإجراء مالكًا أو دور المالك. لا يستطيع تنفيذه إلا مالك للشركة كلها. اطلب ذلك من أحدهم.",
+    "IDN-082": "هذا آخر مالك للشركة كلها يستطيع تسجيل الدخول، ولا بد للشركة من مالك. يصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر أعدّ تطبيق المصادقة.",
     "IDN-083": "لم يعد هذا الشخص عضوًا في هذه الشركة. أعد تحميل قائمة الأعضاء.",
     "IDN-084": "لا يمكن إيقاف هذه الشركة أو إعادة فتحها الآن. راجع حالتها، فقد تكون موقوفة أو أُعيد فتحها أو أُغلقت.",
     "IDN-085": "لم يعد هذا الطلب مفتوحًا. راجع حالة الشركة ثم اطلب من أحد مشرفي المنصة إرسال طلب جديد.",

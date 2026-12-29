@@ -346,7 +346,7 @@ def test_one_busy_membership_does_not_spare_the_others(w):
 
 def test_bump_retry_exhaustion_is_idn_075(w):
     class Never(InMemoryRepository):
-        def _cas_membership(self, expected, new):
+        def _swap_membership(self, expected, new):
             return False
     w.repo.__class__ = Never
     assert code(lambda: w.as_owner("revoke_sessions", "p-clerk", reason="admin")) == "IDN-075"
@@ -423,7 +423,7 @@ def _change_starts_during_mint(m, realm):
         if realm is Realm.CUSTOMER:
             idn._end_person_sessions(subject)
         else:
-            idn.repo.bump_staff_session(subject)
+            idn.repo.bump_staff_session(subject, None)
         setattr(idn, name, original)
         return original(subject, *a, **k)
     setattr(idn, name, racing_issue)

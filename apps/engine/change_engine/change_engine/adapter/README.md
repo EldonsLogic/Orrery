@@ -98,7 +98,8 @@ site built from the trading template holds `stock_on_hand` that way). A `report.
 replaces it in place only when the engine row still matches what the old code wrote for the record's definition on
 these points: enabled, on Sales Order, module Change Engine, not standard, a Report Builder report, read by the managed
 roles of its `visibleToRoles` (none taken away, none added), with the columns, filters (none), sort and total row the old
-code wrote (fix round 1). Letter head, prepared report, time limit and the script fields are not compared. It is
+code wrote (fix round 1), and an `APPLIED` report deployment of this site names it (#1115 N1). Letter head, prepared
+report, time limit and the script fields are not compared. It is
 compared at plan, and again at the write under the report engine's locks, in the session that writes it, before any
 intent or write. A report gone, disabled or on another type is refused (`unsupported_value_type`); one a person changed
 is refused (`protected_subject`) and stays as the person left it. The pointer, `subject.id` and `definition.id` of
@@ -117,9 +118,46 @@ first, so earlier steps are compensated. A failed read at the report engine's ow
 locks) is never taken for "no report" (it is the same refusal).
 Shown on the real bench (BPL-027 bench run, 2026-12-24): the row read and the locking read give `modified` as equal
 datetimes, and the locking read gives nothing for a missing report. Known gaps: the report engine's lock is
-advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike. A
-`report.upsert` of a report that already has an entity is not compared with the definition the site should hold, on the change
-and on its undo, so a hand change to that report made before the step starts is overwritten.
+advisory, so a person's save on the engine is excluded only from that second read on, on the fix and on its undo alike.
+Slice B (Q-960 option 1, both founders 2026-12-24: stop and say so): a `report.upsert` or `report.disable` of a report that
+already has an entity is compared with our last written deployment row of it (`report_differs_from_last_write`, the direct
+door's compare, Custom Role readers included), at plan, at readiness, before the step's write and again under the report
+engine's locks (`_report_write_refusal`). A person's change, switch-off or switch-on is refused before anything is written,
+and so is a report a person deleted while one of our deployments, or one of the direct report endpoint, names it (never
+made again; its `report.disable` writes
+nothing and applies, and a later failure undoes that removal on the record alone), and one of ours whose row recorded
+nothing to compare (made before slice 5 A). On the wire this is `protected_subject` with the step's number (the
+plan reason codes are a closed list, contract 5.4); `report_changed` or `report_unverifiable` and the report id go to the
+internal log. A report with an entity that a plan switched off before slice B (that disable wrote no row) reads as a
+person's switch-off: refused until someone switches it on again by hand. A field an engine upgrade adds to the report row
+also reads as a change (fail closed) and blocks every plan of our reports; no tool stamps a report again yet (a later
+slice). The way out today for both, and for a report with no stamp: delete the report by hand with the second person, take
+it out of the Blueprint (its `report.disable` then writes nothing), and make it under a new id, in one plan (its rollback is
+refused: it would make the deleted report again). A rollback or a compensation
+that would write over a later hand change is refused the same way (a
+compensation then ends `recovery_required`, the person's version kept). `report.disable`, and the enable of a no-entity
+report, now go through the report engine's order (locks, hold check, intent) and write their own deployment row, so the
+next compare reads our true last write. A switch whose write raised is closed `FAILED_CLEAN` with no hold when a fresh read
+shows our value is not there; otherwise, or when its final row cannot be written, the row is held (`recovery_required`)
+with what we meant to write (runbook); while that row is held, a plan of the report that finds exactly what we meant to
+write logs `report_unfinished` instead of `report_changed` (still refused). The fix in place and the enable of a no-entity report ask one check
+(`_legacy_refusal`): a report we made (an `APPLIED` report deployment of this site names it, #1115 N1), the row as the old
+code wrote it, no Custom Role reader, and our last write where one is stamped; the enable ignores the switch-off alone
+(#917: a hand switch-off of such a report is not refused) and never stamps a report that had no stamp. It stores what it
+switched instead (`switched_report`, #1115 review of Eldon's side, M1): a later `report.disable`, the undo of the same plan
+included, switches it off again only while the report is exactly that, every field and Custom Role reader (a person's
+edit since is refused, `report_changed`); that switch-off is unstamped too. A plan's upsert with an entity, the direct
+door and the deploy path still read such a report as `report_unverifiable`; the put-back itself and the fix in place do
+not refuse a report with no stamp (they judge it by the old code's content, as above). Known, all fail closed
+(#1115 FC2, FC3, S1): a person's edit of a field the old compare skips, made while the report is switched off, is not seen
+by the put-back, and the next plan's switch-off then writes only `disabled` (the person's edit is kept); with a held row
+on the report's type, or a switch-off held after its write landed, the plan says "not blocked" for an old unstamped
+report and execute then answers `recovery_required` before any write, or `report_changed` after a landed hold; and a
+report that code before #1115 put back (no deployment row) can never be switched off or rolled back by a plan
+(`protected_subject`; nothing locks). On a report with no
+stamp, the compare with what the old code wrote skips the fields the old code never wrote (description, letter head,
+prepared report, timeout, query, script, format): a hand edit there only is not seen (left open, #1115 L-b). Not built yet (Q-960's second half): the refusal does not name what changed, and
+the owner cannot choose to put ours back from the plan; today the owner keeps the hand change or undoes it on the engine.
 The fix's rollback is refused at plan, because it would deploy a report with no entity again. A report that has an entity can
 never drop it. Which entity `stock_on_hand` should name, and its metric binding, wait for the stock report row.
 
@@ -142,11 +180,135 @@ reader rows' own names (the engine refuses an older `modified` as stale, and upd
 when that row is gone), under a row lock that checks the stamp again (the lock covers the report and its reader rows; the Custom Role is read
 again there but not locked). A change that lands between the check and that lock
 (a person's save, or a linked record deleted) leaves the deployment held: see the runbook. The revert never writes or removes a
-Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report still disables
-it, unchecked. The endpoint does not update this adapter's own record of the site: until the adapter's rollback of the same
-revision runs (it writes the same report again and brings the record back), the owner's export, which reads that record,
-can be wrong (for example it can say a reader was removed while the engine lets them read again). What the next forward
-apply does after an endpoint revert has not been traced. Whether the endpoint should refuse deployments the adapter made is open (#979 M3).
+Custom Role: while one exists for the report, it still decides who can read it. The revert of a new report disables it,
+after two checks (#1042 round 2): no later deployment of the report is still applied (asked first, `report_newer_deployment`,
+also when this adapter made the later one), and the report is still the row it wrote (`report_unverifiable`,
+`report_changed`); its stored outcome keeps that row, so the direct endpoint can tell our switched-off report from a person's.
+**Changes this adapter made never go back through the revert endpoint** (#979 M3, Eldon's answer of 2026-12-24, option 1).
+The endpoint refuses them before any hold, with nothing written (`adapter_rollback_only`): fields, property setters,
+workflows, reports and field orders alike. They go back only by the adapter's own rollback, which asks for approval
+(`rollbackApproved`) and keeps this adapter's record, and so the owner's export, right. The endpoint knows them by the id
+the adapter gives every deployment (`dep_cf_`, `dep_ps_`, `dep_wf_`, `dep_rep_` or `dep_fo_`, then 32 hex characters, or 8
+digits for rows written before 049c349cc), read from the argument and from the stored row. The direct endpoints' own ids
+(12 hex characters) are not of that shape, and the four direct endpoints refuse a caller-picked id of that shape, or any
+`dep_fo_` id, before any work (`invalid_deployment_id`, #1042 round 1): a change under it could never go back there.
+The endpoint revert above is for changes made through the direct report endpoint; on the real bench, tests 13 to 15 check
+the refusal, and test_15b runs the direct endpoint's own change and revert (#1042 round 1).
+**The direct report endpoint does not write over a report it did not make** (#979 M4). `apply_report_change` refuses,
+under its locks and before any intent, an existing report of the same name unless a report deployment of this site made it
+(`report_not_ours`, one fixed text, nothing of the report's content): an `APPLIED` deployment whose outcome names exactly
+the stored name, or one taken back by disabling the report it made while the report is still disabled, and the report
+must still be a non-standard Report Builder report in the Change Engine module. A report put back to its earlier version
+by a revert is not counted. An unreadable audit row is passed over when a readable one proves ownership, and refuses
+(`engine_unavailable`) when none does. Our report must also already be on exactly the requested record type: its stored
+`ref_doctype` equal to the call's `doctype` (a definition whose `ref_doctype` differs is refused before any lock, new report
+or not, ADR-0161), or the call is refused, still before any intent (`report_other_record_type`, #1042 round 1), because the locks and the hold check cover the call's `doctype`
+only. A failed ownership read refuses (`engine_unavailable`). It then reads the report again under a
+row lock just before its write (#979 L18): a person's save, or a report a person made, in between ends `REPORT_CHANGED`,
+nothing written and no hold. Before any intent it also compares the report with what our newest deployment of it left
+there (#1042 round 2; Q-960 option 1: stop, say so, the owner chooses): that deployment's `written_report`, or the same
+switched off when its revert disabled it, read newest first (a revert that put an older version back is passed over), and
+compared as the revert compares (`report_fingerprint`, Custom Role readers included, so the engine's own normalising at
+save is ours). A hand change, or a report a person deleted and made again under our name, is refused (`report_changed`),
+and so is a deciding row that recorded nothing (`report_unverifiable`, older rows). A report this adapter made or changed is
+refused before all of this (`report_plan_only`, ADR-0161), also under a name a person deleted or renamed away: it changes only through a plan.
+The adapter's own report steps keep their own check (`_report_ours`).
+**Readers and who** (BPL-033 slice E, #1120 points 1, 4 and 5). The endpoint refuses a call whose `roles` are left out,
+empty or blank, for a new report and for a change (`invalid_report_definition`, before any lock): the definition's
+default is "All" and the engine opens a report with no reader to everyone. Slice F: "All", "Guest", a name with
+blanks around it, an empty or a doubled name is refused the same way; fix round (M2 of the slice F read): so are
+"Desk User", "Administrator", a hidden character in a name, and, under the locks before any intent, a name the engine
+holds no role for under exactly that name (`missing_roles`: the stored name read back and compared exactly; a failed
+read refuses, `engine_unavailable`), each named in the answer. An undo that puts back such readers, or none, says so
+(`open_to_everyone`), also in a held answer, its hold row and a repeat once its restore landed. What
+either door stores names the engine session's signed-in user: `requested_by` (the call: its intent row, whose outcome is
+the held answer with that user until the final one replaces it, so a crash, a discarded session or a lost final record
+still says who; then applied, failed clean or held), `revert_started_by` (an undo's hold), `reverted_by` (a finished
+undo, which keeps `requested_by` and the failed lines), `failed_revert` and up to four `earlier_failed_reverts` (tries
+given back; slice F). No answer and no replay shows them. Whether
+that user is the person or a service account depends on how the gateway signs in to the engine (UNVERIFIED here). A
+plan's report step on a record type held for recovery, the legacy fix in place too, is blocked at plan
+(`recovery_required`), and readiness refuses it before step 1 (`failed_clean`, site `ready`), as for `field.add`.
+
+**The owner adds a field: `field.reorder` on the engine** (slice 5 B). A compiled field add is a `field.add` and the derived
+`field.reorder` of the entity's list (contract 9.4), artifact schema 0.3.0 at contract 0.3.0; a caller must compile with the
+adapter's `artifactSchemaVersions` (a 0.2.0 artifact is refused, `unsupported_contract_version`, because this adapter lists
+0.1 and 0.3 only). The reorder writes the type's whole field order as the engine's own type-level setter (`field_order`, the
+row its form layout tool writes), through the guarded property setter writer (`execute_field_order_deployment`: locks, audit,
+baseline, clean refusal, read-back; a `dep_fo_` deployment). That property is not on the public setter path's allowlist and
+no caller argument opens it. Only fields this adapter placed move (`_adapter_placed`); the engine's own fields, layout fields,
+hidden fields and fields made by hand keep their relative order. A Blueprint order that would move a hand-made field is refused
+(`definition_conflict`). The engine's own fields are never judged (#985 item 4): they keep the engine's order among
+themselves, and each of ours stays right after the field the Blueprint puts before it, also when two engine fields stand the
+other way round (the trading Blueprint has `paid_amount` before `outstanding_amount` on both invoices, the engine the other
+way); the read-back checks that same list. A change that only asks to move the engine's own fields moves none of them: the form
+keeps the engine's order for them, our fields that follow one are placed after it, and nothing is written when none of
+ours changes place. As few of ours move as possible: the longest run of the Blueprint list already in order on the
+engine stays put, each other one goes right after its Blueprint predecessor (after any hand-made field inserted after that
+one), or right before its successor when it leads; so a plain add moves only the new field. A field of ours that carries a
+hand-made field (one inserted after it, `insert_after`) weighs more than all our other fields together (#985 item 28): it
+stays and the others move around it, so a swap of two of ours, or the undo of an add, with a person's field after one of
+them goes back. The step is refused only when the engine's own fields, hand-made Blueprint fields and the fields of ours
+that carry a hand-made field stand in another order among themselves than the Blueprint asks; a hand-made field is never
+torn off. The plan also places the stored inverse's reorder on the order the forward would leave (#985 item 27; a field
+the change adds is projected at the top of the type, where the engine sorts a custom field with no `insert_after`), and
+refuses the change (`definition_conflict`, on its reorder step) when that undo could not be placed. The forecast is read
+before the writer's locks: a field a person adds during the run can still end a compensation `recovery_required`. On a
+rollback it judges the inverse only, not the forward steps a failing rollback's compensation runs again (#1055 L4). Not
+covered either: a person who adds a field after the apply, after a second field of ours, can still make the undo
+impossible; it is then refused, nothing written. After the write the engine order is read again, uncached.
+A person's order is kept; the plan refuses the step (`definition_conflict`) at plan, at readiness and in the writer under its
+locks (again just before the write as a locking read, one `get_values ... for_update` that sees the latest committed rows
+even when the type has no setter yet): a field order setter that is not the order our LAST `APPLIED` field order deployment
+stored (each stores its place among ours, `fieldOrderSeq`, taken under the writer's locks; a stamp with no place, or two at
+the top place with different values, is refused too): a person's form layout save (before our first write on that type, any
+such save on a type with custom fields writes one), or an older order of ours set again; our stamp with no setter left (a layout reset); or, before any setter, one of our fields with an `insert_after`
+of its own, read from the engine's field list so an `insert_after` setter counts too (#985 item 5) (or, on a type we made, when the step writes, its fields out of the record's order). Two field order rows on one
+type, or one that is not type level, are refused the same way (`definition_conflict`, not retryable). A label edit in the
+form layout tool after our write does not change the setter (the tool writes it only when the order changes).
+The plan step of a refused reorder carries the refusal's own reason (#985 item 15): `subject_missing` for a field the
+engine no longer holds, `protected_subject`, else `definition_conflict` (a person's layout and a person's own field
+cannot be told apart there: the plan's step entry has no other slot, contract 5.4; field ids are in no answer).
+A setter equal to our last stamp is not compared with `previousOrder` (#985 H2). A person's move changes the setter, so
+that comparison only weighed our own last write against the compiler's list, and the two differ after our own chains: the
+compiler lists the fields a change adds, restores or removes at the end of `order` and `previousOrder` in two different
+orders, and the undo of a removal has no reorder, so the restored field stands out of the Blueprint order until the next
+order write (the fix removes the refusal, not that). Before, an undo, a compensation, a re-add, or a later add after a
+chain of our own changes and undos was refused with no person involved. A move and a move back, or a person saving our
+exact value, leaves the layout we wrote; nothing of theirs is overwritten. On a type we made with no setter yet there is no
+stamp, so there every field counts and the step is judged only when it writes. So, on such a type, these are refused
+(`definition_conflict`): an undo that must write while one of its own restored fields stands out of the sorted order, and a
+field removed (no reorder step, so no stamp) then added back at another place. The rule is unit-tested offline; these two
+cases follow from it by reading the code and are not run as scenarios (the bench class has no such type); no stamp proves
+who moved a field there.
+A person's save that lands after the writer's checks and before its write (in the window between the writer's baseline and
+the write's own locking read) stops the write before it writes: the deployment ends `FAILED_CLEAN` (the writer is told
+nothing was written in that call, `RefusedBeforeWrite`), the step is refused `definition_conflict`, the apply is compensated,
+the site stays `ready`, nothing is held and the person's order stays. When that write is the undo reorder inside a
+compensation, the refusal stops the compensation and the site ends `recovery_required` (the `dep_fo_` row still holds
+nothing). Before #985 the writer then saw its target changed
+since its read before the intent (taken before the person's save) and held the type with no tool to clear it; bench
+test_18d shows on the real engine that the two differ and that the run now ends clean. Still held (fails closed): when the
+locking read itself fails (for example a lock wait timeout) and a person's save commits meanwhile, the writer cannot tell
+that nothing was written, compares as before and holds the type.
+What goes back: the inverse writes the base revision's Blueprint order; it does not restore the engine's earlier order (v1's
+fields carry no `insert_after`, so the engine sorts them its own way until the first reorder), and our setter row stays. The
+revert endpoint refuses a `dep_fo_` deployment before any hold (`adapter_rollback_only`): a field order goes back only by
+the adapter's rollback. Known limits: the drift check is content only (no `modified`); a person with bench rights who copies
+our last stored value into the setter passes as ours; once a person's order is on a type, every later field add there is
+refused until the person's order is put back to our last stored one (any order-changing save in the form layout tool
+triggers this, and so, by the engine source the reviewer read but not run on the bench, does adding a field there). Removing the person's row works only on a type where we
+never wrote an order (afterwards a reset reads like a lost write and is refused too). There, the form layout tool's
+"Reset Layout" removes only the type's order and "insert after" setters; a save in that tool also wrote "insert after" on
+the custom field rows themselves, ours included (frappe v15.131.0 `customize_form.py:512-517`), which the reset leaves, and
+our step refuses a field of ours with an `insert_after` of its own (#985 item 18). So "insert after" must also be emptied on
+each of our fields before applying again. Never "Reset to Defaults": it deletes the type's custom fields
+(`customize_form.py:683-703`). After our first write the engine ignores "insert after" on every field the saved order
+names (`model/meta.py:487-493`, `:520-522`): from then on only the order row places them. The type-we-made branch is covered
+offline only; the bench class has no such type.
+Not told to the owner yet (#985 L4): before approving, nothing says that taking a field add back hides the field and keeps
+its values, or that the undo can be refused after someone saved the form layout. That owner text is part of slice S4b, in
+English and Arabic; this slice does not build it.
 
 **The way on for the owner** (fix round 1; these go into the owner sentences of S4b, in English and Arabic):
 - The rollback of a revision that holds the fix is refused: to undo its other steps, make a new forward change that
@@ -155,7 +317,13 @@ apply does after an endpoint revert has not been traced. Whether the endpoint sh
   refuses the fix again. Moving the report back by hand is not enough (its columns name its type and its readers
   changed): restore the engine backup taken before that apply, then apply again.
 - A report a person changed (`protected_subject`): undo the hand change on the engine, or leave the report as it is and
-  take the fix out of the change.
+  take the fix out of the change. The same holds for any report of ours a person changed, switched off or deleted since our
+  last write (slice B).
+- A change that only swaps two of the engine's own fields answers "applied", and the form keeps the engine's order for
+  them (#985 item 29, now in the adapter's list, slice C): to show them the other way round needs a layout change on the
+  engine, which this adapter never makes.
+- A change refused because its undo could not place the fields reads `definition_conflict`, like any other conflict: the
+  operator cannot yet see that the way back is the reason. It waits for the contract change of the rest of item 15.
 
 **A clean no from the engine puts the steps back** (slice 4, Eldon's list on #938, the family of item 18). When the
 engine refuses a property setter or a report at the write and the guarded writer reads the target back as it was
@@ -169,8 +337,15 @@ schema change that commits, before it refuses) or a raw write (warehouse, settin
 row nor its table exists (read past the engine's table cache).
 
 **Only ours** (slice 4). A `report.upsert` of a report the engine already holds is refused (`protected_subject`) unless
-the adapter made it: in its module, not standard, and an `APPLIED` report deployment of this site names exactly that
-name (so a report left disabled by a compensation applies again). Not proven: one of ours deleted and made again by hand
+the adapter made it: in its module, not standard, and an `APPLIED` report deployment of this adapter (an id of the
+adapter's own shape, `dep_rep_` and 32 hex characters or 8 digits) on this site names exactly that name (so a report left
+disabled by a compensation applies again). A report the direct report endpoint made (its ids are never of that shape) is
+refused the same way, before any write (#1115 M2); and once a person deleted it, a plan does not make it again while an
+applied or undone direct deployment names it (`report_changed`, the strict answer). That read goes through every applied or
+undone deployment row of the site with no field name (reports, workflows, field orders and the like): when one of them
+cannot be read and no readable one names the report, every new report of the site is refused (`engine_unavailable`,
+fail closed, the family of L4 of #1115) until the engine owner repairs that row. A site from before this rule where a plan
+already took a direct report keeps it a plan's report (an adapter row names it). Not proven: one of ours deleted and made again by hand
 in the adapter's module under the same name. `entity.quarantine` hides journaled fields only when every one is a field
 the adapter placed (`_adapter_placed`, at readiness and before the first write). Option steps (dev and test only) change
 only a select field the adapter placed, and never remove the default choice. Report, workflow, role and location ids
@@ -180,24 +355,258 @@ pointer, its one parent, `subject.id`, an add's definition, the parent and field
 stored inverse is held to the same one-id rule at plan (`definition_conflict`). Readiness keeps its shape-only rule for
 field steps (BPL-041): it asks `named_subject_conflict` only, not the field rule. A single reference whose `onDelete` is
 `cascade` or `set_null` is refused (`unsupported_value_type`): the engine's link only restricts a delete. A new report
-id the engine holds by hand is refused at the write, not yet at plan or readiness (S4b), so earlier steps are compensated.
-"Only ours" covers `report.upsert` only: `report.disable` and the enable of a no-entity report (`_restorable_report`) are
-raw writes that do not ask it. A report of ours with no `APPLIED` row (made by code older than this rule, or a crash
+id the engine holds by hand is refused at plan and at the write (slice B), not yet at readiness. "Only ours" now covers
+`report.disable`, the enable of a no-entity report (`_restorable_report`) and the fix in place of one too (slice B, #1115
+N1: at plan, readiness for the enable, the step and under the locks); that enable is compared as the old code wrote the
+report, switched on, because a disable before slice B wrote no row (#1115 M4). A report of ours with no `APPLIED` row (made by code older than this rule, or a crash
 before finalization) is refused for good, like a field with no `APPLIED` row (runbook `adapter-recovery-required.md`).
 `entity.quarantine` now also refuses on an older site whose journaled field has no stored creation, so the rollback of
 that `entity.add` is blocked there too.
 
-**Still answered "applied" and not written** (Eldon 2, 45 and D3 on #938; fix round 1 of #966 lists every part this
-backend reads past, for field, relation, entity, report and location definitions; workflow and role definitions were
-not compared; waits on Eldon, because refusing the field parts blocks the trading template):
-- a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, `visibleToRoles`, the Arabic label (only the English
-  label is written, the Arabic one only when no English one is given), and the labels of a new select field's choices (only
-  the values are kept); `/options` when only the labels of the choices change; the same Arabic label for a relation;
-- an `entity.add`: inline `relations` on a mapped built-in type (still open, slice 2), and `kind`, `labels`,
-  `pluralLabels`, `numbering`, `components` and `workflow` (none is written; a workflow is written by its own steps);
-- a `report.upsert`: `labels`, `filters` (always written empty), `schedule`, and of each metric only `groupBy` (its `ref`
-  and `display` are not written; a report with no `groupBy` gets only the ID column);
-- a location: branch and department (no engine record), and a warehouse's `labels`, `city` and `parent`;
-- `provenance` (an entity's or a report's) is metadata and is written nowhere.
-In the template, `item.cost_price` is still kept from the three roles outside its `visibleToRoles` by their own hidden
-fields (role steps).
+**Lists on built-in types** (Q-968, answered on both sides; Eldon's side on a general word, not point by point). An
+`entity.add` of a mapped type passes with an inline relation only when it is the list the mapping names
+(`CONTRACT_CHILD_LISTS` in `mapping.py`, pinned to the mapping files): its id the mapping's `parent.relation` and its
+target that child entity, both exact, a `child_table` of cardinality `many`, the child itself mapped, each list once.
+The engine already has that list, so nothing is written for it (listed as `inline_relations`). Any other inline list on
+a mapped type is refused (`unsupported_value_type`, Q-968 point 2) at plan, readiness and execute, and so is an inline
+single reference there (point 1 and the first sentence of contract 5.4: an `entity.add` makes no engine field for it);
+before, both were answered applied with nothing written. `relation.add` and `relation.quarantine` of a list stay
+refused. A mapped type whose record holds any other relation can no longer be removed (`entity.quarantine`, a rollback
+of its build): its undo would be the refused step, so a later failing step would lock the site; a plan that does not
+touch it applies. That holds on an older site built with such a relation; that lock is open for a founder (ADR-0180),
+and taking the relation off is refused too (`relation.quarantine` of a list, or of a reference the engine never held,
+`_refuse_unheld_relation`). The only way out today is a new site
+built from a Blueprint without that relation; building again from the same Blueprint is refused. One exception, read on the engine: a single reference added
+later by `relation.add` (a real Link). While the engine holds every such reference as a visible Link to its target that
+this adapter placed (`_held_references_only`), the type is removed, undone, rolled back and restored as before, the
+Link and its values untouched; the plan reads it through `default_refusals`, readiness and execute through
+`_refuse_unbuilt`, and the undo (an `entity.add` carrying the reference) passes only on the same read. A step whose
+definition leaves out a reference the record holds is refused at plan (the plan judges the record as it stood before
+the run), and so is a plan that also removes that reference first (execute would find it hidden); remove the reference
+in one plan, the type in the next. Today's compiler emits neither for a type's removal (measured on the trading
+fixture). A rollback that would restore a type an older site removed with such a relation, or whose Link is gone or
+hidden since, is refused at readiness (the plan lets a restore through), with nothing written. A person who deletes or
+hides the Link on the engine during a run, after the type's removal and before its compensation, leaves the site
+`recovery_required` (the code before this rule compensated, and the record then named a Link the engine no longer
+held). That is kept: the compensation reaches the backend as a plain execute, so letting it through would also let an
+apply or a rollback through when the Link goes between readiness and execute. The trading template's
+`price_list.lines` (to `price_list_item`, which the mapping gives no parent) is refused because the mapping does not
+name it (the unchanged template was refused before this rule too, at five other steps, on the simulated engine);
+`purchase_order.lines` and the other five mapped lists pass. The adapter makes no engine read of the list itself
+(`parent.engineField`); the bench test (test_bpl_027_fixture_real_adapter test_05) reads that each of the six engine
+types holds it as a Table of the named line type, and has not run before this change's first real-bench run.
+A refused list gives the step's number and its reason code only, like every refusal (a plan step has no place for more;
+the apply error carries `stepSeq` and `reasonCode`): it names neither the list nor what to change. Owner sentences for that belong to slice S4b;
+no plan row or question of its own asks for them.
+
+**Still answered "applied" and not written, and listed by the adapter** (Eldon 2, 45 and D3 on #938; fix round 1 of #966;
+slice C, Q-961 option 1: both founders' answers of 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and
+`not_written_settings` in `frappe_backend.py`, read for a plan by `ChangeEngineAdapter.unwritten_settings(artifact)` (step,
+element, setting, code, one plain English sentence). The plan contract has no place for it yet (`plan.schema.json` is closed),
+so nothing shows it to the owner until a contract version adds one; the Arabic sentences belong to that owner screen (S4b).
+`tests/test_bpl_033_unenforced_settings.py` walks the Blueprint schema from its root (fix round 1, M2): for every step kind
+a section allows, every setting its element carries, workflows and roles included, must be written, refused, metadata or
+in the list, so a new setting fails the test until it is classified. The list today:
+- a field in a `field.add` or `entity.add`: `min`, `max`, `computed`, the Arabic label (only the English label is written,
+  the Arabic one only when no English one is given), and the labels of a select field's choices (only the values are kept);
+  the same for `/options` and `/labels` set later; the Arabic label of a relation;
+- an `entity.add`: on a mapped built-in type, the inline list the mapping names (its name, `required`, `onDelete`; the
+  engine's own list is used; every other inline list there is refused, Q-968 point 2, and an inline single reference by
+  point 1), or, in the undo of a removal,
+  a single reference the engine still holds as `relation.add` wrote it (nothing is written again), and `kind`, `labels`,
+  `pluralLabels`, `numbering`, `components` and `workflow` (a workflow is written by its own steps);
+- a `report.upsert`: `kind`, `labels`, `schedule`, `filters` (written empty, so nothing applies them; see below), and of
+  each metric only `groupBy` (its `ref` and `display` are not written; a report with no `groupBy` gets only the ID column);
+- a location: branch and department (no engine record, contract open question 11), and a warehouse's `labels`, `city`
+  and `parent`;
+- a `field.reorder` on a built-in type: the engine's own fields keep the engine's order (#985 item 29);
+- a `settings.set` other than `i18n/defaultLocale` and `compliance/country` (the two `_sync_settings` writes);
+- a `role.upsert` whose scope is a branch, warehouse or department (or none): every grant is withheld, so the role gets no
+  access (`_role_grants`, ADR-0051); and a scope's `values` on a company or own-records role (fix round 2, Low 1: not
+  used; the schema walk now gives a scope sample a reaching type, so a new key inside the scope fails the test);
+- a `role.upsert` (fix round 1): the role's `labels`, `function` and `homeView`, `isAdmin` when true and
+  `canUseChatActions` when false (none is written to the engine; other layers may read them from the Blueprint), the
+  action `approve` (never given), and `create` and `update` (with `submit` and `cancel`) on a grant that has hidden or
+  read-only fields (RM-018);
+- a `workflow.upsert` (fix round 1): the workflow's and its stages' `labels`, a stage's `locksEditing` when true, and on a
+  transition its `guards` and its `approval` (the engine does not check them: anyone allowed to take the step takes it),
+  `notify`, `kind` and the Arabic action name;
+- an `option.add` (dev and test only): the choice's labels; and every step of a kind with no engine write
+  (`ENGINE_NO_WRITE_KINDS`: components, approvals, `entity.set_property`; dev and test only, refused elsewhere).
+`provenance` is metadata, written nowhere. `meta`, `integrations`, `branding`, `assistants` and `modules` are carried by
+no step kind (a plan cannot point there), so the list cannot name them. Not in the list because they need an engine read: `submit` and `cancel` on a
+type that cannot be submitted, and a grant withheld because a hidden field cannot be masked or a child table is involved
+(`_role_grants`). The `field.reorder` note stands on every reorder of a built-in type, not only on a real swap.
+
+**Refused when nothing enforces it** (slice C, Q-961 option 1), as `unsupported_value_type`, on a forward run only: at plan,
+at preview and at the apply's own plan check (before readiness and before any write). A rollback or a compensation is never refused
+for it: it puts back what the record held before.
+- A field's `visibleToRoles` (in `field.add` or `entity.add`, mapped or not) that a role outside the list would read,
+  judged on the site as the whole artifact leaves it (`visibility_gaps`): the one thing that keeps a field from a role on
+  the engine is that role's own `hiddenFields` (role.upsert lays the field on a level the role does not read, and a
+  caller's reads run as the caller's own user); `readOnlyFields` does not hide. Our Tool API strips such a field from tool
+  results (services/operate/toolapi/generate.py `field_access`), but the record path through this adapter
+  (`_execute_as_caller`) does not pass there, so that is no enforcement here. Not refused: an empty list (every reader),
+  and a field every reading role outside the list hides (the template's `item.cost_price`, hidden by `sales_rep`,
+  `branch_sales_manager` and `warehouse_keeper`). Fail closed: a field of a child entity, always (this backend writes no
+  child table, so a holder named in the Blueprint proves nothing; fix round 1, Low 5); a rule that is not a list of role
+  ids (refused, never a retryable error; fix round 1, Low 1; a role named twice, such as `["owner","owner"]`, is a list of
+  ids and is accepted: fix round 2, Low 2); a role whose grant is withheld (its scope, or a hidden field
+  the engine cannot keep from it) still counts as a reader. A `role.upsert` that would open such a gap is refused too;
+  it is judged on its own definition, not on the role the plan ends with (fix round 2: so a step that drops a hide a later
+  step puts back is refused). A gap the site already had before the artifact (a site from before this slice) blocks no other plan and no role step
+  that gives nothing new, but a role step is refused when it would give that role its first real read of the field or a
+  wider one (fix round 1, M1, `read_widens`): its scope reaches further (a branch, warehouse or department limit reads
+  nothing, own records some, the company all), a hidden field goes away, a grant on the field's entity or one holding it
+  gains `read`, `create`, `update`, `delete` or `export` (by the engine's type name; slice F, Low 1 of #1118: a role that
+  already reads such a field gets no write or export of it either), or a grant on a child entity goes away; and, for a field not of a child entity, when the engine's rules
+  would give the role a read of the field it does not have today (`role_gives_first_read`, read only at plan: a hidden
+  field that had no place on the type withholds the grant until the field is added). That question reads the engine as it
+  is before the plan, so what an earlier step of the same plan adds is taken as already there (fix round 2, M1 and Low 4,
+  `_gives_first_read`, compared by the engine's names, so `later_` and `later` are one field and `widget_` and `widget`
+  one type): a hidden field an earlier `field.add`, `relation.add` or `entity.add` adds is left out of the definition
+  asked (it can only withhold, so leaving it out shows more read: fail closed), and a grant on a type an earlier
+  `entity.add` adds and no entity of the site names is left out (the type does not exist yet; a gap on it is a new gap
+  anyway). An error inside the question is the
+  retryable `engine_unavailable`, never "no read"; an answer the write would meet as well (a missing or protected type, a
+  conflict, too many levels) refuses the step; a backend without the question refuses it (fix round 2, Lows 5 and 6). A hidden field dropped on another
+  entity is refused too, on purpose (it may free a withheld grant); the way on is to hide the ruled field in the same
+  step. Adding hidden fields, taking actions away and narrowing the scope pass, and every undo runs. Own records to the
+  whole company counts as wider. Also refused, on purpose: a forward restore of such a field (the way
+  on is a role step that hides it in the same plan). Checked at plan and at the apply's own plan check, not in
+  `check_ready`: the backend is not given the Blueprint's roles.
+
+**Orders of steps in one plan** (fix round 2). Results on the simulated engine (tests in
+`tests/test_bpl_033_unenforced_settings.py`, `TestOrdersInOnePlan`), or by reading where named. F is a field with a
+rule, R a role that reads its type, H a field with no rule.
+
+| Order in one plan | Result |
+|---|---|
+| `field.add` F, then R hides F | passes (the field step is judged on the end state; the window is below) |
+| `field.add` F, no step hides it from R | the field step is refused |
+| R hides F, then `field.add` F | passes; R's grant is withheld when written (F has no place yet) and `field.add` rewrites no rule, so R reads nothing of the type until a later plan writes it, judged then (by reading) |
+| older site, R hides H the type lacks (reads nothing): `field.add` H or `relation.add` H, then R unchanged | the role step is refused (M1) |
+| the same with H spelled another way that the engine names alike (`later_` hidden, `later` added) | the role step is refused |
+| an `entity.add` of another id for the same type (`widget_` for `widget`), or any step that names it | refused at plan, `definition_conflict` (N1 of #1118, below) |
+| the same with R hiding F too | applied; R does not read F |
+| `role.disable` R, `field.add` H, `role.upsert` R | the role step is refused, as above |
+| `entity.add` of a new type, then R gains read on it (R reads F already, or reads nothing) | applied; R's read of F is unchanged (Low 4) |
+| R hides F, then R without the hide | the second step is refused |
+| R without the hide, then R hides F (R hid F before) | the first step is refused, new and older site |
+| either of the two above where R already read F (an older site's gap) | passes; nothing new is opened |
+| another role's upsert or disable before or after R (R withheld, or R with a live grant that hides F) | passes; R reads nothing new (each role's read hangs on its own grant and hides) |
+| `role.disable` R, then R as before / wider | passes / refused (the reviewer's runs) |
+| R without the hide, then `field.quarantine` F (either order) | passes; the engine is given R with the hide of F, so R does not read the column the engine keeps (N4 of #1118, below) |
+| `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
+
+**What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
+- Closed on the engine (round 2 of the fix of Medium 1 of #1128): a rollback and a compensation are not judged at plan,
+  so a hand-made inverse (checked by its hash only) can put a role in the record without a hide, for example an inverse
+  whose role step drops it. On the engine both are held to what each role read (the two bullets below): such a role reads
+  the field there only if it read it right before the run, or, for a rollback, right before the plan it undoes. Left for
+  D2, the record only: the record can show such a role without the hide; D2 checks that the inverse puts back the stored
+  base configuration.
+- Closed (N4 of #1118): a quarantined field with a rule keeps its column on the engine, so every role written to the
+  engine (forward, readiness, rollback, compensation) is given the hide of each such field on its type that its rule does
+  not list it for (`_engine_role_step`), also once the Blueprint drops the hide with the field (the validator asks it to,
+  BP-REF-001); a grant with no `hiddenFields` counts as hiding nothing. The record keeps the role as written. An added
+  hide whose field the type no longer holds in any form is dropped by the backend (`_quarantinedHides`: nothing to read,
+  and an unplaced hide would withhold the whole grant). Such a role gets the rights of a masked grant, as any role that
+  hides a field. A site written before this keeps the old read until a plan writes that role again (that plan is the way
+  out). A grant on a whole entity put aside is refused at plan. A compensation (also of a failed rollback) puts aside
+  again what its run added, so its hides are taken from the fields put aside before the run, the ruled fields the run
+  added (a restore or a first-time `field.add` / `entity.add`) and the site as it is at each undo (fix round 1, M1);
+  a field the run itself put aside comes back live and gets no added hide (a role that read it before reads it again).
+  When the run added a ruled field, every role the record holds with a grant on that type that the rule does not list,
+  and that the compensation did not write back, is written again on the engine alone with that hide (`_rehide_added`:
+  the run can fail before its role steps). Those roles then carry the limits of a masked grant (no create or update on
+  that type; run: a role with read, create and update keeps only read) that the record does not show, as any role kept
+  from a put-aside field; code before this did the same at the next plan that wrote the role, and nothing lifts it while
+  the field stays put aside. Nothing tells the owner; applying the same change again, or a plan that writes each such
+  role, puts the engine back in line with the record (L-a of the #1128 fix-check). A failed write ends `recovery_required`.
+- Closed (Medium 1 of the review of #1128): a compensated run never leaves a role a read of a ruled field outside its
+  rule that it did not read before the run. The columns a failed run added stay on the engine, so a hide that had no
+  place before the run (the role read nothing: its grant was withheld) can now be placed, and the role written back as the
+  record holds it would get the grant, with no hide for a live ruled field it never hid (a site from before slice C). So,
+  before the first write, the adapter reads on the engine, for each role the site holds or the plan names, the types it
+  holds a rule on and the ruled fields outside its rule it reads (`_closed_reads`: a rule of the role on the level the
+  field's engine field sits on; a field of a child entity counts as read by a reader of an entity holding it; a type or
+  column the engine does not hold is read by nobody; a read that fails ends the run `failed_clean`,
+  `engine_unavailable`, before any write). Every role write of the compensation (the undo of a role step and
+  `_rehide_added`) is then held to it, per grant (`_clamp_reads`, on the engine's step only; the record keeps the role as
+  written): a grant on a type where the role held no rule before the run is left out, so the role again holds none there;
+  on a type where it held one, each ruled field there outside its rule that it did not read is hidden as well (named in
+  `_quarantinedHides`, so a hide whose field the type does not hold is dropped). After the compensation the same read is
+  taken again; a role that now reads such a field it did not read before ends the compensation `recovery_required`
+  (runbook `adapter-recovery-required.md`), whatever opened it. Reads a role can lose in a compensation, named here
+  and, when one is lost, in a log warning `compensation left a role without a read it had before the run` with the
+  tenant, each (role id, entity id, field id) read and each (role id, engine type) rule lost, ids only, never a value
+  (taken from the read after, so only when a step took effect; no contract field carries it): a field put aside
+  before the run that the role still read (a site written before N4) is hidden from
+  it, as above; an added hide that cannot be placed (a ruled field on a native level 0 field, or one the contract keeps
+  on another record) withholds the role's whole grant on that type, as the bullet below says. A grant left out loses
+  nothing: the role held no rule on that type before the run. A ruled field of an entity of kind child is judged on its
+  own engine type and through the level 0 of every entity holding it (this backend writes no child table); a hide on a
+  holder cannot close such a field, so a grant on a holder type is left out when the role is outside the child field's
+  rule and did not read it. With no step that took effect the read after is not taken (nothing on the engine changed).
+  Not covered: a role made by hand in the engine is not read (below). Not fail closed (L4 of the read of #1128): the
+  read is taken only through the runtime backend's `_site_session` and `_rule_rows`; a backend without either (none
+  today; a rename would do it) takes no read, so no compensation or rollback is held to one and nothing is logged. The
+  tests of this fix break when either name goes; making that case refuse the run is a follow-up.
+- Closed (round 2 of the same fix): after a rollback a role reads a closed field (a ruled field outside its rule) only
+  if it read it on the engine right before the rollback, or right before the plan the rollback undoes; a rollback gives
+  back what was there, never more. On the older site of the review (`mgr` hides only `later`, which the type lacks, so it
+  reads nothing), a plan that adds `later` and has `mgr` hide `later` and the ruled `secret` applied, and its rollback
+  wrote `mgr` back hiding only `later`, now placed: `mgr` read `secret`, which it read at neither moment. How: the read
+  an apply takes before its first write is saved with its prepare intent (`closedReads`, the JSON payload; no table
+  change) and marked `finalized` when the apply finishes. A rollback loads it for the apply of the artifact it undoes
+  (`prepare_intents`, this tenant's rows only; `_saved_reads`: only an apply that finished and is not yet undone; the
+  rollback marks it `undone` when it finishes, so an apply of the same artifact again keeps its own; a replay saves
+  nothing new; several, none expected: only what all of them found). Each role step of the rollback is given to the
+  engine with the hide of every ruled field outside its rule that the role read at neither moment
+  (`_rollback_role_step`; no grant is left out but one on a type that holds a child entity's ruled field the role
+  read at neither moment, so a grant the plan took away comes back, and a grant the engine
+  withheld before can be given with those hides: `mgr` above then reads `customer` without `secret`, as the record
+  grants; "never more" is about closed fields), and a read before
+  finalize ends the rollback `recovery_required` (stage `finalize`, the log line `rollback opened a closed field`; runbook)
+  if a role reads such a field anyway. Example given back: `clerk`, which read `secret` on a site from before slice C, is
+  narrowed by a plan to hide it; the rollback gives the read back, and the engine's rules are those before the plan.
+  Fails closed: with no saved read (an apply from before this change) or one that does not read as written, only the
+  read right before the rollback counts; the rollback is never blocked for that and finishes, and the adapter logs a
+  warning `rollback kept a closed field hidden, no saved read of the plan it undoes` with the tenant and each
+  (role id, entity id, field id) kept hidden (an added hide, or a grant on a holder left out for its child's field),
+  never a value; a plan cannot give such a read back (a first read of a closed field is refused at plan). No contract field carries that notice (the apply and
+  rollback outcomes have none): it is a log line, and the runbook says what to do. Reads a rollback does not give back,
+  named: a read lost that way; as above, a grant whose added hide cannot be placed (withheld whole); and a ruled field
+  the plan put aside and the rollback brings back: the hides of the rollback's role writes are taken before its first
+  step, when the field is still put aside (N4), so a role written there hides it even if it read it before the plan (a
+  site from before slice C), and it stays hidden. The record and
+  its export hash are the rollback's as before (only the engine's copy of a role changes).
+- A field with a rule whose id is a native field of the type on level 0 (`customer_name` on Customer), or one the
+  contract keeps on another record, can only be kept from a role by withholding the role's whole grant on that type
+  (`_hidden_fields` never moves a native field). A first-time `field.add` of such a field is refused at plan
+  (`unsupported_value_type`, fix round 1, L4). Not refused: its restore, an `entity.add` of a mapped type that carries it,
+  and a site that already holds one; there every role outside the rule that hides it has no access to that type, and
+  nothing tells the owner (fail closed). D2.
+- Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
+  (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a
+  relation target), also when one is on the site, held or put aside, and the other comes in the plan. A pair a site
+  already holds both of is not refused, so no site is stuck; there a grant is matched to a ruled field by the engine's
+  type name (`visibility_gaps`), so a grant on `widget_` that hides nothing counts as a gap of `widget`: a role step that
+  opens that gap or gives the role its first read of the field is refused (the rule above), while a read such a site
+  already granted stays until a plan writes that role.
+- A role made by hand in the engine (not ours) reads a ruled field: only our own roles' hides protect it. D2: always lay
+  a ruled field on a protected level, proven on the bench.
+- Inside one apply, the steps are written one by one and record reads do not wait for the apply (no site-state check on
+  the record path: `execute_action`, the action policy, `_execute_as_caller`; by reading), so a reader can see the state
+  between two steps. If a later step fails and its compensation fails too, the site stays `recovery_required` and that
+  state stays until a person fixes it. After `field.add` F and before the role
+  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), but a restored
+  field still holds its old values, and a value written in that moment can be read. (The window between R dropping the
+  hide and `field.quarantine` F is closed: R is given the hide while a step of the plan quarantines F.) D2.
+
+**A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
+the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept
+outside this repository (slice C2); nothing in this code refuses a filter. It waits until the example Blueprint, its sealed samples and the trading template carry no filters: the
+example's `sales_overview` and all six reports of the template (and of its fixture copy) have them, so switching it on now
+would refuse them. Until then the list above names them.

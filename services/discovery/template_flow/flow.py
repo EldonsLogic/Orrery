@@ -11,17 +11,22 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import pathing, values
+_BP = str(Path(__file__).resolve().parents[2] / "blueprint")
+if _BP not in sys.path:
+    sys.path.append(_BP)
+
+from validator.versions import VersionRefused, schema_of  # noqa: E402
+
+from . import pathing, values  # noqa: E402
 from .errors import (BATCH_LIMIT, EDIT_NOOP, EDIT_SHAPE, HISTORY_CHAIN, HISTORY_LIMIT, PATH_NOT_EDITABLE, REPLAY,
                      SCHEMA, SEMANTIC, STALE, STATE, FlowError)
-from .summary import build_summary, load_questions, load_registry
+from .summary import build_summary, for_draft, load_questions, load_registry
 
-REPO = Path(__file__).resolve().parents[3]
-SCHEMA_PATH = REPO / "contracts" / "blueprint.schema.json"
 MAX_BATCH = 50
 MAX_HISTORY = 1000
 EDIT_KEYS = {"id", "op", "pointer", "value", "baseHash"}
@@ -70,7 +75,10 @@ class TemplateFlow:
         self._clock = clock
         self._actor = actor
         self._semantic = semantic
-        sch = schema if schema is not None else json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        try:
+            sch = schema if schema is not None else schema_of(self._bp)
+        except VersionRefused as exc:
+            raise FlowError(SCHEMA, str(exc), "/meta/schemaVersion") from None
         self._validator = jsonschema.validators.validator_for(sch)(sch)
         self._registry = registry if registry is not None else load_registry()
         self._questions = questions if questions is not None else load_questions()
@@ -140,17 +148,21 @@ class TemplateFlow:
             if "baseHash" in ed and ed["baseHash"] != base_hash:
                 raise FlowError(STALE, "correction was written against another version of the draft")
             segs = pathing.parse_pointer(ed["pointer"])
-            spec = next((f for f in self._registry if pathing.match(f["segs"], segs)), None)
-            if spec is None:
+            spec = next((for_draft(f, work) for f in self._registry if pathing.match(f["segs"], segs)), None)
+            remove = ed.get("op") == "remove"
+            if spec is None or not (spec.get("removable", False) if remove else spec.get("editable", True)):
                 raise FlowError(PATH_NOT_EDITABLE, "this item cannot be corrected here", ed["pointer"])
-            parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")))
-            new = values.normalise(ed["value"], spec)
+            parent, leaf, exists, ancestors = pathing.resolve(work, segs, bool(spec.get("create")) and not remove)
+            new = None if remove else values.normalise(ed["value"], spec)
             old = copy.deepcopy(parent.get(leaf)) if exists else None
-            if exists and old == new and type(old) is type(new):
+            if remove:
+                del parent[leaf]
+            elif exists and old == new and type(old) is type(new):
                 raise FlowError(EDIT_NOOP, "value is unchanged", ed["pointer"])
-            parent[leaf] = new
+            else:
+                parent[leaf] = new
             self._mark(ancestors)
-            body = {"seq": len(self._history) + len(entries) + 1, "editId": ed["id"], "op": "set",
+            body = {"seq": len(self._history) + len(entries) + 1, "editId": ed["id"], "op": "remove" if remove else "set",
                     "pointer": "/" + "/".join(segs), "before": old, "after": copy.deepcopy(new),
                     "actor": self._actor, "at": at, "revision": revision, "prevHash": prev}
             entries.append(body)
@@ -176,12 +188,14 @@ class TemplateFlow:
     # ---- helpers ---------------------------------------------------------------------------
     @staticmethod
     def _check_shape(raw: Any) -> dict:
-        if not isinstance(raw, dict) or set(raw) - EDIT_KEYS or not {"id", "pointer", "value"} <= set(raw):
-            raise FlowError(EDIT_SHAPE, "a correction has exactly: id, pointer, value (and optionally op, baseHash)")
+        if not isinstance(raw, dict) or set(raw) - EDIT_KEYS or not {"id", "pointer"} <= set(raw) \
+                or ("value" in raw) is (raw.get("op") == "remove"):
+            raise FlowError(EDIT_SHAPE, "a correction has exactly: id, pointer, value (none with op remove), and optionally "
+                                        "op, baseHash")
         if not isinstance(raw["id"], str) or not _ID.match(raw["id"]):
             raise FlowError(EDIT_SHAPE, "correction id must be 8 to 64 characters of A-Z a-z 0-9 _ -")
-        if raw.get("op", "set") != "set":
-            raise FlowError(EDIT_SHAPE, "only the set operation exists")
+        if raw.get("op", "set") not in ("set", "remove"):
+            raise FlowError(EDIT_SHAPE, "only the set and remove operations exist")
         if "baseHash" in raw and not (isinstance(raw["baseHash"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["baseHash"])):
             raise FlowError(EDIT_SHAPE, "baseHash must be a SHA-256 hex string")
         return raw

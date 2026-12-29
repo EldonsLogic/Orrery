@@ -18,12 +18,14 @@ export type ConfirmWriteProps = {
   /** The action touches the ledger, tax or sends something outside. */
   sensitive: boolean;
   busy?: boolean;
+  /** Said in place of the sentence about one record and of the list of changes, where many records are written at once. */
+  summary?: { intro: string; lines: ReadonlyArray<string> };
   onConfirm: () => void;
   onCancel: () => void;
 };
 
 /** Confirm-before-write for R2 actions. It only asks; the write itself goes through submitAction. */
-export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes, sensitive, busy, onConfirm, onCancel }: ConfirmWriteProps) {
+export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes, sensitive, busy, summary, onConfirm, onCancel }: ConfirmWriteProps) {
   const t = useTranslations('records.confirm');
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -67,10 +69,12 @@ export function ConfirmWrite({ actionLabel, entityLabel, recordId, risk, changes
       <Card as="section" role="dialog" aria-modal="true" aria-labelledby="confirm-title" className={styles.dialogBody}>
         <Stack gap={2}>
           <h2 id="confirm-title" ref={title} tabIndex={-1} className={styles.dialogTitle}>{t('title', { action: actionLabel })}</h2>
-          <p>{recordId ? t('intro', { action: actionLabel, entity: entityLabel, id: recordId }) : t('introNew', { action: actionLabel, entity: entityLabel })}</p>
+          <p>{summary ? summary.intro : recordId ? t('intro', { action: actionLabel, entity: entityLabel, id: recordId }) : t('introNew', { action: actionLabel, entity: entityLabel })}</p>
           <p>{t('risk', { risk })}</p>
           {sensitive ? <p>{t('sensitive')}</p> : null}
-          {changes.length ? (
+          {summary ? (
+            summary.lines.map((line) => <p key={line}>{line}</p>)
+          ) : changes.length ? (
             <ul className={styles.changes} aria-label={t('changes')}>
               {changes.map((c) => (
                 <li key={c.fieldId}>

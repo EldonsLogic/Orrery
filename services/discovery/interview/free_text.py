@@ -3,8 +3,9 @@
 Every fact must come with the owner's own words (`quote`), found in the message. For a number, a text or the staff band,
 code also finds the value in those words (the company name: anywhere in the message). A choice or a yes/no that code
 cannot read there (`read_by_code`) rests on the owner's yes alone. What passes is stored as `proposed`: it reaches no
-draft until the owner says yes. The model's reply is untrusted data, like the message itself. Nothing here calls a
-provider: the port is injected, and it is given the message without the numbers that `hide_registration` finds."""
+draft until the owner says yes. (An answer to the question just asked goes to `Interviewer.answer` and counts at once.)
+The model's reply is untrusted data, like the message itself. Nothing here calls a provider: the port is injected, and it
+is given the message without the numbers that `hide_registration` finds."""
 from __future__ import annotations
 
 import re
@@ -16,41 +17,34 @@ from typing import Any, Iterator, Optional
 
 from connectors.sanitise import comparison_copy
 
-from .catalog import Question, ValueRejected, validate_values
-from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, number_copy, over, parse_deterministic
+from .catalog import Question, ValueRejected, instantiate_module, validate_values, without_personal
+from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated
+from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
 MAX_PLACES = 20  # different spellings of one quote that are tried, however often the owner repeats the words
 
-_UNITS = {w: n for n, words in {
-    1: "one single واحد واحده", 2: "two اثنان اثنين اتنين", 3: "three ثلاثه ثلاث تلاته تلات",
-    4: "four اربعه اربع", 5: "five خمسه خمس", 6: "six سته ست", 7: "seven سبعه سبع", 8: "eight ثمانيه ثماني تمانيه تمن",
-    9: "nine تسعه تسع", 10: "ten عشره عشر", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
-    16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen"}.items() for w in words.split()}
-_TENS = {w: n for n, words in {
-    20: "twenty عشرين عشرون", 30: "thirty ثلاثين ثلاثون تلاتين", 40: "forty اربعين اربعون", 50: "fifty خمسين خمسون",
-    60: "sixty ستين ستون", 70: "seventy سبعين سبعون", 80: "eighty ثمانين ثمانون تمانين",
-    90: "ninety تسعين تسعون"}.items() for w in words.split()}
-_MULTIPLIERS = {w: n for n, words in {
-    100: "hundred", 1000: "k thousand الف الاف تلاف", 10 ** 6: "m mn million مليون ملايين"}.items() for w in words.split()}
-# A whole number in one word: the Arabic dual ("فرعين" is two branches) and the round hundreds and thousands.
-_WHOLE = {w: n for n, words in {
-    2: "فرعين فرعان مخزنين مخزنان مستودعين مستودعان يومين يومان", 100: "ميه مئه مائه", 200: "ميتين مئتين مئتان مائتين",
-    2000: "الفين الفان"}.items() for w in words.split()}
-# Payment terms are kept in days: a month is 30 and a week is 7.
-_PERIODS = {w: n for n, words in {30: "month months شهر شهور اشهر", 7: "week weeks اسبوع اسابيع"}.items() for w in words.split()}
-_ONE_PERIOD = {"month", "week", "شهر", "اسبوع"}
-_TWO_PERIODS = {"شهرين": 60, "شهران": 60, "اسبوعين": 14, "اسبوعان": 14}
-_TERMS = ("q_customer_terms", "q_supplier_terms")
-_TOKEN = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+")
 _ASCII_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
 # A code on its own: every part holds a digit, but for one to three capitals in front ("CN 1234567", never "Call 055...").
 # Its letters may be of any alphabet: "1234-أب-56" is one too.
 _CODE = re.compile(r"(?:[A-Z]{1,3} )?(?:[^\W\d_]|[\-/])*\d(?:[^\W_]|[\-/])*(?: (?:[^\W\d_]|[\-/])*\d(?:[^\W_]|[\-/])*)*")
 _DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 003" is one number
-_VAT_WORD = re.compile(r"\bvat\b|\btax\b|\btrn\b|ضريب")
-_VAT_NUMBER = re.compile(r"(?<!\d)(?![7٧۷][8٨۸][4٤۴])\d{15}(?!\d)")  # 784 starts an Emirates ID, which has 15 digits too
+# A run of digits with spaces, dots, dashes, slashes or underscores between them, and "SA" in front as on some Saudi papers. "+" and "00"
+# open a phone number.
+_JOIN = r"(?:[^\S\r\n]|[./_\-\u2010-\u2015]){0,3}"
+_RUN = re.compile(rf"(?<![^\W_])(?<!\+)(?<!\+ )(?:(?-i:SA){_JOIN})?(?P<digits>\d(?:{_JOIN}\d)*)(?![^\W_])")
+# Which number it is: the words of the VAT number, and those of the other numbers that may have as many digits (phone, bank account, card, ID,
+# device, order, invoice, licence).
+_NAMES = re.compile(
+    r"(?P<other>\btax invoices?\b|فاتور[ةه] ضريبي[ةه])"
+    r"|(?P<vat>\b(?:vat|v\.a\.t|tax|trn)\b(?: registration)?(?: (?:id|card|account|certificate|licen[cs]e)\b)?|ضريب)"
+    r"|\b(?:(?:tele)?phones?|mobiles?|cell|tel|whats ?app|fax|call|iban|account|bank|swift|cards?|visa|master ?card|amex|id|identity|iqama|passport"
+    r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.?r)\b"
+    r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
+    r"|تجاري(?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
+_CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
+_LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
@@ -92,60 +86,6 @@ class TellResult:
     failed: bool = False                                # no usable reply: ask one question at a time
 
 
-def _words(text: str) -> list:
-    # "ة" and "ه" are typed interchangeably, and so are "ى" and "ي"
-    return _TOKEN.findall(number_copy(text).replace("ة", "ه").replace("ى", "ي"))
-
-
-def _digits(token: str) -> Optional[float]:
-    return float(token.replace(",", "")) if token[0].isdigit() else None
-
-
-def number_values(text: str) -> set:
-    """Every number the text states, in digits or words. A number followed by "thousand" is only the product, so a
-    value that lost its multiplier is never found."""
-    toks, out, i = _words(text), set(), 0
-    while i < len(toks):
-        t, bare = toks[i], toks[i][1:] if toks[i][:1] == "و" else ""
-        n, i = _digits(t), i + 1
-        if n is None:
-            n = _WHOLE.get(t, _WHOLE.get(bare))
-        if n is None and t in _TENS:
-            n = _TENS[t]
-            if i < len(toks) and t.isascii() and _UNITS.get(toks[i], 99) < 10:  # "twenty five"
-                n, i = n + _UNITS[toks[i]], i + 1
-        if n is None and (t in _UNITS or bare in _UNITS):
-            n = _UNITS.get(t, _UNITS.get(bare))
-            if i < len(toks) and toks[i][:1] == "و" and toks[i][1:] in _TENS:  # "خمسه واربعين"
-                n, i = n + _TENS[toks[i][1:]], i + 1
-        if n is None and bare in _TENS:
-            n = _TENS[bare]
-        if n is None:
-            continue
-        while i < len(toks) and toks[i] in _MULTIPLIERS:
-            n, i = n * _MULTIPLIERS[toks[i]], i + 1
-        out.add(round(n, 6))
-    return out
-
-
-def day_values(text: str) -> set:
-    """Every period the text states, in days. "2 months" is 60 and never 2."""
-    toks, out, rest = _words(text), set(), []
-    for t in toks:
-        if t in _TWO_PERIODS:
-            out.add(_TWO_PERIODS[t])
-        elif t in _PERIODS:
-            before = number_values(rest[-1]) if rest else set()
-            if before:
-                rest.pop()
-                out |= {n * _PERIODS[t] for n in before}
-            elif t in _ONE_PERIOD:
-                out.add(_PERIODS[t])
-        else:
-            rest.append(t)
-    return out | number_values(" ".join(rest))
-
-
 def _within(part: str, whole: str) -> bool:
     """`part` is in `whole` on word boundaries, whatever the case, digits or punctuation. The Arabic "and" is written
     joined to the next word, so a part may start just after it."""
@@ -160,7 +100,8 @@ def _in_word(c: str) -> bool:
     return not copy or c in "'\u2019" or any(x.isalnum() for x in copy)
 
 
-def _word_spans(text: str) -> list:
+@lru_cache(maxsize=16)
+def _word_spans(text: str) -> tuple:
     """(word as `_norm` writes it, start, end) of every word; a placeholder is never cut."""
     out, i = [], 0
     while i < len(text):
@@ -171,19 +112,28 @@ def _word_spans(text: str) -> list:
             j += 1
         out += [(w, i, j) for w in _norm(text[i:j]).split()]
         i = max(j, i + 1)
-    return out
+    return tuple(out)
 
 
 def _places(quote: str, text: str) -> Iterator[tuple]:
-    """(start, end) of every place where `text` has the words of `quote`."""
+    """(start, end) of every place where `text` has the words of `quote`, but for one that cuts a number: "5" is not in "2,5",
+    and neither "50" nor "fifty thousand" is in "one hundred and fifty thousand"."""
     want, spans, quote = _norm(quote).split(), _word_spans(text), quote.strip()
-    have = [w for w, _, _ in spans]
+    have, whole = [w for w, _, _ in spans], read(text)[1]
+    front = re.match(r"\W*", quote)[0]  # "$." of "$.5 million"
+
+    def cuts(at: int) -> bool:
+        """`at` is inside a number: after the start and before the end of the last one that starts before it."""
+        k = bisect_left(whole, (at,)) - 1
+        return k >= 0 and at < whole[k].end
+
     for i in range(len(have) - len(want) + 1 if want else 0):
         if have[i] in (want[0], "و" + want[0]) and have[i + 1:i + len(want)] == want[1:]:
             start, end = spans[i][1], spans[i + len(want) - 1][2]
-            start -= start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
+            start -= len(front) if text.endswith(front, 0, start) else start > 0 and text[start - 1] == quote[0]  # "?" or "%" belongs to the words when both have it
             end += text[end:end + 1] == quote[-1]
-            yield start, end
+            if not (cuts(start) or cuts(end)):
+                yield start, end
 
 
 def _typed(text: str) -> str:
@@ -267,8 +217,8 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
     if q.type == "text":
         return all(_within(str(v), quote) and _within(str(v), text) for v in values.values())
     if q.type in ("integer", "number"):
-        have = day_values(quote) if q.id in _TERMS else number_values(quote)
-        return all(float(v) in have for v in values.values())
+        # in the quote and in the message: "fifty thousand and ten" of "fifty thousand and ten percent" is not one number
+        return {float(v) for v in values.values()} <= stated(q, quote) & stated(q, text)
     if q.id == "q_size_band":
         return _in_band(next(iter(values.values())), quote)
     read = parse_deterministic(q, quote)
@@ -278,7 +228,7 @@ def supported(q: Question, values: dict, quote: str, text: str) -> bool:
 def hide_registration(text: str, asked: Optional[str] = None) -> str:
     """`text` without the numbers that may identify a company or a person.
 
-    In every message: each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
+    In every message: each Emirates ID (`without_personal`), and each unbroken code of five digits or more, unless it reads as an amount: 75,000, or a plain 75000
     on the same line as a currency beside it or a word such as "above" just before it. SR, LE and QR count after the
     number, but not in "QR code"; SR and LE also between such a word and the number ("above SR 75000").
     In a message that has one of the registration, licence or tax words above (`tell` looks for them before a mask can take
@@ -287,6 +237,7 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
     Not found: a number in words or unusual characters, one with under five digits, one that reads as an amount, one that
     is split in a message with none of those words, and one that is split in another way, such as by letters (`tell` takes
     that one out when it is the whole message)."""
+    text = without_personal(text, "[pd:number]")
     strict = asked in _ABOUT_REGISTRATION or _REGISTRATION_WORD.search(comparison_copy(text))
     out, at = [], 0
     for m in (_SPLIT_CODE if strict else _CODE_OR_AMOUNT).finditer(text):
@@ -294,6 +245,11 @@ def hide_registration(text: str, asked: Optional[str] = None) -> str:
             out += [text[at:m.start()], "[pd:number]"]
             at = m.end()
     return "".join([*out, text[at:]])
+
+
+def without_marks(text: str) -> str:
+    """What `hide_registration` left of a message, without the marks that it put in."""
+    return _HIDDEN.sub(" ", text)
 
 
 def _code_alone(text: str) -> tuple:
@@ -305,20 +261,56 @@ def _code_alone(text: str) -> tuple:
     return (code, plain) if _CODE.fullmatch(plain) and sum(c.isdigit() for c in plain) >= 5 else ("", "")
 
 
-def _registration_facts(asked: Optional[str], catalog, text: str) -> list:
-    """Company registration and VAT numbers are read here, and the model is not asked for them: a number of 5 to 15
-    digits sent on its own while its question is on the screen (`asked`), or a single 15-digit number in a message that
-    names VAT or tax. One written with only digits, spaces, dots, dashes, slashes and underscores is stored as digits;
-    one with letters stays as typed."""
+def number_alone(text: str) -> str:
+    """The code to store when the whole message is one, else empty."""
+    return _code_alone(text)[1]
+
+
+def unfit_number(q: Question, text: str, country: Optional[str], named: bool = False) -> bool:
+    """The number given for `q`, a registration number, is one that a plan of this country cannot hold (`instantiate.number_digits`). It is
+    the whole message, or (`named`) stands in words that name it. Where the length is not known, the plan decides."""
+    if instantiate_module().number_digits(q.keys[0], country) is None or q.id == REGISTRATION[1] and vat_number_in(text, True, country)[1]:
+        return False
+    alone = number_alone(text)
+    codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
+    return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
+
+
+def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None) -> tuple:
+    """(the VAT number as typed, its digits) when the message holds one single run with exactly the digits of one, else two empty texts. The
+    word beside it decides: the last one before it in its part of the sentence, else the first one after it, else the nearest. One that names
+    another number refuses it. Without any such word it counts only when we have just `asked` for it, or miss it in the plan.
+    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone."""
+    if instantiate_module().vat_number_digits(country) not in (None, _LONG_VAT_NUMBER):
+        return "", ""
+    runs = {}
+    for m in _RUN.finditer(text):
+        digits = re.sub(r"\D", "", m["digits"]).translate(_ASCII_DIGITS)
+        if len(digits) == _LONG_VAT_NUMBER and not digits.startswith("00") and without_personal(digits) == digits:
+            runs.setdefault(digits, m)
+    if len(runs) != 1:
+        return "", ""
+    (digits, m), = runs.items()
+    words = [w for w in _NAMES.finditer(text) if w.end() <= m.start() or w.start() >= m.end()]
+    first = max((c.end() for c in _CLAUSE.finditer(text, 0, m.start())), default=0)
+    last = min((c.start() for c in _CLAUSE.finditer(text, m.end())), default=len(text))
+    near = ([w for w in words if first <= w.start() < m.start()][-1:] or [w for w in words if m.end() <= w.start() < last][:1]
+            or sorted(words, key=lambda w: max(m.start() - w.end(), w.start() - m.end()))[:1])
+    return (m[0], digits) if (near[0]["vat"] is not None if near else asked) else ("", "")
+
+
+def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str]) -> list:
+    """Company registration and VAT numbers are read here, and the model is not asked for them: the VAT number in a sentence
+    (`vat_number_in`), or a number of 5 to 15 digits sent on its own while its question is on the screen (`asked`). One written
+    with only digits, spaces, dots, dashes, slashes and underscores is stored as digits; one with letters stays as typed."""
     q = catalog.get(asked) if asked else None
     code, plain = _code_alone(text)
-    # over 15 digits (a VAT number's length) it is two numbers, and joining them would make a wrong one
+    typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
+    if number and (not code or asked != REGISTRATION[0]):  # alone at the question for the commercial registration, it is an answer to that one
+        return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
+    # over 15 digits (the longest VAT number) it is two numbers, and joining them would make a wrong one
     if q and q.id in REGISTRATION and code and sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]
-    found = set(_VAT_NUMBER.findall(text))
-    if len(found) == 1 and _VAT_WORD.search(comparison_copy(text)):
-        number = found.pop()
-        return [{"qid": "q_vat_number", "values": {"vat_number": number.translate(_ASCII_DIGITS)}, "quote": number}]
     return []
 
 
@@ -339,8 +331,9 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
 
 
-def tell(iv, s: Session, owner_text: str, port) -> TellResult:
-    """Read one free-form owner message with `port`. Never raises for a bad reply: `failed` says so instead."""
+def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult:
+    """Read one free-form owner message with `port`. Never raises for a bad reply: `failed` says so instead. Without `rest` only code reads:
+    beside a number that it knows, the message says nothing."""
     text, hits = clean_untrusted(owner_text, MAX_OWNER_TEXT)
     out = TellResult(suspicious=bool(hits))
     iv.begin_turn(s)
@@ -351,7 +344,7 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     s.language = detect_language(text, s.language)
     waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
     asked = None if waiting else s.current  # while a list waits for a yes, the next question is not on the screen
-    own = _registration_facts(asked, iv.catalog, text)
+    own = _registration_facts(asked, iv.catalog, text, iv.country(s))
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -365,7 +358,7 @@ def tell(iv, s: Session, owner_text: str, port) -> TellResult:
     sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), about)
     out.hidden = alone or len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
-    if _norm(_HIDDEN.sub(" ", sent)):  # something besides the numbers
+    if rest and _norm(without_marks(sent)):  # something besides the numbers
         reply = iv.call_port(s, port, {
             "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": sent,
             "asked": asked, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions

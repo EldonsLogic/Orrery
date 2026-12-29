@@ -9,7 +9,7 @@ import { Alert, Badge, Card, Table } from '../../ui';
 import { dayText, figureText } from '../../reports/format';
 import type { FieldSet } from '../../records/access';
 import {
-  crm, currency, inStage, leads, openStages, opportunities, totalsOf,
+  crm, currency, inStage, openStages, sampleFor, totalsOf,
   type Activity, type Labels, type Lead, type Opportunity,
 } from './fixture';
 import styles from './Crm.module.css';
@@ -206,8 +206,8 @@ function Activities({ items }: { items: readonly Activity[] }) {
 const phone = (mobile: string) => <bdi dir="ltr">{mobile}</bdi>;
 
 export function LeadRecord({ allowed, hidden, id }: { allowed: boolean; hidden: FieldSet; id: string }) {
-  const { t, label } = useText();
-  const lead = leads.find((l) => l.id === id);
+  const { t, locale, label } = useText();
+  const lead = sampleFor(locale).leads.find((l) => l.id === id);
   if (!allowed || !lead) return <Blocked title={t('leads.record')} message={allowed ? 'notFound' : 'denied'} />;
   return (
     <Frame allowed section="leads" title={<Data>{lead.name}</Data>} subtitle={t('leads.record')}>
@@ -225,8 +225,8 @@ export function LeadRecord({ allowed, hidden, id }: { allowed: boolean; hidden: 
 }
 
 export function OpportunityRecord({ allowed, hidden, id }: { allowed: boolean; hidden: FieldSet; id: string }) {
-  const { t, label } = useText();
-  const o = opportunities.find((x) => x.id === id);
+  const { t, locale, label } = useText();
+  const o = sampleFor(locale).opportunities.find((x) => x.id === id);
   if (!allowed || !o) return <Blocked title={t('pipeline.record')} message={allowed ? 'notFound' : 'denied'} />;
   const stage = crm.stages.find((s) => s.id === o.stageId);
   const items: Array<readonly [string, ReactNode]> = [

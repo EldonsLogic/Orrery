@@ -481,3 +481,30 @@ def test_subclass_records_refused():  # R7
     s_ = Sneaky(g.tenant_id, g.blueprint_digest, "numbering", "u1", "approved", g.decided_at, "")
     v = build_review(BP, [s_], tenant_id=T)
     assert v["overall"]["quarantined"] == 1 and sec(v, "numbering")["signOff"]["decision"] is None
+
+
+@pytest.mark.parametrize("version", ["0.16.0", "0.18.0", "x", None])
+def test_a_version_we_do_not_know_is_refused_with_the_field(version):
+    """The schema is the one the Blueprint names (BPL-047, ADR-0144)."""
+    b = bp()
+    b["meta"]["schemaVersion"] = version
+    with pytest.raises(AccountantViewError, match="ACV-BP-002: meta.schemaVersion"):
+        build_review(b, tenant_id=T)
+    b["meta"]["schemaVersion"] = "0.17.0"
+    assert build_review(b, tenant_id=T)
+
+
+def _percent_cond(value):
+    b = _with_cond("discount", "gt", value)
+    b["entities"][2]["fields"].append({"id": "discount", "type": "percent", "labels": {"ar": "خ", "en": "Discount"}})
+    return b
+
+
+@pytest.mark.parametrize("typed, points", [("10", 1000), ("12.5", 1250), ("0", 0), ("100", 10000), ("\u0661\u0660", 1000), ("\u06f1\u06f2.\u06f5", 1250), ("0.5", 50)])
+def test_a_percent_typed_in_the_interview_reads_as_the_same_number(typed, points):
+    assert cond(_percent_cond(typed)) == {"field": "discount", "op": "gt", "kind": "percent_bp", "value": points}
+
+
+@pytest.mark.parametrize("typed", ["101", "-1", "12.345", "1e1", "10%", " 10", "", "NaN", "\u0661\u0660%", "12.", ".5", "0012", "007", "00"])
+def test_a_text_that_is_not_a_percent_is_still_refused(typed):
+    assert code(build_review, _percent_cond(typed), tenant_id=T) == "ACV-MONEY-004"

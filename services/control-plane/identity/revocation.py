@@ -3,7 +3,9 @@
 Each method takes the caller's verified claims and checks them itself, so no route has to. Own sessions are free.
 Every other act needs the right role and a single-use step-up ticket for exactly this act (`bindings.py`): all checks,
 then the ticket, then all checks again, then the write. A refusal before the ticket costs no code; what changed while
-identity answered writes nothing and the ticket stays spent. Anything that cannot be read refuses."""
+identity answered writes nothing and the ticket stays spent. Anything that cannot be read refuses. A write on a
+member or on another staff account asks once more, in the same step, whether the caller is still signed in. The record
+goes to the log of the caller's own company, never to one that the call names."""
 import re
 import secrets
 from contextlib import contextmanager
@@ -15,9 +17,11 @@ from .bindings import (MEMBER_REMOVE, MEMBER_SUSPEND, ROLE_GRANT, ROLE_REMOVE, S
 from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
-from .policy import RoleInfo, is_owner, is_owner_or_admin, resolve_roles, role_requires_mfa
+from .policy import (RoleInfo, is_company_owner, is_company_owner_or_admin, is_owner, resolve_roles,
+                     role_requires_mfa)
 from .reason import MAX_REASON_LEN, reason_ok
 from .repository import AUDITED
+from .tokens import own_tenant
 
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
 MIN_SUSPENSION_REASON = 10  # characters; at most MAX_REASON_LEN
@@ -64,7 +68,7 @@ class Revocation:
     def end_own_sessions(self, caller) -> None:
         """Sign out everywhere: every session of the caller in every tenant, this one too."""
         with self.decision("session.revoke_own", Realm.CUSTOMER, getattr(caller, "subject", None),
-                           getattr(caller, "tenant", None)):
+                           own_tenant(caller)):
             self.require_human(caller)
             self._live_member(caller, caller.tenant)
             self._end_person_sessions(caller.subject, "logout")
@@ -73,24 +77,30 @@ class Revocation:
         """An owner or admin of this tenant, for a member of it; only an owner for an owner or for `giving`
         the owner role. Someone who is `leaving` may act on themselves whatever their role. For an
         owner the answer is the ids of the tenant's other owners, for anyone else None. A member whose
-        roles cannot be read does not count as an owner who stays."""
+        roles cannot be read does not count as an owner who stays.
+        The caller's role, and that of an owner who stays, holds for the whole company: the store names the kind
+        of scope and not which branch, so a narrower role covers nobody else for sure (ADR-0159). A target with a
+        role of no stated scope is refused."""
         self.require_human(caller)
         roles = self.caller_roles(caller, tenant_id)
-        if not is_owner_or_admin(roles) and not (leaving and caller.subject == person_id):
+        alone = leaving and caller.subject == person_id
+        if not is_company_owner_or_admin(roles) and not alone:
             raise IdentityError("IDN-080")
         if caller.mfa_satisfied is not True:
             raise IdentityError("IDN-013")
         if not isinstance(person_id, str) or self.repo.get_membership(person_id, tenant_id) is None:
             raise IdentityError("IDN-083")
-        theirs = resolve_roles(self.roles, tenant_id, person_id)
-        if is_owner((*theirs, *giving)) and not is_owner(roles):
+        target = resolve_roles(self.roles, tenant_id, person_id)
+        if not all(r.scope_type for r in (*target, *giving)):
+            raise IdentityError("IDN-012", "role_scope_missing")
+        if is_owner((*target, *giving)) and not is_company_owner(roles) and not alone:  # an owner role of any scope
             raise IdentityError("IDN-081")
         if not is_owner(theirs):
             return None
         others = set()
         for m in self.repo.memberships_for_tenant(tenant_id):
             try:
-                if m.person_id != person_id and is_owner(resolve_roles(self.roles, tenant_id, m.person_id)):
+                if m.person_id != person_id and is_company_owner(resolve_roles(self.roles, tenant_id, m.person_id)):
                     others.add(m.person_id)
             except IdentityError:
                 continue
@@ -100,7 +110,8 @@ class Revocation:
         """End a member's sessions in this tenant. One's own cost nothing; someone else's need
         `step_up_for(caller, code, SESSION_REVOKE, person_id, member_act_digest(...))`."""
         me = getattr(caller, "subject", None)
-        with self.decision("session.revoke", Realm.CUSTOMER, me, tenant_id, f"reason={reason} person={person_id}"):
+        with self.decision("session.revoke", Realm.CUSTOMER, me, own_tenant(caller),
+                           f"reason={reason} person={person_id}"):
             if not isinstance(reason, str) or reason not in REVOKE_REASONS:
                 raise IdentityError("IDN-034")
             if me == person_id:
@@ -109,13 +120,13 @@ class Revocation:
             else:
                 self._pay(lambda: self._may_act_on(caller, person_id, tenant_id), caller, step_up_ticket,
                           SESSION_REVOKE, person_id, member_act_digest(SESSION_REVOKE, tenant_id, person_id, reason))
-            if not self.repo.bump_membership_session(person_id, tenant_id):
+            if not self.repo.bump_membership_session(person_id, tenant_id, None if me == person_id else caller):
                 raise IdentityError("IDN-083")
 
     def suspend_membership(self, caller, person_id, tenant_id, step_up_ticket=None) -> None:
-        with self._ending(MEMBER_SUSPEND, caller, person_id, tenant_id):
+        with self._ending(MEMBER_SUSPEND, caller, person_id):
             owners = self._pay_to_end(MEMBER_SUSPEND, caller, person_id, tenant_id, step_up_ticket)
-            if not self.repo.bump_membership_session(person_id, tenant_id, other_owners=owners,
+            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners,
                                                      status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-083")
 
@@ -123,20 +134,20 @@ class Revocation:
         """An owner or admin removes a member, or any member leaves on their own: the same ticket, with
         their own id. Keeps the session high-water mark so a re-admission starts above every
         old token, and tombstones every refresh family of the membership. IDN-075 (the
-        row stayed busy) or a late IDN-082 (the other owner went at the same moment)
-        means not removed: the refresh families are already revoked, access tokens live
-        until expiry."""
-        with self._ending(MEMBER_REMOVE, caller, person_id, tenant_id):
+        row stayed busy), a late IDN-082 (the other owner went at the same moment) or a late
+        IDN-009 (the caller did) means not removed: the refresh families are already revoked,
+        access tokens live until expiry."""
+        with self._ending(MEMBER_REMOVE, caller, person_id):
             owners = self._pay_to_end(MEMBER_REMOVE, caller, person_id, tenant_id, step_up_ticket)
             for family_id in self.repo.families_for(person_id, tenant_id):
                 self.repo.revoke_family(family_id)
             # delete only the row whose version was recorded, so a bump that lands
             # in between is counted in the high-water mark (#651 review)
-            if not self.repo.remove_membership_recording_version(person_id, tenant_id, other_owners=owners):
+            if not self.repo.remove_membership_recording_version(person_id, tenant_id, caller, owners):
                 raise IdentityError("IDN-083")
 
-    def _ending(self, action, caller, person_id, tenant_id, more=""):
-        return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), tenant_id,
+    def _ending(self, action, caller, person_id, more=""):
+        return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), own_tenant(caller),
                              f"person={person_id}{more}")
 
     def _keep_an_owner(self, tenant_id, others) -> None:
@@ -214,7 +225,7 @@ class Revocation:
                 self._pay(check, caller, step_up_ticket, STAFF_SESSION_REVOKE, staff_id,
                           staff_session_digest(staff_id))
             # one field on the current row: a concurrent staff change cannot undo it
-            if not self.repo.bump_staff_session(staff_id):
+            if not self.repo.bump_staff_session(staff_id, None if me == staff_id else caller):
                 raise IdentityError("IDN-010")
 
     def remove_staff_role(self, caller, staff_id, role, step_up_ticket=None) -> None:

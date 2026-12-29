@@ -6,7 +6,9 @@ from pathlib import Path
 from agui import notifications as n
 from agui import updates as u
 
-DOC = (Path(__file__).resolve().parents[4] / "contracts/updates-stream.md").read_text(encoding="utf-8")
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
+DOC = (CONTRACTS / "updates-stream.md").read_text(encoding="utf-8")
+LIST = (CONTRACTS / "README.md").read_text(encoding="utf-8")
 
 
 def _words(label: str) -> set:
@@ -43,6 +45,14 @@ def test_limits_match_code():
     kib = re.search(r"at most (\d+) KiB", DOC)
     assert kib and int(kib.group(1)) * 1024 == u.MAX_BODY_BYTES
     assert f"{n.MAX_PARAM_CHARS} characters" in DOC
+    alive, pause = u.UpdatesConfig.alive_seconds, u.UpdatesConfig.poll_seconds
+    assert f"after every {alive:g} s without any bytes ({alive + pause:g} s when" in DOC
+
+
+def test_the_version_is_the_newest_of_the_changelog_and_of_the_list():
+    version = re.search(r"^Version: (\S+)$", DOC, re.M).group(1)
+    assert re.findall(r"^- (\d+\.\d+\.\d+) \(", DOC.split("## Changelog")[1], re.M)[0] == version
+    assert f"[updates-stream.md](updates-stream.md) | {version} |" in LIST
 
 
 def _sent_keys(name: str) -> set:

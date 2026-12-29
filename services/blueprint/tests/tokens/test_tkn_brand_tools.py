@@ -1,5 +1,6 @@
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,29 @@ def test_load_is_cached_and_leaves_no_trace():
     assert B.TOOLS_DIR == Path(B.__file__).resolve().parent / "vendor" / "tools"
     assert Path(T.__file__) == B.TOOLS_DIR / "themelib.py" and Path(D.__file__) == B.TOOLS_DIR / "derive_tenant_theme.py"
     assert D.T is T
+
+
+def test_two_threads_may_be_the_first_to_load(monkeypatch):
+    """Two owners approve right after a start. The first is held half way, with `themelib` registered, while the second comes."""
+    monkeypatch.setattr(B, "_loaded", None)
+    real, got = B._exec, {}
+
+    def load(who):
+        try:
+            got[who] = B.load()
+        except Exception as exc:  # what the caller would have seen
+            got[who] = exc
+    second = threading.Thread(target=load, args=("second",))
+
+    def held(name, path):
+        if name == "seshna_brand_derive" and not second.ident:
+            second.start()
+            second.join(0.5)  # it is through before that when nothing keeps it out
+        return real(name, path)
+    monkeypatch.setattr(B, "_exec", held)
+    load("first")
+    second.join(10)
+    assert got["first"] == got["second"] == B.load() and got["first"][1].T is got["first"][0]
 
 
 def test_no_bytecode_written_next_to_vendored_tools(monkeypatch):

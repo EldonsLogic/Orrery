@@ -4,15 +4,18 @@ import hashlib
 import threading
 
 import pytest
+from conftest import OWNER
 from mfa_helpers import MfaWorld
 from test_plt034 import Roles, code, staff
 
-from identity import Channel, IdentityError, TenantChange, TenantStatus
+from identity import (Channel, GrantStatus, IdentityError, SupportGrantService, TenantChange,
+                      TenantStatus)
 from identity.bindings import TENANT_APPROVE, TENANT_REQUEST, tenant_change_digest, tenant_request_digest
 from identity.errors import public_text
 from identity.models import PrincipalKind, TenantState
 from identity.repository import AUDITED, InMemoryRepository
 from identity.revocation import TENANT_CHANGE_TTL
+from identity.support import APPROVE_ACTION, MAX_PENDING, REVOKE_ACTION, support_grant_digest
 
 ADMINS = ("s-admin", "s-admin2", "s-admin3")
 SOON = 10
@@ -120,8 +123,17 @@ def test_one_person_cannot_do_both_steps(s):
     assert not suspended(s)
 
 
+def test_the_person_who_asked_is_refused_by_their_id_before_any_link_is_looked_up(s):
+    cid = ask(s)
+    for links in (lambda *a: False, lambda *a: 1 / 0):  # no link found; links that cannot be read
+        s.idn.same_human_as_any = links
+        assert code(lambda: approve(s, cid, "s-admin")) == "IDN-086"
+        assert "reason=approver_is_requester" in s.audit.events()[-1].detail
+    assert not suspended(s)
+
+
 GONE = [lambda w: w.idn.staff_roles.table.pop("s-admin"), lambda w: row(w, "s-admin", active=False),
-        lambda w: w.repo.bump_staff_session("s-admin"), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
+        lambda w: w.repo.bump_staff_session("s-admin", None), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
 
 
 @pytest.mark.parametrize("suspend", [True, False], ids=["suspend", "lift"])
@@ -145,6 +157,22 @@ def test_the_store_asks_for_the_requester_inside_the_write(s, lost):
         return write(*a)
     s.repo._cas_tenant_change = late
     assert code(lambda: approve(s, cid)) == "IDN-085" and not suspended(s)
+
+
+@pytest.mark.parametrize("suspend", [True, False], ids=["suspension", "lift"])
+def test_the_store_applies_no_request_from_before_another_suspension_and_lift(s, suspend):
+    if not suspend:
+        approve(s, ask(s))
+    cid, write = ask(s, suspend), s.repo.apply_tenant_change
+
+    def late(*a):  # both land after the last check of the service and before its write
+        s.repo.apply_tenant_change = write
+        approve(s, ask(s, suspend))
+        approve(s, ask(s, not suspend))
+        return write(*a)
+    s.repo.apply_tenant_change = late
+    assert code(lambda: approve(s, cid)) == "IDN-085"
+    assert suspended(s) is not suspend and s.repo.get_tenant("t-a").suspension_seq == (2 if suspend else 3)
 
 
 # --- the ticket ---------------------------------------------------------------------------------------
@@ -177,9 +205,9 @@ def test_the_approver_signs_every_field_that_was_shown(s, field, value):
 
 @pytest.mark.parametrize("change, want", [
     (lambda w, cid: w.idn.staff_roles.table.pop("s-admin2"), "IDN-071"),
-    (lambda w, cid: w.repo.bump_staff_session("s-admin2"), "IDN-009"),
+    (lambda w, cid: w.repo.bump_staff_session("s-admin2", None), "IDN-009"),
     (lambda w, cid: row(w, "s-admin", active=False), "IDN-085"),
-    (lambda w, cid: w.repo.bump_staff_session("s-admin"), "IDN-085"),
+    (lambda w, cid: w.repo.bump_staff_session("s-admin", None), "IDN-085"),
     (lambda w, cid: tenant(w, status=TenantStatus.DELETED), "IDN-084"),
     (lambda w, cid: w.repo._tenant_changes.update({cid: dataclasses.replace(
         w.repo.get_tenant_change(cid), tenant_id="t-b")}), "IDN-085")],
@@ -289,6 +317,104 @@ def test_a_concurrent_mfa_change_is_kept_and_a_close_wins(s):
     lift, change = ask(s, False), {"status": TenantStatus.DELETED}
     assert code(lambda: approve(s, lift)) == "IDN-085"
     assert s.repo.get_tenant("t-a").status is TenantStatus.DELETED
+
+
+# --- support visits: a suspension ends them for good --------------------------------------------------
+READ = "read:invoices"
+
+
+@pytest.fixture
+def v(s):
+    s.support = SupportGrantService(s.idn, step_up=s.mfa.svc.redeem_step_up)
+    return s
+
+
+def visit(w, tenant="t-a"):
+    return w.support.request(w.staff_claims(), tenant, "Customer ticket 12", frozenset({READ}), 4 * 3600)
+
+
+def decide(w, gid, act="approve", who="p-owner", tenant="t-a"):
+    c, action = w.claims(who, tenant), {"approve": APPROVE_ACTION, "revoke": REVOKE_ACTION}[act]
+    b = action, gid, support_grant_digest(w.repo.get_grant(gid))
+    t = w.put_ticket(c, *b)
+    try:
+        return getattr(w.support, act)(c, gid, t)
+    except IdentityError:
+        w.mfa.svc.redeem_step_up(c, t, *b)  # a refusal costs no code
+        raise
+
+
+def look(w, gid, tenant="t-a"):
+    return w.support.check_access(w.staff_claims(), gid, tenant, READ)
+
+
+def test_a_suspension_ends_an_open_visit_and_the_lift_does_not_bring_it_back(v):
+    gid = visit(v)
+    decide(v, gid)
+    look(v, gid)
+    approve(v, ask(v))
+    assert code(lambda: look(v, gid)) == "IDN-011"
+    approve(v, ask(v, False))
+    assert v.repo.get_grant(gid).expires_at > v.clock()  # its four hours are not over
+    assert code(lambda: look(v, gid)) == "IDN-042"
+    decide(v, gid, "revoke")  # the owner can still close it
+    assert v.repo.get_grant(gid).status is GrantStatus.REVOKED
+    again = visit(v)
+    decide(v, again)
+    look(v, again)  # a new request and a new yes let support in
+
+
+def test_a_request_from_before_a_suspension_is_not_approved_after_the_lift(v):
+    gid = visit(v)
+    approve(v, ask(v))
+    approve(v, ask(v, False))
+    assert code(lambda: decide(v, gid)) == "IDN-042"
+    assert v.repo.get_grant(gid).status is GrantStatus.PENDING and code(lambda: look(v, gid)) == "IDN-042"
+
+
+def test_a_suspension_and_a_lift_while_identity_answers_leave_no_open_visit(v):
+    gid, redeem = visit(v), v.idn.step_up_redeemer
+
+    def slow(*a):
+        redeem(*a)
+        approve(v, ask(v))
+        approve(v, ask(v, False))
+    v.support, c = SupportGrantService(v.idn, step_up=slow), v.claims("p-owner")
+    t = v.put_ticket(c, APPROVE_ACTION, gid, support_grant_digest(v.repo.get_grant(gid)))
+    assert code(lambda: v.support.approve(c, gid, t)) == "IDN-009"  # the lift ended this session
+    assert v.repo.get_grant(gid).status is GrantStatus.PENDING and code(lambda: look(v, gid)) == "IDN-042"
+
+
+def test_the_time_of_a_visit_starts_after_the_ticket(v):
+    gid, redeem = visit(v), v.idn.step_up_redeemer
+
+    def slow(*a):
+        redeem(*a)
+        v.clock.advance(SOON)
+    v.support, asked = SupportGrantService(v.idn, step_up=slow), v.clock()
+    c = v.claims("p-owner")
+    grant = v.support.approve(c, gid, v.put_ticket(c, APPROVE_ACTION, gid, support_grant_digest(v.repo.get_grant(gid))))
+    assert (grant.approved_at, grant.expires_at) == (asked + SOON, asked + SOON + grant.duration)
+
+
+def test_requests_that_a_suspension_ended_leave_room_for_new_ones_after_the_lift(v):
+    old = [visit(v) for _ in range(MAX_PENDING)]
+    assert code(lambda: visit(v)) == "IDN-045"
+    approve(v, ask(v))
+    approve(v, ask(v, False))
+    new = [visit(v) for _ in range(MAX_PENDING)]
+    assert code(lambda: visit(v)) == "IDN-045"  # the new ones count as before
+    decide(v, new[0])
+    look(v, new[0])
+    assert code(lambda: decide(v, old[0])) == "IDN-042"
+
+
+def test_a_suspension_leaves_the_visits_of_other_companies_open(v):
+    v.resolver.roles[("t-b", "p-acct")] = (OWNER,)
+    gid = visit(v, "t-b")
+    decide(v, gid, who="p-acct", tenant="t-b")
+    approve(v, ask(v))
+    look(v, gid, "t-b")
 
 
 # --- records and sessions -----------------------------------------------------------------------------

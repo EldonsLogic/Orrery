@@ -31,9 +31,19 @@ describe('pack publishing screen', () => {
       const m = messages[l].console.packs;
       const out = detail('PD-sample-sa-240', l);
       for (const s of [m.evidence.title, m.diff.title, m.signoff.title, m.publish, m.roles.founder, m.roles.market_accountant]) expect(out).toContain(s);
-      expect(out).toContain('sampleRates.standard');
+      expect(out).toContain(m.sampleFields.standard);
+      expect(out).toContain(m.sampleFiles.taxRates);
+      expect(out).not.toContain('sampleRates.standard');
       expect(out).toContain(m.publishWhy.missing_signoff);
     }
+  });
+  it('shows a real field by its own name, also one that every object has', () => {
+    const draft = fixtureDrafts.find((x) => x.id === 'PD-sample-sa-240')!;
+    const real = { ...draft, changes: [{ ...draft.changes[0]!, field: 'constructor', path: 'toString' }] };
+    const out = wrap(<PackDetail draft={real} me={FIXTURE_ME} port={fixturePort} locale="en" onDone={() => undefined} />);
+    expect(out).toContain('>constructor<');
+    expect(out).toContain('>toString<');
+    expect(out).not.toContain('sampleFields');
   });
   it('shows the urgent path with its mandatory follow-up review', () => {
     const out = detail('PD-sample-eg-311');
@@ -47,6 +57,41 @@ describe('pack publishing screen', () => {
     const out = wrap(<PackPublishScreen />, 'en', ['support']);
     expect(out).toContain(messages.en.console.packs.noAccess.title);
     expect(out).not.toContain('PD-sample');
+  });
+  it('shows a long value in full, a missing one in words, and says when there is nothing published to compare with', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const long = `${'x'.repeat(5000)}END`;
+      const first = { ...fixtureDrafts[0], basePublished: false, changes: [{ ...fixtureDrafts[0].changes[0], op: 'added' as const, before: null, after: long }] };
+      const out = wrap(<PackDetail draft={first} me={FIXTURE_ME} port={fixturePort} locale={l} onDone={() => undefined} />, l);
+      expect(out).toContain(long);
+      expect(out).toContain(messages[l].console.packs.diff.none);
+      expect(out).toContain(messages[l].console.packs.diff.firstVersion);
+      expect(detail('PD-sample-sa-240', l)).not.toContain(messages[l].console.packs.diff.firstVersion);
+    }
+  });
+  it('shows the id of the draft, which the code is bound to', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const out = detail('PD-sample-sa-240', l);
+      expect(out).toMatch(new RegExp(`${messages[l].console.packs.detail.id}</dt><dd><bdi[^>]*>PD-sample-sa-240</bdi>`));
+    }
+  });
+  it('shows the fingerprints that are signed with the draft', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const out = detail('PD-sample-sa-240', l);
+      const d = fixtureDrafts.find((x) => x.id === 'PD-sample-sa-240')!;
+      const all = [d.baseDigest, d.statementDigest, ...d.evidence.map((e) => e.sha256)];
+      expect(new Set(all).size).toBe(all.length);
+      for (const digest of all) expect(out).toContain(digest);
+      expect(out).toContain(messages[l].console.packs.evidence.fingerprint);
+    }
+  });
+  it('is seen by the owner only: the roles that see the component factory do not see a pack', () => {
+    for (const role of ['tenant_admin_staff', 'security', 'support']) expect(wrap(<PackPublishScreen />, 'en', [role])).toContain(messages.en.console.packs.noAccess.title);
+    expect(wrap(<PackPublishScreen />, 'en', ['owner'])).not.toContain(messages.en.console.packs.noAccess.title);
+  });
+  it('shows the sample note for the in-memory port only', () => {
+    expect(wrap(<PackPublishScreen />)).toContain(messages.en.console.packs.sampleNote);
+    expect(wrap(<PackPublishScreen port={{ ...fixturePort, live: true }} />)).not.toContain(messages.en.console.packs.sampleNote);
   });
   it('shows plain text only: a script in a value is escaped', () => {
     const evil = { ...fixtureDrafts[0], changes: [{ ...fixtureDrafts[0].changes[0], after: '<script>alert(1)</script>‮' }] };

@@ -12,21 +12,41 @@ from collections import Counter
 from contextlib import contextmanager
 import os
 import sqlite3
+import stat
 from typing import Any, Callable, Iterator, NamedTuple, NoReturn
 import urllib.parse
 
 from .compare import LocalSnapshot
 from .constants import (
-    BODY_MAX_BYTES, OPEN_ROW_UNITS, PRAGMAS, READ_BATCH_BYTES, READ_BATCH_RECORDS, RECORD_UNITS, STATE_CORRUPT,
-    STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, USAGE_TOTAL, WAL_TRUNCATE_BUSY_TIMEOUT_MS,
-    WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS,
+    BODY_MAX_BYTES, INTEGRITY_CHECK, OPEN_ROW_UNITS, PRAGMAS, READ_BATCH_BYTES, READ_BATCH_RECORDS, RECORD_UNITS,
+    STATE_CORRUPT, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, USAGE_TOTAL,
+    WAL_TRUNCATE_BUSY_TIMEOUT_MS, WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS,
 )
 from .crypto import key_id_ok
 from .errors import EpochFenced, MainFileUnseen, RecordRefused, SpoolCorrupt, SpoolError, SpoolNotServing, is_corrupt
-from .recovery import _Fail, _check_record_binding, strict_text
+from .recovery import VERIFY_FAILED, VERIFY_KEY_MISSING, _Fail, _check_record_binding, strict_text, verify_file
+from .rows import check_tenant_id
 from .store import read_snapshot
 
 _BUSY_TIMEOUT = {name: value for name, value, _ in PRAGMAS}["busy_timeout"]
+
+
+class _Corrupt(_Fail):
+    """7.3: `quick_check` is not ok. The read stops the file as `corrupt`, as the start does (4.4 step 2)."""
+
+
+class _LoadedKeys:
+    """The keys this instance has already loaded, and only those (#1145 round 5): a read never asks the key provider,
+    so it changes nothing. A key that is not loaded counts as missing, as in step 4."""
+
+    def __init__(self, ring: Any) -> None:
+        self._pairs = dict(ring._derived)  # the ring's cache, copied; never filled from here
+
+    def loads(self, key_id: str) -> bool:
+        return key_id in self._pairs
+
+    def derived(self, key_id: str) -> tuple[bytes, bytes]:
+        return self._pairs[key_id]
 
 
 class SpoolRecord(NamedTuple):
@@ -57,6 +77,9 @@ class ReadCalls:
             conn = sqlite3.connect("file:" + urllib.parse.quote(self.path) + "?mode=ro", uri=True,
                                    isolation_level=None)
             try:
+                again = self._find_main_file()  # #1044 L1: `connect` follows a link put in after the look above;
+                if (again.st_dev, again.st_ino) != self._main_file_id:  # looked at again before SQLite reads
+                    self._main_file_replaced()
                 conn.text_factory = strict_text
                 self._set_pragmas(conn)
                 conn.execute("BEGIN")
@@ -72,11 +95,13 @@ class ReadCalls:
         of one of 0 or 1 byte, also on a read-only connection. By `stat` only: opening and closing the file here would
         end the locks of the writer's connection."""
         try:
-            found = os.stat(self.path)
+            found = os.stat(self.path, follow_symlinks=False)
         except FileNotFoundError:
             self._main_file_lost("gone")
         except OSError as exc:
-            raise MainFileUnseen(f"the database file: {type(exc).__name__}") from exc
+            raise MainFileUnseen.of("the database file", exc) from exc
+        if stat.S_ISLNK(found.st_mode):  # #1034 item 3: never followed; another file, not a cut one
+            self._main_file_replaced()
         if found.st_size < self._page_bytes:
             self._main_file_lost(f"only {found.st_size} bytes long")
         self._main_file_paged = False
@@ -124,7 +149,10 @@ class ReadCalls:
                 raise SpoolError(f"{name}: {getattr(exc, 'sqlite_errorname', type(exc).__name__)}") from exc
             with self._writer_lock:
                 if self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
-                    self._start_failed(name, exc)
+                    if isinstance(exc, _Corrupt):
+                        self._stop_writer(STATE_CORRUPT, f"{name}:{exc}")
+                    else:
+                        self._start_failed(name, exc)
             raise SpoolNotServing(f"{self.stream} spool is {self.state}") from exc
         self._check_readable(key_missing, forward)
         return result
@@ -176,22 +204,87 @@ class ReadCalls:
 
         return self._read("read_batch", read, forward=True)
 
+    def _check_whole(self, conn: sqlite3.Connection) -> None:
+        """#1145 round 5: before a count of the probe says "none", in its own read transaction. Damage that makes the
+        file show fewer rows than it holds refuses, never a lower count:
+        - step 4 again (`verify_file`, 4.4), with the keys this instance has loaded: the rows are exactly
+          `(pruned_through, head_seq]`, each row's columns are its body's, the key sequence, the open rows against
+          their intents, `used_keys`, every chain and `row_mac` under a loaded key. A failure is a local-volume failure
+          (4.4 step 4, 7.4), so the read fails the file closed, as one that meets a gap does (6.3);
+        - a key of a row that is not loaded here and was not missing at start, and `usage` that differs from the rows
+          (the only check that counts an open row whose intent is pruned): refused, nothing stopped (4.4 step 4: a
+          `usage` mismatch alone is no failure, and is not corrected under `key_missing`);
+        - `INTEGRITY_CHECK`, every index against its table: if `quick_check` then fails too, the file is `corrupt`
+          (7.3); else the probe is refused (4.5: refuse; alert). Index damage that step 4 reads through (the open rows
+          by `seq`) fails it closed above, and which damage `quick_check` sees depends on the SQLite version (3.50.4
+          counts an index's entries, 3.45.1 does not), so only damage that both pass refuses without a stop.
+        It reads the whole file, the start's step 4 again. The numbers are measurements, not a limit: a full tenant
+        file of 65,536 rows with plain bodies took about 5.5 s (5.2 to 5.6 s) and about 600 MiB more peak memory here
+        (SQLite 3.45.1 and 3.50.4); a review measured 7.0 s and 1.43 GiB more for 40,000 rows with long role lists
+        (SQLite 3.45.1). No memory limit for the gateway is stated in the repository yet: it must be set with this
+        check in mind. It is pure Python, so the instance's other threads waited up to 80 to 230 ms at a time; writers
+        take no lock for it. It runs on the read connection, never under the writer lock: the other reads and
+        `truncate_wal` wait for `_read_lock` (and `apply_ack` while a `truncate_wal` waits, which holds
+        `stream_guard`); the open read keeps the `-wal` from being reset, and its size counts in the 5.3 cap.
+        What it cannot see: a file that is whole and consistent but lost its newest rows reads as if those rows never
+        existed, whether rewritten through SQLite (rows, checkpoint and `usage` together) or an older copy written over
+        the file in place with its `-wal` empty, any number of rows back. Nothing here asks the store: the 4.7
+        comparison (the next start, the drain) tells only if the store was told of the lost rows; an open row whose
+        intent is pruned, deleted with its `usage` units, only the store's open-intent list of 4.4 step 7 (the next
+        start); else not caught. Under `key_missing`, a row naming a key that is not loaded, whose tenant was changed
+        in its column, body, index and `usage` units together, passes: no chain is checked under that key, so only its
+        chain tells, once the key loads (a start's step 4, or the drain where it loads). A key id changed on one row
+        fails the key sequence."""
+        result = verify_file(conn, _LoadedKeys(self._ring), self.instance_id, self.stream)
+        if result.status == VERIFY_FAILED:
+            raise _Fail(result.reason)
+        if result.status == VERIFY_KEY_MISSING and not set(result.missing_keys) <= set(self.missing_keys):
+            raise SpoolError("a key of the file is not loaded: its rows cannot be checked")
+        if not result.usage_ok:
+            raise SpoolError("usage differs from the rows")
+        if conn.execute(INTEGRITY_CHECK).fetchall() != [("ok",)]:
+            if conn.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise _Corrupt("quick_check")
+            raise SpoolError("integrity_check: an index differs from its table")
+
     def key_dependents(self, key_id: str) -> int:
-        """4.5, `deps(k)` of this file: its rows under the key, plus 1 if it is the active key. The caller adds up every
-        file. It also answers under `key_missing`. It raises where it cannot count, and that is never a 0: in a file
-        that has stopped or is closed, and while there is a late file, whose rows are not counted here (TX10)."""
+        """4.5, `deps(k)` of this file: its rows under the key, plus 1 if it is the active key, in the file or in this
+        instance's memory (TX7 moves it on commit, so one of the two names it). The caller adds up every file. It also
+        answers under `key_missing`. It raises where it cannot count, and that is never a 0: in a file that has stopped
+        or is closed, while there is a late file, whose rows are not counted here (TX10), and over damage
+        (`_check_whole`). Buffered records have no key yet: TX9 chains them under the active key, counted here."""
         if not key_id_ok(key_id):
             raise RecordRefused("the key id is empty, not text or too long")
 
         def count(conn: sqlite3.Connection) -> int:
             if self._late_file_present():
                 raise SpoolError("the rows of the late file cannot be counted")
-            return conn.execute(
-                "SELECT (SELECT count(*) FROM records WHERE key_id = :key) + (SELECT count(*) FROM open_intents "
-                "WHERE key_id = :key) + (SELECT count(*) FROM checkpoint WHERE active_key_id = :key)",
-                {"key": key_id}).fetchone()[0]
+            self._check_whole(conn)
+            rows, active = conn.execute(
+                "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE key_id = :key) + (SELECT count(*) FROM "
+                "open_intents NOT INDEXED WHERE key_id = :key), (SELECT active_key_id FROM checkpoint WHERE one = 1)",
+                {"key": key_id}).fetchone()
+            return rows + (key_id in (active, self._active_key_id))
 
         return self._read("key_dependents", count, key_missing=True)
+
+    def tenant_dependents(self, tenant_id: str) -> int:
+        """Slice 7 (ADR-0069 5.5, GLB-T44): this file's records still buffered for this tenant, then its rows of
+        `records` and `open_intents` whose `tenant_id` is this one (`preauth`: the host-tenant field). The buffer is
+        read first: a flush in between moves a record into the file, never out of both. Raises where it cannot count,
+        as `key_dependents` (damage too, `_check_whole`), never a 0."""
+        check_tenant_id(tenant_id, allow_empty=False)
+        buffered = self.buffered_units().get(tenant_id, 0)
+
+        def count(conn: sqlite3.Connection) -> int:
+            if self._late_file_present():
+                raise SpoolError("the rows of the late file cannot be counted")
+            self._check_whole(conn)
+            return conn.execute(
+                "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE tenant_id = :t) + (SELECT count(*) FROM "
+                "open_intents NOT INDEXED WHERE tenant_id = :t)", {"t": tenant_id}).fetchone()[0]
+
+        return buffered + self._read("tenant_dependents", count, key_missing=True)
 
     def oldest_unforwarded_ts(self) -> str | None:
         """6.6: the smallest `ts` of a record that is kept here, buffered ones included; None without any. Not the `ts`
@@ -233,12 +326,29 @@ class ReadCalls:
         return self._read("units_per_tenant", count, key_missing=True)
 
     def late_rows(self) -> int:
-        """6.6: the rows of the late file, which holds rows of the `tenant` file only (1). It is not built (TX10): 0
-        while there is none, and an error while there is one, or where nobody can tell. It also answers in a file that
-        has failed, which is when late rows are written."""
+        """6.6: the rows that this run wrote into the late file (TX10), which holds rows of the `tenant` file only (1).
+        Counted in memory, never by opening the file: 0 while there is none; an error while there is one that this run
+        did not create (from an earlier run, or another writer's), or where nobody can tell. It also answers in a file
+        that has failed, which is when late rows are written.
+
+        #1112 L5 (spec 5.4, "Reads off the lock"): never takes the writer lock, so a pager called while TX10 holds it
+        can call this. It reads what TX10 sets under that lock: `_late_unresolved` is set before anything is counted
+        and cleared only after the look after COMMIT, and `_late_written` grows under the buffer mutex. Read in the
+        instant between the late file's create and its pin, it may say "cannot be counted" (an error, never a
+        number)."""
         if self._lock_fd is None or self.state == STATE_FENCED:  # the directory may be another writer's now
             raise SpoolNotServing(f"{self.stream} spool is {self.state}")
+        with self._ledger.mutex:
+            unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+        if unresolved:  # a TX10 COMMIT whose result is not known, or whose look after it has not passed
+            raise SpoolError("the rows of the late file cannot be counted")
+        if pinned:
+            return written
         if self._late_file_present():  # never opened: SQLite would create it, and the next start would fail closed
+            with self._ledger.mutex:  # or created by TX10 since the read above: looked at once more
+                unresolved, pinned, written = self._late_unresolved, self._late_pin is not None, self._late_written
+            if pinned and not unresolved:
+                return written
             raise SpoolError("the rows of the late file cannot be counted")
         try:
             os.stat(self.path)  # without the volume every file looks absent

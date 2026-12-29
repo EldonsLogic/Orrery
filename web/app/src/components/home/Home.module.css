@@ -208,7 +208,7 @@
   font-weight: var(--text-label-weight);
 }
 
-/* KPI tiles: 4, then 2, then a snap row on phones; the row scrolls, never the page. */
+/* KPI tiles: 4, then 2, then a snap row on phones; the row scrolls, never the page. A stacked list has no row: one tile under the other. */
 .tiles {
   display: grid;
   gap: var(--space-2);
@@ -218,7 +218,7 @@
 }
 
 @container (max-width: 31.99rem) {
-  .tiles {
+  .tiles:not(.stacked) {
     grid-auto-flow: column;
     grid-auto-columns: 82%;
     overflow-x: auto;

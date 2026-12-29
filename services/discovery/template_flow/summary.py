@@ -22,6 +22,18 @@ def load_registry(path: Path | None = None) -> list[dict]:
     return reg
 
 
+def for_draft(spec: dict, bp: dict) -> dict:
+    """The rules of one field for the company of this draft. A country that has no such number (null in the table), or that
+    we cannot read: a stored one is still shown, and none can be typed. It can be removed only where the country has none."""
+    if "lengthByCountry" not in spec:
+        return spec
+    company = bp.get("company")
+    country = company.get("country") if isinstance(company, dict) else None
+    known = isinstance(country, str) and country in spec["lengthByCountry"]
+    length = spec["lengthByCountry"][country] if known else None
+    return {**spec, "length": length} if length else {**spec, "create": False, "editable": False, "removable": known}
+
+
 def load_questions(path: Path | None = None) -> list[dict]:
     q = json.loads((path or DEFAULT_QUESTIONS).read_text(encoding="utf-8"))
     return [{"id": x["id"], "section": s["id"], "text": x["text"]}
@@ -43,8 +55,8 @@ def _item(bp: dict, spec: dict, segs: tuple[str, ...]) -> dict:
         ancestors.append(node)
     value = copy.deepcopy(pathing.get(bp, segs))
     it = {"key": spec["key"], "labelKey": "tpl.field." + spec["key"], "pointer": "/" + "/".join(segs),
-          "kind": spec["kind"], "value": value, "subject": _subject(ancestors), "editable": True,
-          "untrustedText": spec["kind"] == "text"}
+          "kind": spec["kind"], "value": value, "subject": _subject(ancestors), "editable": spec.get("editable", True),
+          "removable": spec.get("removable", False), "untrustedText": spec["kind"] == "text"}
     if spec["kind"] == "enum":
         it["options"] = [{"value": v, "labelKey": "tpl.option." + v} for v in spec["values"]]
     if spec["kind"] in ("text", "digits"):
@@ -56,7 +68,7 @@ def _item(bp: dict, spec: dict, segs: tuple[str, ...]) -> dict:
 
 def build_summary(bp: dict, registry: list[dict], questions: list[dict], *, draft_hash: str) -> dict:
     sections: dict[str, list] = {s: [] for s in SECTION_ORDER}
-    for spec in registry:
+    for spec in (for_draft(s, bp) for s in registry):
         for segs in pathing.expand(spec["segs"], bp):
             sections[spec["section"]].append(_item(bp, spec, segs))
         if spec.get("create"):  # optional field the draft does not have yet: offer it empty
@@ -68,8 +80,8 @@ def build_summary(bp: dict, registry: list[dict], questions: list[dict], *, draf
             if not any(i["key"] == spec["key"] for i in sections[spec["section"]]):
                 sections[spec["section"]].append({
                     "key": spec["key"], "labelKey": "tpl.field." + spec["key"], "pointer": "/" + "/".join(segs),
-                    "kind": spec["kind"], "value": None, "subject": None, "editable": True, "untrustedText": False,
-                    "constraints": {"length": spec["length"]}})
+                    "kind": spec["kind"], "value": None, "subject": None, "editable": True, "removable": False,
+                    "untrustedText": False, "constraints": {"length": spec["length"]}})
     meta = bp.get("meta", {})
     return {
         "schema": "template_flow.summary/1",

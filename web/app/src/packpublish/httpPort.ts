@@ -14,7 +14,7 @@ export const packsLive = () => process.env.NEXT_PUBLIC_PACKS_LIVE === '1';
 
 const PACKS = '/v1/staff/packs';
 const STEP_UP = '/v1/staff/step-up';
-export const CODES = ['PP-001', 'PP-002', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-016', 'PP-017', 'PP-020', 'PP-021', 'PP-022', 'PP-024', 'PP-025', 'PP-030', 'PP-031', 'PP-032', 'PP-041', 'PP-063'];
+export const CODES = ['PP-001', 'PP-002', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-016', 'PP-017', 'PP-020', 'PP-021', 'PP-022', 'PP-023', 'PP-024', 'PP-025', 'PP-026', 'PP-030', 'PP-031', 'PP-032', 'PP-041', 'PP-063'];
 
 /** The contract's `formats`: the desk saves nothing else, and one draft that does not fit refuses the whole list. */
 export const FORMATS = {

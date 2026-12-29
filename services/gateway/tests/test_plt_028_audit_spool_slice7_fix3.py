@@ -31,8 +31,10 @@ from gateway.spool import destroy as destroy_mod  # noqa: E402
 from gateway.spool import drain as drain_mod  # noqa: E402
 from gateway.spool import file_guard  # noqa: E402
 from gateway.spool import late_start as late_mod  # noqa: E402
+from gateway.spool import reads as reads_mod  # noqa: E402
 from gateway.spool import retire as retire_mod  # noqa: E402
 from gateway.spool.drain import DrainRefused  # noqa: E402
+from gateway.spool.errors import SpoolError  # noqa: E402
 from gateway.spool.retire import probe, retire_key  # noqa: E402
 
 FIELDS, OK, BOTH, GONE = s7.FIELDS, s7.OK, s7.BOTH, s7.GONE
@@ -228,7 +230,8 @@ class IndexDamageTests(s7.Case):
 
     def test_the_counts_of_a_live_instance_read_the_tables(self) -> None:
         """reads.py: an index page damaged under a serving file made `key_dependents` 5 -> 1 and `tenant_dependents`
-        2 -> 0 (`_ask` of the probe takes them as they come)."""
+        2 -> 0 (`_ask` of the probe takes them as they come). Fix round 5: the live counts run `integrity_check` too,
+        so this damage refuses; with the check answering ok, the counts still read the tables."""
         s = self.start()
         s.write_intent("w0", "t1", FIELDS)
         s.write_outcome("w0", OK)
@@ -237,8 +240,13 @@ class IndexDamageTests(s7.Case):
         swap_in_index(self.db, "records_key", b"k1", b"k0")
         swap_in_index(self.db, "open_intents_key", b"k1", b"k0", checkpoint=False)
         swap_in_index(self.db, "records_tenant", b"t1", b"t0", checkpoint=False)
-        self.assertEqual((s.key_dependents("k1"), s.tenant_dependents("t1")), counts)
+        with mock.patch.object(reads_mod, "INTEGRITY_CHECK", SAYS_OK):  # the second guard alone: the table's rows
+            self.assertEqual((s.key_dependents("k1"), s.tenant_dependents("t1")), counts)
         self.assertEqual(counts, (5, 2))
+        for ask in (lambda: s.key_dependents("k1"), lambda: s.tenant_dependents("t1")):
+            with self.assertRaisesRegex(SpoolError, "integrity_check"):
+                ask()
+        self.assertEqual(s.state, "serving")  # an index alone: refused, not stopped (`quick_check` passes it)
 
 
 class LockNameTests(fix2.Case):

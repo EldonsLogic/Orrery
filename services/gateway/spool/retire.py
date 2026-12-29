@@ -4,25 +4,29 @@ through the probe, after the files that need it are destroyed (`destroy.py`).
 
 `probe` visits every place it is given and reports every reason, never only the first. A place is a spool directory of
 the INF-001 inventory, attached or detached, or the folder of a preserved failed or corrupt file. An attached instance
-is asked (`key_dependents`, `tenant_dependents` of both files, each the file of that instance and stream); any other
-folder is listed, then each file is opened read-only under its own `flock` (never created: an unmounted, empty mount
-point stays empty) with `readonly_shm=1`, so no name and no byte changes, and counted with plain `count(*)` over each
-table itself (`NOT INDEXED`: never an index, #1145 round 3); no key needs to load; then it is listed again, still under
-the tenant lock. Anything that is not a clean count is a refusal, never a 0: an empty inventory; a folder that cannot be
-listed, or whose spool names changed while it was read; a file that is not there unless the inventory says it was
-destroyed (a `.destroyed.<id>` marker beside it does not say so); a side file or marker without its main file; a
-`.destroying` or `.corrupt` marker; a held or missing lock; a file that fails the checks of `file_guard`,
-`integrity_check` (#1145 round 3: `quick_check` does not compare an index's entries with its table) or the schema,
-names another instance or stream, or whose rows are fewer than its checkpoint says; a `.lock` that is not an empty plain
-file with one name (`lock_not_plain`); `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the
-spool that is not one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
+is asked (`key_dependents`, `tenant_dependents` of both files, each the file of that instance and stream; they check
+the file first, `reads.py` `_check_whole`, #1145 round 5); any other folder is listed, then each file is opened
+read-only under its own `flock` (never created: an unmounted, empty mount point stays empty) with `readonly_shm=1`, so
+no name and no byte changes, and counted with plain `count(*)` over each table itself (`NOT INDEXED`: never an index,
+#1145 round 3); no key needs to load; then it is listed again, still under the tenant lock. Anything that is not a
+clean count is a refusal, never a 0: an empty inventory; a folder that cannot be listed, or whose spool names changed
+while it was read; a file that is not there unless the inventory says it was destroyed (a `.destroyed.<id>` marker
+beside it does not say so); a side file or marker without its main file; a `.destroying` or `.corrupt` marker; a held
+or missing lock; a file that fails the checks of `file_guard`, `integrity_check` (#1145 round 3: `quick_check` does not
+compare an index's entries with its table) or the schema, names another instance or stream, or whose rows are fewer
+than its checkpoint says; a file that fails a check of step 4 that needs no key (`step4:<check>`: a row or open row lost
+with its index, or columns that differ from the body) or whose `usage` differs from its rows (`usage_differs`), and a
+late file with no row (`late_file_empty`) (#1145 round 5); a `.lock` that is not an empty plain file with one name
+(`lock_not_plain`); `-wal` bytes not read or not walked; a late `-wal` with no commit; a name of the spool that is not
+one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
 `file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a copy
-beside an attached instance's files (never listed), `usage` rows and rows already off the disk (a cut `-wal`).
+beside an attached instance's files (never listed), `usage` rows, rows already off the disk (a cut `-wal`), a file
+rewritten whole and consistent, and what only a key shows (a row's key or tenant changed with its body and index).
 
 Our readings, provisional (P), where the spec is silent (README condition 21): a `.corrupt` file is never counted (7.3
 keeps it for forensics; the probe cannot tell its rows), so the keys it names wait; the rows are counted whether or not
-their MAC verifies; `used_keys` does not count in `deps(k)` (4.5 names `records`, `open_intents`, `late` and the
-checkpoint only).
+their MAC verifies (no key is loaded here); `used_keys` does not count in `deps(k)` (4.5 names `records`,
+`open_intents`, `late` and the checkpoint only).
 """
 from __future__ import annotations
 
@@ -41,12 +45,23 @@ from .crypto import KeyProvider, key_id_ok
 from .errors import RecordRefused
 from .file_guard import SIDES, is_tombstone, lock_plain, tombstone_at
 from .late_start import LateCheck, _tenant_view
+from .recovery import VERIFY_FAILED, strict_text, verify_file
 from .rows import check_tenant_id
 from .schema import LATE_DDL, SCHEMA_SQL, expected_schema
 
 _BASES = (*FILE_NAMES.values(), LATE_FILE_NAME)
 _KNOWN = (*SIDES, LOCK_SUFFIX, FAILED_MARKER_SUFFIX, CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX)
 _LOCK_OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC  # no O_CREAT; a read-only mount is read
+
+
+class _NoKeys:
+    """No key loads: `verify_file` then runs the key-free checks of step 4 only (N7) and no key is asked for."""
+
+    def loads(self, key_id: str) -> bool:
+        return False
+
+    def derived(self, key_id: str) -> tuple[bytes, bytes]:
+        raise KeyError(key_id)
 
 
 class _Refuse(Exception):
@@ -240,6 +255,8 @@ def _count(path: str, stream: str | None, instance_id: str, key_id: str | None, 
         if schema != (expected_schema((LATE_DDL,)) if stream is None else expected_schema()):
             raise _Refuse("schema")
         if stream is None:
+            if conn.execute("SELECT count(*) FROM late NOT INDEXED").fetchone()[0] == 0:
+                raise _Refuse("late_file_empty")  # #1145 round 5: TX10 makes the table with its first rows, never empty
             column, value = ("key_id", key_id) if key_id is not None else ("tenant_id", tenant_id)
             return conn.execute(f"SELECT count(*) FROM late NOT INDEXED WHERE {column} = ?", (value,)).fetchone()[0]
         owner = conn.execute("SELECT instance_id, stream FROM owner WHERE one = 1").fetchone()
@@ -248,6 +265,12 @@ def _count(path: str, stream: str | None, instance_id: str, key_id: str | None, 
         (kept,) = conn.execute("SELECT head_seq - pruned_through FROM checkpoint WHERE one = 1").fetchone()
         if conn.execute("SELECT count(*) FROM records NOT INDEXED").fetchone()[0] != kept:  # the table, never an index
             raise _Refuse("rows_missing")
+        conn.text_factory = strict_text  # as the start reads it; the checks above compared bytes
+        result = verify_file(conn, _NoKeys(), instance_id, stream)  # #1145 round 5: step 4 without a key (N7)
+        if result.status == VERIFY_FAILED:
+            raise _Refuse("step4:" + result.reason.split(":")[0])  # the reason's ids stay out of the answer
+        if not result.usage_ok:
+            raise _Refuse("usage_differs")  # the one check that counts an open row whose intent is pruned
         if key_id is not None:
             return conn.execute(
                 "SELECT (SELECT count(*) FROM records NOT INDEXED WHERE key_id = :v) + (SELECT count(*) FROM "

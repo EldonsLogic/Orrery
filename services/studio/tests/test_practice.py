@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -125,6 +126,49 @@ def test_every_number_of_the_build_is_the_length_of_a_list_a_visitor_can_open(gi
     kinds = {(e.get("pluralLabels") or e["labels"])["en"] for e in records["entities"] if e["kind"] != "child"}
     assert set(steps["entity.add"]["names"]["en"]) == kinds and len(kinds) == len(records["rows"]) == 14   # the lists of Records
     assert steps["location.branch"]["count"] == given.get("branches", 1) == steps["location.warehouse"]["count"]
+
+
+SAUDI = {"country": "sa", "currency": "SAR", "vat_registered": True}
+SAMPLES, OURS = (REPO / "services/blueprint" / part for part in ("fixtures/registry", "library/reports"))   # where the manifest of a part stands
+
+
+def switched_on(bp) -> tuple:
+    """(id of a part -> its two names, the ids marked as samples) of the row "Parts switched on"."""
+    steps = practise(bp, sample_month(bp))["build"]["steps"]
+    row = next(s for s in steps if s["kind"] == "component.enable")
+    assert [s["kind"] for s in steps if "samples" in s] == ["component.enable"]
+    session = build.PracticeSession(copy.deepcopy(bp))
+    assert session.apply({})["ok"]
+    ids = [s["subject"]["id"] for s in session.last_applied["steps"] if s["kind"] == "component.enable"]
+    assert len(set(row["samples"])) == len(row["samples"]) and set(row["samples"]) <= set(range(row["count"]))
+    return dict(zip(ids, zip(row["names"]["en"], row["names"]["ar"]), strict=True)), {ids[i] for i in row["samples"]}
+
+
+@pytest.mark.parametrize("given", [{}, SAUDI], ids=["Emirates", "Saudi Arabia with VAT"])
+def test_every_part_that_is_only_a_sample_is_marked_and_no_other(given):
+    names, marked = switched_on(plan(**given))
+    assert marked == {part for part in names if (SAMPLES / f"{part}.json").exists()}
+    assert set(names) - marked == {part for part in names if (OURS / f"{part}.json").exists()}
+    assert "core.customer" in marked and "reports.sales_overview" in set(names) - marked   # both kinds are there, one of them under the plan's own name
+    if given:
+        assert names["compliance.zatca_sa"] == ("E-invoicing - ZATCA", "الفوترة الإلكترونية - هيئة الزكاة") and "compliance.zatca_sa" in marked
+    assert not re.search(r"fixture|\(", " ".join(en + ar for en, ar in names.values()), re.I)   # the page writes the mark, in the reader's language
+
+
+def test_the_mark_of_a_sample_part_comes_from_its_place_in_the_library_and_not_from_its_name(monkeypatch, tmp_path):
+    def named(folder, part, name):
+        at = tmp_path / folder.name
+        shutil.copytree(folder, at)
+        file = at / f"{part}.json"
+        file.write_text(json.dumps({**json.loads(file.read_text(encoding="utf-8")), "name": name}), encoding="utf-8")
+        return at
+    bare = {"en": "E-invoicing", "ar": "الفوترة الإلكترونية"}
+    ours = {"en": "Sales overview (by month)", "ar": "نظرة على المبيعات (حسب الشهر)"}
+    monkeypatch.setattr(build.P, "REGISTRY_DIR", named(SAMPLES, "compliance.zatca_sa", bare))
+    monkeypatch.setattr(build, "REPORT_PARTS", named(OURS, "reports.sales_overview", ours))
+    names, marked = switched_on(plan(**SAUDI))
+    assert names["compliance.zatca_sa"] == tuple(bare.values()) and "compliance.zatca_sa" in marked
+    assert names["reports.sales_overview"] == tuple(ours.values()) and "reports.sales_overview" not in marked
 
 
 def test_the_sample_company_with_two_branches_has_two_more_steps():
@@ -744,6 +788,60 @@ def test_the_practice_run_leaves_the_import_path_of_other_suites_alone():
     """Two folders hold a package called `metrics`; a test that puts its own folder first must still be able to."""
     code = "import sys; import services.studio.practice; print([p for p in sys.path if p.endswith('operate')])"
     assert subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
+@pytest.fixture
+def checks(monkeypatch):
+    """The plans the validator really looked at, with an empty memory of plans that passed."""
+    seen, real = [], build.validate
+    monkeypatch.setattr(build, "PASSED", build.Passed(3))
+    monkeypatch.setattr(build, "validate", lambda p, context: seen.append(content_digest(p)) or real(p, context))
+    return seen
+
+
+def test_the_very_same_plan_is_checked_once(checks):
+    mine = plan()
+    first = build.check_plan(mine)
+    assert build.check_plan(copy.deepcopy(mine)) == first and checks == [first[1]]
+    assert build.check_plan(mine)[0] is not mine  # still an own copy
+
+
+@pytest.mark.parametrize("change", [lambda p: p["company"]["legalName"].update(en="Another"), lambda p: p["meta"].update(createdAt="2026-01-01T00:00:00Z"),
+                                    lambda p: p["approvals"].reverse()])
+def test_a_plan_that_differs_in_anything_is_checked_itself(checks, change):
+    mine = plan()
+    build.check_plan(mine)
+    other = copy.deepcopy(mine)
+    change(other)
+    build.check_plan(other)
+    assert len(set(checks)) == 2
+
+
+def test_a_plan_is_checked_again_when_the_component_library_changed(checks, monkeypatch):
+    mine, parts = plan(), build.library()
+    build.check_plan(mine)
+    used = {c["id"] for c in mine["components"]}
+    monkeypatch.setattr(build, "library", lambda: [m for m in parts if m["id"] not in used])
+    with pytest.raises(PracticeError) as refused:
+        build.check_plan(mine)
+    assert refused.value.code == "PRACTICE-PLAN" and len(checks) == 2
+
+
+def test_only_a_plan_that_passed_is_remembered(checks):
+    bad = plan()
+    bad["roles"][0]["id"] = "Not An Id"
+    for _ in range(2):
+        with pytest.raises(PracticeError):
+            build.check_plan(bad)
+    assert len(checks) == 2 and not build.PASSED._seen
+
+
+def test_what_is_remembered_says_nothing_about_a_plan_and_has_an_end(checks):
+    for n in range(5):
+        build.check_plan(plan(limit=str(60_000 + n)))
+    assert len(build.PASSED._seen) == 3 and all(re.fullmatch(r"[0-9a-f]{64}", k) and v is None for k, v in build.PASSED._seen.items())
+    build.check_plan(plan(limit="60000"))  # the oldest was forgotten
+    assert len(checks) == 6
 
 
 def test_the_size_of_a_plan_has_its_own_limit():

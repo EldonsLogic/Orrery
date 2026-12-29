@@ -41,8 +41,8 @@ const strings = (o: unknown, at = ''): Array<[string, string]> =>
   : Object.entries(o).flatMap(([k, v]) => strings(v, at ? `${at}.${k}` : k));
 // The fields a reader meets as words; the rest are ids, codes, times and figures.
 const WORDED = /\.(name|title|customer|contact|campaign|subject|text|reason|rationale|summary)$|^contactNames\.|manifest\.description$/;
-// The subject of an audit line is an id, a field's name and a decision's reason are codes, and the hostile request keeps its hostile words.
-const worded = (sample: unknown) => strings(sample).filter(([at, text]) => WORDED.test(at) && !/^audit\.|\.fields\.|detail\.reason$|decision\.reason$/.test(at) && !/<script|Ignore all rules/.test(text));
+// The subject of an audit line is an id, a field's name and the reason of a decision or a warning are codes, and the hostile request keeps its hostile words.
+const worded = (sample: unknown) => strings(sample).filter(([at, text]) => WORDED.test(at) && !/^audit\.|\.fields\.|detail\.reason$|decision\.reason$|warnings\.items\.\d+\.reason$/.test(at) && !/<script|Ignore all rules/.test(text));
 
 let root: Root | null = null;
 let host: HTMLElement;

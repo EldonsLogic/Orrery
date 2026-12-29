@@ -28,6 +28,8 @@ OPENING_FIELDS = {
 }
 OPTIONAL_OPENING_FIELDS = {"AR": {"account"}, "AP": {"account"}, "Stock": {"account"}}
 CONTROL_TYPES = {"AR": "Receivable", "AP": "Payable", "Stock": "Stock"}
+QTY_PLACES = 2  # Q-557, Q-514 (b): the stock ledger keeps quantities to 2 decimals (#952 M1)
+MAX_BATCH_ID = 140  # #952 Low 3: the live store keeps a batch id in 140 characters (live_schema.py)
 OPENING_LINKS = {
     "TrialBalance": (("account", "Account"),),
     "AR": (("customer", "Customer"),),
@@ -538,9 +540,16 @@ def _parse_row(entity, raw, fields, allowed, meta, precision, row_clears):
             for field, v in raw.items():
                 row[field] = (number(v, positive=field == "qty", currency_precision=None if field == "qty" else precision)
                               if field in numeric else text(v))
+                if field == "qty":
+                    with localcontext(Context(prec=128)):
+                        if -row[field].normalize().as_tuple().exponent > QTY_PLACES:
+                            fail("IMP-NUMBER")  # #952 M1: never IMP-PRECISION, whose stock text is about the price
             field = min(fields - row.keys(), default=None)
             if field is not None:
                 fail()
+            field = "amount"
+            if entity == "Stock" and row["amount"] == 0:
+                fail("IMP-STOCK-ZERO")  # #967 Eldon M5: the books refuse it ("Valuation Rate required")
             for field in ("currency", "posting_date"):
                 if row.get(field, meta[field]) != meta[field]:
                     fail()
@@ -566,6 +575,9 @@ def _parse(source, max_rows, currency_lookup, *, part=False):
     try:
         for key in ("tenant_id", "company", "batch_id", "posting_date", "currency"):
             meta[key] = text(source[key])
+        key = "batch_id"
+        if len(meta["batch_id"]) > MAX_BATCH_ID:
+            fail("IMP-LIMIT")
         key = "posting_date"
         try:
             if dt.date.fromisoformat(meta["posting_date"]).isoformat() != meta["posting_date"]:
@@ -648,6 +660,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
             confirm_distinct=None, pending_plan_hash=None):
     """Validate a complete batch and return canonical plan material plus totals."""
     meta, datasets, rows, submitted_rows, row_clears, raw_rows, counts = _parse(source, max_rows, currency_lookup)
+    routes = name_routes(rows)  # #967 Eldon Low 3: before master_context fills in an account the file left out
     changes, references, master_update_fields, tb_account_keys, detail_accounts = master_context(rows, row_clears, lookup)
     totals, reconciliations = _reconcile_controls(rows, tb_account_keys, detail_accounts, meta["currency_precision"])
     report, detected_groups = _upstream(source, datasets, raw_rows, meta)
@@ -691,7 +704,7 @@ def prepare(source, max_rows, lookup, currency_lookup, distinct_lookup, *,
                   "owner_confirmed_distinct": confirmed_ids,
                   "master_updates": len(master_update_fields),
                   "master_update_fields": master_update_fields,
-                  **({"notes": _route_notes(routes)} if (routes := name_routes(rows)) else {})}
+                  **({"notes": _route_notes(routes)} if routes else {})}
 
 
 # Q-550 (a): one opening claim in several parts. A part is a batch with `part: {"number": n, "of": N}`.
@@ -812,6 +825,7 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=Non
         fail("IMP-LIMIT")
     if not any(merged.get(entity) for entity in OPENING_FIELDS):
         fail()  # a claim in parts is an opening: masters alone go in one batch
+    routes = name_routes(merged)  # #967 Eldon Low 3: the rows as sent, before an account is filled in
     try:
         changes, references, master_update_fields, tb_keys, detail_accounts = master_context(merged, clears, lookup)
         totals, reconciliations = _reconcile_controls(merged, tb_keys, detail_accounts, meta0["currency_precision"])
@@ -833,4 +847,4 @@ def prepare_parts(parts, max_rows, lookup, currency_lookup, *, confirmations=Non
                   "reconciliations": reconciliations, "plan_hash": digest,
                   "owner_confirmed_distinct": sorted(i for c in confirmed for i in c["groups"]),
                   "master_updates": len(master_update_fields), "master_update_fields": master_update_fields,
-                  **({"notes": _route_notes(routes, offsets)} if (routes := name_routes(merged)) else {})}
+                  **({"notes": _route_notes(routes, offsets)} if routes else {})}

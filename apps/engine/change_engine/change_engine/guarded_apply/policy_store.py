@@ -13,11 +13,19 @@ Security properties:
 - The revision is read with SELECT ... FOR UPDATE in the same transaction as the write.
 - The audit table is append-only in this code (no update or delete path). The database does
   not enforce immutability; that would need grants or triggers and is not claimed here.
+- ERP-022: each site has its own database, so rows under another site id mean the database was
+  restored, cloned or renamed from another site. Reads that need a stored rule then raise
+  PolicySiteMismatchError instead of returning nothing, until an operator runs
+  `rekey_site_policies` (never at migrate, never from a request).
 """
 
 import copy
 import datetime
+import hashlib
 import json
+import logging
+import os
+import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -41,6 +49,36 @@ def _db_datetime(value: Optional[str]) -> Optional[str]:
 
 class PolicyStoreError(RuntimeError):
     """The policy store could not be read or written. Callers must deny, never skip."""
+
+
+_LOG = logging.getLogger(__name__)
+# ERP-022 (#1052 seam 8): first make sure the database is this company's; the command refuses when another site
+# folder on this bench (the old site's too) has a settings file naming this same database, which the run book's case
+# covers. Proposed by ERP-022, not decided: a move into a database that holds another company's state copy waits for
+# both founders (run book, that case, step 6); this text does not state it as a rule, the command does not enforce it.
+_REKEY_HINT = ("first make sure this database belongs to this company (run book adapter-recovery-required, case: "
+               "another tenant's copy, step 6); "
+               "then bench --site <this site> execute change_engine.guarded_apply.policy_store.rekey_site_policies_command "
+               "--kwargs \"{'from_site': '<old site>', 'actor': '<your name>'}\"")
+# The rule itself, compared when a restored row and this site's row share a policy id.
+_RULE_FIELDS = ("doctype", "policy_type", "target_field", "governance_tier", "condition_expr", "required_role",
+                "error_message", "active", "stage")
+# Who and when: carried whole into the audit rows of a re-key so a deleted row can be put back, never compared.
+_PROVENANCE_FIELDS = ("created_by", "created_at", "updated_by", "updated_at")
+
+
+class PolicySiteMismatchError(PolicyStoreError):
+    """ERP-022: stored rules in this database belong to another site name (restore, clone or rename).
+
+    The message may reach a user, so it names neither the other site nor the repair command (ADR-0016);
+    `foreign_sites` and the log line do.
+    """
+
+    def __init__(self, site: str, foreign_sites: Dict[str, int]):
+        self.site = site
+        self.foreign_sites = dict(foreign_sites)
+        super().__init__("Stored rules belong to another site name; changes that need them are refused until an "
+                         "operator re-keys them.")
 
 
 def _frappe_site() -> Optional[str]:
@@ -121,6 +159,29 @@ class PolicyStore:
         if site:
             raise PolicyStoreError("Frappe runtime without a usable database interface (fail closed)")
 
+    def _foreign_sites(self, site: str, doctype: Optional[str] = None, policy_id: Optional[str] = None) -> Dict[str, int]:
+        """Row counts per other site id (all rows, active or not), narrowed to the doctype or policy id when given."""
+        query = f"SELECT site_id, COUNT(*) AS n FROM `{self.POLICY_TABLE}` WHERE site_id <> %s"
+        params: List[Any] = [site]
+        if doctype:
+            query += " AND doctype = %s"
+            params.append(doctype)
+        if policy_id:
+            query += " AND policy_id = %s"
+            params.append(policy_id)
+        try:
+            rows = self._frappe.db.sql(query + " GROUP BY site_id", tuple(params), as_dict=True) or []
+            return {str(r["site_id"]): int(r["n"]) for r in rows}
+        except Exception as exc:
+            raise PolicyStoreError(f"Policy read failed: {exc}") from exc
+
+    def _refuse_foreign_rows(self, site: str, doctype: Optional[str] = None, policy_id: Optional[str] = None) -> None:
+        foreign = self._foreign_sites(site, doctype=doctype, policy_id=policy_id)
+        if foreign:
+            _LOG.error("ERP-022: site %s holds stored rules under other site ids %s; refused until re-keyed: %s",
+                       site, sorted(foreign), _REKEY_HINT)
+            raise PolicySiteMismatchError(site, foreign)
+
     def get_policy(
         self, policy_id: str, site_id: Optional[str] = None, for_update: bool = False
     ) -> Optional[RuntimePolicy]:
@@ -128,6 +189,7 @@ class PolicyStore:
         self._require_backend()
         site = get_current_site_id(site_id)
         if self.is_live_frappe:
+            self._refuse_foreign_rows(site, policy_id=policy_id)
             lock = " FOR UPDATE" if for_update else ""
             try:
                 res = self._frappe.db.sql(
@@ -183,6 +245,7 @@ class PolicyStore:
         norm_stage = normalize_stage(stage)
 
         if self.is_live_frappe:
+            self._refuse_foreign_rows(site, doctype=doctype)
             try:
                 query = f"""
                     SELECT policy_id, doctype, policy_type, target_field,
@@ -547,3 +610,281 @@ class PolicyStore:
 
 # Default singleton instance
 policy_store = PolicyStore()
+
+
+def _conflict_code(conflicts: List[Tuple[Dict[str, Any], Dict[str, Any]]], moved_as_is: List[Dict[str, Any]]) -> str:
+    """A short code over both sides of every differing conflict and over the restored rules that move in as they are
+    (rule fields and revision). The operator copies it from the refusal into `confirm`, so a choice is made only after
+    all of it was shown, and a row that changed since makes the code stale."""
+    keep = _RULE_FIELDS + ("revision",)
+    data = sorted([r["policy_id"], {f: str(r[f]) for f in keep}, {f: str(c[f]) for f in keep}] for r, c in conflicts)
+    data += sorted([r["policy_id"], {f: str(r[f]) for f in keep}] for r in moved_as_is)
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+def _invalid_restored_rule(row: Dict[str, Any]) -> Optional[str]:
+    """The reason a restored row could not be registered as a new rule today (the same checks), or None."""
+    from .policy_enforcer import policy_catalog
+    try:
+        policy = RuntimePolicy(
+            policy_id=row["policy_id"], doctype=row["doctype"], policy_type=row["policy_type"],
+            target_field=row["target_field"],
+            governance_tier=1 if row["governance_tier"] is None else int(row["governance_tier"]),
+            condition_expr=row["condition_expr"], required_role=row["required_role"],
+            error_message=row["error_message"] or "", active=bool(row["active"]), stage=row["stage"])
+        policy_catalog.validate_registrable(policy)
+    except Exception as exc:
+        return f"{row['policy_id']!r}: {exc}"
+    return None
+
+
+# ERP-022 (#1130 read F8): bounds of the look at the bench's site folders; over a bound the move refuses.
+_MAX_SITE_ENTRIES = 10000
+_MAX_SETTINGS_BYTES = 1024 * 1024
+
+
+def _db_named_in(conf_path: str) -> Optional[str]:
+    """The `db_name` in one site_config.json when it is a non-empty text. Raises when the file is not a regular file
+    (a pipe would make open() wait), is larger than the bound, or cannot be read as a JSON object."""
+    if not os.path.isfile(conf_path) or os.path.getsize(conf_path) > _MAX_SETTINGS_BYTES:
+        raise ValueError("not a regular file of a sane size")
+    with open(conf_path, encoding="utf-8") as fh:
+        name = json.loads(fh.read(_MAX_SETTINGS_BYTES + 1)).get("db_name")
+    return name if isinstance(name, str) and name else None
+
+
+def _site_db(sites_path: str, site: str) -> Optional[str]:
+    """The `db_name` in `<sites_path>/<site>/site_config.json` when it is a non-empty text; raises when it cannot be read."""
+    return _db_named_in(os.path.join(sites_path, site, "site_config.json"))
+
+
+def _other_site_on_this_database(sites_path: str, site: str, this_db: str, cannot: str) -> None:
+    """ERP-022 (#1130 read F8): refuse when any other folder in the sites folder has a site_config.json that names this
+    database (compared without case, as the setup script's look does): a live company here may use it. A folder
+    without a site_config.json is no site (`assets`) and is passed; a dangling link, a settings file that is not a
+    regular file, too large, unreadable, not an object or without a database name is a refusal naming the folder.
+    Bounded in entries and bytes; no file text ever reaches a message."""
+    try:
+        with os.scandir(sites_path) as entries:
+            for count, entry in enumerate(entries, 1):
+                if count > _MAX_SITE_ENTRIES:
+                    raise PolicyStoreError(f"More than {_MAX_SITE_ENTRIES} entries in the sites folder: {cannot}")
+                if entry.name == site:
+                    continue
+                shown = repr(entry.name[:100])
+                strange = (f"{shown} in the sites folder is a site whose settings file cannot be read or is not as "
+                           f"expected: {cannot}")
+                path = os.path.join(sites_path, entry.name)
+                if entry.is_symlink() and not os.path.exists(path):
+                    raise PolicyStoreError(f"{shown} in the sites folder is a link to nothing: {cannot}")
+                if not entry.is_dir():
+                    continue  # common_site_config.json, apps.txt and other plain files
+                conf_path = os.path.join(path, "site_config.json")
+                try:
+                    os.lstat(conf_path)
+                except FileNotFoundError:
+                    continue  # no site (assets); only a certain "no such file" passes, any other error refuses
+                except Exception:
+                    raise PolicyStoreError(strange) from None
+                try:
+                    named = _db_named_in(conf_path)
+                except Exception:
+                    raise PolicyStoreError(strange) from None
+                if named is None:
+                    raise PolicyStoreError(strange)
+                if named.lower() == this_db.lower():
+                    raise PolicyStoreError(
+                        f"{shown} is another site here and its settings file names this same database: it may be "
+                        "that company's live database and these its live rules. Nothing was changed; do not move them: "
+                        "both founders decide (run book adapter-recovery-required, case: another tenant's copy)")
+    except PolicyStoreError:
+        raise
+    except Exception:
+        raise PolicyStoreError(cannot) from None
+
+
+def _refuse_a_live_old_site_on_this_database(site: str, from_site: str) -> None:
+    """ERP-022 (#1033 finding 3): an old site that is still on this bench and whose own site_config.json names this
+    same database is a live company (this site's settings file is a copy): its rules are not moved. Only an old site
+    whose folder is not there (renamed) or whose file names another database (restored into a new one) goes on, and
+    then only when no other site folder here names this database either (#1130 read F8: company A renamed, its file
+    names this database, and this site's file is a copy of it). Fail closed when it cannot be told: this site's own
+    file must be found through the same sites folder and name this database; an old folder without a readable file
+    with a database name is a refusal (half a restore). It cannot see a site on another bench."""
+    local = getattr(policy_store._frappe, "local", None)
+    sites_path, conf = getattr(local, "sites_path", None), getattr(local, "conf", None)
+    this_db = getattr(conf, "db_name", None) if conf is not None else None
+    cannot = "Cannot tell whose database this is; nothing was changed"
+    if not sites_path or not this_db or from_site in (".", "..") or any(c in from_site for c in ("/", "\\", "\0")):
+        raise PolicyStoreError(cannot)
+    try:
+        own_db = _site_db(sites_path, site)
+    except Exception:
+        raise PolicyStoreError(cannot) from None
+    if own_db != this_db:
+        raise PolicyStoreError(cannot)
+    try:
+        os.lstat(os.path.join(sites_path, from_site))
+        old_folder = True
+    except FileNotFoundError:
+        old_folder = False
+    except Exception:
+        raise PolicyStoreError(cannot) from None
+    if old_folder:
+        try:
+            other_db = _site_db(sites_path, from_site)
+        except Exception:
+            raise PolicyStoreError(f"{from_site!r} is still a folder here but its settings file cannot be read; "
+                                   "nothing was changed") from None
+        if other_db is None or other_db.lower() == this_db.lower():
+            raise PolicyStoreError(
+                f"{from_site!r} is still a site here and its settings file names this same database (or none): these "
+                "may be that company's live rules. Nothing was changed; do not move them: both founders decide (run "
+                "book adapter-recovery-required, case: another tenant's copy)")
+    _other_site_on_this_database(sites_path, site, this_db, cannot)
+
+
+def rekey_site_policies_command(**kwargs: Any) -> Dict[str, Any]:
+    """The operator's entry for `bench execute`. A refusal is printed and ends the run with exit code 1, so it is the
+    last line on the screen: on any exception `bench execute` tries the method name as an expression and ends with an
+    unrelated NameError (pinned engine, `frappe/commands/utils.py` `execute`)."""
+    try:
+        return rekey_site_policies(**kwargs)
+    except PolicyStoreError as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+def rekey_site_policies(
+    from_site: Optional[str] = None, actor: Optional[str] = None, on_conflict: str = "refuse",
+    confirm: Optional[str] = None,
+) -> Dict[str, Any]:
+    """ERP-022 operator command: move stored rules restored under `from_site` to this site, in one transaction.
+
+    Run it by hand with `bench --site <this site> execute ...` (it is not whitelisted and nothing calls it at
+    migrate or from a request; it refuses inside a web request, and does not detect a background job). Without
+    `from_site` it only reports the other site ids and their row counts. Where this site already holds a rule with
+    the same id: an identical restored copy is dropped; differing ones are refused, with each differing field and
+    both values, the restored rules this site lacks (they move in as they are) and a code over all of it, unless the operator chooses `on_conflict="keep_restored"` or `"keep_current"` (one
+    choice for all of them) and passes that code as `confirm`. Every restored rule that would survive must pass the
+    checks a new rule passes. All of this is checked before the first write. Every row changed gets an audit row
+    naming the operator and the old site, with whole rows (who and when included); old audit rows stay as they are.
+    Each moved rule gets its own row name `<this site>::<policy id>`; the report names other old site ids still left.
+    """
+    store = policy_store
+    if not store.is_live_frappe:
+        raise PolicyStoreError("Re-keying needs a site database: run it with bench --site <site> execute")
+    if getattr(getattr(store._frappe, "local", None), "request", None) is not None:
+        raise PolicyStoreError("Re-keying is refused inside a web request; run it by hand with bench execute")
+    site = get_current_site_id()
+    foreign = store._foreign_sites(site)
+    if from_site is None:
+        return {"site": site, "foreign_sites": foreign, "changed": False}
+    if not isinstance(actor, str) or not actor.strip():
+        raise PolicyStoreError("Name the operator who re-keys: actor='<your name>'")
+    if from_site == site or from_site not in foreign:
+        raise PolicyStoreError(f"No stored rules under {from_site!r} in this database; found {sorted(foreign)}")
+    if on_conflict not in ("refuse", "keep_restored", "keep_current"):
+        raise PolicyStoreError("on_conflict must be 'refuse', 'keep_restored' or 'keep_current'")
+    _refuse_a_live_old_site_on_this_database(site, from_site)
+    actor = actor.strip()
+    db = store._frappe.db
+    table = store.POLICY_TABLE
+    cols = "name, policy_id, revision, " + ", ".join(_RULE_FIELDS + _PROVENANCE_FIELDS)
+    report: Dict[str, Any] = {"site": site, "from_site": from_site, "changed": True, "rekeyed": [],
+                              "dropped_identical": [], "replaced_current": [], "dropped_restored": [],
+                              "inactive_after": [], "differing": {}, "other_sites_left": {}}
+    try:
+        restored = db.sql(f"SELECT {cols} FROM `{table}` WHERE site_id = %s ORDER BY policy_id FOR UPDATE",
+                          (from_site,), as_dict=True) or []
+        current = {r["policy_id"]: r for r in db.sql(
+            f"SELECT {cols} FROM `{table}` WHERE site_id = %s FOR UPDATE", (site,), as_dict=True) or []}
+
+        if not restored:  # a second operator who waited on the lock: the first one already moved them
+            raise PolicyStoreError(f"No stored rules under {from_site!r} any more; nothing was changed")
+
+        # Plan every row first; nothing is written until every check below has passed.
+        def diff(row: Dict[str, Any]) -> List[str]:
+            return [f for f in _RULE_FIELDS if str(row[f]) != str(current[row["policy_id"]][f])]
+
+        conflicts = [(r, current[r["policy_id"]]) for r in restored if r["policy_id"] in current and diff(r)]
+        moved_as_is = [r for r in restored if r["policy_id"] not in current]
+        report["differing"] = {r["policy_id"]: diff(r) for r, _ in conflicts}
+        if conflicts:
+            code = _conflict_code(conflicts, moved_as_is)
+            if on_conflict == "refuse" or confirm != code:
+                shown = "; ".join(f"{r['policy_id']!r}: " + ", ".join(
+                    f"{f} restored={r[f]!r} current={c[f]!r}" for f in diff(r)) for r, c in conflicts)
+                only = ", ".join(repr(r["policy_id"]) for r in moved_as_is) or "none"
+                raise PolicyStoreError(
+                    f"Restored rules differ from this site's rules with the same id: {shown}. Restored rules this "
+                    f"site does not have, which move in as they are: {only}. Nothing was changed. "
+                    f"To choose for all of them, run again with on_conflict='keep_restored' or "
+                    f"on_conflict='keep_current' and confirm='{code}'.")
+        plan: List[Tuple[Dict[str, Any], str, str]] = []
+        problems: List[str] = []
+        for row in restored:
+            pid = row["policy_id"]
+            name = f"{site}::{pid}"  # the row's own name (the primary key); a save later writes exactly this name
+            if pid in current and not diff(row):
+                key = "dropped_identical"
+            elif pid in current and on_conflict == "keep_current":
+                key = "dropped_restored"
+            else:
+                key = "replaced_current" if pid in current else "rekeyed"
+                bad = _invalid_restored_rule(row)
+                if bad:
+                    problems.append(bad)
+                if len(name) > 140:
+                    problems.append(f"{pid!r}: the re-keyed row name is longer than 140 characters")
+            plan.append((row, key, name))
+        if problems:
+            raise PolicyStoreError("Restored rules that would not pass as a new rule today: "
+                                   f"{'; '.join(problems)}; nothing was changed.")
+
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+        where = "WHERE site_id = %s AND policy_id = %s"
+        actions = {"dropped_identical": "REKEY_DROPPED_DUPLICATE", "dropped_restored": "REKEY_DROPPED_RESTORED",
+                   "replaced_current": "REKEY_REPLACED_CURRENT", "rekeyed": "REKEYED"}
+        for row, key, name in plan:
+            pid = row["policy_id"]
+            as_restored = row
+            if key.startswith("dropped"):
+                db.sql(f"DELETE FROM `{table}` {where}", (from_site, pid))
+            else:
+                if key == "replaced_current":
+                    db.sql(f"DELETE FROM `{table}` {where}", (site, pid))
+                    # The surviving rule's revision moves past both, so revision numbers never repeat or go back.
+                    row = {**row, "revision": max(int(row["revision"] or 1), int(current[pid]["revision"] or 1)) + 1}
+                db.sql(f"UPDATE `{table}` SET site_id = %s, name = %s, revision = %s {where}",
+                       (site, name, int(row["revision"] or 1), from_site, pid))
+            # payload_after is the surviving rule (get_policy_revisions reads it as a snapshot). Every deleted row is
+            # kept whole (name, who and when included) so it can be put back by hand: the restored row in
+            # payload_before, and a replaced rule of this site in payload_before["replaced_current"].
+            kept = current[pid] if key.startswith("dropped") else row
+            if str(kept["active"]) in ("0", "False"):
+                report["inactive_after"].append(pid)
+            replaced = {"replaced_current": {**current[pid], "site_id": site}} if key == "replaced_current" else {}
+            audit_id = f"aud_pol_{uuid.uuid4().hex[:12]}"
+            db.sql(
+                f"""
+                INSERT INTO `{store.AUDIT_TABLE}` (
+                    name, audit_id, site_id, policy_id, doctype, revision,
+                    action, changed_by, payload_before, payload_after, timestamp
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (f"{site}::{audit_id}", audit_id, site, pid, row["doctype"], int(kept["revision"] or 1), actions[key],
+                 actor, json.dumps({**as_restored, "site_id": from_site, **replaced}, default=str),
+                 json.dumps({**kept, "site_id": site, "name": name}, default=str), now),
+            )
+            report[key].append(pid)
+        # Rows under any other old site id stay refused; name them, so one run does not read as the whole repair.
+        report["other_sites_left"] = store._foreign_sites(site)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, PolicyStoreError):
+            raise
+        raise PolicyStoreError(f"Re-keying failed; nothing was changed: {exc}") from exc
+    _LOG.warning("ERP-022: %s re-keyed stored rules from %s to %s: %s", actor, from_site, site, report)
+    return report

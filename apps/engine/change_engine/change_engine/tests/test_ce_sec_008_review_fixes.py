@@ -69,7 +69,7 @@ def _entry_points(bench: _Bench):
             adapter=adapter, user_roles=ADMIN, **kw),
         "report": lambda dep="dep_rp", **kw: endpoints.apply_report_change(
             doctype="Sales Order", deployment_id=dep, report_def=rd.model_dump(),
-            adapter=adapter, user_roles=["Sales Manager"], **kw),
+            adapter=adapter, user_roles=["Operations Director"], **kw),
     }, adapter
 
 

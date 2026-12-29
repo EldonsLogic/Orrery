@@ -50,6 +50,29 @@ describe('access, deny by default', () => {
 });
 
 describe('plain-language content', () => {
+  it('says that e-invoicing waits for the VAT number, only where the plan is registered and has none', () => {
+    const einvoice = (registered: boolean, vatNumber?: string) => {
+      const plan = { ...bp, company: { ...bp.company, vatNumber }, compliance: { ...bp.compliance, eInvoicing: { mode: 'none' }, vat: { ...bp.compliance.vat, registered } } } as typeof bp;
+      const s = buildBlueprintView(plan, { roleIds: ['owner'] }, 'en', fixturePending).sections.find((x) => x.id === 'settings');
+      return s?.id === 'settings' && s.facts.find((f) => f.label.key === 'settings.einvoice')?.value;
+    };
+    expect(einvoice(true)).toMatchObject({ key: 'einv.waits' });
+    expect(einvoice(true, '300000000000003')).toMatchObject({ key: 'einv.none' });
+    expect(einvoice(false)).toMatchObject({ key: 'einv.none' });
+    for (const m of [messagesEn, messagesAr]) expect(m.blueprint.einv.waits).toBe(m.ownerApproval.ui.mode.waits);
+  });
+  it('says of every e-invoicing that no part sends or issues it yet, as the approval page does', () => {
+    for (const m of [messagesEn, messagesAr]) {
+      const { none, waits, ...modes } = m.blueprint.einv;
+      expect(Object.keys(modes)).toEqual(Object.keys(m.ownerApproval.gap.item.einvoicing));
+      for (const [mode, said] of Object.entries(modes)) {
+        const why = m.ownerApproval.gap.item.einvoicing[mode as keyof typeof modes].split(': ')[1]!;
+        expect(said, mode).toMatch(/\(\{stage\}\)\. /);
+        expect(said.endsWith(`${m.ownerApproval.gap.status.uncovered}: ${why}`), said).toBe(true);
+      }
+      for (const off of [none, waits]) expect(off).not.toContain(m.ownerApproval.gap.status.uncovered);
+    }
+  });
   it('turns the sales flow into numbered steps with who, rules and approval', () => {
     const s = view(['owner']).sections.find((x) => x.id === 'flows');
     if (s?.id !== 'flows') throw new Error('flows');

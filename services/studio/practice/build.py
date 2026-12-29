@@ -6,19 +6,23 @@ of synthetic data only, and the output says that the team check was skipped."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from .. import _paths as P
+from ..digests import content_digest  # the digest the owner approves
 from ..engine import FAKE_UNSUPPORTED_FIELD_TYPES, Engine
 from ..server import ENGINE_NAME
 from ..session import Session, StudioError
 from adapter.harness import FakeHarness  # type: ignore  # noqa: E402
-from build_state.canon import content_digest, plain  # type: ignore  # noqa: E402  (the digest the owner approves)
+from build_state.canon import plain  # type: ignore  # noqa: E402
 from build_state.errors import BuildStateError  # type: ignore  # noqa: E402
 from registry import Registry  # type: ignore  # noqa: E402
 from simulator.plan import AUTO_RUN  # type: ignore  # noqa: E402
-from validator import ValidationContext, validate  # type: ignore  # noqa: E402
+from validator import ValidationContext, accepted, validate  # type: ignore  # noqa: E402
 from services.operate.toolapi.generate import generate_tool_api  # noqa: E402  (services/operate stays off the import path)
 
 MAPPING = Path(__file__).with_name("mapping.json")
@@ -95,9 +99,37 @@ class PracticeError(ValueError):
         return {"ok": False, "error": {"code": self.code, "message": dict(ERRORS[self.code])}}
 
 
+def _manifests(folder: Path) -> list:
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+
+
 def library() -> list:
     """The component manifests of the demo: the Studio's own and the report parts the interview's plan uses."""
-    return [json.loads(p.read_text(encoding="utf-8")) for folder in (P.REGISTRY_DIR, REPORT_PARTS) for p in sorted(folder.glob("*.json"))]
+    return _manifests(P.REGISTRY_DIR) + _manifests(REPORT_PARTS)
+
+
+class Passed:
+    """The digests of the last plans that passed the validator. One approval asks for the same check three times, and it is most of
+    the work. A digest says nothing about the plan; it covers all of the plan and all of the component library, the two things that
+    the check is given. The rules and the schema are read once per process, and this memory ends with the process."""
+
+    def __init__(self, most: int):
+        self._most, self._seen, self._lock = most, OrderedDict(), threading.Lock()
+
+    def __contains__(self, key: str) -> bool:
+        with self._lock:
+            if key in self._seen:
+                self._seen.move_to_end(key)
+            return key in self._seen
+
+    def add(self, key: str) -> None:
+        with self._lock:
+            self._seen[key] = None
+            while len(self._seen) > self._most:
+                self._seen.popitem(last=False)
+
+
+PASSED = Passed(200)
 
 
 def check_plan(blueprint) -> tuple:
@@ -110,10 +142,13 @@ def check_plan(blueprint) -> tuple:
         digest = content_digest(plan)
     except BuildStateError as exc:
         raise PracticeError("PRACTICE-PLAN", f"plan: {exc}") from None
-    parts = Registry.from_manifests(library()).as_validation_context_registry()
-    found = validate(plan, ValidationContext(registry=parts)).errors
-    if found:
-        raise PracticeError("PRACTICE-PLAN", f"plan: {found[0].code}")
+    parts = library()
+    key = hashlib.sha256(f"{digest}\n{json.dumps(parts, sort_keys=True)}".encode("utf-8")).hexdigest()
+    if key not in PASSED:
+        found = validate(plan, ValidationContext(registry=Registry.from_manifests(parts).as_validation_context_registry())).errors
+        if found:
+            raise PracticeError("PRACTICE-PLAN", f"plan: {found[0].code}")
+        PASSED.add(key)
     return plan, digest
 
 
@@ -158,7 +193,8 @@ def _thing(step: dict, parts: dict, own: dict) -> tuple:
         name = SETTINGS.get(step["pointer"] + step["params"]["property"], OTHER_STEPS)
     elif kind == "component.enable":
         part = step["subject"]["id"]
-        name = own.get(part.split(".")[-1]) or {k: v.split(" (")[0] for k, v in parts[part].items()}   # without the remark that it is a sample part
+        # without the library's own remark: the page marks a sample part in its own words, see `samples` in `build_plan`
+        name = own.get(part.split(".")[-1]) or {k: v.removesuffix(" (fixture)").removesuffix(" (تجريبي)") for k, v in parts[part].items()}
     else:
         name = what.get("pluralLabels") or what["labels"]
         kind = f"location.{what['kind']}" if kind == "location.upsert" else "entity.lines" if what.get("kind") == "child" else kind
@@ -178,13 +214,17 @@ def build_plan(plan: dict, tools: dict) -> dict:
         raise PracticeError("PRACTICE-PLAN", "build: fields left out")
     rows, parts = {}, {m["id"]: m["name"] for m in session._manifests}   # row -> the names of what it set up, in the order the build first meets them
     own = {e["id"]: e.get("pluralLabels") or e["labels"] for e in plan["entities"]}
+    ours, samples = {m["id"] for m in _manifests(REPORT_PARTS)}, []   # a manifest has no field for it: a part is a sample unless it stands in our library
     for step in session.last_applied["steps"]:
         kind, name = _thing(step, parts, own)
         rows.setdefault(kind, []).append(name)
+        if kind == "component.enable" and step["subject"]["id"] not in ours:
+            samples.append(len(rows[kind]) - 1)
     checks, risks = res["postConditions"], [t["risk_class"] for t in tools["tools"]]
     return {**STAND_IN, "teamCheck": "skipped",
             "steps": [{"kind": k, "label": dict(STEP_LABELS.get(k, OTHER_STEPS)), "count": len(names),
-                       "names": {lang: [n[lang] for n in names] for lang in ("en", "ar")}} for k, names in rows.items()],   # short: it is stored with every company
+                       "names": {lang: [n[lang] for n in names] for lang in ("en", "ar")},   # short: it is stored with every company
+                       **({"samples": samples} if k == "component.enable" else {})} for k, names in rows.items()],   # which of the names, counted from 0
             "stepCount": res["stepStatus"].get("applied", 0), "checks": {"total": checks["total"], "passed": checks["passed"]},
             "leftOut": left_out,
             "tools": {"total": len(risks), "readOnly": risks.count("R0"), "needPerson": sum(1 for r in risks if r not in AUTO_RUN)}}

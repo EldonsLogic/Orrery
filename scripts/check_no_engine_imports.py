@@ -124,18 +124,24 @@ static import (absolute, relative resolved against the file path, or star import
 literal import_module, __import__ or run_module target, or an import inside a constant exec or eval source, matched
 by full dotted path or any dotted suffix that keeps the file stem. Also still open: an EXEMPT file reached through
 sys.modules, an extensionless script and a sourceless .pyc (see Not covered).
-Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
+Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>] [--jobs N]
+GOV-102: the files are scanned by up to MAX_WORKERS forked processes (--jobs N sets the number, 1 stays in this process);
+each file is judged on its own, output order is the sorted path order, and a worker that raises, exits or dies fails the check.
 """
 import argparse
 import ast
 import io
+import multiprocessing
 import os
 import posixpath
 import re
 import stat
 import sys
 import tokenize
+import traceback
+import types
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 FORBIDDEN = {"frappe", "erpnext", "hrms"}
@@ -224,6 +230,8 @@ FRAME_NAMES = {"f_locals", "_getframe", "currentframe", "locals"}  # can rebind 
 DICT_METHODS = frozenset(dir(dict))
 DYNAMIC = object()  # a target that cannot be evaluated
 MAX_PASSES = 200  # alias passes; a file that never settles is refused as a whole
+MAX_WORKERS = 32  # GOV-102: most worker processes; measured on 88 cores: 16 -> 7.3 s, 32 -> 4.8 s, 88 -> 3.3 s (old 93 s)
+MIN_FILES_PER_WORKER = 16  # GOV-102: a small tree is scanned in this process, no pool
 
 
 def forbidden_segment(module):
@@ -1078,10 +1086,111 @@ def exempt_import(tree, rel):
     return sorted(found)
 
 
-def main():
+def scan_file(root, rel):
+    """Check one scanned file; return its problem lines in the order main() prints them. Every file is judged on its
+    own (the only shared data are the constants above), so a worker process can run this for any file."""
+    problems = []
+    path = Path(root) / rel
+    if path.is_symlink():
+        problems.append(f"{rel}: symlink refused; fail closed (ADR-0080, QA-033)")
+        return problems
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):  # a FIFO or device would block or lie
+            problems.append(f"{rel}: not a regular file; fail closed (ADR-0080, QA-033)")
+            return problems
+        data = path.read_bytes()
+        tree = ast.parse(data, filename=str(path))
+        hits = hits_in(tree, comments_by_line(data), rel=rel)
+        exempt_hits = [] if rel in EXEMPT else exempt_import(tree, rel)
+    except (RecursionError, MemoryError):
+        problems.append(f"{rel}: too deeply nested to check; fail closed (ADR-0080, QA-033)")
+        return problems
+    except OSError as e:
+        problems.append(f"{rel}: cannot read file ({e.__class__.__name__}); fail closed (ADR-0080, QA-033)")
+        return problems
+    except (SyntaxError, UnicodeDecodeError, ValueError) as e:
+        line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
+        problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
+        return problems
+    encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]  # the cookie ast honours (#525)
+    lines = re.split(r"\r\n|\r|\n", data.decode(encoding, errors="replace"))  # the lines ast counts
+    pins = Counter(tuple(p) for p in EXEMPT[rel][0]) if rel in EXEMPT else Counter()
+    for line, mod in exempt_hits:  # exempt files run in the bench and are not checked
+        problems.append(f"{rel}:{line}: imports exempt engine-bench file {mod}; product code must not "
+                        "re-export the engine (ADR-0080)")
+    for line, end, _col, kind, name, api in sorted(hits):
+        text = " ".join(x.strip() for x in lines[line - 1:end])
+        ident = (kind, name, api, text)
+        if kind != "unresolved" and pins[ident] > 0:  # an unsettled file is never pinned clean
+            pins[ident] -= 1
+            continue
+        if kind == "forbidden":
+            problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
+        elif kind == "unresolved":
+            problems.append(f"{rel}:{line}: alias resolution did not settle within {MAX_PASSES} passes; the "
+                            "whole file is unresolved, fail closed (ADR-0080); simplify its aliases")
+        else:
+            problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
+                            "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
+                            "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input); "
+                            "a marker counts only in a file listed in MARKER_SITES; no marker exempts a name bound to two "
+                            "import APIs or modules, or an API stored under a computed name: rename or simplify it")
+    for ident, count in sorted(pins.items(), key=str):
+        if count > 0:
+            problems.append(f"{rel}: stale exemption (pinned {ident[0]} {ident[2]!r} not found, {count}x); "
+                            "update EXEMPT (QA-033)")
+    return problems
+
+
+def _scan_file_args(args):
+    return scan_file(*args)
+
+
+def worker_count(jobs, files):
+    """How many processes to use: --jobs when given, else the usable cores up to MAX_WORKERS (measured, GOV-102);
+    never more than one per MIN_FILES_PER_WORKER files, and 1 (no pool at all) on a small tree or without fork."""
+    if jobs is None:
+        try:
+            jobs = len(os.sched_getaffinity(0))
+        except AttributeError:
+            jobs = os.cpu_count() or 1
+        jobs = min(jobs, MAX_WORKERS)
+    if "fork" not in multiprocessing.get_all_start_methods():
+        return 1  # a spawned worker could not find this module when it was loaded by path; stay serial
+    return max(1, min(jobs, files // MIN_FILES_PER_WORKER))
+
+
+def scan_files(root, rels, jobs=None):
+    """problems for every file in rels, concatenated in rels order whatever the number of workers. A worker that
+    raises or dies raises here (BrokenProcessPool or the worker's own exception): main() turns it into a failure."""
+    workers = worker_count(jobs, len(rels))
+    if workers == 1:
+        return [scan_file(root, rel) for rel in rels]
+    # A forked worker finds _scan_file_args by this module's name in sys.modules. A module loaded by path
+    # (spec_from_file_location, as the tests do) is not registered there, so register a stand-in that holds the
+    # same functions for the pool's life.
+    standin = None if __name__ in sys.modules else types.ModuleType(__name__)
+    if standin is not None:
+        standin.__dict__.update(globals())
+        sys.modules[__name__] = standin
+    try:
+        with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("fork")) as pool:
+            return list(pool.map(_scan_file_args, [(root, rel) for rel in rels],
+                                 chunksize=max(1, len(rels) // (workers * 8))))
+    finally:
+        if standin is not None and sys.modules.get(__name__) is standin:
+            del sys.modules[__name__]
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
-    root = Path(ap.parse_args().root)
+    ap.add_argument("--jobs", type=int, default=None, help="worker processes (default: usable cores, up to "
+                    f"{MAX_WORKERS}; 1 scans in this process)")
+    args = ap.parse_args(argv)
+    if args.jobs is not None and args.jobs < 1:
+        ap.error("--jobs must be 1 or more")
+    root = Path(args.root)
     if not any((root / d).is_dir() for d in PRODUCT):
         print(f"{root}: neither services/ nor connectors/ exists under --root; nothing to check, fail closed "
               "(ADR-0080)")
@@ -1091,56 +1200,14 @@ def main():
         for rel in sorted(EXEMPT):
             if not (root / rel).is_file():
                 problems.append(f"{rel}: stale exemption (file missing); remove it from EXEMPT (QA-033)")
-    for path in scan_paths(root, problems):
-        rel = path.relative_to(root).as_posix()
-        if path.is_symlink():
-            problems.append(f"{rel}: symlink refused; fail closed (ADR-0080, QA-033)")
-            continue
-        try:
-            if not stat.S_ISREG(path.lstat().st_mode):  # a FIFO or device would block or lie
-                problems.append(f"{rel}: not a regular file; fail closed (ADR-0080, QA-033)")
-                continue
-            data = path.read_bytes()
-            tree = ast.parse(data, filename=str(path))
-            hits = hits_in(tree, comments_by_line(data), rel=rel)
-            exempt_hits = [] if rel in EXEMPT else exempt_import(tree, rel)
-        except (RecursionError, MemoryError):
-            problems.append(f"{rel}: too deeply nested to check; fail closed (ADR-0080, QA-033)")
-            continue
-        except OSError as e:
-            problems.append(f"{rel}: cannot read file ({e.__class__.__name__}); fail closed (ADR-0080, QA-033)")
-            continue
-        except (SyntaxError, UnicodeDecodeError, ValueError) as e:
-            line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
-            problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
-            continue
-        encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]  # the cookie ast honours (#525)
-        lines = re.split(r"\r\n|\r|\n", data.decode(encoding, errors="replace"))  # the lines ast counts
-        pins = Counter(tuple(p) for p in EXEMPT[rel][0]) if rel in EXEMPT else Counter()
-        for line, mod in exempt_hits:  # exempt files run in the bench and are not checked
-            problems.append(f"{rel}:{line}: imports exempt engine-bench file {mod}; product code must not "
-                            "re-export the engine (ADR-0080)")
-        for line, end, _col, kind, name, api in sorted(hits):
-            text = " ".join(x.strip() for x in lines[line - 1:end])
-            ident = (kind, name, api, text)
-            if kind != "unresolved" and pins[ident] > 0:  # an unsettled file is never pinned clean
-                pins[ident] -= 1
-                continue
-            if kind == "forbidden":
-                problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
-            elif kind == "unresolved":
-                problems.append(f"{rel}:{line}: alias resolution did not settle within {MAX_PASSES} passes; the "
-                                "whole file is unresolved, fail closed (ADR-0080); simplify its aliases")
-            else:
-                problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
-                                "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
-                                "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input); "
-                                "a marker counts only in a file listed in MARKER_SITES; no marker exempts a name bound to two "
-                                "import APIs or modules, or an API stored under a computed name: rename or simplify it")
-        for ident, count in sorted(pins.items(), key=str):
-            if count > 0:
-                problems.append(f"{rel}: stale exemption (pinned {ident[0]} {ident[2]!r} not found, {count}x); "
-                                "update EXEMPT (QA-033)")
+    rels = [path.relative_to(root).as_posix() for path in scan_paths(root, problems)]
+    try:
+        for found in scan_files(root, rels, args.jobs):
+            problems.extend(found)
+    except (Exception, SystemExit) as e:  # a worker raised, exited or died: its files were not all checked, so never pass
+        traceback.print_exc()
+        problems.append(f"{root}: a scan worker failed ({e.__class__.__name__}: {e}); not every file was checked, "
+                        "fail closed (GOV-102)")
     if problems:
         print("\n".join(problems))
         return 1

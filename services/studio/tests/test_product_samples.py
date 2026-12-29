@@ -35,6 +35,7 @@ def imports():
     for name in [n for n in sys.modules if n == "connectors" or n.startswith("connectors.")]:
         del sys.modules[name]
     sys.path[:0] = [str(REPO / p) for p in ("services/discovery", "services/operate", "services/control-plane",
+                                            "services/blueprint/events",
                                             "apps/engine/change_engine", "connectors/email/tests",
                                             "connectors/messaging/tests", "")]
     try:
@@ -108,7 +109,12 @@ def _receipt() -> dict:
     }
 
 
-# The documents the web app ships. The UAE invoice waits for CMP-046: add "uae" here and write the files again.
+def _pack(country: str) -> dict:
+    return json.loads((REPO / f"components/compliance/country_pack/packs/{country.lower()}/0.1.0/pack.json").read_text("utf-8"))
+
+
+# The documents the web app ships. The UAE invoice waits for CMP-046: the print gate opens the country then
+# (services/operate/doctemplates/print_gate.py), "uae" is added here and the files are written again.
 SHOWN = ("saudi", "receipt")
 
 
@@ -118,25 +124,34 @@ def documents() -> dict:
         from change_engine.print_formats.payment_receipt import render_branded_payment_receipt_html
         from change_engine.print_formats.uae_tax_invoice import render_branded_uae_tax_invoice_html
         from components.compliance.zatca_sa.phase1 import decode_phase1_tlv
+        from doctemplates.print_gate import print_invoice
 
         # The footer that names the platform is turned off in the samples: its words are the product's to set (ERP-030).
         plain = {"branding": {"show_powered_by": False}, "entitlements": {"branding.removePoweredBy": True}}
-        saudi = render_branded_tax_invoice_html(
-            {**_invoice("SA"), "issue_time": "10:00:00", "timezone": "Asia/Riyadh", "invoice_type": "standard",
-             "transaction_type": "tax_invoice"}, mode="zatca_sa", **plain)
-        pack = json.loads((REPO / "components/compliance/country_pack/packs/ae/0.1.0/pack.json").read_text("utf-8"))
-        uae = _invoice("AE")
-        uae["buyer"]["vat_registered"] = True
-        uae = render_branded_uae_tax_invoice_html(
-            {**uae, "supply_date": uae["issue_date"], "invoice_type": "standard", "transaction_type": "invoice",
-             "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
-             "implementing_state_supply": False}, vat_number_pattern=pack["tax"]["vatNumberPattern"], **plain)
-        receipt = render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24), **plain)
-        tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', saudi).group(1))
-        qr = dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))
-    every = {"saudi": {"html": saudi, "qr": qr}, "uae": {"html": uae, "qr": None},
-             "receipt": {"html": receipt, "qr": None}}
-    return {kind: paper for kind, paper in every.items() if kind in SHOWN}
+
+        def saudi() -> dict:
+            html = print_invoice(
+                {**_invoice("SA"), "issue_time": "10:00:00", "timezone": "Asia/Riyadh", "invoice_type": "standard",
+                 "invoice_type_source": "stated", "transaction_type": "tax_invoice"},
+                _pack, lambda inv: render_branded_tax_invoice_html(inv, mode="zatca_sa", **plain))
+            tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', html).group(1))
+            return {"html": html, "qr": dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))}
+
+        def uae() -> dict:
+            inv = _invoice("AE")
+            inv["buyer"]["vat_registered"] = True
+            pattern = _pack("AE")["tax"]["vatNumberPattern"]
+            return {"qr": None, "html": print_invoice(
+                {**inv, "supply_date": inv["issue_date"], "invoice_type": "standard", "invoice_type_source": "stated",
+                 "transaction_type": "invoice", "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
+                 "implementing_state_supply": False},
+                _pack, lambda inv: render_branded_uae_tax_invoice_html(inv, vat_number_pattern=pattern, **plain))}
+
+        def receipt() -> dict:
+            return {"qr": None, "html": render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24), **plain)}
+
+        every = {"saudi": saudi, "uae": uae, "receipt": receipt}
+        return {kind: every[kind]() for kind in SHOWN}
 
 
 # --- bring your files ------------------------------------------------------------------------------------------------
@@ -432,6 +447,42 @@ def test_no_sample_document_names_a_platform():
     """An owner reads these as their own company's papers."""
     text = (SAMPLES / "documents.json").read_text(encoding="utf-8")
     assert not re.search(r"Powered by|مدعوم من", text)
+
+
+def test_a_sample_invoice_goes_through_the_print_gate(monkeypatch):
+    """Without the buyer's number the job stops and writes nothing; the UAE invoice stays closed even when it is asked for."""
+    inv, here = _invoice, globals()
+    monkeypatch.setitem(here, "_invoice", lambda market: {**inv(market), "buyer": {**inv(market)["buyer"], "vat_number": None}})
+    with pytest.raises(Exception) as refused:
+        documents()
+    assert refused.type.__name__ == "PrintRefused" and refused.value.code == "missing"
+    monkeypatch.setitem(here, "_invoice", inv)
+    monkeypatch.setitem(here, "SHOWN", ("uae",))
+    with pytest.raises(Exception) as refused:
+        documents()
+    assert refused.type.__name__ == "PrintRefused" and refused.value.code == "country_closed"
+
+
+def test_a_type_the_engines_reader_worked_out_does_not_open_the_print_gate():
+    """The reader says "simplified" for a sale at the till and for a buyer without data, whoever the buyer is. It names
+    no source for the type, so nothing it guesses is printed (contracts/document-templates.md section 4)."""
+    bill = {"name": "INV-1", "posting_date": "2026-12-01", "customer_name": "Buyer", "currency": "SAR", "net_total": 5000,
+            "total_taxes_and_charges": 750, "grand_total": 5750, "items": []}
+    number, address = "399999628999993", {"city": "Riyadh", "country": "Saudi Arabia"}
+    guessed = {"at the till, valid number": ({**bill, "is_pos": 1, "tax_id": number}, address, "simplified"),
+               "at the till, wrong number": ({**bill, "is_pos": 1, "tax_id": "123"}, address, "simplified"),
+               "no data of the buyer": (bill, None, "simplified"),
+               "a number and an address": ({**bill, "tax_id": number}, address, "standard")}
+    with imports():
+        from change_engine.print_formats.bilingual_tax_invoice import sales_invoice_to_zatca_dict
+        from doctemplates.print_gate import verdict
+
+        for name, (doc, buyer_address, kind) in guessed.items():
+            read, mode = sales_invoice_to_zatca_dict(
+                doc, company_doc={"company_name": "Acme", "country": "Saudi Arabia", "tax_id": "399999999900003"},
+                customer_doc={"customer_name": "Buyer"}, customer_address_doc=buyer_address)
+            assert (read["invoice_type"], mode) == (kind, "zatca_sa"), name
+            assert verdict(read, _pack) == "type_unknown", name
 
 
 def test_no_uae_invoice_is_in_the_samples():

@@ -84,11 +84,14 @@ SEC021_MISSING_STATUS = {"form.load.getdoc": 200, "v1 run_doc_method docs __islo
 # check_if_latest after it loaded the owner's job (a foreign id gets 404 there); `stop_job` is refused at the
 # whitelist check after the load; the `__islocal` form loads nothing, as for any id; the v1 POST run_method answers
 # the new comment on the job. The owner's job must stay readable after each.
+# The engine words this refusal in the user's language (Arabic by default since #1029), so the marker is the refused
+# function's name as the message prints it, which no language changes.
+_STOP_JOB_REFUSED = b"<strong>frappe.core.doctype.rq_job.rq_job.stop_job</strong>"
 SEC021_OWNER_ANSWER = {
     "v1 run_doc_method docs": (417, b"TimestampMismatchError"),
-    "v1 run_doc_method docs __islocal": (403, b"is not whitelisted"),
+    "v1 run_doc_method docs __islocal": (403, _STOP_JOB_REFUSED),
     "v2 run_doc_method document": (417, b"TimestampMismatchError"),
-    "v1 run_method GET": (403, b"is not whitelisted"),
+    "v1 run_method GET": (403, _STOP_JOB_REFUSED),
     "v1 run_method POST": (200, b'"reference_doctype":"RQ Job"'),
 }
 _EXC_ID = re.compile(rb'(__frappe_exc_id[\\":\s]*)[0-9a-f]+')

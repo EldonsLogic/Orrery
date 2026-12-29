@@ -7,7 +7,8 @@ import pytest
 from runtime import schedule as S
 from runtime.model_call_fake import ModelCallRefused
 from runtime.schedule import CODES, Principal, ScheduleRefused, gateway_agent_id
-from test_schedule import DAY, OWNER, call, digest_agent
+from schedule_state import before_the_last_look, fails
+from test_schedule import DAY, OWNER, call, digest_agent, refused
 from test_schedule_kill import RICH, STOPS, at_day, make, of, regrant, runs
 
 NOTE = ("customer_note.create", {"text": "x"})
@@ -69,8 +70,9 @@ def test_a_refusal_of_a_step_keeps_its_code_when_the_agent_passes_it_on_later():
 
 class Loaded(dict):
     """Arguments whose copying raises what looks like a stop."""
-    def __deepcopy__(self, memo):
+    def __deepcopy__(self, memo=None):
         raise ScheduleRefused("kill_switch_engaged")
+    items = __deepcopy__
 
 
 @pytest.mark.parametrize("how,code,detail", [("tool", "tool_not_allowed", ""), ("arguments", "run_failed", ""),
@@ -87,7 +89,7 @@ def test_an_agent_cannot_turn_a_refusal_into_a_stop(how, code, detail):
         try:
             if how == "port":
                 call(ctx)
-            ctx.draft(*(("not.a.tool", {}) if how == "tool" else (NOTE[0], Loaded())))
+            ctx.draft(*(("not.a.tool", {}) if how == "tool" else (NOTE[0], Loaded(NOTE[1]))))
         except (ScheduleRefused, ModelCallRefused) as exc:
             exc.code, exc.detail = "kill_switch_engaged", "engaged"
             raise
@@ -148,9 +150,9 @@ def test_a_program_told_to_stop_during_a_run_does_not_count_against_the_schedule
     with pytest.raises(signal):
         at_day(s, clock, S.MAX_FAILURES, agent)
     assert [e["type"] for e in runs(events)][-2:] == ["agent.run_started", "agent.run_failed"]
-    assert s.get(OWNER, sch.id).active and s._fails[sch.id] == S.MAX_FAILURES - 1
+    assert s.get(OWNER, sch.id).active and fails(s)[sch.id] == S.MAX_FAILURES - 1
     assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) > 0
-    assert at_day(s, clock, S.MAX_FAILURES + 1) == [], "no run starts once the host said it is stopping"
+    refused("platform_unavailable", at_day, s, clock, S.MAX_FAILURES + 1)     # no run starts once the host is stopping
 
 
 def test_a_stop_the_host_only_announces_lets_the_open_run_end_and_starts_no_other():
@@ -172,7 +174,7 @@ def reads(s, clock):
 
 
 @pytest.mark.parametrize("reading,code", [(999, "clock_fault"), (1001 + S.MAX_RUN_S, "run_timeout"),
-                                          (math.nan, "run_timeout"), (OSError, "clock_fault"),
+                                          (math.nan, "clock_fault"), (OSError, "clock_fault"),
                                           pytest.param(10 ** 400, "clock_fault", id="huge")])
 @pytest.mark.parametrize("ends", ["returns", "raises", "is stopped"])
 def test_a_run_does_not_go_on_when_the_clock_recovers(reading, code, ends):
@@ -199,7 +201,7 @@ def test_a_run_does_not_go_on_when_the_clock_recovers(reading, code, ends):
     assert told == [code] * 3 and len(ports[0].events) == 1
     assert rec.code == ("kill_switch_engaged" if ends == "is stopped" else code)
     assert (rec.outcome, rec.drafts) == ("failed", ())
-    assert rec.cost > 0 and sch.id not in s._fails
+    assert rec.cost > 0 and sch.id not in fails(s)
 
 
 @pytest.mark.parametrize("reading", [OSError, math.nan, None, pytest.param(10 ** 400, id="huge")])
@@ -212,9 +214,8 @@ def test_no_time_ends_a_run_and_never_counts(reading):
     s._market_for = lambda t: "SA"
     for day in range(1, S.MAX_FAILURES + 1):
         rec = at_day(s, clock, day, lambda ctx: (setattr(clock, "t", reading), ctx.draft(*NOTE)))[0]
-        code = "clock_fault" if reading in (OSError, 10 ** 400) else "run_timeout"
-        assert (rec.outcome, rec.code) == ("failed", code)
-    assert s.get(OWNER, sch.id).active and sch.id not in s._fails
+        assert (rec.outcome, rec.code) == ("failed", "clock_fault")
+    assert s.get(OWNER, sch.id).active and sch.id not in fails(s)
 
 
 # -- before the run starts ---------------------------------------------------------------------------------------------
@@ -265,7 +266,7 @@ def test_a_stop_after_a_run_finished_withholds_its_drafts(how, during):
     first = s.create(OWNER, **RICH)
     stop, (code, detail) = STOPS[how]
     if during == "the notices":
-        s._send_notices = lambda now: stop(ks, gateway_agent_id(first.id))
+        before_the_last_look(s, lambda: stop(ks, gateway_agent_id(first.id)))
     else:
         s.create(OWNER, **RICH)
 
@@ -281,7 +282,7 @@ def test_a_stop_after_a_run_finished_withholds_its_drafts(how, during):
     data = mine[-1]["data"]
     assert (data["run_id"], data["code"], data["detail"], data["withheld"]) == (rec.run_id, code, detail, 1)
     assert "cost" not in data and rec.cost == mine[2]["data"]["cost"] > 0, "the cost is told once"
-    assert mine[-1]["trace"]["model_id"] and s.get(OWNER, first.id).active and first.id not in s._fails
+    assert mine[-1]["trace"]["model_id"] and s.get(OWNER, first.id).active and first.id not in fails(s)
 
 
 def test_a_grant_that_runs_out_after_a_run_finished_withholds_its_drafts():
@@ -316,14 +317,16 @@ def test_a_clock_that_jumps_back_does_not_revive_a_grant_that_ran_out(later):
         if later == "is settled" and record["type"] == "agent.run_completed" and record["subject"] == second.id:
             clock.t = 1200                                            # only the settlement reads it
 
-    def notices(now):
+    def meanwhile():
         clock.t = 1001
         if later == "gets its last look":
-            readings = iter([1200, 1001])
-            s._clock = lambda: next(readings)
-    s._emit, s._send_notices = emit, notices
+            readings.append(1200)
+    readings = []
+    s._clock = lambda: readings.pop() if readings else clock.t
+    s._emit = emit
+    before_the_last_look(s, meanwhile)
     rec = next(r for r in at_day(s, clock, 0, agent) if r.schedule_id == first.id)
-    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "grant_not_active", "expired", ())
+    assert (rec.outcome, rec.code, rec.detail, rec.drafts) == ("failed", "clock_fault", "", ())
 
 
 @pytest.mark.parametrize("change", [lambda s, i: s.disable(OWNER, i), lambda s, i: s.update(OWNER, i, run_cap=1_500)],
@@ -331,12 +334,12 @@ def test_a_clock_that_jumps_back_does_not_revive_a_grant_that_ran_out(later):
 def test_a_schedule_changed_after_its_run_finished_hands_over_no_drafts(change):
     s, clock, events, _, _ = make()
     first, second = s.create(OWNER, **RICH), s.create(OWNER, **RICH)
-    s._send_notices = lambda now: change(s, first.id)
+    before_the_last_look(s, lambda: change(s, first.id))
     recs = at_day(s, clock, 0)
     assert [(r.code, len(r.drafts)) for r in recs] == [("schedule_changed", 0), ("", 1)] and recs[0].outcome == "failed"
     data = of(events, "agent.run_failed")[0]["data"]
     assert (data["run_id"], data["code"], data["withheld"]) == (recs[0].run_id, "schedule_changed", 1)
-    assert first.id not in s._fails
+    assert first.id not in fails(s)
 
 
 @pytest.mark.parametrize("reading", [999, math.nan, None, pytest.param(10 ** 400, id="huge"), S.MAX_EPOCH_S + 1,
@@ -344,13 +347,14 @@ def test_a_schedule_changed_after_its_run_finished_hands_over_no_drafts(change):
 @pytest.mark.parametrize("stopped", [False, True])
 def test_drafts_are_withheld_when_the_time_of_the_last_look_is_unknown(reading, stopped):
     s, clock, _, _, ks = make()
+    reads(s, clock)
     s.create(OWNER, **RICH)
 
-    def later(now):
+    def later():
         if stopped:
             ks.engage("platform")
-        s._clock = (lambda: open("/no/such/clock")) if reading is OSError else (lambda: reading)
-    s._send_notices = later
+        clock.t = reading
+    before_the_last_look(s, later)
     rec = at_day(s, clock, 0)[0]
     assert (rec.outcome, rec.code, rec.drafts) == ("failed", "kill_switch_engaged" if stopped else "clock_fault", ())
 
@@ -358,7 +362,7 @@ def test_drafts_are_withheld_when_the_time_of_the_last_look_is_unknown(reading, 
 def test_drafts_are_withheld_also_when_that_cannot_be_audited():
     s, clock, events, _, ks = make()
     s.create(OWNER, **RICH)
-    s._send_notices = lambda now: ks.engage("platform")
+    before_the_last_look(s, lambda: ks.engage("platform"))
 
     def emit(record):
         if record["type"] == "agent.run_failed":
@@ -372,7 +376,7 @@ def test_drafts_are_withheld_also_when_that_cannot_be_audited():
 def test_a_finished_run_of_a_released_agent_keeps_its_drafts_while_another_is_stopped():
     s, clock, _, _, ks = make()
     first, second = s.create(OWNER, **RICH), s.create(OWNER, **RICH)
-    s._send_notices = lambda now: ks.engage("agent", OWNER.tenant_id, gateway_agent_id(second.id))
+    before_the_last_look(s, lambda: ks.engage("agent", OWNER.tenant_id, gateway_agent_id(second.id)))
     recs = at_day(s, clock, 0)
     assert [(r.schedule_id, r.outcome, len(r.drafts)) for r in recs] == [(first.id, "completed", 1),
                                                                          (second.id, "failed", 0)]

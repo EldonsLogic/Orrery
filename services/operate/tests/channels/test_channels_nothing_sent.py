@@ -8,7 +8,7 @@ from channel_helpers import PASSED, LimitEvent, wait_until
 from test_channels_in_flight import send, sending, settle, stuck
 
 import channels.service as service_mod
-from channels import SendResult
+from channels import NotSent, SendResult
 
 
 def held(go, then=None):
@@ -82,6 +82,21 @@ def test_a_send_that_could_not_start_is_sent_by_the_redelivery(monkeypatch, erro
     (row,) = [e for e in r.audit_log if e["channel"] == channel and e["outcome"] == "adapter_failed"]
     assert "units_reserved" not in row
     assert send(r, channel=channel).status == "sent" and len(r.calls) == 1 and used(r) == (channel == "whatsapp")
+
+
+@pytest.mark.parametrize("error", [RuntimeError, OSError, ConnectionRefusedError, ValueError, TimeoutError, SystemExit])
+def test_an_error_that_does_not_say_that_nothing_went_out_counts_as_maybe_sent(error):
+    r = only("whatsapp")
+    r.wa.send = raiser(error)
+    assert (send(r).status, send(r).reason) == ("unknown", "duplicate") and claimed(r) and used(r) == 1
+    (row,) = [e for e in r.audit_log if e["outcome"] == "outcome_unknown"]
+    assert row["units_reserved"] == 1 and "injected" not in repr(r.audit_log)
+
+
+def test_only_the_word_of_the_adapter_gives_the_unit_back():
+    r = only("whatsapp")
+    r.wa.send = raiser(NotSent)
+    assert (send(r).reason, send(r).reason) == ("adapter_failed", "duplicate") and used(r) == 0
 
 
 def test_a_start_that_fails_after_the_thread_started_never_sends_and_gives_back(monkeypatch):
@@ -179,7 +194,7 @@ def test_an_exit_from_a_give_back_alone_is_let_through_after_the_row(monkeypatch
 
 def test_an_exit_in_the_claim_leaves_the_claim_of_another_caller():
     r = only("whatsapp")
-    r.claims.claimed.add(("t1", "evt-1", "u1", "whatsapp"))
+    r.claims.rows["t1", "evt-1", "u1", "whatsapp"] = "another attempt"
     r.claims.claim = raiser(SystemExit)
     with pytest.raises(SystemExit):
         send(r)

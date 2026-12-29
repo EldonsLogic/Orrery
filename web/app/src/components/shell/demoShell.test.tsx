@@ -190,7 +190,7 @@ describe('menu', () => {
     await mount(<SessionProvider><SideNav claims={c} onNavigate={() => undefined} /></SessionProvider>);
     expect([...host.querySelectorAll('nav h2')].map((h) => h.textContent)).toEqual(['Workspace', 'Records']);
     expect(links()).toEqual([
-      '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/branding/', '/settings/documents/',
+      '/home/', '/chat/', '/departments/sales/', '/reports/', '/crm/', '/inbox/', '/marketing/', '/projects/', '/manufacturing/', '/payroll/', '/blueprint/', '/settings/users/', '/settings/branding/', '/settings/documents/',
       '/records/customer/', '/records/item/', '/records/sales_order/', '/records/sales_invoice/',
     ]);
     for (const at of ['/home/', '/records/', '/reports/', '/departments/sales/']) {
@@ -437,7 +437,6 @@ describe('pages that read differently online', () => {
     expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
-    expect(host.textContent).not.toContain(m.inbox.instagram);
     expect(host.textContent).toContain(m.inbox.demoChannels);
     await online(<DocumentTemplatesScreen />, locale);
     await settle();

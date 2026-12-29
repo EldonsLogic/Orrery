@@ -5,7 +5,7 @@ MESSAGES = {
     "FLG-002": "unknown flag",
     "FLG-003": "invalid input",
     "FLG-010": "caller is not a verified staff human",
-    "FLG-011": "fresh MFA step-up required",
+    "FLG-011": "a single-use step-up ticket for exactly this act is required",
     "FLG-012": "second staff approver required",
     "FLG-013": "staff role for restricted flags missing or not configured",
     "FLG-014": "this change needs a proposal and a second staff approver",

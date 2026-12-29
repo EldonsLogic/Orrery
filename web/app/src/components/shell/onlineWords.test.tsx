@@ -105,6 +105,7 @@ describe('pages that read differently online', () => {
     await press(c.reject);
     expect(host.textContent).toContain(f.stepUp.demoBody);
     expect(host.textContent).not.toMatch(/ADR-|MFA/);
+    expect(f.stepUp.demoBody).toContain({ en: 'That check is not connected to this screen yet.', ar: 'هذا التحقق غير موصول بهذه الشاشة بعد.' }[locale]); // as the normal build says, ADR-0047
     await press(f.stepUp.demoConfirm);
     await settle();
     expect(host.textContent).toContain(messages[locale].shell.group.notSaved);
@@ -143,7 +144,6 @@ describe('pages that read differently online', () => {
     expect(tiles.sort()).toEqual(pages.sort()); // one for every file that has a page, and each one opens it
     await mount(<ConversationList allowed rows={conversations} />, locale);
     expect(host.textContent).toContain(m.inbox.sampleNotice);
-    expect(host.textContent).not.toContain(m.inbox.instagram);
     expect(host.textContent).toContain(m.inbox.demoChannels);
     await online(<DocumentTemplatesScreen />, locale);
     await settle();

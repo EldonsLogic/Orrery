@@ -486,7 +486,8 @@ class FlushTests(Case):
         self.assert_mirror(s)
 
     def test_io_error_on_commit_keeps_or_counts_the_buffer(self) -> None:
-        """4.1: `tenant` keeps the records for TX10 (not built) and pages; `preauth` folds them into its counters."""
+        """4.1: `tenant` keeps the records for TX10 and pages; `preauth` folds them into its counters. Slice 2b-8: the
+        `tenant` records reach the late file at `close()`, so none is dropped."""
         for s in (self.start(), self.preauth()):
             with self.subTest(stream=s.stream):
                 for i, tenant in enumerate(("t1", "t1", "t2")):
@@ -502,9 +503,10 @@ class FlushTests(Case):
                 self.assertEqual(s.pages[-1][0], "buffered_records_held" if held else "preauth_unrecorded")
                 s.close()
                 s.close()
-                self.assertEqual(s.audit_drop_count, 3 if held else 0)
-                self.assertEqual([e for e, _ in s.pages].count("buffered_records_lost"), int(held))
-                self.assertEqual([r.audit_id for r in s._ledger.buffer], ["a0", "a1", "a2"] if held else [])
+                self.assertEqual(s.audit_drop_count, 0)
+                self.assertEqual([e for e, _ in s.pages].count("buffered_records_lost"), 0)
+                self.assertEqual([e for e, _ in s.pages].count("late_rows_written"), int(held))
+                self.assertEqual([r.audit_id for r in s._ledger.buffer], [])
 
 
 class FlusherTests(Case):
@@ -603,8 +605,9 @@ class FlusherTests(Case):
             s.close()
         self.assertAlmostEqual(now[0], 30.0)
         self.assertEqual((slept[0], max(slept)), (0.1, 5.0))
-        self.assertEqual((s.pages[-1][0], s.audit_drop_count, s.state), ("buffered_records_lost", 3, "closed"))
-        self.assertTrue(self.start().ready)
+        # Slice 2b-8, 4.1: the records left after 30 s go to the late file, so the next start fails closed (4.4 step 2).
+        self.assertEqual((s.pages[-1][0], s.audit_drop_count, s.state), ("late_rows_written", 0, "closed"))
+        self.assertEqual(self.start().reason, "late_file_present")
 
 
 class WriterQueueTests(Case):

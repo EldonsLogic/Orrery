@@ -95,6 +95,9 @@ class _DurableDb(_LiveDb):
         self.locks.clear()  # the server frees a closed session's advisory locks
 
     def get_value(self, *a, **k):
+        # BPL-033 slice F fix round (M2): this bench holds every role the report door names (its stored name read back)
+        if a[:1] == ("Role",) and len(a) >= 2 and a[2:3] in ((), ("name",)):
+            return a[1]
         return None
 
     def exists(self, *a, **k):
@@ -263,6 +266,12 @@ class _DurableDb(_LiveDb):
             return tuple((r["payload_hash"], r["outcome_json"], r["status"]) for r in rows.values()
                          if any(_same(r["site_id"], site) for site in sites) and _same(r["idempotency_key"], key)
                          and not r["status"].startswith("EVIDENCE_"))
+        if "DEPLOYMENT_ID LIKE %S" in q:  # ADR-0161: the direct report endpoint's adapter-deployment lookup
+            *sites, prefix = p
+            return tuple((r["deployment_id"], r["outcome_json"], r["status"]) for r in rows.values()
+                         if any(_same(r["site_id"], site) for site in sites)
+                         and r["status"] in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and not r["fieldname"]
+                         and r["deployment_id"].lower().startswith(prefix.rstrip("%").lower()))
         if "WHERE IDEMPOTENCY_KEY = %S" in q and "SELECT NAME" in q:
             hit = sorted((r for r in rows.values() if r["idempotency_key"] == p[0]), key=lambda r: r["name"])
             return tuple((r["name"], r["status"], r["ddl_plan_statements"]) for r in hit)

@@ -38,6 +38,14 @@ const KINDS: Record<string, Kind> = {
     name: { ar: 'سجل أصول ثانٍ', en: 'Second asset register' }, description: 'Keeps a list of equipment, as the asset register already does.', summary: 'Record and list equipment.',
     fields: [{ entity: 'duplicate_register', name: 'asset_name', type: 'string', required: true }],
   },
+  room_booking: {
+    name: { ar: 'حجز القاعات', en: 'Room booking' }, description: 'Keeps each booking of a room with its day and price.', summary: 'Record and list bookings.',
+    fields: [{ entity: 'room_booking', name: 'room', type: 'string', required: true }, { entity: 'room_booking', name: 'booked_for', type: 'date', required: true }],
+  },
+  tool_loans: {
+    name: { ar: 'إعارة الأدوات', en: 'Tool loans' }, description: 'Keeps who borrowed which tool and from which day.', summary: 'Record and list loans.',
+    fields: [{ entity: 'tool_loans', name: 'tool', type: 'string', required: true }, { entity: 'tool_loans', name: 'lent_on', type: 'date', required: true }],
+  },
 };
 
 const draft = (id: string, over: Partial<RequestDraft['manifest']> = {}, fieldsExtra: RequestDraft['spec']['fields'] = []): RequestDraft => {
@@ -85,6 +93,8 @@ const base = (id: string, status: ComponentRequestRecord['status'], need: string
   generalisation: { attested_by: null, attested_at: null },
   classification: { need_attested_by: null, need_attested_at: null, draft: null, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
   refusal: null,
+  approvals: [],
+  warnings: status === 'in_review' ? { items: [], seen: `fixture-seen-${id}` } : null,
   decision: null,
   history: [h(1, '2026-11-18T09:00:00Z', 'agent-discovery', 'agent', 'requested', null, 'requested', { detail: { tenant: T1 } })],
   ...over,
@@ -168,6 +178,35 @@ export const fixtureRequests: ReadonlyArray<ComponentRequestRecord> = [
   base('CR-041526a7b8c9daeb', 'drafting_failed', 'safety_incident', {
     history: [h(1, '2026-11-18T09:00:00Z', 'agent-discovery', 'agent', 'requested', null, 'requested'), h(2, '2026-11-18T09:30:00Z', 'agent-drafter', 'agent', 'drafting_failed', 'requested', 'drafting_failed', { code: 'CRQ-016' })],
   }),
+  // approved by one person, and the factory would refuse the draft: the warning stands above Approve
+  base('CR-a1526a7b8c9daeb0', 'in_review', 'room_booking', {
+    draft: draft('room_booking'), draft_digest: 'fixture-digest-10', drafted_by: 'agent-drafter', submitted_by: 'agent-drafter',
+    classification: { need_attested_by: null, need_attested_at: null, draft: plain, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
+    approvals: [{ by: 'staff-fixture-9', at: '2026-11-19T12:00:00Z' }],
+    warnings: {
+      seen: 'fixture-seen-warning',
+      items: [{
+        part: 'component', code: 'FDR-003', reason: 'route_to_human', hits: ['price'],
+        labels: {
+          en: 'The text or a name has a word about accounting, tax, payroll, money or access rights. AI does not write those parts. If you approve it, AI will still refuse. A new draft can avoid this: reject the request with the reason quality and open it again.',
+          ar: 'في النص أو في أحد الأسماء كلمة عن المحاسبة أو الضرائب أو الرواتب أو المال أو صلاحيات الدخول. لا يكتب الذكاء الاصطناعي هذه الأجزاء. إن وافقت عليه فسيرفضه الذكاء الاصطناعي. يمكن لمسودة جديدة تجنّب ذلك: ارفض الطلب بسبب الجودة ثم أعد فتحه.',
+        },
+      }],
+    },
+    history: [...reviewHistory('CR-a1526a7b8c9daeb0'), h(5, '2026-11-19T12:00:00Z', 'staff-fixture-9', 'human', 'approval_recorded', 'in_review', 'in_review', { detail: { warnings: ['FDR-003'] } })],
+  }),
+  base('CR-b26a7b8c9daeb0c1', 'withdrawn', 'tool_loans', {
+    draft: draft('tool_loans'), draft_digest: 'fixture-digest-11', drafted_by: 'agent-drafter', submitted_by: 'agent-drafter',
+    classification: { need_attested_by: null, need_attested_at: null, draft: plain, draft_attested_by: null, draft_attested_at: null, draft_attested_digest: null },
+    approvals: [{ by: 'staff-fixture-9', at: '2026-11-19T12:00:00Z' }, { by: 'staff-fixture-8', at: '2026-11-19T12:10:00Z' }],
+    decision: { by: 'staff-fixture-8', at: '2026-11-20T08:00:00Z', outcome: 'withdrawn', reason: 'new_facts' },
+    history: [
+      ...reviewHistory('CR-b26a7b8c9daeb0c1'),
+      h(5, '2026-11-19T12:00:00Z', 'staff-fixture-9', 'human', 'approval_recorded', 'in_review', 'in_review'),
+      h(6, '2026-11-19T12:10:00Z', 'staff-fixture-8', 'human', 'approved', 'in_review', 'approved'),
+      h(7, '2026-11-20T08:00:00Z', 'staff-fixture-8', 'human', 'withdrawn', 'approved', 'withdrawn', { detail: { reason: 'new_facts' } }),
+    ],
+  }),
 ];
 
 /** The Arabic of what the made-up drafts say about themselves. */
@@ -183,8 +222,14 @@ const ARABIC: Record<string, string> = {
   'Keeps each complaint with its date and how it ended.': 'كل شكوى مع تاريخها ونتيجتها.',
   'Record and list complaints.': 'تسجيل الشكاوى وعرضها.',
   'Keeps a list of equipment, as the asset register already does.': 'قائمة بالمعدات، كما في سجل الأصول الموجود.',
+  'Keeps each booking of a room with its day and price.': 'كل حجز لقاعة مع يومه وسعره.',
+  'Record and list bookings.': 'تسجيل الحجوزات وعرضها.',
+  'Keeps who borrowed which tool and from which day.': 'من استعار كل أداة ومن أي يوم.',
+  'Record and list loans.': 'تسجيل الإعارات وعرضها.',
   'Many owner-led firms keep such a list; nothing here is specific to one company.': 'شركات كثيرة يديرها أصحابها تحتفظ بقائمة كهذه، ولا شيء هنا يخص شركة واحدة.',
 };
 const arabic = reword(fixtureRequests, ARABIC);
-/** The sample in the language of the page. */
-export const sampleFor = (locale: string): ReadonlyArray<ComponentRequestRecord> => (locale === 'ar' ? arabic : fixtureRequests);
+/** Made-up requests in the language of the page. The page asks with the list it was given, so an empty list stays empty. */
+export const inLanguage = (requests: ReadonlyArray<ComponentRequestRecord>, locale: string): ReadonlyArray<ComponentRequestRecord> =>
+  locale !== 'ar' ? requests : requests === fixtureRequests ? arabic : reword(requests, ARABIC);
+export const sampleFor = (locale: string) => inLanguage(fixtureRequests, locale);

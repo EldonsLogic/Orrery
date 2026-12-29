@@ -331,12 +331,13 @@ describe('the answers', () => {
     expect(sent(f, 1)).toEqual({ question: 'record_state', about: 'INV-0003', lang: 'en' });
   });
 
-  it.each(['en', 'ar'] as const)('says that an AI picked the question also when a customer has to be chosen, and only then (%s)', async (locale) => {
+  it.each(['en', 'ar'] as const)('says that an AI picked the question also when a document has to be chosen, and only then (%s)', async (locale) => {
     const words = messages[locale].practiceAsk.chosenWhich;
-    serve(200, { ...fixture.which, by: 'ai' });
+    serve(200, fixture.chosen_which);
     await mount(locale);
-    await ask('orders');
+    await ask('how much money do we make');
     expect(host.textContent).toContain(words);
+    expect([...card().querySelectorAll('button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(fixture.chosen_which.options!.map((o) => o.label)));
     serve(200, fixture.which);
     await ask('orders');
     expect(host.textContent).not.toContain(words);

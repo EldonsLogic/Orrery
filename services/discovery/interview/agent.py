@@ -109,6 +109,10 @@ class Interviewer:
         return (self._val(s, "q_vat_registered", "vat_registered") is False
                 or not instantiate_module().vat_applies(self._val(s, "q_country", "country")))
 
+    def country(self, s: Session) -> Optional[str]:
+        """The country the owner gave, or None: it decides how long a VAT number is."""
+        return self._val(s, "q_country", "country")
+
     def number_needed(self, s: Session) -> bool:
         """The company is registered for VAT, its country's e-invoicing needs the VAT number, and there is none yet."""
         return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True

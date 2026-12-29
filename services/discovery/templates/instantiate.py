@@ -50,6 +50,15 @@ COUNTRIES: dict[str, dict[str, Any]] = {
 }
 
 
+# The form of the VAT number in the Blueprint contract; official sources in ADR-0170. Qatar has no VAT.
+VAT_NUMBER_DIGITS = {"sa": 15, "ae": 15, "eg": 9, "qa": None}
+
+
+def vat_number_digits(country: Any) -> int | None:
+    """How many digits a VAT number has in this country. None: a country without VAT, or one we do not know."""
+    return VAT_NUMBER_DIGITS.get(str(country).lower())
+
+
 def vat_applies(country: Any) -> bool:
     """False for a country where we found no VAT: nothing in its plan is a tax invoice, whatever the owner answers."""
     return COUNTRIES.get(str(country).lower(), {}).get("vat_applicable", True)
@@ -60,12 +69,13 @@ def number_first(country: Any) -> bool:
     return COUNTRIES.get(str(country).lower(), {}).get("number_first", False)
 
 
-# How long a number must be for a plan to hold it: the Blueprint contract's own limit today, for every country.
-DIGITS = {"vat_number": 15, "cr_number": 10}
+def number_digits(key: str, country: Any) -> int | None:
+    """How long a number must be for a plan to hold it: the VAT number as its country has it, the commercial registration always 10."""
+    return vat_number_digits(country) if key == "vat_number" else 10
 
 
-def number_fits(key: str, value: str) -> bool:
-    return re.fullmatch(rf"[0-9]{{{DIGITS[key]}}}", value) is not None
+def number_fits(key: str, value: str, country: Any) -> bool:
+    return re.fullmatch(r"[0-9]+", value) is not None and len(value) == number_digits(key, country)
 
 
 ZATCA_COMPONENT = "compliance.zatca_sa"
@@ -139,10 +149,12 @@ def check_answers(answers: Any) -> dict[str, Any]:
             or any(x not in LOCALES for x in langs) or "ar" not in langs):
         raise InstantiationError("answer 'languages': a list of ar and/or en, without duplicates, containing ar")
     out["languages"] = list(langs)
-    for key, digits in DIGITS.items():
+    for key in ("vat_number", "cr_number"):
         if key in answers:
-            v = answers[key]
-            if not isinstance(v, str) or not number_fits(key, v.strip()):
+            v, digits = answers[key], number_digits(key, out["country"])
+            if digits is None:
+                raise InstantiationError(f"answer '{key}': a country without VAT has no VAT number")
+            if not isinstance(v, str) or not number_fits(key, v.strip(), out["country"]):
                 raise InstantiationError(f"answer '{key}': {digits} digits")
             out[key] = v.strip()
     if "vat_number" in out and not out["vat_registered"]:

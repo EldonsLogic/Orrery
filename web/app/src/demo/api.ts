@@ -1,6 +1,6 @@
 // The online judge demo's own routes (WEB-062, ADR-0141, services/studio/online.py). Same origin; the browser sends the
 // session cookie and no script can read it. Every failure is an answer the screen can show.
-import { patientFetch } from './patient';
+import { isBusy, patientFetch } from './patient';
 
 /** A service that hangs is given up after this long, so that the page can say so. Each try and each wait of a busy one has this time. */
 export const WAIT_MS = 20_000;
@@ -25,11 +25,12 @@ const post = (path: string, body: unknown) => call(path, { method: 'POST', heade
 
 export type DemoSession = { signedIn: boolean; ended?: true };
 
-/** Null when the service could not be reached. */
-export async function demoSession(signal?: AbortSignal): Promise<DemoSession | null> {
+/** Null when the service gave no answer to use. `busy`: it was asked again for as long as a page does, and had no time. */
+export async function demoSession(signal?: AbortSignal): Promise<DemoSession | 'busy' | null> {
   try {
     const { status, body } = await call('session', { signal });
-    if (status === 401 && (body?.error as { code?: unknown } | undefined)?.code === 'ended') return { signedIn: false, ended: true };
+    if (status === 401) return (body?.error as { code?: unknown } | undefined)?.code === 'ended' ? { signedIn: false, ended: true } : { signedIn: false };
+    if (isBusy(status, body)) return 'busy';
     if (status !== 200 || typeof body?.signedIn !== 'boolean') return null;
     return { signedIn: body.signedIn };
   } catch {
@@ -68,7 +69,7 @@ export async function demoNext(signal?: AbortSignal): Promise<ReadonlyArray<stri
   }
 }
 
-export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable', 'ended'] as const;
+export const SIGN_IN_ERRORS = ['wrong_passcode', 'too_many_tries', 'full_today', 'full_here', 'unavailable', 'busy', 'ended'] as const;
 export type SignInError = (typeof SIGN_IN_ERRORS)[number] | 'generic';
 
 /** Null when signed in, otherwise why not. */
@@ -84,13 +85,14 @@ export async function demoSignIn(passcode: string): Promise<SignInError | null> 
 }
 
 /** `restart` deletes this visitor's answers; `sign-out` also ends the session, so that nobody opens them again.
- * A 401 means that the session is already gone or the demo has ended: nothing is left to do, and the next page is the sign-in. */
-export async function demoLeave(how: 'restart' | 'sign-out'): Promise<'done' | 'signed_out' | 'failed'> {
+ * A 401 means that the session is already gone or the demo has ended: nothing is left to do, and the next page is the sign-in.
+ * `busy`: the service deleted nothing. `unknown`: the answer was lost or is not clear, and the service may have deleted; asking again is safe. */
+export async function demoLeave(how: 'restart' | 'sign-out'): Promise<'done' | 'signed_out' | 'busy' | 'unknown'> {
   try {
-    const { status } = await post(how, {});
-    return status === 200 ? 'done' : status === 401 ? 'signed_out' : 'failed';
+    const { status, body } = await post(how, {});
+    return status === 200 ? 'done' : status === 401 ? 'signed_out' : isBusy(status, body) ? 'busy' : 'unknown';
   } catch {
-    return 'failed';
+    return 'unknown';
   }
 }
 

@@ -99,9 +99,13 @@ class PracticeError(ValueError):
         return {"ok": False, "error": {"code": self.code, "message": dict(ERRORS[self.code])}}
 
 
+def _manifests(folder: Path) -> list:
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+
+
 def library() -> list:
     """The component manifests of the demo: the Studio's own and the report parts the interview's plan uses."""
-    return [json.loads(p.read_text(encoding="utf-8")) for folder in (P.REGISTRY_DIR, REPORT_PARTS) for p in sorted(folder.glob("*.json"))]
+    return _manifests(P.REGISTRY_DIR) + _manifests(REPORT_PARTS)
 
 
 class Passed:
@@ -189,7 +193,8 @@ def _thing(step: dict, parts: dict, own: dict) -> tuple:
         name = SETTINGS.get(step["pointer"] + step["params"]["property"], OTHER_STEPS)
     elif kind == "component.enable":
         part = step["subject"]["id"]
-        name = own.get(part.split(".")[-1]) or {k: v.split(" (")[0] for k, v in parts[part].items()}   # without the remark that it is a sample part
+        # without the library's own remark: the page marks a sample part in its own words, see `samples` in `build_plan`
+        name = own.get(part.split(".")[-1]) or {k: v.removesuffix(" (fixture)").removesuffix(" (تجريبي)") for k, v in parts[part].items()}
     else:
         name = what.get("pluralLabels") or what["labels"]
         kind = f"location.{what['kind']}" if kind == "location.upsert" else "entity.lines" if what.get("kind") == "child" else kind
@@ -209,13 +214,17 @@ def build_plan(plan: dict, tools: dict) -> dict:
         raise PracticeError("PRACTICE-PLAN", "build: fields left out")
     rows, parts = {}, {m["id"]: m["name"] for m in session._manifests}   # row -> the names of what it set up, in the order the build first meets them
     own = {e["id"]: e.get("pluralLabels") or e["labels"] for e in plan["entities"]}
+    ours, samples = {m["id"] for m in _manifests(REPORT_PARTS)}, []   # a manifest has no field for it: a part is a sample unless it stands in our library
     for step in session.last_applied["steps"]:
         kind, name = _thing(step, parts, own)
         rows.setdefault(kind, []).append(name)
+        if kind == "component.enable" and step["subject"]["id"] not in ours:
+            samples.append(len(rows[kind]) - 1)
     checks, risks = res["postConditions"], [t["risk_class"] for t in tools["tools"]]
     return {**STAND_IN, "teamCheck": "skipped",
             "steps": [{"kind": k, "label": dict(STEP_LABELS.get(k, OTHER_STEPS)), "count": len(names),
-                       "names": {lang: [n[lang] for n in names] for lang in ("en", "ar")}} for k, names in rows.items()],   # short: it is stored with every company
+                       "names": {lang: [n[lang] for n in names] for lang in ("en", "ar")},   # short: it is stored with every company
+                       **({"samples": samples} if k == "component.enable" else {})} for k, names in rows.items()],   # which of the names, counted from 0
             "stepCount": res["stepStatus"].get("applied", 0), "checks": {"total": checks["total"], "passed": checks["passed"]},
             "leftOut": left_out,
             "tools": {"total": len(risks), "readOnly": risks.count("R0"), "needPerson": sum(1 for r in risks if r not in AUTO_RUN)}}

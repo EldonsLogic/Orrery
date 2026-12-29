@@ -44,6 +44,7 @@ _NAMES = re.compile(
     r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
     r"|تجاري(?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
+_LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
@@ -265,24 +266,27 @@ def number_alone(text: str) -> str:
     return _code_alone(text)[1]
 
 
-def unfit_number(q: Question, text: str, named: bool = False) -> bool:
-    """The number given for `q`, a registration number, is one that a plan cannot hold (`instantiate.DIGITS`). It is the whole message, or
-    (`named`) stands in words that name it."""
-    if q.id == REGISTRATION[1] and vat_number_in(text, True)[1]:
+def unfit_number(q: Question, text: str, country: Optional[str], named: bool = False) -> bool:
+    """The number given for `q`, a registration number, is one that a plan of this country cannot hold (`instantiate.number_digits`). It is
+    the whole message, or (`named`) stands in words that name it. Where the length is not known, the plan decides."""
+    if instantiate_module().number_digits(q.keys[0], country) is None or q.id == REGISTRATION[1] and vat_number_in(text, True, country)[1]:
         return False
     alone = number_alone(text)
     codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
-    return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x) for x in codes)
+    return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
 
 
-def vat_number_in(text: str, asked: bool = False) -> tuple:
+def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None) -> tuple:
     """(the VAT number as typed, its digits) when the message holds one single run with exactly the digits of one, else two empty texts. The
     word beside it decides: the last one before it in its part of the sentence, else the first one after it, else the nearest. One that names
-    another number refuses it. Without any such word it counts only when we have just `asked` for it, or miss it in the plan."""
-    length, runs = instantiate_module().DIGITS["vat_number"], {}
+    another number refuses it. Without any such word it counts only when we have just `asked` for it, or miss it in the plan.
+    In a `country` whose numbers have another length (Egypt) a sentence gives none: there the number is read when it stands alone."""
+    if instantiate_module().vat_number_digits(country) not in (None, _LONG_VAT_NUMBER):
+        return "", ""
+    runs = {}
     for m in _RUN.finditer(text):
         digits = re.sub(r"\D", "", m["digits"]).translate(_ASCII_DIGITS)
-        if len(digits) == length and not digits.startswith("00") and without_personal(digits) == digits:
+        if len(digits) == _LONG_VAT_NUMBER and not digits.startswith("00") and without_personal(digits) == digits:
             runs.setdefault(digits, m)
     if len(runs) != 1:
         return "", ""
@@ -295,16 +299,16 @@ def vat_number_in(text: str, asked: bool = False) -> tuple:
     return (m[0], digits) if (near[0]["vat"] is not None if near else asked) else ("", "")
 
 
-def _registration_facts(asked: Optional[str], catalog, text: str) -> list:
+def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str]) -> list:
     """Company registration and VAT numbers are read here, and the model is not asked for them: the VAT number in a sentence
     (`vat_number_in`), or a number of 5 to 15 digits sent on its own while its question is on the screen (`asked`). One written
     with only digits, spaces, dots, dashes, slashes and underscores is stored as digits; one with letters stays as typed."""
     q = catalog.get(asked) if asked else None
     code, plain = _code_alone(text)
-    typed, number = vat_number_in(text, asked == REGISTRATION[1])
+    typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
     if number and (not code or asked != REGISTRATION[0]):  # alone at the question for the commercial registration, it is an answer to that one
         return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
-    # over 15 digits (a VAT number's length) it is two numbers, and joining them would make a wrong one
+    # over 15 digits (the longest VAT number) it is two numbers, and joining them would make a wrong one
     if q and q.id in REGISTRATION and code and sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]
     return []
@@ -340,7 +344,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
     s.language = detect_language(text, s.language)
     waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
     asked = None if waiting else s.current  # while a list waits for a yes, the next question is not on the screen
-    own = _registration_facts(asked, iv.catalog, text)
+    own = _registration_facts(asked, iv.catalog, text, iv.country(s))
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")

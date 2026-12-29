@@ -1,30 +1,51 @@
+/* Component requests for staff (PLT-014, design WEB-029): the sheet of pack publishing, its neighbour in the console. Foundation roles only;
+   logical properties, no shadows. */
 .screen {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
+  gap: var(--space-2);
   min-inline-size: 0;
+  max-inline-size: 72rem;
+}
+
+.screen p {
+  margin: 0;
+}
+
+.screen > p {
+  max-inline-size: var(--measure);
+}
+
+/* "Try again" stands clear of the words above it. */
+.retry {
+  align-self: start;
+  margin-block-start: var(--space-1);
 }
 
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: calc(var(--space-unit) * 3);
+  gap: var(--space-3);
   align-items: start;
+  padding-block-start: var(--space-1);
 }
 
 .listPane,
 .detailPane {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
+  gap: var(--space-2);
   min-inline-size: 0;
 }
 
-/* Narrow screens: the list or the detail, one at a time. */
-.layout[data-selected='true'] .listPane {
-  display: none;
+/* The words of the button start where the text under it starts. */
+.back {
+  align-self: start;
+  margin-inline-start: calc(var(--space-2) * -1);
 }
 
+/* Narrow screens: the list or the detail, one at a time. */
+.layout[data-selected='true'] .listPane,
 .layout[data-selected='false'] .detailPane {
   display: none;
 }
@@ -45,77 +66,87 @@
 }
 
 .list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-unit);
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .item {
   display: flex;
   flex-direction: column;
   align-items: start;
-  gap: calc(var(--space-unit) / 2);
+  gap: var(--space-0_5);
   inline-size: 100%;
   min-block-size: var(--touch-target);
-  padding: var(--space-unit) calc(var(--space-unit) * 2);
+  padding: var(--space-1_5) var(--space-2);
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
   text-align: start;
-  border: 1px solid color-mix(in srgb, var(--color-text) 20%, transparent);
-  border-radius: var(--radius-control);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
+@media (hover: hover) {
+  .item:hover {
+    background: var(--state-hover);
+  }
+}
+
+/* The open request: a tint and a thick start edge, which also shows without colour. The edge takes its room from the
+   padding, so the words stay where they are. */
 .item[aria-current='true'] {
+  background: var(--state-selected);
   border-color: var(--color-primary);
-  border-width: 2px;
+  border-inline-start-width: var(--space-0_5);
+  padding-inline-start: calc(var(--space-2) + var(--border-width) - var(--space-0_5));
 }
 
 .item:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
 }
 
-/* The code of a request, for someone who has to look it up: small, under the name. */
-.id {
-  margin: 0;
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
-  font-size: var(--text-caption-size);
-  line-height: var(--text-caption-line);
-}
-
+/* A name with its badges; a badge that has no room goes under the name. */
 .itemTop {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-unit);
+  gap: var(--space-0_5) var(--space-1);
+}
+
+.itemTop > .plain {
+  font-weight: var(--text-strong-weight);
 }
 
 .detail {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
+  gap: var(--space-3);
   min-inline-size: 0;
 }
 
 .block {
   display: flex;
   flex-direction: column;
-  gap: var(--space-unit);
+  gap: var(--space-1_5);
   min-inline-size: 0;
 }
 
-.block h2,
-.block h3,
-.block h4 {
+.block :is(h2, h3, h4, p, ul) {
   margin: 0;
 }
 
-/* Heading levels sit under the page title; the sizes stay as designed. */
+.block ul {
+  display: grid;
+  gap: var(--space-0_5);
+  padding-inline-start: var(--space-3);
+}
+
 .block .recordTitle {
   font-family: var(--font-heading);
   font-size: var(--text-h2-size);
@@ -127,18 +158,49 @@
   line-height: var(--text-h2-line-ar);
 }
 
-/* h3 and h4 keep the browser's default heading sizes on purpose: no token matches both. */
 .block h3 {
-  font-size: 1.5em;
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
 }
 
+:lang(ar) .block h3 {
+  line-height: var(--text-h3-line-ar);
+}
+
+/* A part of a card: a small title with room above it, so it belongs to what follows. */
 .block h4 {
-  font-size: 1.17em;
+  padding-block-start: var(--space-1);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
 }
 
-.note {
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+/* The code of a request, for someone who has to look it up: small, under the name. */
+.id,
+.note,
+.why,
+.facts dt,
+.detailLine {
+  color: var(--color-text-muted);
+}
+
+.id {
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+
+.note,
+.why {
   margin: 0;
+  max-inline-size: var(--measure);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) :is(.note, .why, .block h4) {
+  line-height: var(--text-small-line-ar);
 }
 
 /* Untrusted text: wraps anywhere, keeps line breaks, never overflows the screen. */
@@ -155,12 +217,8 @@
 .facts {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: calc(var(--space-unit) / 2) calc(var(--space-unit) * 2);
+  gap: var(--space-0_5) var(--space-2);
   margin: 0;
-}
-
-.facts dt {
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
 }
 
 .facts dd {
@@ -168,66 +226,46 @@
   min-inline-size: 0;
 }
 
-.tableWrap {
-  overflow-x: auto;
-}
-
-.table {
-  border-collapse: collapse;
-  inline-size: 100%;
-}
-
-.table th,
-.table td {
-  padding: calc(var(--space-unit) / 2) var(--space-unit);
-  text-align: start;
-  border-block-end: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
-  vertical-align: top;
-}
-
-.srOnly {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
+/* Each step of the history between hairlines. */
 .history {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-unit);
+  display: grid;
   margin: 0;
-  padding-inline-start: calc(var(--space-unit) * 3);
+  padding: 0;
+  list-style: none;
+}
+
+.history > li {
+  padding-block: var(--space-1);
+  border-block-start: var(--hairline);
 }
 
 .detailLine {
-  padding-inline-start: calc(var(--space-unit) * 2);
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
 }
 
 .tenant {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-unit) / 2);
+  gap: var(--space-0_5);
 }
 
+/* One decision each: what to choose, its button, and why a button is off. */
 .action {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: var(--space-unit) calc(var(--space-unit) * 2);
+  gap: var(--space-1) var(--space-2);
+  padding-block-start: var(--space-1_5);
+  border-block-start: var(--hairline);
 }
 
 .why {
   flex-basis: 100%;
-  margin: 0;
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
 }
 
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-unit);
+  gap: var(--space-1);
 }

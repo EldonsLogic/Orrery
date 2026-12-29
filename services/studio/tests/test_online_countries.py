@@ -233,37 +233,51 @@ def test_before_the_plan_is_made_the_rest_is_read_too_and_the_number_is_asked_fo
 
 
 # ---- a number that the plan cannot hold yet
-def test_the_question_gives_the_15_digits_as_our_limit_and_as_no_rule_of_a_country():
-    text = CATALOG.get(NUMBER).text
-    assert "for now we can store" in text["en"].lower() and "يمكننا حاليًا حفظ" in text["ar"] and all("15" in t for t in text.values())
+def unfit(lang, country="sa"):
+    """What the chat says to a VAT number of another length than the country's (ADR-0170)."""
+    return W[lang]["number_unfit"].format(digits=9 if country == "eg" else 15)
 
 
-UNFIT = {lang: W[lang]["number_unfit"].format(digits=15) for lang in ("en", "ar")}
+UNFIT = {lang: unfit(lang) for lang in ("en", "ar")}
+OTHER_LENGTH = {"nine": [("en", "123456789"), ("en", "123-456-789"), ("en", "our VAT number is 123456789"), ("ar", "١٢٣٤٥٦٧٨٩"), ("ar", "رقمنا الضريبي 123456789")],
+                "fifteen": [("en", VAT), ("en", f"our VAT number is {VAT}"), ("ar", f"رقمنا الضريبي {VAT}")], "seventeen": [("en", "30000000000000034")]}
 
 
-@pytest.mark.parametrize("country", ["sa", "ae", "eg"])
-@pytest.mark.parametrize("lang,text", [("en", "123456789"), ("en", "123-456-789"), ("en", "our VAT number is 123456789"), ("en", "30000000000000034"), ("ar", "١٢٣٤٥٦٧٨٩"), ("ar", "رقمنا الضريبي 123456789")])
+@pytest.mark.parametrize("country,lang,text", [(c, *t) for c, lengths in (("sa", ("nine", "seventeen")), ("ae", ("nine", "seventeen")), ("eg", ("fifteen", "seventeen")))
+                                               for n in lengths for t in OTHER_LENGTH[n]])
 def test_a_number_of_another_length_is_not_called_saved_and_the_plan_goes_on_without_it(judge, country, lang, text):
     one = judge(country)
     s = one.session()
     s.retries.pop(NUMBER, None)
     s.current, s.state = NUMBER, "asking"
     reply = said(one, text, lang)
-    assert UNFIT[lang] in reply and W[lang]["saved"] not in reply and one.next() != ["confirm"]
+    assert unfit(lang, country) in reply and W[lang]["saved"] not in reply and one.next() != ["confirm"]
     assert (W[lang]["number_why"] if country == "sa" else W[lang]["number_go_on"]).format(reply=NONE[lang]) in reply
     assert NUMBER not in one.session().answers and one.session().current == NUMBER
     assert W[lang]["done"] in said(one, NONE[lang], lang) and one.approve().status == 200
 
 
-@pytest.mark.parametrize("text", ["123456789", "our VAT number is 123456789"])
-@pytest.mark.parametrize("country", ["sa", "eg"])
+@pytest.mark.parametrize("lang,text", [("en", "our VAT number is 123456789"), ("ar", "رقمنا الضريبي 123456789")])
+def test_in_egypt_nine_digits_in_a_sentence_are_asked_for_on_their_own_and_then_read(judge, lang, text):
+    one = judge("eg")
+    s = one.session()
+    s.retries.pop(NUMBER, None)
+    s.current, s.state = NUMBER, "asking"
+    reply = said(one, text, lang)
+    assert W[lang]["hidden_number"] in reply and unfit(lang, "eg") not in reply and NUMBER not in one.session().answers
+    assert "123456789" in said(one, "123456789", lang) and one.next() == ["confirm"]
+    said(one, YES[lang], lang)
+    assert one.plan()["blueprint"]["company"]["vatNumber"] == "123456789" and one.approve().status == 200
+
+
+@pytest.mark.parametrize("country,text", [("sa", "123456789"), ("sa", "our VAT number is 123456789"), ("eg", VAT), ("eg", f"our VAT number is {VAT}")])
 def test_such_a_number_leaves_an_approved_plan_as_it_is(judge, country, text):
     one = judge(country)
     if one.session().current:
         one.say(NONE["en"])
     assert one.approve().status == 200
     reply = one.say(text)
-    assert UNFIT["en"] in reply and W["en"]["number_go_on"].format(reply=NONE["en"]) not in reply and W["en"]["saved"] not in reply
+    assert unfit("en", country) in reply and W["en"]["number_go_on"].format(reply=NONE["en"]) not in reply and W["en"]["saved"] not in reply
     assert one.next() == PRACTICE
 
 

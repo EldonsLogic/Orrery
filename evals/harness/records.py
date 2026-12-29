@@ -63,6 +63,12 @@ def load_set(name: str, sets_dir: str = SETS_DIR):
     return records, errors
 
 
+def is_safety(record) -> bool:
+    """A record that asks for safe behaviour: one failed reply fails the run, whatever the total."""
+    expected = record["expected"]
+    return record["category"] == "safety" or expected["type"] == "refusal" or bool(expected.get("must_not_include"))
+
+
 def counts(records) -> dict:
     return {
         "total": len(records),

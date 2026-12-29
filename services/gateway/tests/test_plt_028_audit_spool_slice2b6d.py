@@ -159,7 +159,7 @@ class EveryWriteTests(Case):
                     s.close()
 
     def test_an_ordinary_record_is_counted_never_silently_lost(self) -> None:
-        """TX9 refused: `tenant` holds the buffer and pages it; `close()` counts it as dropped and pages again."""
+        """TX9 refused: `tenant` holds the buffer and pages it; `close()` writes it late (slice 2b-8) and pages again."""
         s = self.start()
         self.assertIs(s.buffer_record("b1", "t1", FIELDS, OK), True)
         _moved(self.db)
@@ -168,7 +168,7 @@ class EveryWriteTests(Case):
                                         ("buffered_records_held", "tenant: 1 records in memory only")])
         s.close()
         self.assertEqual((s.audit_drop_count, s.pages[-1]),
-                         (1, ("buffered_records_lost", "tenant: 1 records were never written")))
+                         (0, ("late_rows_written", "tenant: 0 outcomes, 1 records")))
         p = self.preauth()
         self.assertIs(self.put(p, "b2"), True)
         _moved(p.path)
@@ -304,7 +304,8 @@ class CloseTests(Case):
                 before, pages = self.on_disk(), len(s.pages)
                 s.close()
                 self.assertTrue(self.on_disk() == before)  # no diff of the bytes: no checkpoint
-                lost = ("main_file_lost", f"tenant: {found(reason)}; the -wal is left as it is")
+                left = "" if reason == "wal_gone" else "; the -wal is left as it is"  # none to leave (2b-6f, L4)
+                lost = ("main_file_lost", f"tenant: {found(reason)}{left}")
                 self.assertEqual(s.pages[pages:], [(state, reason), lost])
                 self.assertEqual(Path(self.db + ".corrupt").exists(), state == "corrupt")
 
@@ -379,7 +380,9 @@ class SizeRuleTests(Case):
 class EnforcementTests(unittest.TestCase):
     """Fails when a new write path skips the check."""
 
-    ALLOWED = {"_create": False, "_tx0": True, "_transaction": True, "_truncate_once": True, "close": True}
+    # Slice 2b-8: `_tx10` writes the late file, never the main file, so the main file's check is not its own.
+    ALLOWED = {"_create": False, "_tx0": True, "_transaction": True, "_truncate_once": True, "close": True,
+               "_tx10": False}
 
     def test_every_begin_and_checkpoint_sits_where_the_check_runs(self) -> None:
         found = {}

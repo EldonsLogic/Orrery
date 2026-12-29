@@ -346,11 +346,11 @@ def test_qa_has_no_vat_or_einvoicing_assumption():
         instantiate(TEMPLATE, {**ANSWERS["qa"], "vat_registered": True})
 
 
-@pytest.mark.parametrize("key,digits", [("vat_number", 15), ("cr_number", 10)])
-def test_the_chat_and_the_plan_have_one_rule_for_the_length_of_a_number(key, digits):
+@pytest.mark.parametrize("country,key,digits", [("sa", "vat_number", 15), ("ae", "vat_number", 15), ("eg", "vat_number", 9), ("eg", "cr_number", 10)])
+def test_the_chat_and_the_plan_have_one_rule_for_the_length_of_a_number(country, key, digits):
     for n in (digits - 1, digits, digits + 1):
-        number, answers = "3" * n, dict(ANSWERS["eg"], vat_registered=True)
-        assert number_fits(key, number) is (n == digits)
+        number, answers = "3" * n, dict(ANSWERS[country], vat_registered=True)
+        assert number_fits(key, number, country) is (n == digits)
         if n == digits:
             instantiate(TEMPLATE, {**answers, key: number})
         else:

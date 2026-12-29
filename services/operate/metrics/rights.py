@@ -1,0 +1,63 @@
+"""Which roles of a person give a right to a figure. One check for every way that shows figures: a report run from the
+chat (`reports/run.py`), a report drafted and saved there (`reports/save.py`), the report and department routes
+(`readroutes/core.py`) and `metric.query` (`runtime/metric_tool.py`).
+
+A role gives a right to a figure only if it covers the whole company, is named by the metric and may read every record
+type the figure counts (`MetricDef.records`). One role has to hold all of it: rights are never added up. Every figure
+covers the whole company, the metric layer cannot narrow one, and nothing says which fields it is counted from, so one
+hidden field stops all of them (ADR-0126 item 17, ADR-0153 items 4 and 7, ADR-0168 items 3 and 4). The setup is the live
+one of the person's company, read at every call. If it cannot be read, `with_rights` raises and the caller refuses."""
+from __future__ import annotations
+
+from dataclasses import replace
+
+COMPANY = {"type": "company"}
+
+
+def with_rights(person, setup: dict, *, chat: bool = False) -> tuple:
+    """(`person` with only the roles that cover the whole company and what each of them may read, all their roles ->
+    does it cover the whole company). With anything hidden, no role is left. A role that the setup does not have, or
+    has twice, counts as one that hides: nobody knows what it hides.
+    `chat`: a role the chat may not act for is left out of both; what it hides stays hidden."""
+    held = [r for r in setup["roles"] if r["id"] in person.role_ids]
+    entities = {e["id"]: e for e in setup["entities"]}
+    hidden = sorted(r["id"] for r in held) != sorted(person.role_ids) or any(
+        _hides(r["id"], p, entities) for r in held for p in r["permissions"])
+    asked = [r for r in held if not chat or r.get("canUseChatActions", True) is True]
+    whole = {r["id"]: r["scope"] == COMPANY for r in asked}
+    giving = [] if hidden else [r for r in asked if whole[r["id"]]]
+    reads = frozenset((r["id"], p["entity"]) for r in giving for p in r["permissions"]
+                      if isinstance(p["actions"], list) and "read" in p["actions"])
+    return replace(person, role_ids=frozenset(r["id"] for r in giving), reads=reads), whole
+
+
+def giving_roles(metric, person) -> frozenset:
+    """The roles of the person that give the right to this figure. A metric that names no record types gives none.
+    `reads` is None for a person whose setup nobody asked (`with_rights`): that person has no right to any figure."""
+    if person.reads is None or not metric.records:
+        return frozenset()
+    return frozenset(r for r in metric.roles & person.role_ids if all((r, t) in person.reads for t in metric.records))
+
+
+def opens(held: dict, readers) -> bool:
+    """Is something shared with the roles `readers` open to the person? If several of their roles are readers, all of
+    them must cover the whole company: scopes are never added up. Ask it only beside `with_rights`."""
+    mine = [whole for r, whole in held.items() if r in readers] if isinstance(readers, list) else []
+    return bool(mine) and all(mine)
+
+
+def _hides(role: str, permission: dict, entities: dict) -> bool:
+    """A field of this record type, of the rows inside it, or of rows inside those to any depth, is kept from the role."""
+    if permission.get("hiddenFields"):
+        return True
+    seen, ahead = set(), [permission["entity"]]
+    while ahead:
+        name = ahead.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        entity = entities[name]
+        if any(f.get("visibleToRoles") and role not in f["visibleToRoles"] for f in entity.get("fields") or []):
+            return True
+        ahead += [r["target"] for r in entity.get("relations") or [] if r.get("kind") == "child_table"]
+    return False

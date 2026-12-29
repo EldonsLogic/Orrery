@@ -599,7 +599,7 @@
   "question": "record_state",
   "title": "حالة هذا المستند",
   "figure": {
-   "text": "مُصدرة"
+   "text": "تم سداد جزء منها"
   },
   "text": "المبالغ شاملة الضريبة.",
   "how": "مأخوذة من سجل هذا المستند.",
@@ -783,38 +783,47 @@
   "kind": "answer",
   "by": "ai",
   "planDigest": "84d12562ebdcc04235badc67212a45a7f90de6390afa9e7dbb6d71befa913c76",
-  "question": "sales_month",
-  "title": "Sales this month, before VAT",
+  "question": "vat_month",
+  "title": "VAT on sales less VAT on purchases",
   "figure": {
    "amount": "0.00",
    "currency": "AED"
   },
-  "text": "Only entered invoices count. More sales wait for a person.",
-  "how": "The entered sales invoices of the month, added up. Home shows the same figure.",
+  "text": "Only entered invoices count. More invoices wait for a person.",
+  "how": "The VAT of the entered invoices. Reports shows the same figures. This is not a tax return.",
   "rows": [
    {
     "what": "",
-    "label": "Sales waiting for a person",
+    "label": "VAT on sales",
     "value": {
-     "amount": "9604.68",
+     "amount": "0.00",
+     "currency": "AED"
+    },
+    "note": ""
+   },
+   {
+    "what": "",
+    "label": "VAT on purchases",
+    "value": {
+     "amount": "0.00",
      "currency": "AED"
     },
     "note": ""
    }
   ],
   "page": {
-   "id": "home"
+   "id": "reports"
   },
   "about": null,
   "near": [
+   {
+    "question": "sales_month"
+   },
    {
     "question": "waiting"
    },
    {
     "question": "receivables"
-   },
-   {
-    "question": "low_stock"
    }
   ]
  },
@@ -866,6 +875,44 @@
    {
     "about": "CUST-009",
     "label": "Gulf Harbour Foods LLC"
+   }
+  ]
+ },
+ "chosen_which": {
+  "standIn": true,
+  "realSystemBuilt": false,
+  "period": [
+   "2026-10-01",
+   "2026-10-31"
+  ],
+  "kind": "which",
+  "by": "ai",
+  "planDigest": "84d12562ebdcc04235badc67212a45a7f90de6390afa9e7dbb6d71befa913c76",
+  "question": "record_state",
+  "text": "Which document do you mean? Type its number, or choose one.",
+  "options": [
+   {
+    "about": "BILL-0001",
+    "label": "BILL-0001"
+   },
+   {
+    "about": "INV-0001",
+    "label": "INV-0001"
+   },
+   {
+    "about": "INV-0002",
+    "label": "INV-0002"
+   }
+  ],
+  "near": [
+   {
+    "question": "sales_month"
+   },
+   {
+    "question": "waiting"
+   },
+   {
+    "question": "receivables"
    }
   ]
  },

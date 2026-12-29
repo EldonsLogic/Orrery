@@ -311,7 +311,7 @@ class DiscoveryRuntime:
         if asked in REGISTRATION or not self._without_vat_number(session):
             return False
         alone = number_alone(text) if asked is None else ""
-        if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text):
+        if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text, self.interviewer.country(session)):
             return False
         return bool(alone) or names_vat_number(text) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
 

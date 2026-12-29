@@ -178,22 +178,22 @@ jobs:
           echo "operate=$(check_path '^(services/(operate|blueprint|control-plane|gateway)/)')" >> "$GITHUB_OUTPUT"
           echo "studio=$(check_path '^(services/studio/|services/gateway/|services/blueprint/|services/datasets/|services/discovery/|services/operate/|services/control-plane/|apps/engine/change_engine/|connectors/|components/|web/app/public/fonts/|web/app/src/styles/fonts\.css$|web/app/(demo-pages|vercel)\.json$|web/app/messages/|web/app/src/samples/|web/app/src/.*fixture.*\.json$)')" >> "$GITHUB_OUTPUT"
           echo "engine=$(check_path '^(apps/engine/|services/blueprint/|services/discovery/(prevalidate|connectors)/|components/|infra/dev/docker/|docs/brand/tokens/tokens\.json$)')" >> "$GITHUB_OUTPUT"
-          echo "evals=$(check_path '^(evals/|services/(blueprint|discovery|operate)/)')" >> "$GITHUB_OUTPUT"
+          echo "evals=$(check_path '^(evals/|services/(blueprint|discovery|gateway|operate)/)')" >> "$GITHUB_OUTPUT"
           echo "scripts=$(check_path '^scripts/')" >> "$GITHUB_OUTPUT"
           echo "infra=$(check_path '^(infra/|apps/engine/)')" >> "$GITHUB_OUTPUT"
           echo "components=$(check_path '^(components/|apps/engine/|services/blueprint/)')" >> "$GITHUB_OUTPUT"
 
       # --- connectors ---
-      # Standard library only and fast, so it runs on every workflow run.
-      - name: Email connector send gate tests (DSC-026)
+      # Fast, so it runs on every workflow run. The library checks the webhook signatures.
+      - name: Email connector tests (DSC-026)
         if: ${{ !cancelled() }}
-        run: python3 -m pytest connectors/email/tests -q
+        run: pip install -r components/compliance/country_pack/requirements.txt && python3 -m pytest connectors/email/tests -q
 
       - name: Messaging connector tests (DSC-024)
         if: ${{ !cancelled() }}
         run: |
           pip install jsonschema referencing rfc3339-validator==0.1.4
-          python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py -q
+          python3 -m pytest connectors/messaging/tests/test_msg_refusals.py connectors/messaging/tests/test_msg_rules.py connectors/messaging/tests/test_msg_webhook_store.py connectors/messaging/tests/test_msg_coverage.py connectors/messaging/tests/test_msg_instagram.py connectors/messaging/tests/test_msg_withdrawal.py connectors/messaging/tests/test_msg_send_once.py -q
 
       # --- engine pins ---
       # Standard library only and fast, so it runs on every workflow run: a change to only the manifest or
@@ -203,11 +203,11 @@ jobs:
         run: python3 -m unittest scripts/tests/test_erp_040_pin_copies.py -v
 
       # --- factory codegen guard ---
-      # Runs on every workflow run: a change in any folder can import the second AI path, and most folders
-      # do not select the blueprint suite.
-      - name: factory.codegen is not wired (BPL-017)
+      # Runs on every workflow run: a change in any folder can import factory.codegen past the gate of
+      # factory.drafting, and most folders do not select the blueprint suite.
+      - name: factory.codegen is wired only behind the drafting gate (BPL-017)
         if: ${{ !cancelled() }}
-        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_not_wired.py -q
+        run: python3 -m pytest --noconftest services/blueprint/tests/factory_codegen/test_codegen_wired_behind_gate.py -q
 
       # --- brand tools ---
       - name: Tenant theme and contrast tests (QA-007)
@@ -327,6 +327,24 @@ jobs:
         if: steps.filter.outputs.operate == 'true' && !cancelled()
         run: python3 -m pytest services/operate/tests -q -n auto
 
+      # A missing server or driver is an error here (REQUIRE_PG_TESTS); the step above skips these tests.
+      - name: Durable channel stores on PostgreSQL (OPR-015)
+        if: steps.filter.outputs.operate == 'true' && !cancelled()
+        env:
+          REQUIRE_PG_TESTS: "1"
+          PG_IMAGE: postgres@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205 # 17.12
+        run: |
+          set -euo pipefail
+          pip install -r services/operate/requirements.txt
+          CHANNELS_PG_PASSWORD="$(openssl rand -hex 16)"
+          export CHANNELS_PG_PASSWORD
+          trap 'docker rm -fv opr015-pg >/dev/null 2>&1 || true' EXIT
+          docker run -d --name opr015-pg --memory 512m -e POSTGRES_PASSWORD="$CHANNELS_PG_PASSWORD" -p 127.0.0.1::5432 "$PG_IMAGE"
+          CHANNELS_PG_PORT="$(docker port opr015-pg 5432/tcp | head -n 1 | sed 's/.*://')"
+          export CHANNELS_PG_PORT
+          timeout 90 bash -c 'until docker exec opr015-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.5; done'
+          python3 -m pytest services/operate/tests/channels/test_channels_store_contract.py services/operate/tests/channels/test_channels_postgres.py -q
+
       - name: Operate tenant memory tests
         if: steps.filter.outputs.operate == 'true' && !cancelled()
         run: python3 -m pytest services/operate/memory/tests -q
@@ -357,7 +375,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
-        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_caller_roles.py apps/engine/change_engine/change_engine/tests/test_ce_sec_003_security.py apps/engine/change_engine/change_engine/tests/test_ce_sec_003_policy_persistence.py apps/engine/change_engine/change_engine/tests/test_api_deployment.py apps/engine/change_engine/change_engine/tests/test_ce_sec_007_live_suite_opt_in.py -q
+        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_caller_roles.py apps/engine/change_engine/change_engine/tests/test_ce_sec_003_security.py apps/engine/change_engine/change_engine/tests/test_ce_sec_003_policy_persistence.py apps/engine/change_engine/change_engine/tests/test_erp_022_policy_site_rekey.py apps/engine/change_engine/change_engine/tests/test_api_deployment.py apps/engine/change_engine/change_engine/tests/test_ce_sec_007_live_suite_opt_in.py -q
 
       - name: Change engine deploy-path durability (CE-SEC-008 part 1, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -371,10 +389,12 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_cmp_005_hijri_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_bpl_068_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_037_branded_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_008_scope_real_bench.py
       # ERP-013 slice B needs its own bench project; no CI job runs it yet (not in run_real_bench_ci.py):
       # apps/engine/change_engine/change_engine/tests/test_erp_013_live_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -403,13 +423,17 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_uae_tax_invoice.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_file.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_print.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_uae_tax_invoice.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_file.py apps/engine/change_engine/change_engine/tests/test_cmp_046_vat_rate_print.py apps/engine/change_engine/change_engine/tests/test_cmp_046_fee_words.py apps/engine/change_engine/change_engine/tests/test_cmp_046_draft_warning.py -v
 
       - name: UAE tax invoice facts and reserved field names tests (CMP-046)
+        # test_cmp_046_notes_posting.py tests the same posting check (uae_invoice_facts.check_before_posting) for credit and debit notes (ADR-0178).
+        # test_cmp_046_notes_compare.py tests a note's lines against its original's (uae_note_compare, called from that check; ADR-0179).
+        # test_cmp_046_notes_charges.py tests a credit note's charges other than VAT against its original's, and the lock guard (ADR-0179).
+        # test_cmp_046_notes_totals.py tests a note's grand total against its own rows, and its original's for a credit note (ADR-0179).
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_posting.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_compare.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_charges.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_totals.py -v
 
       - name: Document label catalogue tests (ERP-030)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -427,7 +451,7 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_016_branded_templates.py apps/engine/change_engine/change_engine/tests/test_erp_037_review_lows.py apps/engine/change_engine/change_engine/tests/test_erp_017_branded_emails.py apps/engine/change_engine/change_engine/tests/test_erp_017_payment_reminder.py apps/engine/change_engine/change_engine/tests/test_erp_025_payment_receipt.py apps/engine/change_engine/change_engine/tests/test_erp_025_customer_statement.py apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader.py apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email.py apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail.py -v
 
       - name: Apply with preview and DDL plan gate tests (BPL-007)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -451,13 +475,13 @@ jobs:
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
-        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_bpl_012_engine_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_012_frappe_adapter.py -q
+        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_bpl_012_engine_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_012_frappe_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_022_site_state_read.py apps/engine/change_engine/change_engine/tests/test_erp_022_site_session.py -q
 
       - name: Opening balances and master data importer tests (ERP-013)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_erp_013_opening_importer.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_fixes.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_round4.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_round6.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_followups.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_followups_r2.py apps/engine/change_engine/change_engine/tests/test_erp_013_offline_answers.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_fix1.py apps/engine/change_engine/change_engine/tests/test_erp_013_opening_parts.py apps/engine/change_engine/change_engine/tests/test_erp_013_name_confirm.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_ledgers.py apps/engine/change_engine/change_engine/tests/test_erp_013_uae_opening.py -q
+        run: python3 -m pytest apps/engine/change_engine/change_engine/tests/test_erp_013_opening_importer.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_fixes.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_round4.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_round6.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_followups.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_followups_r2.py apps/engine/change_engine/change_engine/tests/test_erp_013_offline_answers.py apps/engine/change_engine/change_engine/tests/test_erp_013_review_fix1.py apps/engine/change_engine/change_engine/tests/test_erp_013_opening_parts.py apps/engine/change_engine/change_engine/tests/test_erp_013_name_confirm.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_adapter.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_ledgers.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_switch_on.py apps/engine/change_engine/change_engine/tests/test_erp_013_live_eldon_1024.py apps/engine/change_engine/change_engine/tests/test_erp_013_uae_opening.py -q
 
       - name: Durable adapter state and production guard tests (ERP-026, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -489,6 +513,18 @@ jobs:
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice4_clean_refusal.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice4_fix1.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice5a_report_revert.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_slice5b_field_order.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_order_undo.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_n1_report_guards.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_direct_reports.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_plan_hand_changed_report.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_unenforced_settings.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_failed_undo.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_older_mediums.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_doors_say_who.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_undo_holds.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_compensation_reads.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_033_undo_holds_fix1.py
 
       - name: Adapter role and state namespacing and mapped grants (SEC-022, BPL-032, BPL-068, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

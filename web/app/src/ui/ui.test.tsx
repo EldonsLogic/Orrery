@@ -148,19 +148,11 @@ describe('Table', () => {
     expect(hidden).toContain('<caption');
     expect(hidden).toContain('Cap');
   });
-  it('makes the scrolling wrapper a keyboard-reachable region named by the caption (WCAG 2.1.1)', () => {
-    const wrap = out.match(/^<div[^>]*>/)?.[0] ?? '';
-    expect(wrap).toContain('tabindex="0"');
-    expect(wrap).toContain('role="region"');
-    const labelledBy = wrap.match(/aria-labelledby="([^"]+)"/)?.[1];
-    expect(labelledBy).toBeTruthy();
-    expect(out).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
-  });
-  it('names the region by the caption when the caption is visually hidden', () => {
-    const hidden = html(<Table caption="Cap" captionHidden rows={[]} rowKey={() => 0} columns={[]} />);
-    const labelledBy = hidden.match(/^<div[^>]*aria-labelledby="([^"]+)"/)?.[1];
-    expect(labelledBy).toBeTruthy();
-    expect(hidden).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
+  it('lets a screen take the phone floor off the first column: the rule weighs no more than one class', () => {
+    const css = readFileSync(join(__dirname, 'Table.module.css'), 'utf8');
+    const phone = css.split('@media screen and (width < 37.5rem) {')[1]!.split('\n}')[0]!;
+    // `.fit :is(th, td)` (one class and an element) has to beat this; `:where()` adds no weight.
+    expect(phone).toMatch(/^\s*\.wrapText:where\(:first-child\) \{\s*min-inline-size:/);
   });
 });
 

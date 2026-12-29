@@ -50,3 +50,10 @@ def ticket_ok(ticket) -> bool:
 
 def ticket_hash(ticket: str) -> str:
     return hashlib.sha256(ticket.encode("utf-8")).hexdigest()
+
+
+def ticket_ref(ticket) -> Optional[str]:
+    """How the logs name a ticket: the first 16 hex characters of the SHA-256 that is stored
+    for it. None for anything not shaped like a ticket, so a secret typed into the wrong field
+    is never hashed into a log."""
+    return ticket_hash(ticket)[:16] if ticket_ok(ticket) else None

@@ -28,6 +28,10 @@ def template_plan():
 def plan(name):
     if name == "template":
         return template_plan(), None
+    if name == "item rows":  # the minimal plan with order lines made of the item itself, as it was
+        bp, registry = plan("minimal")
+        next(e for e in bp["entities"] if e["id"] == "sales_order")["relations"][0]["target"] = "item"
+        return bp, registry
     path = {"trading": REPO / "services/blueprint/fixtures/trading-distribution.blueprint.json",
             "minimal": REPO / "contracts/examples/blueprint-trading-minimal.json", "modules": MODULES}[name]
     bp = json.loads(path.read_text(encoding="utf-8"))
@@ -253,7 +257,7 @@ def fill(schema):
 
 
 @pytest.mark.parametrize("how", ["as the plan is", "hiddenFields", "readOnlyFields", "visibleToRoles"])
-@pytest.mark.parametrize("name", PLANS)
+@pytest.mark.parametrize("name", [*PLANS, "item rows"])
 def test_field_rules_on_records_and_their_rows(tmp_path, name, how):
     """Every sample plan with a rule on one field of every kind of row, for every second role. Each entity with a tool, for
     each role: what is shown is what the plan leaves, and a hidden or locked field is not written."""
@@ -314,8 +318,8 @@ def test_field_rules_on_records_and_their_rows(tmp_path, name, how):
                     seen["not written in rows"] += 1
             world.data.result = None
     if name != "modules":  # the one sample without rows
-        assert tables and seen["hidden in rows"] >= (how in ("hiddenFields", "visibleToRoles") or name == "minimal"), seen
-        assert name == "minimal" or how == "as the plan is" or seen["not written in rows"], seen
+        assert tables and seen["hidden in rows"] >= (how in ("hiddenFields", "visibleToRoles") or name == "item rows"), seen
+        assert name == "item rows" or how == "as the plan is" or seen["not written in rows"], seen
 
 
 @pytest.mark.parametrize("name", PLANS)

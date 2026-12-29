@@ -23,6 +23,13 @@ def entity(bp, eid):
     return next(e for e in bp["entities"] if e["id"] == eid)
 
 
+def item_rows(mini):
+    """The minimal plan with order lines made of the item itself, as the sample was before engine adapter contract 0.4.2. The
+    plan format still has such rows; rows that link to the item instead: `test_authorize_linked_rows.py`."""
+    entity(mini, "sales_order")["relations"][0]["target"] = "item"
+    return mini
+
+
 def mark(bp, how, field, who="sales_rep", eid=LINE):
     """Hide or lock one field for one role, in one of the ways a plan can say it."""
     if how == "visibleToRoles":
@@ -126,10 +133,10 @@ def test_a_hidden_field_of_a_row_holds_back_exports_and_reports(bp, tmp_path):
     assert code(w.call("books", "report.run", {"report_id": report})) == "permission_denied" and w.data.calls == []
 
 
-def test_the_minimal_sample_hides_the_price_on_an_order_line_from_the_keeper(mini, tmp_path):
-    """Its order lines are made of the item itself, whose selling price the keeper may not see. This plan has no field for
-    the place of an order, so the test puts it in the keeper's warehouse."""
-    w = World(mini, tmp_path)
+def test_rows_made_of_the_item_hide_its_price_from_the_keeper(mini, tmp_path):
+    """The keeper may not see the selling price of an item. This plan has no field for the place of an order, so the test puts
+    it in the keeper's warehouse."""
+    w = World(item_rows(mini), tmp_path)
     w.member("keeper", "warehouse_keeper")
     w.data.put("sales_order", "SO", places=("main_warehouse",), lines=[{"item_name": "Pen", "selling_price": PRICE}])
     assert w.call("keeper", "sales_order.get", {"id": "SO"})["result"]["lines"] == [{"item_name": "Pen"}]
@@ -139,8 +146,8 @@ PAYS = {"buying_price": ("money", PRICE), "margin_rate": ("percent", "40"), "sup
 
 
 def bought(mini, folder):
-    """The minimal plan, whose order lines are made of the item, with what the company pays added to the item."""
-    item = entity(mini, "item")
+    """The minimal plan with order lines made of the item, and with what the company pays added to the item."""
+    item = entity(item_rows(mini), "item")
     item["fields"] += [{"id": f, "type": t, "labels": item["labels"]} for f, (t, _) in PAYS.items()]
     item["relations"] = [{"id": "sources", "kind": "reference", "cardinality": "many", "target": "customer"}]
     w = World(mini, folder)
@@ -190,7 +197,7 @@ def test_what_a_second_role_hides_on_the_item_is_hidden_in_rows_made_of_it(mini,
                           "permissions": [{"entity": "item", "actions": ["read"]}]})
     item = entity(mini, "item")
     item["fields"].append({"id": "buying_price", "type": "money", "labels": item["labels"]})
-    mark(mini, how, field, "item_reader", "item")
+    mark(item_rows(mini), how, field, "item_reader", "item")
     w = World(mini, tmp_path)
     w.member("both", "accountant", "item_reader")
     w.member("books", "accountant")
@@ -217,7 +224,7 @@ def test_who_may_not_read_items_is_judged_by_the_scope_on_the_order(mini, tmp_pa
 
 
 def test_a_required_buying_price_keeps_a_narrow_scope_from_making_the_document(mini, tmp_path):
-    item = entity(mini, "item")
+    item = entity(item_rows(mini), "item")
     item["fields"].append({"id": "buying_price", "type": "money", "labels": item["labels"], "required": True})
     w = World(mini, tmp_path)
     w.member("rep", "sales_rep")
@@ -261,9 +268,10 @@ def test_the_answer_to_a_change_of_ones_own_item_shows_no_more_than_reading_it(m
 
 def test_rows_hold_no_further_rows_and_a_link_shows_only_an_id(mini):
     """So one level is enough: the plan format has no other way to put fields of an item into a document."""
-    entity(mini, "item")["relations"] = [{"id": "offers", "kind": "child_table", "cardinality": "many", "target": "customer"}]
-    assert {i.code for i in generate_tool_api(mini).errors} == {"TAPI-REF-002"}
-    entity(mini, "item")["relations"] = []
+    offers = [{"id": "offers", "kind": "child_table", "cardinality": "many", "target": "customer"}]
+    for bp, rows in ((copy.deepcopy(mini), LINE), (item_rows(copy.deepcopy(mini)), "item")):
+        entity(bp, rows)["relations"] = offers
+        assert {i.code for i in generate_tool_api(bp).errors} == {"TAPI-REF-002"}, rows
     entity(mini, "sales_invoice")["relations"] = [{"id": "sold", "kind": "reference", "cardinality": "many", "target": "item"}]
     get = next(t for t in generate_tool_api(mini).tools if t["name"] == "sales_invoice.get")
     sold = get["output_schema"]["properties"]["sold"]

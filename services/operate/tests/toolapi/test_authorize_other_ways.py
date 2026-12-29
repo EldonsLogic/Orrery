@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from authz_world import World, code
 from hidden_reference import Slow, classes, random_plan, with_silent_roles
-from test_authorize_fields import HIDE, PRICE, entity, mark, role
+from test_authorize_fields import HIDE, PRICE, entity, item_rows, mark, role
 from test_authorize_graph import everywhere, filled, held_by, narrow, with_visits
 from test_authorize_made_of import SUMS, TOTALS, add
 from test_authorize_table import PLANS, names, plan
@@ -70,9 +70,9 @@ def found(tools, backend, held, words):
 
 @pytest.mark.parametrize("backend", [InMemoryBackend, Leaky])
 def test_an_order_found_by_its_text_shows_no_hidden_total(mini, tmp_path, backend):
-    """The minimal plan with one text field on the order. The keeper may not see the selling price, and with one line the
+    """Order lines made of the item, and one text field on the order. The keeper may not see the selling price, and with one line the
     subtotal is that price. The text on the order that code writes holds the total."""
-    add(mini, "sales_order", "reference", "string")
+    add(item_rows(mini), "sales_order", "reference", "string")
     add(mini, "sales_order", "printed", "string", made=["total_amount"])
     w, store = World(mini, tmp_path), backend()
     store.put("t-a", "sales_order", {"id": "SO", "version": 1, "order_date": "2030-01-15", "reference": "Harbour job", **SUMS,
@@ -396,9 +396,19 @@ def through_the_customer(bp, eid):
     made_through(bp, eid, "customer")
 
 
+def rows_without_amounts(bp, eid):
+    """Rows as in the minimal plan: the item and how many. The amount can only come from the item."""
+    rows = entity(bp, f"{eid}_line")
+    rows["fields"] = [f for f in rows["fields"] if f["id"] in ("item", "quantity")]
+
+
 LINKS = {"a link on the document": made_through, "two links": through_the_customer,
          "a link in the rows": lambda bp, eid: made_through(bp, f"{eid}_line", total="line_total"),
-         "rows made of the item": lambda bp, eid: entity(bp, eid)["relations"][0].update(target="item")}
+         "rows made of the item": lambda bp, eid: entity(bp, eid)["relations"][0].update(target="item"),
+         "rows without amounts": rows_without_amounts,
+         "the cost in the rows": lambda bp, eid: entity(bp, f"{eid}_line")["fields"].append(
+             {"id": "cost_price", "type": "money", "labels": {"ar": "تكلفة", "en": "Cost"}})}
+BY_THE_PLAN = ("rows made of the item", "rows without amounts", "the cost in the rows")  # no input names the item there
 
 
 def priced_by_the_item(bp, link="a link on the document", documents=("sales_invoice", "credit_note"), hides=False, scope="own_records"):
@@ -469,7 +479,7 @@ def test_no_figure_adds_totals_that_a_narrower_role_keeps_from_this_person(bp, t
         seen[who] = shown[0]
         assert every_way(bp, held, make_deps, world) == all_give(SALES if shown[0] else set()), held
     # what the plan hides of an item that the accountant may not read is told by a link to it, and not by rows
-    assert seen == {"accountant-clerk": False, "accountant": not hides or link == "rows made of the item", "clerk": False}
+    assert seen == {"accountant-clerk": False, "accountant": not hides or link in BY_THE_PLAN, "clerk": False}
 
 
 @pytest.mark.parametrize("case,want", [

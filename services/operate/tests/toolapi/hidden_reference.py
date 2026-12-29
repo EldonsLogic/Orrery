@@ -57,12 +57,28 @@ class Slow:
     def origins(self, place):
         """One step back: the places this value is made of, as far as the plan says."""
         e, at, part, f = place
-        out = [(part, "", part, f)] if at and part in self.records else []
+        out = [(r, "", r, f) for r in (part, *self.links(part)) if at and r in self.records and f in self.fields[r]]
         if self.made(place):
             out += [(e, at, part, i) for i in self.inputs(place)]
             linked = {self.fields[part][i].get("target") for i in self.inputs(place)}
+            linked |= set() if at or self.fields[part][f]["type"] in ("date", "datetime") else self.beyond(e)
             out += [p for p in self.places if p[0] in linked or p[0] == e and p[1] and not at]
         return out
+
+    def links(self, e):
+        return {f["target"] for f in self.fields[e].values() if f["type"] == "link"}
+
+    def beyond(self, e):
+        """The records that rows of this one link to, where the rows do not say what a line comes to."""
+        return set().union(*(self.links(rows) for rows in self.tables[e].values() if not self.amounts(rows)), set())
+
+    def amounts(self, rows):
+        """Is some money in these rows made of money that is typed there, or of a link, in as many steps as they have fields?"""
+        fields = self.fields[rows]
+        told = {f for f, x in fields.items() if x["type"] == "link" or x["type"] == "money" and not self.made((rows, "", rows, f))}
+        for _ in fields:
+            told |= {f for f in fields if set(self.inputs((rows, "", rows, f))) & told}
+        return any(fields[f]["type"] == "money" and self.inputs((rows, "", rows, f)) for f in told)
 
     def own_origin(self, place):
         seen, todo = [], self.origins(place)
@@ -109,7 +125,7 @@ class Slow:
 
     def falls(self, place, gone, closed, dark, anything):
         e, at, part, f = place
-        if at and (part, "", part, f) in gone:
+        if at and any((r, "", r, f) in gone for r in (part, *self.links(part))):
             return True
         if not self.made(place):
             return False
@@ -122,6 +138,9 @@ class Slow:
                 return True
         if part == "item" and f in ITEM_NUMBERS:
             return False
+        for to in set() if at or self.fields[part][f]["type"] in ("date", "datetime") else self.beyond(e):
+            if any(p[0] == to for p in gone) or to not in self.records and (anything or beside):
+                return True
         return not at and any(p[0] == e and p[1] for p in gone) or place in dark and (anything or beside)
 
 

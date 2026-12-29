@@ -6,7 +6,8 @@ The generator writes `x-made-of` on every field of a record and of its rows (`so
 else, so a new total is marked without anybody thinking of it:
 - `[]`: somebody types it, or the platform sets it (id, version, state);
 - names: the fields of the same record or row in `computed.inputs`. A link among them stands for the linked record. A
-  record with rows has its tables among them always: the plan's inputs cannot name what is summed over the rows;
+  record with rows has its tables among them always: the plan's inputs cannot name what is summed over the rows. Rows that
+  do not say what a line comes to (`says_amounts`) bring in the records they link to: the price stands there;
 - `*`: code makes it and the plan does not say of what (`readOnly` alone, no inputs, a number that names no source a number
   can come from, such as what a customer owes, known by the customer's code, or a value that leads back to itself).
 A field without a mark counts as `*`."""
@@ -52,6 +53,30 @@ def rows_of(schema: dict) -> dict | None:
     """The fields of one row when `schema` is a table of rows, else None."""
     items = schema.get("items")
     return items.get("properties") if isinstance(items, dict) else None
+
+
+def link_of(schema: dict) -> str | None:
+    """The record that a link, or a list of links, leads to."""
+    return schema.get("x-entity-ref") or (schema.get("items") or {}).get("x-entity-ref")
+
+
+def says_amounts(row: dict) -> bool:
+    """Do rows with these fields say what a line comes to: money that code makes, in any number of steps, of money somebody
+    types or of a link beside it? If not, a total over them takes its amounts from somewhere else."""
+    def marks(s: dict) -> list:
+        return s["x-made-of"] if isinstance(s.get("x-made-of"), list) else [UNKNOWN]
+
+    def money(s: dict) -> bool:
+        return "currency" in (s.get("properties") or ())
+    seen, todo = set(), [m for s in row.values() if money(s) for m in marks(s)]
+    while todo:
+        name = todo.pop()
+        if name in row and name not in seen:
+            seen.add(name)
+            if link_of(row[name]) or money(row[name]) and not marks(row[name]):
+                return True
+            todo += marks(row[name])
+    return False
 
 
 def record_of(tool: dict) -> dict:
@@ -118,8 +143,9 @@ class Hidden:
                 if not isinstance(made_of, str) or not made_of:  # rows of nobody knows what
                     self._unsaid(entity, me)
                 feed(me, (entity, at))
-                if name in self.fields.get(made_of, ()):  # hidden on its own record, hidden in rows made of it
-                    feed((made_of, name), me)
+                for of in {made_of, *map(link_of, fields.values())}:
+                    if name in self.fields.get(of, ()):  # hidden there, hidden in rows made of it or linked to it
+                        feed((of, name), me)
             if rows_of(s) is not None:
                 continue
             marks = s.get("x-made-of")
@@ -131,7 +157,7 @@ class Hidden:
                         self._unsaid(entity, me)
                 elif rows_of(fields[source]) is None:
                     feed((entity, at + source), me)
-                    to = fields[source].get("x-entity-ref") or (fields[source].get("items") or {}).get("x-entity-ref")
+                    to = link_of(fields[source])
                     if to is not None:
                         feed((to, "."), me)
                     if to is not None and to not in self.fields:  # no tool reads it: what it holds is not known here
@@ -139,6 +165,12 @@ class Hidden:
                 elif not known:
                     feed((entity, source), me)
                     feed((entity, f"{source}."), me)
+                    rows = rows_of(fields[source])
+                    whole = s.get("format") in ("date", "date-time") or says_amounts(rows)  # a day holds no amount
+                    for to in set() if whole else {*map(link_of, rows.values())} - {None}:
+                        feed((to, ""), me)  # the plan cannot name this link, so what this person has hidden there decides
+                        if to not in self.fields:
+                            self._unsaid(entity, me)
 
     def _unsaid(self, entity: str, me: tuple) -> None:
         """May be made of anything: hidden when the plan hides any field, or when anything in the same record is hidden."""

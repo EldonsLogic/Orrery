@@ -5,7 +5,7 @@ import json
 
 import pytest
 from authz_world import World, args_for, code
-from test_authorize_fields import HIDE, PRICE, entity, mark, order, role, why, world
+from test_authorize_fields import HIDE, PRICE, entity, item_rows, mark, order, role, why, world
 from test_authorize_table import PLANS, names, plan
 
 from privacy.fields import WITHHELD, filter_result
@@ -32,8 +32,8 @@ def seen(w, who, tool, rid):
 
 # ---- totals of a document, also in a list and in the answer to a change -------------------------------------------------
 def test_the_totals_of_an_order_do_not_tell_a_hidden_price(mini, tmp_path):
-    """The minimal plan as it is: with one line the subtotal is the selling price that the keeper may not see."""
-    w = World(mini, tmp_path)
+    """Rows made of the item: with one line the subtotal is the selling price that the keeper may not see."""
+    w = World(item_rows(mini), tmp_path)
     w.member("keeper", "warehouse_keeper")
     w.member("boss", "owner")
     w.data.put("sales_order", "SO", places=("main_warehouse",), order_date="2030-01-15", **SUMS,
@@ -100,7 +100,7 @@ def test_a_text_that_holds_the_total_is_hidden_with_it(bp, tmp_path):
 
 # ---- what the company pays, for a narrow scope --------------------------------------------------------------------------
 def test_a_margin_and_a_total_do_not_tell_what_the_company_pays(mini, tmp_path):
-    add(mini, "item", "buying_price")
+    add(item_rows(mini), "item", "buying_price")
     add(mini, "item", "grade", "string", made=["buying_price"])
     w = World(mini, tmp_path)
     w.member("rep", "sales_rep")
@@ -126,7 +126,9 @@ def test_a_value_read_through_a_link_follows_the_linked_record(bp, tmp_path):
 
 @pytest.mark.parametrize("ruled", [True, False])
 def test_a_value_read_through_a_link_to_a_record_the_person_may_not_read(bp, tmp_path, ruled):
-    """The plan hides a field of the customer from others, and gives this role no customer at all."""
+    """The plan hides a field of the customer from others, and gives this role no customer at all. Without rows, which would
+    bring in the item too."""
+    entity(bp, "stock_transfer")["relations"] = []
     add(bp, "stock_transfer", "credit_left", made=["customer"])
     entity(bp, "stock_transfer")["fields"].append(
         {"id": "customer", "type": "link", "target": "customer", "labels": {"ar": "عميل", "en": "Customer"}})
@@ -168,7 +170,7 @@ def test_the_stock_of_an_item_stays_with_the_keeper(bp, tmp_path):
 
 
 def test_the_tax_rate_of_an_item_stays_in_the_rows_made_of_it(mini, tmp_path):
-    add(mini, "item", "vat_rate", "percent", made=None)
+    add(item_rows(mini), "item", "vat_rate", "percent", made=None)
     add(mini, "item", "rebate", "percent", made=None)
     w = World(mini, tmp_path)
     w.member("keeper", "warehouse_keeper")
@@ -228,7 +230,7 @@ def test_a_field_that_does_not_say_what_it_is_made_of(mini, tmp_path, bad):
 
 
 def test_a_row_and_a_table_that_do_not_say_it_are_refused_and_hidden(mini, tmp_path):
-    defs = json.loads(json.dumps(generate_tool_api(mini).definition_set()))
+    defs = json.loads(json.dumps(generate_tool_api(item_rows(mini)).definition_set()))
     lines = next(t for t in defs["tools"] if t["name"] == "sales_order.get")["output_schema"]["properties"]["lines"]
     del lines["items"]["properties"]["item_name"]["x-made-of"]
     assert "TAPI-SHAPE-005" in {i.code for i in check_tool_api(defs)}
@@ -259,7 +261,7 @@ def test_a_link_to_another_record_is_not_made_by_code(mini, tmp_path):
 
 # ---- the second filter: chat, search and the live feed ------------------------------------------------------------------
 def test_the_filter_for_chat_search_and_feed_follows_the_same_marks(mini):
-    tools = {t["name"]: t for t in generate_tool_api(mini).tools}
+    tools = {t["name"]: t for t in generate_tool_api(item_rows(mini)).tools}
     record = {"id": "SO", "order_date": "2030-01-15", "lines": [{"item_name": "Pen", "selling_price": PRICE}], **SUMS}
     left = {"id": "SO", "order_date": "2030-01-15", "lines": [{"item_name": "Pen"}]}
     assert filter_result(tools["sales_order.get"], ("warehouse_keeper",), record) == left

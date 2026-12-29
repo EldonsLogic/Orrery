@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from toolapi.made_of import SHARED, paid
+from toolapi.made_of import SHARED, paid, says_amounts, sources
 from toolapi.schema import field_schema
 
 COMPANY = {"type": "company"}
@@ -79,8 +79,8 @@ def _told_by_a_link(with_tools: list, roles: list, entities: dict) -> bool:
 def _shown_in_part(with_tools: list, entities: dict) -> set:
     """The record types of which the tool calls keep something from this person by ADR-0153 item 11: a shared record
     (`SHARED`), when no role of theirs that reads it covers the whole company, and all that is made of what is left out of it
-    (`paid`), through links and rows, in any number of steps. Who may not read the shared record is judged by the record that
-    is made of it (`toolapi/made_of.py`, `Hidden.narrow`)."""
+    (`paid`), through links and rows, in any number of steps, a link in the rows included (`_by_rows`). Who may not read the
+    shared record is judged by the record that is made of it (`toolapi/made_of.py`, `Hidden.narrow`)."""
     company: dict = {}  # record type -> does each role that a tool reads it for cover the whole company
     for r in with_tools:
         for _, t in _reads([r]):
@@ -88,14 +88,36 @@ def _shown_in_part(with_tools: list, entities: dict) -> set:
                 company.setdefault(t, []).append(r["scope"] == COMPANY)
     out = set()
     for shared in SHARED & set(entities):
-        fields = {f["id"]: field_schema(f, set(entities)) for f in entities[shared].get("fields") or []}
+        fields = _schemas(entities[shared], entities)
         fields.update((r["id"], {}) for r in entities[shared].get("relations") or [])  # a link or rows: never plain
+        less = {e["id"]: {f["id"] for f in _made(e)} for e in entities.values()} | {shared: paid(fields)}
         made, more = set(), {shared} if paid(fields) else set()
         while more:
             made |= more
-            more = {i for i, e in entities.items() if made & (_linked(e) | {r["target"] for r in _tables(e)})} - made
+            more = {i for i, e in entities.items() if made & (_linked(e) | {r["target"] for r in _tables(e)})
+                    or _by_rows(e, entities, {t: less[t] for t in made})} - made
         out |= {t for t in made if not any(company.get(shared) or company.get(t) or [True])}
     return out
+
+
+def _by_rows(entity: dict, entities: dict, less: dict) -> bool:
+    """Does something of what `less` (record type -> fields) leaves out come back through a link in the rows of this record: in a
+    value made of rows that do not say what a line comes to, or under its own name in a row (`toolapi/made_of.py`)?"""
+    for row in (entities[r["target"]] for r in _tables(entity)):
+        to = {x.get("target") for x in [*(row.get("fields") or []), *(row.get("relations") or [])]} & set(less)
+        if to and (any(f["type"] not in ("date", "datetime") for f in _made(entity)) and not says_amounts(_schemas(row, entities))
+                   or any(f["id"] in less[t] for t in to for f in row.get("fields") or [])):
+            return True
+    return False
+
+
+def _schemas(entity: dict, entities: dict) -> dict:
+    return {f["id"]: {**field_schema(f, set(entities)), "x-made-of": sources(f, entity, ())} for f in entity.get("fields") or []}
+
+
+def _made(entity: dict) -> list:
+    """The fields that code makes."""
+    return [f for f in entity.get("fields") or [] if f.get("computed") or f.get("readOnly")]
 
 
 def _tables(entity: dict) -> list:

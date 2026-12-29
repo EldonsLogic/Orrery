@@ -133,7 +133,9 @@ def install_fields(fm: Any) -> None:
             raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} is missing after install")
         # create_custom_fields(update=True) writes print_hide and reqd from the row but leaves a property
         # the row does not name as it was: the ones that change who may set or see an answer, or fill it,
-        # are checked too, and a difference must be corrected on the field itself (#1160 review Low b).
+        # are checked too (#1160 review Low b). A difference on the field itself is corrected there; a
+        # Customize Form change is stored as a Property Setter, which this call never removes, so the
+        # migration stops until that Property Setter is removed.
         for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only", "print_hide",
                     "reqd", "permlevel", "fetch_from", "depends_on", "read_only_depends_on", "set_only_once",
                     "ignore_user_permissions"):

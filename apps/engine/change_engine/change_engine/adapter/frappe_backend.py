@@ -715,7 +715,7 @@ def _named_lists_only(entity_id: str, relations: Any) -> bool:
 
 
 def _split_references(step: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """BPL-033 (Q-968 point 2): the single references inline in an entity step's definition (`_one_reference`, text id and target, the
+    """BPL-033 (Q-968 point 1: the undo of a removal is built in full): the single references inline in an entity step's definition (`_one_reference`, text id and target, the
     engine's `restrict` delete as `relation.add` writes it), and the step with only its other relations. Ids that are not
     unique across all its relations give no references (nothing is let through)."""
     params = step.get("params") if isinstance(step.get("params"), dict) else {}
@@ -731,7 +731,7 @@ def _split_references(step: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[
 
 
 def _references_left_to_the_engine(step: dict[str, Any], element: Any) -> bool:
-    """BPL-033 (Q-968 point 2): an `entity.quarantine` of a mapped type that `unbuilt_definition_reason` refuses only for
+    """BPL-033 (Q-968 point 1): an `entity.quarantine` of a mapped type that `unbuilt_definition_reason` refuses only for
     single references in the record's definition (`element`, else the step's), each of which the step's own definition
     carries too (the same id and target), so the plan's engine read of the step (`default_refusals`) covers every
     reference the undo would re-add."""
@@ -760,7 +760,8 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
       itself and no adapter creates inline relations (engine-adapter.md 9.4 item 4), so nothing would hold them. (A 0.4.0
       `relation.add` of a child table is refused too, below: this backend builds no child table yet.)
     - `entity.add` of a mapped built-in type whose inline relations are anything but the lists the mapping names, each
-      once (`_named_lists_only`, Q-968 point 2): the engine type already holds those, and nothing would hold any other.
+      once (`_named_lists_only`): the engine type already holds those, and nothing would hold any other (a list the
+      mapping does not name: Q-968 point 2; a single reference or anything else: point 1, no engine field is made).
     - `entity.add` (mapped or not) or `field.add` with a field type the backend has no engine type for (for example
       `attachment`): the field would be dropped, or written as a plain text field.
     - `relation.add` that is not a single reference: it is written as one Link field, which holds neither a child table,
@@ -793,7 +794,7 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
         if relations and not is_contract_mapped_entity(entity_id):
             return "unsupported_value_type"
         if relations and not _named_lists_only(entity_id, relations):
-            return "unsupported_value_type"  # Q-968 point 2: a list on a mapped type that the mapping does not name
+            return "unsupported_value_type"  # Q-968 point 2 (a list the mapping does not name), point 1 (anything else)
         if any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
             return "unsupported_value_type"
     elif kind == "field.add":
@@ -821,7 +822,7 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
             return "unsupported_value_type"
         if kind == "entity.quarantine" and isinstance(held, dict) and held.get("relations") and not _named_lists_only(
                 _step_entity_id(step), held["relations"]):
-            return "unsupported_value_type"  # Q-968 point 2: its undo would carry a list that is refused
+            return "unsupported_value_type"  # its undo would carry a refused relation (Q-968 points 1, 2)
     elif kind == "report.upsert":
         if not defn.get("entity") or not isinstance(defn.get("entity"), str):  # fix round 1 (L3): a list as the plan
             return "unsupported_value_type"
@@ -943,7 +944,7 @@ def not_written_settings(step: Any) -> list[tuple[str, str, str]]:
     elif kind == "entity.add":
         notes += [(where, "/" + k, "entity_details") for k in ("kind", "labels", "pluralLabels", "numbering", "components",
                                                                 "workflow") if k in defn]
-        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):  # Q-968 point 2: named lists, held links
+        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):  # named lists (Q-968 point 2), held links
             notes.append((where, "/relations", "inline_relations"))
         for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
             if isinstance(fld, dict):
@@ -2076,7 +2077,7 @@ class FrappeRuntimeBackend:
     @staticmethod
     def unbuilt_reason(step: dict[str, Any], element: Any = None) -> str | None:
         """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None. One
-        exception (Q-968 point 2 leaves references open): an `entity.quarantine` of a mapped type whose only refused relations are single references, each
+        exception (Q-968 point 1, the undo is built in full): an `entity.quarantine` of a mapped type whose only refused relations are single references, each
         also in the step's own definition, is judged on the engine instead, by `default_refusals` (the plan's one read of
         the engine per step list): its undo re-adds the record's definition, which `_refuse_unbuilt` lets through only
         while the engine holds every such reference (`_held_references_only`)."""
@@ -3314,7 +3315,7 @@ class FrappeRuntimeBackend:
         return refused
 
     def default_refusals(self, tenant_id: str, steps: list[Any], inverse: list[Any] | None = None) -> set[int]:
-        """The plan's read of `_default_refusals`, on the engine. Read-only. Also (BPL-033, Q-968 point 2) every
+        """The plan's read of `_default_refusals`, on the engine. Read-only. Also (BPL-033, Q-968 point 1) every
         `entity.quarantine` the plan left to the engine (`unbuilt_reason`) whose references the engine does not hold as
         this adapter placed them (`_held_references_only`): its undo would be refused, so a later failing step would lock
         the site. And one whose reference an earlier `relation.quarantine` of the list hides: execute reads the step's

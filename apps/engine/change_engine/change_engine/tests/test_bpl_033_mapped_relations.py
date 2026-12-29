@@ -1,6 +1,7 @@
 """BPL-033, Q-968 point 2 (answered on both sides): an entity of a built-in (mapped) type may carry a list only when the reviewed
 mapping names it (`parent.relation`, `parent.engineField`) and it points to that child entity. The engine already has that
-list, so the step applies and nothing is written for it. Every other inline relation on a mapped type is refused before
+list, so the step applies and nothing is written for it. Every other inline list on a mapped type (point 2), and an
+inline single reference there (point 1 and the first sentence of contract 5.4: no engine field is made), is refused before
 any write (`unsupported_value_type`) at plan, at the readiness check and on the execute path, where before it was
 answered "applied" with nothing written. A removal whose undo would be such a refused step is refused too, so a later
 failing step cannot lock the site, except where the undo only puts back single references `relation.add` wrote and the
@@ -100,6 +101,9 @@ class TestTheMappingTable(unittest.TestCase):
                     self.assertEqual(ENTITY_TO_DOCTYPE.get(ent["blueprintEntity"]), ent["engineDocType"])
         self.assertEqual(CONTRACT_CHILD_LISTS, found)
         self.assertEqual({p: c for (p, _), (c, _) in CONTRACT_CHILD_LISTS.items()}, PAIRS)
+        # the bench test reads these six on the engine (test_bpl_027 test_05); its literal table agrees with this one
+        self.assertEqual({ENTITY_TO_DOCTYPE[p]: (fld, ENTITY_TO_DOCTYPE[c]) for (p, _), (c, fld) in CONTRACT_CHILD_LISTS.items()},
+                         bpl027.ENGINE_LINE_LISTS)
 
     def test_a_child_with_no_reviewed_mapping_is_refused(self) -> None:
         self.assertTrue(mapped_child_list("sales_order", GOOD))
@@ -275,7 +279,7 @@ class TestReferencesThisBackendWrote(UndoSite):
     built (the engine does not hold the reference as this adapter placed it): at plan, before any write."""
 
     def build(self, held: dict = HELD, ref: dict = OWNER, old: bool = False) -> None:
-        """The type built (before Q-968 point 2 with `old`), then `ref` added by `relation.add` today: a real Link."""
+        """The type built (with `old`, on the code from before this rule), then `ref` added by `relation.add` today: a real Link."""
         field = "memo" if held["id"] != "customer" else "vat_number"
         self.legacy_site([[entity_add(with_relations(entity(held["id"], (field, "string")),
                                                      *[r for r in held["relations"] if r is not ref]))]], old_code=old)
@@ -395,6 +399,34 @@ class TestReferencesThisBackendWrote(UndoSite):
                                  ("failed_clean", "unsupported_value_type"), out)
                 self.assertEqual((engine_view(self.eng), self.site_state()), (before, "ready"))
 
+    def test_a_step_whose_reference_differs_from_what_relation_add_writes_is_refused_at_plan(self) -> None:
+        """The removal's own definition names the reference with a delete rule the engine's Link does not hold
+        (`cascade`), or twice: the plan's engine read covers only references as `relation.add` writes them, each once."""
+        cases = {"another delete rule": with_relations(CUSTOMER, {**OWNER, "onDelete": "cascade"}),
+                 "the reference twice": with_relations(CUSTOMER, OWNER, OWNER)}
+        for name, defn in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.build()
+                self.assert_refused_at_plan(self.forward(entity_quarantine(defn), entity_add(HELD, seq=2)))
+
+    def test_the_link_deleted_during_a_run_leaves_recovery_required(self) -> None:
+        """A person deletes the Link on the engine after the type's removal ran and before its compensation: the
+        compensation's re-add is refused on the engine read and the site is `recovery_required` (kept, README)."""
+        self.build()
+        fwd = self.removal()
+        original = self.backend.execute_step
+
+        def execute_then_delete(tenant_id, step, *args, **kwargs):
+            original(tenant_id, step, *args, **kwargs)
+            if step.get("kind") == "entity.quarantine":
+                self.rows["tabCustom Field"].pop("Customer-custom_owner")
+
+        self.adapter.fault("execute", step_seq=2)
+        with mock.patch.object(self.backend, "execute_step", side_effect=execute_then_delete):
+            out = self.run_artifact(fwd, "idemp_bpl033_refs_deleted_during_run")
+        self.assertEqual((out["status"], self.site_state()), ("recovery_required", "recovery_required"), out)
+
     def test_the_reference_and_its_type_removed_in_one_plan_is_refused_at_plan(self) -> None:
         """Refused at plan either way, no lock. When the type's definition still names the reference, execute would find
         the Link hidden by the earlier step and refuse, so the plan refuses it first. When it does not, the plan judges
@@ -485,6 +517,69 @@ class TestReferencesThisBackendWrote(UndoSite):
                 after = engine_view(self.eng)
                 self.assertEqual((after["types"], after["fields"]), (before["types"], before["fields"]))
                 self.assertEqual(self.link_row(), link)
+
+    def test_the_bench_removal_of_a_type_holding_a_reference_offline(self) -> None:
+        """The twin of bench test_22 (`held_reference_removal`), on the simulated engine with the bench fixture, in the
+        bench's order: test_22's own reference added to price_list and rolled back (a hidden Link, a retained relation),
+        then price_list gets another reference, a stored value, is removed and the removal rolled back; the Link's row
+        and the value are unchanged after each run; then the reference's change is rolled back to v1."""
+        self.adapter = make_frappe_adapter(simulated=True, test_hooks=True)
+        self.backend, self.eng = self.adapter.frappe_backend, self.adapter.frappe_backend._frappe_factory()
+        bp = bpl027.apply_ready(bpl027.load_fixture())
+        art = bpl027.compile_for_adapter(bp)
+        self.call("provision_site", {"idempotencyKey": "idemp_bpl033_bench_twin_prov", "siteClass": "sandbox",
+                                     "engineTarget": art["engineTarget"], "blueprintId": art["blueprint"]["id"],
+                                     "countryPack": "sa"})
+        approvals = bpl027.TestBpl027FixtureRealAdapter.FWD_APPROVALS
+        back = bpl027.TestBpl027FixtureRealAdapter.BACK_APPROVALS
+
+        def run(a: dict, key: str) -> dict:
+            token = self.call("plan", {"artifact": a})["planToken"]
+            out = self.call("apply", {"idempotencyKey": key, "artifact": a, "planToken": token, "approvals": approvals})
+            self.assertEqual((out["status"], out["site"]["state"]), ("applied", "ready"), out)
+            return out
+
+        v1 = run(art, "idemp_bpl033_bench_twin_v1")
+        # as on the bench, test_22's own change first: `default_supplier` added to price_list and rolled back (hidden)
+        rel = {"id": "default_supplier", "target": "supplier", "kind": "reference", "cardinality": "one", "labels": LABELS}
+        pointer = "/entities/price_list/relations/default_supplier"
+        v2 = {"hash": "sha256:" + "a" * 64, "revision": art["blueprint"]["target"]["revision"] + 1}
+
+        def step(kind: str, phase: int, impact: str, ddl: str) -> dict:
+            return {"seq": 1, "phase": phase, "kind": kind, "pointer": pointer, "impact": impact, "ddlImpact": ddl,
+                    "reversible": True, "params": {"definition": rel}, "sourceOps": [pointer],
+                    "subject": {"kind": "relation", "id": rel["id"], "parents": [{"kind": "entity", "id": "price_list"}]}}
+
+        first = bpl027.one_step_artifact(art, "forward", art["blueprint"]["target"], v2,
+                                         step("relation.add", 5, "data_shape", "additive"), "exists",
+                                         bpl027.one_step_artifact(art, "inverse", v2, art["blueprint"]["target"],
+                                                                  step("relation.quarantine", 15, "destructive", "none"),
+                                                                  "quarantined"))
+        run(first, "idemp_bpl033_bench_twin_t22")
+        out = self.call("rollback", {"idempotencyKey": "idemp_bpl033_bench_twin_t22_back", "forwardArtifact": first,
+                                     "reason": "owner_request", "approvals": back})
+        self.assertEqual((out["status"], out["exportHash"]), ("applied", v1["exportHash"]), out)
+        self.assertEqual(self.eng.get_meta("Price List").get_field("custom_default_supplier").hidden, 1)
+        art_b, art_c = bpl027.held_reference_removal(art, bp)
+        out_b = run(art_b, "idemp_bpl033_bench_twin_add")
+        rows = self.eng.current_site_db().rows
+        rows.setdefault("tabPrice List", {})["PL-0001"] = {"name": "PL-0001", "custom_bench_owner_ref": "CUST-0002"}
+        link = json.dumps(rows["tabCustom Field"]["Price List-custom_bench_owner_ref"], default=str, sort_keys=True)
+
+        def unchanged() -> None:
+            self.assertEqual(json.dumps(rows["tabCustom Field"]["Price List-custom_bench_owner_ref"], default=str,
+                                        sort_keys=True), link)
+            self.assertEqual(rows["tabPrice List"]["PL-0001"]["custom_bench_owner_ref"], "CUST-0002")
+
+        run(art_c, "idemp_bpl033_bench_twin_remove")
+        unchanged()
+        out = self.call("rollback", {"idempotencyKey": "idemp_bpl033_bench_twin_back", "forwardArtifact": art_c,
+                                     "reason": "owner_request", "approvals": back})
+        self.assertEqual((out["status"], out["exportHash"]), ("applied", out_b["exportHash"]), out)
+        unchanged()
+        out = self.call("rollback", {"idempotencyKey": "idemp_bpl033_bench_twin_add_back", "forwardArtifact": art_b,
+                                     "reason": "owner_request", "approvals": back})
+        self.assertEqual((out["status"], out["exportHash"]), ("applied", v1["exportHash"]), out)
 
     def test_a_compiled_removal_applies_compensates_and_rolls_back(self) -> None:
         """The real compiler (BPL-004) on the trading fixture: `price_list_item` (mapped) gets a reference by

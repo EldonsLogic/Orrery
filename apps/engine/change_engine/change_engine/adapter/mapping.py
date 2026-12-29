@@ -116,9 +116,11 @@ CONTRACT_NATIVE_FIELDS: dict[tuple[str, str], str | None] = {
 }
 
 # BPL-033, Q-968 point 2 (answered on both sides; Eldon's side on a general word, not point by point): the lists the mapping contract names, {(parent, relation): (child, engineField)},
-# from each child entry's `parent` (contracts/examples/engine-mapping-*.json; a test pins this table to those files). The
-# engine type of the parent already holds that list, so an inline relation on a mapped type is accepted only when it is
-# one of these, pointing to exactly that child (`mapped_child_list`); every other is refused.
+# from each child entry's `parent` (contracts/examples/engine-mapping-*.json; a test pins this table to those files). An
+# inline list on a mapped type is accepted only when it is one of these, pointing to exactly that child
+# (`mapped_child_list`); every other list is refused (point 2). An inline single reference there is refused too, by point
+# 1 and the first sentence of contract 5.4: an `entity.add` makes no engine field for it. That the engine type holds the
+# list in `engineField` is read on the bench (test_bpl_027_fixture_real_adapter test_05), not by the adapter.
 CONTRACT_CHILD_LISTS: dict[tuple[str, str], tuple[str, str]] = {
     ("sales_order", "lines"): ("sales_order_line", "items"),
     ("delivery_note", "lines"): ("delivery_note_line", "items"),

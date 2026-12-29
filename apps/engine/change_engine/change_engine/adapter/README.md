@@ -363,27 +363,36 @@ before finalization) is refused for good, like a field with no `APPLIED` row (ru
 `entity.quarantine` now also refuses on an older site whose journaled field has no stored creation, so the rollback of
 that `entity.add` is blocked there too.
 
-**Lists on built-in types** (Q-968 point 2, answered on both sides; Eldon's side on a general word, not point by point). An `entity.add` of a mapped type passes with an inline relation
-only when it is the list the mapping names (`CONTRACT_CHILD_LISTS` in `mapping.py`, pinned to the mapping files): its id
-the mapping's `parent.relation` and its target that child entity, both exact, a `child_table` of cardinality `many`, the
-child itself mapped, each list once. The engine already has that list, so nothing is written for it (listed as
-`inline_relations`). Any other inline relation on a mapped type is refused (`unsupported_value_type`) at plan, readiness
-and execute; before, it was answered applied with nothing written. `relation.add` and `relation.quarantine` of a list stay
+**Lists on built-in types** (Q-968, answered on both sides; Eldon's side on a general word, not point by point). An
+`entity.add` of a mapped type passes with an inline relation only when it is the list the mapping names
+(`CONTRACT_CHILD_LISTS` in `mapping.py`, pinned to the mapping files): its id the mapping's `parent.relation` and its
+target that child entity, both exact, a `child_table` of cardinality `many`, the child itself mapped, each list once.
+The engine already has that list, so nothing is written for it (listed as `inline_relations`). Any other inline list on
+a mapped type is refused (`unsupported_value_type`, Q-968 point 2) at plan, readiness and execute, and so is an inline
+single reference there (point 1 and the first sentence of contract 5.4: an `entity.add` makes no engine field for it);
+before, both were answered applied with nothing written. `relation.add` and `relation.quarantine` of a list stay
 refused. A mapped type whose record holds any other relation can no longer be removed (`entity.quarantine`, a rollback
 of its build): its undo would be the refused step, so a later failing step would lock the site; a plan that does not
-touch it applies. That holds on an older site built with such a relation. One exception, read on the engine: a single
-reference added later by `relation.add` (a real Link). While the engine holds every such reference as a visible Link
-to its target that this adapter placed (`_held_references_only`), the type is removed, undone, rolled back and restored
-as before, the Link and its values untouched; the plan reads it through `default_refusals`, readiness and execute
-through `_refuse_unbuilt`, and the undo (an `entity.add` carrying the reference) passes only on the same read. A step
-whose definition leaves out a reference the record holds is refused at plan (the plan judges the record as it stood
-before the run), and so is a plan that also removes that reference first (execute would find it hidden); remove the
-reference in one plan, the type in the next. Today's compiler emits neither for a type's removal; an artifact of schema
-0.4.0, which detaches relations and mirrors removals, would (no adapter lists 0.4.0 yet). A rollback that would restore a type an older site
-removed with such a relation, or whose Link is gone or hidden since, is refused at readiness (the plan lets a restore
-through), with nothing written. The trading template's `price_list.lines` (to `price_list_item`, which the mapping gives no parent) is
-refused for this reason; `purchase_order.lines` and the other five mapped lists pass. Not checked: that the engine's
-type really holds the list (`parent.engineField`); no engine read is made for it.
+touch it applies. That holds on an older site built with such a relation; that lock is open for a founder (ADR-0180),
+and the only way out today is to build the site again. One exception, read on the engine: a single reference added
+later by `relation.add` (a real Link). While the engine holds every such reference as a visible Link to its target that
+this adapter placed (`_held_references_only`), the type is removed, undone, rolled back and restored as before, the
+Link and its values untouched; the plan reads it through `default_refusals`, readiness and execute through
+`_refuse_unbuilt`, and the undo (an `entity.add` carrying the reference) passes only on the same read. A step whose
+definition leaves out a reference the record holds is refused at plan (the plan judges the record as it stood before
+the run), and so is a plan that also removes that reference first (execute would find it hidden); remove the reference
+in one plan, the type in the next. Today's compiler emits neither for a type's removal (measured on the trading
+fixture). A rollback that would restore a type an older site removed with such a relation, or whose Link is gone or
+hidden since, is refused at readiness (the plan lets a restore through), with nothing written. A person who deletes or
+hides the Link on the engine during a run, after the type's removal and before its compensation, leaves the site
+`recovery_required` (the code before this rule compensated, and the record then named a Link the engine no longer
+held). That is kept: the compensation reaches the backend as a plain execute, so letting it through would also let an
+apply or a rollback through when the Link goes between readiness and execute. The trading template's
+`price_list.lines` (to `price_list_item`, which the mapping gives no parent) is refused because the mapping does not
+name it;
+`purchase_order.lines` and the other five mapped lists pass. The adapter makes no engine read of the list itself
+(`parent.engineField`); the bench test (test_bpl_027_fixture_real_adapter test_05) reads that each of the six engine
+types holds it as a Table of the named line type, and has not run before this change's first real-bench run.
 
 **Still answered "applied" and not written, and listed by the adapter** (Eldon 2, 45 and D3 on #938; fix round 1 of #966;
 slice C, Q-961 option 1: both founders' answers of 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and
@@ -397,7 +406,8 @@ in the list, so a new setting fails the test until it is classified. The list to
   the Arabic one only when no English one is given), and the labels of a select field's choices (only the values are kept);
   the same for `/options` and `/labels` set later; the Arabic label of a relation;
 - an `entity.add`: on a mapped built-in type, the inline list the mapping names (its name, `required`, `onDelete`; the
-  engine's own list is used, Q-968 point 2: every other inline relation there is refused), or, in the undo of a removal,
+  engine's own list is used; every other inline list there is refused, Q-968 point 2, and an inline single reference by
+  point 1), or, in the undo of a removal,
   a single reference the engine still holds as `relation.add` wrote it (nothing is written again), and `kind`, `labels`,
   `pluralLabels`, `numbering`, `components` and `workflow` (a workflow is written by its own steps);
 - a `report.upsert`: `kind`, `labels`, `schedule`, `filters` (written empty, so nothing applies them; see below), and of

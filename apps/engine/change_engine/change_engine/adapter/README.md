@@ -374,7 +374,9 @@ before, both were answered applied with nothing written. `relation.add` and `rel
 refused. A mapped type whose record holds any other relation can no longer be removed (`entity.quarantine`, a rollback
 of its build): its undo would be the refused step, so a later failing step would lock the site; a plan that does not
 touch it applies. That holds on an older site built with such a relation; that lock is open for a founder (ADR-0180),
-and the only way out today is to build the site again. One exception, read on the engine: a single reference added
+and taking the relation off is refused too (`relation.quarantine` of a list, or of a reference the engine never held,
+`_refuse_unheld_relation`). The only way out today is a new site
+built from a Blueprint without that relation; building again from the same Blueprint is refused. One exception, read on the engine: a single reference added
 later by `relation.add` (a real Link). While the engine holds every such reference as a visible Link to its target that
 this adapter placed (`_held_references_only`), the type is removed, undone, rolled back and restored as before, the
 Link and its values untouched; the plan reads it through `default_refusals`, readiness and execute through
@@ -389,10 +391,13 @@ hides the Link on the engine during a run, after the type's removal and before i
 held). That is kept: the compensation reaches the backend as a plain execute, so letting it through would also let an
 apply or a rollback through when the Link goes between readiness and execute. The trading template's
 `price_list.lines` (to `price_list_item`, which the mapping gives no parent) is refused because the mapping does not
-name it;
+name it (the unchanged template was refused before this rule too, at five other steps, on the simulated engine);
 `purchase_order.lines` and the other five mapped lists pass. The adapter makes no engine read of the list itself
 (`parent.engineField`); the bench test (test_bpl_027_fixture_real_adapter test_05) reads that each of the six engine
 types holds it as a Table of the named line type, and has not run before this change's first real-bench run.
+A refused list gives the step's number and its reason code only, like every refusal (a plan step has no place for more;
+the apply error carries `stepSeq` and `reasonCode`): it names neither the list nor what to change. Owner sentences for that belong to slice S4b;
+no plan row or question of its own asks for them.
 
 **Still answered "applied" and not written, and listed by the adapter** (Eldon 2, 45 and D3 on #938; fix round 1 of #966;
 slice C, Q-961 option 1: both founders' answers of 2026-12-24). The one list is code: `NOT_WRITTEN_SETTINGS` and

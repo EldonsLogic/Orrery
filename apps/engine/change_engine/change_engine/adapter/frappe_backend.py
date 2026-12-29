@@ -54,7 +54,7 @@ from change_engine.guarded_apply.property_setter_engine import (
     execute_field_order_deployment,
     execute_property_setter_deployment,
 )
-from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint, same_report_names
 from change_engine.guarded_apply.rollback_engine import adapter_made
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
@@ -2271,7 +2271,7 @@ class FrappeRuntimeBackend:
                     return None
                 if dep.report_named_by_adapter(tenant_id, rep_id) is not False:
                     return "report_changed"
-                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id) else None
+                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id, f.db.sql) else None
             if not self._report_ours(f, tenant_id, row):
                 return "protected_subject"
             differs = dep.report_differs_from_last_write(tenant_id, row)
@@ -2284,21 +2284,25 @@ class FrappeRuntimeBackend:
         return "report_changed" if differs is True else "report_unverifiable"
 
     @staticmethod
-    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str) -> bool:
+    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str, sql: Any) -> bool:
         """#1115 M2: does an `APPLIED` or `ROLLED_BACK` report deployment of this site that the adapter did not make (an
-        id not of the adapter's shape: the direct report endpoint's) name the report, compared with letter case and outer
-        spaces folded as `report_named_by_adapter` compares? Read newest first through `_report_rows_newest_first`, whose
-        rows carry no id: a row naming it that is not the adapter's is told by `report_named_by_adapter` having said no
-        (an adapter row is never `ROLLED_BACK`: the revert endpoint refuses its ids). A failed read raises; an
-        unreadable row raises only when no readable row names the report (never "no")."""
-        wanted, unreadable = rep_id.strip().casefold(), None
+        id not of the adapter's shape: the direct report endpoint's) name the report, compared as
+        `report_named_by_adapter` compares (`same_report_names`: the store's own collation through ``sql``, the engine's
+        query function, and a wider fold; BPL-033 accents)? Read newest first through `_report_rows_newest_first`, whose rows carry no id: a row naming it that is
+        not the adapter's is told by `report_named_by_adapter` having said no (an adapter row is never `ROLLED_BACK`: the
+        revert endpoint refuses its ids). A failed read raises; an unreadable row raises only when no readable row names
+        the report (never "no")."""
+        unreadable, unmatched = None, []
         for _status, outcome in dep._report_rows_newest_first(tenant_id):
             if isinstance(outcome, Exception):
                 unreadable = unreadable or outcome
                 continue
             named = outcome.get("report_name") if isinstance(outcome, dict) else None
-            if isinstance(named, str) and named.strip().casefold() == wanted:
+            if isinstance(named, str) and named.strip().casefold() == rep_id.strip().casefold():
                 return True
+            unmatched.append(named)
+        if same_report_names(rep_id, unmatched, sql):
+            return True
         if unreadable is not None:
             raise unreadable
         return False

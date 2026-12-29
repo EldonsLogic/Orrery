@@ -316,6 +316,12 @@ def test_own_words_are_kept_without_hidden_signs_addresses_and_codes(plain_host,
     assert f"“{shown}”" in say(plain_host, typed) and session(plain_host).answers["q_sector"]["quote"] == shown
 
 
+@pytest.mark.parametrize("number", ["784 1990\n1234567 1", "784-1990-123\n4567-1", "٧٨٤ ١٩٩٠\n١٢٣٤٥٦٧ ١", "784\u200b1990\n1234567\u200b1"])  # made up
+def test_own_words_are_kept_without_any_part_of_an_emirates_id(number):
+    """The chat takes it out before; whoever else calls this has it taken out here."""
+    assert sector._kept(f"A clinic, my ID is {number}\nin Dubai") == "A clinic, my ID is … in Dubai"
+
+
 @pytest.mark.parametrize("typed", ["we sell to restaurants", "a barber shop", "dental clinic", "Qatar", "do you support restaurants?"])
 def test_words_that_code_cannot_place_are_asked_again_and_never_put_under_a_choice(plain_host, typed):  # noqa: F811
     to_sector(plain_host)
@@ -389,9 +395,9 @@ def test_a_no_with_the_kind_of_business_at_another_question_waits_for_a_yes(host
     if mode == "no ai":
         host.deps.runtime.talk = None
     reply = say(host, "no, we are a small shop")
-    assert "You told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
+    assert "- Kind of business: you told me Trading: wholesale, import or distribution before, and I read Shop now" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"}
     reply = say(host, "no")
-    assert "10/35" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
+    assert "Do you have a separate finance department?" in reply and s.answers["q_sector"]["values"] == {"q_sector": "trading_distribution"} and "q_finance_department" not in s.answers
 
 
 @pytest.mark.parametrize("ai_on", [True, False])
@@ -430,10 +436,9 @@ def test_other_and_then_the_usual_settings_keeps_both(host):  # noqa: F811
     assert W["en"]["sector_other_no_words"] in reply and draft(host)[1]["notCovered"] == {"kind": "person"}
 
 
-def test_not_sure_is_asked_again_and_an_open_answer_says_that_the_list_is_missing(plain_host):  # noqa: F811
+def test_not_sure_leaves_the_question_open_and_the_plan_says_that_the_list_is_missing(plain_host):  # noqa: F811
     to_sector(plain_host)
-    for _ in range(2):
-        assert "2/35" in say(plain_host, "I'm not sure")
+    assert "3/35" in say(plain_host, "I'm not sure")
     finish(plain_host)
     body = draft(plain_host)[1]
     assert body["notCovered"] == {"kind": "unknown"} and plain_host.deps.runtime.requests.list() == []
@@ -446,7 +451,7 @@ def test_the_first_message_that_already_says_it_is_listed_and_waits_for_a_yes(ho
     ai.on(text, [("q_sector", {"q_sector": "restaurant"}, text), ("q_country", {"country": "qa"}, "in Doha")])
     say(host, "hello")
     reply = say(host, text)
-    assert "What kind of business do you run? Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
+    assert "Kind of business: Restaurant or café (you said: “We run a restaurant in Doha”)" in reply
     assert "Our plan today" not in reply  # nothing counts before the yes
     reply = say(host, "yes")
     assert reply.index("Saved.") < reply.index(FIT["en"].format(BUSINESS["restaurant"][0])) and "1/35" in reply
@@ -509,9 +514,10 @@ def test_a_plan_from_before_is_the_same_plan_and_says_that_nobody_was_asked(host
     ai.on("make it 3 branches", [("q_branches", {"branches": 3}, "3 branches")])
     say(host, "make it 3 branches")
     reply = say(host, "yes")
-    assert "2/35. What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
+    assert "What kind of business do you run?" in reply  # asked once the owner goes on with that conversation
     say(host, "wholesale")
     say(host, "usual settings")
+    say(host, W["en"]["no_number_reply"])  # Saudi Arabia, registered and no number: asked for before the plan is made
     assert draft(host)[1]["notCovered"] is None
 
 

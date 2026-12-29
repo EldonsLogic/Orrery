@@ -39,6 +39,7 @@ from change_engine.adapter.mapping import (
     entity_to_doctype,
     is_contract_mapped_entity,
     is_protected_entity,
+    mapped_child_list,
     reviewed_grant_doctype,
     rule_flags,
 )
@@ -53,7 +54,7 @@ from change_engine.guarded_apply.property_setter_engine import (
     execute_field_order_deployment,
     execute_property_setter_deployment,
 )
-from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint, same_report_names
 from change_engine.guarded_apply.rollback_engine import adapter_made
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
@@ -705,6 +706,50 @@ def unwritten_property(step: dict[str, Any], element: Any = None) -> bool:
     return isinstance(held, dict) and held.get("en") == after["en"]
 
 
+def _named_lists_only(entity_id: str, relations: Any) -> bool:
+    """True when `relations`, inline on mapped `entity_id`, is a list of only the lists the mapping names, each once
+    (`mapped_child_list`). Not a list, an entry that is not one of them, or the same list twice: False."""
+    if not isinstance(relations, list) or not all(mapped_child_list(entity_id, rel) for rel in relations):
+        return False
+    return len({rel["id"] for rel in relations}) == len(relations)
+
+
+def _split_references(step: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """BPL-033 (Q-968 point 1: the undo of a removal is built in full): the single references inline in an entity step's definition (`_one_reference`, text id and target, the
+    engine's `restrict` delete as `relation.add` writes it), and the step with only its other relations. Ids that are not
+    unique across all its relations give no references (nothing is let through)."""
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    relations = defn.get("relations") if isinstance(defn.get("relations"), list) else []
+    refs = [r for r in relations if _one_reference(r) and isinstance(r.get("id"), str) and isinstance(r.get("target"), str)
+            and r.get("onDelete", "restrict") == "restrict"]
+    ids = [r.get("id") for r in relations if isinstance(r, dict)]
+    if len(ids) != len(relations) or len(set(map(str, ids))) != len(ids):
+        return [], step
+    rest = [r for r in relations if not any(r is x for x in refs)]
+    return refs, {**step, "params": {**params, "definition": {**defn, "relations": rest}}}
+
+
+def _references_left_to_the_engine(step: dict[str, Any], element: Any) -> bool:
+    """BPL-033 (Q-968 point 1): an `entity.quarantine` of a mapped type that `unbuilt_definition_reason` refuses only for
+    single references in the record's definition (`element`, else the step's), each of which the step's own definition
+    carries too (the same id and target), so the plan's engine read of the step (`default_refusals`) covers every
+    reference the undo would re-add."""
+    if not is_contract_mapped_entity(_step_entity_id(step)):
+        return False
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    held = element if isinstance(element, dict) else params.get("definition")
+    if not isinstance(held, dict):
+        return False
+    held_refs, held_rest = _split_references({**step, "params": {**params, "definition": held}})
+    own_refs, own_rest = _split_references(step)
+    own = {(r["id"], r["target"]) for r in own_refs}
+    if not held_refs or any((r["id"], r["target"]) not in own for r in held_refs):
+        return False
+    rest = held_rest["params"]["definition"]
+    return unbuilt_definition_reason(own_rest, rest) is None and unbuilt_definition_reason(own_rest) is None
+
+
 def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     """BPL-033: `unsupported_value_type` when the step asks for something this backend would not build, so it is refused
     rather than applied in part with the rest ignored in silence. None when the backend builds all of it. A step that
@@ -713,8 +758,10 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
 
     - `entity.add` of an entity with no contract mapping that carries inline relations: the backend creates that type
       itself and no adapter creates inline relations (engine-adapter.md 9.4 item 4), so nothing would hold them. (A 0.4.0
-      `relation.add` of a child table is refused too, below: this backend builds no child table yet.) On a mapped built-in
-      type they stay as they were; that case is still open (BPL-033 slice 2).
+      `relation.add` of a child table is refused too, below: this backend builds no child table yet.)
+    - `entity.add` of a mapped built-in type whose inline relations are anything but the lists the mapping names, each
+      once (`_named_lists_only`): the engine type already holds those, and nothing would hold any other (a list the
+      mapping does not name: Q-968 point 2; a single reference or anything else: point 1, no engine field is made).
     - `entity.add` (mapped or not) or `field.add` with a field type the backend has no engine type for (for example
       `attachment`): the field would be dropped, or written as a plain text field.
     - `relation.add` that is not a single reference: it is written as one Link field, which holds neither a child table,
@@ -727,6 +774,10 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     - `field.quarantine` of a field, or `entity.quarantine` of a mapped entity with a field, whose type has no engine type (the
       record's `element` when given, else the step's definition): an older site answered applied to `/type` =
       `attachment`; its undo would re-add a field this backend refuses, so a later failing step would lock the site.
+      The same for `entity.quarantine` of a mapped entity that holds inline relations other than the named lists (an older
+      site answered applied to them): its undo, that `entity.add`, is refused above. A single reference the engine holds
+      as this adapter placed it (`relation.add` wrote it) is let through by `_refuse_unbuilt` and, for the plan, by
+      `FrappeRuntimeBackend.unbuilt_reason` and `default_refusals`.
     - `report.upsert` with no `entity`: there is no document type to put it on (the report's metric is not bound).
     - `entity.add` whose `fields` is not a list of objects (slice 3): the objects in it were built and the rest dropped."""
     if not isinstance(step, dict):
@@ -742,6 +793,8 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
         entity_id = _step_entity_id(step)
         if relations and not is_contract_mapped_entity(entity_id):
             return "unsupported_value_type"
+        if relations and not _named_lists_only(entity_id, relations):
+            return "unsupported_value_type"  # Q-968 point 2 (a list the mapping does not name), point 1 (anything else)
         if any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
             return "unsupported_value_type"
     elif kind == "field.add":
@@ -767,6 +820,9 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
         fields = [held] if kind == "field.quarantine" else (held.get("fields") if isinstance(held, dict) else None)
         if isinstance(fields, list) and any(isinstance(fld, dict) and not _engine_field_type_known(fld) for fld in fields):
             return "unsupported_value_type"
+        if kind == "entity.quarantine" and isinstance(held, dict) and held.get("relations") and not _named_lists_only(
+                _step_entity_id(step), held["relations"]):
+            return "unsupported_value_type"  # its undo would carry a refused relation (Q-968 points 1, 2)
     elif kind == "report.upsert":
         if not defn.get("entity") or not isinstance(defn.get("entity"), str):  # fix round 1 (L3): a list as the plan
             return "unsupported_value_type"
@@ -782,7 +838,7 @@ NOT_WRITTEN_SETTINGS: dict[str, str] = {
     "arabic_label": "Only the English name is written to your business system; the Arabic name is kept in the plan only.",
     "choice_labels": "The choices of this list are written by their values; their names are kept in the plan only.",
     "entity_details": "This detail of the record type is kept in the plan only; it is not written to your business system yet.",
-    "inline_relations": "The links listed inside this record type are not made by this change.",
+    "inline_relations": "The lists and links named inside this record type are the ones your business system already holds; this change does not make them again, and their settings here are kept in the plan only.",
     "report_details": "This detail of the report is kept in the plan only; in your business system the report is a plain list.",
     "report_filters": "Nothing applies this report's filters yet; the report opens without them.",
     "location_no_record": "Branches and departments are kept in the plan only; your business system holds no record of them yet.",
@@ -888,7 +944,7 @@ def not_written_settings(step: Any) -> list[tuple[str, str, str]]:
     elif kind == "entity.add":
         notes += [(where, "/" + k, "entity_details") for k in ("kind", "labels", "pluralLabels", "numbering", "components",
                                                                 "workflow") if k in defn]
-        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):
+        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):  # named lists (Q-968 point 2), held links
             notes.append((where, "/relations", "inline_relations"))
         for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
             if isinstance(fld, dict):
@@ -2020,21 +2076,34 @@ class FrappeRuntimeBackend:
 
     @staticmethod
     def unbuilt_reason(step: dict[str, Any], element: Any = None) -> str | None:
-        """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None."""
-        return unbuilt_definition_reason(step, element)
+        """The plan reason for a step this backend would only half build (`unbuilt_definition_reason`), or None. One
+        exception (Q-968 point 1, the undo is built in full): an `entity.quarantine` of a mapped type whose only refused relations are single references, each
+        also in the step's own definition, is judged on the engine instead, by `default_refusals` (the plan's one read of
+        the engine per step list): its undo re-adds the record's definition, which `_refuse_unbuilt` lets through only
+        while the engine holds every such reference (`_held_references_only`)."""
+        reason = unbuilt_definition_reason(step, element)
+        if reason and step.get("kind") == "entity.quarantine" and _references_left_to_the_engine(step, element):
+            return None
+        return reason
 
-    def _refuse_unbuilt(self, f: Any, step: dict[str, Any]) -> None:
+    def _refuse_unbuilt(self, f: Any, step: dict[str, Any], tenant_id: str | None = None) -> None:
         """Refuse a step `unbuilt_definition_reason` names, unless it only puts back what the engine still holds (Eldon's
         change 1 on #917; an undo or a rollback re-adds what a removal took away, on a site built before these refusals
         or on a new one). Read on the engine, never taken from the step, and never wider than that element:
         - `entity.add` of an entity with no contract mapping, when its type is on the engine and this adapter owns it (a
           type an earlier step of the same plan would make is not on the engine yet): `_add_entity` then writes nothing;
+        - `entity.add` or `entity.quarantine` of a mapped type whose only refused relations are single references the
+          engine holds now as this adapter placed them (`_held_references_only`; needs `tenant_id`): the undo of a
+          removal, or the removal whose undo that is. `_add_entity` writes nothing for a relation;
         - `report.upsert` with no entity, when that report is on the engine, disabled, on the type a report with no
           entity was put on before (`_restorable_report`): execute then only enables it, never deploys it.
         Anything else, a replace among them, stays refused."""
         if not unbuilt_definition_reason(step):
             return
         kind = step.get("kind")
+        if kind in ("entity.add", "entity.quarantine") and tenant_id is not None and self._held_references_only(
+                f, tenant_id, step):
+            return
         if kind == "entity.add":
             entity_id = _step_entity_id(step)
             doctype = entity_to_doctype(entity_id)
@@ -2045,6 +2114,31 @@ class FrappeRuntimeBackend:
         elif kind == "field.set_property" and self._holds_refused_value(f, step):
             return
         raise self._refuse("unsupported_value_type")
+
+    def _held_references_only(self, f: Any, tenant_id: str, step: dict[str, Any]) -> bool:
+        """BPL-033 (Q-968 point 2 keeps every list the mapping does not name refused): True when the step is an `entity.add`
+        or `entity.quarantine` of a mapped type, its definition with its single references left out is one this backend
+        builds in full (`unbuilt_definition_reason`), and every such reference, each id once, is a field the engine holds
+        NOW: a visible Link to the type of its `target`, placed by this adapter (`_adapter_placed`; `relation.add` wrote
+        it). Read on the engine, never taken from the step. Anything else, a field placed by hand or hidden among them, is
+        False. Read-only; a failed read raises."""
+        refs, rest = _split_references(step)
+        entity_id = _step_entity_id(step)
+        if not refs or not is_contract_mapped_entity(entity_id) or unbuilt_definition_reason(rest) is not None:
+            return False
+        doctype = entity_to_doctype(entity_id)
+        if not self._doctype_exists(f, doctype):
+            return False
+        meta = f.get_meta(doctype)
+        for rel in refs:
+            fieldname = _sanitize_custom_fieldname(rel["id"])
+            held = meta.get_field(fieldname)
+            if (held is None or getattr(held, "fieldtype", None) != "Link"
+                    or getattr(held, "options", None) != entity_to_doctype(rel["target"])
+                    or int(getattr(held, "hidden", 0) or 0)  # `_add_entity` would not show it again
+                    or not self._adapter_placed(f, tenant_id, doctype, fieldname)):
+                return False
+        return True
 
     # The Blueprint types whose engine field `_to_frappe_field_def` makes from the type alone (no options to compare).
     _HELD_TYPE_CHECK = frozenset(BLUEPRINT_TO_FRAPPE_FIELDTYPE) - {"select", "link"}
@@ -2177,7 +2271,7 @@ class FrappeRuntimeBackend:
                     return None
                 if dep.report_named_by_adapter(tenant_id, rep_id) is not False:
                     return "report_changed"
-                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id) else None
+                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id, f.db.sql) else None
             if not self._report_ours(f, tenant_id, row):
                 return "protected_subject"
             differs = dep.report_differs_from_last_write(tenant_id, row)
@@ -2190,21 +2284,25 @@ class FrappeRuntimeBackend:
         return "report_changed" if differs is True else "report_unverifiable"
 
     @staticmethod
-    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str) -> bool:
+    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str, sql: Any) -> bool:
         """#1115 M2: does an `APPLIED` or `ROLLED_BACK` report deployment of this site that the adapter did not make (an
-        id not of the adapter's shape: the direct report endpoint's) name the report, compared with letter case and outer
-        spaces folded as `report_named_by_adapter` compares? Read newest first through `_report_rows_newest_first`, whose
-        rows carry no id: a row naming it that is not the adapter's is told by `report_named_by_adapter` having said no
-        (an adapter row is never `ROLLED_BACK`: the revert endpoint refuses its ids). A failed read raises; an
-        unreadable row raises only when no readable row names the report (never "no")."""
-        wanted, unreadable = rep_id.strip().casefold(), None
+        id not of the adapter's shape: the direct report endpoint's) name the report, compared as
+        `report_named_by_adapter` compares (`same_report_names`: the store's own collation through ``sql``, the engine's
+        query function, and a wider fold; BPL-033 accents)? Read newest first through `_report_rows_newest_first`, whose rows carry no id: a row naming it that is
+        not the adapter's is told by `report_named_by_adapter` having said no (an adapter row is never `ROLLED_BACK`: the
+        revert endpoint refuses its ids). A failed read raises; an unreadable row raises only when no readable row names
+        the report (never "no")."""
+        unreadable, unmatched = None, []
         for _status, outcome in dep._report_rows_newest_first(tenant_id):
             if isinstance(outcome, Exception):
                 unreadable = unreadable or outcome
                 continue
             named = outcome.get("report_name") if isinstance(outcome, dict) else None
-            if isinstance(named, str) and named.strip().casefold() == wanted:
+            if isinstance(named, str) and named.strip().casefold() == rep_id.strip().casefold():
                 return True
+            unmatched.append(named)
+        if same_report_names(rep_id, unmatched, sql):
+            return True
         if unreadable is not None:
             raise unreadable
         return False
@@ -2611,12 +2709,12 @@ class FrappeRuntimeBackend:
                 if kind == "entity.add":
                     entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                     self._refuse_protected_entity(entity_id)
-                    self._refuse_unbuilt(f, step)
+                    self._refuse_unbuilt(f, step, tenant_id)
                     doctype = entity_to_doctype(entity_id)
                     self._add_entity(f, dep, tenant_id, entity_id, doctype, params.get("definition") or {})
 
                 elif kind == "entity.quarantine":
-                    self._refuse_unbuilt(f, step)  # BPL-033 slice 2: a field with no engine type, before any write
+                    self._refuse_unbuilt(f, step, tenant_id)  # BPL-033 slice 2: before any write
                     entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                     if is_contract_mapped_entity(entity_id):
                         self._quarantine_entity_fields(f, dep, tenant_id, entity_to_doctype(entity_id))
@@ -3221,9 +3319,27 @@ class FrappeRuntimeBackend:
         return refused
 
     def default_refusals(self, tenant_id: str, steps: list[Any], inverse: list[Any] | None = None) -> set[int]:
-        """The plan's read of `_default_refusals`, on the engine. Read-only."""
+        """The plan's read of `_default_refusals`, on the engine. Read-only. Also (BPL-033, Q-968 point 1) every
+        `entity.quarantine` the plan left to the engine (`unbuilt_reason`) whose references the engine does not hold as
+        this adapter placed them (`_held_references_only`): its undo would be refused, so a later failing step would lock
+        the site. And one whose reference an earlier `relation.quarantine` of the list hides: execute reads the step's
+        definition on the engine as that step leaves it and refuses it (`_refuse_unbuilt`), so the plan refuses it too
+        rather than promise what apply refuses."""
         with self._site_session(tenant_id) as (f, _):
-            return self._default_refusals(f, steps, inverse)
+            refused = self._default_refusals(f, steps, inverse)
+            hidden: set[tuple[str, str]] = set()
+            for i, step in enumerate(steps):
+                if not isinstance(step, dict):
+                    continue
+                if step.get("kind") == "relation.quarantine":
+                    hidden.add(self._step_field(step))
+                if step.get("kind") != "entity.quarantine" or not unbuilt_definition_reason(step):
+                    continue
+                doctype = entity_to_doctype(_step_entity_id(step))
+                if not self._held_references_only(f, tenant_id, step) or any(
+                        (doctype, _sanitize_custom_fieldname(rel["id"])) in hidden for rel in _split_references(step)[0]):
+                    refused.add(i)
+            return refused
 
     def check_ready(self, tenant_id: str, steps: list[dict[str, Any]]) -> None:
         """Read-only readiness check before the first step of an apply or rollback (BPL-033, contract 5.6.1).
@@ -3251,7 +3367,7 @@ class FrappeRuntimeBackend:
                     self._field_order_plan(f, tenant_id, step, made)  # slice 5 B: a person's order, before step 1
                     continue
                 if step.get("kind") not in ("entity.add", "field.add", "relation.add"):  # those: `_check_entity_refusals`
-                    self._refuse_unbuilt(f, step)  # BPL-033: every other kind, read on the engine before the first step
+                    self._refuse_unbuilt(f, step, tenant_id)  # BPL-033: every other kind, read on the engine first
                     self._refuse_unheld_relation(f, step)
                     self._refuse_unplaced_field(f, tenant_id, step, made)  # slice 2: set_property on a field not ours
                     if self._step_field(step) not in made:
@@ -3340,7 +3456,7 @@ class FrappeRuntimeBackend:
             if kind == "entity.add":
                 entity_id = str(subject.get("id") or (segs[1] if len(segs) > 1 else "entity"))
                 self._refuse_protected_entity(entity_id)
-                self._refuse_unbuilt(f, step)
+                self._refuse_unbuilt(f, step, tenant_id)
                 self._check_entity_add(f, entity_id, entity_to_doctype(entity_id), params.get("definition") or {}, made_types, made)
                 continue
             parents = subject.get("parents") or []

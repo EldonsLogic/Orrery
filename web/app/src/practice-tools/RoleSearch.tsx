@@ -92,6 +92,7 @@ export function RoleSearch() {
     setAnswer(null); // the old role's results must not stand under the new one
     void run(word, text);
   };
+  const next = roles[(roles.findIndex((r) => r.role === role) + 1) % roles.length];
   return (
     <div className={practice.page}>
       <header className={practice.head}>
@@ -119,6 +120,7 @@ export function RoleSearch() {
           }}
         />
       )}
+      {next && next.role !== role ? <Button onClick={() => as(next.role)}>{t('as', { role: inLocale(next.label, locale) })}</Button> : null}
     </div>
   );
 }

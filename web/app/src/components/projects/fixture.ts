@@ -81,12 +81,12 @@ export const projectsFixture: ProjectsData = {
     { id: 'PRJ-002', name: { en: 'Online catalogue', ar: 'الكتالوج الإلكتروني' } },
   ],
   tasks: [
-    task('TSK-001', 'PRJ-001', 'done', 'Measure the site', 'قياس الموقع', '2026-03-01', '2026-03-03'),
-    task('TSK-002', 'PRJ-001', 'client_review', 'Approve the floor plan', 'اعتماد المخطط', '2026-03-04', '2026-03-09', ['TSK-001']),
-    task('TSK-003', 'PRJ-001', 'in_progress', 'Order shelving', 'طلب الأرفف', '2026-03-10', '2026-03-17', ['TSK-002']),
-    task('TSK-004', 'PRJ-001', 'to_do', 'Install lighting', 'تركيب الإنارة', '2026-03-18', '2026-03-24', ['TSK-003']),
-    task('TSK-005', 'PRJ-002', 'in_progress', 'Photograph products', 'تصوير المنتجات', '2026-03-08', '2026-03-12'),
-    task('TSK-006', 'PRJ-002', 'to_do', 'Write product descriptions', 'كتابة أوصاف المنتجات', '2026-03-15', '2026-03-26', ['TSK-005']),
+    task('TSK-001', 'PRJ-001', 'done', 'Measure the site', 'قياس الموقع', '2026-12-01', '2026-12-03'),
+    task('TSK-002', 'PRJ-001', 'client_review', 'Approve the floor plan', 'اعتماد المخطط', '2026-12-04', '2026-12-09', ['TSK-001']),
+    task('TSK-003', 'PRJ-001', 'in_progress', 'Order shelving', 'طلب الأرفف', '2026-12-10', '2026-12-17', ['TSK-002']),
+    task('TSK-004', 'PRJ-001', 'to_do', 'Install lighting', 'تركيب الإنارة', '2026-12-18', '2026-12-24', ['TSK-003']),
+    task('TSK-005', 'PRJ-002', 'in_progress', 'Photograph products', 'تصوير المنتجات', '2026-12-08', '2026-12-12'),
+    task('TSK-006', 'PRJ-002', 'to_do', 'Write product descriptions', 'كتابة أوصاف المنتجات', '2026-12-15', '2026-12-26', ['TSK-005']),
     task('TSK-007', 'PRJ-002', 'to_do', 'Collect feedback', 'جمع الملاحظات'),
   ],
 };

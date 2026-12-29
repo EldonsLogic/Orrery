@@ -98,7 +98,6 @@ const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], [
 
 beforeEach(() => {
   pages.group = 'practice';
-  pages.extra = [];
   pages.missing = [];
   pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
@@ -209,12 +208,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
-    pages.missing = ['/notifications/'];
+    pages.missing = ['/notifications/', '/ask/'];
     await mount(<HomeView />, locale);
-    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/']));
-    expect(links()).not.toContain('/notifications/');
+    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/', '/reminders/']));
+    for (const page of pages.missing) expect(links()).not.toContain(page);
     pages.missing = [];
-    pages.extra = ['/ask/'];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);

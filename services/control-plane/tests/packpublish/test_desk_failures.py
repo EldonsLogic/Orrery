@@ -409,7 +409,7 @@ def test_two_sign_offs_at_once_keep_the_first_and_refuse_the_second(w):
 CHANGES = {
     "draft": (lambda w: w.save(seq=w.row().seq, edits=[]), {"sign_off": "PP-025", "publish": "PP-012"}),
     "caller_disabled": (lambda w: w.set_staff(FDR, active=False), "PP-017"),
-    "caller_session_ended": (lambda w: w.idn.revoke_staff_sessions(FDR), "PP-017"),
+    "caller_session_ended": (lambda w: w.idn.revoke_staff_sessions(w.claims(FDR), FDR), "PP-017"),
     "caller_off_roster": (lambda w: w.trusted.founders.pop(FDR), "PP-017"),
     "same_person": (lambda w: w.link(FDR, ACC), "PP-011"),
 }

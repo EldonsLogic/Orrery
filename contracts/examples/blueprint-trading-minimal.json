@@ -102,11 +102,21 @@
           "computed": { "function": "core.sales.order_total", "inputs": ["subtotal", "vat_amount"] } }
       ],
       "relations": [
-        { "id": "lines", "target": "item", "cardinality": "many", "kind": "child_table", "required": true, "labels": { "ar": "بنود الطلب", "en": "Order lines" } }
+        { "id": "lines", "target": "sales_order_line", "cardinality": "many", "kind": "child_table", "required": true, "labels": { "ar": "بنود الطلب", "en": "Order lines" } }
       ],
       "components": [{ "component": "core.sales_order", "mode": "implements" }],
       "workflow": "sales_order_flow",
       "numbering": { "prefix": "SO-", "padding": 5, "resetPerFiscalYear": true },
+      "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
+    },
+    {
+      "id": "sales_order_line",
+      "labels": { "ar": "بند أمر البيع", "en": "Order line" },
+      "kind": "child",
+      "fields": [
+        { "id": "item", "type": "link", "target": "item", "required": true, "labels": { "ar": "الصنف", "en": "Item" } },
+        { "id": "quantity", "type": "decimal", "precision": 3, "required": true, "labels": { "ar": "الكمية", "en": "Quantity" } }
+      ],
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
     },
     {

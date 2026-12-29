@@ -10,7 +10,7 @@ from .errors import IdentityError
 from .models import OPEN_TENANT, Channel, Invite, Membership, Realm
 from .policy import has_invite_permission, resolve_permissions
 from .service import IdentityService, secret_hash
-from .tokens import AccessClaims
+from .tokens import AccessClaims, own_tenant
 
 DEFAULT_INVITE_TTL = 72 * 3600
 MAX_INVITE_TTL = 7 * 24 * 3600
@@ -25,7 +25,7 @@ class InviteService:
         """Return the invite secret (send it over `channel`; never log it)."""
         subject = getattr(caller, "subject", None)
         kind = getattr(channel, "kind", "")
-        with self.idn.decision("invite.create", Realm.CUSTOMER, subject, tenant_id,
+        with self.idn.decision("invite.create", Realm.CUSTOMER, subject, own_tenant(caller),
                                kind if kind in CHANNEL_KINDS else ""):
             self.idn.caller_roles(caller, tenant_id)  # verified, active, current session
             perms = resolve_permissions(self.idn.roles, tenant_id, caller.subject)

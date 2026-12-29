@@ -47,13 +47,13 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .compare import LocalSnapshot, compare_snapshot
 from .constants import (
-    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INSTANCE_ID_MAX_BYTES,
+    CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, INSTANCE_ID_MAX_BYTES, INTEGRITY_CHECK,
     KEY_ROTATION_NEW_KEY_FIELD, LATE_FILE_NAME, LOCK_SUFFIX, MALFORMED_PLACEHOLDER, MISSING_PAGE_ID_CHARS,
     MISSING_PAGE_IDS, STOP_MARKER_INFIX,
 )
 from .crypto import KeyProvider, KeyRing, KeyUnavailable, canonical_body, chain_next, key_id_ok
 from .errors import MainFileUnseen, StartInterrupted, sqlite_primary
-from .file_guard import look_all
+from .file_guard import files_digest, look_all
 from .late import _holds, _same_row
 from .late_start import LateCheck, LateRefused, _take_late_lock, _tenant_view, check_late_file
 from .recovery import _check_record_binding, _Fail, check_open_row_binding, check_open_row_mac
@@ -111,6 +111,9 @@ class DrainReport:
     late_tail: str = ""  # the late -wal, the same words; "" if the late file was not read (slice 5)
     late_limit: str = ""  # reached (rows at or over the 7.4 bound) or not_reached; "" if the late file was not read
     store: str = ""  # the 4.7 comparison: agrees, no_store_checkpoint, mismatch_now, marker or not_compared
+    instance_id: str = ""  # slice 7: which files this report is about, for the destroy (7.4 step 3)
+    stream: str = ""
+    files: str = ""  # `file_guard.files_digest` under the drain's locks after its reads; "" if it could not be taken
 
     def summary(self) -> str:
         handed = ", ".join(f"{self.handed[k]} {k}" for k in ("record", "late", "unknown", "evidence"))
@@ -179,6 +182,9 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
                                      f"{len(items)}: {type(exc).__name__}"
                     break
                 report.handed[item.kind] += 1
+            report.instance_id, report.stream = instance_id, stream
+            with contextlib.suppress(OSError):  # no digest: a destroy refuses this report
+                report.files = files_digest(path, _late_path(path) if stream == "tenant" else None)
             with contextlib.suppress(Exception):  # 6.8: the missing intents go to the platform stream (bounded)
                 told(outcome="stopped" if report.stopped else "finished",
                      **{f"handed_{k}": n for k, n in report.handed.items()}, held_back=sum(report.held_back.values()),
@@ -198,6 +204,10 @@ def drain(directory: str | os.PathLike[str], *, stream: str, instance_id: str, c
         with contextlib.suppress(Exception):
             told(outcome="failed", reason=type(exc).__name__)
         raise
+
+
+def _late_path(path: str) -> str:
+    return os.path.join(os.path.dirname(path), LATE_FILE_NAME)
 
 
 def _instance_ok(instance_id: Any) -> bool:
@@ -388,7 +398,7 @@ def _read_tenant(path: str, instance_id: str, report: DrainReport) -> tuple[tupl
                              if not scratch.tenant_wal_commit else ("ends_at_commit", ""))
         if note:
             report.notes.append(note)
-        if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
+        if conn.execute(INTEGRITY_CHECK).fetchall() != [(b"ok",)]:  # #1145 round 3: an index could hide open rows
             raise DrainRefused("drain_file_corrupt")
         schema = {tuple(v.decode() if isinstance(v, bytes) else v for v in row) for row in conn.execute(SCHEMA_SQL)}
         if schema != expected_schema():
@@ -401,8 +411,8 @@ def _read_tenant(path: str, instance_id: str, report: DrainReport) -> tuple[tupl
         records = conn.execute("SELECT seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body FROM records "
                                "ORDER BY seq").fetchall()
         open_rows = conn.execute("SELECT audit_id, seq, tenant_id, key_id, chain, intent_body, reserved_units, row_mac "
-                                 "FROM open_intents ORDER BY seq").fetchall()
-        used = {_text(k) for (k,) in conn.execute("SELECT key_id FROM used_keys")} - {None}
+                                 "FROM open_intents NOT INDEXED ORDER BY seq").fetchall()  # the table, never an index
+        used = {_text(k) for (k,) in conn.execute("SELECT key_id FROM used_keys NOT INDEXED")} - {None}
     except UnicodeDecodeError:
         raise DrainRefused("drain_file_schema") from None
     finally:

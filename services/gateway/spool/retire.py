@@ -21,7 +21,10 @@ late file with no row (`late_file_empty`) (#1145 round 5); a `.lock` that is not
 one of its own (a `.destroyed.<id>` name counts as the marker only with the marker's content,
 `file_guard.tombstone_at`); any error. What it cannot see is in README condition 21: a copy under another name, a copy
 beside an attached instance's files (never listed), `usage` rows, rows already off the disk (a cut `-wal`), a file
-rewritten whole and consistent, and what only a key shows (a row's key or tenant changed with its body and index).
+whole and consistent that lost its newest rows (rewritten through SQLite, or an older copy put back, also in a detached
+folder: the probe asks no store), and what only a key shows (a row's tenant changed with its body, index and `usage`
+while the key it names is not loaded, without an instance and under a running `key_missing` instance alike). An
+attached instance's files are checked one after the other, each read whole (cost in `_check_whole`).
 
 Our readings, provisional (P), where the spec is silent (README condition 21): a `.corrupt` file is never counted (7.3
 keeps it for forensics; the probe cannot tell its rows), so the keys it names wait; the rows are counted whether or not

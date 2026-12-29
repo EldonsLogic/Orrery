@@ -218,15 +218,23 @@ class ReadCalls:
           (7.3); else the probe is refused (4.5: refuse; alert). Index damage that step 4 reads through (the open rows
           by `seq`) fails it closed above, and which damage `quick_check` sees depends on the SQLite version (3.50.4
           counts an index's entries, 3.45.1 does not), so only damage that both pass refuses without a stop.
-        It reads the whole file, the start's step 4 again: a full tenant file of 65,536 rows took 5.2 to 5.6 s and
-        about 600 MiB more peak memory here (SQLite 3.45.1 and 3.50.4), and pure Python, so the instance's other threads
-        waited up to 80 to 230 ms at a time. It runs on the read connection, never under the writer lock: the other
-        reads and `truncate_wal` wait for `_read_lock` (and `apply_ack` while a `truncate_wal` waits, which holds
-        `stream_guard`); the open read keeps the `-wal` from being reset, and its size counts in the 5.3 cap. What it
-        cannot see: a file rewritten whole and consistent (rows, checkpoint and `usage` together, as SQLite writes
-        them). For its newest rows cut with the checkpoint moved back, the 4.7 comparison with the store tells only if
-        the store was told of them; an open row whose intent is pruned, deleted with its `usage` units, only the
-        store's open-intent list of 4.4 step 7 (the next start)."""
+        It reads the whole file, the start's step 4 again. The numbers are measurements, not a limit: a full tenant
+        file of 65,536 rows with plain bodies took about 5.5 s (5.2 to 5.6 s) and about 600 MiB more peak memory here
+        (SQLite 3.45.1 and 3.50.4); a review measured 7.0 s and 1.43 GiB more for 40,000 rows with long role lists
+        (SQLite 3.45.1). No memory limit for the gateway is stated in the repository yet: it must be set with this
+        check in mind. It is pure Python, so the instance's other threads waited up to 80 to 230 ms at a time; writers
+        take no lock for it. It runs on the read connection, never under the writer lock: the other reads and
+        `truncate_wal` wait for `_read_lock` (and `apply_ack` while a `truncate_wal` waits, which holds
+        `stream_guard`); the open read keeps the `-wal` from being reset, and its size counts in the 5.3 cap.
+        What it cannot see: a file that is whole and consistent but lost its newest rows reads as if those rows never
+        existed, whether rewritten through SQLite (rows, checkpoint and `usage` together) or an older copy written over
+        the file in place with its `-wal` empty, any number of rows back. Nothing here asks the store: the 4.7
+        comparison (the next start, the drain) tells only if the store was told of the lost rows; an open row whose
+        intent is pruned, deleted with its `usage` units, only the store's open-intent list of 4.4 step 7 (the next
+        start); else not caught. Under `key_missing`, a row naming a key that is not loaded, whose tenant was changed
+        in its column, body, index and `usage` units together, passes: no chain is checked under that key, so only its
+        chain tells, once the key loads (a start's step 4, or the drain where it loads). A key id changed on one row
+        fails the key sequence."""
         result = verify_file(conn, _LoadedKeys(self._ring), self.instance_id, self.stream)
         if result.status == VERIFY_FAILED:
             raise _Fail(result.reason)

@@ -94,6 +94,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
           </Button>
         </Alert>
       );
+    if (load.requests.length === 0) return <p role="status">{t('list.none')}</p>;
     const requests = port.sample ? inLanguage(load.requests, locale) : load.requests;
     const counts = countByStatus(requests);
     const rows = filterByStatus(requests, status);

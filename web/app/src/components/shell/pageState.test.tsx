@@ -34,7 +34,9 @@ import { LiveBlueprint } from '../blueprint/LiveBlueprint';
 import { BlueprintView } from '../blueprint/BlueprintView';
 import { ChatView } from '../chat/ChatView';
 import { AuditGate } from '../console/AuditGate';
+import { AuditViewer } from '../console/AuditViewer';
 import { ConsoleShell } from '../console/ConsoleShell';
+import { GrantsScreen } from '../console/GrantsScreen';
 import { CrmScreen } from '../crm/CrmScreens';
 import { EmailScreen } from '../email-builder/EmailScreens';
 import { InboxScreen } from '../inbox/InboxScreens';
@@ -147,12 +149,12 @@ describe('screens that stand in for a page once an answer came (QA-014)', () => 
   it('the console pages keep their title while the view is being recorded, and when it was not or the person may not look', async () => {
     const claims = { realm: 'staff' as const, staffId: 'staff-fixture-1', roles: ['owner'], mfaSatisfied: true, sessionVersion: 1 };
     const c = messages.en.console;
-    for (const [screen, title] of [[<TenantList key="t" />, c.tenants.title], [<PackPublishScreen key="p" />, c.packs.title]] as const) {
+    for (const [screen, title] of [[<TenantList key="t" />, c.tenants.title], [<GrantsScreen key="g" />, c.grants.title], [<AuditViewer key="a" />, c.audit.title], [<PackPublishScreen key="p" />, c.packs.title]] as const) {
       for (const [mark, view] of [['loading', () => new Promise<never>(() => {})], ['error', async () => { throw new Error('x'); }]] as const) {
         const port = { ...placeholderPort, auditView: view };
         const host = await drawn(<ConsoleProvider claims={claims} currentSessionVersion={1} port={port} now={FIXTURE_NOW}>{screen}</ConsoleProvider>);
         expect([marksOf(host), [...host.querySelectorAll('h1')].map((h) => h.textContent)]).toEqual([[mark], [title]]);
-        expect(host.querySelector('table, li')).toBeNull(); // the title only, no data
+        expect(host.querySelector('table, li, form, select')).toBeNull(); // the title only, no data
       }
     }
     const host = await drawn(<ConsoleProvider claims={{ ...claims, roles: ['support'] }} currentSessionVersion={1} assumeAudited now={FIXTURE_NOW}><PackPublishScreen /></ConsoleProvider>);

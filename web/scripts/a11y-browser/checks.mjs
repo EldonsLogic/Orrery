@@ -39,7 +39,7 @@ export async function keyboard(page, { skipLink }) {
 /** The first Tab is the skip link, and using it moves focus into the main area. Call on a freshly loaded page. */
 async function skip(page) {
   if (!(await page.evaluate('qa014.repeatedBlock()'))) return [];
-  await page.evaluate('history.replaceState(null, "", location.pathname); document.activeElement?.blur(); document.querySelectorAll("[data-qa014-seen]").forEach((e) => { e.removeAttribute("data-qa014-seen"); e.removeAttribute("data-qa014-first"); }); window.getSelection().removeAllRanges(); document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex"); scrollTo(0, 0)');
+  await page.evaluate('history.replaceState(null, "", location.pathname + location.search); document.activeElement?.blur(); document.querySelectorAll("[data-qa014-seen]").forEach((e) => { e.removeAttribute("data-qa014-seen"); e.removeAttribute("data-qa014-first"); }); window.getSelection().removeAllRanges(); document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex"); scrollTo(0, 0)');
   await page.press('Tab');
   const first = await page.evaluate('({ main: document.activeElement?.getAttribute("href") === "#main" && document.querySelectorAll("#main").length === 1, who: qa014.describe(document.activeElement) })');
   if (!first.main) return [`skip link: the first Tab stop is ${first.who}, not a link to the one #main`];

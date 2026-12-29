@@ -11,10 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { launch, openPage, serve, staticHandler } from './cdp.mjs';
 import { axe, keyboard, openers, reflow, screen } from './checks.mjs';
 import { control } from './control.mjs';
+import { demoAnswers, RECORD_PAGES } from './demo-answers.mjs';
 import { dialog, FLOWS } from './flows.mjs';
 import { NOT_CHECKED, OPEN } from './open.mjs';
 import { part, runParts } from './parts.mjs';
-import { exitCode, languageFindings, missingPages, notCheckedFindings, staleEntries } from './verdict.mjs';
+import { exitCode, languageFindings, missingPages, notCheckedFindings, staleEntries, summary } from './verdict.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
@@ -23,6 +24,8 @@ const ZOOMED = { width: 320, height: 256 }; // 1280 x 1024 at 400 %
 const PHONE = { width: 360, height: 640 }; // a small phone: what sticks to the foot can cover a whole field (A-35)
 const RAIL = { width: 853, height: 533 }; // 1280 x 800 at 150 %: the side navigation is a rail there
 const RAIL_PAGES = ['/home/', '/records/customer/', '/departments/accounting/'];
+// Pages the product has too, which look different in the demo: they read the plan and the practice company.
+const DEMO_FORMS = ['/home/', '/chat/', '/blueprint/', '/approval/', '/reports/', '/departments/sales/'];
 const LOCALES = ['en', 'ar'];
 
 /** One exported page for each route: ids (digits, or a segment below a dynamic folder) collapse into one. */
@@ -72,21 +75,13 @@ const TARGETS = {
     if (built.has('/404/')) pages.push(built.get('/404/'));
     const missing = own.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route);
     missingPages('app', pages, built.has('/404/') ? missing : [...missing, '/404/']);
+    missingPages('the demo', demoPages, DEMO_FORMS.filter((path) => !existsSync(join(web, 'app/out-demo', path, 'index.html'))));
+    demoPages.push(...DEMO_FORMS, ...RECORD_PAGES.map((query) => `/records/${query}`));
     const server = await serve(staticHandler(join(web, 'app/out')));
-    // Every demo page asks the demo's server for a session before it draws anything. This says "signed in" and serves the
-    // answers that the web tests keep (real output of the service), so those pages and the ones that need no data are
-    // checked for real. The sign-in page itself gets no answer.
-    const sample = (file) => JSON.parse(readFileSync(join(web, 'app/src', file), 'utf8'));
-    const planPages = sample('practice-tools/answers.fixture.json');
-    const answers = {
-      '/v1/demo/tools': planPages.tools,
-      '/v1/demo/accountant': planPages.accountant,
-      '/v1/demo/search': planPages.search.owner,
-      '/v1/demo/reminders': sample('components/practice/ReminderCard.fixture.json').drafts,
-    };
+    // The demo pages ask the demo's server for what they show; demo-answers.mjs says what it would answer.
     const demoFiles = staticHandler(join(web, 'app/out-demo'));
-    const demoServer = await serve((path, request) =>
-      path === '/v1/demo/session' && !request.headers.get('referer')?.endsWith('/demo/') ? Response.json({ signedIn: true }) : answers[path] ? Response.json(answers[path]) : demoFiles(path));
+    const answer = demoAnswers(join(web, 'app/src'));
+    const demoServer = await serve((path, request) => answer(path, request) ?? demoFiles(path));
     const visits = LOCALES.flatMap((locale) => {
       const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true, phone: true };
       return [
@@ -249,7 +244,5 @@ try {
 } finally {
   await browser.close();
 }
-console.log(`\n${pages} pages showed their content and were checked, ${failures} findings, ${known} lines listed as open in open.mjs.`);
-console.log(`${skipped} pages listed as NOT checked, ${unshown} did not show their content.`);
-console.log(`axe could not decide ${unsure} elements (text over pictures or gradients, mostly); a person looks at those.`);
+console.log(`\n${summary({ pages, failures, known, skipped, unshown, unsure })}`);
 process.exitCode = exitCode({ failures, unshown, pages, skipped });

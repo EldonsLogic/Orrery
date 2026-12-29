@@ -93,7 +93,7 @@ export function LiveBlueprint({ services, roles, locale }: { services: LiveServi
   if (state.status === 'error') return failed;
   return titled(
     <Alert tone="info">
-      {state.status === 'loading' ? <span hidden data-page-state="loading" /> : null}
+      <span hidden data-page-state={state.status === 'loading' ? 'loading' : 'error'} />
       {t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>,
   );

@@ -17,6 +17,7 @@ import { DocumentTemplatesEditor } from '../settings/documents/DocumentTemplates
 import { FactoryScreen } from '../factory/FactoryScreen';
 import { ConsoleProvider } from '../console/ConsoleProvider';
 import { TenantList } from '../console/TenantList';
+import type { LiveServices } from '../../lib/live';
 import { TryPlanPage } from '../../approval/TryPlanPage';
 import { FIXTURE_NOW } from '../../console/fixture';
 import { placeholderPort } from '../../console/port';
@@ -121,6 +122,15 @@ describe('screens that stand in for a page once an answer came (QA-014)', () => 
     expect(stateOf(<TryPlanPage services={services} />)).toBe('loading');
     vi.stubGlobal('fetch', async () => new Response('not found', { status: 404 }));
     expect(marksOf(await drawn(<TryPlanPage services={services} />))).toEqual(['error']);
+  });
+  it.each([
+    ['approval', LiveApproval],
+    ['blueprint', (props: { services: LiveServices }) => <LiveBlueprint {...props} roles={['owner']} locale="en" />],
+  ] as const)('the demo\'s %s page says that it is loading, then that the draft is not finished', async (_, Page) => {
+    const page = <Page services={{ url: '', token: '', online: true }} />;
+    expect(stateOf(page)).toBe('loading');
+    vi.stubGlobal('fetch', async () => Response.json({ status: 'incomplete' }));
+    expect(marksOf(await drawn(page))).toEqual(['error']);
   });
   it('the reminders page says that it is loading, then that it did not load; the card on the home page says neither', async () => {
     expect(stateOf(<ReminderCard heading="h1" />)).toBe('loading');

@@ -43,3 +43,10 @@ export function languageFindings({ lang, dir }, locale) {
 
 /** Green only when nothing was found, every page showed its content, and there was something to look at. */
 export const exitCode = ({ failures, unshown, pages, skipped }) => (failures || unshown || !(pages + skipped) ? 1 : 0);
+
+/** The last lines of a run, or of one part of it: what was looked at, and beside it what was not. */
+export const summary = ({ pages, failures, known, skipped, unshown, unsure }) => [
+  `${pages} pages showed their content and were checked, ${failures} findings, ${known} lines listed as open in open.mjs.`,
+  `${skipped} pages listed as NOT checked, ${unshown} did not show their content.`,
+  `axe could not decide ${unsure} elements (text over pictures or gradients, mostly); a person looks at those.`,
+].join('\n');

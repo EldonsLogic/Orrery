@@ -126,7 +126,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   if (state.status === 'error') return failed;
   return titled(
     <Alert tone="info">
-      {state.status === 'loading' ? <span hidden data-page-state="loading" /> : state.status === 'expired' ? <span hidden data-page-state="error" /> : null}
+      <span hidden data-page-state={state.status === 'loading' ? 'loading' : 'error'} />
       {online && state.status === 'expired' ? td('error') : t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>,
   );

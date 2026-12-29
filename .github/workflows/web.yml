@@ -54,6 +54,19 @@ jobs:
       - name: Build (both apps, static export)
         working-directory: web
         run: pnpm build
+      # The same browser on every run, so that a finding comes from a change here and not from a new Chrome on the runner image.
+      # A newer one is its own change: version and checksum together, and a full run of the pass.
+      - name: Chrome for the accessibility pass, one fixed version (QA-014)
+        env:
+          CHROME_VERSION: 159.0.8154.112
+          CHROME_SHA256: 6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output chrome.zip \
+            "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"
+          echo "${CHROME_SHA256}  chrome.zip" | sha256sum --check --strict
+          unzip -q chrome.zip
+          echo "CHROME_PATH=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
       - name: Accessibility in a real browser, English and Arabic (QA-014)
         working-directory: web
         run: |

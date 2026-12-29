@@ -878,3 +878,15 @@ def test_the_stored_company_gives_the_same_answers_as_one_worked_out_anew():
         assert refusal == "" and reminders(plan, month, approved, **given, made=made) == reminders(plan, month, approved, **given)
         for question in ask.IDS:
             assert ask.answer(question, plan, month, approved, "ar", **given, made=made) == ask.answer(question, plan, month, approved, "ar", **given), question
+
+
+def pages_fixture_text() -> str:
+    """To write web/app/src/records/company.fixture.json again: one line for each part."""
+    bp = PLANS["ae, registered"]
+    made = json.loads(online_practice.make(bp, digest_of(bp))[0])
+    return "{\n" + ",\n".join(f"{json.dumps(part)}: {json.dumps(made[part], ensure_ascii=False, separators=(',', ':'))}" for part in online_practice.PARTS) + "\n}\n"
+
+
+def test_the_company_the_browser_pass_shows_is_real_output():
+    """QA-014: web/scripts/a11y-browser/demo-answers.mjs serves it to the demo's pages."""
+    assert (online.P.REPO / "web/app/src/records/company.fixture.json").read_text(encoding="utf-8") == pages_fixture_text()

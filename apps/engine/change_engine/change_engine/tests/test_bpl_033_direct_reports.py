@@ -24,8 +24,9 @@ from unittest import mock
 
 from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_report_change, revert_configuration_change
 from change_engine.guarded_apply import rollback_engine
-from change_engine.guarded_apply.report_engine import (REPORT_NAME_COLLATION_SQL, execute_report_deployment,
-                                                       report_fingerprint, report_name_fold, same_report_names)
+from change_engine.guarded_apply.report_engine import (REPORT_NAME_COLLATION_SQL, ReportNamesNotCompared,
+                                                       execute_report_deployment, report_fingerprint, report_name_fold,
+                                                       same_report_names)
 
 ADMIN = ["System Manager"]
 NAME = "receivables_aging"
@@ -586,9 +587,10 @@ class TestAccentsSameReportNames(unittest.TestCase):
         self.assertEqual(found, {"my_ord\u00e9rs", "my_orders\U0001f4ca"}, "the store's own answer, and only it")
         self.assertEqual(asked[0], (REPORT_NAME_COLLATION_SQL, None))
         query, params = asked[1]
-        self.assertEqual(query.count("CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci"), 8)
-        self.assertEqual(sorted(zip(params[::2], params[1::2])), [("my_orders", n) for n in sorted(
-            ["my_ord\u00e9rs", "my_orders\U0001f4ca", "my_orders\u0640", "other"])], "both sides, no outer spaces")
+        self.assertEqual(query.count("CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci"), 16)
+        self.assertEqual(list(zip(params[::2], params[1::2])), [pair for n in sorted(
+            ["my_ord\u00e9rs", "my_orders\U0001f4ca", "my_orders\u0640", "other"]) for pair in (
+            ("my_orders", n), (" my_orders ", n))], "both sides without outer spaces, and as they are (#1167 L3)")
 
     def test_without_a_store_the_fold_decides(self) -> None:
         self.assertEqual(same_report_names("my_orders", ["my_ord\u00e9rs", "my_orders\u0640", "other"]),
@@ -704,7 +706,7 @@ class TestAccentsThePlanLookup(unittest.TestCase):
     def test_another_spelling_named_by_the_door_counts(self) -> None:
         from change_engine.adapter.frappe_backend import FrappeRuntimeBackend as B
 
-        self.assertIs(B._named_by_direct_door(self.dep("other", ACCENTED), "t", NAME), True)
+        self.assertIs(B._named_by_direct_door(self.dep("other", ACCENTED), "t", NAME, None), True)
         stored = "receivables\u06de_aging"
         sql, _ = store_answering(same={(NAME, stored)})
         self.assertIs(B._named_by_direct_door(self.dep("other", stored), "t", NAME, sql), True)
@@ -752,6 +754,132 @@ class TestAccentsTheSimulatedStore(unittest.TestCase):
         self.assertIsNone(sim.db.exists("Report", "receivables_agin"))
         self.assertEqual(same_report_names(NAME, [ACCENTED, "other"], sim.db.sql), {ACCENTED})
         self.assertEqual(sim.db.sql(REPORT_NAME_COLLATION_SQL), [("utf8mb4", "utf8mb4_unicode_ci")])
+
+
+
+# ------------------------------------------------------------------ fix round 1 of #1167 (BPL-033, accents)
+
+def store_and_audit(rows, store):
+    """A live adapter whose audit reads give ``rows`` and whose name compares go to ``store`` (`store_answering`)."""
+    def sql(query, params=None, **_k):
+        if query == REPORT_NAME_COLLATION_SQL or query.startswith("SELECT CONVERT("):
+            return store(query, params)
+        return [("2026-12-29",)] if query.lstrip().startswith("SELECT created_at") else rows
+    live = FrappeDeploymentAdapter(frappe_module=types.SimpleNamespace(db=types.SimpleNamespace(sql=sql), local=types.
+                                   SimpleNamespace(site=None)), in_memory=False, use_shared_state=False)
+    live._ensure_audit_table = lambda: None
+    live._custom_role_readers = lambda _name: []
+    return live
+
+
+class TestFix1L1ANewerRowOfAnotherSpellingDecides(unittest.TestCase):
+    """#1167 L1: `report_differs_from_last_write` picks the deciding row by the exact stored name; a newer deciding row
+    naming another spelling the store counts as the same report makes the answer True (the older row never says alone
+    that a person's report is unchanged), also when the older row recorded nothing to compare (the plan's unstamped
+    switch, which would otherwise pass `_switch_record_refusal`)."""
+    ROW = {"name": NAME, "ref_doctype": "Sales Invoice", "roles": [{"role": "Accounts User"}]}
+    STORED = "receivables\u06de_aging"  # a sign the store passes over, the fold does not
+
+    def rows(self, newer_name, older_written):
+        same = report_fingerprint({**self.ROW, "custom_role_readers": []})
+        return [("APPLIED", json.dumps({"status": "APPLIED", "report_name": newer_name, "written_report": {"x": 1}})),
+                ("APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME,
+                                        "written_report": same if older_written else None}))]
+
+    def test_the_store_s_same_name_decides_its_other_names_do_not(self) -> None:
+        for older_written, alone in ((True, False), (False, None)):
+            with self.subTest(older_written=older_written):
+                rows = self.rows(self.STORED, older_written)
+                live = store_and_audit(rows, store_answering(same={(NAME, self.STORED)})[0])
+                self.assertIs(live.report_differs_from_last_write("site_a", dict(self.ROW)), True)
+                live = store_and_audit(rows, store_answering()[0])
+                self.assertIs(live.report_differs_from_last_write("site_a", dict(self.ROW)), alone, "no new refusal")
+        live = store_and_audit(self.rows(NAME.upper(), True), store_answering()[0])
+        self.assertIs(live.report_differs_from_last_write("site_a", dict(self.ROW)), True, "letter case, no store")
+
+    def test_a_store_that_cannot_be_asked_raises_never_unchanged(self) -> None:
+        live = store_and_audit(self.rows(self.STORED, True), store_answering(fail=True)[0])
+        with self.assertLogs(level="ERROR"), self.assertRaises(ReportNamesNotCompared):
+            live.report_differs_from_last_write("site_a", dict(self.ROW))
+
+    def test_in_memory_the_newer_row_of_another_spelling_decides_too(self) -> None:
+        memory = _Memory()
+        memory.setUp()
+        self.assertEqual(memory.direct("dep_rep_l1a")["status"], "APPLIED")
+        row = memory.adapter.get_report(NAME)
+        self.assertIs(memory.adapter.report_differs_from_last_write("site_a", row), False)
+        memory.adapter.audit_journal["dep_rep_l1b"] = {
+            "deployment_id": "dep_rep_l1b", "status": "APPLIED", "site_id": "site_a", "doctype": "Sales Invoice",
+            "outcome": {"status": "APPLIED", "report_name": ACCENTED, "written_report": {"x": 1}}}
+        self.assertIs(memory.adapter.report_differs_from_last_write("site_a", row), True)
+
+
+class TestFix1L6TheDecidingRowIsPickedByTheExactName(unittest.TestCase):
+    def test_a_row_naming_the_report_only_with_another_letter_case_never_decides(self) -> None:
+        """#1167 L6: a lone row whose name differs only by letter case, recording exactly what is there now: no row
+        names the report (None); widened to letter case it would decide "unchanged" (False)."""
+        row = {"name": NAME, "ref_doctype": "Sales Invoice"}
+        same = report_fingerprint({**row, "custom_role_readers": []})
+        live = store_and_audit([("APPLIED", json.dumps({"status": "APPLIED", "report_name": NAME.upper(),
+                                                        "written_report": same}))], store_answering()[0])
+        self.assertIsNone(live.report_differs_from_last_write("site_a", row))
+
+
+class TestFix1L4AStoreThatCannotBeAskedIsSaidPlainly(unittest.TestCase):
+    """#1167 L4: the store cannot compare the names: the refusals stay, with the same codes; the door's text says that
+    the names could not be compared just now."""
+    PLAN_ROWS = [(ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": "stock_on_hand"}), "APPLIED")]
+
+    def test_the_door_lookup_says_true_and_marks_that_it_could_not_compare(self) -> None:
+        new = "a_brand_new_report"
+        for store, named, marked in ((dict(fail=True), new, True), (dict(), new, False),
+                                     (dict(fail=True), " STOCK_ON_HAND", False)):
+            with self.subTest(store=store, named=named):
+                live = store_and_audit(self.PLAN_ROWS, store_answering(**store)[0])
+                found = live.report_named_by_adapter("site_a", named)
+                self.assertIs(found, marked or named != new)
+                self.assertIs(live.report_names_not_compared, marked)
+
+    def test_the_door_refuses_with_the_same_code_and_a_true_text(self) -> None:
+        for marked in (True, False):
+            with self.subTest(marked=marked):
+                memory = _Memory()
+                memory.setUp()
+
+                def lookup(_site, _name, _m=marked, _a=memory.adapter):
+                    _a.report_names_not_compared = _m
+                    return True
+
+                memory.adapter.report_named_by_adapter = lookup
+                before = memory.state()
+                out = memory.direct("dep_rep_l4a")
+                memory.assert_refused(out, "report_plan_only", before)
+                self.assertEqual("could not be compared" in out["reason"], marked, out["reason"])
+                self.assertEqual("made or changed through a plan" in out["reason"], not marked, out["reason"])
+                for word in ("Frappe", "ERPNext", "MariaDB", "collation"):
+                    self.assertNotIn(word, out["reason"])
+
+    def test_the_undo_lookup_counts_every_later_row_when_the_store_cannot_be_asked(self) -> None:
+        rows = [("dep_a", json.dumps({"status": "APPLIED", "report_name": "some_unrelated_report"}), "APPLIED"),
+                ("dep_b", json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED")]
+        live = store_and_audit(rows, store_answering(fail=True)[0])
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(live.later_report_deployments("site_a", NAME, "dep_x"), ["dep_a", "dep_b"])
+        self.assertEqual(store_and_audit(rows, store_answering()[0]).later_report_deployments("site_a", NAME, "dep_x"),
+                         ["dep_b"])
+
+
+class TestFix1L3TheNamesAsTheyAreAreAskedToo(unittest.TestCase):
+    def test_one_by_the_names_as_they_are_counts_where_the_stripped_pair_is_two(self) -> None:
+        """#1167 L3: "\u200b\ta" and "\ta" are one for the store as they are, two once stripped."""
+        sql, asked = store_answering(same={("\u200b\ta", "\ta")})
+        self.assertEqual(same_report_names("\u200b\ta", ["\ta", "\tb"], sql), {"\ta"})
+        self.assertEqual(list(zip(asked[1][1][::2], asked[1][1][1::2])),
+                         [("\u200b\ta", "a"), ("\u200b\ta", "\ta"), ("\u200b\ta", "b"), ("\u200b\ta", "\tb")],
+                         "U+200B is no space for the strip, so the asked name stays as it is")
+        sql, asked = store_answering(same={(NAME, ACCENTED)})
+        self.assertEqual(same_report_names(NAME, [ACCENTED], sql), {ACCENTED})
+        self.assertEqual(asked[1][1], (NAME, ACCENTED), "no outer spaces: one pair per name")
 
 
 if __name__ == "__main__":

@@ -180,12 +180,18 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables, accessed 2026-12-28;
   production's value UNVERIFIED) with its hold committed, then gives it back; the engine's own name
   comparison treats more spellings as one than letter case and outer spaces (accents, width, hidden characters and
-  more: its collation, `utf8mb4_unicode_ci` on the pinned bench, read from information_schema). Closed by BPL-033 on
-  2026-12-29: every compare where "the same report" refuses (the door's plan check, the undo's later-deployment check,
-  a plan's check for a door report a person deleted) gives the store's own answer with that collation, joined with
-  letter case and outer spaces folded (`same_report_names`), and a store that cannot be asked counts as the same; the
-  compares that let us write stay exact; one applied adapter row whose outcome cannot
-  be read refuses every report door call of the site, new names included (`engine_unavailable`, its text now tells
+  more: its collation, `utf8mb4_unicode_ci` on the pinned bench, read from information_schema). Built by BPL-033 on
+  2026-12-29 (this record is Proposed): every compare where "the same report" refuses (the door's plan check, the
+  undo's later-deployment check, a plan's check for a door report a person deleted) asks the store by that collation
+  with both names without outer spaces and, where either has outer spaces, also as they are (one by either counts),
+  joined with letter case and outer spaces folded (`same_report_names`); a store that cannot be asked counts as the
+  same (the door's and the undo's refusals then say that the names could not be compared, with their codes); the
+  compares that let us write stay exact; the compare with our last write picks its deciding row by
+  the exact stored name, and a newer row naming another spelling the store counts as the same report makes the report
+  "changed" (a store that cannot be asked there refuses, `engine_unavailable`); the in-memory adapter and the simulated
+  store fold instead (wider than the store on many characters, narrower on 18 measured ones); one applied adapter row
+  whose outcome cannot be read refuses every report door call of the site, new names included (`engine_unavailable`,
+  its text now tells
   the person that the engine owner must repair it); one unnamed held plan step refuses both doors for the whole site
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct
   deployment whose stored outcome is missing or unreadable is not counted by the undo's later-deployment check (on its

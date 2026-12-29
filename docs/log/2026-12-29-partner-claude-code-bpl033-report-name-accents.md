@@ -42,3 +42,32 @@ Unknown.
 ## Next step
 BPL-033: the coordinator decides the open points in the result file (a company that already holds a door report
 under another spelling of a plan report: neither door nor plan can change it).
+
+## Fix round 1
+Review round 1 of #1167 (Claude Sonnet 5.5): six Low, no Blocker, High or Medium. Builder: Claude Opus 5.5, effort
+high as configured; advisor called twice. Base of the round: c0afd23.
+- L1: `report_differs_from_last_write` still picks the deciding row by the exact stored name, but a newer row (applied,
+  or undone by a switch-off) naming another spelling the store counts as the same report makes the answer "changed",
+  also when the older row recorded nothing to compare; a store that cannot be asked there raises (the door and the plan
+  answer `engine_unavailable`). The review's sequence (two spellings, a person's re-made report) is refused on the
+  simulated store, and so is it with a store that cannot compare names (`engine_unavailable`). The plan twin
+  (`_switch_record_refusal`) is, by reasoning, reached only through rows from before this pull request; the same change
+  closes it (test through `_disable_refusal`, with such a row planted). With the store down, a company with one
+  spelling and later deployments of other reports now gets `engine_unavailable` on changing an existing report (the
+  refusing side; kept by the coordinator, answer 2).
+- L2: `_named_by_direct_door` takes the store as a required argument; a plan-path test with a sign only the store
+  passes over (U+06DE) fails when the store is not handed.
+- L3: `same_report_names` also asks the store with the names as they are when either has outer spaces.
+- L4: the door's plan check and the undo say that the names could not be compared when the store could not be asked
+  (same codes, `report_plan_only` and `report_newer_deployment`); `later_report_deployments` sets and resets that mark
+  as `report_named_by_adapter` does (it still counts every later row). The undo's text is in rollback_engine.py
+  (`_report_restore_refusal` only), added to this round's paths by the coordinator (answer 1).
+- Coordinator's answers (fix round 1): 1. the undo's text now; 2. a one-spelling company while the store cannot
+  answer keeps the refusal (`engine_unavailable`), as built; 3. the plan path's wording with the store down stays;
+  4. L5 keeps its 14 lines.
+- L5: the simulated store reads the undo's own time and its later rows, and its `get_doc` accepts `for_update` (13
+  lines added, 1 changed); the undo of a new report runs there end to end. An undo that puts an earlier version back
+  still stops there (`engine_unavailable`, a field description the simulated store lacks): not pursued.
+- L6: a test pins the exact name of the deciding row; the ADR-0161 note and the code comment say what is built.
+- Mutations: 13 run, 13 killed. Full offline engine suite: the same 2 failures and 201 errors (real-bench files, the
+  production guard) as at c0afd23, none in a changed file; real bench not run here.

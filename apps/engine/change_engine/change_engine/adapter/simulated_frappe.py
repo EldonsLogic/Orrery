@@ -699,6 +699,17 @@ class SimulatedFrappeDB:
                                and r.get("status") in ("APPLIED", "ROLLED_BACK") and r.get("status") not in main),
                               key=lambda r: (r.get("created_at") or datetime.min, r.get("deployment_id") or ""), reverse=True)
                 return [(r.get("status"), r.get("outcome_json")) for r in rows[offset:offset + page]]
+            if q_upper.startswith("SELECT CREATED_AT FROM") and "WHERE DEPLOYMENT_ID = %S" in q_upper:
+                # #1167 L5: `later_report_deployments` reads its own row's time (main rows only)
+                return [(r.get("created_at"),) for r in tbl.values()
+                        if r.get("deployment_id") == p[0] and r.get("status") not in main]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS") and "DEPLOYMENT_ID <> %S" in q_upper:
+                # #1167 L5: `later_report_deployments` (the other rows of the site from that time on)
+                *site_ids, dep_id, since = p
+                return [(r.get("deployment_id"), r.get("outcome_json"), r.get("status")) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("deployment_id") != dep_id
+                        and r.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED")
+                        and (r.get("created_at") or datetime.min) >= since]
             if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS"):
                 # BPL-033 slice B: `report_named_by_adapter` (ids of the adapter's shape, `LIKE 'dep_rep_%'` without case)
                 *site_ids, like = p
@@ -999,7 +1010,8 @@ class SimulatedFrappeRuntime:
         if doctype:
             site.cleared_caches.append(doctype)
 
-    def get_doc(self, arg1: Any, arg2: str | None = None) -> SimulatedDocument:
+    def get_doc(self, arg1: Any, arg2: str | None = None, for_update: bool = False) -> SimulatedDocument:
+        # #1167 L5: ``for_update`` is accepted (an undo's locked re-read); the simulated store holds no row locks
         site = self.current_site_db()
         if isinstance(arg1, dict):
             return SimulatedDocument(site, arg1, is_new=True)

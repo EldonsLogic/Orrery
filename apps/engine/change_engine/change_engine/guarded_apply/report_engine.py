@@ -522,12 +522,14 @@ def report_fingerprint(row: Dict[str, Any]) -> Dict[str, Any]:
 # its report name column, which folds more than letter case and outer spaces (measured on the pinned MariaDB 11.4,
 # `utf8mb4_unicode_ci`: accents, the sharp s, ligatures, full width, digits of every script, Arabic vowel marks and
 # presentation forms, zero-width characters, every character outside the basic plane as one). Where our code asks "is
-# this the same report" and "the same" refuses, `same_report_names` gives the store's own answer, joined with the fold
-# we had (letter case and outer spaces). No Python fold can be as wide as the collation (about 3,500 characters of the
+# this the same report" and "the same" refuses, `same_report_names` asks the store (the names without outer spaces and,
+# where either has outer spaces, also as they are), joined with the fold we had (letter case and outer spaces). No
+# Python fold can be as wide as the collation (about 3,500 characters of the
 # basic plane fold in ways no simple rule copies), so `report_name_fold` stands in for the store only where there is
 # none (the in-memory adapter, the simulated store); it joins some names the store keeps apart (Arabic letter forms,
 # tatweel, a few Latin letters). Where "the same" lets us write (`report_owned_here`, `_report_ours`, the door's
-# stored-name check) the compare stays exact.
+# stored-name check) the compare stays exact; `report_differs_from_last_write` picks its deciding row by the exact
+# name, and a newer row of another spelling the store counts as one makes the report "changed" (#1167 L1).
 _NAME_FOLD_DROPPED = frozenset({"Mn", "Mc", "Me", "Cf", "Cc", "Co", "Cn"})
 _NAME_FOLD_LETTERS = {
     "\u0671": "\u0627", "\u0672": "\u0627", "\u0673": "\u0627", "\u0675": "\u0627",  # alef forms (hamza marks drop too)
@@ -561,13 +563,21 @@ def report_name_fold(name: str) -> str:
     return "".join(out).casefold().strip()
 
 
-def same_report_names(wanted: str, names: Any, sql: Any = None) -> Set[str]:
+class ReportNamesNotCompared(LookupError):
+    """BPL-033 (#1167 L1): raised by `report_differs_from_last_write` when the store could not be asked whether a newer
+    row's name is the stored report's: never "unchanged" from the older row, never "changed" by a person. The door and
+    the plan answer it as a failed lookup (`engine_unavailable`, nothing written)."""
+
+
+def same_report_names(wanted: str, names: Any, sql: Any = None, unasked: Optional[List[str]] = None) -> Set[str]:
     """The names among ``names`` (other values are passed over) that are the same report as ``wanted``. With ``sql``
     (the engine store's query function): equal with letter case and outer spaces folded, or equal by the collation of
     the store's report name column, read from information_schema and asked once per 100 names, both sides without
-    outer spaces. A store that cannot be asked (a failed read, no or an odd collation, an odd answer) counts every name
-    not yet matched as the same report: the refusing side (coordinator 378, 2026-12-29). Without a store: equal by
-    `report_name_fold`. Use it only where "the same" refuses."""
+    outer spaces and, where either has outer spaces, also as they are (one by either counts). A store that cannot be
+    asked (a failed read, no or an odd collation, an odd answer) counts every name not yet matched as the same report:
+    the refusing side (coordinator 378, 2026-12-29); those names are also added to ``unasked`` when it is given, so a
+    caller can say that they were not compared. Without a store: equal by `report_name_fold`. Use it only where "the
+    same" refuses."""
     texts = {n for n in (names or ()) if isinstance(n, str)}
     if sql is None:
         key = report_name_fold(wanted)
@@ -583,16 +593,20 @@ def same_report_names(wanted: str, names: Any, sql: Any = None) -> Set[str]:
             raise LookupError("the store's report name collation could not be read")
         side = f"CONVERT(%s USING {found[0][0]}) COLLATE {found[0][1]}"
         for i in range(0, len(rest), _STORE_COMPARE_CHUNK):
-            chunk = rest[i:i + _STORE_COMPARE_CHUNK]
-            answer = sql("SELECT " + ", ".join(f"{side} = {side}" for _ in chunk),
-                         tuple(v for n in chunk for v in (wanted.strip(), n.strip())))
+            # #1167 L3: the stripped pair for every name, and the pair as it is where either side has outer spaces
+            pairs = [(n, pair) for n in rest[i:i + _STORE_COMPARE_CHUNK] for pair in dict.fromkeys(
+                [(wanted.strip(), n.strip()), (wanted, n)])]
+            answer = sql("SELECT " + ", ".join(f"{side} = {side}" for _ in pairs),
+                         tuple(v for _n, pair in pairs for v in pair))
             row = answer[0] if isinstance(answer, (list, tuple)) and len(answer) == 1 else None
-            if not (isinstance(row, (list, tuple)) and len(row) == len(chunk)
+            if not (isinstance(row, (list, tuple)) and len(row) == len(pairs)
                     and all(not isinstance(v, bool) and v in (0, 1) for v in row)):
                 raise LookupError("the store's report name compare gave no clear answer")
-            same.update(n for n, equal in zip(chunk, row) if equal == 1)
+            same.update(n for (n, _pair), equal in zip(pairs, row) if equal == 1)
     except Exception:
         logger.exception("the store could not compare report names; every one not yet matched counts as the same")
+        if unasked is not None:
+            unasked.extend(n for n in rest if n not in same)
         return same | set(rest)
     return same
 
@@ -865,6 +879,9 @@ def execute_report_deployment(
                 if prev_report and not isinstance(asked, str):
                     raise LookupError("the stored report has no name")
                 adapter_report = by_adapter(site_id, asked)
+                # #1167 L4: True only because the store could not compare the names: refused as before, with the same
+                # code; the text says why
+                uncompared = adapter_report is True and getattr(db, "report_names_not_compared", False) is True
                 if adapter_report is not True and adapter_report is not False:
                     raise LookupError("the adapter-deployment lookup gave no clear answer")
                 # ADR-0161 (slice D, must-close): a plan's report step held with no report named may be this report
@@ -894,7 +911,10 @@ def execute_report_deployment(
                     "stage": "INSPECT",
                     "disposition": "REPORT_PLAN_ONLY",
                     "reason_code": "report_plan_only",
-                    "reason": (("This report was made or changed through a plan; change it through a new plan and its "
+                    "reason": (("The report names could not be compared with the reports made through a plan just "
+                                "now, so this report was not changed. Nothing was written; try again in a moment.")
+                               if uncompared else
+                               ("This report was made or changed through a plan; change it through a new plan and its "
                                 "approval. Nothing was written.")
                                if not isinstance(asked, str) or asked == rd.report_name else
                                # BPL-033 (accents): the stored report is held under another spelling; both are named

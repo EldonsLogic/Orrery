@@ -2284,7 +2284,7 @@ class FrappeRuntimeBackend:
         return "report_changed" if differs is True else "report_unverifiable"
 
     @staticmethod
-    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str, sql: Any = None) -> bool:
+    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str, sql: Any) -> bool:
         """#1115 M2: does an `APPLIED` or `ROLLED_BACK` report deployment of this site that the adapter did not make (an
         id not of the adapter's shape: the direct report endpoint's) name the report, compared as
         `report_named_by_adapter` compares (`same_report_names`: the store's own collation through ``sql``, the engine's

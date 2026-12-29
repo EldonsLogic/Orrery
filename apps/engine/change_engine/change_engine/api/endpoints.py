@@ -94,6 +94,7 @@ from change_engine.guarded_apply.report_engine import (
     AUTHORIZED_REPORT_ROLES,
     ReportChangedSinceCheck,
     ReportWriteNotStarted,
+    ReportNamesNotCompared,
     report_fingerprint,
     restorable_report,
     same_report_names,
@@ -2293,13 +2294,18 @@ class FrappeDeploymentAdapter:
         passed over (an unnamed held plan step is `adapter_report_held_unnamed`). Names are compared as the report
         door compares them (`report_named_by_adapter`: `same_report_names`, the store's own collation and a wider fold;
         #1120 Low 3, BPL-033 accents). A failed read, a missing time or an unreadable outcome of an applied row raises."""
+        self.report_names_not_compared = False
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
         named_rows: List[Tuple[str, Any]] = []
 
         def naming(found: List[Tuple[str, Any]]) -> List[str]:
             if not isinstance(report_name, str):
                 return []
-            same = same_report_names(report_name, [n for _d, n in found], None if self.in_memory else self._frappe.db.sql)
+            unasked: List[str] = []
+            store = None if self.in_memory else self._frappe.db.sql
+            same = same_report_names(report_name, [n for _d, n in found], store, unasked)
+            # #1167 L4: rows counted only because the store could not be asked; the undo says so (same code)
+            self.report_names_not_compared = bool(unasked) and not set(same) - set(unasked)
             return [d for d, n in found if isinstance(n, str) and n in same]
 
         if self.in_memory:
@@ -2380,6 +2386,7 @@ class FrappeDeploymentAdapter:
         names the report (an intent row stores none; a held row whose outcome cannot be read is passed over, so one
         hold does not block every report of the site). A failed read, a row of another shape, or an ``APPLIED`` such
         row whose outcome cannot be read raises (the direct endpoint then refuses); other rows are never parsed."""
+        self.report_names_not_compared = False
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
         held = ("PREPARED", "RECOVERY_REQUIRED")
         if self.in_memory:
@@ -2410,7 +2417,11 @@ class FrappeDeploymentAdapter:
             if isinstance(named, str) and named.strip().casefold() == report_name.strip().casefold():
                 return True
             unmatched.append(named)
-        return bool(same_report_names(report_name, unmatched, None if self.in_memory else self._frappe.db.sql))
+        unasked: List[str] = []
+        found = same_report_names(report_name, unmatched, None if self.in_memory else self._frappe.db.sql, unasked)
+        # #1167 L4: True only because the store could not be asked; the door says so (same code, a true text)
+        self.report_names_not_compared = bool(unasked) and not set(found) - set(unasked)
+        return bool(found)
 
     def report_owned_here(self, site_id: str, row: Dict[str, Any]) -> bool:
         """#979 M4: did a report deployment of this site make the report the engine holds (``row``, its `get_report`)?
@@ -2480,15 +2491,17 @@ class FrappeDeploymentAdapter:
         or the same switched off when that deployment's revert disabled it (`REPORT_DISABLED`); a revert that put an
         older version back is passed over (the deployment before it then decides). Compared as the revert compares
         (`report_fingerprint`, Custom Role readers included), so the engine's own normalising at save counts as ours.
-        ``None`` when the deciding row recorded nothing to compare with, or no row names the report. An unreadable row
-        is passed over when a readable one decides, and raises when none does."""
+        ``None`` when the deciding row recorded nothing to compare with, or no row names the report. The deciding row
+        names exactly the stored name; a newer such row naming another spelling the store counts as the same report
+        (`same_report_names`) makes the answer True whatever the older row says (#1167 L1: an older row never decides
+        alone that the report is unchanged); a store that cannot be asked then raises `ReportNamesNotCompared`. An
+        unreadable row is passed over when a readable one decides, and raises when none does."""
         name = row.get("name")
         unreadable: Optional[DurableEvidenceError] = None
+        newer: List[Any] = []  # #1167 L1: newer deciding rows naming another spelling
         for status, outcome in self._report_rows_newest_first(site_id):
             if isinstance(outcome, DurableEvidenceError):
                 unreadable = unreadable or outcome
-                continue
-            if not isinstance(name, str) or outcome.get("report_name") != name:
                 continue
             written = outcome.get("written_report")
             if status == "APPLIED" and outcome.get("status") == "APPLIED":
@@ -2497,9 +2510,20 @@ class FrappeDeploymentAdapter:
                 expected = {**written, "disabled": 1} if isinstance(written, dict) else None
             else:
                 continue
-            if not isinstance(expected, dict):
-                return None
-            return report_fingerprint({**row, "custom_role_readers": self._custom_role_readers(name)}) != expected
+            if not isinstance(name, str) or outcome.get("report_name") != name:
+                newer.append(outcome.get("report_name"))
+                continue
+            differs = isinstance(expected, dict) and report_fingerprint(
+                {**row, "custom_role_readers": self._custom_role_readers(name)}) != expected
+            if differs:
+                return True
+            unasked: List[str] = []
+            found = same_report_names(name, newer, None if self.in_memory else self._frappe.db.sql, unasked)
+            if unasked and not set(found) - set(unasked):
+                raise ReportNamesNotCompared("the store could not compare the report names")
+            if found:
+                return True
+            return False if isinstance(expected, dict) else None
         if unreadable is not None:
             raise unreadable
         return None

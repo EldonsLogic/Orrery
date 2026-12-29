@@ -24,6 +24,8 @@ from services.operate.toolapi.generate import generate_tool_api
 from services.studio.practice import practise
 from services.studio.practice.tool_list import _assistant, tool_rows
 from services.studio.server import ENGINE_NAME
+from services.operate.toolapi.calls import CallRequest, _gate
+from services.operate.toolapi.transition_call import narrow_transition
 from runtime.allowlist import resolve_allowlist
 
 UAE = PLANS["ae, registered"]
@@ -76,7 +78,7 @@ def test_the_digest_of_the_approval_has_no_default(ask):
 
 
 KEYS = {"standIn", "realSystemBuilt", "company", "en", "ar", "roles", "total", "assistant", "levels", "types", "label", "actions", "level", "approvers",
-        "conditional", "moves", "person", "role", "sees", "hits", "kind", "type", "id", "name", "matched", "sections", "title", "text", "rows", "value",
+        "notAsked", "conditional", "moves", "person", "role", "sees", "hits", "kind", "type", "id", "name", "matched", "sections", "title", "text", "rows", "value",
         "note", "rules", "applies", "when", "steps", "mode", "hours", "then"}
 INSIDE = re.compile(r"^[a-z]+(_[a-z0-9]+)+$|\b[a-z_]{2,}\.[a-z_]{2,}\b|\bR[0-4]\b|[0-9a-f]{32}|schema|digest|tenant|judge", re.IGNORECASE)
 
@@ -195,6 +197,9 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
     out = tools(bp)
     assert Counter((t["label"]["en"], a["level"], a["assistant"]) for t in out["types"] for a in t["actions"]) == expected
     assert out["assistant"] == len(allow.menu)
+    # the page marks every action that needs a yes, also where the chat would propose one: the call service runs none of them
+    assert Counter((t["label"]["en"], a["level"]) for t in out["types"] for a in t["actions"] if a["notAsked"]) == Counter(
+        {(kind, level): n for (kind, level, state), n in expected.items() if state == "asks"})
 
 
 @pytest.mark.parametrize("name", PLANS)
@@ -457,16 +462,28 @@ def test_the_e_invoicing_of_the_plan_is_never_shown_as_working(name):
     bp = PLANS[name]
     mode = bp["compliance"]["eInvoicing"]["mode"]
     said = {s["title"]["en"]: s for s in accountant(bp)["sections"]}["E-invoicing"]["text"]
-    if mode == "none":
+    if mode == "none" and bp["compliance"]["vat"]["registered"] and not bp["company"].get("vatNumber"):
+        assert said == {"en": "E-invoicing is off, because your plan has no VAT number. To switch it on, give the number in the chat and approve the plan again.",
+                        "ar": "الفوترة الإلكترونية متوقفة، لأن خطتك ليس فيها رقم ضريبي. لتشغيلها، اكتب الرقم في المحادثة واعتمد الخطة من جديد."}
+    elif mode == "none":
         assert said is None
     elif mode == "zatca_phase2":
-        assert said["en"] == ("Your plan sets phase 2. Seshna does not do phase 2 and sends no invoice to a tax authority. It has only the phase 1 "
-                              "QR code, which has not been checked with the authority's test tools. “Sandbox” means the plan is set for testing, not for live invoices.")
-        assert said["ar"] == ("تحدد خطتك المرحلة الثانية. لا تنفذ Seshna المرحلة الثانية، ولا ترسل أي فاتورة إلى هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة "
-                              "الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
+        assert said["en"] == ("Your plan sets phase 2, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice "
+                              "to a tax authority. It has only the phase 1 QR code, which has not been checked with the authority's test tools. "
+                              "“Sandbox” means the plan is set for testing, not for live invoices.")
+        assert said["ar"] == ("تحدد خطتك المرحلة الثانية، لكن هذا غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة إلى "
+                              "هيئة ضريبية. المتوفر اليوم هو رمز QR للمرحلة الأولى فقط، ولم يُختبر بأدوات الاختبار لدى الهيئة. "
+                              "و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية.")
     else:
-        assert said == {"en": "Your plan sets this. Seshna does not send invoices to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
-                        "ar": "هذا ما تحدده خطتك. لا ترسل Seshna الفواتير إلى أي هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+        assert said == {"en": "Your plan sets this, but it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice "
+                              "to a tax authority. “Sandbox” means the plan is set for testing, not for live invoices.",
+                        "ar": "هذا ما تحدده خطتك، لكنه غير مغطى: الجزء الذي يرسل الفواتير الإلكترونية ليس في مكتبتنا، ولا ترسل Seshna أي فاتورة إلى "
+                              "هيئة ضريبية. و«تجريبي» يعني أن الخطة مضبوطة للاختبار لا للفواتير الفعلية."}
+    if mode != "none":  # what the approval page says of it, without its "yet": this page speaks of today only
+        for lang, yet in (("en", " yet."), ("ar", " بعد.")):
+            page = json.loads((REPO / f"web/app/messages/{lang}.json").read_text(encoding="utf-8"))["ownerApproval"]["gap"]
+            assert page["item"]["einvoicing"][mode].split(": ")[1].removesuffix(yet) in said[lang]
+            assert page["status"]["uncovered"].removesuffix(yet[:-1]).lower() in said[lang]
 
 
 def test_a_vat_registration_that_nobody_spoke_of_is_not_a_no():
@@ -522,3 +539,34 @@ def fixtures():
 def test_the_fixture_of_the_web_tests_is_real_output():
     """To write it again: json.dumps(fixtures(), ensure_ascii=False, indent=1)."""
     assert json.loads((FIXTURES / "answers.fixture.json").read_text(encoding="utf-8")) == fixtures()
+
+
+def _refused(tool, level, tainted):
+    """Whether the call service itself (`_gate` of services/operate/toolapi/calls.py) refuses the assistant this action. An action
+    with several moves is refused when each move the assistant may make is."""
+    req = CallRequest(tool["name"], {}, None, None, None, agent_class=True, tainted=tainted)
+    if "transitions" not in tool:
+        return _gate(req, tool)
+    out = []
+    for move in (m for m in tool["transitions"] if m["agent_creatable"]):
+        narrowed, code = narrow_transition(tool, {"transition_id": move["id"]})
+        out.append(code == "approval_required" or _gate(req, narrowed, narrowed=True, taint_risk=level))
+    return all(out)
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_the_groups_of_the_page_are_what_the_call_service_does(name):
+    """The page says of each group what happens to a call (web/app/src/practice-tools): "asks" is refused, "does" goes through until
+    something was read and is then refused, "reads" goes through. A change of the gate or of the groups goes red here."""
+    groups = Counter()
+    for tool in make_tools(PLANS[name])["tools"]:
+        level = int(tool["risk_class"][1])
+        group = _assistant(tool, level)
+        groups[group] += 1
+        if group == "never":
+            continue
+        said = (_refused(tool, level, tainted=False), _refused(tool, level, tainted=True))
+        assert said == {"asks": (True, True), "does": (False, True), "reads": (False, False)}[group], (tool["name"], group)
+    rows = [a for t in tools(PLANS[name])["types"] for a in t["actions"]]
+    assert Counter(a["assistant"] for a in rows) == groups
+    assert [a["notAsked"] for a in rows] == [a["assistant"] == "asks" for a in rows]

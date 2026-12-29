@@ -123,6 +123,8 @@ describe('the states', () => {
     await mount(locale);
     const m = messages[locale].practice.notApproved;
     expect(host.textContent).toContain(m.text);
+    // an approved plan with a question open in the chat has no practice company either
+    for (const words of { en: ['Approve your plan first', 'the open question in the chat'], ar: ['اعتمد خطتك أولًا', 'السؤال المفتوح في المحادثة'] }[locale]) expect(host.textContent).toContain(words);
     const link = host.querySelector('a')!;
     expect(link.textContent).toBe(m.link);
     expect(link.getAttribute('href')).toMatch(/^\/approval\/?$/);

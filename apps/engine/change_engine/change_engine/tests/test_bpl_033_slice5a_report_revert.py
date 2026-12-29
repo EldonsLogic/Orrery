@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply import report_engine
 from change_engine.guarded_apply.report_engine import ReportChangedSinceCheck, execute_report_deployment, report_fingerprint
+from change_engine.tests.test_bpl_033_direct_reports import report_name_store
 from change_engine.guarded_apply.rollback_engine import _revert_hold, execute_rollback
 
 ADMIN = ["System Manager"]
@@ -567,6 +568,9 @@ class TestLiveLookups(unittest.TestCase):
         sent = []
 
         def sql(query, params=()):
+            answer = report_name_store(query, params)  # BPL-033: the store's report name compare
+            if answer is not None:
+                return answer
             sent.append((" ".join(query.split()), params))
             return own if query.lstrip().startswith("SELECT created_at") else rows
 

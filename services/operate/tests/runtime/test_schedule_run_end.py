@@ -262,14 +262,6 @@ def test_a_step_from_inside_another_one_does_not_block_itself(monkeypatch):
 
 
 # -- Ctrl-C ------------------------------------------------------------------------------------------------------------
-@pytest.fixture
-def ctrl_c():
-    """Python's own handler, as in a program that sets none (a test run in the background may have another)."""
-    old = signal.signal(signal.SIGINT, signal.default_int_handler)
-    yield lambda: signal.raise_signal(signal.SIGINT)
-    signal.signal(signal.SIGINT, old)
-
-
 @pytest.mark.parametrize("then", ["lets it through", "swallows it", "raises its own error", "ends with another signal"])
 def test_ctrl_c_stops_the_program_and_counts_against_no_agent(then, ctrl_c, caplog):
     s, clock, events, _, _ = make()

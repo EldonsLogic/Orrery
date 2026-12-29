@@ -18,6 +18,8 @@ export type Action = {
   level: (typeof LEVELS)[number];
   assistant: (typeof ASSISTANT)[number];
   conditional: boolean;
+  /** A yes the plan asks for and the assistant's own check does not ask for yet. */
+  notAsked: boolean;
   roles: number[];
   approvers: number[];
   moves: Array<{ label: Text; person: boolean }>;
@@ -36,7 +38,7 @@ const isStandIn = (v: Record<string, unknown>) => v.standIn === true && v.realSy
 
 const isMove = (v: unknown): v is Action['moves'][number] => isObject(v) && isLocal(v.label) && typeof v.person === 'boolean';
 const isAction = (v: unknown): v is Action =>
-  isObject(v) && isLocal(v.label) && LEVELS.some((n) => n === v.level) && isOneOf(v.assistant, ASSISTANT) && typeof v.conditional === 'boolean' &&
+  isObject(v) && isLocal(v.label) && LEVELS.some((n) => n === v.level) && isOneOf(v.assistant, ASSISTANT) && typeof v.conditional === 'boolean' && typeof v.notAsked === 'boolean' &&
   listOf(v.roles, isCount) && listOf(v.approvers, isCount) && listOf(v.moves, isMove);
 const isType = (v: unknown): v is ToolRows['types'][number] => isObject(v) && isLocal(v.label) && listOf(v.actions, isAction);
 

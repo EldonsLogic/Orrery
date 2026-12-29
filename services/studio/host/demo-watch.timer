@@ -1,0 +1,10 @@
+[Unit]
+Description=Looks at the disks and the traffic of the judges' demo every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

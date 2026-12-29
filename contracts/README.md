@@ -7,7 +7,8 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.16.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.17.0 |
+| - | Blueprint schema versions: every value `meta.schemaVersion` can have and its schema file, older ones in `blueprint-versions/` (ADR-0144 Proposed; negative examples `examples/invalid/blueprint-schema-version-cases.json`, tests `tests/test_blueprint_versions.py`) | [blueprint-versions.json](blueprint-versions.json) | 0.1.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.3.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.10.0 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.8.0 |
@@ -15,7 +16,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Messaging and SMS connector (draft, ADR-0078 Proposed; 0.2.0 records a STOP with a missing, malformed or implausible provider time and adds button replies, ADR-0123 Proposed; 0.3.0 opens Instagram and removes the words of a message its sender withdrew from the connector's record, ADR-0149 Proposed; examples `examples/connector-messaging-*.json`, negative examples `examples/invalid/`) | [connector-messaging.md](connector-messaging.md), [schema](connector-messaging.schema.json) | 0.3.0 |
 | - | Build states | [build-states.md](build-states.md) | 0.1.0 |
-| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.4.1 |
+| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.4.2 |
 | - | Engine built-in entities (draft, ADR-0075, Q-722; Blueprint entities whose engine type exists before any step) | [engine-builtin-entities.json](engine-builtin-entities.json) | 0.1.0 |
 | - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.4.0 |
 | - | Model-call interface (draft, ADR-0054 and ADR-0088 Proposed; examples `examples/model-call-*.json`) | [model-call.md](model-call.md), [schema](model-call.schema.json) | 0.6.0 |
@@ -34,7 +35,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Members, open invites and roles of a company (draft, ADR-0159 Proposed; consumer `web/app/src/settings/users/httpPort.ts`, producer `services/control-plane/members/routes.py`, gateway routes not built) | [member-routes.json](member-routes.json) | 0.1.0 |
 | - | Notification and live-update stream (draft, ADR-0097 Proposed; consumer `web/app/src/updates/`, producer OPR-027, tests `services/operate/tests/agui/test_updates_contract.py`; 0.3.0 adds the surface `agents`, ADR-0169) | [updates-stream.md](updates-stream.md) | 0.3.0 |
 
-Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas).
+Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/blueprint-current-version-minimal.json](examples/blueprint-current-version-minimal.json) (the smallest Blueprint at the current version), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas; a Blueprint against the version it names).
 Compiled-artifact samples: [examples/compiled-artifact-add-field.json](examples/compiled-artifact-add-field.json), [examples/compiled-artifact-add-workflow-state.json](examples/compiled-artifact-add-workflow-state.json), [examples/compiled-artifact-remove-field.json](examples/compiled-artifact-remove-field.json) (fictional; built from the example Blueprint with bpdiff hashes).
 
 ## Rules

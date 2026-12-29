@@ -126,7 +126,7 @@ def test_a_refusal_before_the_payment_costs_no_code(w):
 
 @pytest.mark.parametrize("change, want", [
     (lambda w, gid: w.staff_roles.roles.update({"s-1": frozenset()}), "MGV-003"),
-    (lambda w, gid: w.repo.bump_staff_session("s-1"), "MGV-001"),
+    (lambda w, gid: w.repo.bump_staff_session("s-1", None), "MGV-001"),
     (lambda w, gid: w.revoke_grant(gid), "MGV-002")], ids=["role", "sessions", "support grant"])
 def test_a_right_lost_while_identity_answered_issues_nothing(w, change, want):
     staff, gid = ready(w)

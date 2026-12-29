@@ -305,7 +305,7 @@ describe("the accountant's view", () => {
     await mount(<AccountantPage />);
     expect(f.mock.calls[0]![0]).toBe('/v1/demo/accountant');
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(fixture.accountant.sections.map((s) => s.title.en));
-    expect(host.textContent).toContain('Seshna does not send invoices to a tax authority.');
+    expect(host.textContent).toContain('it is not covered: the part that sends e-invoices is not in our library, and Seshna sends no invoice to a tax authority.');
     expect(host.textContent).toContain('An accountant must sign a company\'s list of accounts before it uses real data.');
     expect(host.textContent).toContain('Total above AED 50,000.00');
     expect(host.textContent).toContain('No answer within 48 hours: it goes to Owner.');

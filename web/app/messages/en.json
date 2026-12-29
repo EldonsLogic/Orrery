@@ -1002,6 +1002,12 @@
       "error": "Your draft could not be loaded. Check that the demo host is running, then reload this page.",
       "toChat": "Open the chat"
     },
+    "bar": {
+      "real": "Your real company: build not started",
+      "practice": "Practice company: built and tested",
+      "practiceLater": "Practice company: we build it and test it once you approve this plan",
+      "open": "Open it"
+    },
     "title": "Business blueprint",
     "revision": "Version {n}",
     "intro": "This is the plan for your business, in plain words. You can read everything here but not change it on this page.",
@@ -1190,10 +1196,11 @@
     },
     "einv": {
       "none": "Not used",
-      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage})",
-      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage})",
-      "uae_e_invoicing": "UAE e-invoicing ({stage})",
-      "eg_e_invoice": "Egypt e-invoicing ({stage})"
+      "waits": "Off until the plan has your VAT number",
+      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage}). Not covered yet: the part that issues e-invoices is not in our library yet.",
+      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "uae_e_invoicing": "UAE e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "eg_e_invoice": "Egypt e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet."
     },
     "env": {
       "sandbox": "test mode",
@@ -1335,12 +1342,6 @@
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
-    },
-    "bar": {
-      "real": "Your real company: build not started",
-      "practice": "Practice company: built and tested",
-      "practiceLater": "Practice company: we build it and test it once you approve this plan",
-      "open": "Open it"
     }
   },
   "console": {
@@ -2521,6 +2522,7 @@
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
+        "waits": "Off until the plan has your VAT number",
         "zatca_phase1": "Saudi phase 1 (generation)",
         "zatca_phase2": "Saudi phase 2 (integration)",
         "uae_e_invoicing": "UAE e-invoicing",
@@ -2569,7 +2571,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
           "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
-          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet.",
+          "number": "Your VAT number is missing from the plan. Give it in the chat."
         },
         "einvoicing": {
           "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
@@ -2591,7 +2594,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia",
           "ae": "VAT in the UAE",
-          "eg": "VAT in Egypt"
+          "eg": "VAT in Egypt",
+          "number": "your VAT number"
         },
         "einvoicing": {
           "zatca_phase1": "issuing e-invoices in Saudi Arabia",
@@ -3507,7 +3511,7 @@
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
     "notApproved": {
-      "text": "Approve your plan first, and your practice company will appear here.",
+      "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
       "link": "Go to approval"
     },
     "refused": {
@@ -3669,6 +3673,7 @@
     "owedAfter": "Once you approve everything, customers owe <rest></rest>: <sum></sum> less <less></less> of payments that wait.",
     "states": {
       "waiting": "Waiting for a person",
+      "no_approval": "No approval needed",
       "approved": "Approved",
       "part_delivered": "Partly delivered",
       "delivered": "Delivered",
@@ -3679,8 +3684,7 @@
       "submitted": "Submitted",
       "part_paid": "Partly paid",
       "recorded": "Recorded",
-      "paid": "Paid",
-      "no_approval": "No approval needed"
+      "paid": "Paid"
     },
     "queues": {
       "sales_invoices_waiting": "Sales invoices waiting for a person",
@@ -4008,6 +4012,69 @@
       "rolesNote": "What each role may see and do is not shown here yet."
     }
   },
+  "demoTools": {
+    "title": "What Seshna may do",
+    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4. The company in this demo is made up.",
+    "list": "This is a list of what your plan allows through the chat. A role that your plan keeps out of the chat, such as the auditor, is not named here. Nothing runs from this page, and no real system has been built from your plan. Parts of the code that checks these rights exist; they are not connected to a real system.",
+    "total": "Actions in your plan",
+    "assistant": "The assistant may do or prepare",
+    "people": "Only a person may do",
+    "levels": "Risk levels",
+    "level": {
+      "0": "Reads only",
+      "1": "Adds, changes or exports a record",
+      "2": "Moves stock, cancels a document or exports financial documents",
+      "3": "Writes to the books, sends goods or documents out, moves money or decides an approval",
+      "4": "Closes or reverses what was entered, or changes contact details, bank details or the plan"
+    },
+    "actions": "Actions",
+    "show": "Show",
+    "showPeople": "Only a person may do ({count})",
+    "showAll": "All actions ({count})",
+    "showLevel": "Risk {level} of 4 ({count})",
+    "shown": "Actions shown: {count}. Open one to see who may do it and who approves it.",
+    "levelOf": "Risk {level} of 4",
+    "says": {
+      "reads": "The assistant may read this for a person whose role allows it.",
+      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
+      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
+      "never": "Only a person may do this. The assistant can't.",
+      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document."
+    },
+    "roles": "Who may use it",
+    "someRoles": "Who may do one or more of its steps",
+    "approvers": "Who approves it",
+    "conditional": "when one of your approval rules applies",
+    "moves": "Its steps",
+    "person": "only a person",
+    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time.",
+    "notAsked": "Of these, the assistant's own check does not ask for that yes for {count}: connected as it is today, it would do them without it, unless it had first read a record or a document."
+  },
+  "demoSearch": {
+    "title": "Search",
+    "intro": "Search the made-up names in your practice company, in Arabic or English.",
+    "example": "Distribution",
+    "text": "Part of a name",
+    "role": "Search as",
+    "roleNote": "This role sees only what your plan allows.",
+    "send": "Search",
+    "sees": "What this role may find here",
+    "found": "Results for this role: {count}",
+    "results": "Results",
+    "nothing": "Nothing found for this role. Try another name or another role.",
+    "matched": "Found in",
+    "first": "The first {count} results. Type more of the name to narrow them."
+  },
+  "demoAccountant": {
+    "title": "For your accountant",
+    "intro": "What the plan you approved for {company} sets for your books. The company in this demo is made up.",
+    "signs": "These values come from the plan you approved, and no accountant has checked them. An accountant must check and sign a company's tax and account settings before it uses real data. In this demo nobody signs.",
+    "applies": "Applies to",
+    "when": "When",
+    "always": "Every time",
+    "steps": "Who approves, in order",
+    "later": "No answer within {hours} hours: it goes to {role}."
+  },
   "demoDocuments": {
     "title": "Tax invoice and receipt",
     "intro": "Seshna made each example: Arabic and English on one page. The company, the customer and the tax numbers are made up.",
@@ -4156,68 +4223,5 @@
     "usageVerdict": "Refused",
     "usageWhy": "The {asked} more would pass the plan's limit, so none of them was counted.",
     "unreadable": "This example could not be shown."
-  },
-  "demoTools": {
-    "title": "What Seshna may do",
-    "intro": "These actions come from the plan you approved for {company}. Each has a risk level from 0 to 4. The company in this demo is made up.",
-    "list": "This is a list of what your plan allows through the chat. A role that your plan keeps out of the chat, such as the auditor, is not named here. Nothing runs from this page, and no real system has been built from your plan. Parts of the code that checks these rights exist; they are not connected to a real system.",
-    "total": "Actions in your plan",
-    "assistant": "The assistant may do or prepare",
-    "people": "Only a person may do",
-    "levels": "Risk levels",
-    "level": {
-      "0": "Reads only",
-      "1": "Adds, changes or exports a record",
-      "2": "Moves stock, cancels a document or exports financial documents",
-      "3": "Writes to the books, sends goods or documents out, moves money or decides an approval",
-      "4": "Closes or reverses what was entered, or changes contact details, bank details or the plan"
-    },
-    "actions": "Actions",
-    "show": "Show",
-    "showPeople": "Only a person may do ({count})",
-    "showAll": "All actions ({count})",
-    "showLevel": "Risk {level} of 4 ({count})",
-    "shown": "Actions shown: {count}. Open one to see who may do it and who approves it.",
-    "levelOf": "Risk {level} of 4",
-    "says": {
-      "reads": "The assistant may read this for a person whose role allows it.",
-      "does": "The assistant may do this for a person whose role allows it. Once it has read a record or a document, it asks that person first.",
-      "asks": "The assistant may prepare it. Nothing happens until a person confirms.",
-      "asksNotAsked": "Your plan asks for a person's yes here. The assistant's own check does not ask for it: connected as it is today, it would do this without that yes, unless it had first read a record or a document.",
-      "never": "Only a person may do this. The assistant can't."
-    },
-    "roles": "Who may use it",
-    "someRoles": "Who may do one or more of its steps",
-    "approvers": "Who approves it",
-    "conditional": "when one of your approval rules applies",
-    "moves": "Its steps",
-    "person": "only a person",
-    "needYes": "Of what the assistant may do or prepare, {count} need a person's yes every time.",
-    "notAsked": "Of these, the assistant's own check does not ask for that yes for {count}: connected as it is today, it would do them without it, unless it had first read a record or a document."
-  },
-  "demoSearch": {
-    "title": "Search",
-    "intro": "Search the made-up names in your practice company, in Arabic or English.",
-    "example": "Distribution",
-    "text": "Part of a name",
-    "role": "Search as",
-    "roleNote": "This role sees only what your plan allows.",
-    "send": "Search",
-    "sees": "What this role may find here",
-    "found": "Results for this role: {count}",
-    "results": "Results",
-    "nothing": "Nothing found for this role. Try another name or another role.",
-    "matched": "Found in",
-    "first": "The first {count} results. Type more of the name to narrow them."
-  },
-  "demoAccountant": {
-    "title": "For your accountant",
-    "intro": "What the plan you approved for {company} sets for your books. The company in this demo is made up.",
-    "signs": "These values come from the plan you approved, and no accountant has checked them. An accountant must check and sign a company's tax and account settings before it uses real data. In this demo nobody signs.",
-    "applies": "Applies to",
-    "when": "When",
-    "always": "Every time",
-    "steps": "Who approves, in order",
-    "later": "No answer within {hours} hours: it goes to {role}."
   }
 }

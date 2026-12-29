@@ -9,6 +9,7 @@ the e-invoicing environment are never removed or changed here: tax records and t
 from __future__ import annotations
 
 import copy
+import marshal
 import math
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -221,12 +222,18 @@ def usual_settings(catalog) -> dict:
             if q.fills_by == "interview" and q.type != "text" and q.default not in (None, "country_pack")}
 
 
+def _own(plan: dict) -> dict:
+    """A copy of a plan, which is plain data, for one answer that may be held halfway. `copy.deepcopy` gives the same and took a third of all the
+    work the online demo does for one visitor."""
+    return marshal.loads(marshal.dumps(plan))
+
+
 def apply_answers(blueprint: dict, answers: dict) -> Applied:
     """Return a new draft with the validated answers ({question id: value}) in it. The input is not modified, and the
     order of the answers makes no difference to the draft."""
     bp, applied, held = copy.deepcopy(blueprint), [], []
     for qid in sorted(answers, key=LAST.__contains__):
-        value, work = answers[qid], copy.deepcopy(bp)
+        value, work = answers[qid], _own(bp)
         try:
             if qid in SET:
                 SET[qid](work, value)

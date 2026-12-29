@@ -16,6 +16,7 @@ from . import _paths as P  # apphost has put services/discovery and services/ope
 
 from component_request.pipeline import ComponentRequests  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
+from interview.catalog import without_personal  # noqa: E402
 from interview.extract import (_NO_ANSWER, _norm, asks, clean_untrusted, is_unknown, parse_deterministic, plain_choice,  # noqa: E402
                                plain_yes_no)
 from interview.extract import MAX_OWNER_TEXT  # noqa: E402
@@ -54,8 +55,9 @@ def _names_a_business(text: str, country) -> bool:
 
 
 def _kept(text: str) -> str:
-    """The owner's words as they are stored and shown: without invisible and right-to-left signs, addresses and long numbers."""
-    return sendable(_typed(hide_registration(mask(clean_untrusted(text, MAX_OWNER_TEXT)[0]))))
+    """The owner's words as they are stored and shown: without invisible and right-to-left signs, addresses and long numbers. An Emirates
+    ID goes first: `mask` would leave a part of one that stands on two lines."""
+    return sendable(_typed(hide_registration(mask(clean_untrusted(without_personal(text), MAX_OWNER_TEXT)[0]))))
 
 
 def _corrected(iv, s, q, text: str) -> bool:

@@ -233,7 +233,8 @@ def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: La
         if schema and schema != expected_schema((LATE_DDL,)):
             raise LateRefused("late_file_schema", marker=True)
         if schema:
-            (check.rows,) = conn.execute("SELECT count(*) FROM late").fetchone()
+            (check.rows,) = conn.execute("SELECT count(*) FROM late NOT INDEXED").fetchone()  # #1145 N-1: the table,
+            # never an index: an emptied one answered 0 and `capped` (7.4 item 4) said the bound was not reached
         raw = [] if not schema else conn.execute(  # 7.4 item 4: a planted file is not read past the bound
             "SELECT audit_id, phase, tenant_id, key_id, body, row_mac FROM late ORDER BY rowid LIMIT ?",
             (LATE_ROWS_CAP,)).fetchall()

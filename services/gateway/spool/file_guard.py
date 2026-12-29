@@ -30,17 +30,117 @@ never reached the disk over older bytes looks like them (it was not durable, unl
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
 import stat
 import struct
 import urllib.parse
 
+from .constants import FILE_NAMES, LATE_FILE_NAME
 from .errors import MainFileUnseen
 
 SIDES = ("-wal", "-shm", "-journal")
+ABSENT = "absent"
+TOMBSTONE_INFIX = ".destroyed."
+MARKER_MAX_BYTES = 4096  # `.destroying` holds a few ids and four digests, under 1 KiB; a larger one is never written
 WAL_WALK_MAX_BYTES = 64 * 1024 * 1024  # `journal_size_limit`; a larger `-wal` is not walked: its tail is unknown
 _WAL_MAGIC = (0x377F0682, 0x377F0683)
 _WAL_VERSION = 3007000
+
+
+def files_digest(path: str, late: str | None) -> str:
+    """Slice 7 (7.4 step 3): what a drain read and a destroy deletes is the same. SHA-256 over `file_digests`: the main
+    file and its `-wal` (and the late file and its `-wal` at `late`), each named; the `-shm` holds no row. Read without
+    following a link; an `OSError` is for the caller (no digest is never a match)."""
+    return joined_digest(file_digests(path, late))
+
+
+def file_digests(path: str, late: str | None) -> dict[str, str]:
+    """#1145 M1: each of those files on its own, by name: SHA-256 of its length and bytes, or `absent`. A destroy keeps
+    them in `.destroying`, so a run after a stop can check each file still there against what the drain read."""
+    return {os.path.basename(name): file_digest(name)
+            for name in (path, path + "-wal") + (() if late is None else (late, late + "-wal"))}
+
+
+def file_digest(name: str) -> str:
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return ABSENT
+    try:
+        digest = hashlib.sha256(os.fstat(fd).st_size.to_bytes(8, "big"))
+        while chunk := os.read(fd, 1 << 20):
+            digest.update(chunk)
+    finally:
+        os.close(fd)
+    return digest.hexdigest()
+
+
+def joined_digest(parts: dict[str, str]) -> str:
+    return hashlib.sha256(b"".join(f"{name}\0{part}\0".encode() for name, part in parts.items())).hexdigest()
+
+
+def tombstone_suffix(instance_id: str) -> str:
+    """#1145 L7: `<name>.destroyed.<SHA-256 of the instance id>`, what `.destroying` becomes when a destroy ends. A
+    start of that instance id beside it refuses (`instance_destroyed`); another id is not stopped and leaves it."""
+    return TOMBSTONE_INFIX + hashlib.sha256(instance_id.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def is_tombstone(suffix: str) -> bool:
+    """The exact form only: a name that merely starts so (`.destroyed.copy`) may hold data and is not one."""
+    return re.fullmatch(r"\.destroyed\.[0-9a-f]{64}", suffix) is not None
+
+
+def marker_whole(content: dict, base: str, late: str | None) -> bool:
+    """The parts of a `.destroying` (and of what it becomes) besides its ids: an approval and each digested file's
+    digest, by name (the main file and its `-wal`, and the late pair at `late`), each 64 hex or `absent`."""
+    parts = content.get("parts")
+    names = [base, base + "-wal"] + ([] if late is None else [late, late + "-wal"])
+    return isinstance(content.get("approval"), str) and isinstance(parts, dict) and list(parts) == names \
+        and all(isinstance(p, str) and (p == ABSENT or re.fullmatch("[0-9a-f]{64}", p) is not None)
+                for p in parts.values())
+
+
+def tombstone_at(folder: str, base: str, suffix: str) -> bool:
+    """#1145 N2: `<base><suffix>` is the `.destroyed.<id>` marker only when the name has the exact form and the file is
+    a small regular file with one name holding the marker's own content: a whole `.destroying` of the stream of `base`
+    whose instance id has the SHA-256 the name holds. Anything else under that name (a database file, a link, a file
+    edited, emptied or unreadable) is not one: the probe refuses it (`unknown_spool_name`) and the destroy lists it as
+    left, never "gone". Looked at by `lstat` first, so a second name of a live file is never opened (closing it would
+    end that file's locks in this process)."""
+    stream = next((s for s, name in FILE_NAMES.items() if name == base), None)
+    if stream is None or not is_tombstone(suffix):
+        return False
+    name = os.path.join(folder, base + suffix)
+    try:
+        found = os.lstat(name)
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1 or found.st_size > MARKER_MAX_BYTES:
+            return False
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if identity(os.fstat(fd)) != identity(found):  # swapped since the look; the read is bounded anyway
+                return False
+            content = json.loads(os.read(fd, MARKER_MAX_BYTES + 1))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RecursionError):  # never a marker: both callers then refuse or list it
+        return False
+    return isinstance(content, dict) and content.get("stream") == stream \
+        and isinstance(content.get("instance_id"), str) and tombstone_suffix(content["instance_id"]) == suffix \
+        and marker_whole(content, base, LATE_FILE_NAME if stream == "tenant" else None)
+
+
+def lock_plain(name: str) -> bool:
+    """#1145 round 3, Low 1: a `.lock` as the spool makes it, an empty regular file with one name, by `lstat` only.
+    Anything else at that name (a file moved onto it, a link, a pipe, a folder, a look that fails) may hold rows: the
+    probe refuses it (`lock_not_plain`) and the destroy lists it as left, never "gone"."""
+    try:
+        found = os.lstat(name)
+    except OSError:
+        return False
+    return stat.S_ISREG(found.st_mode) and found.st_nlink == 1 and found.st_size == 0
 
 
 def identity(found: os.stat_result | None) -> tuple[int, int] | None:

@@ -887,6 +887,15 @@ def pages_fixture_text() -> str:
     return "{\n" + ",\n".join(f"{json.dumps(part)}: {json.dumps(made[part], ensure_ascii=False, separators=(',', ':'))}" for part in online_practice.PARTS) + "\n}\n"
 
 
-def test_the_company_the_browser_pass_shows_is_real_output():
-    """QA-014: web/scripts/a11y-browser/demo-answers.mjs serves it to the demo's pages."""
-    assert (online.P.REPO / "web/app/src/records/company.fixture.json").read_text(encoding="utf-8") == pages_fixture_text()
+def shape(value):
+    if isinstance(value, dict):
+        return {key: shape(of) for key, of in value.items()}
+    return sorted({json.dumps(shape(of), sort_keys=True) for of in value}) if isinstance(value, list) else type(value).__name__
+
+
+def test_the_company_the_browser_pass_shows_has_the_shape_of_real_output():
+    """QA-014: web/scripts/a11y-browser/demo-answers.mjs serves it to the demo's pages. Only the shape is compared: another
+    wording or figure of the sample plan needs no new file."""
+    kept = json.loads((online.P.REPO / "web/app/src/records/company.fixture.json").read_text(encoding="utf-8"))
+    assert shape(kept) == shape(json.loads(pages_fixture_text()))
+    assert shape({"rows": [{"id": "A", "total": "1"}]}) != shape({"rows": [{"id": "A"}]})

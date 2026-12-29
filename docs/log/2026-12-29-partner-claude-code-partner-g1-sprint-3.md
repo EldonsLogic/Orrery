@@ -125,3 +125,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-28-partner-cl
 - 23:26Z: BPL-033: #1169: Eldon's word on ADR-0161 as a whole and the four Lows of 6552570425 pushed (`ca513b35`); the short check (Claude Sonnet 5.5) found one sentence that claimed too much; exact words pushed (`8f9bdfee`), check PASS (6552859970); head named 23:28Z (8203360732).
 - 23:25Z: PLT-028: #1173 fix round 1 is done; an addendum by the same builder (Claude Opus 5.5) puts in both founders' answers to 8202453846: the software refuses a sealed copy until its storage exists.
 - 23:29Z: ERP-008: #1153 fix round 3 (Claude Opus 5.5) pushed as `ee9784c8`: H1, M1 to M4 and the Lows of 6552326712, every change stricter; fix-check by Claude Sonnet 5.5 runs. The partner's yes of card 28 was for the older text: a new card waits for the morning.
+- 23:31Z: CMP-046: #1161 is green at `a0ebe26b` and named to Eldon's side (8203427527).
+- 23:35Z: CMP-047: #1090 approved again at `75c3c5d6` (6552961583), on the partner's yes of 2026-12-29 and card 44; required checks green, both reads PASS.
+- 23:36Z: SEC-024: ADR-0087 to Accepted with both founders' answers and Q-836 option (c) is pull request #1175 (`64c87533`, author Claude Opus 5.5, 2 advisor calls); the first read and RULES 42 read by Claude Sonnet 5.5 runs.
+- 23:21Z: PLT-028: Eldon's side's answers to Q-913 to Q-917 on Eldon's general word of 2026-12-30 (8203196969); two points stay open there.
+- 23:41Z: coordinator 392 reaches its limit and hands over to 393; running: #1171 fix round 1, #1173 addendum, ERP-025 slice 7b part 2, #1153 fix-check, #1175 first read.

@@ -7,8 +7,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** The pages that hold nothing of a company, by their path in the export: the way in, the theme's preview and "not found". */
-const NO_DATA = new Set(['', '404', '_not-found', 'demo', 'login', 'login/preview', 'preview', 'reset-password', 'reset-password/confirm']);
+/** The pages that hold nothing of a company, by their path in the export: the way in, the pages that show the theme and "not found". */
+const NO_DATA = new Set(['', '404', '_not-found', 'demo', 'design-system', 'login', 'login/preview', 'preview', 'reset-password', 'reset-password/confirm']);
 const LIST = join(dirname(fileURLToPath(import.meta.url)), '../app/demo-pages.json');
 
 const pagesIn = (dir) =>

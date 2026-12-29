@@ -33,7 +33,10 @@ STORY = json.loads((Path(__file__).resolve().parents[2] / "web/app/messages/en.j
 # Seconds, the slowest that is good: a page; an approval, longer because ten who press together are heard one after the other (pace.Turns)
 # and still half of the 20 seconds after which a page gives up; a look at a company; a reply in the chat.
 PAGE, APPROVAL, COMPANY, MESSAGE = 2.0, 10.0, 20.0, 45.0
-GAPS = (2, 3, 5, 8, 12)  # a page asks a busy service again after these waits, web/app/src/demo/patient.ts; then the judge reads "busy", and the run fails
+# A page asks a busy service again after these waits, or later when the answer says so (Retry-After), as web/app/src/demo/patient.ts does; then the
+# judge reads "busy", and the run fails.
+GAPS = (2, 3, 5, 8, 12)
+MAKING = 180.0  # seconds: how long a page asks again while the answer says that this judge's own company is being made
 
 
 class Stopped(Exception):
@@ -41,7 +44,7 @@ class Stopped(Exception):
 
 
 class Judge:
-    def __init__(self, url: str, passcode: str, seen: list, gaps=GAPS):
+    def __init__(self, url: str, passcode: str, seen: list, gaps=GAPS, address=()):
         u = urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") or u.query:
             raise ValueError("give the address judges open, for example https://demo.example.com")
@@ -49,11 +52,13 @@ class Judge:
             raise ValueError("use https: over http the passcode could be read on its way")
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         self.line = kind(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=120)
-        self.origin, self.cookie, self.thread = f"{u.scheme}://{u.netloc}", "", "t-1"
-        self.passcode, self.seen, self.gaps, self.at = passcode, seen, gaps, "before the first step"
+        if address and u.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("judges with addresses of their own are for a service on this machine: a proxy in front writes the real one")
+        self.origin, self.cookie, self.thread, self.address = f"{u.scheme}://{u.netloc}", "", "t-1", dict(address)
+        self.passcode, self.seen, self.gaps, self.at, self.later = passcode, seen, gaps, "before the first step", 0
 
     def _once(self, method: str, path: str, body) -> tuple:
-        head = {"Cookie": self.cookie, "User-Agent": "demo-load-check"}
+        head = {"Cookie": self.cookie, "User-Agent": "demo-load-check", **self.address}
         if method == "POST":
             head.update({"Origin": self.origin, "Content-Type": "application/json"})
         try:
@@ -65,17 +70,24 @@ class Judge:
             return 0, type(exc).__name__.encode()
         if r.getheader("Set-Cookie"):
             self.cookie = r.getheader("Set-Cookie").split(";")[0]
+        self.later = int(r.getheader("Retry-After") or 0)
         return r.status, raw
 
     def ask(self, step: str, method: str, path: str, body=None, good=PAGE) -> bytes:
         """One step as the page does it: a page that is only read asks a busy service again. What a judge pressed is pressed again after the same
         waits, which the page leaves to the judge. Kept: how long the judge waited in all."""
-        self.at, start, tries = step, time.monotonic(), 0
+        self.at, start, tries, busy = step, time.monotonic(), 0, 0
         while True:
             status, raw = self._once(method, path, body)
-            if status != 429 or b'"busy"' not in raw or tries == len(self.gaps):
+            if status != 429 or b'"busy"' not in raw:
                 break
-            time.sleep(self.gaps[tries])
+            if json.loads(raw)["error"].get("making") and time.monotonic() - start < MAKING:
+                gap = 1
+            elif busy == len(self.gaps):
+                break
+            else:
+                gap, busy = self.gaps[busy], busy + 1
+            time.sleep(max(gap, self.later))
             tries += 1
         self.seen.append((step, status, tries, time.monotonic() - start, good))
         if status != 200:
@@ -130,14 +142,17 @@ def has_stand_in(url: str) -> bool:
     return json.loads(raw).get("aiStandIn") is True
 
 
-def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False, real_ai: bool = False) -> bool:
+def run(url: str, passcode: str, judges: int = 10, pause: float = 2.0, gaps=GAPS, say=print, slow_is_fine: bool = False, real_ai: bool = False,
+        ip_header: str = "", rooms: int = 1) -> bool:
+    """`ip_header`: the judges sit in `rooms` rooms, each room behind an address of its own, made up here and written into this header."""
+    everybody_at = [{ip_header: f"203.0.113.{n % rooms + 1}"} if ip_header else {} for n in range(judges)]
+    seen, stopped, done = [], [], []
+    everybody = [Judge(url, passcode, seen, gaps, at) for at in everybody_at]
     stand_in = has_stand_in(url)
     if not stand_in and not real_ai:
         say("FAIL: this service does not say that its AI is the stand-in, so the run would cost money. Nothing was sent. Set the stand-in "
             "(README, \"The load run\"), or say --real-ai.")
         return False
-    seen, stopped, done = [], [], []
-    everybody = [Judge(url, passcode, seen, gaps) for _ in range(judges)]
     together = threading.Barrier(judges)
 
     def way(n: int, judge: Judge) -> None:
@@ -211,12 +226,15 @@ def main(words=None) -> int:
     ap.add_argument("--passcode-file", default="", help="a file with the passcode that only you can open; without it you are asked")
     ap.add_argument("--real-ai", action="store_true", help="also run without the stand-in: ten stories then go to the real AI and cost money")
     ap.add_argument("--slow-is-fine", action="store_true", help="name slow steps without failing: for a shared test machine, never for the host")
+    ap.add_argument("--ip-header", default="", help="the header named in DEMO_IP_HEADER, for a service on this machine without a proxy: the judges then have made-up addresses")
+    ap.add_argument("--rooms", type=int, default=1, help="with --ip-header: from how many addresses the judges come, 1 for all in one room")
     args = ap.parse_args(words)
-    if not 1 <= args.judges <= 40:
-        ap.error("between 1 and 40 judges")
+    if not 1 <= args.judges <= 40 or not 1 <= args.rooms <= args.judges:
+        ap.error("between 1 and 40 judges, and no more rooms than judges")
     try:
-        Judge(args.url, "", [])  # the address first: nobody types a passcode for one that is not taken
-        return 0 if run(args.url, the_passcode(args.passcode_file), args.judges, slow_is_fine=args.slow_is_fine, real_ai=args.real_ai) else 1
+        Judge(args.url, "", [], address={args.ip_header: ""} if args.ip_header else ())  # the address first: nobody types a passcode for one that is not taken
+        return 0 if run(args.url, the_passcode(args.passcode_file), args.judges, slow_is_fine=args.slow_is_fine, real_ai=args.real_ai,
+                        ip_header=args.ip_header, rooms=args.rooms) else 1
     except (ValueError, OSError) as exc:  # before anything is sent
         ap.error(str(exc))
 

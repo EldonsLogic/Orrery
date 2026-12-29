@@ -6,9 +6,9 @@ from functools import lru_cache
 from typing import Any, Optional
 
 from connectors.detect import instruction_hits
-from connectors.sanitise import comparison_copy, strip_controls
+from connectors.sanitise import comparison_copy
 
-from .catalog import Question
+from .catalog import Question, strip_marks
 from .number_words import _GROUP, MAX_DIGITS, PERCENT_AFTER, RUN, day_values, number, number_copy, number_values, read, unknown_unit
 
 MAX_OWNER_TEXT = 4000
@@ -43,8 +43,7 @@ def clean_untrusted(text: Any, limit: int) -> tuple:
     """(clean text, injection hits). The text is data: stripped of invisible characters and capped."""
     if not isinstance(text, str):
         return "", []
-    clean, _ = strip_controls(text)
-    clean = clean[:limit]
+    clean = strip_marks(text)[:limit]
     return clean, instruction_hits(comparison_copy(clean))
 
 

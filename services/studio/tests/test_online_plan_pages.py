@@ -94,6 +94,7 @@ def test_they_share_the_measured_share_of_questions(make, monkeypatch):
     b = approved(still(make(Provider())))
     assert [r.status for r in all_three(b)] == [200] * 3
     assert all(refused(r, 429, "busy") for r in all_three(b)) and b.call("GET", PATH).status == 200
+    assert looks(b).json == {"error": {"code": "busy", "message": online.ONLINE_LABELS["refused"]["busy"]}}   # a refused search speaks of nothing else
 
 
 def test_nobody_gets_an_answer_about_another_judges_company(make):

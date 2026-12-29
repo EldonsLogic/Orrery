@@ -89,6 +89,19 @@ describe('page title', () => {
       root = null;
     }
   });
+  it('follows the address while it stays mounted, and knows the staff controls only below the console', async () => {
+    const name = messages.en.pwa.name;
+    path.now = '/home/';
+    await mount(<RouteTitle />, 'en');
+    for (const [url, title] of [['/crm/', messages.en.pwa.pageTitle.crm], ['/console/controls/', messages.en.demoControls.title], ['/records/controls/', messages.en.pwa.pageTitle.records], ['/home/', messages.en.pwa.pageTitle.home]] as const) {
+      path.now = url;
+      await act(async () => root!.render(<NextIntlClientProvider locale="en" messages={messages.en}><RouteTitle /></NextIntlClientProvider>));
+      expect(document.title, url).toBe(composeTitle(title, name));
+      document.querySelector('title')!.textContent = 'Seshna'; // the watch of the page before is gone, this one's holds
+      await settle();
+      expect(document.title, url).toBe(composeTitle(title, name));
+    }
+  });
   it('leaves a title alone on a page it has no name for', async () => {
     path.now = '/preview/';
     document.head.innerHTML = '<title>Seshna</title>';

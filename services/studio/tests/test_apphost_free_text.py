@@ -158,14 +158,9 @@ def test_a_figure_beside_a_turning_word_is_read_and_stands_in_its_whole_sentence
     assert reply.count(text) == 2  # one line for each, and neither quotes a part
 
 
-def test_a_long_first_message_tells_the_story_and_a_short_one_is_a_greeting(host, ai):
+def test_a_long_first_message_tells_the_story(host, ai):
     reply = say(host, STORY)
     assert len(ai.calls) == 1 and "you said: “Customers pay in 45 days”" in reply and "in your own words" not in reply
-
-
-def test_a_short_first_message_is_never_an_answer(host, ai):
-    reply = say(host, "Al Noor Trading in Dubai, 2 branches")  # as long as SHORT allows
-    assert not ai.calls and "in your own words" in reply and session(host).answers == {}
 
 
 def test_an_answer_that_code_reads_itself_never_keeps_the_engines_name(host, ai):
@@ -448,11 +443,11 @@ def test_everything_typed_with_the_ai_down_reaches_a_draft(host, locale, yes, ty
     assert (got["q_branches"], got["q_customer_terms"], got["q_sales_order_threshold"], got["q_default_unit"]) == (3, 45, 75000, "carton")
 
 
-@pytest.mark.parametrize("text", ["We sell tiles in Dubai", "Our CR is Riyadh"])
+@pytest.mark.parametrize("text", ["Tiles of Dubai", "The CR Company"])
 def test_with_the_ai_down_a_short_message_waits_for_a_yes(host, text):
     say(host, "hello")
     reply = say(host, text)
-    assert "one question at a time" in reply and f"(you said: “{text}”)" in reply
+    assert "one question at a time" not in reply and f"(you said: “{text}”)" in reply
     assert session(host).answers["q_company_name"]["status"] == "proposed"
     assert "removed" in say(host, "no") and session(host).answers == {}
 
@@ -480,9 +475,8 @@ def test_with_the_ai_down_a_question_left_open_is_said(host):
         assert "Please try again" in say(host, "Arabic plus French")
     assert "so I left that question open" in say(host, "Arabic plus French") and session(host).current == "q_currency"
     at(host, "q_cr_number")
-    for again in (True, True, False):  # nothing was given, so nothing was left out
-        reply = say(host, "I don't know")
-        assert ("Please try again" in reply) is again and "left that question open" not in reply
+    reply = say(host, "I don't know")  # an answer: the question stays open, nothing was given, so nothing was left out
+    assert "Please try again" not in reply and "left that question open" not in reply
     assert asked(host, "q_size_band", reply)
 
 
@@ -888,6 +882,16 @@ def test_identifiers_never_leave_this_machine():
     connect(c).extract(request("Call me on +971 50 123 4567 or a@b.com. VAT 300012345600003. Orders above 75,000."))
     out = json.dumps(c.sent[0]["messages"])
     assert not any(x in out for x in ("4567", "a@b.com", "300012345600003")) and "75,000" in out
+
+
+@pytest.mark.parametrize("number", ["784 1990\n1234567 1", "784-1990-123\n4567-1", "٧٨٤ ١٩٩٠\n١٢٣٤٥٦٧ ١"])  # made up
+def test_an_emirates_id_on_two_lines_never_leaves_this_machine(number):
+    """The mask reads one line at a time: on its own it takes out one part and leaves the other."""
+    c, iv = Client({"facts": [], "other_requests": []}), apphost.Interviewer(apphost.load_catalog())
+    text = f"Our manager is {number}\nand we have 3 branches"
+    connect(c).extract(request(text))
+    assert tell(iv, iv.start("s1"), text, connect(c)).hidden
+    assert [json.loads(x["messages"][0]["content"])["message"] for x in c.sent] == ["Our manager is [pd:number]\nand we have 3 branches"] * 2
 
 
 @pytest.mark.parametrize("asked,text", [

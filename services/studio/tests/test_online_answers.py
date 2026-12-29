@@ -26,9 +26,10 @@ MORE = ("now", "currently", "altogether", "overall", "monthly", "please")  # wor
 
 
 class Chooser(Provider):
-    """The interview's AI, which also picks `says` for a question. `picked` are the requests for a pick."""
+    """The interview's AI, which also picks `says` for a question. `picked` are the requests for a pick. A pick that is about customers or
+    suppliers alone is a button (practice/sides.py), so the example is the VAT, which has both."""
 
-    def __init__(self, says='{"id": "sales_month"}'):
+    def __init__(self, says='{"id": "vat_month"}'):
         super().__init__()
         self.says, self.picked = says, []
 
@@ -107,8 +108,8 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     b.call("GET", PATH)
     month = sample_month(plan_of(b))
     ours = [r["name"]["en"].split(" LLC")[0] for r in (month["suppliers"][0], month["items"][1])]
-    out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or write to ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
-    assert out["kind"] == "unsure" and "figure" not in out and out["near"][0] == {"question": "sales_month"}  # words that nobody has: the pick is the first button
+    out = asks(b, f"{OPEN} INV-0003x, call 0501234567 or mail ahmed.saleh@example.com, IBAN AE070331234567890123456?").json
+    assert out["kind"] == "unsure" and "figure" not in out and out["near"][0] == {"question": "vat_month"}  # words that nobody has: the pick is the first button
     assert asks(b, f"{OPEN} for Al Khaima?").json["title"] == practice_ask.WORDS["en"]["cannot.one"]  # one customer: no figure of the company
     assert asks(b, f"{OPEN} for {ours[0]} and {ours[1]}").json["kind"] == "cannot"  # a supplier, an item: the AI isn't asked
     assert count(b) == was + 1 and count(b, "picks") == 2 and b.app.store.spent(sid(b)) > spent  # the company; the two questions the AI read
@@ -119,7 +120,7 @@ def test_the_ai_only_names_a_question_and_reads_no_name_or_figure_of_the_company
     assert not any(x.casefold() in sent.casefold() for x in ("Khaima", "0501234567", "ahmed", "saleh", "example.com", "0331234567890123456", "AE07", "Al Noor", "0.00", *ours))
 
 
-@pytest.mark.parametrize("says", ['{"id": "none"}', '{"id": "delete_everything"}', "not json", '{"id": "sales_month", "x": 1}', None, RuntimeError("down")])
+@pytest.mark.parametrize("says", ['{"id": "none"}', '{"id": "delete_everything"}', "not json", '{"id": "vat_month", "x": 1}', None, RuntimeError("down")])
 def test_whatever_the_ai_says_the_answer_is_one_of_ours(make, says):
     b = approved(make(Chooser(says)))
     out = asks(b, OPEN)
@@ -152,7 +153,7 @@ def test_a_question_is_short(make):
 
 
 # ---- one question is one pick, and picks have a day's share of their own
-@pytest.mark.parametrize("says", ['{"id": "sales_month"}', '{"id": "none"}', RuntimeError("down")])
+@pytest.mark.parametrize("says", ['{"id": "vat_month"}', '{"id": "sales_month"}', '{"id": "none"}', RuntimeError("down")])
 def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
     b = approved(app := make(ai := Chooser(says)))
     assert b.call("GET", PATH).status == 200
@@ -160,7 +161,7 @@ def test_a_question_sent_again_after_busy_is_read_by_the_ai_once(make, says):
     assert [refused(asks(b, OPEN), 429, "busy") for _ in range(4)] == [True] * 4
     done()
     out = asks(b, OPEN).json
-    assert len(ai.picked) == 1 and count(b, "picks") == 1 and (out["kind"], out.get("by")) == (("answer", "ai") if "sales" in str(says) else ("unsure", None))
+    assert len(ai.picked) == 1 and count(b, "picks") == 1 and (out["kind"], out.get("by")) == (("answer", "ai") if "vat" in str(says) else ("unsure", None))
     asks(b, f"{OPEN} today or what")  # other words are another question
     assert len(ai.picked) == 2 and count(b, "picks") == 2
 
@@ -200,9 +201,10 @@ def test_questions_never_take_the_days_room_of_an_approval(make):
 
 
 def test_an_approval_works_while_the_ai_reads_a_question_of_the_same_judge(make):
-    b = approved(make(ai := Chooser()))
+    b = approved(make(ai := Chooser('{"id": "waiting"}')))
     assert b.call("GET", PATH).status == 200
     first = [i for i in waiting(b) if i.startswith("INV-")][0]
+    before = asks(b, question="waiting").json["figure"]
     ai.inside.clear()
     ai.gate, out = threading.Event(), []
     t = threading.Thread(target=lambda: out.append(asks(b, OPEN)))
@@ -211,7 +213,8 @@ def test_an_approval_works_while_the_ai_reads_a_question_of_the_same_judge(make)
     assert release(b, first).status == 200 and b.call("GET", REMINDERS).status == 200 and asks(b, question="overdue").status in (200, 429)
     ai.gate.set()
     t.join(60)
-    assert out[0].status == 200 and out[0].json["figure"]["amount"] != "0.00"  # the answer counts the approval made meanwhile
+    assert out[0].status == 200 and out[0].json["by"] == "ai"
+    assert out[0].json["figure"] == asks(b, question="waiting").json["figure"] != before  # the answer counts the approval made meanwhile
 
 
 def test_a_judge_is_not_put_away_while_the_ai_reads_their_question(make, monkeypatch):

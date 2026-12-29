@@ -8,10 +8,10 @@ import threading
 import pytest
 
 from services.studio import _paths as P
-from services.studio import apphost  # noqa: F401  (puts the packages on the path)
+from services.studio import apphost, demo_ai  # noqa: F401  (apphost puts the packages on the path)
 from services.studio.demo_identity import IdentityError
 from services.studio.demo_phone import TestPhone
-from services.studio.online_store import DAY, MOST, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
+from services.studio.online_store import DAY, MOST, RUNNING, Limits, LimitReached, SourceLimitReached, SpendRefused, Store
 
 NOTHING = (None, None, None, None)
 HOME = "the digest of the address that asks"
@@ -206,6 +206,29 @@ def test_a_refusal_says_whether_the_money_is_spent_or_only_set_aside_for_running
     with pytest.raises(SpendRefused) as said:
         s.hold(b, 1, HOME, turn=False)  # there is money, and somebody waits for it
     assert (said.value.limit, said.value.soon) == ("", True) and s.spent() == 60
+
+
+def test_money_that_nobody_gave_back_is_no_longer_waited_for_once_every_call_has_ended():
+    """A call has ended by then, so what is still set aside could not be settled: it stays charged, and the next judge hears so at once."""
+    clock = Clock()
+    s = Store(":memory:", Limits(source_micro_usd=100), clock=clock)
+    sid = s.open_space("home")[0]
+    lost = s.hold(sid, 60, HOME)
+
+    def soon():
+        with pytest.raises(SpendRefused) as said:
+            s.hold(sid, 60, HOME)
+        return said.value.limit, said.value.soon
+    assert soon() == ("source", True)
+    assert demo_ai.TIMEOUT_S < RUNNING <= demo_ai.TIMEOUT_S + 15  # a call has ended, and nobody waits long for money that will not come back
+    clock.t += RUNNING - 1
+    assert soon() == ("source", True)
+    clock.t += 2
+    assert soon() == ("source", False) and s.spent() == 60
+    s.settle(lost, 10)  # late, and still right
+    young = s.hold(sid, 60, HOME)
+    assert soon() == ("source", True)  # only what is old ends
+    s.settle(young, 60)
 
 
 def test_what_a_stopped_service_had_set_aside_is_spent_and_nobody_waits_for_it(tmp_path):

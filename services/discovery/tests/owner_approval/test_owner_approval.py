@@ -60,6 +60,7 @@ def test_labels_cover_every_key_and_both_languages_and_no_engine_name():
     assert {k for k in found if k.startswith("oa.")} <= set(en)
     assert {k for k in found if k.startswith("quote.")} <= set(quote_labels)
     assert {f"oa.error.{c}" for c in CODES} <= set(en)
+    assert en["oa.error.OA-015"].startswith("We can't confirm your decision")   # the flow raises it for a refusal and for an unknown outcome
     blob = json.dumps([en, ar]).lower()
     assert "frappe" not in blob and "erpnext" not in blob
     assert {f"oa.reason.{d}.{r}" for d in DECISIONS for r in REASONS[d]} <= set(en)
@@ -437,6 +438,109 @@ def test_notes_are_cleaned_bounded_and_shown_as_untrusted_text():
     v = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
     h = v["history"][0]
     assert h["untrustedText"] is True and h["note"] == note and h["stale"] is False
+
+
+@pytest.mark.parametrize("number", ["784-1990-1234567-1", "784, 1990, 1234567, 1", "٧٨٤ ١٩٩٠ ١٢٣٤٥٦٧ ١", "784, 1990, 12345, 784, 1990, 1234567, 1", "784\u200b1990\u034f1234567\u200b1", "784\ue000123456789012"])
+@pytest.mark.parametrize("host", [{}, {"mask_notes": True}])
+def test_an_emirates_id_in_a_note_is_neither_sealed_nor_shown(number, host):
+    svc, w, _ = build(**host)
+    sb, sq = seen(svc)
+    out = svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"my ID is {number} , call me", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert out["state"] == "changes_requested" and log_of(svc)[0]["body"]["data"]["note"] == "my ID is … , call me"
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == "my ID is … , call me"  # the sealed record reads back
+
+
+@pytest.mark.parametrize("note,kept", [("one \u034f two 784-1990-1234567-1", "one two …"), ("caf" + "e\u200d\u0301", "caf\u00e9")])
+def test_a_note_with_an_invisible_mark_in_it_still_reads_back(note, kept):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=note, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept
+
+
+def test_a_note_over_the_limit_is_refused_also_when_the_mask_would_shorten_it():
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    assert code(svc.decide, Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note="784-1990-1234567-1 " + "x" * 990,
+                seen_blueprint_digest=sb, seen_quote_digest=sq) == "OA-001"
+
+
+@pytest.mark.parametrize("apart", ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029", "\x0b", "\x0c"])
+@pytest.mark.parametrize("line,kept", [("784-1990-1234567-1", "…"), ("12 desks", "12 desks")])
+def test_a_line_break_of_any_kind_keeps_the_lines_of_a_note_apart(apart, line, kept):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"Floor 3{apart}{line}{apart}2 branches",
+               seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == f"Floor 3 {kept} 2 branches"
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == f"Floor 3 {kept} 2 branches"
+
+
+@pytest.mark.parametrize("apart", ["\u200b", "\u200f", "\u00ad", "\u0600", "\x00", "\x1f", "\ue000", "\ud800", "\uffff"])
+def test_a_character_that_cleaning_deletes_does_not_glue_a_digit_to_an_id_in_a_note(apart):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=f"Floor 3{apart}784-1990-1234567-1{apart}2, 1{apart}2 desks",
+               seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == "Floor 3…2, 12 desks"  # another number reads as before
+
+
+@pytest.mark.parametrize("note", ["a" * 998 + "\u01d5\u200d\u0323", "784-1990-1234567-1 " + "e\ue000\u0301" * 90 + "\u01d5\u200d\u0323" * 400])
+def test_a_note_that_cleaning_makes_too_long_is_refused_before_anything_is_sealed(note):
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    base = dict(tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert code(svc.decide, Claims(), note=note, **base) == "OA-001"
+    assert svc._log._logs == {} and svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"] == []
+    svc.decide(Claims(), note="a" * 997 + "\u01d5\u200d\u0323", **base)  # one shorter: sealed, and read back at the limit
+    assert len(svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"]) == 1000
+
+
+@pytest.mark.parametrize("typed,kept", [
+    ("call me on 055 123 4567 , please", "call me on … , please"), ("اتصل بي ٠٥٥١٢٣٤٥٦٧ شكرا", "اتصل بي … شكرا"), ("+971 50 123 4567", "…"),
+    ("write to sara@example.com , please", "write to … , please"), ("IBAN SA03 8000 0000 6080 1016 7519, ours", "IBAN …, ours"),
+    ("055 123\n4567 is mine", "… is mine"), ("055\ue0001234567 is mine", "… is mine"),  # whole only once the note is cleaned
+    ("sara 784 1990\n1234567 1 or 0551234567", "sara … or …"),
+    ("784\ue0001234.56789012 is mine", "… is mine"),  # the ID goes first: the mask alone would leave its beginning
+    ("Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001", "Pay 1,250,000.00 by 2026-12-07, 75,000 now, order SO10420001")])
+def test_a_host_can_have_phone_numbers_and_e_mails_in_a_note_neither_sealed_nor_shown(typed, kept):
+    """What the chat hides, and the sign-in notice names, is hidden in a note as well. Amounts with separators, dates and short document
+    numbers stay."""
+    svc, w, _ = build(mask_notes=True)
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == kept
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept  # the sealed record reads back
+
+
+@pytest.mark.parametrize("typed", [
+    "Pay 12500000 for order 20261226001, PO 12345678", "our registration is 1010123456, not 1010654321", "الدفعة ١٢٥٠٠٠٠٠ للسجل ١٠١٠١٢٣٤٥٦",
+    "call me on 055 123 4567 , please", "write to sara@example.com , please", "IBAN SA03 8000 0000 6080 1016 7519, ours", "VAT 300000000000003", "12,784 or [pd:x]"])
+def test_a_note_keeps_every_number_as_it_was_written_unless_the_host_asks_for_the_mask(typed):
+    """The owner decides once on a version, so a detail that is lost here cannot be told again."""
+    svc, w, _ = build()
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="wrong_details", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert log_of(svc)[0]["body"]["data"]["note"] == typed
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == typed
+
+
+@pytest.mark.parametrize("typed,kept", [("the field says [pd:x], why", "the field says [pd:x], why"), ("[pd:phone] 0551234567 [pd:number]", "[pd:phone] … [pd:number]"),
+                                        ("[pd:0551234567]", "[pd:…]"), ("[pd:sara@example.com]", "[pd:…]")])
+def test_the_mask_of_a_note_leaves_what_the_owner_typed_like_a_mark(typed, kept):
+    svc, w, _ = build(mask_notes=True)
+    sb, sq = seen(svc)
+    svc.decide(Claims(), tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", note=typed, seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert svc.review(Claims(), tenant_id=T, blueprint_id=BP)["history"][0]["note"] == kept
+
+
+def test_hiding_an_address_neither_lengthens_a_note_nor_makes_a_long_one_pass():
+    svc, w, _ = build(mask_notes=True)
+    sb, sq = seen(svc)
+    base = dict(tenant_id=T, blueprint_id=BP, decision="request_changes", reason="unclear", seen_blueprint_digest=sb, seen_quote_digest=sq)
+    assert code(svc.decide, Claims(), note="x" * 990 + " 0551234567", **base) == "OA-001" and svc._log._logs == {}  # 1,001 as it was written
+    svc.decide(Claims(), note="x" * 993 + " a@b.co", **base)
+    assert log_of(svc)[0]["body"]["data"]["note"] == "x" * 993 + " …"
 
 
 def test_note_length_is_refused_not_silently_cut_and_types_are_strict():

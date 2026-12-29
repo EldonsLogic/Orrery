@@ -40,6 +40,15 @@ from __future__ import annotations
 
 import contextvars
 import re
+import sys
+from pathlib import Path
+
+_OPERATE = str(Path(__file__).resolve().parents[2] / "operate")
+if _OPERATE not in sys.path:
+    sys.path.append(_OPERATE)  # last, so that it shadows no module of the caller
+
+from interview.catalog import without_personal
+from privacy.mask import mask  # noqa: E402  (services/operate: the mask of the chat)
 
 from .errors import OwnerApprovalError
 from .ledger import SealedLog
@@ -86,6 +95,13 @@ def _dig(v, what):
     return v
 
 
+def _masked(note: str) -> str:
+    """`note` with "…", which is never longer, in place of what the mask of the chat finds: phone numbers, e-mail addresses, IBANs and other
+    long numbers. What the owner typed like one of its marks ("[pd:x]") stays."""
+    parts = re.split(r"(\[pd:[a-z]+\])", note)  # every second one was typed so
+    return "".join(part if n % 2 else re.sub(r"\[pd:\w+\]", "…", mask(part)) for n, part in enumerate(parts))
+
+
 def _void(decision, outcome, code) -> bool:
     """A decision that took no effect: an approval the gate refused, or a rollback the gate refused because it did not
     verify the owner (BS-003). Such a decision counts for nothing and the owner may decide again on that version."""
@@ -102,7 +118,9 @@ class _Settled(Exception):
 
 class OwnerApproval:
     def __init__(self, *, identity, blueprints, quotes, gaps, holds, gate, content_digest, clock,
-                 integrity_keys=None, key_id=None, audit=None, store=None, ephemeral=False):
+                 integrity_keys=None, key_id=None, audit=None, store=None, ephemeral=False, mask_notes=False):
+        """`mask_notes`: also take phone numbers, e-mail addresses, IBANs and other long numbers out of a note. For a demo only: an amount or
+        an order number goes with them, and the owner decides once on a version."""
         if any(p is None for p in (identity, blueprints, quotes, gaps, holds, gate, content_digest, clock)):
             raise OwnerApprovalError("OA-001", "ports")
         if store is None and ephemeral is not True:   # no durable store, no service: a restart must not forget a rejection
@@ -112,6 +130,7 @@ class OwnerApproval:
                               store=store)
         self._idn, self._bps, self._quotes, self._gaps, self._holds = identity, blueprints, quotes, gaps, holds
         self._gate, self._digest, self._clock, self._audit_cb = gate, content_digest, clock, audit
+        self._mask_notes = mask_notes
 
     # ----- clock, audit, actor ------------------------------------------------------------------------------
     def _now(self) -> int:
@@ -468,8 +487,13 @@ class OwnerApproval:
                 raise OwnerApprovalError("OA-001", "decision")
             if type(note) is not str or len(note) > NOTE_LIMIT * 4:
                 raise OwnerApprovalError("OA-001", "note")
-            text = clean_note(note)
-            if len(text) > NOTE_LIMIT:
+            # No Emirates ID is sealed. It is also looked for before the cleaning, which can glue a digit to it. Only then the mask, where the
+            # host asks for it: it would take a part of an ID for another number. Cleaned again after it, as `_fold` reads only a clean note;
+            # that can add a character, so the limit counts for the note as written and after each step.
+            cleaned = clean_note(without_personal(note))
+            text = without_personal(cleaned)
+            text = clean_note(_masked(text) if self._mask_notes else text)
+            if max(len(clean_note(note)), len(cleaned), len(text)) > NOTE_LIMIT:
                 raise OwnerApprovalError("OA-001", "note")
             seen_b, seen_q = _dig(seen_blueprint_digest, "seen"), _dig(seen_quote_digest, "seen")
             if decision == "approve" and (type(confirmations) not in (list, tuple) or tuple(sorted(confirmations)) != CONFIRMATIONS):

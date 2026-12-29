@@ -18,6 +18,8 @@ from services.studio.practice.reminders import reminders
 from test_online import ORIGIN, Browser, Provider, make, static  # noqa: F401  (fixtures)
 from test_practice import digest_of
 from test_practice_records import PLANS
+from services.studio import decide  # noqa: E402  (online put its packages on the path)
+from validator import accepted  # noqa: E402
 
 PATH, RECORDS, FIGURES = PATHS = ("/v1/demo/practice", "/v1/demo/records", "/v1/demo/figures")
 
@@ -441,11 +443,315 @@ def test_a_visitor_waits_behind_one_company_that_is_made_ahead_at_most(make, mon
     assert slow.inside.acquire(timeout=10)
     threads, got = ask_together(judges[3:])
     until(lambda: app.spaces.get(sid(judges[3])).busy.locked())
-    assert app._line.turn.locked() and app._ahead_one.locked() and sum(app.spaces.get(sid(j)).busy.locked() for j in judges[:3]) == 1
+    assert app._line.turn.locked() and app._making._work and sum(app.spaces.get(sid(j)).busy.locked() for j in judges[:3]) == 1
     slow.go.set()
     for t in (*ahead, *threads):
         t.join(20)
     assert got[0].status == 200 and slow.most == 1
+
+
+def test_a_company_reads_each_document_against_its_schema_once(jobs, monkeypatch):
+    """The plan was read by the decision. Here come the plan as the practice system takes it, and what the compiler made of both. The parts
+    of the library are the same for everyone, so an earlier company may have read them."""
+    b, ahead = jobs
+    read, real = [], accepted.errors
+    monkeypatch.setattr(accepted, "errors", lambda schema, document, check: real(schema, document, lambda d: (read.append(schema), check(d))[1]))
+    ahead()
+    read[:] = [schema for schema in read if schema != "component-manifest"]
+    assert read == ["compiled-artifact", "blueprint", "compiled-artifact"]
+    space = b.app.spaces.get(sid(b))
+    decide.plan_errors(space.approved_plan())
+    assert read[3:] == ["blueprint"]  # a decision reads the plan itself, whatever is known of it
+
+
+def test_a_plan_the_schema_refuses_makes_no_company_however_often_it_is_asked(monkeypatch):
+    bad = json.loads(json.dumps(next(iter(PLANS.values()))))
+    bad["roles"][0]["id"] = "Not An Id"
+    for _ in range(2):
+        with pytest.raises(PracticeError):
+            practise(bad, sample_month(bad), approved_digest=digest_of(bad))
+
+
+# ---- a full room is served in turn
+def start(*jobs):
+    threads = [threading.Thread(target=job, daemon=True) for job in jobs]
+    for t in threads:
+        t.start()
+    return threads
+
+
+def all_done(threads):
+    for t in threads:
+        t.join(20)
+    assert not any(t.is_alive() for t in threads)
+
+
+def test_the_first_visit_waits_for_the_company_that_is_on_its_way(jobs, monkeypatch):
+    """Before, it was refused as busy, and the page asked again two seconds later."""
+    b, ahead = jobs
+    slow = Slow(monkeypatch)
+    making = start(ahead)
+    assert slow.inside.acquire(timeout=10)
+    threads, got = ask_together([b])
+    until(lambda: b.app._making._here == {sid(b)})
+    said = b.call("GET", RECORDS)
+    assert said.json["error"]["making"] is True and refused(said, 429, "busy")  # one request of a judge waits, the page's others ask again
+    slow.go.set()
+    all_done([*making, *threads])
+    assert got[0].status == 200 and slow.most == 1 and not slow.inside.acquire(blocking=False)  # made once
+    assert b.app._making._here == set()
+
+
+def test_a_judge_whose_company_is_on_its_way_hears_so_when_no_place_is_free_to_wait_in(jobs, monkeypatch):
+    b, ahead = jobs
+    slow = Slow(monkeypatch)
+    making = start(ahead)
+    assert slow.inside.acquire(timeout=10)
+    done = full(b.app._line)
+    said = b.call("GET", PATH)
+    done()
+    assert refused(said, 429, "busy") and said.json["error"]["making"] is True  # and nothing was begun for it a second time
+    slow.go.set()
+    all_done(making)
+    assert b.call("GET", PATH).status == 200 and slow.most == 1 and not slow.inside.acquire(blocking=False)
+
+
+def test_who_is_far_back_hears_when_to_ask_again_and_keeps_the_place(make, monkeypatch):
+    app, put_off = make(Provider()), []
+    app._later = put_off.append
+    judges = [approved(app, ip=f"203.0.113.{i + 1}") for i in range(5)]
+    app._making._takes = 4.0
+    assert online.LATER <= online.SOON  # so whoever asks again is back before the company is there, and waits for it
+    monkeypatch.setattr(online, "LATER", 15)
+    slow = Slow(monkeypatch)
+    making = []
+    for n, job in enumerate(put_off, 1):  # in the order of the approvals
+        making += start(job)
+        until(lambda n=n: len(app._making._waits) + bool(app._making._work) == n)
+    assert slow.inside.acquire(timeout=10)
+    waits = []
+    for b in judges[2:]:
+        r = b.call("GET", PATH)
+        assert refused(r, 429, "busy")
+        waits.append(int(r.headers["Retry-After"]))
+    assert waits[0] in (7, 8) and waits[1] in (11, 12) and waits[2] == online.LATER  # honest, and never longer than a page waits
+    made, real = [], online_practice.make
+    monkeypatch.setattr(online_practice, "make", lambda plan, digest, *a: made.append(digest) or real(plan, digest, *a))
+    slow.go.set()
+    all_done(making)
+    of = [app.spaces.get(sid(b)).given[-1] for b in judges]
+    assert made == [of[2], of[3], of[4], of[1]]  # who asked comes before who did not; the first was at work already
+    assert [b.call("GET", PATH).status for b in judges] == [200] * 5 and len(made) == 4 and slow.most == 1
+
+
+def test_the_wait_is_the_one_of_adr_0175():
+    assert online_practice.YIELDS == 8  # services/blueprint/tests/test_accepted.py reads the same line, but does not run for a change of the studio alone
+
+
+def test_companies_made_ahead_let_the_approvals_of_the_room_go_first(jobs, built, monkeypatch):
+    b, ahead = jobs
+    monkeypatch.setattr(online_practice, "YIELDS", 5)
+    with b.app._approvals.mine():  # somebody else's approval is being worked out
+        making = start(ahead)
+        until(lambda: b.app._making._work)
+        time.sleep(0.2)
+        assert built == [] and not b.app._line.turn.locked()
+        assert b.say("hello")
+    all_done(making)
+    assert len(built) == 1
+
+
+def test_a_judge_whose_page_stopped_asking_is_told_to_try_again(jobs):
+    """While a page asks again by itself it shows a line of its own. The service's sentence is read when the page has stopped."""
+    b, ahead = jobs
+    b.app._making._takes = 60.0
+    with b.app._making.mine(sid(b)):
+        said = b.call("GET", PATH)
+    assert refused(said, 429, "busy") and said.json["error"]["making"] is True
+    message = said.json["error"]["message"]
+    assert "still being prepared" in message["en"] and "شركتك التجريبية" in message["ar"]
+    assert "try again" in message["en"] and "حاول مرة أخرى" in message["ar"]
+    assert "by itself" not in message["en"] and "وحدها" not in message["ar"]
+
+
+def test_what_was_waited_for_approvals_is_not_taken_for_the_time_a_company_needs():
+    now, asked = [100.0], []
+    line = online_practice.Ahead(clock=lambda: now[0])
+    line._takes = 3.0
+
+    def quiet(seconds):
+        asked.append(seconds)
+        now[0] += 7
+    with line.mine("a", quiet):
+        now[0] += 1
+    assert asked == [online_practice.YIELDS] and line._takes == 2.0  # half of what it was, half of the one second
+
+
+def test_companies_made_ahead_do_not_wait_for_approvals_without_end(jobs, built, monkeypatch):
+    b, ahead = jobs
+    monkeypatch.setattr(online_practice, "YIELDS", 0.3)
+    with b.app._approvals.mine():
+        making = start(ahead)
+        until(lambda: built)  # ten seconds at most
+        all_done(making)
+        assert len(built) == 1
+
+
+def test_a_visit_that_came_before_the_company_was_stored_makes_no_second_one(jobs, built, monkeypatch):
+    b, ahead = jobs
+    ahead()
+    monkeypatch.setattr(b.app, "_kept", lambda space: None)  # it looked, and found nothing yet
+    assert b.call("GET", PATH).status == 200 and len(built) == 1
+
+
+def test_a_company_that_could_not_be_made_ahead_is_made_by_the_visit_that_waited(jobs, monkeypatch, capfd):
+    b, ahead = jobs
+    go, inside, real = threading.Event(), threading.Event(), online_practice.make
+
+    def fails_first(*a):
+        if not inside.is_set():
+            inside.set()
+            assert go.wait(20)
+            raise ZeroDivisionError
+        return real(*a)
+    monkeypatch.setattr(online_practice, "make", fails_first)
+    making = start(ahead)
+    assert inside.wait(10)
+    threads, got = ask_together([b])
+    until(lambda: b.app._making._here)
+    go.set()
+    all_done([*making, *threads])
+    assert got[0].status == 200 and '"practice_ahead_failed"' in capfd.readouterr().err
+
+
+def test_nobody_waits_in_a_place_for_long(jobs, monkeypatch):
+    monkeypatch.setattr(online, "SOON", 0.1)
+    b, ahead = jobs
+    slow, b.app._making._takes = Slow(monkeypatch), 0.05
+    making = start(ahead)
+    assert slow.inside.acquire(timeout=10)
+    assert refused(b.call("GET", PATH), 429, "busy")
+    slow.go.set()
+    all_done(making)
+
+
+def test_the_line_of_companies_made_ahead_tells_the_time_and_forgets():
+    now = [100.0]
+    line = online_practice.Ahead(clock=lambda: now[0])
+    line._takes = 3.0
+    assert line.ready("a", 5) == 0  # nothing is made for this space
+    with line.mine("a"):
+        entered, go = [], threading.Event()
+
+        def job(sid):
+            with line.mine(sid):
+                entered.append(sid)
+                assert go.wait(10)
+        others = []
+        for n, s in enumerate("bcd", 1):
+            others += start(lambda s=s: job(s))
+            until(lambda n=n: len(line._waits) == n)
+        assert [line.ready(s, 0) for s in "bcd"] == [6.0, 9.0, 12.0] and line.ready("e", 0) == 0
+        now[0] += 2
+        assert line.ready("a", 0) == 1.0 and line.ready("b", 0) == 4.0
+        now[0] += 5  # longer than usual: never "ready" before it is
+        assert line.ready("a", 0) == pytest.approx(0.1)
+        now[0] -= 6
+        for p in line._waits:
+            p.asked = p.sid == "d"
+        assert line.ready("d", 0) == 5.0 and line.ready("c", 0) == 5.0 and line.ready("d", 0) == 8.0  # both asked, "c" was approved first
+    assert line._takes == 2.0  # half of what it was, half of the last one
+    go.set()
+    all_done(others)
+    assert entered == ["c", "d", "b"]
+    assert line._waits == [] and line._work is None and line._here == set() and line.ready("d", 5) == 0
+
+
+class Late(threading.Condition):
+    """Threads that are woken together go on in any order. Here "b" goes on last, not before `go`, and does `then` first."""
+
+    def __init__(self, then):
+        super().__init__()
+        self.go, self.then, self.asleep = threading.Event(), then, {s: threading.Semaphore(0) for s in "bc"}
+
+    def wait(self, timeout=None):
+        me = threading.current_thread().name
+        self.asleep[me].release()  # it still has the lock: who takes the lock next finds this thread asleep
+        woken = super().wait(timeout)
+        if me == "b":
+            self.release()
+            assert self.go.wait(10)
+            self.acquire()
+            self.then()
+        return woken
+
+
+def after_a(then=lambda: None):
+    """(the line, its condition, the companies made, the threads): "b" and "c" waited for "a", which has ended. "c" has looked already, was
+    not the first and sleeps again; "b" has not looked yet."""
+    line, made = online_practice.Ahead(), []
+    line._moved = Late(then)
+
+    def job(sid):
+        threading.current_thread().name = sid
+        try:
+            with line.mine(sid):
+                made.append(sid)
+        except MemoryError:
+            pass
+    with line.mine("a"):
+        others = []
+        for s in "bc":
+            others += start(lambda s=s: job(s))
+            assert line._moved.asleep[s].acquire(timeout=10)
+    assert line._moved.asleep["c"].acquire(timeout=10)
+    return line, line._moved, made, others
+
+
+def test_who_asks_just_after_a_company_was_made_is_woken_to_make_theirs():
+    line, moved, made, others = after_a()
+    assert line.ready("c", 0) > 0  # from now on "c" comes before "b"
+    moved.go.set()
+    all_done(others)
+    assert made == ["c", "b"] and line._waits == [] and line._work is None
+
+
+def test_a_wait_that_fails_leaves_the_line_and_wakes_the_next():
+    def fails():
+        raise MemoryError
+    line, moved, made, others = after_a(fails)
+    moved.go.set()
+    all_done(others)
+    assert made == ["c"] and line._waits == [] and line._work is None
+
+
+def test_a_wait_that_fails_takes_out_its_own_entry_and_not_the_one_of_another_job_for_the_same_space():
+    line, made = online_practice.Ahead(), []
+
+    class Fails(threading.Condition):
+        def wait(self, timeout=None):
+            if threading.current_thread() is failing:
+                raise MemoryError
+            return super().wait(timeout)
+    line._moved = Fails()
+
+    def job(name):
+        with line.mine("b"):
+            made.append(name)
+
+    def fails():
+        with pytest.raises(MemoryError):
+            job("the one that fails")
+    failing = threading.Thread(target=fails, daemon=True)
+    with line.mine("a"):
+        first = start(lambda: job("the first"))
+        until(lambda: len(line._waits) == 1)
+        entry = line._waits[0]
+        failing.start()
+        all_done([failing])
+        assert len(line._waits) == 1 and line._waits[0] is entry
+    all_done(first)
+    assert made == ["the first"] and line._waits == [] and line._work is None
 
 
 def test_the_running_service_puts_the_work_in_a_thread_of_its_own():

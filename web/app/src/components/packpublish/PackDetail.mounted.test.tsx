@@ -16,7 +16,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host = null; });
 
-const signer: Me = { staffId: 'staff-sample-fnd-2', roles: ['founder'] };
+const signer: Me = { staffId: 'staff-sample-fnd-2' };
 const ready = fixtureDrafts.find((x) => x.id === 'PD-sample-ae-190')!;
 
 function mount(port: PackPublishPort, locale: Locale, onDone: () => void) {
@@ -72,5 +72,30 @@ describe.each(['en', 'ar'] as const)('mounted confirm button (%s)', (l) => {
     root = null;
     await act(async () => release({ ok: true }));
     expect(done).toBe(1);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('the real port (%s)', (l) => {
+  const m = messages[l].console.packs;
+  const typed = (value: string) => act(async () => {
+    const field = host!.querySelector<HTMLInputElement>('[data-testid="confirm"] input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  it('asks for a code, sends nothing without one, and forgets it after one use', async () => {
+    const sent: string[] = [];
+    mount({ ...port(async (_, code) => { sent.push(code); return { ok: false, code: 'step_up_failed' }; }), live: true }, l, () => undefined);
+    await click(btn(m.publish));
+    expect(host!.textContent).toContain(m.stepUp.code);
+    for (const bad of ['', '12345', 'abcdef']) {
+      await typed(bad);
+      expect(btn(m.publishConfirm.confirm).disabled).toBe(true);
+    }
+    await typed('١٢٣٤٥٦'); // an Arabic keyboard
+    await click(btn(m.publishConfirm.confirm));
+    expect(sent).toEqual(['123456']);
+    expect(host!.textContent).toContain((m.errors as Record<string, string>).step_up_failed);
+    await click(btn(m.publish));
+    expect(host!.querySelector<HTMLInputElement>('[data-testid="confirm"] input')!.value).toBe('');
   });
 });

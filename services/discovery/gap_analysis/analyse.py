@@ -29,6 +29,7 @@ STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 _CONNECTOR = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){0,2}$")
 _COUNTRY = re.compile(r"^[A-Za-z]{2}$")
 _COMPLIANCE = "/compliance"   # Blueprint pointer prefix; one statutory word per literal keeps the BPL-075 kind-list scan exact
+TAX_REPORTS = ("vat_summary",)   # the reports with the figures of a tax return
 MAX_ID = 200
 _LABELS = json.loads((Path(__file__).with_name("labels.json")).read_text(encoding="utf-8"))
 _NUMERIC = {"integer", "decimal", "percent", "money"}
@@ -308,7 +309,7 @@ def _evidence(pointer: str, item: dict, match: dict | None) -> list[dict]:
     return ev
 
 
-def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: Any = ()) -> dict:
+def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: Any = (), tax_library: Any = None) -> dict:
     """Compare a Blueprint draft with the library.
 
     `library` is a `registry.Registry` or a list of raw manifest dicts (admitted through the registry; anything
@@ -317,16 +318,20 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
     `needs` ({"ref": component id, "labels"}) are parts this kind of business needs beside what the Blueprint holds
     (WEB-062, `sector_needs.json`). Each is a component requirement like a binding: missing, it becomes a component request.
     One with `"listed": False` stands for a kind of business we have no list for: it stays open for a person and is no request.
+    `tax_library` is what counts for the tax needs (`RIGID_KINDS` and `TAX_REPORTS`) when `library` also holds samples: a sample
+    never covers a tax need, and neither does a part that needs one (ADR-0174). Without it `library` counts for them too.
     Returns a JSON-safe dict; same input, same output, byte for byte.
     """
     bp = blueprint if isinstance(blueprint, dict) else {}
     lib = _Lib(library, environment)
     ctx = _Ctx(bp, lib)
+    tax = lib if tax_library is None else _Lib(tax_library, environment)
+    tax_ctx = _Ctx(bp, tax)
     reqs: list[dict] = []
     malformed = ctx.malformed
 
     def add(kind: str, ref: str, pointer: str, item: dict, candidates: list, claim_keys: list, missing: dict | None = None):
-        d = ctx.decide(ref, candidates, claim_keys, missing, _prefer(item))
+        d = (tax_ctx if _is_tax(kind, ref) else ctx).decide(ref, candidates, claim_keys, missing, _prefer(item))
         reasons = d["reasons"]
         reqs.append({
             "id": f"{kind}:{ref}", "kind": kind, "kind_key": f"gap.kind.{kind}", "kind_labels": _lab(f"gap.kind.{kind}"),
@@ -344,7 +349,7 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
         if cid is None:
             add("compliance", f"einvoicing.{mode}", "/compliance/eInvoicing", ei, [], [], _reason("no_component_named"))
         else:
-            cands = lib.component_candidates(cid, "compliance.")
+            cands = tax.component_candidates(cid, "compliance.")
             add("compliance", f"einvoicing.{mode}", "/compliance/eInvoicing", ei, cands, [("component", cid)],
                 _reason("component_unknown", component=cid))
     # 2. component bindings
@@ -369,11 +374,11 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
             if ref in seen:  # a repeated id is one requirement
                 continue
             seen.add(ref)
-            add(atype, ref, f"/{coll}/{i}", it, lib.artifact_candidates(atype, ref), [(atype, ref)])
+            add(atype, ref, f"/{coll}/{i}", it, (tax if _is_tax(atype, ref) else lib).artifact_candidates(atype, ref), [(atype, ref)])
     # 4. areas with library capability ids (Q-340): connectors, VAT, payroll, WPS, roles and approvals.
     # An area that cannot be mapped to a capability id is `not_analysed`: counted, never skipped.
     def add_cap(kind: str, cap: str, pointer: str, item: dict):
-        cands = [(cid, ver, cap) for cid, ver in lib.reg.provides(cap)]
+        cands = [(cid, ver, cap) for cid, ver in (tax if _is_tax(kind, cap) else lib).reg.provides(cap)]
         add(kind, cap, pointer, item, cands, [(kind, cap)], _reason("no_provider", ref=cap))
 
     def add_na(kind: str, ref: str, pointer: str, reason: dict | None = None):
@@ -415,6 +420,8 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
     vat = comp.get("vat")
     if isinstance(vat, dict) and vat.get("registered") is True:
         add_cap("vat", f"vat.{cc}", f"{_COMPLIANCE}/vat", vat) if cc else add_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")
+        if not _s(_dig(bp, "company", "vatNumber")):  # the owner gives it: no component covers this, and the plan does not go live without it
+            add_na("vat", "vat.number", "/company/vatNumber", _reason("vat_number_missing"))
     pay = comp.get("payroll")
     if isinstance(pay, dict):
         if pay.get("socialInsurance") not in (None, "none"):
@@ -445,6 +452,10 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox", needs: A
                     "labels": {s: _lab(f"gap.summary.{s}") for s in STATUSES}},
         "requirements": reqs, "component_requests": requests,
     }
+
+
+def _is_tax(kind: str, ref: str) -> bool:
+    return kind in RIGID_KINDS or (kind == "report" and ref in TAX_REPORTS)
 
 
 def _dig(d: Any, *path: str) -> Any:

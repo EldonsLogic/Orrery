@@ -185,7 +185,7 @@ describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
   });
   it('wraps the leads table on a phone and hides none of its columns', () => {
     const out = render(locale, <LeadList allowed rows={leads} />);
-    expect(out).toMatch(/<div class="[^"]*_fit_[^"]*"[^>]*><table/);
+    expect(out).toMatch(/<div class="[^"]*_fit_[^"]*"[^>]*><div class="[^"]*_wrap_[^"]*"[^>]*><table/);
     expect(out.match(/<th scope="col"/g)).toHaveLength(3);
     expect(out).not.toMatch(/class="[^"]*secondary/);
   });

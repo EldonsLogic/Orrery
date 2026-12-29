@@ -13,7 +13,9 @@
     },
     "market": {
       "qa": "Qatar",
-      "eg": "Egypt"
+      "eg": "Egypt",
+      "sa": "Saudi Arabia",
+      "ae": "United Arab Emirates"
     },
     "status": {
       "draft": "Draft",
@@ -38,10 +40,16 @@
       "heading": "{market}, {period}",
       "payDate": "Pay date {date}",
       "lines": "People in this run",
-      "linesIn": "People in this run, amounts in {currency}",
-      "empty": "No payroll runs yet."
+      "linesIn": "People, amounts in {currency}",
+      "empty": "No payroll runs yet.",
+      "noPay": "No pay calculated",
+      "noPeople": "No people in this run."
     },
     "issues": {
+      "noPeople": "This run has no people in the list, so there is nothing to approve.",
+      "headcount": "People stated for the run: {stated}. People in the list: {listed}. They must match.",
+      "noTotals": "This run has no totals to check the list against.",
+      "totals": "{field}: the total {total} does not match the people in the list.",
       "title": "Check before approving",
       "blocking": "Must fix",
       "check": "Check",
@@ -50,6 +58,8 @@
       "missingBankAccount": "Bank account needs to be confirmed. Update it in the employee record."
     },
     "approval": {
+      "more": "and {n} more (see the list)",
+      "unknown": "Person not found ({id})",
       "title": "Approval",
       "preparedBy": "Prepared by {name}",
       "approvedBy": "Approved by {name}",
@@ -57,11 +67,14 @@
       "ownerOnly": "Only the workspace owner can approve this run.",
       "blocked": "Fix the items marked \"Must fix\" before approving.",
       "approve": "Approve run",
-      "confirm": "Approve the {period} run? Check the totals and the items above first.",
+      "confirm": "Approve the {period} run {count, plural, =0 {with nobody in it} one {with {n} person} other {with {n} people}}? Check the totals and the items above first.",
+      "people": "{count, plural, =0 {This run has <list>nobody in it</list>.} one {This run has {n} person. Their pay is <list>listed below</list>.} other {This run has {n} people. Their pay is <list>listed below</list>.}}",
+      "noPay": "{count, plural, one {{n} of them has pay that is missing, zero or below zero:} other {{n} of them have pay that is missing, zero or below zero:}}",
       "confirmApprove": "Yes, approve",
       "cancel": "Cancel",
       "sendBack": "Send back",
       "reason": "What needs to change?",
+      "required": "(required)",
       "approvedNow": "Approved on this screen. Sample data: nothing was entered or paid.",
       "returnedNow": "Sent back on this screen. Sample data: nobody was notified.",
       "returned": "This run was sent back to its preparer. It returns here when they submit it again."
@@ -104,13 +117,11 @@
     "exports": {
       "title": "Salary files and forms",
       "subtitle": "Built from approved payroll runs.",
-      "later": "Coming later",
-      "demoMarkets": "The files here are for Qatar and Egypt.",
       "source": "From the approved {period} run",
       "newer": "The {period} run is not approved yet, so it is not included.",
       "noRun": "Approve a payroll run first.",
       "preview": "Preview, amounts in {currency}",
-      "notConnected": "Downloading is not available on sample data.",
+      "notConnected": "The file is not made yet.",
       "fields": {
         "qid": "QID",
         "account": "Bank account",
@@ -125,7 +136,7 @@
       "qatarWps": {
         "title": "Qatar WPS salary file",
         "body": "The salary information file your bank needs to pay salaries through the Wage Protection System.",
-        "layout": "Banks can ask for different column layouts. Confirm yours with the bank before the first upload.",
+        "layout": "The file layout is not confirmed yet, and this preview is not the full file. Check with your bank before the first upload.",
         "download": "Download salary file"
       },
       "egyptForms": {
@@ -139,11 +150,15 @@
       },
       "saudiMudad": {
         "title": "Saudi Mudad wage file",
-        "body": "Wage file for Saudi employers."
+        "body": "Wage file for Saudi employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download wage file"
       },
       "uaeWps": {
         "title": "UAE WPS salary file",
-        "body": "Salary file for UAE employers."
+        "body": "Salary file for UAE employers.",
+        "layout": "The official file layout is not confirmed yet. This preview shows only each person and their net pay; it is not the file.",
+        "download": "Download salary file"
       }
     }
   },
@@ -695,6 +710,7 @@
       "reports": "Reports",
       "inbox": "Inbox",
       "approval": "Owner approval",
+      "users": "Users and roles",
       "approvals": "Approvals"
     },
     "workspace": {
@@ -874,6 +890,9 @@
     },
     "logo": {
       "label": "Logo position",
+      "show": "Show the logo on documents",
+      "own": "Your documents use a logo of their own.",
+      "useBranding": "Use the logo from Branding instead",
       "start": "Start of the header",
       "center": "Centre of the header",
       "end": "End of the header"
@@ -928,34 +947,51 @@
     },
     "buyerVat": {
       "title": "Before printing a tax invoice",
-      "demoNote": "This card shows the result of the buyer VAT number check for a made-up buyer.",
-      "note": "This card shows the result of the buyer VAT number check for a made-up buyer. In the live product the check will run on the server. Blocking the print of a standard tax invoice on a failed check is a later step.",
-      "sample": "Sample buyer",
+      "demoNote": "This card shows the check of the buyer's VAT number before a tax invoice is printed. The invoices and the answers here are made up: nothing is checked and nothing is saved.",
+      "demoAnswer": "This is a sample: nothing was checked.",
+      "note": "A standard tax invoice needs a valid VAT number of the buyer. Check an invoice here before you print it.",
+      "sample": "Made-up invoice",
+      "invoice": "Invoice number",
+      "invoiceHint": "As it is written on the invoice.",
       "run": "Check buyer VAT number",
-      "passed": "Check passed",
-      "failed": "Check failed",
+      "passed": "Ready to print",
+      "failed": "This invoice cannot be printed",
       "samples": {
-        "valid": "Sample buyer with a VAT number",
-        "missing": "Sample buyer without a VAT number",
-        "invalid": "Sample buyer with a rejected VAT number"
+        "valid": "Buyer with a VAT number",
+        "missing": "Buyer without a VAT number",
+        "invalid": "Buyer with a wrong VAT number"
       },
       "result": {
-        "ok": "The buyer VAT number check passed.",
+        "ok": "The buyer's VAT number is written correctly.",
+        "not_needed": "It is a simplified tax invoice, so the buyer does not need a VAT number.",
         "missing": "The buyer has no VAT number. Add it to the customer record, then check again.",
-        "invalid": "The buyer VAT number was rejected. Correct it on the customer record, then check again.",
-        "unavailable": "The check did not finish. Try again."
+        "invalid": "The buyer's VAT number is not written correctly. Compare it with the buyer's VAT certificate, correct it on the customer record, then check again.",
+        "type_unknown": "The invoice does not say whether it is a standard or a simplified tax invoice. Set the type on the invoice, then check again.",
+        "country_closed": "Tax invoices with your branding are not available for your company's country yet. Contact support and we will tell you what you can use today.",
+        "unavailable": "The check did not finish. Try again. If it happens again, contact support.",
+        "not_found": "There is no invoice with this number, or you may not open it. Check the number, or ask an administrator for access.",
+        "session": "Your sign-in has ended. Sign in again, then repeat the check.",
+        "wait": "Too many checks in a short time. Wait a minute, then check again."
       }
     },
-    "noAccess": {
-      "title": "Not available",
-      "body": "Only workspace administrators can change document templates."
+    "readOnly": {
+      "title": "You can look, but not change",
+      "body": "Only administrators can change document templates. Ask one of them if something should be different."
     },
     "save": "Save templates",
     "saving": "Saving",
     "saved": "Document templates saved.",
-    "errForbidden": "You do not have permission to change document templates.",
-    "errInvalid": "The settings were refused. Check the footer text.",
-    "errFailed": "Saving failed. Try again.",
+    "errors": {
+      "forbidden": "You do not have permission to change document templates. Ask an administrator. Nothing was saved.",
+      "conflict": "Somebody else saved new settings while you were editing, so yours were not saved. Load the newest version, then make your change again.",
+      "invalid": "The settings were refused and nothing was saved. Check the footer text: one line for each language, without special characters.",
+      "logo": "The logo for documents is no longer available, so nothing was saved. Use the logo from Branding instead, then save again.",
+      "logoType": "The logo for documents must be a PNG or JPEG of at most 2 MB, with sides from 64 to 4096 pixels. Nothing was saved. Use the logo from Branding instead, then save again.",
+      "session": "Your sign-in has ended. Sign in again, then open this page once more.",
+      "wait": "Too many changes in a short time. Nothing was saved. Wait a minute, then save again.",
+      "failed": "Saving did not finish. Your changes are still on this page. Try again."
+    },
+    "loadNewest": "Load the newest version",
     "loading": "Loading your saved templates.",
     "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },
@@ -1160,10 +1196,11 @@
     },
     "einv": {
       "none": "Not used",
-      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage})",
-      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage})",
-      "uae_e_invoicing": "UAE e-invoicing ({stage})",
-      "eg_e_invoice": "Egypt e-invoicing ({stage})"
+      "waits": "Off until the plan has your VAT number",
+      "zatca_phase1": "Saudi e-invoicing, phase 1 ({stage}). Not covered yet: the part that issues e-invoices is not in our library yet.",
+      "zatca_phase2": "Saudi e-invoicing, phase 2 ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "uae_e_invoicing": "UAE e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet.",
+      "eg_e_invoice": "Egypt e-invoicing ({stage}). Not covered yet: the part that sends e-invoices is not in our library yet."
     },
     "env": {
       "sandbox": "test mode",
@@ -1493,7 +1530,8 @@
       "title": "Component requests",
       "intro": "Drafts of new components that no library component covers. Agents propose, people decide. Nothing here builds anything: an approval only records your decision.",
       "serverNote": "The buttons below only send your decision to the server. The server decides who may act and enforces the reviewer role, separation of duties (the requester, drafter, submitter and anyone who attested may not approve) and MFA step-up. A button that is on can still be refused.",
-      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as <U+XXXX>.",
+      "sampleNote": "These requests are made-up samples. The buttons change nothing yet.",
+      "plainTextNote": "Everything from a model or a customer is shown as plain text only. Unusual control characters appear as '<U+XXXX>'.",
       "none": "None",
       "yes": "Yes",
       "no": "No",
@@ -1518,7 +1556,12 @@
         "CRQ-022": "The record seal is wrong, or no integrity key is configured.",
         "CRQ-023": "A human may not attest plain for a draft with a money field.",
         "CRQ-024": "A human risk-class attestation is needed first.",
-        "CRQ-020": "Not shown to be general: too few customers and no human attestation."
+        "CRQ-020": "Not shown to be general: too few customers and no human attestation.",
+        "CRQ-025": "You have already approved this request. Another person must approve it as well.",
+        "CRQ-026": "One of the two approvers must be a founder. Ask a founder to approve.",
+        "CRQ-027": "The warnings changed since you opened this request. Load the page again, read them, then decide.",
+        "CRQ-028": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+        "CRQ-029": "This is an older copy of the request, so it cannot be used. Ask the platform operator to find out who put it back."
       },
       "filter": {
         "status": "Status",
@@ -1541,7 +1584,8 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "drafting_failed": "Drafting failed"
+        "drafting_failed": "Drafting failed",
+        "withdrawn": "Approval withdrawn"
       },
       "kind": {
         "compliance": "Compliance",
@@ -1567,11 +1611,14 @@
         "approved": "Approved",
         "rejected": "Rejected",
         "refused": "Routed to a human-built path",
-        "reopened": "Reopened"
+        "reopened": "Reopened",
+        "approval_recorded": "First approval recorded",
+        "withdrawn": "Approval withdrawn"
       },
       "decisionOutcome": {
         "approved": "Approved",
-        "rejected": "Rejected"
+        "rejected": "Rejected",
+        "withdrawn": "Approval withdrawn"
       },
       "rejectReason": {
         "not_generalisable": "Not generalisable",
@@ -1585,7 +1632,9 @@
         "requestedBy": "Requested by",
         "drafter": "Drafted by",
         "submitter": "Submitted by",
-        "createdAt": "Created (UTC)"
+        "createdAt": "Created (UTC)",
+        "approvals": "Approvals",
+        "approvalsCount": "{n} of {min}. One of them must be a founder."
       },
       "flags": {
         "title": "Flagged text"
@@ -1687,7 +1736,7 @@
         "confirm": "Send decision",
         "cancel": "Cancel",
         "demoTitle": "A fresh check of who decides",
-        "demoBody": "In real use the staff member proves again who they are before the decision counts. This sample sends nothing.",
+        "demoBody": "In real use the staff member will have to prove again who they are before the decision counts. That check is not connected to this screen yet. This sample sends nothing.",
         "demoConfirm": "Continue"
       },
       "actions": {
@@ -1721,8 +1770,17 @@
           "separation": "You asked for, drafted, submitted or attested this request, so you may not decide it (separation of duties).",
           "money_field": "A draft with a money field can never be attested plain.",
           "needs_attestation": "Approval needs a person to attest this draft's risk class first.",
-          "no_generalisation": "Too few customers with evidence and no person attested it is general."
+          "no_generalisation": "Too few customers with evidence and no person attested it is general.",
+          "already_approved": "You have already approved this request. Another person must approve it as well.",
+          "no_check": "The check that runs before an approval is missing or failed. Ask the platform operator to restore it.",
+          "stays_closed": "Only a request rejected for quality or another reason can be opened again."
         },
+        "warningsTitle": "AI will refuse this request",
+        "hits": "Words found:",
+        "approveAnyway": "AI will refuse this request even if you approve it. The reasons are listed above.",
+        "withdraw": "Withdraw approval",
+        "withdrawReason": "Reason to withdraw",
+        "reopen": "Open again",
         "demoNote": "A button is off, with the reason under it, when this person may not act."
       },
       "reason": {
@@ -1751,6 +1809,12 @@
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
       },
+      "withdrawReason": {
+        "mistake": "Approved by mistake",
+        "new_facts": "New facts",
+        "not_needed": "No longer needed",
+        "other": "Other"
+      },
       "demoNote": "In real use the server checks every decision again, and nobody may approve what they asked for, drafted or attested. This sample sends no decision.",
       "sample": {
         "visit_log": "Visit log",
@@ -1763,12 +1827,15 @@
         "complaint_log": "Complaint log",
         "duplicate_register": "Second asset register",
         "payroll_runs": "Payroll runs",
-        "safety_incident": "Safety incident"
+        "safety_incident": "Safety incident",
+        "room_booking": "Room booking",
+        "tool_loans": "Tool loans"
       }
     },
     "realm": {
       "label": "Staff realm",
-      "note": "Internal tools. Customers never see this area."
+      "note": "Internal tools. Customers never see this area.",
+      "demoNote": "Internal tools. In real use, customers never see this area."
     },
     "packs": {
       "title": "Country pack publishing",
@@ -1795,7 +1862,10 @@
         "pack": "Pack",
         "from": "Version",
         "kind": "Type of change",
-        "publishedAt": "Published"
+        "publishedAt": "Published",
+        "baseDigest": "Fingerprint of version {version}",
+        "statementDigest": "Fingerprint of this draft",
+        "id": "Draft ID"
       },
       "countries": {
         "SA": "Saudi Arabia",
@@ -1807,7 +1877,8 @@
         "needs_two": "Needs two sign-offs",
         "needs_one": "Needs one more sign-off",
         "ready": "Ready to publish",
-        "published": "Published"
+        "published": "Published",
+        "withdrawn": "Withdrawn"
       },
       "kind": {
         "scheduled": "Scheduled change",
@@ -1819,7 +1890,9 @@
         "review": "Follow-up review reference:"
       },
       "evidence": {
-        "title": "Evidence"
+        "title": "Evidence",
+        "check": "You sign each file with its fingerprint. Before you sign, check that it is the fingerprint of the file you read.",
+        "fingerprint": "File fingerprint:"
       },
       "diff": {
         "title": "What changes",
@@ -1833,7 +1906,9 @@
           "statutory": "Statutory",
           "product_choice": "Product choice"
         },
-        "locked": "Statutory values are locked for every customer. They change only through a new published version."
+        "locked": "Statutory values are locked for every customer. They change only through a new published version.",
+        "none": "Not set",
+        "firstVersion": "This country has no published version yet, so this list only compares with an unpublished pack. Read the whole pack before you sign."
       },
       "roles": {
         "market_accountant": "Market accountant",
@@ -1851,20 +1926,25 @@
           "signed": "Already signed.",
           "published": "This version is already published.",
           "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
-          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person.",
+          "withdrawn": "This version was withdrawn after it was published."
         }
       },
       "stepUp": {
         "title": "Confirm it is you",
         "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
-        "confirm": "Confirm and sign"
+        "confirm": "Confirm and sign",
+        "bodyLive": "You sign exactly the changes and evidence shown here, as {role}.",
+        "code": "Code from your authenticator app",
+        "codeHint": "Every sign-off and every publish needs a new 6-digit code."
       },
       "publish": "Publish version",
       "publishWhy": {
         "published": "This version is already published.",
         "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
         "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
-        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed.",
+        "withdrawn": "This version was withdrawn. Prepare a new version to publish again."
       },
       "publishConfirm": {
         "title": "Publish this version?",
@@ -1884,20 +1964,28 @@
         "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
         "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
         "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
-        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-013": "Your authenticator check is missing, already used or too old. Try again with a new code.",
         "PP-014": "Your signature did not verify. Use your own security key and try again.",
         "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
         "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
         "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
         "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
-        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
-        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-030": "The audit log could not be written, so nothing was signed or published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was signed or published. Try again in a minute.",
         "PP-040": "This request was already used for a different draft. Start again from the draft.",
         "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
         "not_wired": "Publishing is not connected yet. Nothing was changed.",
         "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
         "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
-        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening.",
+        "PP-016": "Another person already signed for this role. The draft needs a sign-off from the other role.",
+        "PP-017": "You cannot see or sign country packs, or your sign-in has ended. Sign in again. If that does not help, ask a founder to add you to the signer list.",
+        "PP-024": "This version is already published. There is nothing left to sign.",
+        "PP-025": "Someone else changed or signed this draft at the same moment, so nothing was saved for you. Read the draft again, then try with a new code.",
+        "PP-032": "We could not check who may sign, so nothing was signed or published. Try again in a minute.",
+        "PP-041": "We could not confirm whether this went through. Look at the draft in the list. If it has not changed, try again: a version is never published twice.",
+        "step_up_failed": "The code did not match or was already used. Wait for a new code and try again. Nothing was signed or published.",
+        "step_up_locked": "Too many codes were tried. Wait at least 15 minutes, then try again. Nothing was signed or published."
       }
     }
   },
@@ -2021,6 +2109,7 @@
       "invalid_request": "The request could not be understood.",
       "cancelled": "The request was stopped.",
       "timeout": "The request took too long.",
+      "ai_charge_unconfirmed": "The assistant is paused while we check the cost of an AI request. This does not mean that your AI budget is used up. The check usually finishes by itself: try again in a few minutes. If the assistant had already started on your request, look first at what is already done. If it stays paused, contact support.",
       "unknown": "Something went wrong. Try again."
     },
     "sources": {
@@ -2158,10 +2247,10 @@
       "reset-password": "Reset password",
       "projects": "Projects",
       "inbox": "Inbox",
-      "approval": "Owner approval",
       "tools": "Actions",
       "search": "Search",
-      "accountant": "For your accountant"
+      "accountant": "For your accountant",
+      "approval": "Owner approval"
     }
   },
   "notCovered": {
@@ -2433,6 +2522,7 @@
       "sampleNotice": "Sample data. Nothing you do here is saved.",
       "mode": {
         "none": "None",
+        "waits": "Off until the plan has your VAT number",
         "zatca_phase1": "Saudi phase 1 (generation)",
         "zatca_phase2": "Saudi phase 2 (integration)",
         "uae_e_invoicing": "UAE e-invoicing",
@@ -2481,7 +2571,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia: the part that works out and reports VAT is not in our library yet.",
           "ae": "VAT in the UAE: the part that works out and reports VAT is not in our library yet.",
-          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet."
+          "eg": "VAT in Egypt: the part that works out and reports VAT is not in our library yet.",
+          "number": "Your VAT number is missing from the plan. Give it in the chat."
         },
         "einvoicing": {
           "zatca_phase1": "E-invoicing in Saudi Arabia: the part that issues e-invoices is not in our library yet.",
@@ -2503,7 +2594,8 @@
         "vat": {
           "sa": "VAT in Saudi Arabia",
           "ae": "VAT in the UAE",
-          "eg": "VAT in Egypt"
+          "eg": "VAT in Egypt",
+          "number": "your VAT number"
         },
         "einvoicing": {
           "zatca_phase1": "issuing e-invoices in Saudi Arabia",
@@ -2841,6 +2933,7 @@
       "no_binding": "This channel is not linked to this person.",
       "binding_expired": "The link to this channel expired. It must be verified again.",
       "budget_exhausted": "The message budget for this period is used up.",
+      "person_share_used": "This person has used their share of the message budget for this period. New reminders are in their inbox.",
       "lint_failed": "The message did not pass the content check and was not sent.",
       "template_unavailable": "The message text could not be loaded, so nothing was sent.",
       "adapter_failed": "The message could not be delivered.",
@@ -2854,6 +2947,32 @@
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    },
+    "consent": {
+      "push": {
+        "consent-v1": "I want {brand} to send reminders to this device. A reminder says that something is waiting for me and holds a link. It travels through the push service of Apple, Google, Microsoft or Mozilla. I can stop at any time in {brand}."
+      },
+      "whatsapp": {
+        "consent-v1": "I want {brand} to send reminders to my phone on WhatsApp. First I get one message with a code. A reminder says what kind of item is waiting, how many there are, and holds a link. WhatsApp belongs to Meta, which receives my phone number and the messages and may process them in another country. I can stop at any time in {brand}, or by answering STOP."
+      }
+    },
+    "code_message": "{code} is your code to link this phone to {brand}. It works for {minutes} minutes. Enter it only in {brand} and share it with nobody. If you did not ask for it, ignore this message.",
+    "person": {
+      "signed_out": "You are signed out. Sign in, then open this again.",
+      "confirm_identity": "Before you link a phone we need to be sure it is you. Sign in again with your second factor, then enter the number.",
+      "not_offered": "Reminders on WhatsApp are not available for your company yet. Your reminders are in your inbox.",
+      "no_role": "You have no role in this company yet, so there is nothing to remind you of. Ask your administrator for one, then start again.",
+      "phone_format": "This phone number is not complete. Start with + and the country code, for example +966, and then the number without the 0 at its start. Use digits only.",
+      "too_many_codes": "Too many codes were sent to this number today. Try again tomorrow. Your reminders stay in your inbox.",
+      "too_many_tries": "You asked for a code too often today. Try again tomorrow. Your reminders stay in your inbox.",
+      "code_not_sent": "We could not send a code to this phone. If it once answered STOP to our messages, send START from it in the same WhatsApp chat first. Then start again in a few minutes, or ask your administrator. Your reminders stay in your inbox.",
+      "code_wrong": "This code is not right. Check the last message on your phone and enter its 6 digits.",
+      "code_closed": "This code can no longer be used. Start again to get a new one.",
+      "phone_taken": "This number is linked to another account. Unlink it there first, then start again here. If that account is not yours, send STOP and then START from this phone in our WhatsApp chat, and start again here.",
+      "link_used": "This link was already opened. The reminder is in your inbox.",
+      "link_expired": "This link is too old to open. The reminder is in your inbox.",
+      "link_unknown": "This link does not open for the account you are signed in with. Sign in with the account that got the message, or open your inbox.",
+      "try_again": "We could not finish this. Try again in a few minutes."
     }
   },
   "notifications": {
@@ -2900,6 +3019,19 @@
         "item_removed": "HR record removed",
         "mention": "You were mentioned in an HR record",
         "approval_needed": "HR record needs your approval"
+      },
+      "agents": {
+        "run_done": "Your agent finished its run. There is nothing for you to decide.",
+        "run_drafts": "Your agent prepared drafts for you to check. Nothing was sent.",
+        "run_failed": "Your agent's last run did not finish. It tries again on its next run; if this happens again, contact support.",
+        "run_capped": "Your agent reached the limit of what it may use, so its last run stopped. It goes on with its next run; if this happens again, contact support.",
+        "run_off": "Your agent was stopped and does not run. It runs again once the stop is lifted; ask your administrator if you do not know why it was stopped.",
+        "run_not_allowed": "Your agent does not run, because a permission it needs is missing or has ended. Ask your administrator to check it.",
+        "run_not_in_country": "Your agent may not run in the country of your company yet. Contact support if you need it.",
+        "run_cost_unknown": "Your agent is paused, because the cost of one of its AI calls could not be read. While it is paused, it spends nothing more. If its budget has room for another run, it goes on by itself once that cost is known, or you start it by switching it off and on. If its budget has no room, you can switch it on again when the budget period is over. If it is paused again after that, contact support.",
+        "paused_permission": "An agent is paused because its owner no longer has the role it works with. To use it again, the owner needs that role back and then switches the agent on.",
+        "paused_budget": "An agent is paused because it has used its budget. Its owner can switch it on again when the budget period is over.",
+        "paused_failures": "An agent is paused after three failed runs in a row. Contact support, then its owner can switch it on again."
       }
     }
   },
@@ -3076,8 +3208,7 @@
     "loading": "Loading the inbox",
     "denied": "Your role cannot open the inbox. Ask the account owner for access.",
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
-    "instagram": "Instagram messages are not available yet.",
-    "demoChannels": "This inbox is for WhatsApp, Facebook Messenger and SMS.",
+    "demoChannels": "This inbox is for WhatsApp, Instagram, Facebook Messenger and SMS.",
     "empty": "No conversations yet.",
     "noMatch": "No conversations match these filters. Change a filter to see more.",
     "results": "{count, plural, one {# conversation} other {# conversations}}",
@@ -3092,10 +3223,12 @@
     "messages": "Messages",
     "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",
     "unsupported": "The customer sent something other than text. Only text messages can be shown.",
+    "withdrawn": "The customer deleted this message.",
     "templateSent": "Approved template sent",
     "template": "Approved template: <d>{name}</d>",
     "channel": {
       "whatsapp": "WhatsApp",
+      "instagram": "Instagram",
       "messenger": "Facebook Messenger",
       "sms": "SMS"
     },
@@ -3125,6 +3258,8 @@
     "reply": {
       "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
       "noWindow": "Only an approved template can be sent.",
+      "instagramWindow": "Replies are allowed until {time}. After that, wait until the customer writes again.",
+      "instagramNoWindow": "You can reply once the customer writes again.",
       "sms": "SMS has no reply window. Every message needs an approved template.",
       "blocked": "No replies can be sent. This contact opted out or is blocked."
     },
@@ -3174,6 +3309,9 @@
       "remove": "Remove: {name}",
       "duplicate": "Duplicate: {name}",
       "duplicated": "{name} duplicated at position {position} of {total}",
+      "added": "{name} added at position {position} of {total}",
+      "full": "An email holds up to {max} blocks. Remove one to add another.",
+      "notDropped": "Nothing changed.",
       "moved": "{name} moved to position {position} of {total}",
       "removed": "{name} removed"
     },
@@ -3238,19 +3376,27 @@
       "window": "Sending hours in Saudi Arabia: {from} to {to}, on working days.",
       "consent": "Only people who agreed to marketing email receive it. Others are skipped and counted.",
       "abTest": "Subject test: {percent}% of recipients get one of {count} subjects. After {hours} hours the subject with more clicks is picked, and sending it needs another approval.",
+      "abSubjects": "The test uses these subjects in place of the one in the Design step:",
       "approver": "Someone other than you approves, and confirms their identity again.",
       "request": "Request approval",
       "requested": "Approval requested for this email and plan. Any change withdraws the request.",
       "cancel": "Withdraw request",
       "withdrawn": "You changed the email or the plan, so the approval request was withdrawn. Request approval again.",
       "missing": {
+        "inBlock": "{language}, block {position} ({type}): fix {field}",
+        "inMessage": "{language}, message settings: fix {field}",
         "segment": "Recipients: choose a segment.",
         "date": "Date: pick the sending date.",
         "time": "Time: pick a time between {from} and {to}.",
-        "content": "Content: fix the marked fields in the Design step ({languages}).",
+        "content": "Content: some fields need fixing ({languages}).",
         "past": "Date: pick a day and time that have not passed.",
         "weekend": "Date: Friday and Saturday are the weekend in Saudi Arabia. Pick a working day."
       }
+    },
+    "newBlock": {
+      "text": "New text",
+      "alt": "Describe the picture",
+      "button": "Order now"
     },
     "platform": {
       "unsubscribeLead": "You receive this because you agreed to our offers.",
@@ -3280,6 +3426,7 @@
         "full_today": "The demo is full for today. Try again tomorrow, or write to hello@seshna.com.",
         "full_here": "Many people opened the demo from your network today. Try another network, or write to hello@seshna.com.",
         "unavailable": "The demo cannot sign anyone in because of a fault on our side. Your passcode is not the cause. Try again in a few minutes, or write to hello@seshna.com.",
+        "busy": "The demo is busy at this moment. Wait a few seconds, then try again.",
         "ended": "This demo has ended. Write to hello@seshna.com.",
         "generic": "The demo could not be reached. Try again, or write to hello@seshna.com."
       },
@@ -3308,10 +3455,11 @@
     "help": "A question about your data, or something not working? Write to <mail>hello@seshna.com</mail>.",
     "restart": {
       "open": "Start again",
-      "ask": "Delete your answers and everything made from them, and start again?",
+      "ask": "Delete your answers and everything made from them, and start again? Some things are deleted later: see “More”.",
       "yes": "Delete and start again",
       "no": "Keep them",
-      "error": "That did not work. Wait a few seconds, then try again."
+      "error": "The demo gave no clear answer, so we cannot tell whether everything was deleted. Wait a few seconds, then try again.",
+      "busy": "The demo is busy at this moment. Nothing was deleted. Wait a few seconds, then try again."
     },
     "busy": "The demo is busy at this moment. Please wait: this page goes on by itself.",
     "loading": "Opening the demo",
@@ -3352,18 +3500,18 @@
     "signOut": {
       "open": "Sign out",
       "why": "On a shared computer, sign out when you finish.",
-      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them after that.",
+      "ask": "Sign out and delete your answers and everything made from them? Nobody can open them in the demo after that. Some things are deleted later: see “More”.",
       "yes": "Delete and sign out"
     }
   },
   "practice": {
-    "nav": "Build and test month",
     "slow": "This is taking longer than usual.",
+    "nav": "Build and test month",
     "title": "Your practice company",
     "intro": "We made a practice copy from your approved plan and ran one made-up month through it.",
     "loading": "Preparing your practice company…",
     "notApproved": {
-      "text": "Approve your plan first, and your practice company will appear here.",
+      "text": "Approve your plan first, or finish the open question in the chat. Then your practice company appears here.",
       "link": "Go to approval"
     },
     "refused": {
@@ -3380,6 +3528,7 @@
       "done": "Practice build done",
       "skip": "Show all steps",
       "stepsLabel": "Build steps, in order",
+      "sample": "(sample)",
       "total": "Things set up",
       "checks": "{passed} of {total} checks passed",
       "tools": "Actions it can take",
@@ -3533,6 +3682,7 @@
       "part_invoiced": "Partly invoiced",
       "invoiced": "Invoiced",
       "submitted": "Submitted",
+      "part_paid": "Partly paid",
       "recorded": "Recorded",
       "paid": "Paid"
     },
@@ -3687,14 +3837,14 @@
       "receivables": "Who owes us money, and how much?",
       "low_stock": "What is running low in stock?",
       "best_customer": "Who is our best customer?",
-      "largest_order": "What is our largest order?",
+      "largest_order": "What is our largest sales order?",
       "who_approves": "Who approves a large order?",
       "payables": "How much do we owe suppliers?",
       "best_item": "What is our best item?",
       "vat_month": "How much VAT is there this month?",
       "sales_waiting": "Which sales are waiting for a person?",
       "purchases_month": "How much did we buy this month?",
-      "overdue": "Which invoices are overdue?",
+      "overdue": "Which customer invoices are overdue?",
       "customer_orders": "What are the orders of one customer?",
       "record_state": "What is the state of a document?",
       "stock_on_hand": "How much stock do we have?",
@@ -3775,7 +3925,7 @@
     "sample": "These are sample people. You can preview a role change here. Nothing is saved.",
     "noAccess": {
       "title": "You do not have access",
-      "body": "Only an administrator of this workspace can see users and roles. Ask an administrator."
+      "body": "Only an owner or an administrator of the whole workspace can see users and roles. Ask one of them."
     },
     "loading": "Loading users and roles…",
     "failed": "Users and roles could not be loaded. Try again.",
@@ -3836,7 +3986,31 @@
     "mustApprove": "{approvers} must approve.",
     "secondPerson": "A second person must approve.",
     "notOwn": "Nobody approves their own.",
-    "mayNeed": "May need an approval."
+    "mayNeed": "May need an approval.",
+    "live": {
+      "intro": "The people of this workspace, the invites that are still open, and the roles.",
+      "noChange": "Roles cannot be changed here yet.",
+      "signIn": {
+        "title": "Sign in again",
+        "body": "Your sign-in has ended, or it was made without the second step. Sign in again to see users and roles.",
+        "action": "Sign in"
+      },
+      "tooMany": "Too many requests in a short time. Wait a minute, then try again.",
+      "left": "Someone who has left is not on this list.",
+      "noName": "No name on record",
+      "closed": "Account switched off",
+      "invites": "Open invites",
+      "invitesNote": "Whoever receives an invite can join with it until it ends, even if the person who sent it has left.",
+      "noInvites": "No invite is open.",
+      "noAddress": "No address on record",
+      "email": "By email",
+      "phone": "By phone",
+      "until": "Open until {when}.",
+      "by": "Invited by <b>{name}</b>.",
+      "byLeft": "Invited by someone who has left.",
+      "roles": "Roles",
+      "rolesNote": "What each role may see and do is not shown here yet."
+    }
   },
   "demoTools": {
     "title": "What Seshna may do",

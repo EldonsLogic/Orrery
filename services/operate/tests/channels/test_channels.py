@@ -4,7 +4,7 @@ from channel_helpers import DOMAIN, LINK_ID, Rig, by_channel, note
 
 from fakes import FakeAdapter
 
-from channels import KINDS as TEMPLATES, ChannelFailure, lint_text, render_template
+from channels import KINDS as TEMPLATES, ChannelFailure, NotSent, lint_text, render_template
 
 
 def test_push_sent_with_consent_and_binding_and_content_free():
@@ -92,7 +92,7 @@ def test_budget_blocks_whatsapp_but_push_still_goes():
 def test_adapter_failure_fails_closed_and_does_not_leak_exception():
     r = Rig()
     r.opt_in("push")
-    r.push.fail_with = RuntimeError("secret provider detail")
+    r.push.fail_with = NotSent("secret provider detail")
     d = by_channel(r.svc.notify(note()))["push"]
     assert d.status == "refused" and d.reason == "adapter_failed"
     assert "secret" not in repr(r.audit_log)
@@ -222,10 +222,10 @@ def test_invalid_notification_is_audited_and_audit_carries_no_text_or_error_type
     r.opt_in("push")
     r.svc.notify(note(count=0))
     assert r.audit_log[0]["outcome"] == "invalid_notification"
-    r.push.fail_with = RuntimeError("x")
+    r.push.fail_with = NotSent("x")
     r.svc.notify(note())
     blob = repr(r.audit_log)
-    assert "RuntimeError" not in blob and "waiting for you" not in blob
+    assert "NotSent" not in blob and "waiting for you" not in blob
 
 
 @pytest.mark.parametrize("text", [

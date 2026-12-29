@@ -41,6 +41,10 @@
       "en": "The demo is busy. Wait a few seconds, then try again.",
       "ar": "العرض التجريبي مشغول الآن. انتظر بضع ثوانٍ ثم حاول مرة أخرى."
     },
+    "making": {
+      "en": "Your practice company is still being prepared. Wait a few seconds, then try again.",
+      "ar": "ما زال إعداد شركتك التجريبية جاريًا. انتظر بضع ثوانٍ ثم حاول مرة أخرى."
+    },
     "daily_limit": {
       "en": "You have reached today's limit in this demo. Try again tomorrow.",
       "ar": "بلغت الحد اليومي في هذا العرض التجريبي. حاول مرة أخرى غدًا."

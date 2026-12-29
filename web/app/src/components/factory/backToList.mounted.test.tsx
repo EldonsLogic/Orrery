@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages, type Locale } from '../../i18n';
 import { FIXTURE_NOW } from '../../console/fixture';
+import { placeholderPort } from '../../console/port';
 import type { StaffClaims } from '../../console/types';
 import { ConsoleProvider } from '../console/ConsoleProvider';
 import { fixturePort, type FactoryReviewPort } from '../../factory/port';
@@ -73,7 +74,7 @@ describe.each(['en', 'ar'] as const)('list and detail focus (%s)', (l) => {
     <FactoryScreen port={{ list: listOnce(fixturePort.list, later), act: async () => { await wait; return { ok: true }; } }} />;
   const packs = (wait: Promise<void>, later: PackPublishPort['list'] = never) => {
     const port = createFakePort();
-    return <PackPublishScreen port={{ ...port, list: listOnce(port.list, later), signOff: async (id, role) => { await wait; return port.signOff(id, role); } }} />;
+    return <PackPublishScreen port={{ ...port, list: listOnce(port.list, later), signOff: async (...asked) => { await wait; return port.signOff(...asked); } }} />;
   };
   const down = async () => ({ ok: false as const, code: 'unavailable' });
   describe.each([
@@ -151,5 +152,98 @@ describe.each(['en', 'ar'] as const)('a held Enter key on a decision button (%s)
     act(() => button(confirm).focus());
     await enter();
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(['en', 'ar'] as const)('the lists of a component request (%s)', (l) => {
+  const m = messages[l].console.factory;
+  const field = { entity: 'Visit', name: 'visit_date', type: 'date', required: true };
+  /** The request with a draft, opened on a screen narrower than its table of fields. */
+  const open = async (fields: unknown[]) => {
+    const all = await fixturePort.list();
+    if (!all.ok) throw new Error('no fixture');
+    const r = all.requests.find((x) => x.id === 'CR-0a1b2c3d4e5f6071')!;
+    const one = { ...r, draft: { ...r.draft, spec: { ...r.draft!.spec, fields } } } as unknown as typeof r;
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    await mount(<FactoryScreen port={{ ...fixturePort, list: async () => ({ ...all, requests: [one] }) }} />, l);
+    await press(rows()[0]!);
+    return document.querySelector('table')!;
+  };
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('gives the draft fields a named box that scrolls by keyboard', async () => {
+    const table = await open([field]);
+    const box = table.parentElement!;
+    expect([box.getAttribute('role'), box.getAttribute('tabindex')]).toEqual(['region', '0']);
+    expect(document.getElementById(box.getAttribute('aria-labelledby')!)!.textContent).toBe(m.draft.fields);
+    expect(table.querySelector('tbody th[scope="row"]')!.textContent).toBe('visit_date');
+  });
+  it('says so when the draft has no fields', async () => {
+    expect((await open([])).querySelector('tbody')!.textContent).toBe(m.none);
+  });
+  it('announces the requests and the history as lists, although they show no marks', async () => {
+    await open([field]);
+    for (const list of [`ul[aria-label="${m.list.caption}"]`, 'section > ol']) expect(document.querySelector(list)!.getAttribute('role'), list).toBe('list');
+  });
+});
+
+describe.each(['en', 'ar'] as const)('component requests with nothing to show (%s)', (l) => {
+  const m = messages[l].console.factory;
+  const text = () => document.body.textContent!;
+  const has = () => [m.sampleNote, m.serverNote, m.detail.pick].map((s) => text().includes(s));
+  const show = (list: FactoryReviewPort['list']) => mount(<FactoryScreen port={{ ...fixturePort, list }} />, l);
+  it('speaks of the requests and their buttons only when there are some', async () => {
+    await show(fixturePort.list);
+    expect(has()).toEqual([true, true, true]);
+    act(() => root!.unmount());
+    await show(async () => ({ ok: false, code: 'unavailable' }));
+    expect(text()).toContain(m.error.title);
+    expect(has()).toEqual([false, false, false]);
+    act(() => root!.unmount());
+    await show(async () => ({ ok: true, minTenants: 2, requests: [] }));
+    expect(text()).toContain(m.list.empty);
+    expect(has()).toEqual([false, false, false]);
+  });
+  it('keeps the page title without access and while the view is not recorded', async () => {
+    for (const [who, audited, said] of [[{ ...claims, roles: ['support'] }, true, m.noAccess.title], [claims, false, messages[l].console.viewAudit.failedTitle]] as const) {
+      const port = { ...placeholderPort, auditView: async () => { throw new Error('down'); } };
+      await mount(<ConsoleProvider claims={who} currentSessionVersion={1} assumeAudited={audited} now={FIXTURE_NOW} port={port}><FactoryScreen /></ConsoleProvider>, l);
+      expect(document.querySelector('h1')!.textContent).toBe(m.title);
+      expect(text()).toContain(said);
+      expect(rows()).toHaveLength(0);
+      act(() => root!.unmount());
+    }
+  });
+});
+
+describe.each(['en', 'ar'] as const)('BPL-017: what a decision sends (%s)', (l) => {
+  const m = messages[l].console.factory;
+  const open = async (id: string) => {
+    const sent = vi.fn(async () => ({ ok: true as const }));
+    await mount(<FactoryScreen port={{ list: fixturePort.list, act: sent }} />, l);
+    await press(rows().find((r) => r.textContent?.includes(id))!);
+    return sent;
+  };
+  it('an approval says the reasons are above and carries the warnings the person was shown', async () => {
+    const sent = await open('CR-a1526a7b8c9daeb0');
+    await press(button(m.actions.approve));
+    expect(document.querySelector('[data-testid="step-up"]')!.textContent).toContain(m.actions.approveAnyway);
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-a1526a7b8c9daeb0', action: 'approve', seen: 'fixture-seen-warning' });
+  });
+  it('a withdrawal carries its reason', async () => {
+    const sent = await open('CR-718293041526a7b8');
+    await press(button(m.actions.withdraw));
+    expect(document.querySelector('[data-testid="step-up"]')!.textContent).not.toContain(m.actions.approveAnyway);
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-718293041526a7b8', action: 'withdraw', reason: 'mistake' });
+  });
+  it('a withdrawn request can be opened again', async () => {
+    const sent = await open('CR-b26a7b8c9daeb0c1');
+    await press(button(m.actions.reopen));
+    await press(button(m.stepUp.confirm));
+    expect(sent).toHaveBeenCalledWith({ requestId: 'CR-b26a7b8c9daeb0c1', action: 'reopen' });
   });
 });

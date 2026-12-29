@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plt_011_pg as pg  # noqa: E402
 import test_plt_011_budget_store as port_tests  # noqa: E402
+import test_plt_011_owed as owed_tests  # noqa: E402
 import test_plt_011_sent_holds as sent_tests  # noqa: E402
 import test_plt_011_shared_latch as latch_tests  # noqa: E402
 import test_plt_011_slice2 as router_tests  # noqa: E402
@@ -134,7 +135,7 @@ LOCAL_ONLY = {"test_finished_holds_are_dropped_and_swept_holds_kept_for_a_late_c
               "test_heap_entries_of_holds_ended_before_their_ttl_are_pruned"}
 SHARED: list[str] = []
 for _module, _marker in ((port_tests, "self.store("), (router_tests, "RecordingStore("), (sent_tests, "self.store("),
-                         (latch_tests, "self.store(")):
+                         (latch_tests, "self.store("), (owed_tests, "self.store(")):
     for _name, _cls in inspect.getmembers(_module, inspect.isclass):
         if not issubclass(_cls, unittest.TestCase):
             continue
@@ -731,7 +732,13 @@ class IsolationTests(PgCase):
         store = self.open(region="r2", tenant_region=lambda t: "r2")
         every = {**self.calls(store), "sweep": store.sweep, "charge": lambda: self.charge(store),
                  "commit": lambda: store.commit("hold_x", tenant_id="t_a", cost_micro_usd=1, tokens=0),
-                 "release": lambda: store.release("hold_x", tenant_id="t_a")}
+                 "release": lambda: store.release("hold_x", tenant_id="t_a"),
+                 # Eldon's Low 8 on #988: the owed functions check the region in the database too
+                 "claim_owed": lambda: store.claim_owed("t_a", claim="c"),
+                 "claim_owed all": lambda: store.claim_owed(None, claim="c"),
+                 "ack_owed": lambda: store.ack_owed("t_a", "c", (("hold_x", "event"),)),
+                 "release_owed": lambda: store.release_owed("t_a", "c", (("hold_x", "event"),)),
+                 "owed": lambda: store.owed("t_a")}
         self.assert_refused(every)
         DB.admin("DELETE FROM gateway_budget.store_region")  # never stamped
         self.addCleanup(DB.admin, "INSERT INTO gateway_budget.store_region (region) VALUES ('r1')")
@@ -814,8 +821,9 @@ class IsolationTests(PgCase):
                 asyncio.run(attempt(sql))
         functions = DB.admin("SELECT p.proname, p.prosecdef, p.proconfig, has_function_privilege($1, p.oid, 'EXECUTE') "
                              "AS run FROM pg_proc p WHERE pronamespace = 'gateway_budget'::regnamespace", DB.user)
-        port = {"reserve_unless_latched", "commit_hold", "charge_unreserved", "release_hold", "headroom", "sweep",
-                "attribution_of", "mark_sent", "record_unsettled", "settle_due", "event_written"}
+        port = {"reserve_unless_latched", "commit_owing", "charge_owing", "release_hold", "headroom", "sweep",
+                "attribution_of", "mark_sent", "record_unsettled", "settle_due", "event_written", "claim_owed",
+                "ack_owed", "release_owed", "owed_of"}
         self.assertEqual({f["proname"] for f in functions if f["run"]}, port)
         for f in functions:
             if f["run"]:
@@ -886,7 +894,7 @@ class IsolationTests(PgCase):
         refused = {**held, "status": "exceeded", "scope": "tenant", "limit_kind": "total_tokens", "limit_value": 1,
                    "current_value": 1}
         done = {"status": "ok", "hold_id": "hold_1", "late": False, "over_cost": 0, "over_tokens": 0,
-                "platform_over_cap": False}
+                "platform_over_cap": False, "backlog": False}
         late_charge = {**done, "late": True, "over_cost": 5, "over_tokens": 1}
         charge = lambda: store.charge_unreserved("t_a", TENANT, cost_micro_usd=5, tokens=1,  # noqa: E731
                                                  attribution=WHO, late=True)
@@ -897,7 +905,8 @@ class IsolationTests(PgCase):
                                                       {"current_value": -1}]),
                  (commit, done, [{"status": "okay"}, {"hold_id": "x"}, {"late": None}, {"late": 1}, {"over_cost": 6},
                                  {"over_cost": 1.0}, {"over_tokens": True},
-                                 {"platform_over_cap": True}, {"status": "not_found", "hold_id": None}]),
+                                 {"platform_over_cap": True}, {"status": "not_found", "hold_id": None},
+                                 {"backlog": None}]),
                  (charge, late_charge, [{"over_cost": 0, "over_tokens": 0}, {"over_cost": 4}]),
                  (lambda: store.mark_sent("hold_1", tenant_id="t_a"), {"marked": True}, [{"marked": None},
                                                                                          {"marked": 1}]),
@@ -928,6 +937,9 @@ class SqlGuardTests(PgCase):
         import asyncpg
 
         name = {"reserve": "reserve_unless_latched"}.get(name, name)  # since 0003 the gateway reserves through it
+        if name in ("commit_hold", "charge_unreserved"):  # since 0004 it commits and charges through these
+            name, args = name.replace("_hold", "_owing").replace("_unreserved", "_owing"), (*args, None, None,
+                                                                                            timedelta(seconds=60))
 
         async def run():
             conn = await asyncpg.connect(**DB.login(), ssl=False)

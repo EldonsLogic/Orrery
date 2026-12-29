@@ -1,4 +1,4 @@
-"""BPL-017 promotion: a named reviewer who is not the requester turns a sandbox draft into a candidate (ADR-0034,
+"""BPL-017 promotion: a named reviewer, not the requester or an approver, turns a sandbox draft into a candidate (ADR-0034,
 ADR-0065 item 7). Drafts are made by the real drafter through the PLT-026 fake port; no live model calls."""
 import copy
 import json
@@ -177,12 +177,28 @@ def no_approval(p, audit, review, reason, tmp_path):
 
 
 @pytest.mark.parametrize("key,value", [("version", "9.9.9"), ("draft_digest", "0" * 64), ("approved_by", "founder-z"),
-                                       ("approved_by", None), ("approved_at", T.CR.T2), (None, None)])
+                                       ("approved_by", None), ("approved_at", T.CR.T2), ("decided_by_event", 4), (None, None)])
 def test_promotion_refused_when_the_approval_differs_from_the_record(made, tmp_path, key, value):
     full = json.loads((made[0] / "draft.json").read_text(encoding="utf-8"))["approved_record"]
     approval = dict(full, **{key: value}) if key else {"id": full["id"]}                      # only an id
     p, audit, review = says(made, tmp_path, approved_record=approval)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
+
+
+def test_an_approval_given_after_a_withdrawal_is_another_one_even_when_all_else_is_the_same(made, tmp_path):
+    """The same draft, people and second as the approval that was taken back: only the history tells the two apart."""
+    CR, rid = T.CR, T.CR.RID
+    p, audit = made[2]()
+    s = p.source
+    first = T.A.record_version(s.get(rid))
+    s.withdraw(rid, CR.REVIEWER, CR.T3, "mistake")
+    s.reopen(rid, CR.REVIEWER, CR.T3)
+    s.draft(rid, CR.T3, CR.AGENT)
+    s.submit_for_review(rid, CR.T3, CR.CLERK)
+    CR.approve(s, rid, CR.T3)
+    second = T.A.record_version(s.get(rid))
+    assert {k for k in first if first[k] != second[k]} == {"seal", "decided_by_event"}
+    no_approval(p, audit, made[1], "approval_not_for_this_draft", tmp_path)
 
 
 @pytest.mark.parametrize("rid,reason", [("", "record_id"), ("CR-" + "0" * 16, "record_not_found")])
@@ -203,7 +219,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
     CR.ask(p.source, g, CR.T3)
     p.source.draft(rid, CR.T3, CR.AGENT)
     p.source.submit_for_review(rid, CR.T3, CR.CLERK)
-    p.source.approve(rid, CR.REVIEWER, CR.T3)
+    CR.approve(p.source, rid, CR.T3)
     other = T.D.record_version(p.source.get(rid))
     p, audit, review = says(made, tmp_path, record_id=rid, approved_record=other)
     no_approval(p, audit, review, "approval_not_for_this_draft", tmp_path)
@@ -211,6 +227,7 @@ def test_promotion_refused_with_the_real_approval_of_another_request(made, tmp_p
 
 @pytest.mark.parametrize("change,reason", [
     (lambda s: s._records.clear(), "record_not_found"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn"),
     (lambda s: s._keys.clear() or s._keys.update(k2=b"n" * 32), "wrong_key_or_changed_after_sealing"),
     (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
      "status_rejected")])
@@ -220,9 +237,16 @@ def test_promotion_refused_when_the_approval_no_longer_stands(made, tmp_path, ch
     no_approval(p, audit, made[1], reason, tmp_path)
 
 
-def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path):
+def test_promotion_refused_when_the_approved_text_holds_a_character_nobody_sees(made, tmp_path):
+    p, audit = made[2]()
+    T.forge(p.source, lambda r: r["draft"]["manifest"].update(description="Checklist\U000e0101 of visits."))
+    no_approval(p, audit, made[1], "hidden_text", tmp_path)
+
+
+def test_approval_that_changes_while_the_pending_record_is_written_promotes_nothing(made, tmp_path, monkeypatch):
     _, review, promoter = made
-    audit, source = [], []
+    audit, source, moved = [], [], []
+    monkeypatch.setattr(P.os, "rename", lambda *a: moved.append(a))
 
     def sink(rec):
         audit.append(rec)
@@ -232,10 +256,30 @@ def test_approval_that_changes_while_the_pending_record_is_written_promotes_noth
     p, _ = promoter(sink=sink)
     source.append(p.source)
     out = p.promote(review, LATER)
-    assert (out.status, out.code, out.reason) == ("refused", P.NO_APPROVAL, "status_rejected")
+    assert (out.status, out.code, out.reason, moved) == ("refused", P.NO_APPROVAL, "status_rejected", [])
     assert [(r["status"], r["code"], r["promoted"]) for r in audit] == [
         ("pending", None, False), ("refused", P.NO_APPROVAL, False)]
     assert list((tmp_path / "cand").iterdir()) == [] and nothing_promoted(tmp_path)
+
+
+@pytest.mark.parametrize("change,reason", [
+    (lambda s: T.CR.forge(s, T.CR.RID, lambda r: r.update(status="rejected") or r["history"][-1].update(to="rejected"), True),
+     "status_rejected"),
+    (lambda s: s.withdraw(T.CR.RID, T.CR.REVIEWER, T.CR.LATE, "mistake"), "status_withdrawn")])
+def test_an_approval_that_changes_after_the_last_look_and_before_the_move_takes_the_candidate_back(
+        made, tmp_path, monkeypatch, change, reason):
+    p, audit = made[2]()
+    rename, placed = P.os.rename, []
+
+    def move(a, b):
+        change(p.source)
+        rename(a, b)
+        placed.append(b.is_dir())
+    monkeypatch.setattr(P.os, "rename", move)
+    out = p.promote(made[1], LATER)
+    assert (out.status, out.code, out.reason, out.candidate_dir) == ("refused", P.NO_APPROVAL, reason, None)
+    assert placed == [True] and [(r["status"], r["promoted"]) for r in audit] == [("pending", False), ("refused", False)]
+    assert list((tmp_path / "cand").iterdir()) == [] and "leftover" not in audit[-1]
 
 
 @pytest.mark.parametrize("change", [_edit_file, _add_file, _edit_manifest])
@@ -256,7 +300,7 @@ def test_copy_that_changes_while_the_pending_record_is_written_is_not_promoted(m
 
 
 def test_promotion_refused_when_the_library_gained_the_component(made, tmp_path, monkeypatch):
-    monkeypatch.setattr(T.D, "covered_by", lambda need, cid: ["field.visits"])
+    monkeypatch.setattr(T.A, "covered_by", lambda need, cid: ["field.visits"])
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "library_covers_the_need", tmp_path)["hits"] == ["field.visits"]
 
@@ -268,7 +312,7 @@ def test_promotion_refused_when_the_library_gained_the_component_id_for_another_
         f = tmp_path / "repo" / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"id": cid, "provides": []}), encoding="utf-8")
-    monkeypatch.setattr(T.D, "REPO", tmp_path / "repo")
+    monkeypatch.setattr(T.A, "REPO", tmp_path / "repo")
     p, audit = made[2]()
     assert no_approval(p, audit, made[1], "reserved_or_existing_component_id", tmp_path)["hits"] == ["field.visit_checklist"]
 
@@ -280,6 +324,17 @@ def test_promotion_works_after_the_record_was_sealed_again_under_a_new_key(made)
     s._keys["k2"], s._active = b"n" * 32, "k2"
     T.CR.ask(s, T.CR.gap(), T.CR.T3, tenant=T.CR.TEN2)
     assert s.get(T.CR.RID)["seal"] != old and p.promote(made[1], LATER).status == "promoted"
+
+
+def test_a_candidate_stores_personal_data_until_a_person_says_otherwise(made):
+    d, review, promoter = made
+    p, _ = promoter()
+    assert p.source.get(T.CR.RID)["draft"]["manifest"]["dataHandling"]["storesPersonalData"] is False   # not taken over
+    out = p.promote(review, LATER)
+    assert out.status == "promoted", out.reason
+    for folder in (d, out.candidate_dir):
+        m = json.loads((folder / "component" / "manifest.json").read_text(encoding="utf-8"))
+        assert m["dataHandling"] == {"storesPersonalData": True, "sendsDataToModels": False, "promotableToLibrary": False}
 
 
 @pytest.mark.parametrize("now,at", [("1999-01-01T00:00:00Z",) * 2, ("junk", None), (None, None)])
@@ -301,7 +356,7 @@ def test_promotion_succeeds_and_is_audited(made, tmp_path):
     assert (rec["manifest_sha256"], rec["files_sha256"]) == (review["manifest_sha256"], review["files_sha256"])
     assert (rec["request_id"], rec["component_id"]) == (T.CRQ, "field.visit_checklist")
     approved = json.loads((d / "draft.json").read_text(encoding="utf-8"))["approved_record"]
-    assert approved["id"] == T.CR.RID and approved["approved_by"] == "founder-b"
+    assert approved["id"] == T.CR.RID and approved["approved_by"] == ["reviewer-c", "founder-b"]
     assert all((r["record_id"], r["approved_record"]) == (T.CR.RID, approved) for r in audit)      # pending and candidate
     cand = out.candidate_dir
     assert cand.parent == (tmp_path / "cand").resolve() and json.loads((cand / "promotion.json").read_text()) == rec
@@ -455,4 +510,26 @@ def test_unreadable_added_folder_is_refused(made, tmp_path):
 
 
 def test_actor_ids_normalise_again_after_invisible_characters_are_dropped():
-    assert P._norm("re​́mi") == P._norm("rémi") == P._norm("RÉMI")
+    assert P.person("re​́mi") == P.person("rémi") == P.person("RÉMI")
+
+
+def test_an_id_that_is_not_text_names_nobody():
+    assert [P.person(x) for x in (None, 7, ["founder-b"], b"founder-b")] == [""] * 4
+
+
+def test_an_approver_who_is_no_founder_any_more_stops_the_promotion(made, tmp_path):
+    d, review, promoter = made
+    p, audit = promoter()
+    p.source._founders = lambda: ["founder-a"]                                  # founder-b left after the draft was made
+    out = p.promote(review, LATER)
+    assert (out.code, out.reason) == (P.NO_APPROVAL, "founder_approval_needed") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]
+
+
+@pytest.mark.parametrize("actor", ["founder-b", "reviewer-c", "Reviewer-C ", "ｆounder-b"])
+def test_who_approved_the_request_cannot_promote_its_draft(made, tmp_path, actor):
+    """Two approvers and a third person who reviews (Q-420, Eldon 2026-12-24)."""
+    p, audit = made[2](dict(REVIEWER, actor_id=actor))
+    out = p.promote(made[1], LATER)
+    assert (out.code, out.reason) == (P.SELF_REVIEW, "reviewer_is_approver") and nothing_promoted(tmp_path)
+    assert [r["status"] for r in audit] == ["refused"]

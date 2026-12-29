@@ -13,7 +13,8 @@ from runtime import kill_switch as K
 from runtime import schedule as S
 from runtime.kill_switch import FakeKillSwitch, Grant, RunGate
 from runtime.schedule import CODES, ScheduleRefused, Scheduler, gateway_agent_id
-from test_schedule import DAY, DEFS, OWNER, SPEC, Clock, call, digest_agent, fake_port
+from runtime.schedule_store import ScheduleStore
+from test_schedule import CLASSES, DAY, DEFS, OWNER, SPEC, Clock, call, digest_agent, fake_port
 
 
 def make(kill=None, notifier=None):
@@ -24,7 +25,8 @@ def make(kill=None, notifier=None):
         ports.append(fake_port(p, b))
         return ports[-1]
     s = Scheduler(tool_defs=lambda t: DEFS, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=clock,
-                  emit=events.append, market_for=lambda t: "SA", kill_switch=ks, notifier=notifier)
+                  emit=events.append, market_for=lambda t: "SA", kill_switch=ks, notifier=notifier,
+                  store=ScheduleStore.in_memory(), **CLASSES)
     return s, clock, events, ports, ks
 
 
@@ -114,10 +116,10 @@ def test_a_killed_agent_queues_no_admin_notice():
 def test_scheduler_needs_a_kill_switch():
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  market_for=lambda t: "SA")
+                  market_for=lambda t: "SA", store=ScheduleStore.in_memory(), **CLASSES)
     with pytest.raises(TypeError):
         Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None,
-                  market_for=lambda t: "SA", kill_switch=object())
+                  market_for=lambda t: "SA", kill_switch=object(), store=ScheduleStore.in_memory(), **CLASSES)
 
 
 def test_fake_kill_switch_levels_are_scoped():
@@ -318,7 +320,7 @@ OK = Grant("t_acme", "", 1, True, 10 ** 9)
 
 
 @pytest.mark.parametrize("change,detail", [
-    ({"active": False}, "revoked"), ({"expires_at": 1000}, "expired"), (None, "unreachable"),
+    ({"active": False}, "revoked"), ({"expires_at": 1000}, "expired"), (None, "missing"),
     ({"tenant_id": "t_beta"}, "unreachable"), ({"agent_id": "agent_other"}, "unreachable"),
     ({"version": 0}, "unreachable"), ({"version": True}, "unreachable"), ({"active": 1}, "unreachable"),
     ({"active": "true"}, "unreachable"), ({"expires_at": None}, "unreachable"), ({"expires_at": math.inf}, "unreachable"),
@@ -426,7 +428,7 @@ def test_two_tenants_with_the_same_agent_id_are_kept_apart():
     ks.source.grants["t_b", "agent_1"] = ks.source.grants["t_a", "agent_1"]
     seen = b()
     ks.source.grants["t_b", "agent_1"] = None
-    assert seen == b() == ("grant_not_active", "unreachable"), "another tenant's grant looks like no grant"
+    assert (seen, b()) == (("grant_not_active", "unreachable"), ("grant_not_active", "missing")), "a wrong one is no answer"
 
 
 def test_the_scheduler_needs_the_grant_lookup_too():

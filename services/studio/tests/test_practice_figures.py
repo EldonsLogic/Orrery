@@ -113,7 +113,7 @@ def check_agreement(plan, month, released):
         for record in home["recent"]:
             order = record["entity"] in ("sales_order", "purchase_order")
             assert (record["state"] == "waiting") is (record["id"] in waiting)
-            assert record["state"] in ({"waiting", "approved", "no_approval", *GOODS} if order else {"waiting", "submitted", "recorded", "paid"})
+            assert record["state"] in ({"waiting", "approved", "no_approval", *GOODS} if order else {"waiting", "submitted", "recorded", "part_paid", "paid"})
             assert record["state"] != "approved" or record["id"] in released
     assert want["sales"] + want["sales_waiting"] == want["sales_all"] == Decimal(rows["sales_net"]["expected"])
     overview = by_metric(out["reports"]["results"]["sales_overview"]["rows"])

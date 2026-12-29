@@ -64,18 +64,21 @@ export function BuildSection({ data }: { data: Practice }) {
                   <span className={styles.stepCount}>{step.count}</span>
                 </>
               );
+              // a list of parts opens only when the answer says which of them are samples
+              const names = step.kind === 'component.enable' && !step.samples ? undefined : step.names;
               return (
                 <li key={step.kind} className={styles.step} data-waiting={i >= shown ? 'true' : undefined}>
-                  {step.names ? (
+                  {names ? (
                     <details>
                       <summary>
                         {row}
                         <Icon name="chevronDown" className={styles.sign} />
                       </summary>
                       <ul className={styles.plain}>
-                        {step.names.en.map((en, n) => (
+                        {names.en.map((en, n) => (
                           <li key={n}>
-                            <bdi>{inLocale({ en, ar: step.names!.ar[n]! }, locale)}</bdi>
+                            <bdi>{inLocale({ en, ar: names.ar[n]! }, locale)}</bdi>
+                            {step.samples?.includes(n) ? ` ${t('sample')}` : null}
                           </li>
                         ))}
                       </ul>

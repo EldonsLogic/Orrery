@@ -2,7 +2,7 @@
 
 Status: Accepted
 Owner: eldon
-Approved by: both founders on 2026-12-24, both on #943: Eldon at 09:21Z ([answers](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8027976365), after "Approve the plan" in chat on 2026-12-21), the partner at 09:48Z ([one yes for a card of five points](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8028701929)): items 3, 4, 5, 7, 10 and 11. Nothing goes online before the security review of the whole service has passed and Eldon has given his word on the day. Not asked on the partner's card: the signing-out part of item 6, which still needs the partner's yes, nor the request limits of item 8 and the limits of 1 dollar per address and 0.25 per space in item 5, for which the partner has asked for no change. The partner's condition for going online: after "Start again" a late answer is not saved any more (item 8, with its tests). Tier 3: the line-by-line review and the security review of the service are pending.
+Approved by: both founders on 2026-12-24, both on #943: Eldon at 09:21Z ([answers](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8027976365), after "Approve the plan" in chat on 2026-12-21), the partner at 09:48Z ([one yes for a card of five points](https://github.com/EldonsLogic/Orrery/pull/943#issuecomment-8028701929)): items 3, 4, 5, 7, 10 and 11. Nothing goes online before the security review of the whole service has passed and Eldon has given his word on the day. On 2026-12-25 the partner also said yes to what was still open, in chat at 13:37Z, in the partner's own words "the online demo: [...] 10. A [...] card 10: A" ([#1076](https://github.com/EldonsLogic/Orrery/pull/1076#issuecomment-8067703249)); A on that card reads: accept all of these points. They are signing out (item 6), the search words (item 7), the busy times and the pseudonymous address (item 8), and the limits of 0.25 dollars per space and 1 dollar a day per address (item 5). This is an answer to a card, not a read of a pull request. Not asked: that one address holds at most ten of the twelve places for approvals; it only makes item 8 fairer. A share per address was asked for by the security read of the partner's side on the same day ([#1076](https://github.com/EldonsLogic/Orrery/pull/1076#issuecomment-8065083767)). The partner's condition for going online: after "Start again" a late answer is not saved any more (item 8, with its tests). Tier 3: the line-by-line review and the security review of the service are pending.
 
 ## Context
 Judges of the Dubai Create AI Agents Championship must be able to open the agent themselves, with nothing to install, until
@@ -97,7 +97,7 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
 
    Nothing in the last three groups sends, pays, files or publishes anything or calls another service, except the AI that
    picks a question, as above. What a visitor types there stays in the browser, except a typed question and the words of a search,
-   which go to the service and are not stored (the search words added on 2026-12-25; partner: pending). Decisions on practice approvals are kept and deleted with the space. The
+   which go to the service and are not stored (the search words added on 2026-12-25; partner: yes on 2026-12-25). Decisions on practice approvals are kept and deleted with the space. The
    service holds one list of page addresses, `web/app/demo-pages.json`, the same one the menu is drawn from; any other address
    leads back to the sign-in page, and from there to Chat. A missing or wrong list stops the start. A result from our real
    engine is shown only as a dated record of a CI run of the sample company's plan.
@@ -112,14 +112,14 @@ phone (`demo_phone.py`) in #943, last `online.py` itself.
    a place of its own, one per space and 24 in all, and none of the pages, and so does a question to the practice company; until the AI has answered, a page of the same judge
    that needs the answers is refused as busy and holds no place. An approval, of the plan or in the practice company, waits for its
    turn in the same 24 places, one per space: one is worked out at a time, first come, first served, twelve at most with the one at
-   work and ten of them for one address, for at most 15 seconds. At most 10 of the 24 are for questions (both added on 2026-12-25; partner: pending). The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
+   work and ten of them for one address, for at most 15 seconds. At most 10 of the 24 are for questions (both added on 2026-12-25; partner: yes on 2026-12-25; the ten for one address were not asked). The time limits hold per connection. More connections than the 48 threads wait their turn, so one burst, with no
    reconnecting, stops the service for about (connections / 48) x limit: with 16 threads and without a proxy, on macOS over localhost, 160
    unfinished headers stopped it for about 50 seconds, 64 slow bodies for 60 and 64 unread 20 MB replies for 98. A host proxy
    is therefore required that receives each whole request before passing it on, takes the whole reply from the service at
    once, caps connections and is the only way in. `services/studio/check_proxy.py` must pass on the real address before
    going online. An address is stored only as a digest keyed for one day. That digest is pseudonymous, not anonymous: whoever holds
    the host's secret and the database file can find the address by trying them all, and it stays with a space until the space is
-   deleted, 30 days after its last visit (added on 2026-12-25; partner: pending).
+   deleted, 30 days after its last visit (added on 2026-12-25; partner: yes on 2026-12-25).
    Rule: questions and payment reminders have a line and a pace of their own, so that they can never hold up another
    judge's approval: per practice company 20 at one moment and then one every 5 seconds, per address 200 and then 3 a second
    (19 judges at one address asked 153 times in a minute in a load run). Sign out and Start again work at once, also while

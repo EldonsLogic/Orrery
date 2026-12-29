@@ -2,7 +2,10 @@
 
 Each refusal is counted once, in `Ledger.refused`. What an aggregate has recorded is added to `Ledger.written` as its
 TX4 commits; the difference is what still has to be written, so nothing is written twice and a refused TX4 loses
-nothing.
+nothing. Slice 6 (4.6): when the `preauth` aggregate is refused, or the file does not serve, its counts also go to the
+platform stream as a state event (`preauth_counts`), outside every lock; they stay to be written, so each event holds
+every count still unwritten (the events are cumulative: never add them up). With no platform stream, or one that
+raises, `preauth_counts_unsent` pages. The flusher thread sends it, so the stream must return promptly.
 """
 from __future__ import annotations
 
@@ -29,12 +32,30 @@ class AggregateLoop:
         with the sources that have the most; `preauth` writes one aggregate for everything (4.6). If TX4 is refused,
         the counts stay and that tenant's window keeps its start. A crash loses what is not written (9).
 
+        #1114 N1 of fix round 1: once `close()` has begun, no TX4 starts until its drain asks for the last counts
+        (`_last_counts`); the tenants not reached keep their window start, and the drain's call writes their counts.
+
         One call at a time: two would both write the same counts. Never call it with the writer lock held.
         """
-        with self._aggregates_lock:
-            self._write_pending_aggregates()
+        unsent: list[tuple[str, str, dict]] = []
+        try:
+            with self._aggregates_lock:
+                self._write_pending_aggregates(unsent)
+        finally:
+            for start, end, counts in unsent:
+                self._counts_to_platform(start, end, counts)
 
-    def _write_pending_aggregates(self) -> None:
+    def _counts_to_platform(self, start: str, end: str, counts: dict) -> None:
+        detail = {"instance_id": self.instance_id, "stream": self.stream, "window_start": start, "window_end": end,
+                  "counts": {path: dict(reasons) for path, reasons in counts.items()}, "ts": self._clock()}
+        try:
+            if self._platform_stream is None:
+                raise SpoolError("no platform stream")
+            self._platform_stream("preauth_counts", detail)
+        except Exception as exc:  # noqa: BLE001 - the counts stay; the next round sends them again
+            self._page("preauth_counts_unsent", f"{self.stream}: {type(exc).__name__}")
+
+    def _write_pending_aggregates(self, unsent: list) -> None:
         ledger = self._ledger
         with ledger.mutex:
             end = self._clock()
@@ -45,6 +66,9 @@ class AggregateLoop:
             owners.setdefault(tenant_id, Counter())[key] = count
         for tenant_id, part in sorted(owners.items()):
             start = self._windows.get(tenant_id, self._window_start)
+            if self._stopping and not self._last_counts:  # the window ends below: this one keeps its start
+                self._windows[tenant_id] = start
+                continue
             counts: dict[str, Counter] = {}
             for (_, path, reason), count in part.items():
                 counts.setdefault(path, Counter())[reason] += count
@@ -58,9 +82,11 @@ class AggregateLoop:
             try:
                 self._write_aggregate(tenant_id, start, end, counts, extra, settle)
                 self._windows.pop(tenant_id, None)
-            except SpoolNotServing:
-                raise
-            except SpoolError:
+            except SpoolError as exc:
+                if self.stream == "preauth":  # 4.6: refused, or the file does not serve
+                    unsent.append((start, end, counts))
+                if isinstance(exc, SpoolNotServing):
+                    raise
                 self._windows[tenant_id] = start
         self._window_start = end
 

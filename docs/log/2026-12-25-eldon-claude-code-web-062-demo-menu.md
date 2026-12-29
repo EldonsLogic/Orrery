@@ -38,3 +38,10 @@ WEB-062: the session and the bar, stacked on this branch; then the words of the 
 - "No real system has been built." stands in the line above every page of the practice company, also in the short one, once (ADR-0141 item 7). The notifications page leaves the sentence to that line.
 - The sentence about a test email is whole when the person has no name to show.
 - The pull request is Tier 3: in a build of the demo it puts a fixed owner where the product's session stands. Such a build goes online only together with #1067.
+
+## After the partner's review of 2026-12-25 (3 Medium, 6 Low, claude-opus-5-6)
+- `main` at 1aa1271f is in. The payroll run, the four salary file pages, the work order and the table of a bill of materials say themselves that their data is made up, so the line above them is short.
+- M1: only the demo's menu scrolls to the open page; the product's own menu does not move. M2: `DemoArea.tsx` and `(app)/layout.tsx` say that there is no session check before #1067 and that such a build must not go online; the check in the build comes with #1067, which has the session check. M3: a page that nobody has listed gets the careful line of the sample pages.
+- L1: the button "More pages below" hands the focus to the last page of the menu when it goes. L2: only `/console/controls/` is titled as the staff controls. L3: the strip of the staff area says "In real use, customers never see this area" in the demo. L4: tests for both layouts, for the fixed owner and for a title that follows the address. L5: a test holds the service's sentence and the one of the page in the same words; without an approved plan the line speaks of no records.
+- L6 stays: the bar of #1067 stands above the chat too, so the height is needed there; the guide "Getting started" is a sample page and nothing in it is the visitor's plan; the fixture of the staff console in a normal build is on `main` already.
+- Eleven one-line breaks of the changed lines: each turns a test red.

@@ -9,11 +9,19 @@ Plan IDs: PLT-028
 The tests of spec section 8 are mapped (below) or written, the default limits are recorded in the package README, and the customer-deletion workflow test is carried by DAT-007. PLT-028 stays `doing`.
 
 ## What this pull request does
-- `services/gateway/tests/test_plt_028_audit_spool_close.py` (new, 7 tests): GLB-T89 (usage rows of `preauth` at most 3 x (provisioned tenants + 2), never a `write_through` class, a row that reaches 0 is deleted), the SIGKILL points DP0 and DP3 of GLB-T66, and the test that compares the README table with `constants.py` in both directions.
-- `services/gateway/spool/README.md`: the table "Defaults today (all provisional)" (73 rows: every numeric constant of `constants.py` except `SCHEMA_VERSION` and `CHAIN_BYTES`, which are formats, plus three pragma values), and the statement that the memory limit of the gateway is not set, with the numbers of #1145.
-- `docs/PLAN.md`: DAT-007 carries the customer-deletion workflow test (ADR-0040 step 8 `verify_and_certify` names DAT-007; ADR-0069 5.5 asks that step to probe the spool; owner partner); PLT-028 gets one status clause.
+- `services/gateway/tests/test_plt_028_audit_spool_close.py` (new, 10 tests): GLB-T89 (usage rows of `preauth` at most 3 x (provisioned tenants + 2), never a `write_through` class, a row that reaches 0 is deleted), the SIGKILL points DP0 and DP3 of GLB-T66, the part of GLB-T96 that no other test had (8,191 write-through writes with the ordinary band full), the test that compares the first README table with `constants.py` in both directions, and the test that compares the second table (limits outside `constants.py`) with values read from the code.
+- `services/gateway/spool/README.md`: the table "Defaults today (all provisional)" (73 rows: every numeric constant of `constants.py` except `SCHEMA_VERSION` and `CHAIN_BYTES`, which are formats, plus three pragma values; units now say per tenant, per instance or per file where that is the scope), the table "Limits outside `constants.py`" (6 rows: the 4,096 of the three schema checks, `MARKER_MAX_BYTES`, `WAL_WALK_MAX_BYTES`, `SEQ_LIMIT`, and the lengths 64 and 128 inside the two id patterns), the statement that the memory limit of the gateway is not set, with the numbers of #1145 and the conditions they were measured under, and one sentence in condition 3 (the wiring passes `''` for a host that names no provisioned tenant).
+- `docs/PLAN.md`: DAT-007 carries the customer-deletion workflow test (ADR-0040 step 8 `verify_and_certify` names DAT-007; ADR-0069 5.5 asks that step to probe the spool; owner partner); PLT-028 gets one status clause, which names what is left (below); the DAT-007 reading is in that clause and no longer inside the founders' sentence.
 - No product code changed.
 - The row stays `doing`. Left: the release of Q-1028; README condition 20 (a), the check for a file written over in place (measured, not built); and the open questions Q-913 to Q-917.
+
+## Review 1 (read at `6dcca266`): the four Lows and two Nits
+- L1: the PLAN status clause no longer says every test is mapped without saying how; it names what is left. T88 is now mapped to tests that I read (below); T96 is covered by the tests below, one of them new. "(row DAT-007)" is out of the founders' sentence and in our own.
+- L2: the second README table lists the limits outside `constants.py`, and the test reads each from the code (scratch-copy mutations of each value: all red); the second table has one reader per row, so a new limit with no row is not found.
+- L3: the docstring said a README condition names the caller's duty to pass `''`; none did. Condition 3 now says it and the docstring points there.
+- L4: the date of the log in the test docstring is 2026-12-29.
+- N1: the memory paragraph gives the measure conditions (builder: SQLite 3.45.1 and 3.50.4, as condition 21; review: 3.45.1, no key loaded, so no chain checks in that figure); the units say their scope.
+- N2: the T96 row names which part each test covers.
 
 ## Section 8 tests
 "read" means I read the body of that test in this session and it checks what the spec row says. Without "read", the id is named in the docstring or a comment inside that test (found with a syntax tree, not by eye); that is the match of the check of 2026-12-29, not a proof. Every test name below was checked to exist as a `def` in the file named (file = `test_plt_028_audit_spool` + `_<suffix>`; `main` has no suffix). The spec's own backticked names differ from the real names in many rows (cosmetic; nobody has to rename them). GLB-T66 has one SIGKILL test per group of points; the row's DP0 and DP3 had none and are new here; DP8 is not in the row.
@@ -68,7 +76,7 @@ The tests of spec section 8 are mapped (below) or written, the default limits ar
 | T85 | `test_failed_flush_keeps_the_batch_in_order` (slice2b2) |
 | T86 | `test_failed_closed_mid_request_returns_real_result_and_writes_late_outcome` (slice2b8) |
 | T87 | `test_drain_destroy_then_the_keys_retire` (slice7, read) |
-| T88 | id tag in class `WriterQueueTests` (slice2b2), whose tests are `test_waiting_commits_go_first_come_first_served_between_batches`, `test_an_interrupted_waiter_leaves_the_queue`; I did not match the row to one of them |
+| T88 | `test_ninth_request_is_refused_for_that_tenant_only` (slice2b2, read); `test_concurrent_starts_never_pass_the_cap` (slice2b2, read); `test_batches_of_256_in_arrival_order` (slice2b2, read); `test_waiting_commits_go_first_come_first_served_between_batches` (slice2b2, read). The spec row names one test, `test_one_tenant_write_through_cap_and_flush_batch_bound_lock_wait`, that does not exist: its two halves are these tests (the cap of 8 per tenant; a batch of at most 256 and a commit that waits behind one batch) |
 | T89 | `test_usage_rows_stay_within_three_times_tenants_plus_two` (close, read); `test_a_row_that_reaches_zero_is_deleted` (close, read); `test_preauth_file_has_no_open_rows` (main, read) |
 | T90 | `test_intent_and_outcome_chain_mac_binding_and_usage` (main, read); `test_caller_cannot_set_spool_fields_or_subject` (main, read) |
 | T91 | `test_signin_never_429_while_store_down_or_backlog_drains` (slice6) |
@@ -76,7 +84,7 @@ The tests of spec section 8 are mapped (below) or written, the default limits ar
 | T93 | `test_each_case_of_4_7_at_start_and_later` (slice2b4); `test_rolled_back_file_is_found_at_start_or_when_the_store_returns` (slice2b4) |
 | T94 | `test_in_flight_intents_above_h0_are_not_missing` (slice2b5) |
 | T95 | `test_each_write_through_row_needs_exactly_one_receipt` (slice2b6c, read) |
-| T96 | `test_worked_example_last_writes_of_one_tenant` (slice2b) |
+| T96 | No test has the spec row's name, `test_long_store_outage_serves_ordinary_and_keeps_write_through_reserve`; its parts are in several tests: A's last 6,553 and 2,047 writes, `test_worked_example_last_writes_of_one_tenant` (slice2b, read); the stops at 47,473 ordinary units and at A's 13,107, served and counted, `test_limits_at_each_boundary` (slice2b2, read); the stop of a read on a write-through route at 9,011, `test_write_intent_and_read_outcome_at_each_boundary` (slice2b, read); with the ordinary band full, 8,191 write-through writes still commit and the next is refused, `test_write_through_keeps_8191_writes_when_the_ordinary_band_is_full` (close, new). "The store is down and nothing is pruned" is seeded usage, not a stand-in store that is down; no test walks the example by two reads a second (the spec says the test is driven by unit counts). The spec row's last sentence, that the aggregate band, cap and in-memory counters hold, is not covered here: the tests of the aggregate band and cap are the T56 and T73 rows above |
 | T97 | `test_key_missing_stops_write_through_only` (slice2b3, read); `test_missing_at_start_then_each_restart` (slice2b5); `test_the_record_then_the_exit` (slice2b5_tx11) |
 | T98 | MOVED to PLT-029 (route registration tests; partner "6. A"; the ids T82 and T98 are my reading) |
 | T99 | `test_records_that_tx9_could_not_write_are_refused_at_once` (slice2b2) |
@@ -133,7 +141,7 @@ Method: `gh pr list --state merged --search "PLT-028 in:title"` gives 39 pull re
 - #1149 PLT-028: Q-1025 answered by both founders (sign-in while the store of the security records
 - #1158 PLT-028, ERP-025, ERP-008: Q-1025, Q-1027 and Q-1028 are answered; the ERP-008 row names i
 
-This pull request: not opened yet.
+This pull request: #1172.
 
 ## Files touched
 - docs/PLAN.md: DAT-007 clause; PLT-028 status clause

@@ -108,3 +108,5 @@ The live log of the finishing sprint goes on from docs/log/2026-12-28-partner-cl
 - 22:54Z: CMP-046: our words about rounded UAE invoices were wrong; the facts and a corrected question (rows 1a to 1c, all four currencies) are on issue 950 (8202565111). The partner's answer of card 10 (8198821413) rested on the wrong words and is asked again.
 - 22:55Z: PLT-028: #1172 at `3b250598` is green and named to Eldon's side (8202590945).
 - 22:57Z: CMP-046: #1161 at `a0ebe26b`: the four Lows of Eldon's side closed (Claude Opus 5.5) and #1160's head `c433497e` taken in (decision index joined row by row); 429 and 363 offline tests passed; the fix-check by Claude Sonnet 5.5 is running.
+- 23:00Z: CMP-046: #1161 fix-check by Claude Sonnet 5.5 posted (6552616902), PASS at `a0ebe26b`; one new Low (the refusal for a missing customer tax number needs the same way out) goes into the next slice. The head is named to Eldon's side when the required checks are green.
+- 23:02Z: coordinator 390 reaches its limit and hands over to 391; running: #1171 fix round 1, #1173 fix round 1, ERP-025 slice 7b part 2.

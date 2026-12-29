@@ -35,6 +35,8 @@ How it stays honest (the PLT-013, BPL-019, BPL-020 and DSC-016 lessons, applied)
 - The approval is evidence, not the gate. After the decision is sealed the flow asks the build state machine's owner
   gate (through the injected port) to move draft to owner_approved; the machine re-derives and re-checks everything
   itself. A refusal is sealed as an outcome and shown; the flow never moves the state by itself.
+- A company's log gets only the refusals of callers signed in to it; every other one, also of `status` and `verify` (they
+  take no sign-in), goes to the platform log (`tenant` None in the line `audit` gets), see `_refused`.
 """
 from __future__ import annotations
 
@@ -60,7 +62,7 @@ TENANT_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 CODE_RE = re.compile(r"^[A-Z]{2,4}-[0-9]{3}$")
 SCHEMA = "owner_approval/1"
-_WHO = contextvars.ContextVar("owner_approval_who", default=None)
+_WHO = contextvars.ContextVar("owner_approval_who", default=None)   # (the verified actor, their company) of this call
 MAX_SKEW = 300  # seconds a record may be behind the newest one (host clock steps), per record
 MAX_TRIES = 5   # decisions one owner may seal on one version (refused approvals included)
 STEP_UP_PROOF = "available"   # sealed in every decision: the host proved a live step-up before it was written (Q-544)
@@ -96,6 +98,11 @@ def _corrupt(why="record"):
     return OwnerApprovalError("OA-009", why)
 
 
+def _home(p):
+    """The company a principal is signed in to; None for staff and for anything that is not a company id."""
+    return p.tenant_id if p.realm == "tenant" and type(p.tenant_id) is str and TENANT_RE.fullmatch(p.tenant_id) else None
+
+
 class _Settled(Exception):
     """Internal: the decision already has an outcome (another call settled it first)."""
 
@@ -123,15 +130,35 @@ class OwnerApproval:
             raise OwnerApprovalError("OA-002")
         return v
 
-    def _audit(self, action, code, tenant, bp):
+    def _audit(self, action, code, who, tenant, bp, **more):
         if self._audit_cb is None:
             return
         try:
-            self._audit_cb({"action": f"owner_approval.{action}", "code": code, "subject": _WHO.get(), "tenant": tenant, "blueprint": bp})
+            self._audit_cb({"action": f"owner_approval.{action}", "code": code, "subject": who, "tenant": tenant, "blueprint": bp, **more})
         except Exception:  # an audit failure never turns a refusal into an allow
             pass
 
-    def _run(self, action, tenant_id, bp, fn):
+    def _caller(self, claims) -> tuple:
+        """(subject, company) of a caller `_actor` has no answer for, asked of the identity port without spending a step-up;
+        (None, None) for no sign-in and for anybody it does not know."""
+        if claims is None:
+            return None, None
+        try:
+            p = self._principal(claims, step_up=False)
+            return p.subject, _home(p)
+        except Exception:
+            return None, None
+
+    def _refused(self, action, code, named, bp, claims):
+        """Record a refusal in the log of the company the caller is signed in to, else in the platform log (`tenant` None):
+        the company a call names is the caller's own text. It stands in `detail` where the line is not in its log."""
+        if self._audit_cb is None:
+            return
+        who, company = _WHO.get() or self._caller(claims)
+        more = {} if company and company == named else {"detail": f"company={named or '-'}"}
+        self._audit(action, code, who, company, bp, **more)
+
+    def _run(self, action, tenant_id, bp, fn, claims=None):
         tok = _WHO.set(None)
         # only validated identifiers reach the audit sink (raw caller strings never do)
         t = tenant_id if type(tenant_id) is str and TENANT_RE.fullmatch(tenant_id) else None
@@ -139,20 +166,21 @@ class OwnerApproval:
         try:
             out = fn()
         except OwnerApprovalError as e:
-            self._audit(action, e.code, t, b)
+            self._refused(action, e.code, t, b, claims)
             raise
         except Exception:
-            self._audit(action, "OA-001", t, b)
+            self._refused(action, "OA-001", t, b, claims)
             raise OwnerApprovalError("OA-001", "unexpected") from None
         else:
-            self._audit(action, "OK", t, b)
+            self._audit(action, "OK", (_WHO.get() or (None,))[0], t, b)
             return out
         finally:
             _WHO.reset(tok)
 
-    def _actor(self, claims, t, *, gate) -> Principal:
+    def _principal(self, claims, *, step_up) -> Principal:
+        """The identity port's answer, checked field by field: the one reading of a sign-in, for the call and for the log."""
         try:
-            p = self._idn.resolve(claims, step_up=bool(gate))
+            p = self._idn.resolve(claims, step_up=step_up)
         except OwnerApprovalError:
             raise
         except Exception:
@@ -161,7 +189,11 @@ class OwnerApproval:
                 or type(p.roles) is not tuple or not all(type(r) is str for r in p.roles) or type(p.step_up) is not bool \
                 or not ID_RE.fullmatch(p.subject):
             raise OwnerApprovalError("OA-003", "principal")
-        _WHO.set(p.subject)
+        return p
+
+    def _actor(self, claims, t, *, gate) -> Principal:
+        p = self._principal(claims, step_up=bool(gate))
+        _WHO.set((p.subject, _home(p)))
         if p.kind not in KINDS or p.realm not in REALMS or p.kind != "human":
             raise OwnerApprovalError("OA-003", "human")
         if p.realm != "tenant" or p.tenant_id is None:
@@ -404,7 +436,7 @@ class OwnerApproval:
                              "stale": d["bpDigest"] != ctx["bpDigest"] or d["quoteDigest"] != ctx["quoteDigest"]}
                             for d in folded["decisions"]],
             }
-        out = self._run("review", tenant_id, blueprint_id, go)
+        out = self._run("review", tenant_id, blueprint_id, go, claims)
         out["sections"] = [s for s in out["sections"] if s]
         return out
 
@@ -519,7 +551,7 @@ class OwnerApproval:
             if forward:
                 self._forward(claims, t, bp, p, rec["seq"], decision, ctx)
             return self.review_state(t, bp)
-        return self._run("decide", tenant_id, blueprint_id, go)
+        return self._run("decide", tenant_id, blueprint_id, go, claims)
 
     def review_state(self, t, bp) -> dict:
         s = self.status(t, bp)
@@ -605,4 +637,4 @@ class OwnerApproval:
                         ok = st["state"] == "draft"
                     self._outcome(t, bp, p, d["seq"], "confirmed" if ok else "refused", "" if ok else "lost")
             return self.review_state(t, bp)
-        return self._run("reconcile", tenant_id, blueprint_id, go)
+        return self._run("reconcile", tenant_id, blueprint_id, go, claims)

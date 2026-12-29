@@ -57,7 +57,7 @@ class ValidationContext:
     assets:        assetId -> record (mediaType, bytes, sha256, sanitised, optional widthPx/heightPx)
     entitlements:  plan entitlements of the tenant, for example {"white_label"}
     pack_locales:  overrides DEFAULT_PACK_LOCALES (pack id -> locale defaults)
-    schema_path:   overrides the location of contracts/blueprint.schema.json
+    schema_path:   overrides the schema file the document's version names (versions.py)
     tool_set:      the tenant's generated Tool API definition set ({"tools": [...]}) or its tool list (ADR-0043)
     instruction_keys: platform (L0) catalog keys usable as assistant instructions
     assistant_caps: plan caps for assistant limits, same shape as assistants[].limits; only lower the platform caps

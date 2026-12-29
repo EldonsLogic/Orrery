@@ -39,3 +39,15 @@ Unknown.
 
 ## Next step
 SEC-024: a read on Eldon's side of this text, then the build part of SEC-024 once the items open before the build are settled.
+
+## Fix round 1 (first read on #1175, Claude Sonnet 5.5, RULES 42: one Medium, eleven Lows)
+- M1, ADR-0087 `:205` (also `:201`, `:217`, `:251`, open-questions Q-836, data-retention `:183`, security review `:61`): the line "for each staff action" in its strict reading. Refusals before the key is used whose token signature, issuer and validity time verify get a named line. Every break-glass database-administration action on the store gets a line before it starts, and no line means no action. These lines carry no reference. Only a loosening needs both founders.
+- L1 `:5`, security review `:3`: the partner accepted on the machine reads, Eldon on the record as a whole. The partner's comment is marked as posted by the coordinator. Our side's three round-20 fix-checks are named.
+- L2 `:205`, Q-836: "Cost, named in Q-836 (the posts the founders answered do not state it)".
+- L3, L6, L10 `:136`: new open items (9) the 2026-12-03 follow-ups, (10) the threat model, now due, (11) the 5-to-15-minute cost, UNVERIFIED, which holds no start. `:136` (6) now also lists who writes a break-glass line and an append-only log.
+- L4, L5 `:217`: wording as the reader gave it.
+- L7 Q-984 (open-questions `:501`): drift limit set; (d) open before the build.
+- L8 data-retention `:183`: one log per country, founder-only throughout; append-only is on the open list.
+- L9 `:251`, S28: decrypt on `assignment-audit-key` by that region's `assignment-write` only, as a time-boxed grant; the separate reconciliation identity is gone.
+- L11: Q-766 (open-questions `:495`), `:259`, `:33` date, S28, S29, `:215` names, stray comma at `:205`.
+- Also: the token condition reads the same in every file; the cost names only staff actions whose reference is computed; `:136` (6) and Q-836 add whether a pipeline migration or pin-set change is a staff action (open). INDEX `:93` still says "on the machine reads"; replacement words go to the coordinator (not in this PR's paths).

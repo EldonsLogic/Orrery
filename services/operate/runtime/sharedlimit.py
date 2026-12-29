@@ -33,7 +33,7 @@ MAX_STORE_WAIT_S = 5.0
 SYNC_EVERY_S = 1.0             # how often owed hits are offered to the store until it has them
 STORE_WORKERS = 8              # store calls in flight per server; a store that hangs can hold no more threads
 TENANT_WORKERS = 2             # of them for one tenant, so that it leaves the others a way to the store
-REST_AFTER = 3                 # so many calls in a row without a usable answer, and the store is left alone
+REST_AFTER = 3                 # so many failures in a row (calls side by side are one), and the store is left alone
 REST_S = 1.0                   # for this long; then one call tries it (0: never left alone)
 SYNC_HITS = 1000               # about how many owed hits one call hands over
 SWEEP_KEYS = 256               # how many counters one call tidies, so that none holds the lock for all of them
@@ -204,9 +204,9 @@ class SharedRateLimiter(RateLimiter):
         self._whole_since = -math.inf      # this server's clock when the store's memory began, as last told
         self._logged = -math.inf
         self._closed, self._slots = False, _Slots()
-        self._answered = -math.inf         # when the last usable answer came in time (`time.monotonic`, as all waiting)
-        self._faults, self._rest_until = 0, 0.0  # calls in a row without a usable answer; none before this time
-        self._failed = math.inf            # when the last of them ended (inf: there is none)
+        self._faults, self._rest_until = 0, 0.0  # failures in a row, see `_no_answer`; the store rests until this time
+        self._judged = -math.inf           # when the last of them, or the last usable answer, came (`time.monotonic`)
+        self._only = None                  # the tenant they all belong to (None: more than one)
         self._start()
         _COPIED.add(self)
 
@@ -308,10 +308,10 @@ class SharedRateLimiter(RateLimiter):
         """Ask the store for the tenant of `key`, with what `ready` returns once there is a slot. Returns within
         `wait_s`, whatever the store does; the lock is never held while waiting."""
         began, tenant = time.monotonic(), key.split(".")[0]
-        if self._leave_alone(began):
+        if self._leave_alone(began, tenant):
             return _Answer()
         if not self._slots.take(tenant, self.wait_s):
-            return self._no_answer("busy", began)
+            return self._no_answer("busy", began, tenant)
         try:
             asked, owed, known = ready()
             if self._closed:  # since this call began to wait for its slot
@@ -325,32 +325,37 @@ class SharedRateLimiter(RateLimiter):
             raise
         except Exception as exc:
             self._slots.give(tenant)
-            return self._no_answer(type(exc).__name__, began)
+            return self._no_answer(type(exc).__name__, began, tenant)
         try:
             return _Answer(future.result(timeout=max(0.0, began + self.wait_s - time.monotonic())), asked, owed)
         except Exception as exc:
-            return self._no_answer(exc.reason if isinstance(exc, StoreFault) else type(exc).__name__, began)
+            return self._no_answer(exc.reason if isinstance(exc, StoreFault) else type(exc).__name__, began, tenant)
 
-    def _leave_alone(self, now: float) -> bool:
+    def _leave_alone(self, now: float, tenant: str) -> bool:
         """True while the store rests. When that time is over, the first call tries it; the others go on without it
-        until that one has an answer."""
+        until that one has an answer. When all failures are of one tenant, they may say nothing about the store: then
+        the first call of another tenant need not wait for that time."""
         with self._lock:
             if self._closed:
                 return True
             if self._faults < REST_AFTER:
                 return False
-            if now < self._rest_until:
+            if now < self._rest_until and self._only in (None, tenant):
                 return True
             self._rest_until = now + self.rest_s
+            if self._only != tenant:
+                self._only = None
             return False
 
-    def _no_answer(self, why: str, began: float) -> _Answer:
+    def _no_answer(self, why: str, began: float, tenant: str) -> _Answer:
+        """It is a failure of the store when nobody got a usable answer since this call began. It adds to the row only
+        when it began after the one before had ended: calls side by side, those that wait for a slot or get one late
+        included, are one failure, however many they are."""
         with self._lock:
-            # A failure counts when nobody got an answer meanwhile. "busy" is most often a tenant's own queue behind its
-            # two slots, so it starts no row, and of those that waited side by side only one goes on with it.
-            if self._answered < began and (why != "busy" or self._failed <= began):
-                self._faults, self._failed = self._faults + 1, time.monotonic()
-                self._rest_until = self._failed + self.rest_s
+            if self._judged <= began:
+                self._only = tenant if self._faults == 0 or self._only == tenant else None
+                self._faults, self._judged = self._faults + 1, time.monotonic()
+                self._rest_until = self._judged + self.rest_s
             if not 0 <= self._last - self._logged < LOG_EVERY_S:
                 self._logged = self._last
                 log.error("rate limit store not usable reason=%s servers=%d: this server counts alone", why,
@@ -370,7 +375,7 @@ class SharedRateLimiter(RateLimiter):
         now = time.monotonic()
         if fault is None and now - began <= self.wait_s:
             with self._lock:
-                self._answered, self._faults, self._failed = now, 0, math.inf
+                self._judged, self._faults = now, 0
         self._slots.give(tenant)
         future.set_exception(fault) if fault else future.set_result(reply)
 

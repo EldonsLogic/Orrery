@@ -4,6 +4,7 @@ import math
 import multiprocessing
 import threading
 import time
+from concurrent.futures import Future
 from types import SimpleNamespace
 
 import evstream  # noqa: F401  on the path via conftest; a missing package fails, never skips
@@ -589,15 +590,6 @@ def test_failures_with_an_answer_between_them_do_not_make_it_rest():
         assert len(store.inner.calls) == before + 1
 
 
-class TestSaysWhen(threading.Condition):
-    """The wait for a slot ends without one when the test says so, not after `wait_s` on a real clock."""
-    __test__, over = False, False
-
-    def wait_for(self, predicate, timeout=None):
-        super().wait_for(lambda: predicate() or self.over)
-        return predicate()
-
-
 def until(true):
     end = time.monotonic() + LONG
     while not true() and time.monotonic() < end:
@@ -605,36 +597,215 @@ def until(true):
     assert true()
 
 
-def test_a_busy_tenant_does_not_make_a_store_rest_that_answers():
-    """Two calls of a tenant get no answer and the rest of its burst finds no slot. Two calls are not enough to call the
-    store out, however many wait behind them: another tenant is still counted there. The test says when the burst gives
-    up and when the two fail, not a clock."""
+class ByHand:
+    """One limiter on a clock that only the test moves, so no wait in it ends before the test says so. The store holds
+    the calls of the tenants in `stuck` until `let_go`, which ends them without an answer, and answers all others."""
+    WAIT = 4.0
+    TENANTS = ("t_a", "t_b", "t_c", "t_d", "t_e", "t_f")
+
+    def __init__(self, monkeypatch):
+        self.now, self.stuck, self.threads = 100.0, ("t_a",), []
+        self.held, self.waits = [], []  # the calls the store holds, oldest first; the callers that wait for it
+        by_hand = self
+
+        class Slot(threading.Condition):
+            def wait_for(self, predicate, timeout=None):
+                end = by_hand.now + timeout
+                while not predicate() and by_hand.now < end:
+                    self.wait(0.005)
+                return predicate()
+
+        class Answer(Future):
+            def result(self, timeout=None):
+                end = by_hand.now + timeout
+                by_hand.waits.append(end)
+                while not self.done() and by_hand.now < end:
+                    time.sleep(0.005)
+                return super().result(0)
+        monkeypatch.setattr(sharedlimit, "time", SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(sharedlimit, "Future", Answer)
+        (self.lim, _), self.store, _ = world((RateRule("turn", "user", 60, 400),), wait_s=self.WAIT, rest_s=1000)
+        self.lim._slots._changed = Slot()
+        self.names = {self.lim._key(self.lim.rules[0], t, "").split(".")[0]: t for t in self.TENANTS}
+        self.store.mode = self._take
+
+    def _take(self, windows, *rest):
+        tenant = self.names[windows[0].key.split(".")[0]]
+        if tenant in self.stuck:
+            gate = threading.Event()
+            self.held.append((tenant, gate))
+            gate.wait(LONG)
+            if tenant in self.stuck:
+                raise TimeoutError
+        return self.store.inner.take(windows, *rest)
+
+    def queued(self) -> int:
+        with self.lim._slots._changed:  # whoever is counted here has read the clock
+            return sum(self.lim._slots._waiting.values())
+
+    def call(self, tenant, n=1) -> list:
+        """`n` calls side by side. Back when each has returned, waits for a slot or is held by the store; from then on
+        the clock may move."""
+        waits, held, queued = len(self.waits), len(self.held), self.queued()
+        ts = [threading.Thread(target=admitted, args=([self.lim], 1, "turn", tenant, "u_1"), daemon=True)
+              for _ in range(n)]
+        self.threads += ts
+        [t.start() for t in ts]
+        until(lambda: sum(not t.is_alive() for t in ts) + self.queued() - queued
+              + min(len(self.held) - held, len(self.waits) - waits) >= n)
+        return ts
+
+    def let_go(self, n):
+        """The store ends the `n` calls it has held longest."""
+        [self.held.pop(0)[1].set() for _ in range(n)]
+
+    def ended(self, ts):
+        until(lambda: not any(t.is_alive() for t in ts))
+
+    def all_slots_free(self):
+        self.let_go(len(self.held))
+        until(lambda: not self.lim._slots._used)
+
+    def is_asked(self, tenant) -> bool:
+        """One more call of `tenant`: does the store get it? One that does not ask must not wait either."""
+        before = len(self.held) + len(self.store.inner.calls)
+        (t,) = self.call(tenant)
+        asked = len(self.held) + len(self.store.inner.calls) > before
+        assert asked or not t.is_alive()
+        return asked
+
+    def fails(self, tenant, times=1):
+        """Calls one after the other, each of which waits its whole time and gets nothing."""
+        for _ in range(times):
+            ts = self.call(tenant)
+            assert ts[0].is_alive()
+            self.now += self.WAIT
+            self.ended(ts)
+
+    def end(self):
+        self.now += 10 * self.WAIT
+        while any(t.is_alive() for t in self.threads) or self.held:
+            self.let_go(len(self.held))
+            time.sleep(0.005)
+
+
+@pytest.fixture
+def by_hand(monkeypatch):
+    one = ByHand(monkeypatch)
+    yield one
+    one.end()
+
+
+@pytest.mark.parametrize("queue", [1, 38])
+def test_a_burst_of_one_tenant_is_one_failure_when_the_store_gives_up_in_time(by_hand, queue):
+    """Two calls get no answer. Their slots go to calls that waited behind them and have next to no time left."""
+    first = by_hand.call("t_a", TENANT_WORKERS)
+    by_hand.now += 1
+    behind = by_hand.call("t_a", queue)
+    by_hand.now += by_hand.WAIT - 1.5
+    by_hand.let_go(TENANT_WORKERS)
+    by_hand.ended(first)
+    late = min(queue, TENANT_WORKERS)
+    until(lambda: len(by_hand.held) == late and len(by_hand.waits) == TENANT_WORKERS + late)
+    by_hand.now += 2
+    by_hand.ended(behind)
+    by_hand.all_slots_free()
+    assert by_hand.is_asked("t_a") and by_hand.is_asked("t_b")
+
+
+def test_a_burst_of_one_tenant_is_one_failure_when_the_store_keeps_the_slots_longer(by_hand):
+    """The store holds each call one and a half times as long as a call waits: some find no slot, some get one late."""
+    first = by_hand.call("t_a", TENANT_WORKERS)
+    by_hand.now += 1
+    first += by_hand.call("t_a", 38)
+    by_hand.now += by_hand.WAIT
+    by_hand.ended(first)
+    second = by_hand.call("t_a", 20)  # they begin after the first ones failed
+    by_hand.now += by_hand.WAIT / 2
+    by_hand.let_go(TENANT_WORKERS)
+    until(lambda: len(by_hand.held) == TENANT_WORKERS and len(by_hand.waits) == 2 * TENANT_WORKERS)
+    by_hand.now += by_hand.WAIT / 2
+    by_hand.ended(second)
+    by_hand.all_slots_free()
+    assert by_hand.is_asked("t_a") and by_hand.is_asked("t_b")  # two failures in a row, not sixty
+
+
+def test_a_store_that_holds_the_slots_of_a_tenant_is_left_alone_by_it(by_hand):
+    """The calls that hold the slots began before the last answer, and the store never ends them. Those that come later
+    find no slot: three of them wait, the others do not."""
+    first = by_hand.call("t_a", TENANT_WORKERS)
+    by_hand.now += 1
+    assert by_hand.is_asked("t_b")
+    by_hand.now += by_hand.WAIT
+    by_hand.ended(first)
+    by_hand.fails("t_a", REST_AFTER)
+    assert not by_hand.is_asked("t_a")
+    assert by_hand.is_asked("t_b")
+
+
+def test_a_store_that_holds_every_slot_is_left_alone_by_all(by_hand):
+    """As above, but four tenants hold all slots of the server, so nobody finds one."""
+    by_hand.stuck = by_hand.TENANTS
+    first = [t for tenant in ("t_e", "t_a", "t_b", "t_c") for t in by_hand.call(tenant, 1 + (tenant != "t_e"))]
+    first += by_hand.call("t_d", 2)  # one has the last slot, one waits
+    assert (len(by_hand.held), by_hand.queued()) == (STORE_WORKERS, 1)
+    by_hand.now += 1
+    by_hand.stuck = by_hand.TENANTS[:4]
+    by_hand.let_go(1)  # the store answers "t_e", and that slot goes to the one that waits
+    until(lambda: len(by_hand.held) == STORE_WORKERS and len(by_hand.waits) == STORE_WORKERS + 1)
+    by_hand.now += by_hand.WAIT
+    by_hand.ended(first)
+    [by_hand.fails(t) for t in ("t_e", "t_f", "t_e")]
+    assert not any(by_hand.is_asked(t) for t in by_hand.TENANTS)
+
+
+def test_answers_that_all_come_too_late_do_not_keep_a_store_from_being_left_alone(by_hand):
+    for _ in range(REST_AFTER):
+        by_hand.stuck = ("t_a",)
+        by_hand.fails("t_a")
+        by_hand.now += 1
+        by_hand.stuck = ()
+        by_hand.all_slots_free()  # a true answer, and nobody waits for it any more
+    assert not by_hand.is_asked("t_a")
+
+
+def test_failures_of_one_tenant_alone_leave_the_way_of_the_others_free():
     (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), rest_s=60)
     store.mode = down
-    lim.admit("turn", "t_a", "u_1")
+    assert admitted([lim], 9) == 9
     store.mode = None
-    lim.admit("turn", "t_a", "u_1")  # an answer ends the row, for the queue as well
-    lim._slots._changed, gate, held = TestSaysWhen(), threading.Event(), []
-
-    def fails(*_):
-        held.append(1)
-        gate.wait(LONG)
-        raise TimeoutError
-    store.mode = fails
-    ts = [threading.Thread(target=admitted, args=([lim], 1, "turn", "t_a", "u_1"), daemon=True) for _ in range(40)]
-    try:
-        [t.start() for t in ts]
-        until(lambda: len(held) == TENANT_WORKERS and sum(lim._slots._waiting.values()) == 40 - TENANT_WORKERS)
-        with lim._slots._changed:
-            lim._slots._changed.over = True
-            lim._slots._changed.notify_all()
-        until(lambda: sum(t.is_alive() for t in ts) <= TENANT_WORKERS)
-    finally:
-        gate.set()
-    [t.join(LONG) for t in ts]
-    before, store.mode = len(store.inner.calls), None
+    lim.admit("turn", "t_a", "u_1")
+    assert store.inner.calls == []  # this tenant rests
     lim.admit("turn", "t_b", "u_1")
-    assert (len(held), len(store.inner.calls)) == (TENANT_WORKERS, before + 1)
+    lim.admit("turn", "t_a", "u_1")
+    assert len(store.inner.calls) == 2  # the other one was answered, and that ends it for both
+
+
+def test_a_store_that_fails_a_second_tenant_too_is_left_alone_by_all():
+    """One call of one other tenant finds out. Nobody after it waits, the first tenant neither."""
+    (lim, _), store, _ = world((RateRule("turn", "user", 60, 200),), rest_s=60)
+    asked = []
+    store.mode = lambda *_: (asked.append(1), down())
+    admitted([lim], 9)
+    for i in range(9):
+        admitted([lim], 1, "turn", f"t_{i}", "u_1")
+    admitted([lim], 9)
+    assert len(asked) == REST_AFTER + 1
+
+
+def test_the_others_do_not_wait_for_the_call_that_finds_out(by_hand):
+    by_hand.fails("t_a", REST_AFTER)
+    by_hand.stuck = ("t_a", "t_b")
+    assert by_hand.is_asked("t_b")
+    assert not any(by_hand.is_asked(t) for t in ("t_b", "t_c", "t_a"))
+
+
+def test_a_tenant_that_wins_the_try_after_the_rest_does_not_take_it_from_the_others(by_hand):
+    by_hand.fails("t_a", REST_AFTER)
+    by_hand.all_slots_free()
+    by_hand.now += 1000
+    by_hand.fails("t_a")
+    assert not by_hand.is_asked("t_a") and by_hand.is_asked("t_b")
 
 
 def test_calls_that_fail_while_others_are_answered_do_not_make_a_store_rest():

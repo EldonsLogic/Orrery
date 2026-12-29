@@ -1,8 +1,8 @@
 # ADR-0161: Who may change or undo a report through the direct endpoints
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending (Tier 3; RULES 42 security review and Eldon's ADR-0031 line-by-line of the PR that brings it; the partner's own answer on items 4 and 5 is open)
+Approved by: the partner, 2026-12-29, "A for all" to a list of cards (issue 950, comment 8198821413); A was: this record final, set to Accepted, as a whole, items 4 and 5 included. Eldon, point by point: item 1 approved on recommendation, on Eldon's general word of 2026-12-28 (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8163283819); item 2, real reader roles, "Yes to all five" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8152065685); item 4 and the refusal in item 5, "Yes to all 7" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697, which also said that the record as a whole stays Proposed); a plan refuses a direct report for now, "Yes, refuse for now" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8151327313). Eldon has not answered the finer points or the record as a whole. His yes to the whole is his decision on the pull request that sets this status, and it does not merge without it. Tier 3. No founder read it line by line. In place of that read, each pull request that built its code had two model reads: the RULES 42 security review on the partner's side (Claude Sonnet 5.5) and a review for Eldon (Claude Sonnet 5.6); the authors were Claude Opus 5.5 and 5.6. These are model reads, not a founder's read, so nobody may read more into this status.
 
 ## Context
 The engine app has two direct report doors besides the adapter's plan path: `apply_report_change` (make or change a
@@ -68,15 +68,14 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    `doctype` before any lock or intent, for a new report as for an existing one (`report_other_record_type`, stage
    `VALIDATE`). The undo door refuses, before its hold, a report its deployment wrote on another record type, or whose
    earlier version is on another type, with the same code. Reason: the locks and the hold check cover the call's
-   `doctype` only. For the call and its undo of a report written on another type: Yes, the stricter option: asked for by the review on Eldon's side (read by models), item 4 on #1042. Coordinator's choice under the partner's delegation (2026-12-25). The partner's own answer is open; it goes here with its link before the status changes.
+   `doctype` only. For the call and its undo of a report written on another type: Yes, the stricter option: asked for by the review on Eldon's side (read by models), item 4 on #1042. Coordinator's choice under the partner's delegation (2026-12-25). The partner: yes, 2026-12-29, "A for all" to a list of cards (issue 950, comment 8198821413); A was this record final, items 4 and 5 included.
    The refusal of an undo whose earlier version is on another type is the author's proposal (Claude Opus 5.5), not
    part of that choice: #979 M2 asked to lock and check that type too; refusing is stricter and needs no second lock.
    Eldon answered on 2026-12-26 at about 23:04Z, verbatim "Yes to all 7", to a card whose rules included "A report
    change or undo aimed at another record type is refused too"
    (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697; it settles this item on his side, after
    his side's correction that the general word of 2026-12-24 did not cover it,
-   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8101961713). The partner's own answer is open; it goes
-   here with its link before the status changes.
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8101961713). The partner: the same yes of 2026-12-29 (Approved by).
 5. **Reports the adapter made or changed (#1042 review, question 2).** The report door refuses a report that any
    deployment with an adapter id names (`report_plan_only`; the id is read from the audit row's id column, not from
    its outcome): an applied one, or a held one (`PREPARED`, `RECOVERY_REQUIRED`) whose stored outcome names it. It asks
@@ -96,7 +95,7 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    stored value. The undo of an adapter's change stays refused (`adapter_rollback_only`), and the undo of our older
    change over a later adapter change is refused (`report_changed` or `report_newer_deployment`). The undo of an older
    direct change of an adapter's report (made before this record) is accepted: it writes back what stood before that
-   change, which is the adapter's version only when nothing else changed the report in between. Yes, the stricter option. Coordinator's choice under the partner's delegation (2026-12-25). The partner's own answer is open; it goes here with its link before the status changes. Eldon: the refusal of this item, verbatim "Yes to all 7" on 2026-12-26 to a card whose rules included "A report from an approved plan only changes through a new approved plan" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697, which settles the refusal in this item and nothing finer).
+   change, which is the adapter's version only when nothing else changed the report in between. Yes, the stricter option. Coordinator's choice under the partner's delegation (2026-12-25). The partner: the same yes of 2026-12-29 (Approved by). Eldon: the refusal of this item, verbatim "Yes to all 7" on 2026-12-26 to a card whose rules included "A report from an approved plan only changes through a new approved plan" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105769697, which settles the refusal in this item and nothing finer).
 6. **Order and failure.** Report door: definition type, then under the locks the idempotency replay and the hold on the
    call's type (`TARGET_IN_RECOVERY_REQUIRED`), then the adapter check (also for a new name), the unnamed held plan step, ownership, the
    stored type, the compare with our last write, the locked re-read just before the write. Every refusal but the
@@ -182,7 +181,8 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables, accessed 2026-12-28;
   production's value UNVERIFIED) with its hold committed, then gives it back; the engine's own name
   comparison may treat more spellings as one than letter case and outer spaces (accents, by its collation;
-  UNVERIFIED): this must be closed before anything calls the report door; one applied adapter row whose outcome cannot
+  UNVERIFIED): this must be closed before anything calls the report door (BPL-033 builds it in PR #1167; the row that first
+  calls the door checks that it is closed); one applied adapter row whose outcome cannot
   be read refuses every report door call of the site, new names included (`engine_unavailable`, its text now tells
   the person that the engine owner must repair it); one unnamed held plan step refuses both doors for the whole site
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct

@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from . import accepted
 from .report import Report, ValidationContext, ptr
-from .versions import schema_of
+from .versions import load_versions, schema_of
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 MAX_SCHEMA_ERRORS = 100
@@ -84,7 +84,7 @@ def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
         report.error("BP-SCHEMA-001", "", "Blueprint must be a JSON object")
         return
     validator = Draft202012Validator(schema, format_checker=_formats)
-    contract = schema is _load(str(DEFAULT_SCHEMA_PATH))  # only what the contract itself accepted is ever remembered
+    contract = any(schema is s for s in load_versions().values())  # only what the contract itself accepted is ever remembered
     found = accepted.errors(accepted.BLUEPRINT, blueprint, validator.iter_errors) if contract else validator.iter_errors(blueprint)
     errs = sorted(found, key=lambda e: [str(p) for p in e.absolute_path])
     for e in errs[:MAX_SCHEMA_ERRORS]:

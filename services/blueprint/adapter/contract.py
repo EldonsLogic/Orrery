@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.validators import extend
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
+from validator import accepted
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 RESPONSE_SCHEMA = {"rollback": "apply", "provision_site": "site", "site_status": "site", "export_config": "export-config",
@@ -43,11 +45,23 @@ def _schemas() -> tuple[Registry, dict]:
 
 _REGISTRY, _BY_ID = _schemas()
 _VALIDATORS: dict[str, Draft202012Validator] = {}
+_ARTIFACT = json.loads((CONTRACTS / "compiled-artifact.schema.json").read_text(encoding="utf-8"))["$id"]
+_follow = Draft202012Validator.VALIDATORS["$ref"]
+
+
+def _ref(validator, ref, instance, schema):
+    """The compiled artifact inside a request is the one the compiler just checked against the same schema (validator/accepted.py)."""
+    if ref != _ARTIFACT:
+        return _follow(validator, ref, instance, schema)
+    return accepted.errors(accepted.ARTIFACT, instance, lambda artifact: _follow(validator, ref, artifact, schema))
+
+
+_Validator = extend(Draft202012Validator, {"$ref": _ref})
 
 
 def validator_for(ref: str) -> Draft202012Validator:
     if ref not in _VALIDATORS:
-        _VALIDATORS[ref] = Draft202012Validator({"$ref": ref}, registry=_REGISTRY)
+        _VALIDATORS[ref] = _Validator({"$ref": ref}, registry=_REGISTRY)
     return _VALIDATORS[ref]
 
 

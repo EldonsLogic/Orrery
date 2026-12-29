@@ -1,0 +1,16 @@
+# ERP-013: test-only override for the opening import's bench classes (importer/README.md, switch-on points 4
+# and 5). run_erp_013_bench.py layers it on docker-compose.dev.yml under a project of its own; nothing else uses it.
+# The importer reads the discovery prevalidation package (importer/upstream.py), which the engine image does not
+# ship: it is mounted read-only and put on PYTHONPATH by the runner for the test process only. The memory limits
+# keep one bench inside a shared machine or a hosted runner. Synthetic data only.
+services:
+  engine:
+    mem_limit: 4g
+    volumes:
+      - ../../../services/discovery/prevalidate:/home/frappe/frappe-bench/platform-repo/services/discovery/prevalidate:ro
+  mariadb:
+    mem_limit: 2g
+  redis-cache:
+    mem_limit: 256m
+  redis-queue:
+    mem_limit: 256m

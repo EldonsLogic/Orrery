@@ -27,7 +27,9 @@ export function PlanOrigins({ origins, deciding = false, fold = false, headingId
   if (!origins) return <Alert id={headingId} tabIndex={-1} tone="warning" title={t('title')}>{t('unavailable')}</Alert>;
 
   const label = (id: string) => (t.has(`line.${id}` as 'line.q_country') ? t(`line.${id}` as 'line.q_country') : id);
-  const value = (r: OriginRow) => (r.value ? <bdi>{pick(r.value, locale, '')}</bdi> : r.status === 'assumed' ? t('countryUsual') : null);
+  // The service's word for the test mode of e-invoicing is not an owner's word.
+  const said = (r: OriginRow) => (r.id === 'q_einvoice_environment' && r.value?.en === 'Sandbox' ? t('testMode') : pick(r.value!, locale, ''));
+  const value = (r: OriginRow) => (r.value ? <bdi>{said(r)}</bdi> : r.status === 'assumed' ? t('countryUsual') : null);
   const words = (r: OriginRow) =>
     r.quote
       ? t.rich('quote', { words: r.quote, q: (c) => <bdi>{r.around?.[0]}<b className={styles.words}>{c}</b>{r.around?.[1]}</bdi> })
@@ -69,7 +71,7 @@ export function PlanOrigins({ origins, deciding = false, fold = false, headingId
                     {status === 'missing' ? <p className={styles.muted}>{t('missing')}</p> : null}
                     {status === 'held' ? (
                       <p className={styles.muted}>
-                        {r.needs === 'vat' ? t('needsVat') : r.needs === 'vat_check' ? t('needsVatCheck') : r.needs === 'no_vat' ? t('needsNoVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: pick(r.value, locale, ''), v: (c) => <bdi>{c}</bdi> })}</> : null}
+                        {r.needs === 'vat' ? t('needsVat') : r.needs === 'vat_check' ? t('needsVatCheck') : r.needs === 'no_vat' ? t('needsNoVat') : t('held')}{r.value ? <> {t.rich('inPlan', { value: said(r), v: (c) => <bdi>{c}</bdi> })}</> : null}
                       </p>
                     ) : null}
                   </div>}

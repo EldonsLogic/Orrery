@@ -18,6 +18,11 @@ export function WaitingCall({ count, sales, vat = false }: { count: number; sale
   const t = useTranslations('practiceHome');
   const currency = useTranslations('home.currency');
   const locale = useLocale();
+  const amount = ({ amount: figure, currency: code }: Amount) => {
+    const unit = currency.has(code) ? currency(code) : code;
+    const shown = <bdi>{amountText(String(figure), locale)}</bdi>;
+    return <span className={styles.strong}>{locale === 'ar' ? <>{shown} {unit}</> : <>{unit} {shown}</>}</span>;
+  };
   return (
     <section className={styles.call} aria-labelledby="waiting-call">
       <Icon name="statusWaiting" size="md" className={styles.warn} />
@@ -26,7 +31,7 @@ export function WaitingCall({ count, sales, vat = false }: { count: number; sale
           {t('call.title', { count })}
         </h2>
         <p>
-          {sales ? <>{t.rich(vat ? 'call.salesNet' : 'call.sales', { amount: () => <span className={styles.strong}><bdi>{amountText(String(sales.amount), locale)}</bdi> {currency.has(sales.currency) ? currency(sales.currency) : sales.currency}</span> })} </> : null}
+          {sales ? <>{t.rich(vat ? 'call.salesNet' : 'call.sales', { amount: () => amount(sales) })} </> : null}
           {t('call.why')}
         </p>
         <p className={styles.quiet}>{t('line')}</p>

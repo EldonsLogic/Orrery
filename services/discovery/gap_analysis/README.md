@@ -6,6 +6,7 @@ Deterministic comparison of a Blueprint draft with the component library. No mod
 from gap_analysis import analyse
 report = analyse(blueprint_dict, library)   # library: registry.Registry or a list of raw manifest dicts
 ```
+`tax_library` (optional) is what counts for the tax needs, when `library` also holds samples: the statutory kinds and the VAT report (`TAX_REPORTS`). A sample never covers one (ADR-0174). Without it `library` counts for them too.
 `environment` (default `"sandbox"`; `"production"` needs certified or regulated) decides which components are eligible.
 
 ## Requirements read from the Blueprint
@@ -23,7 +24,7 @@ The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: complia
 ## Status
 - `covered`: an admitted, eligible manifest provides it, in a version every binding accepts, its own `requires` are met, the binding's parameters fit the manifest and the engine target is tested.
 - `partial` (configuration gap): matched, but a parameter is unknown, invalid or missing, or the manifest is not tested against the engine target.
-- `not_analysed`: the area has no capability id yet (see above), or `needs` holds `{"ref": "business.needs", "listed": false}`: a kind of business without a list of its needs, which a person has to look at (reason `needs_not_listed`, no component request).
+- `not_analysed`: the area has no capability id yet (see above), or `needs` holds `{"ref": "business.needs", "listed": false}`: a kind of business without a list of its needs, which a person has to look at (reason `needs_not_listed`, no component request). Also `vat.number`: the company is registered for VAT and its number is not in the Blueprint (reason `vat_number_missing`, no component request).
 - `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for a rigid kind). `blocks_production` is reported here; enforcement lands with BPL-071.
 
 Several providers: the one the item names as `implements`, then a bound component, then the lowest component id; highest version per component. Others are listed in `alternatives` with reason `duplicate_providers`.

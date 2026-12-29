@@ -6,7 +6,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from helpers import ANSWERS, QUESTIONS, QUESTIONS_SCHEMA, TEMPLATE, TEMPLATE_DIR, registry
-from instantiate import InstantiationError, instantiate, load_template, main
+from instantiate import COUNTRIES, InstantiationError, instantiate, load_template, main, number_fits
 from validator import ValidationContext, validate
 from validator.versions import schema_of
 
@@ -158,6 +158,13 @@ def test_sa_keeps_zatca_and_others_drop_it():
         assert "zatca" not in json.dumps(other).lower()
 
 
+def test_only_the_numbers_of_documents_start_again_each_year():
+    """A customer, a supplier or an item stays for years: a restart would give two of them one number."""
+    numbered = [e for e in load_template(TEMPLATE)["entities"] if "numbering" in e]
+    assert {e["kind"] for e in numbered} == {"master", "document"}
+    assert {e["id"]: e["numbering"]["resetPerFiscalYear"] for e in numbered} == {e["id"]: e["kind"] == "document" for e in numbered}
+
+
 def test_branches_add_locations_and_rebuild_selects():
     bp = instantiate(TEMPLATE, ANSWERS["sa"])
     ids = [x["id"] for x in bp["locations"]]
@@ -185,10 +192,35 @@ def test_arabic_only_and_english_first_languages():
     assert validate(en_first, ctx()).errors == []
 
 
-def test_sa_without_vat_number_is_flagged_by_the_validator_not_hidden():
+def test_sa_without_vat_number_has_e_invoicing_off_and_the_validator_still_wants_the_number_for_it():
     answers = {k: v for k, v in ANSWERS["sa"].items() if k != "vat_number"}
-    rep = validate(instantiate(TEMPLATE, answers), ctx())
-    assert [e.code for e in rep.errors] == ["BP-EINV-002"]
+    bp, full = instantiate(TEMPLATE, answers), instantiate(TEMPLATE, ANSWERS["sa"])
+    assert validate(bp, ctx()).errors == []
+    assert bp["compliance"]["eInvoicing"] == {"mode": "none"} and "zatca" not in json.dumps(bp)
+    assert bp["compliance"]["vat"] == full["compliance"]["vat"] and bp["compliance"]["vat"]["registered"] is True
+    del full["company"]["vatNumber"]
+    assert [e.code for e in validate(full, ctx()).errors] == ["BP-EINV-002"]
+
+
+@pytest.mark.parametrize("country", ["ae", "eg"])
+def test_elsewhere_a_missing_vat_number_leaves_the_e_invoicing_of_the_plan(country):
+    answers = {k: v for k, v in ANSWERS[country].items() if k != "vat_number"}
+    bp = instantiate(TEMPLATE, {**answers, "vat_registered": True})
+    assert bp["compliance"]["eInvoicing"]["mode"] != "none" and validate(bp, ctx()).errors == []
+
+
+@pytest.mark.parametrize("country", ["sa", "ae", "eg", "qa"])
+def test_a_payment_is_made_only_with_a_method_of_the_companys_own_country(country):
+    bp = instantiate(TEMPLATE, ANSWERS[country])
+    [method] = [f for e in bp["entities"] if e["id"] == "payment" for f in e["fields"] if f["id"] == "method"]
+    assert [o["value"] for o in method["options"]] == ["bank_transfer", "cash", "cheque", *(["mada"] if country == "sa" else [])]
+    assert ("mada" in json.dumps(bp).lower()) is (country == "sa") is ("مدى" in json.dumps(bp, ensure_ascii=False))
+
+
+def test_every_choice_of_one_country_is_in_the_template():
+    choices = {o["value"] for e in load_template(TEMPLATE)["entities"] for f in e["fields"] for o in f.get("options", [])}
+    own = [x for c in COUNTRIES.values() for x in c.get("own_choices", ())]
+    assert own and set(own) <= choices
 
 
 def test_default_answers_work_for_every_country():
@@ -320,3 +352,15 @@ def test_qa_has_no_vat_or_einvoicing_assumption():
     assert "BP-EINV-001" not in {e.code for e in validate(bp, ctx()).errors}
     with pytest.raises(InstantiationError):
         instantiate(TEMPLATE, {**ANSWERS["qa"], "vat_registered": True})
+
+
+@pytest.mark.parametrize("country,key,digits", [("sa", "vat_number", 15), ("ae", "vat_number", 15), ("eg", "vat_number", 9), ("eg", "cr_number", 10)])
+def test_the_chat_and_the_plan_have_one_rule_for_the_length_of_a_number(country, key, digits):
+    for n in (digits - 1, digits, digits + 1):
+        number, answers = "3" * n, dict(ANSWERS[country], vat_registered=True)
+        assert number_fits(key, number, country) is (n == digits)
+        if n == digits:
+            instantiate(TEMPLATE, {**answers, key: number})
+        else:
+            with pytest.raises(InstantiationError, match=f"{digits} digits"):
+                instantiate(TEMPLATE, {**answers, key: number})

@@ -10,6 +10,8 @@ over the identity service must guarantee them, the machine cannot):
   and "service"; they can never pass a gate.
 - When `step_up` is true the adapter consumes one fresh MFA step-up (ADR-0047; one decision per step-up) and raises
   if there is none; it sets `Principal.step_up` True only then. The machine requires both.
+- When `step_up` is false the adapter spends nothing and records nothing, also when it refuses: the machine asks so for
+  acts without a gate and may ask once more after a refusal, to learn whose log the refusal goes to.
 - `realm` and `tenant_id`: an owner is a tenant-realm principal bound to exactly one tenant; a team reviewer is a
   staff-realm principal (tenant_id None); `roles` come from the identity service's role resolver for that principal.
 
@@ -43,6 +45,11 @@ any re-issue of a live apply refuse unless it is exactly False, BPL-071) and unc
 of the gap items that block production, uncovered, not analysed or partly covered statutory, each an identifier like `vat:vat.sa`, unique, at most 201 (a 201st id means the list was cut: go-live names the first 200 with the partial detail); empty when nothing
 blocks, when only the quote is not production eligible, or when the gap report cannot be read; go-live refuses with BS-018 naming them, or BS-006 when none is named); a renderer shows `bs.error.BS-018` for exactly one named item and `bs.error.BS-018.some` for none or several; a thin adapter over services/discovery/owner_approval (DSC-009, ADR-0050 amendment). Never trusted from a caller.
 Clock: `() -> int`, whole epoch seconds from the host clock (never the caller's).
+Audit (optional): `audit(line)` with action, code, subject, tenant, blueprint. `tenant` is the company whose log gets the line;
+None is the platform log. A host that wires a log must first have a place for those lines: the audit store (AUD-001)
+refuses a line without a company, and an error of `audit` is swallowed, so the line would be lost without a sound.
+A refusal that is not in the log of the company the call named has `detail` ("company=<id>", or "company=-" when that was
+no company id). To learn whose log it is, the machine may ask `resolve(claims, step_up=False)` after it refused.
 """
 from __future__ import annotations
 

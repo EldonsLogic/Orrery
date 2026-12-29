@@ -45,6 +45,8 @@ export type ReviewModel = {
   sections: ReadonlyArray<Section>; confirmations: ReadonlyArray<LabelRef>; decisions: ReadonlyArray<DecisionOption>;
   /** The company's currency, for the limits in the plan; from the host's code, absent when it does not know one. */
   currency?: string | null;
+  /** The ids of the plan's parts that are only samples; the demo host names them, the product has none (WEB-062). */
+  samples?: ReadonlyArray<string>;
   canDecide: boolean; blockers: ReadonlyArray<{ key: string; labelKey: string }>; noteLimit: number;
   stepUpNoticeKey: string; evidenceNoticeKey: string; commitNoticeKey: string;
   /** WEB-052: set when the Blueprint build state refused going live (BPL-074, BS-018); `items` are validated identifiers, never content. */
@@ -57,6 +59,7 @@ export type DecisionRequest = {
   tenantId: string; blueprintId: string; decision: DecisionKey; reason: string; note: string;
   seenBlueprintDigest: string; seenQuoteDigest: string; confirmations: ReadonlyArray<string>;
 };
-export type DecisionResult = { ok: true } | { ok: false; code: string };
+/** `message`: the service's own words for a refusal, in both languages. `question`: the chat can ask for what is missing. */
+export type DecisionResult = { ok: true } | { ok: false; code: string; message?: { en: string; ar: string }; question?: string };
 /** The only way out of the screen. No network here: the live adapter waits for Q-544 and Q-505. */
 export type ApprovalPort = { decide: (req: DecisionRequest) => Promise<DecisionResult> };

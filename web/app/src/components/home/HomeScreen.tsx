@@ -23,7 +23,7 @@ import type { Activity, HomeOverview, Kpi, Money, TodayFacts } from '../../home/
 import styles from './Home.module.css';
 
 // One digit system per view, from the company's number-system setting (CMP-023), and the currency code as a small muted
-// label after the figure. Plural counts pass a pre-formatted {n}: ICU's # ignores the numbering system.
+// label beside the figure. Plural counts pass a pre-formatted {n}: ICU's # ignores the numbering system.
 const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
@@ -36,12 +36,10 @@ const exact = ({ amount, currency }: Money) =>
 
 function Amount({ value, locale, ns, className }: { value: Money; locale: Locale; ns: NumberingSystem; className?: string }) {
   const t = useTranslations('home.currency');
-  return (
-    <span className={cx(styles.amount, className)}>
-      <bdi className={styles.figure}>{figureText(exact(value), locale, ns)}</bdi>
-      <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>
-    </span>
-  );
+  const figure = <bdi className={styles.figure}>{figureText(exact(value), locale, ns)}</bdi>;
+  const currency = <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>;
+  // The currency stands before the figure in English and after it in Arabic (docs/brand/11-v1.1-additions.md, amount field).
+  return <span className={cx(styles.amount, className)}>{locale === 'ar' ? <>{figure}{currency}</> : <>{currency}{figure}</>}</span>;
 }
 
 /** Six month-ends, no axes, low emphasis. Decorative: the figure and the change beside it carry the meaning. SVG coordinates never mirror, so time runs left to right in both languages. */

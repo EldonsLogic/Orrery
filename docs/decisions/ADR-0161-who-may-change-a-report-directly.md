@@ -179,8 +179,12 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
   while a person's open save holds the row it waits for the server's `innodb_lock_wait_timeout` (MariaDB default 50 s,
   https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables, accessed 2026-12-28;
   production's value UNVERIFIED) with its hold committed, then gives it back; the engine's own name
-  comparison may treat more spellings as one than letter case and outer spaces (accents, by its collation;
-  UNVERIFIED): this must be closed before anything calls the report door; one applied adapter row whose outcome cannot
+  comparison treats more spellings as one than letter case and outer spaces (accents, width, hidden characters and
+  more: its collation, `utf8mb4_unicode_ci` on the pinned bench, read from information_schema). Closed by BPL-033 on
+  2026-12-29: every compare where "the same report" refuses (the door's plan check, the undo's later-deployment check,
+  a plan's check for a door report a person deleted) gives the store's own answer with that collation, joined with
+  letter case and outer spaces folded (`same_report_names`), and a store that cannot be asked counts as the same; the
+  compares that let us write stay exact; one applied adapter row whose outcome cannot
   be read refuses every report door call of the site, new names included (`engine_unavailable`, its text now tells
   the person that the engine owner must repair it); one unnamed held plan step refuses both doors for the whole site
   until it finishes or is recovered, and no tool recovers a crashed one yet (the engine owner is asked); a held direct

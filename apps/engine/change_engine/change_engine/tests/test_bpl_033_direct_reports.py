@@ -24,7 +24,8 @@ from unittest import mock
 
 from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_report_change, revert_configuration_change
 from change_engine.guarded_apply import rollback_engine
-from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.guarded_apply.report_engine import (REPORT_NAME_COLLATION_SQL, execute_report_deployment,
+                                                       report_fingerprint, report_name_fold, same_report_names)
 
 ADMIN = ["System Manager"]
 NAME = "receivables_aging"
@@ -234,6 +235,16 @@ class TestBTheDirectUndoOfAnAdapterChange(_Memory):
         self.assertEqual(report_fingerprint(self.adapter.get_report_state(NAME)), approved)
 
 
+def report_name_store(query, params):
+    """BPL-033: a store answer to `same_report_names` (its collation read and its compare), folding as
+    `report_name_fold` folds; None for any other query."""
+    if query == REPORT_NAME_COLLATION_SQL:
+        return [("utf8mb4", "utf8mb4_unicode_ci")]
+    if query.startswith("SELECT CONVERT(%s USING"):
+        return [tuple(int(report_name_fold(a) == report_name_fold(b)) for a, b in zip(params[::2], params[1::2]))]
+    return None
+
+
 class _Live(unittest.TestCase):
     def adapter(self, rows):
         sent = []
@@ -241,6 +252,9 @@ class _Live(unittest.TestCase):
         def sql(query, params=None, **_k):
             if "CREATE TABLE" in query:
                 return []
+            answer = report_name_store(query, params)
+            if answer is not None:
+                return answer
             sent.append((query, params))
             return rows
 
@@ -515,6 +529,229 @@ class TestDStatusListsOnSqlite(unittest.TestCase):
         with self.assertRaises(Exception):
             self.adapter([own, ("dep_x", None, "APPLIED", "{bad", "3")]).later_report_deployments("site_a", NAME,
                                                                                                     "dep_own")
+
+
+
+# ------------------------------------------------------------------ BPL-033: names the store counts as one report
+# Measured on the pinned engine database (mariadb:11.4@sha256:f6eca938..., 11.4.13, the bench's my.cnf; report name
+# column `utf8mb4_unicode_ci`), 2026-12-29: pairs the store counts as ONE report name. The fold must count each as one.
+STORE_SAME = [("my_orders", "my_ord\u00e9rs"), ("cafe", "CAF\u00c9"), ("cafe", "cafe\u0301"), ("strasse", "stra\u00dfe"),
+              ("fi", "\ufb01"), ("oe", "\u0153"), ("abc", "\uff41\uff42\uff43"), ("report1", "report\u0661"),
+              ("report1", "report\u06f1"), ("report1", "report\u00b9"), ("a b", "a\u00a0b"), ("ab", "a\u200bb"),
+              ("ab", "a\u200db"), ("ab", "a\u200eb"), ("ab", "a\x01b"), ("x", "x "), ("ss", "\u00df"), ("ij", "\u0133"),
+              ("\u0643\u062a\u0628", "\u0643\u064e\u062a\u064e\u0628\u064e"), ("\u0644\u0627", "\ufefb"),
+              ("\u0628\u0633\u0645", "\ufe91\ufeb4\ufee2"), ("a", "\u00aa"), ("dz", "\u01c6")]
+# ...and pairs it keeps apart that the fold (used only where there is no store) joins: alef with and without hamza, ya
+# and alef maqsura, ta marbuta and ha, tatweel, a few Latin letters, a soft hyphen, a leading space.
+FOLD_WIDER = [("\u0627\u062d\u0645\u062f", "\u0623\u062d\u0645\u062f"), ("\u0627\u062d\u0645\u062f", "\u0625\u062d\u0645\u062f"),
+              ("\u0627\u062d\u0645\u062f", "\u0671\u062d\u0645\u062f"), ("\u0639\u0644\u064a", "\u0639\u0644\u0649"),
+              ("\u0645\u062f\u0631\u0633\u0629", "\u0645\u062f\u0631\u0633\u0647"), ("\u0643\u062a\u0628", "\u0643\u0640\u062a\u0628"),
+              ("ae", "\u00e6"), ("o", "\u00f8"), ("ab", "a\u00adb"), ("x", " x")]
+ACCENTED = "receivables_ag\u00edng"
+APART = "receivables_aging\u0640"  # with a tatweel: the store keeps it apart, the fold joins it
+
+
+def store_answering(collation=("utf8mb4", "utf8mb4_unicode_ci"), same=(), fail=False):
+    """A store's query function for `same_report_names`: its collation row and a compare that says "one" for the
+    pairs in ``same`` (either order) and "two" otherwise. Records what it is asked."""
+    asked = []
+
+    def sql(query, params=None, **_k):
+        asked.append((query, params))
+        if fail:
+            raise ConnectionError("lost")
+        if query == REPORT_NAME_COLLATION_SQL:
+            return [collation] if collation is not None else []
+        pairs = list(zip(params[::2], params[1::2]))
+        return [tuple(int((a, b) in same or (b, a) in same) for a, b in pairs)]
+
+    return sql, asked
+
+
+class TestAccentsTheFold(unittest.TestCase):
+    def test_the_fold_joins_every_pair_the_store_joined_and_more(self) -> None:
+        for a, b in STORE_SAME + FOLD_WIDER:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(report_name_fold(a), report_name_fold(b))
+        self.assertNotEqual(report_name_fold("my_orders"), report_name_fold("my_orders2"))
+        self.assertNotEqual(report_name_fold("strase"), report_name_fold("stra\u00dfe"), "the store keeps these apart")
+
+
+class TestAccentsSameReportNames(unittest.TestCase):
+    def test_with_a_store_case_and_spaces_or_the_store_s_answer_count_never_the_wide_fold(self) -> None:
+        sql, asked = store_answering(same={("my_orders", "my_ord\u00e9rs"), ("my_orders", "my_orders\U0001f4ca")})
+        self.assertEqual(same_report_names("my_orders", ["MY_ORDERS ", 7, None], sql), {"MY_ORDERS "})
+        self.assertEqual(asked, [], "a match with case and spaces folded needs no store")
+        found = same_report_names(" my_orders ", ["my_ord\u00e9rs", "my_orders\U0001f4ca", "other", "my_orders\u0640"], sql)
+        self.assertEqual(found, {"my_ord\u00e9rs", "my_orders\U0001f4ca"}, "the store's own answer, and only it")
+        self.assertEqual(asked[0], (REPORT_NAME_COLLATION_SQL, None))
+        query, params = asked[1]
+        self.assertEqual(query.count("CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci"), 8)
+        self.assertEqual(sorted(zip(params[::2], params[1::2])), [("my_orders", n) for n in sorted(
+            ["my_ord\u00e9rs", "my_orders\U0001f4ca", "my_orders\u0640", "other"])], "both sides, no outer spaces")
+
+    def test_without_a_store_the_fold_decides(self) -> None:
+        self.assertEqual(same_report_names("my_orders", ["my_ord\u00e9rs", "my_orders\u0640", "other"]),
+                         {"my_ord\u00e9rs", "my_orders\u0640"})
+
+    def test_more_than_a_hundred_names_are_asked_in_parts(self) -> None:
+        sql, asked = store_answering(same={("x", "n_150")})
+        self.assertEqual(same_report_names("x", [f"n_{i}" for i in range(250)], sql), {"n_150"})
+        self.assertEqual([len(p) // 2 for q, p in asked[1:]], [100, 100, 50])
+
+    def test_a_store_that_cannot_be_asked_counts_every_name_as_the_same(self) -> None:
+        odd = [dict(fail=True), dict(collation=None), dict(collation=("utf8mb4", "utf8mb4_unicode_ci; DROP TABLE x")),
+               dict(collation=("utf8mb4", None)), dict(collation=("utf8mb4", "utf8mb4_unicode_ci", "x"))]
+        for kw in odd:
+            with self.subTest(**{k: str(v) for k, v in kw.items()}), self.assertLogs(level="ERROR"):
+                sql, asked = store_answering(**kw)
+                self.assertEqual(same_report_names("x", ["a", "b"], sql), {"a", "b"})
+                self.assertFalse(any("DROP" in q for q, _p in asked[1:]), "a collation name is never sent unchecked")
+        for answer in ([(1,)], [(1, 2)], [(True, False)], [], None, [(None, 0)]):
+            with self.subTest(answer=answer), self.assertLogs(level="ERROR"):
+                def sql(query, params=None, _a=answer):
+                    return [("utf8mb4", "utf8mb4_unicode_ci")] if query == REPORT_NAME_COLLATION_SQL else _a
+                self.assertEqual(same_report_names("x", ["a", "b"], sql), {"a", "b"})
+
+
+class TestAccentsTheDoorLookup(_Live):
+    """`report_named_by_adapter` (the door's "made through a plan" check)."""
+
+    def test_another_spelling_of_a_plan_report_is_the_plan_report(self) -> None:
+        named = json.dumps({"status": "APPLIED", "report_name": NAME})
+        for asked in (ACCENTED, NAME.upper().replace("I", "\u00cd"), "\uff52eceivables_aging", f"receivables\u200b_aging"):
+            with self.subTest(asked=asked):
+                adapter, _ = self.adapter([(ADAPTER_ID, named, "APPLIED")])
+                self.assertIs(adapter.report_named_by_adapter("site_a", asked), True)
+
+    def test_the_store_s_own_answer_counts_and_one_it_cannot_give_refuses(self) -> None:
+        stored = "receivables\u06de_aging"  # a sign the store passes over, the fold does not
+        rows = [(ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": stored}), "APPLIED"),
+                (ADAPTER_ID, json.dumps({"status": "APPLIED", "report_name": APART}), "APPLIED")]
+        for store, expected in ((dict(same={(NAME, stored)}), True), (dict(), False), (dict(fail=True), True)):
+            with self.subTest(store=store):
+                sql, _ = store_answering(**store)
+                adapter, _ = self.adapter(rows)
+                inner = adapter._frappe.db.sql
+                adapter._frappe.db.sql = lambda q, p=None, **k: (sql(q, p) if q == REPORT_NAME_COLLATION_SQL
+                                                                 or q.startswith("SELECT CONVERT(") else inner(q, p, **k))
+                self.assertIs(adapter.report_named_by_adapter("site_a", NAME), expected)
+
+    def test_the_door_refuses_another_spelling_of_a_deleted_plan_report_and_writes_nothing(self) -> None:
+        memory = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        out = execute_report_deployment(memory, ADAPTER_ID, "site_a", "Sales Invoice", definition(), user_roles=ADMIN)
+        self.assertEqual(out["status"], "APPLIED", out)
+        del memory.reports[NAME]  # a person deletes the plan's report
+        before = json.dumps(memory.reports, sort_keys=True), json.dumps(memory.audit_journal, sort_keys=True, default=str)
+        out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_acc1", adapter=memory, user_roles=ADMIN,
+                                  site_id="site_a", report_def={**definition(), "report_name": ACCENTED})
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_plan_only"), out)
+        self.assertEqual((json.dumps(memory.reports, sort_keys=True),
+                          json.dumps(memory.audit_journal, sort_keys=True, default=str)), before)
+
+
+    def test_a_plan_report_held_under_another_spelling_is_refused_and_both_names_are_said(self) -> None:
+        from change_engine.adapter.simulated_frappe import stored_report_name
+
+        memory = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        out = execute_report_deployment(memory, ADAPTER_ID, "site_a", "Sales Invoice", definition(), user_roles=ADMIN)
+        self.assertEqual(out["status"], "APPLIED", out)
+        held = memory.get_report  # the in-memory adapter keys reports exactly; the engine's store does not
+        memory.get_report = lambda name: held(stored_report_name(memory.reports, name) or name)
+        out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_acc2", adapter=memory, user_roles=ADMIN,
+                                  site_id="site_a", report_def={**definition(), "report_name": ACCENTED})
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_plan_only"), out)
+        self.assertIn(f'"{NAME}"', out["reason"])
+        self.assertIn(f'"{ACCENTED}"', out["reason"])
+
+
+class TestAccentsTheUndoLookup(_D):
+    """`later_report_deployments` (the undo's "a later deployment names this report" check)."""
+
+    def test_a_later_row_naming_another_spelling_counts_in_memory_and_on_the_store(self) -> None:
+        self.assertEqual(self.direct("dep_rep_g1")["status"], "APPLIED")
+        self.hold("dep_rep_00000093", "RECOVERY_REQUIRED", {"status": "RECOVERY_REQUIRED", "report_name": ACCENTED})
+        self.assertEqual(self.adapter.later_report_deployments("site_a", NAME, "dep_rep_g1"), ["dep_rep_00000093"])
+        before = self.state()
+        rb = self.revert("dep_rep_g1")
+        self.assertEqual((rb["status"], rb["reason_code"]), ("REJECTED", "report_newer_deployment"), rb)
+        self.assertEqual(self.state(), before)
+        stored = "receivables\u06de_aging"
+        sql, _ = store_answering(same={(NAME, stored), (NAME, ACCENTED)})
+        rows = [("dep_a", json.dumps({"status": "APPLIED", "report_name": stored}), "APPLIED"),
+                ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}), "APPLIED"),
+                ("dep_c", json.dumps({"status": "APPLIED", "report_name": ACCENTED}), "APPLIED"),
+                ("dep_d", json.dumps({"status": "APPLIED", "report_name": APART}), "APPLIED"),
+                ("dep_e", json.dumps({"status": "APPLIED", "report_name": f" {NAME.upper()}"}), "APPLIED")]
+        live = FrappeDeploymentAdapter(frappe_module=types.SimpleNamespace(
+            db=types.SimpleNamespace(sql=lambda q, p=None, **k: (
+                [("2026-12-29",)] if q.lstrip().startswith("SELECT created_at") else
+                sql(q, p) if q == REPORT_NAME_COLLATION_SQL or q.startswith("SELECT CONVERT(") else rows)),
+            local=types.SimpleNamespace(site=None)), in_memory=False, use_shared_state=False)
+        live._ensure_audit_table = lambda: None
+        self.assertEqual(live.later_report_deployments("site_a", NAME, "dep_x"), ["dep_a", "dep_c", "dep_e"],
+                         "the store keeps dep_d's name apart: not counted")
+
+
+class TestAccentsThePlanLookup(unittest.TestCase):
+    """`FrappeRuntimeBackend._named_by_direct_door` (a plan's "the door made this report and a person deleted it")."""
+
+    @staticmethod
+    def dep(*names):
+        return types.SimpleNamespace(_report_rows_newest_first=lambda _t: iter(
+            [("APPLIED", {"report_name": n}) for n in names]))
+
+    def test_another_spelling_named_by_the_door_counts(self) -> None:
+        from change_engine.adapter.frappe_backend import FrappeRuntimeBackend as B
+
+        self.assertIs(B._named_by_direct_door(self.dep("other", ACCENTED), "t", NAME), True)
+        stored = "receivables\u06de_aging"
+        sql, _ = store_answering(same={(NAME, stored)})
+        self.assertIs(B._named_by_direct_door(self.dep("other", stored), "t", NAME, sql), True)
+        self.assertIs(B._named_by_direct_door(self.dep("other", stored, APART), "t", NAME, store_answering()[0]), False)
+        self.assertIs(B._named_by_direct_door(self.dep(f"{NAME.upper()} "), "t", NAME, store_answering()[0]), True)
+        with self.assertLogs(level="ERROR"):
+            self.assertIs(B._named_by_direct_door(self.dep("other"), "t", NAME, store_answering(fail=True)[0]), True)
+
+
+class TestAccentsTheStoredNameCheckStaysExact(_Memory):
+    def test_a_report_held_under_another_spelling_is_refused_and_both_names_are_said(self) -> None:
+        """Where "the same" would let the door write (`report_owned_here`, the stored-name check), the compare stays
+        exact: the door's own report asked under another spelling is refused, and the answer names both."""
+        self.assertEqual(self.direct("dep_rep_h1")["status"], "APPLIED")
+        from change_engine.adapter.simulated_frappe import stored_report_name
+
+        held = self.adapter.get_report  # the in-memory adapter keys reports exactly; the engine's store does not
+        self.adapter.get_report = lambda name: held(stored_report_name(self.adapter.reports, name) or name)
+        before = self.state()
+        out = apply_report_change(doctype="Sales Invoice", deployment_id="dep_rep_h2", adapter=self.adapter,
+                                  user_roles=ADMIN, site_id="site_a", report_def={**definition(), "report_name": ACCENTED})
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_not_ours"), out)
+        self.assertIn(f'"{NAME}"', out["reason"])
+        self.assertIn(f'"{ACCENTED}"', out["reason"])
+        self.assertEqual(self.state(), before)
+
+
+
+class TestAccentsTheSimulatedStore(unittest.TestCase):
+    def test_it_finds_a_report_under_another_spelling_and_answers_the_compare_like_the_store(self) -> None:
+        from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+
+        sim = SimulatedFrappeRuntime()
+        sim.ensure_site("s1")
+        sim.connect("s1")
+        sim.get_doc({"doctype": "Report", "report_name": NAME, "ref_doctype": "Sales Invoice"}).insert(ignore_permissions=True)
+        for asked in (ACCENTED, f"{NAME.upper()} ", "\uff52eceivables_aging"):
+            with self.subTest(asked=asked):
+                self.assertEqual(sim.db.exists("Report", asked), NAME)
+                self.assertEqual(sim.get_doc("Report", asked).name, NAME)
+                self.assertEqual(sim.db.get_value("Report", asked, "ref_doctype"), "Sales Invoice")
+        with self.assertRaisesRegex(RuntimeError, "1062"):
+            sim.get_doc({"doctype": "Report", "report_name": ACCENTED, "ref_doctype": "Item"}).insert(ignore_permissions=True)
+        self.assertEqual(list(sim.sites["s1"].rows["tabReport"]), [NAME])
+        self.assertIsNone(sim.db.exists("Report", "receivables_agin"))
+        self.assertEqual(same_report_names(NAME, [ACCENTED, "other"], sim.db.sql), {ACCENTED})
+        self.assertEqual(sim.db.sql(REPORT_NAME_COLLATION_SQL), [("utf8mb4", "utf8mb4_unicode_ci")])
 
 
 if __name__ == "__main__":

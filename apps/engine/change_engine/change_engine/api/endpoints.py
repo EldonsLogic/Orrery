@@ -96,6 +96,7 @@ from change_engine.guarded_apply.report_engine import (
     ReportWriteNotStarted,
     report_fingerprint,
     restorable_report,
+    same_report_names,
 )
 from change_engine.guarded_apply.cross_doc_policy import (
     CrossDocPolicy,
@@ -2290,27 +2291,28 @@ class FrappeDeploymentAdapter:
         ``RECOVERY_REQUIRED``; slice D, M2's second half). Any id and any record type: a caller may pick the id, and a
         report may move to another type. A held row whose stored outcome is absent or unreadable names no report and is
         passed over (an unnamed held plan step is `adapter_report_held_unnamed`). Names are compared as the report
-        door compares them (`report_named_by_adapter`: letter case and outer spaces folded; #1120 Low 3). A failed read,
-        a missing time or an unreadable outcome of an applied row raises."""
+        door compares them (`report_named_by_adapter`: `same_report_names`, the store's own collation and a wider fold;
+        #1120 Low 3, BPL-033 accents). A failed read, a missing time or an unreadable outcome of an applied row raises."""
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
-        wanted = report_name.strip().casefold() if isinstance(report_name, str) else None
+        named_rows: List[Tuple[str, Any]] = []
 
-        def same(named: Any) -> bool:
-            return wanted is not None and isinstance(named, str) and named.strip().casefold() == wanted
+        def naming(found: List[Tuple[str, Any]]) -> List[str]:
+            if not isinstance(report_name, str):
+                return []
+            same = same_report_names(report_name, [n for _d, n in found], None if self.in_memory else self._frappe.db.sql)
+            return [d for d, n in found if isinstance(n, str) and n in same]
 
         if self.in_memory:
             ids = list(self.audit_journal)
             if deployment_id not in ids:
                 raise DurableEvidenceError("the deployment has no row")
-            later = []
             for dep in ids[ids.index(deployment_id) + 1:]:
                 rec = self.audit_journal[dep]
                 outcome = rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {}
                 named = rec.get("report_name") if rec.get("status") == "APPLIED" else None
-                if (rec.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids
-                        and same(named or outcome.get("report_name"))):
-                    later.append(dep)
-            return later
+                if rec.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids:
+                    named_rows.append((dep, named or outcome.get("report_name")))
+            return naming(named_rows)
         self._ensure_audit_table()
         own = self._frappe.db.sql(
             f"SELECT created_at FROM `{self.audit_table}` WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}",
@@ -2327,7 +2329,6 @@ class FrappeDeploymentAdapter:
             AND status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED') AND deployment_id <> %s
             AND created_at >= %s AND {_MAIN_ROWS_ONLY}
         """, (*read_ids, deployment_id, since))
-        later = []
         for row in rows or ():
             if not isinstance(row, (tuple, list)) or len(row) < 3:
                 raise DurableEvidenceError("an audit row has an unexpected shape")
@@ -2337,9 +2338,8 @@ class FrappeDeploymentAdapter:
                 if row[2] == "APPLIED":
                     raise
                 continue
-            if same(named):
-                later.append(row[0])
-        return later
+            named_rows.append((row[0], named))
+        return naming(named_rows)
 
     def adapter_report_held_unnamed(self, site_id: str) -> bool:
         """ADR-0161 (must-close before the doors are called): is a report step of a plan on this site (an id of the
@@ -2374,7 +2374,8 @@ class FrappeDeploymentAdapter:
     def report_named_by_adapter(self, site_id: str, report_name: str) -> bool:
         """ADR-0161 (#1042 review, question 2; #1064 round 1): does a report deployment of this site whose id has the
         adapter's shape (`adapter_made` with the `dep_rep_` prefix, read from the id column, never from the outcome)
-        name ``report_name``, compared with letter case and outer spaces folded (refusing more, never less)? Any such
+        name ``report_name``, compared by `same_report_names` (the store's own collation and a wider fold, refusing
+        more, never less; BPL-033 accents)? Any such
         row counts, not only the first: ``APPLIED``, and ``PREPARED`` or ``RECOVERY_REQUIRED`` when its stored outcome
         names the report (an intent row stores none; a held row whose outcome cannot be read is passed over, so one
         hold does not block every report of the site). A failed read, a row of another shape, or an ``APPLIED`` such
@@ -2393,7 +2394,7 @@ class FrappeDeploymentAdapter:
                 AND status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED')
                 AND COALESCE(fieldname, '') = '' AND deployment_id LIKE %s AND {_MAIN_ROWS_ONLY}
             """, (*read_ids, "dep_rep_%")) or ()
-        wanted = report_name.strip().casefold()
+        unmatched = []
         for row in rows:
             if not isinstance(row, (tuple, list)) or len(row) < 3:
                 raise DurableEvidenceError("an audit row has an unexpected shape")
@@ -2406,9 +2407,10 @@ class FrappeDeploymentAdapter:
                     continue
                 raise
             named = outcome.get("report_name")
-            if isinstance(named, str) and named.strip().casefold() == wanted:
+            if isinstance(named, str) and named.strip().casefold() == report_name.strip().casefold():
                 return True
-        return False
+            unmatched.append(named)
+        return bool(same_report_names(report_name, unmatched, None if self.in_memory else self._frappe.db.sql))
 
     def report_owned_here(self, site_id: str, row: Dict[str, Any]) -> bool:
         """#979 M4: did a report deployment of this site make the report the engine holds (``row``, its `get_report`)?

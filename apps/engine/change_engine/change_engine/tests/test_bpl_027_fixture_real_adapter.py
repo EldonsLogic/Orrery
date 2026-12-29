@@ -2265,23 +2265,41 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         self._rollback(art_b, "idemp_bpl033_held_ref_add_back")
 
     def test_23_the_report_door_and_the_engine_on_two_names_that_differ_only_by_an_accent(self) -> None:
-        """ADR-0161's open question (UNVERIFIED until this test): the engine's report names are compared by the database
-        collation, which folds accents as well as letter case, while `report_named_by_adapter` folds only case and outer
-        spaces. Pinned as it is today, nothing fixed here:
-        1. the door's own report `bpl033a_cafe`, asked as `bpl033a_caf\u00e9`: the engine finds the stored report; the
-           door refuses (`report_not_ours`, the stored name is not the asked one) and writes nothing;
-        2. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (the door asks with the stored
-           name, ADR-0161 Low 6) and left as it was;
-        3. KNOWN GAP, still open after slice D (ADR-0161 "Not covered", accents): once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
-           door makes it (APPLIED), where ADR-0161 refuses a deleted plan report "for a new name too"; `MY_ORDERS ` (case
-           and spaces) is refused. `my_orders` is put back at the end."""
+        """BPL-033 (ADR-0161 "Not covered", accents; was pinned as a known gap until this slice): the engine's store says
+        two report names are one by its report name column's collation, read here from information_schema
+        (`utf8mb4_unicode_ci` on the pinned database), which folds accents, width and hidden characters as well as
+        letter case. Our refusing compare (`same_report_names`) asks the store, so it is never narrower, and no wider
+        than the fold we had (letter case and outer spaces):
+        1. on a set of pairs (accents, sharp s, ligature, full width, digits, Arabic vowel marks and letter forms, a
+           sign outside the basic plane), `same_report_names` gives exactly the store's answer, joined with letter case
+           and outer spaces folded: one where the store says one, two where it says two (Arabic letter forms included);
+        2. the door's own report `bpl033a_cafe`, asked as `bpl033a_caf\u00e9`: the engine finds the stored report; the
+           door refuses (`report_not_ours`, its answer names both spellings) and writes nothing;
+        3. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (naming both), left as it was;
+        4. once a person deleted `my_orders`, every spelling the store counts as `my_orders` (accent, case and trailing
+           space, full width, a zero-width space, a combining accent) is refused `report_plan_only` and makes nothing.
+        `my_orders` is put back at the end."""
+        from change_engine.guarded_apply.report_engine import REPORT_NAME_COLLATION_SQL, same_report_names
+
         self.need("applied")
         cafe, accented = "bpl033a_cafe", "bpl033a_caf\u00e9"
+        twins = ["my_ord\u00e9rs", "MY_ORDERS ", "\uff4d\uff59_orders", "my\u200b_orders", "my_orde\u0301rs"]
+        pairs = [("cafe", "caf\u00e9"), ("strasse", "stra\u00dfe"), ("fi", "\ufb01"), ("abc", "\uff41\uff42\uff43"),
+                 ("report1", "report\u0661"), ("ab", "a\u200bb"), ("\u0643\u062a\u0628", "\u0643\u064e\u062a\u064e\u0628\u064e"),
+                 ("\u0627\u062d\u0645\u062f", "\u0623\u062d\u0645\u062f"), ("\u0639\u0644\u064a", "\u0639\u0644\u0649"),
+                 ("\u0645\u062f\u0631\u0633\u0629", "\u0645\u062f\u0631\u0633\u0647"), ("x\U0001f4ca", "x\U0001f4c8"),
+                 ("r\u06de", "r"), ("strase", "stra\u00dfe"), ("a  b", "a b")]
         with site_db() as f:
+            self.assertEqual(f.db.sql(REPORT_NAME_COLLATION_SQL), (("utf8mb4", "utf8mb4_unicode_ci"),))
+            side = "CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci"
+            for a, b in pairs + [("my_orders", t) for t in twins]:
+                store = f.db.sql(f"SELECT {side} = {side}", (a, b))[0][0] == 1
+                self.assertEqual(same_report_names(a, [b], f.db.sql) == {b},
+                                 store or a.strip().casefold() == b.strip().casefold(), f"not the store's answer: {a!r} {b!r}")
+            self.assertTrue(all(f.db.sql(f"SELECT {side} = {side}", ("my_orders", t))[0][0] == 1 for t in twins))
             plan_report = f.get_doc("Report", "my_orders").as_dict()
             self.assertEqual((f.db.exists("Report", accented), f.db.exists("Report", "my_ord\u00e9rs")), (None, "my_orders"))
         doctype = plan_report["ref_doctype"]
-        made = None
         try:
             first = self._direct_apply(["Accounts User"], rid=cafe)
             self.assertEqual(first["status"], "APPLIED", first)
@@ -2290,26 +2308,31 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             v1, rows = self._direct_row(cafe), engine_rows()
             twin = self._direct_apply(["Accounts Manager"], rid=accented)
             self.assertEqual((twin["status"], twin.get("reason_code")), ("REJECTED", "report_not_ours"), twin)
+            self.assertIn(f'"{cafe}"', twin["reason"])
+            self.assertIn(f'"{accented}"', twin["reason"])
             self.assertEqual((self._direct_row(cafe), engine_rows()), (v1, rows))
 
             plan_twin = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
             self.assertEqual((plan_twin["status"], plan_twin.get("reason_code")), ("REJECTED", "report_plan_only"), plan_twin)
+            self.assertIn('"my_orders"', plan_twin["reason"])
+            self.assertIn('"my_ord\u00e9rs"', plan_twin["reason"])
             with site_db() as f:
                 self.assertEqual(f.get_doc("Report", "my_orders").as_dict(), plan_report)
 
             with site_db() as f:  # a person deletes the plan's report
                 f.delete_doc("Report", "my_orders", force=True, ignore_permissions=True)
                 f.db.commit()
-            folded = self._direct_apply(["Accounts User"], rid="MY_ORDERS ", doctype=doctype)
-            self.assertEqual((folded["status"], folded.get("reason_code")), ("REJECTED", "report_plan_only"), folded)
-            made = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
-            self.assertEqual(made["status"], "APPLIED", f"KNOWN GAP BPL-033 (ADR-0161 Not covered, accents): ADR-0161 "
-                             f"refuses this (report_plan_only); if it now does, update this test: {made}")
-            with site_db() as f:
-                self.assertEqual(f.db.exists("Report", "my_orders"), "my_ord\u00e9rs")
+            rows = engine_rows()
+            for spelling in twins:
+                with self.subTest(spelling=spelling):
+                    out = self._direct_apply(["Accounts User"], rid=spelling, doctype=doctype)
+                    self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_plan_only"), out)
+                    with site_db() as f:
+                        self.assertIsNone(f.db.exists("Report", "my_orders"))
+                    self.assertEqual(engine_rows(), rows)
         finally:
             with site_db() as f:
-                for rid in (cafe, "my_ord\u00e9rs"):
+                for rid in [cafe, *twins]:
                     name = f.db.exists("Report", rid)
                     if name and name != "my_orders":
                         f.delete_doc("Report", name, force=True, ignore_permissions=True)

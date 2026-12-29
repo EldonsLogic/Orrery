@@ -518,6 +518,85 @@ def report_fingerprint(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+# BPL-033 (ADR-0161 "Not covered", accents): the engine's store says two report names are one report by the collation of
+# its report name column, which folds more than letter case and outer spaces (measured on the pinned MariaDB 11.4,
+# `utf8mb4_unicode_ci`: accents, the sharp s, ligatures, full width, digits of every script, Arabic vowel marks and
+# presentation forms, zero-width characters, every character outside the basic plane as one). Where our code asks "is
+# this the same report" and "the same" refuses, `same_report_names` gives the store's own answer, joined with the fold
+# we had (letter case and outer spaces). No Python fold can be as wide as the collation (about 3,500 characters of the
+# basic plane fold in ways no simple rule copies), so `report_name_fold` stands in for the store only where there is
+# none (the in-memory adapter, the simulated store); it joins some names the store keeps apart (Arabic letter forms,
+# tatweel, a few Latin letters). Where "the same" lets us write (`report_owned_here`, `_report_ours`, the door's
+# stored-name check) the compare stays exact.
+_NAME_FOLD_DROPPED = frozenset({"Mn", "Mc", "Me", "Cf", "Cc", "Co", "Cn"})
+_NAME_FOLD_LETTERS = {
+    "\u0671": "\u0627", "\u0672": "\u0627", "\u0673": "\u0627", "\u0675": "\u0627",  # alef forms (hamza marks drop too)
+    "\u0649": "\u064a", "\u06cc": "\u064a", "\u06d0": "\u064a", "\u06d2": "\u064a",  # alef maqsura, Farsi ya: ya
+    "\u0629": "\u0647", "\u06c0": "\u0647", "\u06be": "\u0647", "\u06c1": "\u0647",  # ta marbuta and ha forms: ha
+    "\u06a9": "\u0643", "\u06aa": "\u0643",  # kaf forms
+    "\u0640": "",  # tatweel
+    "\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u0142": "l", "\u0127": "h", "\u0131": "i",
+    "\u00fe": "th", "\u0167": "t",
+}
+REPORT_NAME_COLLATION_SQL = ("SELECT CHARACTER_SET_NAME, COLLATION_NAME FROM information_schema.COLUMNS "
+                             "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tabReport' AND COLUMN_NAME = 'name'")
+_SQL_WORD = re.compile(r"[A-Za-z0-9_]{1,64}")
+_STORE_COMPARE_CHUNK = 100
+
+
+def report_name_fold(name: str) -> str:
+    """A report name as `same_report_names` folds it: letter case, compatibility forms (width, ligatures, presentation
+    forms), every combining mark (accents, Arabic vowel marks, hamza above or below), hidden characters, digits of any
+    script, the letter forms of `_NAME_FOLD_LETTERS`, and outer spaces."""
+    out = []
+    for c in unicodedata.normalize("NFKD", name.casefold()):
+        cat = unicodedata.category(c)
+        if cat in _NAME_FOLD_DROPPED:
+            continue
+        if cat == "Nd":
+            c = str(unicodedata.decimal(c, c))
+        elif cat == "Zs":
+            c = " "
+        out.append(_NAME_FOLD_LETTERS.get(c, c))
+    return "".join(out).casefold().strip()
+
+
+def same_report_names(wanted: str, names: Any, sql: Any = None) -> Set[str]:
+    """The names among ``names`` (other values are passed over) that are the same report as ``wanted``. With ``sql``
+    (the engine store's query function): equal with letter case and outer spaces folded, or equal by the collation of
+    the store's report name column, read from information_schema and asked once per 100 names, both sides without
+    outer spaces. A store that cannot be asked (a failed read, no or an odd collation, an odd answer) counts every name
+    not yet matched as the same report: the refusing side (coordinator 378, 2026-12-29). Without a store: equal by
+    `report_name_fold`. Use it only where "the same" refuses."""
+    texts = {n for n in (names or ()) if isinstance(n, str)}
+    if sql is None:
+        key = report_name_fold(wanted)
+        return {n for n in texts if report_name_fold(n) == key}
+    same = {n for n in texts if n.strip().casefold() == wanted.strip().casefold()}
+    rest = sorted(texts - same)
+    if not rest:
+        return same
+    try:
+        found = sql(REPORT_NAME_COLLATION_SQL)
+        if not (isinstance(found, (list, tuple)) and len(found) == 1 and len(found[0]) == 2
+                and all(isinstance(v, str) and _SQL_WORD.fullmatch(v) for v in found[0])):
+            raise LookupError("the store's report name collation could not be read")
+        side = f"CONVERT(%s USING {found[0][0]}) COLLATE {found[0][1]}"
+        for i in range(0, len(rest), _STORE_COMPARE_CHUNK):
+            chunk = rest[i:i + _STORE_COMPARE_CHUNK]
+            answer = sql("SELECT " + ", ".join(f"{side} = {side}" for _ in chunk),
+                         tuple(v for n in chunk for v in (wanted.strip(), n.strip())))
+            row = answer[0] if isinstance(answer, (list, tuple)) and len(answer) == 1 else None
+            if not (isinstance(row, (list, tuple)) and len(row) == len(chunk)
+                    and all(not isinstance(v, bool) and v in (0, 1) for v in row)):
+                raise LookupError("the store's report name compare gave no clear answer")
+            same.update(n for n, equal in zip(chunk, row) if equal == 1)
+    except Exception:
+        logger.exception("the store could not compare report names; every one not yet matched counts as the same")
+        return same | set(rest)
+    return same
+
+
 def execute_report_deployment(
     db: Any,
     deployment_id: str,
@@ -815,8 +894,13 @@ def execute_report_deployment(
                     "stage": "INSPECT",
                     "disposition": "REPORT_PLAN_ONLY",
                     "reason_code": "report_plan_only",
-                    "reason": ("This report was made or changed through a plan; change it through a new plan and its "
-                               "approval. Nothing was written."),
+                    "reason": (("This report was made or changed through a plan; change it through a new plan and its "
+                                "approval. Nothing was written.")
+                               if not isinstance(asked, str) or asked == rd.report_name else
+                               # BPL-033 (accents): the stored report is held under another spelling; both are named
+                               (f"The system holds this report as {_shown(asked)}, which it counts as the same name as "
+                                f"{_shown(rd.report_name)}; it was made or changed through a plan. Change it through a "
+                                "new plan and its approval. Nothing was written.")),
                     "doctype": doctype,
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
@@ -859,8 +943,13 @@ def execute_report_deployment(
                     "stage": "INSPECT",
                     "disposition": "REPORT_NOT_OURS",
                     "reason_code": "report_not_ours",
-                    "reason": ("A report of this name exists that no report deployment here made, or that is not a "
-                               "Report Builder report; nothing was written."),
+                    "reason": (("A report of this name exists that no report deployment here made, or that is not a "
+                                "Report Builder report; nothing was written.")
+                               if not isinstance(prev_report, dict) or prev_report.get("name") == rd.report_name else
+                               # BPL-033 (accents): a stored report the engine counts as the same name, spelled otherwise
+                               (f"The system already holds the report {_shown(str(prev_report.get('name')))}, which it "
+                                f"counts as the same name as {_shown(rd.report_name)}; that report is not changed under "
+                                "another spelling. Nothing was written.")),
                     "doctype": doctype,
                     "report_name": rd.report_name,
                     "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),

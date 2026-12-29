@@ -1,0 +1,35 @@
+{
+  "_note": "ERP-025 7b shared ID texts (contracts/document-routes.md section 1, ID): accepted ones pass the reader's rule unchanged, refused ones do not. Escaped JSON: a lone surrogate is not UTF-8.",
+  "accepted": [
+    "ACC-PAY-2026-00001",
+    "CUST-0001",
+    "\u0639\u0645\u064a\u0644 \u0627\u0644\u0631\u064a\u0627\u0636",
+    "M\u00fcller & S\u00f6hne GmbH",
+    "a",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "\u0634\u064e\u064e\u064e\u064e",
+    "A B"
+  ],
+  "refused": [
+    " ACC-PAY-2026-00001",
+    "ACC-PAY-2026-00001 ",
+    "\tCUST",
+    "CUST\n",
+    "",
+    " ",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "AB\u0000C",
+    "AB\u007fC",
+    "AB\u200bC",
+    "AB\u200cC",
+    "AB\u202eC",
+    "AB\u2066C",
+    "AB\ud800C",
+    "AB\ue000C",
+    "AB\udb80\udc00C",
+    "AB\u0378C",
+    "AB\u2028C",
+    "AB\u034fC",
+    "\u0634\u064e\u064e\u064e\u064e\u064e"
+  ]
+}

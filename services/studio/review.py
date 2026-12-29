@@ -11,14 +11,15 @@ from pathlib import Path
 
 from . import _paths as P  # apphost has put services/discovery on the path
 
-from build_state.canon import content_digest  # noqa: E402
 from gap_analysis import analyse  # noqa: E402
 from owner_approval import OwnerApproval, Principal  # noqa: E402
 from quote import generate_quote  # noqa: E402
 from quote.pricebook import digest, load_price_book  # noqa: E402
 from registry import Registry  # noqa: E402
 
+from .digests import content_digest  # noqa: E402
 from .sector import needs  # noqa: E402
+from .sample_parts import sample_parts  # noqa: E402
 
 # The one planned price a month, before VAT, the same in every country. The owner's decision is bound to a quote of exactly this,
 # and the screen shows it in words (`ownerApproval.cost.planned`), so no amount the owner cannot see is ever sealed.
@@ -26,6 +27,7 @@ PLANNED = load_price_book(Path(__file__).with_name("planned_price.json"))
 _LABELS = json.loads(Path(__file__).with_name("apphost_labels.json").read_text(encoding="utf-8"))
 BEFORE_VAT = {lang: words["price_before_vat"] for lang, words in _LABELS.items()}
 NOT_FINAL = {lang: words["price_planned"] for lang, words in _LABELS.items()}
+PLANNED_DIGEST = digest({"price": PLANNED, "words": [BEFORE_VAT, NOT_FINAL]})  # an approval kept over a restart holds for this price in these words
 
 
 class _Identity:
@@ -65,11 +67,20 @@ class _DraftGate:
                 "rollbacks": 0, "pending": None, "recovery": None}
 
 
+def _parts(*folders) -> Registry:
+    files = [f for folder in folders for f in sorted(folder.glob("*.json"))]
+    return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
+
+
 def library() -> Registry:
     """The sample components and the library's report components, admitted by the registry's own checks: a manifest it refuses
     covers nothing."""
-    files = [f for folder in (P.REGISTRY_DIR, P.REPORTS_DIR) for f in sorted(folder.glob("*.json"))]
-    return Registry.from_manifests([json.loads(f.read_text(encoding="utf-8")) for f in files])
+    return _parts(P.REGISTRY_DIR, P.REPORTS_DIR)
+
+
+def coverage(blueprint: dict, known: bool = True) -> dict:
+    """The gap report of a plan. For a tax need only our own parts count, never a sample (ADR-0174)."""
+    return analyse(blueprint, library(), "sandbox", needs(blueprint, known), tax_library=_parts(P.REPORTS_DIR))
 
 
 def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
@@ -88,21 +99,21 @@ def planned_quote(blueprint: dict, gap: dict, now: int) -> dict:
 
 
 def for_screen(view: dict, blueprint: dict) -> dict:
-    """The view with the company's currency for the limits it lists, and with the quote's table replaced by the planned
-    price in words, the same price the quote holds."""
+    """The view with the company's currency for the limits it lists, the parts that are only samples, and with the quote's table
+    replaced by the planned price in words, the same price the quote holds."""
     planned = [{"id": "cost", "labelKey": s["labelKey"], "plannedKey": "oa.cost.planned"} if s["id"] == "cost" else s for s in view["sections"]]
-    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "sections": planned}
+    return {**view, "currency": blueprint["company"]["locale"].get("currency"), "samples": sample_parts(blueprint), "sections": planned}
 
 
 def owner_view(blueprint: dict, principal, known: bool = True) -> dict:
     now = int(time.time())
-    gap = analyse(blueprint, library(), "sandbox", needs(blueprint, known))
+    gap = coverage(blueprint, known)
     quote = planned_quote(blueprint, gap, now)
     service = OwnerApproval(
         identity=_Identity(), blueprints=_One(blueprint), quotes=_One(quote), gaps=_One(gap), holds=_Holds(),
         gate=_DraftGate(content_digest(blueprint)), content_digest=content_digest, clock=lambda: now,
         # the decision log is empty and stays empty; the throwaway key only lets it be read
-        integrity_keys={"demo-read": secrets.token_bytes(32)}, ephemeral=True)
+        integrity_keys={"demo-read": secrets.token_bytes(32)}, ephemeral=True, mask_notes=True)
     view = service.review(principal, tenant_id=principal.tenant_id, blueprint_id=blueprint["meta"]["id"])
     view["canDecide"] = False
     for option in view["decisions"]:

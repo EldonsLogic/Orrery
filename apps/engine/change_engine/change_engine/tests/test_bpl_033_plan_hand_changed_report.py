@@ -735,5 +735,43 @@ class TestEldonM1TheRecordIsReadOnTheNewestRowOnly(_OldSwitchedOff):
         self.assertEqual((self.held(), len(self.rep_rows())), (held, rows), "a refused step wrote")
 
 
+
+class TestAccentsACompanyHoldingBothSpellings(_Site):
+    """BPL-033 (accents): a site that already holds, from before this change, our plan report deleted by a person and
+    the direct door's report under another spelling the store counts as the same (`stock_on_h\u00e1nd`). The store holds
+    only the door's row. Nothing is renamed or deleted; the plan that touches the report stops (`protected_subject`, the
+    stored row is not one we made under that name), a plan that does not touch it still applies."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ours()
+        site = self.eng.current_site_db()
+        del site.rows["tabReport"]["stock_on_hand"]  # a person deletes the plan's report
+        ours = next(r for r in self.audit() if r.get("status") == "APPLIED")
+        twin = "stock_on_h\u00e1nd"
+        site.rows["tabReport"][twin] = {**self.door_row(twin), "ref_doctype": "Customer"}
+        site.rows["tabChange Engine Audit"]["dep_rep_0a1b2c3d4e5f"] = {
+            **ours, "name": "dep_rep_0a1b2c3d4e5f", "deployment_id": "dep_rep_0a1b2c3d4e5f",
+            "outcome_json": json.dumps({"status": "APPLIED", "report_name": twin})}
+        self.twin = twin
+
+    @staticmethod
+    def door_row(name: str) -> dict:
+        return {"name": name, "report_name": name, "report_type": "Report Builder", "is_standard": "No",
+                "module": "Change Engine", "disabled": 0, "roles": [{"role": "Accounts User"}]}
+
+    def test_the_plan_of_that_report_stops_and_another_plan_applies(self) -> None:
+        held = json.dumps(self.row(self.twin), sort_keys=True, default=str)
+        self.assertEqual(self.plan_blocked([report_upsert(1, CHANGED)]), [(1, "protected_subject")])
+        with self.assertRaises(FrappeBackendError) as err:
+            self.backend.execute_step(bpl027.TENANT, report_upsert(1, CHANGED))
+        self.assertEqual(getattr(err.exception, "report_reason", None), "protected_subject")
+        self.assertEqual(json.dumps(self.row(self.twin), sort_keys=True, default=str), held)
+        self.assertIsNone(self.row("stock_on_hand"))
+        _, out = self.apply([report_upsert(1, {**report("customer"), "id": "sales_by_day"})], "idemp_bpl033_acc_other")
+        self.assertEqual(out["status"], "applied", "a plan that does not touch the report still applies")
+        self.assertEqual(json.dumps(self.row(self.twin), sort_keys=True, default=str), held)
+
+
 if __name__ == "__main__":
     unittest.main()

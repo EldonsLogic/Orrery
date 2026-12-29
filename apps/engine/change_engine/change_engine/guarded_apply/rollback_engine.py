@@ -181,6 +181,11 @@ def _report_restore_refusal(db: Any, record: Dict[str, Any], deployment_id: str,
         code, disposition = "recovery_hold", "PLAN_REPORT_STEP_HELD"
         reason = ("A report step of a plan on this site is in progress or held and its record names no report; "
                   "nothing was reverted. Try again when it has finished or been recovered.")
+    elif newer and getattr(db, "report_names_not_compared", False) is True:
+        # #1167 L4: counted only because the store could not compare the report names; same code, a true text
+        code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
+        reason = ("The report names could not be compared with the later deployments just now, so nothing was "
+                  "reverted; try again in a moment.")
     elif newer:
         code, disposition = "report_newer_deployment", "NEWER_REPORT_DEPLOYMENT_APPLIED"
         reason = ("A later deployment of this report is still applied or held; revert or recover that one first. "

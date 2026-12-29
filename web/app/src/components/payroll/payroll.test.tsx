@@ -186,8 +186,8 @@ describe.each(['en', 'ar'] as const)('payroll screens (%s)', (locale) => {
     expect(render(locale, <View access={owner} rows={[]} />)).toContain(t.exports.noRun);
     expect(render(locale, <View access={accountant} rows={runs} />)).toContain(t.deniedSalaries);
   });
-  it('says the Qatar file layout is not confirmed yet', () => {
-    expect(t.exports.qatarWps.layout).toContain(locale === 'ar' ? 'لم يتأكد' : 'not confirmed yet');
+  it('says that the Qatar file layout is not confirmed', () => {
+    expect(t.exports.qatarWps.layout).toContain(locale === 'ar' ? 'غير مؤكد' : 'not confirmed');
   });
   it('marks the run page as sample data before any decision', () => {
     for (const access of [owner, accountant]) expect(render(locale, <RunRecord access={access} id="qa-2026-12" />)).toContain(t.sampleNotice);

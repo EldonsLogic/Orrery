@@ -11,7 +11,6 @@ import { PracticeLabels } from '../../../home/PracticeLabels';
 import { tablesOf, waitingOf, withoutOf } from '../../../home/practiceParts';
 import { BrokenPart, Beside, MadeUp, PracticeNotice, PracticeTables } from '../../../components/practice/PracticeParts';
 import partStyles from '../../../components/practice/PracticeParts.module.css';
-import practiceStyles from '../../../components/practice/Practice.module.css';
 import { inLocale } from '../../../components/practice/words';
 import { PracticeState, usePracticeFigures } from '../../../home/PracticeState';
 import { DraftOrdersLine } from '../../../components/records/DraftOrdersLine';
@@ -21,6 +20,7 @@ import { identityOf, liveDataEnabled, recentPeriods, useListDenied } from '../..
 import type { SessionClaims } from '../../../lib/session';
 import { useSession } from '../../../components/shell/SessionProvider';
 import { ReportsMessages, ReportsView } from '../../../components/reports/ReportsView';
+import practiceStyles from '../../../components/practice/Practice.module.css';
 import styles from '../../../components/reports/Reports.module.css';
 import type { PeriodOption, ReportResult, ReportsPort, ResultRow } from '../../../reports/types';
 import { Alert } from '../../../ui';

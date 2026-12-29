@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import type { ReactElement } from 'react';
 import { messages, type Locale } from '../../i18n';
 import { fixtureData } from '../../records/fixture/rows';
+import { dayText } from '../../reports/format';
 import type { Caller } from '../../records/types';
 import { ConfirmWrite } from './ConfirmWrite';
 import { RecordForm } from './RecordForm';
@@ -40,10 +41,10 @@ describe.each(['rtl', 'ltr'] as const)('record screens in %s', (dir) => {
     expect(list).toContain(l === 'ar' ? 'بحث' : 'Search');
     expect(form).toContain(l === 'ar' ? 'حد الائتمان' : 'Credit limit');
   });
-  it('keeps numbers, amounts and dates left-to-right', () => {
-    // WEB-029: the figure is grouped and the currency code is a muted label, both inside one left-to-right isolate.
-    expect(list).toMatch(/<bdi dir="ltr" class="[^"]*"><span class="[^"]*">1,150\.00<\/span> <span class="[^"]*">SAR<\/span><\/bdi>/);
-    expect(list).toMatch(/<bdi dir="ltr">2026-03-01<\/bdi>/);
+  it('keeps numbers and amounts left-to-right, and says a day in words', () => {
+    // WEB-029: the currency code is a muted label and the figure is grouped, both inside one left-to-right isolate.
+    expect(list).toMatch(/<bdi dir="ltr" class="[^"]*"><span class="[^"]*">SAR<\/span> <span class="[^"]*">1,150\.00<\/span><\/bdi>/);
+    expect(list).toContain(`<time dateTime="2026-03-01"><bdi>${dayText('2026-03-01', l)}</bdi></time>`);
     expect(form).toMatch(/<input[^>]*dir="ltr"[^>]*value="50000\.00"|<input[^>]*value="50000\.00"[^>]*dir="ltr"/);
     expect(form).toMatch(/<input[^>]*dir="auto"[^>]*value="Sample Trading Co"|<input[^>]*value="Sample Trading Co"[^>]*dir="auto"/);
   });

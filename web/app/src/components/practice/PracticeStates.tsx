@@ -37,7 +37,7 @@ export function PracticeStates({ answer, retry }: { answer: Exclude<PracticeAnsw
   );
   if (answer.kind === 'refused') {
     return (
-      <Alert tone="warning" title={t(answer.again ? 'error.title' : 'refused.title')}>
+      <Alert tone="warning" title={t(answer.again ? 'busy' : 'refused.title')}>
         <span hidden data-page-state="error" />
         <p>{inLocale(answer.message, locale)}</p>
         {answer.again ? again : (

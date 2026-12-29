@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { crm, hiddenFor, inStage, leads, maySee, openStages, opportunities, totalsOf } from './fixture';
+import { crm, hiddenFor, inStage, leads, maySee, openStages, opportunities, sampleFor, totalsOf } from './fixture';
 import { LeadList, LeadRecord, OpportunityRecord, Pipeline } from './CrmViews';
 import { SideNav } from '../shell/SideNav';
 import { fixtureSession } from '../../lib/session';
@@ -92,6 +92,7 @@ describe('crm layout rules', () => {
 
 describe.each(['en', 'ar'] as const)('crm screens (%s)', (locale) => {
   const t = (locale === 'ar' ? ar : en).crm;
+  const { leads, opportunities } = sampleFor(locale);
   const open = opportunities.find((o) => o.state === 'quotation')!;
   const lost = opportunities.find((o) => o.lostReasonId)!;
   const lead = leads[0];

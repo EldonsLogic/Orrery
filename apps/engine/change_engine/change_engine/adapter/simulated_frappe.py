@@ -337,10 +337,17 @@ class SimulatedSiteDB:
             return copy.deepcopy(rec)
 
         name = self._doc_name(dt, data)
-        doc = copy.deepcopy(data)
-        doc["name"] = name
         tbl = f"tab{dt}"
         self.rows.setdefault(tbl, {})
+        if dt == "Report":
+            # BPL-033: the store's primary key compares by its collation; another spelling of a stored report is it
+            stored = stored_report_name(self.rows[tbl], name)
+            if stored is not None and stored != name:
+                if is_insert:
+                    raise RuntimeError(f"(1062, \"Duplicate entry '{name}' for key 'PRIMARY'\")")
+                name = stored
+        doc = copy.deepcopy(data)
+        doc["name"] = name
         self.table_columns.setdefault(tbl, _std_columns())
 
         if dt in ("Report", "Workflow") and not doc.get("modified"):
@@ -433,6 +440,21 @@ def engine_cint(value: Any) -> int:
         return 0
 
 
+def stored_report_name(rows: dict[str, Any], name: Any) -> str | None:
+    """BPL-033 (accents): the stored Report name the engine's store finds for ``name``. The real store compares report
+    names by its column's collation (`utf8mb4_unicode_ci` on the pinned MariaDB: accents, letter case, width, trailing
+    spaces and more); here the exact name first, then `report_name_fold`, which agrees with it on the pairs measured
+    there (it is wider in places and narrower in others, ADR-0161 "Not covered")."""
+    from change_engine.guarded_apply.report_engine import report_name_fold
+
+    if not isinstance(name, str):
+        return None
+    if name in rows:
+        return name
+    key = report_name_fold(name)
+    return next((n for n in rows if report_name_fold(n) == key), None)
+
+
 class SimulatedFrappeDB:
     """Exposed as ``frappe.db`` on SimulatedFrappeRuntime."""
 
@@ -463,6 +485,8 @@ class SimulatedFrappeDB:
                 if all(r.get(k) == v for k, v in name_or_filters.items()):
                     return n
             return None
+        if doctype == "Report":
+            return stored_report_name(rows, name_or_filters)  # BPL-033: the store's collation
         return name_or_filters if name_or_filters in rows else None
 
     def get_value(self, doctype: str, filters: Any, fieldname: Any = "name", as_dict: bool = False,
@@ -482,7 +506,7 @@ class SimulatedFrappeDB:
                     match = r
                     break
         else:
-            match = rows.get(str(filters))
+            match = rows.get(stored_report_name(rows, str(filters)) if doctype == "Report" else str(filters))
         if match is None:
             return None
         if isinstance(fieldname, list):
@@ -516,6 +540,14 @@ class SimulatedFrappeDB:
 
         if q_upper == "SELECT 1":
             return [(1,)]
+
+        if "FROM INFORMATION_SCHEMA.COLUMNS" in q_upper and "'TABREPORT'" in q_upper:
+            return [("utf8mb4", "utf8mb4_unicode_ci")]  # BPL-033: what the pinned bench reads (test_23)
+        if q_upper.startswith("SELECT CONVERT(%S USING"):
+            # BPL-033: `same_report_names` asks the store whether pairs of report names are one, by its collation
+            from change_engine.guarded_apply.report_engine import report_name_fold
+
+            return [tuple(int(report_name_fold(a) == report_name_fold(b)) for a, b in zip(p[::2], p[1::2]))]
 
         if "GET_LOCK(" in q_upper:
             lock_key = str(p[0])
@@ -667,6 +699,17 @@ class SimulatedFrappeDB:
                                and r.get("status") in ("APPLIED", "ROLLED_BACK") and r.get("status") not in main),
                               key=lambda r: (r.get("created_at") or datetime.min, r.get("deployment_id") or ""), reverse=True)
                 return [(r.get("status"), r.get("outcome_json")) for r in rows[offset:offset + page]]
+            if q_upper.startswith("SELECT CREATED_AT FROM") and "WHERE DEPLOYMENT_ID = %S" in q_upper:
+                # #1167 L5: `later_report_deployments` reads its own row's time (main rows only)
+                return [(r.get("created_at"),) for r in tbl.values()
+                        if r.get("deployment_id") == p[0] and r.get("status") not in main]
+            if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS") and "DEPLOYMENT_ID <> %S" in q_upper:
+                # #1167 L5: `later_report_deployments` (the other rows of the site from that time on)
+                *site_ids, dep_id, since = p
+                return [(r.get("deployment_id"), r.get("outcome_json"), r.get("status")) for r in tbl.values()
+                        if r.get("site_id") in site_ids and r.get("deployment_id") != dep_id
+                        and r.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED")
+                        and (r.get("created_at") or datetime.min) >= since]
             if q_upper.startswith("SELECT DEPLOYMENT_ID, OUTCOME_JSON, STATUS"):
                 # BPL-033 slice B: `report_named_by_adapter` (ids of the adapter's shape, `LIKE 'dep_rep_%'` without case)
                 *site_ids, like = p
@@ -967,7 +1010,8 @@ class SimulatedFrappeRuntime:
         if doctype:
             site.cleared_caches.append(doctype)
 
-    def get_doc(self, arg1: Any, arg2: str | None = None) -> SimulatedDocument:
+    def get_doc(self, arg1: Any, arg2: str | None = None, for_update: bool = False) -> SimulatedDocument:
+        # #1167 L5: ``for_update`` is accepted (an undo's locked re-read); the simulated store holds no row locks
         site = self.current_site_db()
         if isinstance(arg1, dict):
             return SimulatedDocument(site, arg1, is_new=True)
@@ -977,6 +1021,8 @@ class SimulatedFrappeRuntime:
             return SimulatedDocument(site, data, is_new=False)
         name = str(arg2)
         tbl = f"tab{doctype}"
+        if doctype == "Report":
+            name = stored_report_name(site.rows.get(tbl, {}), name) or name  # BPL-033: the store's collation
         row = site.rows.get(tbl, {}).get(name)
         if row is None:
             raise KeyError(f"{doctype} {name} not found")

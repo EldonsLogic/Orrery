@@ -1,13 +1,13 @@
 {
   "artifactSchema": "0.1.0",
-  "artifactId": "art_85a7985f1c64fa34a4cb9e3a738de902",
+  "artifactId": "art_faea496f426780c889f62339bb184500",
   "kind": "forward",
   "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
   "blueprint": {
     "id": "example-trading-001",
-    "base": {"hash": "sha256:ab666c9551039ed682dcb2b2566017e1c015e9589de8190c3a8ff8f56f35a87e", "revision": 1},
-    "target": {"hash": "sha256:e22542eb9ee5cacf83cc86bd2b17c940f47017af1fbb358c310f30f3d54cbbaf", "revision": 2},
-    "diffHash": "sha256:938aa06848bd82025c8303f363ef485208a37785596f4dea30aa773d3b1d6337"
+    "base": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+    "target": {"hash": "sha256:3da6f3212e8da6da73583f169584eb5b47bd741e5171709b9f7da8bf2ba47ee9", "revision": 2},
+    "diffHash": "sha256:3885c024c23d244bbcefd5862521d255d1b133a711e5d7dd70e1de2ba9ad9199"
   },
   "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
   "components": [
@@ -144,14 +144,14 @@
   },
   "inverse": {
     "artifactSchema": "0.1.0",
-    "artifactId": "art_8bc1d506250967571f4a0d42caf6550b",
+    "artifactId": "art_6f7a4cc4befc75a1e1a58a2ec15d7ef4",
     "kind": "inverse",
     "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
     "blueprint": {
       "id": "example-trading-001",
-      "base": {"hash": "sha256:e22542eb9ee5cacf83cc86bd2b17c940f47017af1fbb358c310f30f3d54cbbaf", "revision": 2},
-      "target": {"hash": "sha256:ab666c9551039ed682dcb2b2566017e1c015e9589de8190c3a8ff8f56f35a87e", "revision": 1},
-      "diffHash": "sha256:cc4f755cc095c7c6c2cebf0d81df3cc72ae8ff7c0e54c9c80de2d5d0be98f039"
+      "base": {"hash": "sha256:3da6f3212e8da6da73583f169584eb5b47bd741e5171709b9f7da8bf2ba47ee9", "revision": 2},
+      "target": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+      "diffHash": "sha256:d5538602f69504ddd3495aa0c8a732d0c4c5982317a4eae1b9800471fa4e1a52"
     },
     "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
     "components": [
@@ -281,13 +281,13 @@
     "inverse": null,
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:8bc1d506250967571f4a0d42caf6550b464f743c206f8b68aefd653f7e79d3aa",
+      "contentHash": "sha256:6f7a4cc4befc75a1e1a58a2ec15d7ef4e1af8d0a355c81b32737b8bbed5b2ad3",
       "signature": null
     }
   },
   "integrity": {
     "algorithm": "sha256-canonical-json-v1",
-    "contentHash": "sha256:85a7985f1c64fa34a4cb9e3a738de902a5291c0768ce9181f2a4c93b998813c6",
+    "contentHash": "sha256:faea496f426780c889f62339bb1845001e1bb2799f469b673ece9bf288a34d84",
     "signature": null
   }
 }

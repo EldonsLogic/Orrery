@@ -16,7 +16,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Messaging and SMS connector (draft, ADR-0078 Proposed; 0.2.0 records a STOP with a missing, malformed or implausible provider time and adds button replies, ADR-0123 Proposed; 0.3.0 opens Instagram and removes the words of a message its sender withdrew from the connector's record, ADR-0149 Proposed; examples `examples/connector-messaging-*.json`, negative examples `examples/invalid/`) | [connector-messaging.md](connector-messaging.md), [schema](connector-messaging.schema.json) | 0.3.0 |
 | - | Build states | [build-states.md](build-states.md) | 0.1.0 |
-| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.4.1 |
+| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.4.2 |
 | - | Engine built-in entities (draft, ADR-0075, Q-722; Blueprint entities whose engine type exists before any step) | [engine-builtin-entities.json](engine-builtin-entities.json) | 0.1.0 |
 | - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.4.0 |
 | - | Model-call interface (draft, ADR-0054 and ADR-0088 Proposed; examples `examples/model-call-*.json`) | [model-call.md](model-call.md), [schema](model-call.schema.json) | 0.6.0 |

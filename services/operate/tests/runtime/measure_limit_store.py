@@ -38,12 +38,12 @@ class Counting(SharedRateLimiter):
         super().__init__(*a, **kw)
         self.alone = Counter()
 
-    def _no_answer(self, why, began):
+    def _no_answer(self, why, began, tenant):
         self.alone[why] += 1
-        return super()._no_answer(why, began)
+        return super()._no_answer(why, began, tenant)
 
-    def _leave_alone(self, now):
-        rests = super()._leave_alone(now)
+    def _leave_alone(self, now, tenant):
+        rests = super()._leave_alone(now, tenant)
         self.alone["rests"] += rests
         return rests
 

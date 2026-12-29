@@ -86,7 +86,7 @@ def test_the_other_rules_of_the_validator_run_each_time(monkeypatch):
 
 
 def test_a_plan_checked_against_another_schema_is_not_taken_as_accepted(reads):
-    strict = {**schema_step.load_schema(), "required": ["nothingHasThis"]}
+    strict = {**schema_step.load_schema(None, PLAN), "required": ["nothingHasThis"]}
     with remembered():
         codes(PLAN)
         report = validator.report.Report()

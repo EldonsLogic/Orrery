@@ -304,9 +304,9 @@ def test_a_number_of_another_country_is_asked_again_and_reaches_no_plan(host, co
     assert "vatNumber" not in draft(host)[1]["blueprint"]["company"]
 
 
-@pytest.mark.parametrize("country,number,stays", [("Egypt", VAT, False), ("Qatar", VAT, False), ("Saudi Arabia", EGYPT_VAT, False),
-                                                  ("Saudi Arabia", VAT, True), ("the UAE", VAT, True), ("Egypt", EGYPT_VAT, True)])
-def test_a_number_from_before_the_country_stays_only_when_a_plan_there_can_hold_it(host, country, number, stays):  # noqa: F811
+@pytest.mark.parametrize("country,number,stays", [("Egypt", VAT, False), ("Saudi Arabia", EGYPT_VAT, False), ("Saudi Arabia", VAT, True),
+                                                  ("the UAE", VAT, True), ("Egypt", EGYPT_VAT, True), ("Qatar", VAT, True)])
+def test_a_number_from_before_the_country_is_asked_again_where_a_plan_needs_another_length(host, country, number, stays):  # noqa: F811
     s = at(host, "q_country")
     s.answers.update({q: {"values": v, "source": "owner", "status": "confirmed"} for q, v in (("q_vat_registered", {"vat_registered": True}), ("q_vat_number", {"vat_number": number}))})
     say(host, country)
@@ -315,7 +315,7 @@ def test_a_number_from_before_the_country_stays_only_when_a_plan_there_can_hold_
     assert s.answers["q_country"]["status"] == "confirmed" and ("q_vat_number" in s.answers) == stays
     if not stays:
         replies = rest(host)
-        assert any(NUMBER["en"] in r for r in replies) == (country != "Qatar")
+        assert any(NUMBER["en"] in r for r in replies)
         assert not any("cannot be used in a draft" in r for r in replies) and "vatNumber" not in draft(host)[1]["blueprint"]["company"]
 
 

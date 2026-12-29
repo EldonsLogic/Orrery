@@ -189,26 +189,42 @@ def _run_cases(fr, ctx, cases):
 
 
 def _check_refused(fr, ctx):
-    """CMP-046 (ADR-0183 point 1): a UAE invoice without the company and customer addresses is refused at
-    posting with both codes, and nothing is written. The probe never asserts: a breach stops it (SystemExit),
-    so the host test fails; the draft is rolled back."""
+    """CMP-046 (ADR-0183 point 1): a UAE invoice to a customer with no address at all is refused at posting
+    with ``uae_buyer_details_missing``, stays a draft without a copy and writes no ledger line. On save the
+    engine fills a blank customer and company address from an address linked to the record, so only a
+    customer without any address keeps the case real; the company address is then filled from the UAE
+    company's own (checked here), so ``uae_supplier_details_missing`` must not come back (the offline tests
+    in test_cmp_046_party_facts.py cover that code). The probe never asserts: a breach stops it
+    (SystemExit), so the host test fails; the customer and the draft are rolled back."""
     from change_engine.print_formats.document_labels import DOCUMENT_LABELS
 
-    c = {k: v for k, v in ctx[UAE["company"]].items() if k not in ("company_address", "customer_address")}
+    u = ctx[UAE["company"]]
+    cust = fr.get_doc({"doctype": "Customer", "customer_name": "ERP14 UAE Customer Without Address",
+                       "customer_type": "Company", "customer_group": _leaf(fr, "Customer Group"),
+                       "territory": _leaf(fr, "Territory"), "default_currency": UAE["currency"]}).insert(
+                           ignore_permissions=True).name
+    c = {**{k: v for k, v in u.items() if k not in ("company_address", "customer_address")}, "customer": cust}
     si = _invoice(fr, c, {"company": UAE["company"]}, [{"category": "S", "qty": "1", "rate": "100.00"}])
     si.insert(ignore_permissions=True)
+    if si.get("customer_address") or si.get("company_address") != u["company_address"]:
+        fr.db.rollback()
+        raise SystemExit(f"CMP-046: the case is not real: customer address {si.get('customer_address')!r}, "
+                         f"company address {si.get('company_address')!r}")
     try:
         si.submit()
     except fr.ValidationError as exc:
         message = str(exc).replace("&#39;", "'").replace("&#x27;", "'").replace("&apos;", "'")
     else:
-        raise SystemExit("CMP-046: a UAE invoice without addresses was posted")
-    missing = [code for code in ("uae_supplier_details_missing", "uae_buyer_details_missing")
-               if DOCUMENT_LABELS[code][1] not in message]
+        fr.db.rollback()
+        raise SystemExit("CMP-046: a UAE invoice to a customer without an address was posted")
+    wrong = [code for code, wanted in (("uae_buyer_details_missing", True), ("uae_supplier_details_missing", False))
+             if (DOCUMENT_LABELS[code][1] in message) != wanted]
     row = fr.db.get_value("Sales Invoice", si.name, ["docstatus", "custom_uae_party_facts"], as_dict=True)
+    ledger = {dt: fr.db.count(dt, {"voucher_no": si.name}) for dt in ("GL Entry", "Payment Ledger Entry")}
     fr.db.rollback()
-    if missing or int(row.docstatus) != 0 or row.custom_uae_party_facts:
-        raise SystemExit(f"CMP-046: refusal without addresses not as expected: missing {missing}, {dict(row)}")
+    if wrong or int(row.docstatus) != 0 or row.custom_uae_party_facts or any(ledger.values()):
+        raise SystemExit(f"CMP-046: refusal without a customer address not as expected: wrong {wrong}, "
+                         f"{dict(row)}, ledger lines {ledger}")
 
 
 def _run_stock(fr, ctx, moves):

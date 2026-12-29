@@ -237,11 +237,12 @@ class PackPublisher:
         audit trail gets its entry `country_pack.sign_off`, the store fixes the references, for the version and for this
         draft, and only then it counts the signer. So without that entry nothing is fixed and nobody counts, and `publish`
         refuses. What was asked for
-        (`.requested`) and why it did not go through (`.refused`, with the reason) point to the same request; an entry
+        (`.requested`) and why it did not go through (`.refused`, one entry per reason) point to the same request; an entry
         `country_pack.sign_off` with such a refusal counts once the same request has gone through. Who signs again after
         an outage names the same references: the first ones stay fixed. The store counts a person, not each single
         sign-off: who counts for a draft still counts when a later try of the same person fails. The trail alone does not
-        always show who counts, because a refusal may be missing from it: the store's `draft_binding` says it."""
+        always show who counts, because a refusal that could not be written is missing from it: the store's
+        `draft_binding` says it."""
         want, sid = _references(d), so["signerId"]
         entry = {"action": "country_pack.sign_off.requested", "countryCode": d.country, "packId": d.pack_id,
                  "version": d.version, "statementDigest": d.statement_digest, **want, "role": so["role"],
@@ -265,7 +266,7 @@ class PackPublisher:
             self._check_binding(_port("PP-031", self.store.count_signer, d.statement_digest, want, sid), want, [sid])
         except PublishError as e:
             try:
-                outcome("signoff.refused", action="country_pack.sign_off.refused", reason=e.code)
+                outcome(f"signoff.refused.{e.code}", action="country_pack.sign_off.refused", reason=e.code)
             except Exception:
                 pass  # the refusal stands and says what to do; a request without an outcome does not count
             raise

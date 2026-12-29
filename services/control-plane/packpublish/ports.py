@@ -27,8 +27,9 @@ class SignerVerifier(Protocol):
 class AuditStore(Protocol):
     def write(self, audit_id: str, entry: dict) -> None:
         """Append one record. Raise on any failure: the caller then refuses the change (Q-656). A second write of the same
-        audit id is a retry of the same entry, only `at` may differ: it adds no second record. An entry
-        `country_pack.sign_off` alone does not prove that its signer counts: `PackStore.draft_binding` says who does."""
+        audit id is a retry of the same entry when only `at` differs: it adds no second record. With any other difference:
+        raise, and keep the first record. An entry `country_pack.sign_off` alone does not prove that its signer counts:
+        `PackStore.draft_binding` says who does."""
 
 
 class PackStore(Protocol):

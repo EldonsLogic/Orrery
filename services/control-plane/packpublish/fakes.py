@@ -45,7 +45,8 @@ class FakeAuditStore:
     def write(self, audit_id, entry):
         if self.fail:
             raise OSError("audit down")
-        self.entries[audit_id] = copy.deepcopy(entry)
+        if {**self.entries.setdefault(audit_id, copy.deepcopy(entry)), "at": None} != {**entry, "at": None}:
+            raise ValueError("same audit id, another body")
 
 
 def _atomic(fn):

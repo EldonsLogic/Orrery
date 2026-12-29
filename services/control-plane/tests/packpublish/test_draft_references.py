@@ -349,6 +349,28 @@ def test_a_sign_off_that_the_store_did_not_answer_is_complete_only_after_a_retry
     assert counts["requestedAuditId"] == request and len(t["refused"]) == 1 and signers(w) == [ACC]
 
 
+def test_a_request_refused_again_for_another_reason_keeps_both_reasons():
+    """One audit id never carries two bodies, and a refusal is one entry per request and reason."""
+    w = World()
+    d, mfa, real = w.draft(), w.mfa(ACC), w.store.bind_draft
+
+    def away(*_):
+        raise OSError("store away")
+
+    def sign():
+        w.now += 5
+        return w.sign(d, ACC, "market_accountant", mfa=mfa)  # the same step-up each time: one request
+    w.store.bind_draft = away
+    refused("PP-031", sign)
+    refused("PP-031", sign)
+    w.store.bind_draft = real
+    w.sign(dataclasses.replace(d, **OTHER["another evidence id"]), FDR, "founder")
+    refused("PP-023", sign)
+    t = trail(w)
+    [request] = [key for key, e in t["requested"].items() if e["actor"]["subject"] == ACC]
+    assert [(e["reason"], e["requestedAuditId"]) for e in t["refused"].values()] == [("PP-031", request), ("PP-023", request)]
+
+
 def test_a_signer_counts_only_after_the_last_audit_entry_is_written():
     """Exactly the entry `country_pack.sign_off` cannot be written, once for each signer."""
     for who in WHO:

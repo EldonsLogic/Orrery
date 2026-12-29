@@ -36,7 +36,7 @@ Design review of a text; no store exists and nothing was tested. Read: ADR-0087,
 - **L1. Snapshot lacked `keyId`, expiry, public-key distribution, `displayName` source.** Closed in section 5.
 - **L2. Synchronous standby stated as fact.** Marked UNVERIFIED; the high-water mark catches loss (section 9).
 - **L3. Noisy neighbour.** Per-tenant connection and rate limits (section 9).
-- **L4. Forced failover locks out a country.** Reconciliation time target and order in the runbook (section 9); remains a denial-of-service residual risk.
+- **L4. A restore or any failover that is not a clean planned one (an automatic one included) locks out a country.** Reconciliation time target and order in the runbook (section 9); remains a denial-of-service residual risk.
 - **L5. Dangling link to this review.** Fixed by this file.
 - **L6. Owner lockout.** At-least-one-Owner invariant (section 3).
 
@@ -60,7 +60,7 @@ Design review of a text; no store exists and nothing was tested. Read: ADR-0087,
 - Two founders mean weak separation for break-glass and reconciliation (T52).
 - `assignment-write` holds KMS use of `audit-staff-ref-key` for every tenant of its region; the per-call rule (ADR-0087 section 7) is an application check, so a compromised writer credential can compute any staff reference in that region and re-identify staff entries in records it can read (no authority gained). The staff-reference lookup and post-deprovisioning reads of the retained record wait for founder decision Q-836. (Author addition after the freeze, not reviewed; raised in the partner's fix-check of `2a0f9a10`.)
 - `recover_owner_binding` rules 3 to 5 were amended in #479 after the freeze (the requesting founder signs with a pinned key, so every recovery carries two distinct pinned founder signatures; the delay is not shorter than the 24-hour review window and fails closed on an overdue or rejected review). Author addition after the freeze, not reviewed by another model, and awaiting the partner's fix-check.
-- A forced failover or restore denies a country until humans reconcile (L4).
+- A restore, a point-in-time recovery or any failover that is not a clean planned one (an automatic one included) denies a country until humans reconcile (L4; ADR-0087 round 20, store identity).
 - Latency and uptime of a per-request primary read are unmeasured (UNVERIFIED).
 
 ## Not covered

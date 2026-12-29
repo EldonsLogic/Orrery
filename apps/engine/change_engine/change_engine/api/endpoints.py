@@ -3835,3 +3835,18 @@ if frappe and hasattr(frappe, "whitelist"):
     get_policy_audit_trail = frappe.whitelist()(get_policy_audit_trail)
     get_policy_revisions = frappe.whitelist()(get_policy_revisions)
     evaluate_document_policies = frappe.whitelist()(evaluate_document_policies)
+
+
+def render_document_pdf_as_member():
+    """ERP-025 slice 7b (ADR-0145 1.7): reached only through the act-as hook, which sets the shadow user first.
+
+    The hook module is imported here, not at load: it needs werkzeug, and importing the adapter must not
+    (services/studio loads it without werkzeug; test_erp_025_act_as_hook checks this in a fresh process).
+    """
+    from change_engine.api.act_as_hook import render_document_pdf_as_member as method
+
+    return method()
+
+
+if frappe and hasattr(frappe, "whitelist"):
+    render_document_pdf_as_member = frappe.whitelist()(render_document_pdf_as_member)

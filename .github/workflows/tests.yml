@@ -397,6 +397,7 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_erp_025_document_reader_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -567,6 +568,12 @@ jobs:
         env:
           PYTHONPATH: apps/engine/change_engine
         run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_020_route_guard.py apps/engine/change_engine/change_engine/tests/test_erp_020_wsgi_guard.py -v
+
+      - name: Customer document route act-as proof tests (ERP-025 7b)
+        if: steps.filter.outputs.engine == 'true' && !cancelled()
+        env:
+          PYTHONPATH: apps/engine/change_engine
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_hook.py -v
 
       - name: Change engine configuration and policy unit tests
         if: steps.filter.outputs.engine == 'true' && !cancelled()

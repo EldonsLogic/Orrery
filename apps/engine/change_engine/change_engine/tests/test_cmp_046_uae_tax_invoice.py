@@ -74,6 +74,7 @@ def _uae_invoice() -> dict:
         "supply_date": "2026-12-10",
         "transaction_type": "invoice", "invoice_type": "standard", "reverse_charge": False,
         "raised_by_buyer": False, "agent_supply": False, "implementing_state_supply": False,
+        "profit_margin_scheme": False,
         "seller": {"name": "Synthetic Trading LLC", "name_ar": "شركة تجارية تجريبية",
                    "vat_number": "100000000000003", "country_code": "AE",
                    "address": {"street": "Street 1", "city": "Dubai", "country_code": "AE"}},
@@ -232,6 +233,7 @@ class TestUaeCasesNotBuiltYetAreRefused(unittest.TestCase):
         "uae_agent_invoice_unsupported": lambda d: d.update(agent_supply=True),
         "uae_implementing_state_supply_unsupported":
             lambda d: d.update(implementing_state_supply=True),
+        "uae_profit_margin_scheme_unsupported": lambda d: d.update(profit_margin_scheme=True),
     }
 
     def test_each_case_is_refused_with_its_stable_code(self):
@@ -377,7 +379,7 @@ class TestWronglyTypedFieldsAreRefused(unittest.TestCase):  # M1
 
 class TestFactsMustBeStated(unittest.TestCase):  # M2
     def test_each_case_flag_must_be_stated_as_false(self):
-        for key in ("raised_by_buyer", "agent_supply", "implementing_state_supply"):
+        for key in ("raised_by_buyer", "agent_supply", "implementing_state_supply", "profit_margin_scheme"):
             for value in (None, "", 0):
                 with self.subTest(key=key, value=value):
                     self.assertIn(key, _refused(self, lambda d, k=key, v=value: d.update({k: v})))
@@ -386,7 +388,7 @@ class TestFactsMustBeStated(unittest.TestCase):  # M2
 
     def test_a_flag_that_is_not_a_real_bool_is_not_stated(self):  # Eldon's item 19
         for key in ("reverse_charge", "raised_by_buyer", "agent_supply",
-                    "implementing_state_supply"):
+                    "implementing_state_supply", "profit_margin_scheme"):
             for value in (1, 1.0, "true", "yes"):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError) as caught:
                     _render(_mutated(lambda d, k=key, v=value: d.update({k: v})))
@@ -747,7 +749,8 @@ class TestNeutralPrintIsRefusedForTheUae(unittest.TestCase):
 # ------------------------------------------------------------------ routing the installed print
 _STATED = {"custom_uae_supply_date": "2026-12-08", "custom_uae_buyer_vat_registered": "Yes",
            "custom_uae_reverse_charge": "No", "custom_uae_raised_by_buyer": "No",
-           "custom_uae_agent_supply": "No", "custom_uae_implementing_state_supply": "No"}
+           "custom_uae_agent_supply": "No", "custom_uae_implementing_state_supply": "No",
+           "custom_uae_profit_margin_scheme": "No"}
 
 
 def _record(**fields) -> SimpleNamespace:
@@ -931,7 +934,8 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
                             ("raised_by_buyer", "uae_buyer_raised_invoice_unsupported"),
                             ("agent_supply", "uae_agent_invoice_unsupported"),
                             ("implementing_state_supply",
-                             "uae_implementing_state_supply_unsupported")):
+                             "uae_implementing_state_supply_unsupported"),
+                            ("profit_margin_scheme", "uae_profit_margin_scheme_unsupported")):
             with self.subTest(field=field):
                 self.assertEqual(self._codes(_posted(**{f"custom_uae_{field}": "Yes"})), (code,))
 
@@ -970,7 +974,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
     def test_every_code_of_the_layout_has_words_in_the_catalogue(self):
         source = Path(routing.__file__).with_name("uae_tax_invoice.py").read_text(encoding="utf-8")
         codes = set(re.findall(r'"(uae_\w+_(?:unsupported|not_in_uae))"', source))
-        self.assertEqual(len(codes), 8)  # the table of ADR-0125 item 5
+        self.assertEqual(len(codes), 9)  # the table of ADR-0125 item 5, and the profit margin (ADR-0142 point 7)
         self.assertLessEqual(codes, UNREVIEWED_ARABIC_LABELS)
 
     def test_the_stated_registration_must_agree_with_the_trn(self):

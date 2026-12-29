@@ -48,6 +48,7 @@ before_install = "change_engine.patches.ce_sec_003_create_policy_tables.execute"
 
 after_install = [
     "change_engine.patches.erp_009_create_event_outbox.execute",
+    "change_engine.patches.erp_025_create_act_as_nonce_table.execute",  # ERP-025 7b: spent proofs (ADR-0145 1.6)
     "change_engine.patches.erp_030_net_total_discount.execute",
     "change_engine.patches.cmp_046_uae_invoice_facts.execute",
     "change_engine.importer.live_schema.ensure_tables",
@@ -70,6 +71,7 @@ welcome_email = "change_engine.outgoing_mail.welcome_email"
 never_skip_patches = [
     "change_engine.patches.erp_030_net_total_discount",
     "change_engine.patches.cmp_046_uae_invoice_facts",
+    "change_engine.patches.cmp_046_uae_profit_margin",  # ADR-0142 point 7
 ]
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal
@@ -79,6 +81,8 @@ never_skip_patches = [
 before_request = [
     "change_engine.api.route_guard.enforce_internal_only",
     "change_engine.rq_job_controller.refuse_override_bypass",
+    # ERP-025 7b (ADR-0145 1.5): the act-as proof of the document method only; last, as it sets the user.
+    "change_engine.api.act_as_hook.enforce_act_as",
 ]
 
 # SEC-021 round 10: a request whose error handling itself raised (no response) rolls back and closes its DB
@@ -145,6 +149,9 @@ scheduler_events = {
     # ERP-034 (Q-41, Q-563): the owner's weekly self-approved review report; raises on a
     # site with an approval journal until a reviewed owner delivery is wired.
     "weekly": ["change_engine.guarded_apply.self_approval_review.deliver_scheduled_reviews"],
+    # ERP-025 7b (ADR-0145 1.6, 2.5): drop spent proofs an hour past expiry; send held-back alert counts each minute.
+    "daily": ["change_engine.api.act_as_hook.delete_spent_nonces"],
+    "cron": {"* * * * *": ["change_engine.api.act_as_hook.send_held_alerts"]},
 }
 
 # Jinja print-format helper for bilingual Arabic/English tax invoice rendering (ERP-007).

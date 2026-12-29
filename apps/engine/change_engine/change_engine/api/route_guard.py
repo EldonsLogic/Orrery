@@ -36,6 +36,7 @@ ADAPTER_METHODS = (
     "get_policy_audit_trail",
     "get_policy_revisions",
     "evaluate_document_policies",
+    "render_document_pdf_as_member",  # ERP-025 7b: also needs an accepted act-as proof (act_as_hook.enforce_act_as)
 )
 
 PING_PATH = "/api/method/ping"

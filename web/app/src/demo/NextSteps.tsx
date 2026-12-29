@@ -6,13 +6,14 @@ import { useTranslations } from 'next-intl';
 import { cx } from '../ui/cx';
 import styles from '../components/chat/Chat.module.css';
 
-type Step = { say: 'confirm' | 'usualReply' } | { href: string };
+type Step = { say: 'confirm' | 'usualReply' | 'noNumberReply' } | { href: string };
 /** Every step the service can name (`next_steps` in services/studio/online.py): an answer to send, or a page to open. A new
  * page is one more row here and its words in the messages; an id without a row is left out. A choice of the question on the
  * screen has no row: `say:` and the words of the reply, which are the button's text and the answer. */
 const STEPS: Readonly<Record<string, Step>> = {
   confirm: { say: 'confirm' },
   usual: { say: 'usualReply' },
+  no_number: { say: 'noNumberReply' },
   plan: { href: '/blueprint/' },
   approval: { href: '/approval/' },
   try: { href: '/approval/try/' },

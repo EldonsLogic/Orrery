@@ -237,12 +237,16 @@ describe('rights in plain words', () => {
     const alone = document.querySelector('#role-sales_rep [data-group="alone"]')!.textContent;
     const approval = document.querySelector('#role-sales_rep [data-group="approval"]')!.textContent;
     expect(alone).toContain('Confirm');
-    expect(alone).toContain('less than 50,000 SAR');
+    expect(alone).toContain('less than SAR 50,000');
     expect(alone).not.toContain('Send for approval');
     expect(approval).toContain('Send for approval');
-    expect(approval).toContain('50,000 SAR or more');
+    expect(approval).toContain('SAR 50,000 or more');
     expect(approval).toContain('Owner must approve');
     expect(card('sales_rep')).toContain('Credit limit');
+  });
+  it('sets the currency of a limit after the figure in Arabic', async () => {
+    await mount('ar');
+    expect(card('sales_rep')).toContain('أقل من 50,000 SAR');
   });
 
   it('cancelling a tax invoice is never something one person does alone', () => {

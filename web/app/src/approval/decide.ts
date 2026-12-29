@@ -10,10 +10,10 @@ export const emptyForm = (view: ReviewModel, decision: DecisionKey): Form => {
   return { for: formKey(view), decision, reason: o && o.reasons.length === 1 ? o.reasons[0].value : '', note: '', confirmed: [] };
 };
 
-export type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'done' } | { kind: 'error'; code: string } | { kind: 'stale' };
+export type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'done' } | { kind: 'error'; code: string; message?: { en: string; ar: string }; question?: string } | { kind: 'stale' };
 /** Only an ok result is "recorded". OA-006 (the draft or quote moved on) locks the form: the owner must reload and read again. */
 export const nextStatus = (res: DecisionResult): Status =>
-  res.ok ? { kind: 'done' } : res.code === 'OA-006' ? { kind: 'stale' } : { kind: 'error', code: res.code };
+  res.ok ? { kind: 'done' } : res.code === 'OA-006' ? { kind: 'stale' } : { kind: 'error', code: res.code, message: res.message, question: res.question };
 
 /** The request for a form, or null when it must not be sent. The model decides what is allowed; nothing is invented here. */
 export function buildRequest(view: ReviewModel, form: Form): DecisionRequest | null {

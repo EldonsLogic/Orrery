@@ -131,7 +131,8 @@ describe('what the assistant may do', () => {
     expect(host.textContent).toContain('The assistant may do or prepare76');
     const asks = fixture.tools.types.flatMap((type) => type.actions).filter((a) => a.assistant === 'asks').length;
     expect(asks).toBeGreaterThan(0);
-    expect(host.textContent).toContain(`Of what the assistant may do or prepare, ${asks} need a person's yes every time.`);
+    expect(host.textContent).toContain(`Of the 76 the assistant may do or prepare, 31 only read information and ${asks} need a person's yes every time.`);
+    expect(host.textContent).toContain(messages.en.demoTools.notAsked);
     expect(host.textContent).toContain('Who may use it');
     expect([...host.querySelectorAll('details')].every((d) => d.textContent!.includes(messages.en.demoTools.says.never))).toBe(true);
     await choose('3');
@@ -157,7 +158,7 @@ describe('what the assistant may do', () => {
     await choose('all');
     expect(host.querySelector('details')!.textContent).toContain('Sign (only a person)');
     expect(host.querySelector('details')!.textContent).toContain(messages.en.demoTools.says.does);
-    expect(messages.en.demoTools.says.does).toContain('Once it has read a record or a document, it asks that person first.');
+    expect(messages.en.demoTools.says.does).toContain('Once it has read a record or a document, it is refused, because the step that asks for a yes is not built.');
   });
   it.each([
     ['the counts do not add up', { ...fixture.tools, total: 92 }],
@@ -245,6 +246,39 @@ describe('search as one role', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
     await choose('purchasing');
     expect(host.querySelectorAll('li')).toHaveLength(0);
+  });
+  it.each(['en', 'ar'] as const)('one button searches the same words as the next role, round to the first one again, and keeps its place, in %s', async (locale) => {
+    const f = serve(byRole);
+    await mount(<SearchPage />, locale);
+    const all = fixture.search.owner.roles;
+    const button = [...host.querySelectorAll('button')].at(-1)!;
+    const name = (n: number) => messages[locale].demoSearch.as.replace('{role}', all[n % all.length]!.label[locale]);
+    for (let n = 1; n <= all.length; n += 1) {
+      expect(button.textContent).toBe(name(n));
+      await act(async () => button.click());
+      expect(JSON.parse(f.mock.calls.at(-1)![1]!.body as string)).toEqual({ role: all[n % all.length]!.role, text: messages[locale].demoSearch.example });
+      expect(host.querySelector('select')!.value).toBe(all[n % all.length]!.role);
+      expect(host.contains(button)).toBe(true); // the keyboard stays where it was
+    }
+    expect(f.mock.calls).toHaveLength(all.length + 1);
+  });
+  it('keeps that button, and the keyboard on it, when the words are too short to search', async () => {
+    serve(ok(fixture.search.owner));
+    await mount(<SearchPage />);
+    serve(() => ({ status: 409, body: { ok: false, error: { code: 'PRACTICE-SEARCH', message: { en: 'Type more.', ar: 'اكتب المزيد.' } } } }));
+    const button = [...host.querySelectorAll('button')].at(-1)!;
+    button.focus();
+    await act(async () => button.click());
+    await settle();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Type more.');
+    expect(document.activeElement).toBe(button);
+  });
+  it('has no such button in a plan with one role', async () => {
+    const search = fixture.search.owner;
+    serve(ok({ ...search, roles: search.roles.filter((r) => r.role === 'owner') }));
+    await mount(<SearchPage />);
+    expect(host.querySelector('select')).not.toBeNull();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual([messages.en.demoSearch.send]);
   });
   it('draws nothing of more than twenty results', async () => {
     const hit = fixture.search.owner.hits[0]!;
@@ -364,6 +398,8 @@ describe('each of the three pages', () => {
     const css = readFileSync(`${__dirname}/SlowNote.module.css`, 'utf8');
     const after = Number(/animation: reveal 0s linear (\d+)s forwards/.exec(css)![1]);
     expect(css).toMatch(/\.slow \{[^}]*visibility: hidden;/);
+    expect(css).toMatch(/\.slow \{[^}]*position: fixed;[^}]*inset-block-end: 0;/);
+    expect(css).toMatch(/@keyframes reveal \{\s*to \{\s*visibility: visible;/);
     expect(after * 1000).toBeGreaterThan(WAIT_MS);
     expect(after).toBeLessThanOrEqual(30);
     expect(css).toMatch(/\.slow \[lang='en'\],\s*:global\(html\[lang='en'\]\) \.slow \[lang='ar'\] \{\s*display: none;/);
@@ -418,10 +454,11 @@ describe('each of the three pages', () => {
     await mount(<SearchPage />, locale);
     expect(messages[locale].demoSearch.intro).toMatch({ en: /made-up/, ar: /التجريبية/ }[locale]);
   });
-  it.each(['en', 'ar'] as const)('says which actions the assistant would not yet ask a yes for, and how many, in %s', async (locale) => {
+  it.each(['en', 'ar'] as const)('promises on no row that the assistant asks for a yes, in %s', async (locale) => {
     const all = fixture.tools.types.flatMap((t) => t.actions);
     const unasked = all.filter((a) => a.notAsked).length;
     expect(unasked).toBeGreaterThan(0);
+    expect(all.filter((a) => a.assistant === 'asks' && !a.notAsked)).toEqual([]); // every one that asks is refused
     serve(ok(fixture.tools));
     await mount(<ToolsPage />, locale);
     const words = messages[locale].demoTools;
@@ -429,7 +466,7 @@ describe('each of the three pages', () => {
     await choose('all');
     for (const d of host.querySelectorAll('details')) d.open = true;
     expect(host.textContent!.split(words.says.asksNotAsked)).toHaveLength(unasked + 1);
-    expect(host.textContent!.split(words.says.asks)).toHaveLength(all.filter((a) => a.assistant === 'asks' && !a.notAsked).length + 1);
+    for (const said of Object.values(words.says)) expect(said).not.toMatch(/asks that person|may prepare|confirms|يسأل هذا الشخص|يؤكده/);
   });
   it('has the rule for the accountant, not a fact about one', async () => {
     serve(ok(fixture.accountant));

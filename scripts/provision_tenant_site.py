@@ -185,6 +185,52 @@ finally:
 '''
 
 
+# ERP-022 (#1052 Low 1): the engine's setup writes the new site's folder and its site_config.json (which names the
+# database) before it creates the database, and refuses a database that already exists. A run for a live company on a
+# lost or wrong sites folder would leave a folder whose file names the live database, and dropping that site drops the
+# live database. So the script looks first, on the host and root login the engine's setup uses, and refuses before
+# anything is made when the site folder (a dangling link too) or the database is already there. Run from `sites`.
+LOOK_BEFORE_CREATE_PY = r'''
+import json, os, sys
+import pymysql
+site, db_host, db_name = sys.argv[1:4]
+port = 3306
+if os.path.exists("common_site_config.json"):
+    with open("common_site_config.json", encoding="utf-8") as fh:
+        port = int(json.load(fh).get("db_port") or 3306)
+conn = pymysql.connect(host=db_host, port=port, user="root", password=os.environ["DB_ROOT_PASSWORD"], connect_timeout=20)
+try:
+    with conn.cursor() as cur:
+        cur.execute("SHOW DATABASES")
+        names = [str(row[0]).lower() for row in cur.fetchall()]
+finally:
+    conn.close()
+print(json.dumps({"site_folder": os.path.lexists(site), "database": db_name.lower() in names}))
+'''
+
+
+def look_before_create_command(site_name: str, db_host: str, db_name: str) -> List[str]:
+    """The in-container command that runs LOOK_BEFORE_CREATE_PY (ERP-022); the root password goes in the environment."""
+    return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2" "$3" "$4"', "provision_tenant_site",
+            LOOK_BEFORE_CREATE_PY, validate_site_name(site_name), db_host, db_name]
+
+
+def _made_by_this_run(site: str, db_name: str) -> str:
+    """When removal is safe and how (ERP-022, #1130 read F7): the engine's setup returned 0 without --force, so this
+    run made both. `bench drop-site` drops the database that the site's site_config.json names at that moment and moves
+    the folder to archived/sites, so the check of that name comes first; removing only the folder would leave the
+    database, and the next run's look refuses."""
+    check = (f"env/bin/python -c \"import json,sys; print(json.load(open('sites/'+sys.argv[1]+'/site_config.json'))"
+             f".get('db_name'))\" {site}")
+    return (f"this run made {site} and its database {db_name}, so it may be removed now, before anyone signs in to it "
+            f"or anything is posted, and only while {site}'s site_config.json still names {db_name}. To remove it, in "
+            f"the engine container's bench folder, interactively: first {check} must print exactly {db_name}; then "
+            f"bench drop-site {site} removes the folder (moved to archived/sites) and that database together, after "
+            f"a backup; if that backup fails, stop and remove nothing (run book adapter-recovery-required, case: the setup "
+            f"script stopped, step 5). It asks for the database root password, never put it on the command line. Never "
+            f"remove only the folder. Otherwise, or in doubt, remove nothing")
+
+
 def index_sync_command(site_name: str) -> List[str]:
     """The in-container command that runs INDEX_SYNC_PY on one site (BPL-046)."""
     return ["sh", "-ec", 'cd sites && exec ../env/bin/python -c "$1" "$2"', "provision_tenant_site",
@@ -681,6 +727,8 @@ class TenantProvisioner:
             "compose_project": self.compose_project,
             "service": self.service_name if self.compose_project else None,
             "commands": {
+                "look_before_create": look_before_create_command(self.config.site_name, self.config.db_host,
+                                                                 self.config.db_name),
                 "new_site": redacted_new_site,
                 "index_sync": index_sync_command(self.config.site_name),
                 "set_config": set_config_cmds,
@@ -792,6 +840,29 @@ class TenantProvisioner:
         )
         db_password = self.config.db_password or secrets.token_urlsafe(24)
         secrets_to_mask = [self.mariadb_root_password, admin_password, db_password]
+        site, db = self.config.site_name, self.config.db_name
+
+        # 0. ERP-022: look before creating; an existing folder or database may be a live company (fail closed)
+        try:
+            rc_look, out_look, err_look = self._run(look_before_create_command(site, self.config.db_host, db),
+                                                    env_overrides={"DB_ROOT_PASSWORD": self.mariadb_root_password})
+        except ProvisioningError:  # a timeout or a lost container; its text would carry the whole program
+            rc_look, out_look, err_look = -1, "", "the look did not finish"
+        try:
+            look = json.loads((out_look or "").strip().splitlines()[-1])
+            found = [what for what in ("site_folder", "database") if look[what] is not False]
+        except (IndexError, KeyError, TypeError, ValueError):
+            found = None
+        if rc_look != 0 or found is None:
+            detail = _redact_secrets(err_look or out_look or "", secrets_to_mask)[-500:]
+            raise ProvisioningError(f"Could not check whether {site} or its database {db} already exists (code "
+                                    f"{rc_look}): {detail}; nothing was created, do not remove anything")
+        if found:
+            raise ProvisioningError(
+                f"Refused: {' and '.join(found).replace('_', ' ')} already there for {site} (database {db}); nothing "
+                f"was created. It may be a live company whose sites folder is lost or not the one mounted: do not "
+                f"remove anything and do not run this again until the run book's checks prove it holds no company (run "
+                f"book adapter-recovery-required, case: the setup script stopped)")
 
         # 1. Execute bench new-site with credentials passed via environment variables (never on host CLI argv)
         new_site_cmd = [
@@ -807,10 +878,18 @@ class TenantProvisioner:
             "ADMIN_PASSWORD": admin_password,
             "DB_PASSWORD": db_password,
         }
-        rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
+        stopped = (f"the look just before found neither {site} nor its database {db}, but what is left now may be "
+                   f"part-made by this run or by another run at the same time: do not remove anything until the run "
+                   f"book's checks prove it holds no company (run book adapter-recovery-required, case: the setup "
+                   f"script stopped)")
+        try:
+            rc, stdout, stderr = self._run(new_site_cmd, env_overrides=new_site_env)
+        except ProvisioningError as lost:  # a timeout or a lost container: the same doubt
+            raise ProvisioningError(f"bench new-site failed: {lost} ({stopped})") from lost
         if rc != 0:
             detail = _redact_secrets(stderr or stdout, secrets_to_mask)
-            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail}")
+            # ERP-022 (#1052 Low 1): never advise removal here; only the run book's checks and the founders decide
+            raise ProvisioningError(f"bench new-site failed (code {rc}): {detail} ({stopped})")
         self.created_credentials = {
             "tenant_id": self.config.tenant_id, "site_name": self.config.site_name, "admin_user": "Administrator",
             "admin_password": admin_password, "db_name": self.config.db_name, "db_user": self.config.db_name,
@@ -921,7 +1000,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--regional-settings-only", metavar="SITE",
         help="Create nothing: check this existing site's System Settings time zone and country against its country_code "
              "and repair them, printing old and new values; users whose own zone is empty or Asia/Kolkata get the "
-             "country's. A site that holds records is refused, not changed, unless only users are wrong: their zone "
+             "country's (a user who chose Asia/Kolkata looks the same and is changed too; --dry-run is refused "
+             "here). A site that holds records is refused, not changed, unless only users are wrong: their zone "
              "converts only what they see and type, so they are repaired. Run it "
              "with the site's scheduler paused and no one signed in: a record made during the check is not seen. After "
              "company setup it usually only checks: setup leaves records, so a needed change is refused and listed.",
@@ -1060,17 +1140,34 @@ def main(argv: Optional[List[str]] = None) -> int:
                 # Review L4: the site exists, so its random admin password is kept (0600) and the message says where.
                 # Review item 13: the two repair modes run no index sync, site config or app install, so they are advised
                 # only after a failure of step 4 or 5; after an earlier one the site is removed and made again.
-                advice = ("finish it with --ledger-settings-only SITE and --regional-settings-only SITE, or remove it"
-                          if provisioner.reached_settings_steps else "remove the site and start again")
+                # ERP-022: removal is advised only with why it is safe and when it stops being so
+                made = _made_by_this_run(config.site_name, config.db_name)
+                advice = (f"finish it with --compose-project {compose_project or '<project>'} and --ledger-settings-only "
+                          f"SITE, then --regional-settings-only SITE, or remove it: {made}"
+                          if provisioner.reached_settings_steps else f"remove the site and start again: {made}")
                 fd, creds_fd = creds_fd, None
                 try:
                     _write_reserved_credentials_file(fd, provisioner.created_credentials)
                 except OSError as lost:
                     # The first failure stays the error; the lost file is named next to it.
                     raise ProvisioningError(f"{failed} (the site exists, but its credentials could not be written to "
-                                            f"{creds_path}: {lost}; remove the site and start again)") from failed
+                                            f"{creds_path}: {lost}; remove the site and start again: {made})") from failed
                 raise ProvisioningError(f"{failed} (the site exists; its credentials are kept in {creds_path}, mode 0600; "
                                         f"{advice})") from failed
+            if provisioner.created_credentials is not None and creds_path is None:
+                # Review item 13: without --credentials-file the site still exists; say so and what to do. A password
+                # this run generated is lost (never printed), so that site is removed; one the operator gave is kept.
+                site = config.site_name
+                made = _made_by_this_run(site, config.db_name)
+                if config.admin_password and provisioner.reached_settings_steps:
+                    advice = (f"finish it with --compose-project {compose_project or '<project>'} --ledger-settings-only "
+                              f"{site}, then --regional-settings-only {site}, or remove it: {made}")
+                elif config.admin_password:
+                    advice = f"remove the site and start again: {made}"
+                else:
+                    advice = ("its generated admin password was not kept; remove the site and start again with "
+                              f"--credentials-file: {made}")
+                raise ProvisioningError(f"{failed} (the site {site} exists; {advice})") from failed
             if creds_fd is not None:
                 try:
                     os.close(creds_fd)
@@ -1085,19 +1182,24 @@ def main(argv: Optional[List[str]] = None) -> int:
             raise
 
         if creds_fd is not None and creds_path is not None:
-            _write_reserved_credentials_file(
-                creds_fd,
-                {
-                    "tenant_id": result["tenant_id"],
-                    "site_name": result["site_name"],
-                    "admin_user": result["admin_user"],
-                    "admin_password": result["admin_password"],
-                    "db_name": result["db_name"],
-                    "db_user": result["db_user"],
-                    "db_password": result["db_password"],
-                },
-            )
-            creds_fd = None
+            fd, creds_fd = creds_fd, None
+            try:
+                _write_reserved_credentials_file(
+                    fd,
+                    {
+                        "tenant_id": result["tenant_id"],
+                        "site_name": result["site_name"],
+                        "admin_user": result["admin_user"],
+                        "admin_password": result["admin_password"],
+                        "db_name": result["db_name"],
+                        "db_user": result["db_user"],
+                        "db_password": result["db_password"],
+                    },
+                )
+            except OSError as lost:  # #1047 review L4: the site was made; say so (no password in the message)
+                raise ProvisioningError(f"the site {config.site_name} exists, but its credentials could not be written "
+                                        f"to {creds_path}: {lost}; remove the site and start again: "
+                                        f"{_made_by_this_run(config.site_name, config.db_name)}") from lost
             result.pop("admin_password", None)
             result.pop("db_password", None)
             result["credentials_file"] = str(creds_path)
@@ -1119,6 +1221,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"Compose Target: {compose_project}/{args.service}")
             if args.dry_run:
                 print("\n[Dry Run Plan - Secrets Redacted]")
+                print("Look first    : refuse if the site folder or its database is already there (ERP-022)")
                 print("New-site cmd  :", " ".join(result["plan"]["commands"]["new_site"]))
                 print("Index sync    : Frappe updatedb on every table, ADD INDEX only (BPL-046)")
                 for cfg_cmd in result["plan"]["commands"]["set_config"]:

@@ -6,8 +6,8 @@
 :lang(ar) .heading { line-height: var(--text-h1-line-ar); }
 .subTitle { font-family: var(--font-heading); font-size: var(--text-h2-size); line-height: var(--text-h2-line); font-weight: var(--text-h2-weight); }
 .name { font-family: var(--font-heading); font-size: var(--text-h3-size); line-height: var(--text-h3-line); font-weight: var(--text-h3-weight); }
-/* Names and role labels are company data and may be one long word. */
-.name, .facts dd, .rights { overflow-wrap: anywhere; }
+/* Names, places and role labels are company data and may be one long word. */
+.name, .muted, .facts dd, .rights { overflow-wrap: anywhere; }
 :lang(ar) .subTitle { line-height: var(--text-h2-line-ar); }
 :lang(ar) .name { line-height: var(--text-h3-line-ar); }
 .muted, .warn { max-inline-size: var(--measure); color: var(--color-text-muted); font-size: var(--text-label-size); line-height: var(--text-label-line); }
@@ -22,13 +22,15 @@
 .facts dt { color: var(--color-text-muted); }
 .facts dd { margin: 0; }
 .line { display: block; }
+/* The words of the button start where the facts above it start. */
 .change { justify-self: start; min-inline-size: 0; }
+.change > button { margin-inline-start: calc(var(--space-1_5) * -1); }
 .panel:not([hidden]) { display: flex; flex-direction: column; gap: var(--space-1); max-inline-size: 28rem; padding-block-start: var(--space-1); }
 .link { color: var(--color-primary); }
 .link:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
 
 @container (min-width: 44rem) {
-  .person { grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
+  .person { grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
   .person > p, .change { grid-column: 2; }
 }
 
@@ -36,6 +38,6 @@
 .role { display: flex; flex-direction: column; gap: var(--space-1); break-inside: avoid; margin-block-end: var(--space-2); min-inline-size: 0; scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-2)); }
 .role:target { border-color: var(--color-primary); }
 .group { display: flex; flex-direction: column; gap: var(--space-0_5); padding-block-start: var(--space-1); border-block-start: var(--hairline); }
-.groupTitle { font-size: var(--text-label-size); line-height: var(--text-label-line); font-weight: var(--text-label-weight); color: var(--color-primary); }
+.groupTitle { font-size: var(--text-label-size); line-height: var(--text-label-line); font-weight: var(--text-label-weight); }
 .rights { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--text-label-size); line-height: var(--text-label-line); }
 :lang(ar) .muted, :lang(ar) .warn, :lang(ar) .rights, :lang(ar) .facts, :lang(ar) .groupTitle { line-height: var(--text-small-line-ar); }

@@ -10,6 +10,7 @@ Run: python3 -m pytest contracts/tests -q
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHEC
 VALID = sorted(C.glob("examples/connector-email-*.json"))
 INVALID = sorted(C.glob("examples/invalid/connector-email-*.json"))
 DEFS = {"capability": "capability", "connect_request": "connectRequest", "sender_domain": "senderDomain",
-        "send_request": "sendRequest", "delivery_event": "deliveryEvent", "suppression_entry": "suppressionEntry"}
+        "send_request": "sendRequest", "send_budget": "sendBudget", "delivery_event": "deliveryEvent", "suppression_entry": "suppressionEntry"}
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
 
 # file stem (after connector-email-) -> (keyword, property in the error path or message, runtime code or None)
@@ -39,6 +40,11 @@ EXPECTED = {
     "connect-not-r4": ("const", "riskClass", None),
     "connect-one-staged-secret": ("minItems", "stagedSecrets", None),
     "connect-secret-in-request": ("additionalProperties", "apiKey", None),
+    "budget-no-number": ("required", "maxPerDay", None),
+    "budget-nothing-set-aside": ("minimum", "transactionalReservePercent", None),
+    "budget-nothing-for-campaigns": ("maximum", "transactionalReservePercent", None),
+    "domain-warmup-no-parent": ("dependentRequired", "warmupDomain", None),
+    "domain-warmup-zero": ("minimum", "marketingDailyCap", None),
     "domain-verified-dkim-fail": ("const", "dkim", "EML-003"),
     "domain-verified-unaligned": ("const", "aligned", "EML-003"),
     "event-click-with-url": ("additionalProperties", "url", None),
@@ -138,7 +144,7 @@ def test_versions_agree():
 
 def test_error_codes_in_catalog():
     catalog = set(re.findall(r"^\| `(EML-\d{3})` \|", DOC, re.M))
-    assert len(catalog) == 18
+    assert len(catalog) == 19
     used = {code for _, _, code in EXPECTED.values() if code}
     assert used <= catalog
     assert set(re.findall(r"EML-\d{3}", json.dumps(SCHEMA["x-validator-rules"]))) <= catalog
@@ -333,3 +339,90 @@ def test_a_stale_complaint_or_unsubscribe_becomes_no_delivery_event():
     """#409 re-check D3: the delivery_event schema requires suppression and revoke refs a stale event never has."""
     item3 = DOC.split("3. **Age.**", 1)[1].split("\n", 1)[0]
     assert "no `delivery_event`" in item3 and "audit record only" in item3
+
+
+def section(number):
+    return DOC.split("\n## %d." % number, 1)[1].split("\n## ", 1)[0]
+
+
+def rule(*needles):
+    [found] = [r for r in SCHEMA["x-validator-rules"] if all(n in r for n in needles)]
+    return found
+
+
+def test_warm_up_never_holds_back_an_invoice_and_subdomains_share_it():
+    """Q-939, Q-941, Q-944 (ADR-0158)."""
+    text = section(10)
+    for needle in ("24 hours in a row", "`complete`", "never read for a transactional send", "`warmupDomain`"):
+        assert needle in text, needle
+    warmup = SCHEMA["$defs"]["senderDomain"]["properties"]["warmup"]
+    assert warmup == SCHEMA["$defs"]["capability"]["properties"]["warmup"]
+    assert "share one count" in rule("warmupDomain", "parent")
+    assert "EML-019" in rule("another tenant", "verified") and "EML-019" in section(4)
+
+
+def test_the_budget_has_a_field_a_unit_and_a_window_and_no_share_is_invented():
+    """Q-940, Q-942 (ADR-0158): the size of the part for invoices stands in the tenant's record, so the contract gives no default."""
+    text = section(10)
+    assert "`kind: send_budget`" in text and "whole tenant" in text and "`transactionalReservePercent`" in text
+    share = SCHEMA["$defs"]["sendBudget"]["properties"]["transactionalReservePercent"]
+    assert "default" not in share and "transactionalReservePercent" not in SCHEMA["$defs"]["sendBudget"]["required"]
+    assert "marketing send is refused" in rule("transactionalReservePercent", "not set")
+
+
+def test_the_approved_number_of_people_is_the_limit_of_a_campaign():
+    """Q-943 (ADR-0158), connector-interface rule 5."""
+    assert "`recipientCount`" in section(10) and "limit of one campaign" in section(10)
+
+
+def test_section_5_says_what_sns_signs_and_when_a_check_could_not_be_made():
+    """Q-973 (ADR-0158): Amazon signs Timestamp; 503 only where the signature could not be checked."""
+    text = section(5)
+    row = next(ln for ln in text.splitlines() if ln.startswith("| `sns_signature_v2`"))
+    assert "`Timestamp`" in row and "UNVERIFIED" not in row and "sns-verify-signature-of-message-verify-message-signature" in row
+    assert "503" in text.split("| Scheme |", 1)[0] and "SES and Postmark carry no signed timestamp" not in DOC
+    assert "503" in rule("could not be made") and "401" in rule("could not be made")
+    ses = next(r for r in SCHEMA["$defs"]["capability"]["allOf"] if "email.ses" in json.dumps(r))
+    assert ses["then"]["properties"]["webhook"]["properties"]["signedTimestamp"] == {"const": False}
+    assert "replayWindowSeconds" in SCHEMA["$defs"]["capability"]["properties"]["webhook"]["properties"]["signedTimestamp"]["description"]
+
+
+def test_a_sender_domain_is_proved_at_the_registered_domain_and_the_list_decides_which_that_is():
+    """ADR-0163: a pinned list, a code of the tenant's own, and EML-019 only after that proof."""
+    text = section(4)
+    for needle in ("`_seshna-check.<registered domain>`", "own code", "`isAdmin`", "pinned", "only after", "`xn--`", "IP address",
+                   "`failingSince`", "servers that answer for the domain agree", "still those it started from", "its code is replaced",
+                   "ends such a wait"):
+        assert needle in text, needle
+    assert "refuses every name" in rule("public suffix list", "missing or changed")
+    assert "own code" in rule("_seshna-check", "becomes verified")
+    assert "own code was found" in rule("another tenant", "verified")
+    assert "still those it started from" in rule("_seshna-check") and "its code is replaced" in rule("EML-019", "another tenant")
+    assert "24 hours" in rule("failingSince", "alert") and "still misses the code" in rule("EML-019", "another tenant")
+
+
+@pytest.mark.parametrize("spf,codes,state", [("pending", 0, "pending"), ("fail", 1, "pending"), ("pass", 1, "verified")])
+def test_the_connector_writes_sender_domains_this_schema_takes(monkeypatch, spf, codes, state):
+    """ADR-0163: the records of name_domain and check_domain, not only our examples."""
+    monkeypatch.syspath_prepend(str(ROOT / "connectors" / "email"))
+    from email_connector.memory_store import MemoryStore
+    from email_connector.sender_domain import check_domain, name_domain
+
+    class Dns:
+        def read(self, domain, code_name):
+            return {"txt": [named["publish"]["value"]] * codes, "checks": {
+                "spf": spf, "dkim": "pass", "dmarc": {"record": "present", "policy": "none", "aligned": True}}}
+
+    store, now = MemoryStore(), datetime(2026, 12, 16, tzinfo=timezone.utc)
+    store.users[("t_demo", "usr_1")] = {"human": True, "isAdmin": True}
+    named = name_domain(store, "t_demo", "usr_1", "news.example.com.sa", now)
+    assert V.is_valid(named["record"])
+    record = check_domain(store, Dns(), "t_demo", "usr_1", named["record"]["domainId"], now)["record"]
+    assert record["state"] == state and list(V.iter_errors(record)) == []
+    if state == "verified":
+        codes = 0
+        for later, after in ((now, "verified"), (now + timedelta(hours=24), "failed")):
+            record = check_domain(store, Dns(), "t_demo", "usr_1", record["domainId"], later)["record"]
+            assert record["state"] == after and list(V.iter_errors(record)) == []
+            assert ("failingSince" in record) is (after == "verified")
+        assert not V.is_valid(dict(record, failingSince="2026-12-16T00:00:00Z"))  # only a verified domain can be failing

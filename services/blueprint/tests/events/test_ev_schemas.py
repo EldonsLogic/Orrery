@@ -83,10 +83,43 @@ def test_scheduler_types_do_not_take_over_any_entity_domain():
             else:
                 assert info is None, (entity, verb)
     for name in ("agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_suspended",
-                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.scheduler_clock_fault",
+                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.spend_window_reset", "agent.notice_sent", "agent.scheduler_clock_fault",
                  "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"):
         info = reg.lookup(name)
         assert info is not None and info.pattern is None and info.data_class == "operational", name
+
+
+@pytest.mark.parametrize("change", [{"staff_id": "s_1"}, {"reason": "asked by phone"}, {"audit_ref": "Sara asked for it"},
+                                    {"window_after_s": 60}, {"audit_ref": None}])
+def test_a_window_reset_names_our_record_and_nothing_about_us(change):
+    ev = make("agent.spend_window_reset")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], **change}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("change", [{"text": "Your agent"}, {"cost": 5}, {"kind": "paused"}, {"recipients": []},
+                                    {"recipients": ["u_1", "u_1"]}, {"drafts": -1}, {"drafts": None}])
+def test_a_notice_to_people_holds_ids_and_codes_only(change):
+    ev = make("agent.notice_sent")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], **change}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("ref,ok", [("aud_7", True), ("Sara asked for it", False), ("a" * 65, False), ("", False), (None, False)])
+def test_a_reset_that_did_not_happen_names_our_record_in_the_same_form(ref, ok):
+    ev = make("agent.schedule_change_refused")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "owner_id": "u_1", "audit_ref": ref}
+    assert validate_event(stamp(ev, 1)).ok is ok
+
+
+@pytest.mark.parametrize("change,ok", [("agent.schedule_disabled", True), ("stopped by Sara", False), ("", False), (None, False)])
+def test_a_refused_change_names_the_type_of_the_change_and_no_text(change, ok):
+    ev = make("agent.schedule_change_refused")
+    ev["data"] = {**ev["data"], "change": change}
+    assert validate_event(stamp(ev, 1)).ok is ok
 
 
 def test_chat_turn_forbids_content():
@@ -472,8 +505,8 @@ def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
     assert not validate_event(stamp(ev, 1)).ok
 
 
-MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "consent.recorded",
-                   "consent.revoked"}
+MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "message.withdrawn",
+                   "consent.recorded", "consent.revoked"}
 
 
 def test_messaging_types_registered_and_domains_reserved():
@@ -489,11 +522,21 @@ def test_messaging_types_registered_and_domains_reserved():
 
 
 @pytest.mark.parametrize("key,field", [("message.received", "text"), ("message.send_requested", "text"),
+                                       ("message.withdrawn", "text"), ("message.withdrawn", "content_hash"),
                                        ("message.send_requested", "params"), ("consent.recorded", "phone")])
 def test_message_events_carry_no_body_or_number(key, field):
     ev = make(key)
     assert validate_event(stamp(ev, 1)).ok
     ev["data"] = {**ev["data"], field: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("field", ["message_id", "provider_message_id", "dedup_key"])
+def test_message_withdrawn_names_our_record_and_the_providers_message(field):
+    """#1006 review, M1: a consumer finds its copy by either id, and a repeat by the dedup key."""
+    ev = make("message.withdrawn")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != field}
     assert not validate_event(stamp(ev, 1)).ok
 
 
@@ -519,14 +562,15 @@ def test_payment_expired_needs_no_gateway_ref():
 
 @pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
 def test_consent_events_accept_instagram(key):
-    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke. Since
+    messaging contract 0.3.0 (ADR-0149) Instagram carries messages too."""
     ev = make(key)
     ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
     assert validate_event(stamp(ev, 1)).ok
-    for other in ("message.received", "message.send_requested", "message.status_changed"):
+    for other in ("message.received", "message.send_requested", "message.status_changed", "meter.message_sent"):
         ev = make(other)
         ev["data"] = {**ev["data"], "channel": "instagram"}
-        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)
+        assert validate_event(stamp(ev, 1)).ok
 
 
 def test_payment_data_shared_fields_do_not_drift():

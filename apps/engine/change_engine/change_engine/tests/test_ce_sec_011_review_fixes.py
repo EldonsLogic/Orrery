@@ -237,7 +237,7 @@ def _rpc_calls():
         "workflow": ("Sales Order", lambda dep: endpoints.apply_workflow_change(
             doctype="Sales Order", deployment_id=dep, workflow_def=wf, user_roles=ADMIN)),
         "report": ("Sales Order", lambda dep: endpoints.apply_report_change(
-            doctype="Sales Order", deployment_id=dep, report_def=rp, user_roles=["Sales Manager"])),
+            doctype="Sales Order", deployment_id=dep, report_def=rp, user_roles=["Operations Director"])),
         "field": ("Item", lambda dep: endpoints.apply_configuration_change(
             doctype="Item", deployment_id=dep, field_def={**FIELD, "fieldname": "custom_xyz"}, user_roles=ADMIN)),
     }

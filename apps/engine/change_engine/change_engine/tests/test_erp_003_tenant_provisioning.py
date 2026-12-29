@@ -20,6 +20,7 @@ import ast
 import json
 import os
 import secrets
+import shlex
 import stat
 import subprocess
 import sys
@@ -40,6 +41,7 @@ from provision_tenant_site import (  # noqa: E402
     DEFAULT_IN_SCOPE_APPS,
     INDEX_SYNC_PY,
     LEDGER_SETTINGS,
+    LOOK_BEFORE_CREATE_PY,
     LEDGER_SETTINGS_PY,
     REGIONAL_SETTINGS_PY,
     SUPPORTED_COUNTRIES,
@@ -48,10 +50,12 @@ from provision_tenant_site import (  # noqa: E402
     TenantProvisioner,
     index_sync_command,
     ledger_settings_command,
+    look_before_create_command,
     main as cli_main,
     regional_settings_command,
 )
 
+LOOK_CLEAR = json.dumps({"site_folder": False, "database": False})  # ERP-022: neither the folder nor the database is there
 INDEX_SYNC_OK = json.dumps({"tables": 838, "indexes_added": ["ALTER TABLE `tabX` ADD INDEX `creation`(`creation`)"],
                             "modify_not_sent": 0})
 
@@ -67,7 +71,9 @@ def _regional_report(code="SA", before=None):
 
 
 def _bench_ok(cmd):
-    """Every bench call succeeds; the index sync, ledger and regional settings steps print their reports."""
+    """Every bench call succeeds; the look before creating, index sync, ledger and regional settings steps report."""
+    if LOOK_BEFORE_CREATE_PY in cmd:
+        return 0, LOOK_CLEAR, ""
     if REGIONAL_SETTINGS_PY in cmd:
         return 0, _regional_report(cmd[-1] or "SA"), ""
     if LEDGER_SETTINGS_PY in cmd:
@@ -280,8 +286,11 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertTrue(result["admin_password"])
         self.assertFalse(result["developer_mode"])
 
-        # First call: sh -ec invoking bench new-site with secrets strictly in env_overrides, NOT in cmd argv
-        new_site_cmd, new_site_env = calls[0]
+        # ERP-022: the look before creating runs first, the root password only in its environment
+        self.assertEqual(calls[0], (look_before_create_command("t-dubai-logistics.localhost", "mariadb", cfg.db_name),
+                                    {"DB_ROOT_PASSWORD": root_secret}))
+        # Then: sh -ec invoking bench new-site with secrets strictly in env_overrides, NOT in cmd argv
+        new_site_cmd, new_site_env = calls[1]
         self.assertEqual(new_site_cmd[:2], ["sh", "-ec"])
         self.assertEqual(new_site_env["DB_ROOT_PASSWORD"], root_secret)
         self.assertEqual(new_site_env["ADMIN_PASSWORD"], result["admin_password"])
@@ -292,11 +301,11 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertNotIn(result["db_password"], flat_cmd)
 
         # Second call: the BPL-046 index sync, without secrets; its report is returned
-        self.assertEqual(calls[1], (index_sync_command("t-dubai-logistics.localhost"), {}))
+        self.assertEqual(calls[2], (index_sync_command("t-dubai-logistics.localhost"), {}))
         self.assertEqual(result["index_sync"], json.loads(INDEX_SYNC_OK))
 
         # Middle calls: bench --site <site> set-config (no python -c or frappe.conf.save)
-        cfg_calls = [cmd for cmd, _ in calls[2:-3]]
+        cfg_calls = [cmd for cmd, _ in calls[3:-3]]
         self.assertEqual(len(cfg_calls), 7)
         for cmd in cfg_calls:
             self.assertEqual(cmd[:4], ["bench", "--site", "t-dubai-logistics.localhost", "set-config"])
@@ -625,14 +634,14 @@ class TestBPL046IndexSync(unittest.TestCase):
 
                 def executor(cmd, env_overrides=None, calls=calls, rc=rc, out=out):
                     calls.append(cmd)
-                    return (rc, out, "") if INDEX_SYNC_PY in cmd else (0, "OK", "")
+                    return (rc, out, "") if INDEX_SYNC_PY in cmd else _bench_ok(cmd)
 
                 prov = TenantProvisioner(TenantConfig(tenant_id="t_doha_retail", country="QA"),
                                          mariadb_root_password=root_secret, executor=executor)
                 with self.assertRaisesRegex(ProvisioningError, "Index sync failed") as ctx:
                     prov.provision(dry_run=False)
                 self.assertNotIn(root_secret, str(ctx.exception))
-                self.assertEqual(len(calls), 2, "nothing runs after a failed index sync")
+                self.assertEqual(len(calls), 3, "nothing runs after a failed index sync")
 
     def _run_program(self, statements_by_doctype):
         """Run INDEX_SYNC_PY against a stand-in frappe whose updatedb emits the given DDL."""
@@ -946,13 +955,13 @@ class TestERP022RegionalSettings(unittest.TestCase):
     NEW_SITE_USERS = {"Administrator": ("Asia/Kolkata", "Asia/Kolkata"), "Guest": ("Asia/Kolkata", "Asia/Kolkata")}
 
     def _run_program(self, singles, defaults=None, conf=None, records=(), commit_works=True, expected="",
-                     tables=None, engine_zone=None, apps=None, users=None, user_writes_work=True):
+                     tables=None, engine_zone=None, apps=None, users=None, user_writes_work=True, lost=()):
         """Run REGIONAL_SETTINGS_PY against a stand-in frappe. Like a database, one connection sees its own uncommitted
         writes (System Settings, defaults, users) and loses them when it is released; only a commit keeps them, so a
         lost commit shows only on a new connection. `records` are the tables holding rows (a submittable doctype:
         submitted rows); the cached table list is stale (empty), only a database read sees `tables`. `users` maps a user
         to (own zone, own default row zone; '' = none); the state after the run is in self.users, the number of cache
-        clears in self.cleared."""
+        clears in self.cleared. `lost` holds (user, "zone") or (user, "row") writes that never reach the database."""
         stored, pending, destroyed = dict(singles), {}, []
         dflt = dict(defaults if defaults is not None else singles)
         own = {u: d for u, (_z, d) in (self.NEW_SITE_USERS if users is None else users).items() if d}
@@ -991,7 +1000,8 @@ class TestERP022RegionalSettings(unittest.TestCase):
             pend_users.clear()
 
         def set_default(key, value, parent="__default"):
-            pend_dflt[(parent, key)] = value
+            if (parent, "row") not in lost:
+                pend_dflt[(parent, key)] = value
 
         def get_default(key, parent="__default"):
             committed = dflt.get(key) if parent == "__default" else (own.get(parent) if key == "time_zone" else None)
@@ -999,7 +1009,7 @@ class TestERP022RegionalSettings(unittest.TestCase):
 
         def set_value(doctype, name, field, value, update_modified=True):
             self.assertEqual((doctype, field, update_modified), ("User", "time_zone", False))
-            if user_writes_work:
+            if user_writes_work and (name, "zone") not in lost:
                 pend_users[name] = value
         db = types.SimpleNamespace(sql=sql, commit=commit, get_tables=get_tables, set_value=set_value,
                                    table_exists=lambda doctype, cached=True: f"tab{doctype}" in get_tables(cached),
@@ -1141,6 +1151,29 @@ class TestERP022RegionalSettings(unittest.TestCase):
         _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", user_writes_work=False)
         self.assertIn("Administrator time_zone 'Asia/Kolkata'", error or "")
 
+    def test_a_chosen_zone_is_kept_when_only_its_default_row_is_the_install_zone(self):
+        """Review item 16 and N2 (A): a user who chose another zone keeps it; only the default row on Asia/Kolkata is
+        fixed, to the user's own zone, not the country's (the engine's own setup screen leaves such a row)."""
+        users = {**self.NEW_SITE_USERS, "dubai@example.invalid": ("Asia/Dubai", "Asia/Kolkata")}
+        _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", users=users)
+        self.assertIsNone(error)
+        self.assertEqual(self.users["dubai@example.invalid"], ("Asia/Dubai", "Asia/Dubai"))
+
+    def test_a_lost_write_for_a_second_user_is_caught_on_the_new_connection(self):
+        """Review item 16 and N2 (E): Administrator's writes stick, another user's zone or own default row does not;
+        only the read-back of every user catches it, and no user name is printed."""
+        users = {**self.NEW_SITE_USERS, "second@example.invalid": ("Asia/Kolkata", "Asia/Kolkata")}
+        for kind in ("zone", "row"):
+            with self.subTest(kind):
+                _stored, _dflt, out, error = self._run_program(self.EMPTY, expected="SA", users=users,
+                                                               lost={("second@example.invalid", kind)})
+                self.assertIn("1 user(s) still with zone '' or 'Asia/Kolkata'", error or "")
+                self.assertEqual(self.users["Administrator"], ("Asia/Riyadh", "Asia/Riyadh"))
+                self.assertNotIn("example.invalid", f"{out}{error}")
+        # Administrator's own default row lost while its zone sticks: caught by the same read-back.
+        _stored, _dflt, _out, error = self._run_program(self.EMPTY, expected="SA", lost={("Administrator", "row")})
+        self.assertIn("user(s) still with zone", error or "")
+
     def test_on_a_site_with_records_only_users_are_repaired_and_a_needed_settings_change_writes_nothing(self):
         """Review item 10: a user's zone relabels no stored time, so a site with records whose System Settings and
         defaults are right gets its users repaired; when the settings need a change too, nothing is written."""
@@ -1213,6 +1246,37 @@ class TestERP022RegionalSettings(unittest.TestCase):
                     self.assertIn(f"credentials are kept in {creds}", json.loads(out.getvalue())["error"])
 
 
+    def test_without_a_credentials_file_a_later_failure_names_the_site_and_never_prints_the_password(self):
+        """Review item 13: the site exists, the message says so and what to do; a generated password is lost, never
+        printed; with a password the operator gave, the repair modes are advised after step 4 or 5."""
+        password = "test-erp022-" + secrets.token_hex(8)
+
+        def run(cmd, **kwargs):
+            text = " ".join(cmd)
+            failed = (step == "config" and "set-config" in text) or (step == "regional" and REGIONAL_SETTINGS_PY in cmd)
+            if "list-apps" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": self.APPS}), "")
+            return subprocess.CompletedProcess(cmd, 1 if failed else 0, *(("", "boom") if failed else _bench_ok(cmd)[1:]))
+        cases = (("config", {}, "generated admin password was not kept; remove the site and start again"),
+                 ("regional", {}, "generated admin password was not kept; remove the site and start again"),
+                 ("config", {"ADMIN_PASSWORD": password}, "(the site t-cairo.localhost exists; remove the site"),
+                 ("regional", {"ADMIN_PASSWORD": password}, "--regional-settings-only t-cairo.localhost"))
+        for step, env, advice in cases:
+            for as_json in (True, False):
+                with self.subTest(step=step, supplied=bool(env), as_json=as_json):
+                    out, err = StringIO(), StringIO()
+                    with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
+                            mock.patch("provision_tenant_site.secrets.token_urlsafe", return_value=password), \
+                            mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root", **env}), \
+                            redirect_stdout(out), redirect_stderr(err):
+                        code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project",
+                                         "platform-test", *(["--json"] if as_json else [])])
+                    shown = out.getvalue() + err.getvalue()
+                    self.assertEqual(code, 1)
+                    self.assertIn("the site t-cairo.localhost exists", shown)
+                    self.assertIn(advice, shown)
+                    self.assertNotIn(password, shown)
+
     def test_the_two_repair_modes_are_advised_only_after_a_failure_of_step_4_or_5(self):
         """Review item 13: the repair modes run no index sync, site config or app install, so after an earlier failure
         the advice is to remove the site and start again; the credentials file is named either way. A credentials
@@ -1249,6 +1313,131 @@ class TestERP022RegionalSettings(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("Regional settings failed", error)
             self.assertIn("could not be written", error)
+
+
+class TestLookBeforeCreate(unittest.TestCase):
+    """ERP-022 (#1052 Low 1): an existing site folder or database may be a live company on a lost or wrong sites folder;
+    the script refuses before anything is made, and no message advises removal unless this run made the site."""
+
+    def _cli(self, look=(0, LOOK_CLEAR), fail=None, new_site_raises=False, env=None):
+        calls = []
+
+        def run(cmd, **_kwargs):
+            inner = cmd[cmd.index("engine") + 1:]
+            calls.append(inner)
+            if LOOK_BEFORE_CREATE_PY in inner:
+                if look is None:
+                    raise subprocess.TimeoutExpired(cmd, 600)
+                return subprocess.CompletedProcess(cmd, look[0], look[1], "")
+            if new_site_raises and "new-site" in " ".join(inner):
+                raise subprocess.TimeoutExpired(cmd, 600)
+            if "list-apps" in inner:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), "")
+            failed = fail is not None and fail in " ".join(inner)
+            return subprocess.CompletedProcess(cmd, *((1, "", "boom") if failed else _bench_ok(inner)))
+        out = StringIO()
+        with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
+                mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root", **(env or {})}), redirect_stdout(out):
+            code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test", "--json"])
+        self.assertEqual(code, 1)
+        return json.loads(out.getvalue())["error"], calls
+
+    def test_an_existing_folder_or_database_is_refused_before_anything_is_made(self):
+        for look, what in (({"site_folder": False, "database": True}, "database already there"),
+                           ({"site_folder": True, "database": False}, "site folder already there"),
+                           ({"site_folder": True, "database": True}, "site folder and database already there"),
+                           ({"site_folder": False, "database": None}, "database already there")):
+            with self.subTest(look):
+                error, calls = self._cli(look=(0, json.dumps(look)))
+                self.assertEqual(len(calls), 1, "nothing runs after the look")
+                self.assertIn(what, error)
+                self.assertIn("nothing was created", error)
+                self.assertIn("do not remove anything", error)
+                self.assertNotIn("start again", error)
+
+    def test_a_look_that_fails_or_cannot_be_read_is_a_refusal(self):
+        for look in ((1, LOOK_CLEAR), (0, "OK"), (0, ""), (0, "[]"), (0, json.dumps({"site_folder": False})), None):
+            with self.subTest(look):
+                error, calls = self._cli(look=look)
+                self.assertEqual(len(calls), 1, "nothing runs after the look")
+                self.assertIn("nothing was created, do not remove anything", error)
+                self.assertNotIn("SHOW DATABASES", error)  # a timeout does not print the program
+
+    def test_a_failed_or_lost_new_site_never_advises_removal(self):
+        for raises in (False, True):
+            with self.subTest(raises=raises):
+                error, _ = self._cli(fail=None if raises else "new-site", new_site_raises=raises)
+                self.assertIn("bench new-site failed", error)
+                self.assertIn("do not remove anything", error)
+                self.assertNotIn("remove it and start again", error)
+                self.assertNotIn("remove the site", error)
+
+    def test_removal_is_advised_only_with_why_it_is_safe(self):
+        """After the engine's setup returned 0 (it refuses an existing folder or database), this run made both."""
+        db = TenantConfig(tenant_id="t_cairo", country="EG").db_name
+        for step, password in (("set-config", "operator-given-pw"), ("set-config", None)):
+            with self.subTest(step=step, given=bool(password)):
+                error, _ = self._cli(fail=step, env={"ADMIN_PASSWORD": password} if password else {})
+                self.assertIn("remove the site and start again", error)
+                self.assertIn(f"this run made t-cairo.localhost and its database {db}", error)
+                self.assertIn(f"only while t-cairo.localhost's site_config.json still names {db}", error)
+                # #1130 read F7: how, with the check first, folder and database together, password never on argv
+                self.assertIn(f"must print exactly {db}; then bench drop-site t-cairo.localhost removes the folder", error)
+                self.assertIn("and that database together", error)
+                self.assertIn("never put it on the command line", error)
+                self.assertIn("Never remove only the folder", error)
+                self.assertIn("if that backup fails, stop and remove nothing", error)
+                self.assertNotIn("--no-backup", error)
+                self.assertNotIn("--force", error)
+
+    def test_the_check_before_removal_prints_only_the_database_name(self):
+        """#1130 read F7: the check in the removal advice, run in a bench folder, prints the name and no secret."""
+        db = TenantConfig(tenant_id="t_cairo", country="EG").db_name
+        error, _ = self._cli(fail="set-config", env={"ADMIN_PASSWORD": "operator-given-pw"})
+        check = error.split("interactively: first ", 1)[1].split(f" must print exactly {db}", 1)[0]
+        argv = shlex.split(check)
+        self.assertEqual((argv[0], argv[1], argv[-1]), ("env/bin/python", "-c", "t-cairo.localhost"))
+        with tempfile.TemporaryDirectory() as bench:
+            os.makedirs(os.path.join(bench, "sites", "t-cairo.localhost"))
+            with open(os.path.join(bench, "sites", "t-cairo.localhost", "site_config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"db_name": db, "db_password": "dummy-s3cret"}, fh)
+            done = subprocess.run([sys.executable, *argv[1:]], cwd=bench, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, f"{db}\n", ""))
+
+    def test_the_program_looks_at_the_folder_and_the_database(self):
+        """LOOK_BEFORE_CREATE_PY against a stand-in driver: a dangling link counts, names compare without case."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, sites = Path(tmp) / "stub", Path(tmp) / "sites"
+            stub.mkdir()
+            sites.mkdir()
+            (stub / "pymysql.py").write_text(
+                "import json, os\n"
+                "class _Cur:\n"
+                "    def __enter__(self): return self\n"
+                "    def __exit__(self, *a): return False\n"
+                "    def execute(self, q): assert q == 'SHOW DATABASES'\n"
+                "    def fetchall(self): return [(n,) for n in json.loads(os.environ['STUB_DBS'])]\n"
+                "class _Conn:\n"
+                "    def cursor(self): return _Cur()\n"
+                "    def close(self): pass\n"
+                "def connect(**kw):\n"
+                "    print(json.dumps({k: kw[k] for k in ('host', 'port', 'user', 'password')}), file=open('conn.log', 'w'))\n"
+                "    return _Conn()\n", encoding="utf-8")
+            (sites / "common_site_config.json").write_text(json.dumps({"db_port": 3307}), encoding="utf-8")
+
+            def look(dbs, site="t-new.localhost", db="_t_abc"):
+                done = subprocess.run([sys.executable, "-c", LOOK_BEFORE_CREATE_PY, site, "mariadb", db], cwd=sites,
+                                      env={"PYTHONPATH": str(stub), "DB_ROOT_PASSWORD": "dummy-root",
+                                           "STUB_DBS": json.dumps(dbs)}, capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual(look(["mysql", "_t_other"]), {"site_folder": False, "database": False})
+            self.assertEqual(json.loads((sites / "conn.log").read_text()),
+                             {"host": "mariadb", "port": 3307, "user": "root", "password": "dummy-root"})
+            self.assertEqual(look(["_T_ABC"]), {"site_folder": False, "database": True})
+            os.symlink(Path(tmp) / "gone", sites / "t-new.localhost")
+            self.assertEqual(look([]), {"site_folder": True, "database": False})
+            self.assertNotIn("new-site", LOOK_BEFORE_CREATE_PY)  # the stubs above tell the steps apart by such words
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import pytest
 
 from runtime import schedule as S
 from runtime.schedule import ReadRefused, ScheduleRefused, gateway_agent_id
+from schedule_state import before_the_last_look
 from test_schedule import OWNER, refused
 from test_schedule_kill import RICH, at_day, make, of
 from test_schedule_run_end import REFUSED, WAIT, Left, Slow
@@ -180,7 +181,7 @@ def test_a_role_lost_after_the_last_step_withholds_the_drafts(roles, code):
             raise now[0]
         return now[0]
     s._roles_of = roles_of
-    s._send_notices = lambda at: now.__setitem__(0, roles)            # after the run, before the last look
+    before_the_last_look(s, lambda: now.__setitem__(0, roles))
 
     def agent(ctx):
         ctx.draft("customer_note.create", {"text": "x"})
@@ -191,7 +192,8 @@ def test_a_role_lost_after_the_last_step_withholds_the_drafts(roles, code):
 def test_a_scheduler_refuses_ports_and_kinds_it_cannot_use():
     s, *_ = make()
     given = dict(tool_defs=s._defs, roles_of=s._roles_of, port_factory=s._factory, clock=s._clock, emit=s._emit,
-                 market_for=s._market_for, agent_classes=s._agent_classes, person_class=s._person_class, kill_switch=s._kill)
+                 market_for=s._market_for, agent_classes=s._agent_classes, person_class=s._person_class, kill_switch=s._kill,
+                 store=s._store)
     for wrong in ({"tool_port": 1}, {"own_drafts": {KIND}}, {"own_drafts": frozenset({1})}):
         with pytest.raises(TypeError):
             S.Scheduler(**given, **wrong)

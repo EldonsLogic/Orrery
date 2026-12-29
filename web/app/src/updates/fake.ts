@@ -36,7 +36,8 @@ export const fixtureFrames: unknown[] = [
   note('n1', 'c1.sample1', { surface: 'hr', kind: 'item_updated', refType: 'leave_request', refId: 'leave_1', params: { name: 'Sample leave request' } }),
   note('n2', 'c1.sample2', { surface: 'inbox', kind: 'approval_needed', severity: 'attention', refType: 'thread', refId: 'thread_1', params: { name: 'عميل تجريبي', count: '2' } }),
   note('n3', 'c1.sample3', { kind: 'mention', severity: 'urgent', params: { name: 'Sample card' } }),
-  live('c1.sample3'),
+  note('n4', 'c1.sample4', { surface: 'agents', kind: 'run_drafts', severity: 'attention', refType: 'agent', refId: 'sch_1', params: { count: '4' } }),
+  live('c1.sample4'),
 ];
 
 export function createFakeFeed() {

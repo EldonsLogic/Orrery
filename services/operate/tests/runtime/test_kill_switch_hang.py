@@ -10,6 +10,7 @@ import pytest
 from runtime import kill_switch as K
 from runtime.kill_switch import FakeKillSwitch, RunGate
 from runtime.schedule import Principal, ScheduleRefused, gateway_agent_id
+from schedule_state import fails
 from test_schedule import OWNER, call, digest_agent
 from test_schedule_kill import RICH, at_day, make, of, runs
 
@@ -82,13 +83,15 @@ def outcomes(recs):
 
 
 @pytest.mark.parametrize("lookup", ["flag", "grant"])
-def test_a_source_that_never_answers_stops_its_agent_and_no_other(lookup, hang, caplog):
+def test_a_source_that_never_answers_stops_its_agent_and_for_one_tick_its_company(lookup, hang, caplog):
+    """The wait of the first day costs the company its other drafts of that tick (ADR-0064 item 10). After that the
+    agent is refused without a wait, and the other one works."""
     s, clock, events, _, ks = make()
     first, stuck, last = three(s)
     h = hang(ks, gateway_agent_id(stuck), lookup)
-    done, dropped = ("completed", ""), ("refused", "kill_switch_engaged")
+    done, dropped, withheld = ("completed", ""), ("refused", "kill_switch_engaged"), ("failed", "kill_switch_engaged")
     for day in range(3):
-        assert outcomes(in_time(at_day, s, clock, day)) == {first: done, stuck: dropped, last: done}
+        assert outcomes(in_time(at_day, s, clock, day)) == {first: done if day else withheld, stuck: dropped, last: done}
     told = of(events, "agent.run_refused")
     assert [(e["subject"], e["data"]["code"], e["data"]["detail"]) for e in told] == [(stuck, *NO_ANSWER)] * 3
     assert h.calls == 1 and len(ks._open) == 1, "one thread is stuck, however many slots came due"
@@ -315,4 +318,4 @@ def test_a_stop_signal_during_the_look_after_a_failure_still_records_the_end_of_
         at_day(s, clock, 0, agent)
     assert [e["type"] for e in runs(events)] == ["agent.run_started", "agent.run_failed"]
     assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) > 0
-    assert sch.id not in s._fails                                     # it may have been a stop: not counted
+    assert sch.id not in fails(s)                                     # it may have been a stop: not counted

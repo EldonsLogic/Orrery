@@ -9,9 +9,10 @@ import pytest
 
 from interview import Interviewer
 from interview.catalog import load_catalog
-from interview.extract import grounded, parse_deterministic, stated
-from interview.free_text import _places, supported, tell
-from interview.number_words import day_values, number_values
+from interview.extract import grounded, number_spans, parse_deterministic, stated
+from interview.free_text import _places, _word_spans, supported, tell
+from interview.number_vocabulary import misspelt
+from interview.number_words import day_values, number_values, read
 
 CATALOG = load_catalog()
 LIMIT, ORDERS, PERCENT = CATALOG.get("q_sales_order_threshold"), CATALOG.get("q_po_threshold"), CATALOG.get("q_discount_threshold")
@@ -24,6 +25,20 @@ class Port:
 
     def extract(self, request):
         return self.reply
+
+
+def times_longer(run, text):
+    """How much longer `run(text(4 * n))` takes than `run(text(n))`: about 4 times when the work grows with the text, about 16 when it
+    grows with its square. Both are measured in turn on the same machine, so a busy one slows both and the answer stays."""
+    best = [float("inf")] * 2
+    for _ in range(4):
+        for i, size in enumerate((1, 4)):
+            for known in (read, number_spans, _word_spans, misspelt):
+                known.cache_clear()
+            start = time.process_time()
+            run(text(size))
+            best[i] = min(best[i], time.process_time() - start)
+    return best[1] / best[0]
 
 
 def told(text, q, value, quote):
@@ -161,15 +176,17 @@ def test_the_size_of_the_staff_is_read_from_the_whole_number():
     assert day_values("شهر ونصف") == {45} and day_values("half a month") == {15} and day_values("one hundred and twenty days") == {120}
 
 
-@pytest.mark.parametrize("text", ["above 7; 100 " + "000 " * 996, "above 7; 100 " + "000 " * 995 + "-", "above 7; " + "7,777," * 660, "100 000 " * 571, "100 " + "000 " * 999, "1,000 " * 666, "one hundred and " * 266, "وخمسين " * 660, "million " * 500, "1 or " * 800, "one million " * 333, "-1 " * 1300,
-                                  "5% " * 1300, "100 " + "000 " * 995 + "-", "a " * 2000, "half a " * 570, "ل" * 4000, "1-" * 2000])
-def test_three_turns_of_sixty_facts_on_a_long_message_are_checked_quickly(text):
-    """A run like "100 000 000 ..." was read again from each of its groups for every fact: 7.8 s."""
-    iv, text = Interviewer(CATALOG), text[:4000]
-    s, start = iv.start("s1"), time.process_time()
-    for _ in range(3):
-        tell(iv, s, text, Port(*[(LIMIT, 100, text[:7].strip() or "a")] * 30, *[(ORDERS, 1, text[:290].strip())] * 30))
-    assert time.process_time() - start < 3
+@pytest.mark.parametrize("head,again,tail", [("above 7; 100 ", "000 ", ""), ("above 7; 100 ", "000 ", "-"), ("above 7; ", "7,777,", ""), ("", "100 000 ", ""), ("100 ", "000 ", ""), ("", "1,000 ", ""), ("", "one hundred and ", ""), ("", "وخمسين ", ""),
+                                             ("", "million ", ""), ("", "1 or ", ""), ("", "one million ", ""), ("", "-1 ", ""), ("", "5% ", ""), ("100 ", "000 ", "-"), ("", "a ", ""), ("", "half a ", ""), ("", "ل", ""), ("", "1-", ""),
+                                             ("", "fifty odd ", ""), ("", "thousnd ", ""), ("", "a million plus ", ""), ("a million", " riyals less", ""), ("", "fifty", ""), ("", ".5 ", ""), ("", "million or two ", "")])
+def test_the_time_for_sixty_facts_grows_with_the_message_and_not_with_its_square(head, again, tail):
+    """A run like "100 000 000 ..." was read again from each of its groups for every fact: 7.8 s for a message of 4,000 characters."""
+    iv = Interviewer(CATALOG)
+
+    def turn(text):
+        tell(iv, iv.start("s1"), text, Port(*[(LIMIT, 100, text[:7].strip() or "a")] * 30, *[(ORDERS, 1, text[:290].strip())] * 30))
+
+    assert times_longer(turn, lambda size: head + again * (size * 1000 // len(again)) + tail) < 8
 
 
 @pytest.mark.parametrize("text,values", [

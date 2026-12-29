@@ -95,6 +95,9 @@ class _DurableDb(_LiveDb):
         self.locks.clear()  # the server frees a closed session's advisory locks
 
     def get_value(self, *a, **k):
+        # BPL-033 slice F fix round (M2): this bench holds every role the report door names (its stored name read back)
+        if a[:1] == ("Role",) and len(a) >= 2 and a[2:3] in ((), ("name",)):
+            return a[1]
         return None
 
     def exists(self, *a, **k):

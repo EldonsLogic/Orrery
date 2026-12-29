@@ -1,10 +1,10 @@
 {
   "version": "0.1.0",
-  "note": "The only Blueprint paths an owner correction may set. Anything else is refused. Array elements are addressed by id (guards by field|op), never by index. No entry lets an edit remove a value, change meta, buildState, provenance, country, VAT registration or e-invoicing.",
+  "note": "The only Blueprint paths an owner correction may set. Anything else is refused. Array elements are addressed by id (guards by field|op), never by index. An edit can remove a value in one case only: a stored number in a country whose length is null, because it has no such number. No entry lets an edit change meta, buildState, provenance, country, VAT registration or e-invoicing.",
   "fields": [
     {"key": "company.legal_name", "section": "company", "pattern": "/company/legalName/@lang", "kind": "text", "minLength": 1, "maxLength": 200},
     {"key": "company.cr_number", "section": "company", "pattern": "/company/crNumber", "kind": "digits", "length": 10, "create": true},
-    {"key": "company.vat_number", "section": "company", "pattern": "/company/vatNumber", "kind": "digits", "lengthByCountry": {"SA": 15, "AE": 15, "EG": 9, "BH": 15, "KW": 15, "OM": 15}, "create": true},
+    {"key": "company.vat_number", "section": "company", "pattern": "/company/vatNumber", "kind": "digits", "lengthByCountry": {"SA": 15, "AE": 15, "EG": 9, "BH": 15, "KW": 15, "OM": 15, "QA": null}, "create": true},
     {"key": "location.name", "section": "locations", "pattern": "/locations/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},
     {"key": "role.name", "section": "roles", "pattern": "/roles/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},
     {"key": "entity.name", "section": "entities", "pattern": "/entities/*/labels/@lang", "kind": "text", "minLength": 1, "maxLength": 80},

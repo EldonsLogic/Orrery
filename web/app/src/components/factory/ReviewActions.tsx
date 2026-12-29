@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { onlineDemo } from '../../lib/live';
-import { Alert, Button, Select } from '../../ui';
+import { Alert, Button, Card, Select } from '../../ui';
 import { actionState, offered, type ActionState, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
 import { asList, plainText } from '../../factory/text';
@@ -107,7 +107,7 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
   const warnings = offered(record, 'approve') ? asList(record.warnings?.items) : [];
 
   return (
-    <section className={styles.block} aria-labelledby={`act-${record.id}`}>
+    <Card as="section" className={styles.block} aria-labelledby={`act-${record.id}`}>
       <h3 id={`act-${record.id}`} ref={heading} tabIndex={-1}>{t('title')}</h3>
       <p>{t(sample ? 'demoNote' : 'note')}</p>
       {row(
@@ -190,6 +190,6 @@ export function ReviewActions({ record, reviewer, minTenants, port, onDone }: Pr
           {te.has(outcome) ? te(outcome) : te('other')}
         </Alert>
       ) : null}
-    </section>
+    </Card>
   );
 }

@@ -717,8 +717,8 @@ def _messaging_integration(bp):
     return next(i for i in bp["integrations"] if i["id"] == ref)
 
 
-def test_marketing_messaging_instagram_is_blocked_until_q724():
-    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors until DSC-022 Q-724 closes."""
+def test_marketing_messaging_instagram_is_blocked():
+    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors: Instagram takes replies only (ADR-0149)."""
     bp = example()
     _messaging_integration(bp)["connector"] = "msg.meta_instagram"
     assert "BP-MOD-005" in codes(bp)
@@ -1159,6 +1159,7 @@ def _email_schema_errors(where, text):
     from jsonschema import Draft202012Validator
     schema = json.loads((REPO / "contracts" / "blueprint.schema.json").read_text(encoding="utf-8"))
     bp = example()
+    bp["meta"]["schemaVersion"] = schema["version"]  # the sample is a 0.1.0 document (ADR-0144)
     mkt = bp["modules"]["marketing"]
     if where == "fromName":
         mkt["channels"]["email"]["sender"]["fromName"]["en"] = text

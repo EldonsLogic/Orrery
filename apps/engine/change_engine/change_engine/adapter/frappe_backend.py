@@ -13,8 +13,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
+import stat
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +42,8 @@ from change_engine.adapter.mapping import (
     reviewed_grant_doctype,
     rule_flags,
 )
+from change_engine.adapter.contracts_support import is_revision_ref
+from change_engine.adapter.engine import ACCEPTED_ADAPTER_IDS, CHILDREN, ELIGIBLE_LEVELS, SITE_STATES, _element_key, _segs
 from change_engine.adapter.store_api import is_production
 from change_engine.api.endpoints import FrappeDeploymentAdapter, _read_site_ids
 from change_engine.guarded_apply.property_setter_engine import (
@@ -48,7 +53,8 @@ from change_engine.guarded_apply.property_setter_engine import (
     execute_field_order_deployment,
     execute_property_setter_deployment,
 )
-from change_engine.guarded_apply.report_engine import execute_report_deployment
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.guarded_apply.rollback_engine import adapter_made
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.guarded_apply.policy_enforcer import PolicyType, RuntimePolicy
 from change_engine.guarded_apply.policy_store import PolicyStore
@@ -58,13 +64,29 @@ from change_engine.guarded_apply.schema_reconciler import (
     IdempotencyConflictError,
     LockTimeoutError,
     SessionDiscardedError,
+    acquire_scoped_locks,
+    begin_fresh_read_view_checked,
+    compute_canonical_payload_hash,
     execute_single_field_deployment,
+    hold_failed_finalization,
+    release_scoped_locks,
+    set_lock_wait_timeout_checked,
+    settle_apply,
 )
 from change_engine.guarded_apply.workflow_engine import (
     TERMINAL_REJECT_STATE_NAMES,
     execute_workflow_deployment,
 )
 from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
+
+logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
+# ERP-022 #1052 r1 M1: the file every real sites folder holds before its first site (written by the entrypoint)
+_SITES_MARKER = "common_site_config.json"
+# ERP-022 #1052 item 5: the working folder a session changes to is one per process while the engine's binding is one
+# per thread, so the process runs one engine session at a time; a nested session of the same thread takes it again.
+_ENGINE_SESSION_LOCK = threading.RLock()
+_ENGINE_SESSION_WAIT_SECONDS = 30.0
 
 
 COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
@@ -137,6 +159,34 @@ ENGINE_ENV_VAR = "CHANGE_ENGINE_ENV"
 OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
 LOCATION_KINDS = frozenset({"branch", "warehouse", "department"})  # contracts/blueprint.schema.json location.kind
 _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of the site state
+# ERP-022: the config sections every copy has held since the first writer (storage.SiteRecord). Fixed on purpose: a
+# section added later must not join this list, or every older copy would read as damaged. The config holds exactly
+# these and, once a type change was applied, the adapter's own `_typeChangedPointers`; any other key is one this
+# release does not know (a newer release wrote it), so the copy is damaged (contract 5.6.5).
+_COPY_CONFIG_SECTIONS = ("settings", "components", "locations", "entities", "roles", "workflows", "approvals", "reports")
+_COPY_CONFIG_EXTRA = "_typeChangedPointers"
+_COPY_SETTINGS = ("company", "compliance", "i18n")  # engine.SETTINGS: the only keys settings.set writes
+_COPY_RETAINED_STATES = ("quarantined", "disabled")
+# The lists whose elements hold child lists the adapter walks (engine.CHILDREN), by the list's own name.
+_COPY_CHILD_KIND = {"entities": "entity", "workflows": "workflow", "fields": "field"}
+
+
+def _copy_element_ok(list_name: str, element: Any) -> bool:
+    """ERP-022 (#1047 round 3): one element of a config list as the adapter writes it: an object with the key the
+    adapter finds it by (engine._element_key: `value` for an option, else `id` or `order`), and each child list the
+    adapter walks (engine.CHILDREN) a list of such elements. Field `options` are also taken as text, which the engine's
+    own formatting accepts (engine._options_target_str). Other properties are the Blueprint's and are not judged here."""
+    if not isinstance(element, dict) or _element_key(list_name, element) is None:
+        return False
+    kind = _COPY_CHILD_KIND.get(list_name)
+    for key in CHILDREN.get(kind, {}):
+        if key in element and not (isinstance(element[key], list)
+                                   and all(_copy_element_ok(key, child) for child in element[key])):
+            return False
+    if kind == "field" and "options" in element:
+        opts = element["options"]
+        return isinstance(opts, str) or (isinstance(opts, list) and all(_copy_element_ok("options", o) for o in opts))
+    return True
 
 
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
@@ -723,6 +773,270 @@ def unbuilt_definition_reason(step: Any, element: Any = None) -> str | None:
     return None
 
 
+# BPL-033 slice C (Q-961 option 1, both founders 2026-12-24): the one list of settings a step carries that this backend
+# answers "applied" without writing them. `not_written_settings` names each one a step really carries; the engine adapter
+# returns them for the plan (`ChangeEngineAdapter.unwritten_settings`). Plain sentences, no engine name (ADR-0016). English
+# only: the plan carries codes, no texts, so the Arabic sentences belong to the owner screen (S4b).
+NOT_WRITTEN_SETTINGS: dict[str, str] = {
+    "field_rule": "The limits or the calculation set for this field are not written to your business system yet.",
+    "arabic_label": "Only the English name is written to your business system; the Arabic name is kept in the plan only.",
+    "choice_labels": "The choices of this list are written by their values; their names are kept in the plan only.",
+    "entity_details": "This detail of the record type is kept in the plan only; it is not written to your business system yet.",
+    "inline_relations": "The links listed inside this record type are not made by this change.",
+    "report_details": "This detail of the report is kept in the plan only; in your business system the report is a plain list.",
+    "report_filters": "Nothing applies this report's filters yet; the report opens without them.",
+    "location_no_record": "Branches and departments are kept in the plan only; your business system holds no record of them yet.",
+    "warehouse_details": "The warehouse's name, city and parent location are kept in the plan only.",
+    "engine_field_order": "Fields that come with your business system keep their own order on the form; only fields you added move.",
+    "setting_not_written": "This setting is kept in the plan only; it is not written to your business system yet.",
+    "role_scope_withheld": "A role limited to a branch, warehouse or department gets no access to records until such limits are built.",
+    # fix round 1 (M2 of the RULES 42 review on #1118): workflows, roles, options and the kinds with no write
+    "workflow_names": "The names of this workflow and its stages are kept in the plan only; your business system shows their short names.",
+    "workflow_guards": "Your business system does not check the conditions set on this step: anyone allowed to take the step can take it, whatever the record holds.",
+    "workflow_approval": "Your business system does not ask for the approval set on this step: anyone allowed to take the step completes it without that approval.",
+    "workflow_notify": "Your business system tells nobody when this step is taken; the people to tell are kept in the plan only.",
+    "workflow_step_kind": "The kind set for this step is kept in the plan only; it is not written to your business system.",
+    "workflow_locks_editing": "Your business system does not lock the record at this stage as set; who may edit it there is not changed by this setting.",
+    "role_details": "This setting of the role is kept in the plan only; it is not written to your business system.",
+    "role_scope_values": "The places named for this role are not used: it reaches every record of the company, or its own records.",
+    "role_action_not_given": "This right is not given in your business system yet: approving is not built, and a role that has hidden or read-only fields on this record type cannot add or change such records.",
+    "nothing_written": "This change is kept in the plan only; nothing is written to your business system for it.",
+}
+_WRITTEN_SETTINGS = frozenset({("i18n", "/defaultLocale"), ("compliance", "/country")})  # `_sync_settings`
+
+
+def _field_notes(where: str, fld: Any) -> list[tuple[str, str, str]]:
+    if not isinstance(fld, dict):
+        return []
+    notes = [(where, "/" + k, "field_rule") for k in ("min", "max", "computed") if k in fld]
+    labels = fld.get("labels")
+    if isinstance(labels, dict) and labels.get("en") and any(k != "en" and v for k, v in labels.items()):
+        notes.append((where, "/labels/ar", "arabic_label"))
+    if isinstance(fld.get("options"), list) and any(isinstance(o, dict) and o.get("labels") for o in fld["options"]):
+        notes.append((where, "/options", "choice_labels"))
+    return notes
+
+
+def _items(value: Any) -> list[dict[str, Any]]:
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _workflow_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """`_deploy_workflow` writes the states (id, kind) and the transitions (from, to, roles, the English action name);
+    the workflow is named by its id. Everything else a workflow carries is listed here."""
+    notes = [(where, "/labels", "workflow_names")] if defn.get("labels") else []
+    for st in _items(defn.get("states")):
+        at = f"{where}/states/{st.get('id')}"
+        notes += [(at, "/labels", "workflow_names")] if st.get("labels") else []
+        notes += [(at, "/locksEditing", "workflow_locks_editing")] if st.get("locksEditing") is True else []
+    for tr in _items(defn.get("transitions")):
+        at = f"{where}/transitions/{tr.get('id')}"
+        notes += [(at, "/" + k, code) for k, code in (("guards", "workflow_guards"), ("approval", "workflow_approval"),
+                                                       ("notify", "workflow_notify"), ("kind", "workflow_step_kind"))
+                  if tr.get(k)]
+        labels = tr.get("actionLabels")
+        if isinstance(labels, dict) and any(k != "en" and v for k, v in labels.items()):
+            notes.append((at, "/actionLabels/ar", "arabic_label"))
+    return notes
+
+
+def _role_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """`_upsert_role` writes the role (its id) and, by `_role_grants`, the grants of a company or own-records scope:
+    read, delete and export, and create, update, submit and cancel only when nothing is hidden or read-only (RM-018). The
+    right to approve is never given. A role's name, function, home view, admin mark (`isAdmin`) and chat restriction
+    (`canUseChatActions` false) are not written to the engine; other layers may read them from the Blueprint."""
+    notes = [(where, "/" + k, "role_details") for k in ("labels", "function", "homeView") if defn.get(k)]
+    notes += [(where, "/isAdmin", "role_details")] if defn.get("isAdmin") is True else []
+    notes += [(where, "/canUseChatActions", "role_details")] if defn.get("canUseChatActions") is False else []
+    scope = defn.get("scope").get("type") if isinstance(defn.get("scope"), dict) else None
+    if scope not in ("company", "own_records", "assigned_records"):
+        notes.append((where, "/scope", "role_scope_withheld"))  # `_role_grants` withholds every grant of such a role
+        return notes
+    if defn["scope"].get("values"):  # fix round 2, Low 1: a company or own-records role reads no places
+        notes.append((where, "/scope/values", "role_scope_values"))
+    for p in _items(defn.get("permissions")):
+        acts = [a for a in p.get("actions") if isinstance(a, str)] if isinstance(p.get("actions"), list) else []
+        given = rule_flags(acts, masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")), submittable=True)
+        notes += [(where, f"/permissions/{p.get('entity')}/actions/{a}", "role_action_not_given") for a in acts
+                  if not given.get("write" if a == "update" else a)]  # submit and cancel need an engine read as well
+    return notes
+
+
+def not_written_settings(step: Any) -> list[tuple[str, str, str]]:
+    """(element pointer, setting, code of `NOT_WRITTEN_SETTINGS`) for each setting `step` carries that is answered
+    "applied" and not written (README "Still answered applied and not written"). `provenance` is metadata, not a setting.
+    A report's `filters` are listed: nothing applies them (`_deploy_report` writes none)."""
+    if not isinstance(step, dict):
+        return []
+    kind, where = step.get("kind"), str(step.get("pointer") or "")
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    defn = params.get("definition") if isinstance(params.get("definition"), dict) else {}
+    segs = [s.replace("~1", "/").replace("~0", "~") for s in where.split("/")[1:]]
+    notes: list[tuple[str, str, str]] = []
+    if kind in ENGINE_NO_WRITE_KINDS:  # answered applied in dev and test only, refused elsewhere (Eldon's lock on #674)
+        notes.append((where, "", "nothing_written"))
+    elif kind == "option.add" and isinstance(defn.get("labels"), dict) and defn["labels"]:
+        notes.append((where, "/labels", "choice_labels"))
+    elif kind == "workflow.upsert":
+        notes += _workflow_notes(where, defn)
+    elif kind == "role.upsert":
+        notes += _role_notes(where, defn)
+    if kind == "field.add":
+        notes += _field_notes(where, defn)
+    elif kind == "relation.add":
+        notes += [n for n in _field_notes(where, defn) if n[2] == "arabic_label"]
+    elif kind == "entity.add":
+        notes += [(where, "/" + k, "entity_details") for k in ("kind", "labels", "pluralLabels", "numbering", "components",
+                                                                "workflow") if k in defn]
+        if defn.get("relations") and is_contract_mapped_entity(_step_entity_id(step)):
+            notes.append((where, "/relations", "inline_relations"))
+        for fld in defn.get("fields") if isinstance(defn.get("fields"), list) else []:
+            if isinstance(fld, dict):
+                notes += _field_notes(f"{where}/fields/{fld.get('id')}", fld)
+    elif kind in ("field.set_property", "relation.set_property"):
+        prop, after = params.get("property"), params.get("after")
+        if prop == "/labels":
+            notes += [n for n in _field_notes(where, {"labels": after}) if n[2] == "arabic_label"]
+        elif prop == "/options":
+            notes += _field_notes(where, {"options": after})
+    elif kind == "report.upsert":
+        notes += [(where, "/" + k, "report_details") for k in ("kind", "labels", "schedule") if defn.get(k)]
+        if defn.get("filters"):
+            notes.append((where, "/filters", "report_filters"))
+        if isinstance(defn.get("metrics"), list) and defn["metrics"]:
+            notes.append((where, "/metrics/ref", "report_details"))  # only `groupBy` is written (the report's columns)
+            if any(isinstance(m, dict) and m.get("display") for m in defn["metrics"]):
+                notes.append((where, "/metrics/display", "report_details"))
+    elif kind in ("location.upsert", "location.disable"):
+        if defn.get("kind") in ("branch", "department"):
+            notes.append((where, "/kind", "location_no_record"))
+        elif kind == "location.upsert" and defn.get("kind") == "warehouse":
+            notes += [(where, "/" + k, "warehouse_details") for k in ("labels", "city", "parent") if k in defn]
+    elif kind == "field.reorder" and len(segs) > 1 and is_contract_mapped_entity(segs[1]):
+        notes.append((where, "/order", "engine_field_order"))  # #985 item 29: a type that has fields of its own
+    elif kind == "settings.set" and (segs[0] if segs else "", params.get("property")) not in _WRITTEN_SETTINGS:
+        notes.append((where, str(params.get("property") or ""), "setting_not_written"))
+    return notes
+
+
+def visibility_gaps(config: Any) -> set[tuple[str, str, str]]:
+    """BPL-033 slice C (Q-961 option 1): (role, entity, field) for each Blueprint role that would read a field outside
+    the field's `visibleToRoles` (empty or absent means every reader, so nothing to enforce). On the engine the one thing
+    that keeps a field from a role is that role's own grant: its `hiddenFields` lays the field on a permission level the
+    role does not read (`_grant_table`, role.upsert; a grant whose hidden field cannot be masked is withheld), and a
+    caller's reads run as the caller's own engine user (`_execute_as_caller`). `readOnlyFields` does not hide. Our Tool
+    API strips such a field from tool results (services/operate/toolapi/generate.py `field_access`), but the record path
+    through this adapter does not pass there. So the rule is enforced when every role that reads the entity and is not in
+    the list hides the field. Fail closed: a field of an entity held as a child (`kind` child, or a child-table relation's
+    target) is a gap for every role outside the list that reads it or an entity holding it (`_hidden_tables`: a reader of
+    the parent reads it), hidden or not, and always a gap of role "*" (fix round 1, Low 5: this backend writes no child
+    table, so a holder named in the Blueprint proves nothing); "*" blocks the field and entity steps but no role step. A
+    rule that is not a list of role ids (the schema forbids it; a role named twice is a list of ids: fix round 2, Low 2)
+    is a gap of "*" too, and only its role ids count as
+    allowed (fix round 1, Low 1: refused, never a retryable error). A role whose grant is withheld (its scope, or a hidden
+    field the engine cannot keep from it) still counts as a reader (fail closed); `read_widens` judges a step that would
+    give such a role its first real read. A grant is matched to an entity by the engine's type name (`entity_to_doctype`,
+    N1 of #1118): a grant on `widget_` reads the fields of `widget`, one engine type."""
+    cfg = config if isinstance(config, dict) else {}
+    entities = [e for e in cfg.get("entities") or [] if isinstance(e, dict)]
+    roles = [r for r in cfg.get("roles") or [] if isinstance(r, dict)]
+    holders: dict[Any, set[Any]] = {}
+    for e in entities:
+        for r in e.get("relations") or []:
+            if isinstance(r, dict) and r.get("kind") == "child_table":
+                holders.setdefault(r.get("target"), set()).add(e.get("id"))
+    children = {e.get("id") for e in entities if e.get("kind") == "child"} | set(holders)
+
+    def held_by(eid: Any) -> set[Any]:  # the entity and every entity that holds it, up the child-table relations
+        seen, todo = {eid}, [eid]
+        while todo:
+            for up in holders.get(todo.pop(), set()) - seen:
+                seen.add(up)
+                todo.append(up)
+        return seen
+
+    def engine_type(eid: Any) -> str | None:
+        return entity_to_doctype(eid) if isinstance(eid, str) and eid else None
+
+    gaps: set[tuple[str, str, str]] = set()
+    for ent in entities:
+        own_type = engine_type(ent.get("id"))
+        for fld in ent.get("fields") or []:
+            vis = fld.get("visibleToRoles") if isinstance(fld, dict) else None
+            if not vis:
+                continue
+            allowed = {r for r in vis if isinstance(r, str)} if isinstance(vis, list) else set()
+            if ent.get("id") in children or not (isinstance(vis, list) and all(isinstance(r, str) for r in vis)):
+                gaps.add(("*", str(ent.get("id")), str(fld.get("id"))))
+            for role in roles:
+                if role.get("id") in allowed:
+                    continue
+                perms = [p for p in role.get("permissions") or [] if isinstance(p, dict)
+                         and (p.get("entity") == ent.get("id") or (own_type and engine_type(p.get("entity")) == own_type))]
+                hides = [isinstance(p.get("hiddenFields"), list) and fld.get("id") in p["hiddenFields"] for p in perms]
+                if ent.get("id") in children:
+                    reads = {engine_type(p.get("entity")) for p in role.get("permissions") or [] if isinstance(p, dict)}
+                    if (reads - {None}) & {engine_type(e) for e in held_by(ent.get("id"))}:
+                        gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
+                elif not all(hides):
+                    gaps.add((str(role.get("id")), str(ent.get("id")), str(fld.get("id"))))
+    return gaps
+
+
+_RETRY_CODES = frozenset({"engine_unavailable", "timeout", "concurrent_change", "site_not_ready"})  # engine RETRYABLE
+_REACH = {"own_records": 1, "company": 2}  # `_role_grants`: every other scope withholds every grant (reach 0)
+_OPENING_ACTIONS = ("read", "create", "update", "delete", "export")  # what reads, writes or carries a field away
+
+
+def read_widens(before: Any, after: Any, config: Any, entities: set[str]) -> bool:
+    """Fix round 1 (M1 of the RULES 42 review on #1118): True when the role definition `after` may give the role a read
+    of a record field that `before` (the role as the site holds it) withheld or kept narrower; judged on what the step
+    gives, not on who `visibility_gaps` counts as a reader. It widens when its scope reaches further (a branch, warehouse,
+    department or missing scope reads nothing, own records some, the company all), when a (entity, hidden field) pair
+    goes away (a hidden field the engine cannot keep from the role withholds its grant, and one held in a table field
+    withholds every grant that embeds that table: `_role_grants`), when a grant on one of `entities` (the entities whose
+    fields the role reads outside their rule) or on an entity holding one of them gains `read`, `create`, `update`,
+    `delete` or `export` (slice F, Low 1 of #1118: on an older site a role that reads such a field gets no write or
+    export of it either; compared by the engine's type name, so `widget_` is `widget`), or when a grant on a
+    child entity goes away (a grant on a table type withholds the grants that embed it). Adding hidden fields, taking
+    actions away, narrowing the scope and a grant on an unrelated entity give nothing. Not a dict: nothing is known, so
+    it widens (fail closed)."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return True
+    cfg = config if isinstance(config, dict) else {}
+    ents = [e for e in cfg.get("entities") or [] if isinstance(e, dict)]
+    holders = [(str(e.get("id")), str(r.get("target"))) for e in ents for r in _items(e.get("relations"))
+               if r.get("kind") == "child_table"]
+    children = {str(e.get("id")) for e in ents if e.get("kind") == "child"} | {child for _, child in holders}
+    relevant, todo = set(entities), list(entities)
+    while todo:  # every entity that holds one of them, up the child-table relations
+        child = todo.pop()
+        for up in {h for h, c in holders if c == child} - relevant:
+            relevant.add(up)
+            todo.append(up)
+
+    def reach(r: dict[str, Any]) -> int:
+        return _REACH.get(r.get("scope").get("type") if isinstance(r.get("scope"), dict) else None, 0)
+
+    def hidden(r: dict[str, Any]) -> set[tuple[str, str]]:
+        return {(str(p.get("entity")), str(h)) for p in _items(r.get("permissions"))
+                for h in (p.get("hiddenFields") if isinstance(p.get("hiddenFields"), list) else [])}
+
+    def engine_type(entity: Any) -> str:
+        return entity_to_doctype(entity) if isinstance(entity, str) and entity else str(entity)
+
+    def opening(r: dict[str, Any]) -> set[tuple[str, str]]:  # slice F (Low 1 of #1118): what the role may do, by type
+        return {(engine_type(p.get("entity")), a) for p in _items(r.get("permissions"))
+                for a in (p.get("actions") if isinstance(p.get("actions"), list) else []) if a in _OPENING_ACTIONS}
+
+    def granted(r: dict[str, Any]) -> set[str]:
+        return {str(p.get("entity")) for p in _items(r.get("permissions"))}
+
+    return (reach(after) > reach(before) or not hidden(before) <= hidden(after)
+            or bool({t for t, _ in opening(after) - opening(before)} & {engine_type(e) for e in relevant})
+            or bool((granted(before) - granted(after)) & children))
+
+
 # ERP-030 (ADR-0135): a new document discount comes off the amount before VAT only. The engine writes its old default,
 # "Grand Total", on every document, discounted or not, so taking that option away would refuse credit notes, drafts and
 # orders that already exist. The option stays; the default changes, and a stored site rule refuses a real discount on
@@ -926,7 +1240,9 @@ class FrappeRuntimeBackend:
         self._frappe_factory = frappe_factory
         self._actor_roles = list(actor_roles) if actor_roles is not None else list(GOVERNANCE_ACTOR_ROLES)
         self._auto_create_sites = auto_create_sites
-        self._sites_path = sites_path
+        # ERP-022 #1052 Eldon 7: made absolute once, here, so a session inside a session (after the outer one changed
+        # the working folder to it) looks in the same folder. None and "" stay as they are (no folder given).
+        self._sites_path = os.path.abspath(sites_path) if sites_path else sites_path
 
     def _next_id(self, prefix: str) -> str:
         """A deployment id that never repeats, across objects and restarts: the audit table's primary key is the id
@@ -957,10 +1273,12 @@ class FrappeRuntimeBackend:
 
     @contextlib.contextmanager
     def _site_session(self, tenant_id: str, create_if_missing: bool = False) -> Iterator[tuple[Any, str]]:
-        import os
-
         site_name = self.site_resolver.resolve(tenant_id)
         f = self._acquire_frappe()
+        if hasattr(f, "init") and not hasattr(f, "ensure_site"):  # the real engine (the simulator has ensure_site)
+            with self._engine_site_session(f, site_name) as pair:
+                yield pair
+            return
 
         prev_site = self._safe_attr(f, "local", "site")
         prev_user = self._safe_attr(f, "session", "user")
@@ -993,6 +1311,8 @@ class FrappeRuntimeBackend:
                         f.connect()
                 switched = True
 
+            if hasattr(f, "init") and self._safe_attr(f, "local", "site") != site_name:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
             if self._safe_attr(f, "db", "sql") is None:
                 raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
 
@@ -1001,11 +1321,18 @@ class FrappeRuntimeBackend:
         except FrappeBackendError:
             raise
         except Exception as exc:
-            raise FrappeBackendError(
+            err = FrappeBackendError(
                 "engine_unavailable",
                 stage="execute" if yielded else "acquire",
                 side_effect_free=not yielded,
-            ) from exc
+            )
+            # ERP-022: only the simulator's own "this site does not exist" (a site it never made; it has no folders)
+            # is told apart; no detail goes into the response. On the real engine a folder without its file is a
+            # refusal (`_engine_site_session_once`). Not limited to before the yield for the simulator: a failed
+            # init leaves it bound to that site, and its next session meets the missing site in the first query.
+            missing = getattr(f, "IncorrectSitePath", None)
+            err.site_missing = isinstance(missing, type) and isinstance(exc, missing)
+            raise err from exc
         finally:
             if switched:
                 try:
@@ -1027,6 +1354,194 @@ class FrappeRuntimeBackend:
                     os.chdir(prev_cwd)
                 except Exception:
                     pass
+
+    @contextlib.contextmanager
+    def _engine_site_session(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """One engine session at a time per process (#1052 item 5); waiting too long is a retryable refusal."""
+        if not _ENGINE_SESSION_LOCK.acquire(timeout=_ENGINE_SESSION_WAIT_SECONDS):
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            with self._engine_site_session_once(f, site_name) as pair:
+                yield pair
+        finally:
+            _ENGINE_SESSION_LOCK.release()
+
+    @contextlib.contextmanager
+    def _engine_site_session_once(self, f: Any, site_name: str) -> Iterator[tuple[Any, str]]:
+        """ERP-022, ADR-0157: one session on the real engine, which serves one site per process at a time.
+
+        The engine's `init` returns at once when the process is already initialised, and `connect(site)` only calls it,
+        so asking for site B in a process bound to A would run in A's database. Hence: a process another caller bound to
+        a different site is refused, never unbound (`destroy()` would close that caller's connection and drop its open
+        transaction); a process bound to this site is reused and not unbound, but it shares that caller's transaction (a
+        commit inside the block, such as `persist_site_state`'s, also commits the caller's open work, and a block that
+        fails leaves its writes in that transaction); an unbound one (or one left half-bound by a failed init) is cleared,
+        bound here and unbound again on every exit, so sessions for A and then B work, and a block that wrote without
+        committing is rolled back by that unbind. Before the yield three names must agree: the asked site's own
+        `db_name`, read fresh from its `site_config.json` and never from the binding being checked (a failed forced
+        `init` leaves the new site's name with the old site's config and connection), the bound config's `db_name`, and
+        the connected database; the query also opens the engine's lazy connection, so a lost connection is a refusal."""
+        bound = bool(self._safe_attr(f, "local", "initialised"))
+        if bound and self._safe_attr(f, "local", "site") != site_name:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        prev_cwd = os.getcwd()
+        sites_dir = os.path.abspath(self._sites_path or prev_cwd)  # the engine's own default is the working folder
+        changed_cwd = owned = yielded = False
+        try:
+            if self._sites_path and os.path.isdir(self._sites_path) and os.path.abspath(prev_cwd) != os.path.abspath(self._sites_path):
+                os.chdir(self._sites_path)
+                changed_cwd = True
+            if not bound:
+                owned = True
+                self._unbind(f)
+                if self._sites_path:
+                    f.init(site=site_name, sites_path=".")
+                else:
+                    f.init(site=site_name)
+                f.connect(site=site_name)
+            expected = self._site_db_name(sites_dir, site_name)
+            if expected is None:  # #1052 r1 L1: say why when the folder or its file is the reason (no name, no path)
+                self._log_site_folder_refusal(self._site_folder_state(sites_dir, site_name))
+            db_name = self._safe_attr(f, "local", "conf", "db_name")
+            if (expected is None or db_name != expected or self._safe_attr(f, "local", "site") != site_name
+                    or self._safe_attr(f, "db", "sql") is None):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            rows = f.db.sql("SELECT DATABASE()")
+            row = rows[0] if rows else None
+            connected = (next(iter(row.values()), None) if isinstance(row, dict) else row[0]) if row else None
+            if connected != expected:
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            yielded = True
+            yield f, site_name
+        except FrappeBackendError:
+            raise
+        except Exception as exc:
+            err = FrappeBackendError(
+                "engine_unavailable", stage="execute" if yielded else "acquire", side_effect_free=not yielded
+            )
+            missing = getattr(f, "IncorrectSitePath", None)
+            # ERP-022 #1047/#1052 Eldon 8, r1 M1: the engine says "does not exist" for a site folder without its
+            # site_config.json too (half a restore), and for every site when the sites folder is gone or empty (a volume
+            # not mounted); only a site whose folder is not in a sites folder that holds its marker is "not found".
+            if not yielded and isinstance(missing, type) and isinstance(exc, missing):
+                state = self._site_folder_state(sites_dir, site_name)
+                err.site_missing = state == "absent"
+                self._log_site_folder_refusal(state)
+            else:
+                err.site_missing = False
+            raise err from exc
+        finally:
+            if owned:
+                self._unbind(f)
+            if changed_cwd:
+                try:
+                    os.chdir(prev_cwd)
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _site_dir(sites_dir: str, site_name: str) -> str | None:
+        """The site's folder under `sites_dir`, or None when the name is not one plain folder name inside it (empty,
+        ".", "..", a separator or NUL)."""
+        if not site_name or site_name in (".", "..") or "\0" in site_name or os.sep in site_name or (
+                os.altsep and os.altsep in site_name):
+            return None
+        return os.path.join(sites_dir, site_name)
+
+    @classmethod
+    def _site_folder_state(cls, sites_dir: str, site_name: str) -> str:
+        """Where the site's folder stands (ERP-022 Eldon 8, #1052 r1 M1 and L1):
+        - "absent": the sites folder is there and the site's folder is not in it. "There" means the sites folder holds
+          a regular `common_site_config.json`, which the engine container's entrypoint writes before anything else
+          (`infra/dev/docker/entrypoint.sh`), so before any site is made; an empty folder is what a volume that is not
+          mounted looks like. Limit: the entrypoint also writes it into a wrong but empty volume, which no file inside
+          the folder can tell from a real first setup (open: it needs a durable list of live tenants outside the sites folder).
+        - "sites_unusable": the sites folder is missing, no folder, cannot be opened, or has no such marker.
+        - "no_file": the site's folder (or a link in its place) is there without its `site_config.json`.
+        - "present": folder and file are there; "unknown": a bad name or any other failure to look.
+        Only "absent" may read as "not found"; every other answer is a refusal. Both look-ups go through one open
+        handle on the sites folder, so a mount between them cannot mix two folders. The marker is only looked at,
+        never opened: it holds the Redis password."""
+        if cls._site_dir(sites_dir, site_name) is None:
+            return "unknown"
+        try:
+            fd = os.open(sites_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        except Exception:
+            return "sites_unusable"
+        try:
+            try:
+                if not stat.S_ISREG(os.stat(_SITES_MARKER, dir_fd=fd).st_mode):
+                    return "sites_unusable"
+            except Exception:
+                return "sites_unusable"
+            try:
+                os.lstat(site_name, dir_fd=fd)
+            except FileNotFoundError:
+                return "absent"
+            except Exception:
+                return "unknown"
+            try:
+                os.stat(os.path.join(site_name, "site_config.json"), dir_fd=fd)
+            except FileNotFoundError:
+                return "no_file"
+            except Exception:
+                return "unknown"
+            return "present"
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _log_site_folder_refusal(state: str) -> None:
+        """One internal log line per refusal the folder explains (#1052 r1 L1). No tenant, site, path or error text:
+        the engine's own message names the site."""
+        if state == "sites_unusable":
+            _LOGGER.error("engine unavailable: the sites folder is missing, not a folder, cannot be opened or holds no "
+                          "common_site_config.json (a volume not mounted?); this call is refused and nothing is taken as "
+                          "new, while a site whose own settings file can still be read is still served (run book "
+                          "adapter-recovery-required, case: sites folder unavailable)")
+        elif state == "no_file":
+            _LOGGER.error("engine refused: a site folder is there without its site_config.json (part-made or half "
+                          "restored); it is not taken as new (run book adapter-recovery-required, case: site folder "
+                          "without its settings file)")
+        elif state == "unknown":
+            _LOGGER.error("engine refused: could not tell whether the site folder exists; it is not taken as new")
+
+    @classmethod
+    def _site_db_name(cls, sites_dir: str, site_name: str) -> str | None:
+        """ERP-022 #1052 M1: the `db_name` in the site's own `site_config.json` under `sites_dir`, read fresh; None when
+        the name is not one folder inside `sites_dir`, or the file is missing, unreadable, not an object or has no name.
+        Nothing from the file leaves this function but the name: the caller raises outside any `except`, so no parse
+        error (which carries the file's text, password included) is chained to the refusal."""
+        path = cls._site_dir(sites_dir, site_name)
+        if path is None:
+            return None
+        try:
+            with open(os.path.join(path, "site_config.json"), encoding="utf-8") as fh:
+                config = json.load(fh)
+        except Exception:
+            return None
+        name = config.get("db_name") if isinstance(config, dict) else None
+        return name if isinstance(name, str) and name else None
+
+    @staticmethod
+    def _unbind(f: Any) -> None:
+        """The engine's own `destroy()` (frappe 15.131.0 `frappe/__init__.py:434`: close the connection, release the
+        binding). It closes before it releases, so when the close fails the binding is released here; if that fails too,
+        the process stays bound to this site and every session for another site is refused. Either failure is logged
+        internally with the error's class only (no site, no message, no config)."""
+        try:
+            f.destroy()
+        except Exception as exc:
+            release = getattr(getattr(f, "local", None), "__release_local__", None)
+            try:
+                if not callable(release):
+                    raise RuntimeError("no release")
+                release()
+                _LOGGER.warning("engine session clean-up: close failed (%s); connection dropped unclosed, binding released",
+                                type(exc).__name__)
+            except Exception as exc2:
+                _LOGGER.error("engine session clean-up: close and release failed (%s, %s); the process stays bound to "
+                              "its site and other sites are refused until restart", type(exc).__name__, type(exc2).__name__)
 
     def _deployment_adapter(self, f: Any) -> FrappeDeploymentAdapter:
         # Offline mode is the explicit constructor flag only (simulated runtime, no real DDL);
@@ -1067,11 +1582,42 @@ class FrappeRuntimeBackend:
         self._deployment_adapter(f)._ensure_audit_table()
 
     # ------------------------------------------------------------------ lifecycle & health
+    @contextlib.contextmanager
+    def _provision_lock(self, f: Any, site_name: str) -> Iterator[None]:
+        """ERP-022 #1052 L-e: one provisioning per site at a time (a named lock on the session's connection, kept across
+        its commits), so a second run waits, then finds the first run's copy and goes on only if it says the same."""
+        dep = self._deployment_adapter(f)
+        key = f"ce:provision:{hashlib.sha256(site_name.encode()).hexdigest()[:24]}"
+        if dep.acquire_advisory_lock(key, wait_seconds=10) != 1:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+        try:
+            yield
+        finally:
+            dep.release_advisory_lock(key)
+
     def provision_tenant_site(self, tenant_id: str, params: dict[str, Any], site_state: dict[str, Any]) -> None:
-        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name):
+        with self._site_session(tenant_id, create_if_missing=True) as (f, _site_name), self._provision_lock(f, _site_name):
             f.db.sql("SELECT 1")
-            self._ensure_audit_table(f)
             self._ensure_state_table(f)
+            # ERP-022 #1052 item 8: a database holding another tenant's copy is not this tenant's (a site config copied
+            # from another site): refuse before any default or copy is written. The other tenant is never named.
+            if f.db.sql(f"SELECT 1 FROM `{_STATE_TABLE}` WHERE tenant_id <> %s LIMIT 1", (tenant_id,)):
+                _LOGGER.error("provisioning refused: the site's database holds another tenant's state copy "
+                              "(run book adapter-recovery-required, case: another tenant's copy)")
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            # ERP-022 (#1047 review L1): a site that already holds a state copy is not new, whatever the read before said
+            # (a site folder unreadable then, a restore): refuse before any write; a retry reads the copy. Only a copy
+            # that says what this run would write (a re-run on a fresh site) goes on, and then only the ERP-030 rule is
+            # applied again: never the defaults, never the copy.
+            rows = f.db.sql(f"SELECT * FROM `{_STATE_TABLE}` WHERE tenant_id = %s", (tenant_id,), as_dict=True)
+            if rows and not self._same_site_state(rows[0], site_state, tenant_id):
+                raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True)
+            self._ensure_audit_table(f)
+            if rows:
+                apply_sales_discount_rule(f, _site_name)
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+                return
 
             # Apply ADR-0033, Q-23, and E0-7 #4 safe defaults when ERPNext settings DocTypes exist
             pack = str(params.get("countryPack", "sa")).lower()
@@ -1114,18 +1660,35 @@ class FrappeRuntimeBackend:
             if hasattr(f.db, "commit"):
                 f.db.commit()
 
-            self.persist_site_state(tenant_id, site_state)
+            self.persist_site_state(tenant_id, site_state, insert_only=True)
 
-    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any]) -> bool:
+    def _same_site_state(self, row: Any, site_state: dict[str, Any], tenant_id: str | None = None) -> bool:
+        try:
+            have = self._site_state_from_row(row, tenant_id)
+        except Exception:
+            return False
+        keys = ("state", "site_class", "engine_target", "blueprint_id", "country_pack", "applied", "applied_ids",
+                "history", "sync_version", "config", "retained")
+        return all(json.dumps(have[k], sort_keys=True, default=sorted) == json.dumps(site_state[k], sort_keys=True,
+                                                                                    default=sorted) for k in keys)
+
+    def persist_site_state(self, tenant_id: str, site_state: dict[str, Any], *, insert_only: bool = False) -> bool:
         """Write the tenant-database copy of the site state; the operation store stays the source of truth (BPL-033).
 
         `write_token` tags the write. With an `expect_token` key the write is a compare-and-set: it replaces the copy only
         while the copy still carries that token (None: a copy with no token, or no copy at all); otherwise it changes
         nothing and returns False, so a writer that was overtaken cannot put an older state over a newer one. Without
-        `expect_token` the write is unconditional: provisioning, and the operation that still holds the site lock."""
+        `expect_token` the write is unconditional: the operation that still holds the site lock. `insert_only`
+        (provisioning) never replaces a copy: an existing row is a refusal, and a row made in between fails the insert."""
         with self._site_session(tenant_id) as (f, _):
             self._ensure_state_table(f)
-            if "expect_token" in site_state:
+            if insert_only:
+                if f.db.sql(f"SELECT tenant_id FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,)):
+                    if hasattr(f.db, "commit"):
+                        f.db.commit()  # release the row lock
+                    # provisioning committed its settings before this write: not side-effect free
+                    raise FrappeBackendError("engine_unavailable", stage="execute")
+            elif "expect_token" in site_state:
                 # the row lock lasts until the commit below, so the check and the write are one step for other writers
                 rows = f.db.sql(
                     f"SELECT write_token FROM `{_STATE_TABLE}` WHERE tenant_id = %s FOR UPDATE", (tenant_id,), as_dict=True
@@ -1145,6 +1708,7 @@ class FrappeRuntimeBackend:
                     country_pack, applied_json, applied_ids_json, history_json,
                     sync_version, config_json, retained_json, write_token
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """ + ("" if insert_only else """
                 ON DUPLICATE KEY UPDATE
                     state = VALUES(state),
                     site_class = VALUES(site_class),
@@ -1158,7 +1722,7 @@ class FrappeRuntimeBackend:
                     config_json = VALUES(config_json),
                     retained_json = VALUES(retained_json),
                     write_token = VALUES(write_token)
-                """,
+                """),
                 (
                     tenant_id,
                     site_state["state"],
@@ -1194,11 +1758,37 @@ class FrappeRuntimeBackend:
                     (tenant_id,),
                     as_dict=True,
                 )
-        except Exception:
-            return None
+        except FrappeBackendError as exc:
+            # ERP-022: only a site that does not exist (on the real engine: its folder is not there; a folder without its
+            # site_config.json is a refusal, Eldon 8) is "no state" (a new tenant's site may not exist yet). A missing
+            # table is made above and a missing row gives no rows. Any other failure is a refusal that can be retried:
+            # read as "new", provision_site would write defaults and the state copy over an existing site.
+            if getattr(exc, "site_missing", False):
+                return None
+            if exc.code != "engine_unavailable":
+                raise
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="acquire", side_effect_free=True) from exc
         if not rows:
             return None
-        row = rows[0]
+        try:
+            return self._site_state_from_row(rows[0], tenant_id)
+        except Exception as exc:
+            # a copy that cannot be read is never taken for no copy; a retry would read the same bytes, so it is not
+            # retryable: the site is blocked until a person repairs the copy, or the recovery sweep rewrites it from an
+            # operation-store row when there is one (contract 6: recovery_required, "no")
+            err = FrappeBackendError("recovery_required", stage="acquire", side_effect_free=True)
+            # #1047 round 2: the row's own token, so the recovery sweep can rewrite it from the store as a compare-and-set
+            row = rows[0]
+            err.damaged_copy_token = row.get("write_token") if isinstance(row, dict) else (row[12] if len(row) > 12 else None)
+            raise err from exc
+
+    @staticmethod
+    def _site_state_from_row(row: Any, tenant_id: str | None = None) -> dict[str, Any]:
+        """The copy as the engine hydrates it. ERP-022: a copy that parses but holds what `persist_site_state` never writes
+        raises like one that does not parse (damaged, never hydrated). Only SQL NULL in applied_json is "nothing applied";
+        `tenant_id`, when given, must be the row's own, exactly."""
         if not isinstance(row, dict):
             keys = (
                 "tenant_id",
@@ -1216,7 +1806,7 @@ class FrappeRuntimeBackend:
                 "write_token",
             )
             row = dict(zip(keys, row))
-        return {
+        snap = {
             "tenant_id": row["tenant_id"],
             "state": row["state"],
             "site_class": row["site_class"],
@@ -1224,13 +1814,64 @@ class FrappeRuntimeBackend:
             "blueprint_id": row["blueprint_id"],
             "country_pack": row["country_pack"],
             "applied": json.loads(row["applied_json"]) if row.get("applied_json") else None,
-            "applied_ids": set(json.loads(row["applied_ids_json"])),
+            "applied_ids": json.loads(row["applied_ids_json"]),
             "history": json.loads(row["history_json"]),
-            "sync_version": int(row["sync_version"]),
+            "sync_version": row["sync_version"],
             "config": json.loads(row["config_json"]),
             "retained": json.loads(row["retained_json"]),
             "write_token": row.get("write_token"),
         }
+
+        def text(v: Any) -> bool:
+            return isinstance(v, str) and v != ""
+
+        def applied(v: Any) -> bool:  # what apply and rollback write: exactly {"artifactId", "revision": a revisionRef}
+            return (isinstance(v, dict) and set(v) == {"artifactId", "revision"} and text(v["artifactId"])
+                    and is_revision_ref(v["revision"]))
+
+        def config(c: Any) -> bool:  # the sections of storage.SiteRecord with the kinds the adapter walks; no other key
+            if not (isinstance(c, dict) and set(_COPY_CONFIG_SECTIONS) <= set(c)
+                    and set(c) <= {*_COPY_CONFIG_SECTIONS, _COPY_CONFIG_EXTRA}):
+                return False
+            settings, extra = c["settings"], c.get(_COPY_CONFIG_EXTRA, [])
+            return (isinstance(settings, dict) and set(settings) <= set(_COPY_SETTINGS)
+                    and all(isinstance(doc, dict) for doc in settings.values())
+                    and all(isinstance(c[k], list) and all(_copy_element_ok(k, e) for e in c[k])
+                            for k in _COPY_CONFIG_SECTIONS if k != "settings")
+                    and isinstance(extra, list) and all(text(p) for p in extra))
+
+        def held(pointer: Any, v: Any) -> bool:  # one retained element, as a quarantine or a disable writes it
+            index = v.get("index") if isinstance(v, dict) else None
+            segs = _segs(pointer) if text(pointer) and pointer.startswith("/") else []
+            defn = v.get("definition") if isinstance(v, dict) else None
+            # the element was popped from its list by its key, the pointer's last segment (any of the three key names
+            # may match, as keys were read before BPL-050 made `value` an option's key)
+            keys = {str(defn[k]) for k in ("id", "order", "value") if isinstance(defn, dict) and defn.get(k) is not None}
+            return (len(segs) >= 2 and isinstance(v, dict)
+                    and set(v) == {"state", "definition", "index"} and v["state"] in _COPY_RETAINED_STATES
+                    and _copy_element_ok(segs[-2], defn) and segs[-1] in keys
+                    and isinstance(index, int) and not isinstance(index, bool) and index >= 0)
+
+        target, version, ids = snap["engine_target"], snap["sync_version"], snap["applied_ids"]
+        if not (
+            text(snap["tenant_id"]) and (tenant_id is None or snap["tenant_id"] == tenant_id)
+            and text(snap["state"]) and snap["state"] in SITE_STATES
+            and text(snap["site_class"]) and snap["site_class"] in ELIGIBLE_LEVELS
+            and isinstance(target, dict) and set(target) == {"adapter", "versionSet"}
+            and text(target["adapter"]) and target["adapter"] in ACCEPTED_ADAPTER_IDS and text(target["versionSet"])
+            and text(snap["blueprint_id"]) and text(snap["country_pack"])
+            and (row.get("applied_json") is None or applied(snap["applied"]))
+            and isinstance(ids, list) and all(text(i) for i in ids) and len(set(ids)) == len(ids)  # written as a set
+            and isinstance(snap["history"], list) and all(applied(h) for h in snap["history"])
+            and snap["applied"] == (snap["history"][-1] if snap["history"] else None)  # apply appends, rollback pops
+            and {h["artifactId"] for h in snap["history"]} <= set(ids)  # each apply adds its id; nothing removes one
+            and isinstance(version, int) and not isinstance(version, bool) and version >= 0
+            and config(snap["config"])
+            and isinstance(snap["retained"], dict) and all(held(p, v) for p, v in snap["retained"].items())
+        ):
+            raise ValueError("the site state copy holds a value the adapter never writes")
+        snap["applied_ids"] = set(snap["applied_ids"])
+        return snap
 
     def check_health(self, tenant_id: str, site_state_value: str | None = None) -> list[dict[str, str]]:
         if tenant_id == "platform":
@@ -1309,6 +1950,8 @@ class FrappeRuntimeBackend:
             if dep.is_target_in_recovery_required(tenant_id, doctype):
                 return ("blocked", "recovery_required")
             if getattr(f.db, "table_exists", None) and f.db.table_exists(doctype):
+                if defn.get("visibleToRoles") and self._native_unmaskable(f.get_meta(doctype), entity_id, str(defn.get("id"))):
+                    return ("blocked", "unsupported_value_type")
                 plan = dep.inspect_ddl_plan(doctype, frappe_field_def)
                 is_approved = plan.inspectable and plan.is_approved_additive_only
                 if (
@@ -1324,6 +1967,23 @@ class FrappeRuntimeBackend:
                     reason = "unique_or_index" if (defn.get("unique") or defn.get("indexed")) else "storage_not_additive"
                     return ("gated", reason)
         return None
+
+    @staticmethod
+    def _native_unmaskable(meta: Any, entity: str, field_id: str) -> bool:
+        """Fix round 1 (L4): True when a field with a `visibleToRoles` rule would share its data with a native field of
+        the type that sits on level 0 (its own name, or the contract's native field), or one the contract keeps on
+        another record. `_hidden_fields` never moves a native field, so every grant that hides such a field is withheld
+        whole, and while the field is put aside every role outside the rule loses its access to the type. A first-time
+        `field.add` of it is refused at plan (`inspect_step_plan`); a restore, an `entity.add` and a site that already
+        holds one are not (README, N4)."""
+        names = {getattr(d, "fieldname", None) for d in meta.fields}
+        natives = {field_id} & names
+        if (entity, field_id) in CONTRACT_NATIVE_FIELDS:
+            contract = CONTRACT_NATIVE_FIELDS[(entity, field_id)]
+            if contract is None or contract not in names:
+                return True
+            natives.add(contract)
+        return any(int(getattr(meta.get_field(n), "permlevel", 0) or 0) < 1 for n in natives)
 
     def _to_frappe_field_def(self, doctype: str, fieldname: str, defn: dict[str, Any]) -> dict[str, Any]:
         bp_type = defn.get("type", "string")
@@ -1430,11 +2090,14 @@ class FrappeRuntimeBackend:
 
     def legacy_report_refusal(self, tenant_id: str, step: dict[str, Any], legacy: dict[str, Any]) -> str | None:
         """BPL-033 slice 3: the plan's read of whether the report this step's pointer names is on the engine exactly as the
-        old code left the record's no-entity definition `legacy` (`legacy_report_refusal`, read-only); None when it is.
+        old code left the record's no-entity definition `legacy`, and ours (`_legacy_refusal`, read-only); None when it is.
         The engine adapter asks it before it lets a `report.upsert` with an entity replace that report in place; the write
         asks it again under the report engine's locks (`_deploy_report`)."""
         with self._site_session(tenant_id) as (f, _):
-            return legacy_report_refusal(self._read_report(f, self._step_report_id(step)), legacy)
+            rep_id, dep = self._step_report_id(step), self._deployment_adapter(f)
+            reason = self._legacy_refusal(f, dep, tenant_id, rep_id, self._read_report(f, rep_id), legacy)
+            # slice E (L1 of #1128): then the hold on the type the fix writes on, as for any report step
+            return reason or ("recovery_required" if self._report_type_held(f, dep, tenant_id, step) else None)
 
     @staticmethod
     def _step_report_id(step: dict[str, Any]) -> str:
@@ -1459,8 +2122,10 @@ class FrappeRuntimeBackend:
     def _report_ours(self, f: Any, tenant_id: str, row: dict[str, Any]) -> bool:
         """BPL-033 slice 4: did this adapter make the report the engine holds under this name? Read on the engine, as
         `_adapter_placed` reads a field: the row is in the adapter's module and not standard, and an `APPLIED` audit row
-        of a report deployment (`dep_rep_`) for this site, on the report's type, names exactly the stored name. A report
-        made by hand, shipped with the engine, or held under another spelling is none of these. A failed read raises.
+        of a report deployment of this adapter (a `dep_rep_` id of the adapter's own shape, `adapter_made`) for this site,
+        on the report's type, names exactly the stored name. A report made by hand, shipped with the engine, held under
+        another spelling, or made by the direct report endpoint (its ids are never of that shape: it refuses them; #1115
+        M2) is none of these. A failed read raises.
         Not proven: a report of ours deleted and made again by hand in the adapter's module under the same name."""
         name = row.get("name")
         if not isinstance(name, str) or row.get("module") != "Change Engine" or row.get("is_standard") != "No":
@@ -1475,8 +2140,9 @@ class FrappeRuntimeBackend:
                 stored = json.loads(outcome_json or "null")
             except (TypeError, ValueError):
                 continue
-            if (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and status == "APPLIED"
-                    and site_id in read_ids and isinstance(stored, dict) and stored.get("report_name") == name):
+            if (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and adapter_made(deployment_id)
+                    and status == "APPLIED" and site_id in read_ids and isinstance(stored, dict)
+                    and stored.get("report_name") == name):
                 return True
         return False
 
@@ -1488,6 +2154,314 @@ class FrappeRuntimeBackend:
         if not row or int(row[1] or 0) != 1 or row[0] != entity_to_doctype(self._NO_ENTITY_REPORT_TYPE):
             return None
         return rep_id
+
+    def _report_write_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None) -> str | None:
+        """BPL-033 slice B (Q-960 option 1, both founders 2026-12-24: stop before anything is written and say so): why the
+        plan path may not write the report the engine holds now (`row`; None when there is none), or None. One source for
+        the plan, readiness, the step before any write and the step again under the report engine's locks:
+        - a report we did not make: `protected_subject` (slice 4, `_report_ours`);
+        - our report, no longer what our newest deployment of it left there: `report_changed`. The compare is the direct
+          door's (`report_differs_from_last_write`): Custom Role readers included, a hand switch-off or switch-on counts;
+        - our report whose deciding row recorded nothing to compare (written before slice 5 A): `report_unverifiable`
+          (the stricter reading, Q-960 and ADR-0161 are silent);
+        - no report, while a deployment of the adapter names it: no code of ours deletes a report, so a person did:
+          `report_changed`, never made again. The same when only a deployment of the direct report endpoint names it,
+          applied or undone (#1115 M2, the strict answer: `_named_by_direct_door`). A name no deployment ever named is
+          a new report.
+        Read-only. A failed read is a side-effect-free `engine_unavailable`."""
+        try:
+            if row is None:
+                if f.db.exists("Report", rep_id):
+                    raise LookupError("a read said no report for a report the engine holds")  # never taken for none
+                if not f.db.table_exists(self._AUDIT_TABLE):
+                    return None
+                if dep.report_named_by_adapter(tenant_id, rep_id) is not False:
+                    return "report_changed"
+                return "report_changed" if self._named_by_direct_door(dep, tenant_id, rep_id) else None
+            if not self._report_ours(f, tenant_id, row):
+                return "protected_subject"
+            differs = dep.report_differs_from_last_write(tenant_id, row)
+            if differs is True and self._unfinished_switch(f, dep, tenant_id, row):
+                return "report_unfinished"
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        if differs is False:
+            return None
+        return "report_changed" if differs is True else "report_unverifiable"
+
+    @staticmethod
+    def _named_by_direct_door(dep: Any, tenant_id: str, rep_id: str) -> bool:
+        """#1115 M2: does an `APPLIED` or `ROLLED_BACK` report deployment of this site that the adapter did not make (an
+        id not of the adapter's shape: the direct report endpoint's) name the report, compared with letter case and outer
+        spaces folded as `report_named_by_adapter` compares? Read newest first through `_report_rows_newest_first`, whose
+        rows carry no id: a row naming it that is not the adapter's is told by `report_named_by_adapter` having said no
+        (an adapter row is never `ROLLED_BACK`: the revert endpoint refuses its ids). A failed read raises; an
+        unreadable row raises only when no readable row names the report (never "no")."""
+        wanted, unreadable = rep_id.strip().casefold(), None
+        for _status, outcome in dep._report_rows_newest_first(tenant_id):
+            if isinstance(outcome, Exception):
+                unreadable = unreadable or outcome
+                continue
+            named = outcome.get("report_name") if isinstance(outcome, dict) else None
+            if isinstance(named, str) and named.strip().casefold() == wanted:
+                return True
+        if unreadable is not None:
+            raise unreadable
+        return False
+
+    def _unfinished_switch(self, f: Any, dep: Any, tenant_id: str, row: dict[str, Any]) -> bool:
+        """#1115 M3: is the report exactly what a held switch of ours (a `dep_rep_` row `PREPARED` or `RECOVERY_REQUIRED`
+        whose stored outcome names it) meant to write (`written_report`, readers included)? Then the change since our
+        last `APPLIED` row is our own unfinished write, not a person's: still refused, only the internal reason differs
+        (`report_unfinished`). A bare `PREPARED` row stores nothing, so it cannot be known. A failed read raises."""
+        read_ids = _read_site_ids(tenant_id, f, self.site_resolver)
+        rows = f.db.sql(self._REPORT_AUDIT_SQL.format(table=self._AUDIT_TABLE, ids=", ".join(["%s"] * len(read_ids))),
+                        (*read_ids, row.get("ref_doctype")))
+        now = report_fingerprint({**row, "custom_role_readers": dep._custom_role_readers(row.get("name"))})
+        for deployment_id, status, outcome_json, _site in rows or []:
+            if not (isinstance(deployment_id, str) and deployment_id.startswith("dep_rep_") and adapter_made(deployment_id)
+                    and status in ("PREPARED", "RECOVERY_REQUIRED")):
+                continue
+            try:
+                stored = json.loads(outcome_json or "null")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(stored, dict) and stored.get("report_name") == row.get("name") and stored.get("written_report") == now:
+                return True
+        return False
+
+    def _refuse_report(self, reason: str, rep_id: str = "") -> FrappeBackendError:
+        """The refusal for a `_report_write_refusal` reason. On the wire it is `protected_subject` with the step's
+        number (the step names the report): the contract's plan reason codes are a closed list (engine-adapter.md 5.4).
+        `report_changed` and `report_unverifiable` (the direct door's codes, ADR-0161) go to the internal log with the
+        report id, and stay on the error as `report_reason`, until a contract change adds a code for them."""
+        logger.warning("report step refused before any write: %s (%s)", reason, rep_id)
+        exc = self._refuse("protected_subject")
+        exc.report_reason = reason  # type: ignore[attr-defined]
+        return exc
+
+    def _report_step_refusal(self, f: Any, dep: Any, tenant_id: str, step: dict[str, Any]) -> str | None:
+        """The `_report_write_refusal` of a `report.upsert` or `report.disable` as execute will judge it, read now; None for
+        any other step. A legacy fix in place is judged by `_legacy_refusal` instead (the engine adapter never asks for
+        it), and so is the enable of a legacy report (`_restorable_report`). #1115 M2 (b): taking a report that is gone
+        out of the Blueprint writes nothing over anybody, so its `report.disable` passes (and writes nothing)."""
+        kind = step.get("kind")
+        if kind not in ("report.upsert", "report.disable"):
+            return None
+        rep_id = self._step_report_id(step) if kind == "report.upsert" else self._disabled_report_id(step)
+        row = self._read_report(f, rep_id)
+        if kind == "report.upsert" and unbuilt_definition_reason(step) and self._restorable_report(f, step):
+            defn = (step.get("params") or {}).get("definition")
+            legacy = self._legacy_refusal(f, dep, tenant_id, rep_id, row, defn if isinstance(defn, dict) else {}, enable=True)
+            return "report_changed" if legacy else None  # a change of our report: readiness refuses it too
+        if kind == "report.upsert":
+            return self._report_write_refusal(f, dep, tenant_id, rep_id, row)
+        if row is None and self._report_write_refusal(f, dep, tenant_id, rep_id, row) == "report_changed":
+            return None
+        return self._disable_refusal(f, dep, tenant_id, rep_id, row)
+
+    def _disable_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None) -> str | None:
+        """#1115 review of Eldon's side, M1: the `_report_write_refusal` of a `report.disable`, except that a report whose
+        deciding row recorded no stamp may still be switched off when that row is our own unstamped switch
+        (`switched_report`, `_switch_record_refusal`) and the report is still exactly what that switch left. It writes only
+        the `disabled` column and is never stamped (`stamp` in the disable branch). Only the disable asks this: a plan's
+        upsert with an entity, the direct door and the deploy path still read such a report as `report_unverifiable`;
+        the put-back and the fix in place judge a report with no stamp by the old code's content instead
+        (`_legacy_refusal`; #1115 FC4). Read-only."""
+        reason = self._report_write_refusal(f, dep, tenant_id, rep_id, row)
+        if reason != "report_unverifiable" or row is None:
+            return reason
+        return self._switch_record_refusal(f, dep, tenant_id, row)
+
+    def _switch_record_refusal(self, f: Any, dep: Any, tenant_id: str, row: dict[str, Any]) -> str | None:
+        """#1115 review of Eldon's side, M1: the deciding row of `report_differs_from_last_write` (the newest report row
+        of this site that names the report, `APPLIED`, or `ROLLED_BACK` with `REPORT_DISABLED`), read the same way; never
+        an older one. None when it is our `APPLIED` unstamped switch and the report, Custom Role readers included, is
+        exactly its `switched_report`; `report_changed` when it differs (a person's edit since that switch, of any
+        field); `report_unverifiable` when there is no such record. A failed read is a side-effect-free
+        `engine_unavailable`; an unreadable row raises when no readable row decides, as there."""
+        name = row.get("name")
+        try:
+            unreadable: Exception | None = None
+            for status, outcome in dep._report_rows_newest_first(tenant_id):
+                if isinstance(outcome, Exception):
+                    unreadable = unreadable or outcome
+                    continue
+                if not isinstance(name, str) or outcome.get("report_name") != name:
+                    continue
+                if status == "ROLLED_BACK" and outcome.get("disposition") == "REPORT_DISABLED":
+                    return "report_unverifiable"
+                if not (status == "APPLIED" and outcome.get("status") == "APPLIED"):
+                    continue
+                switched = outcome.get("switched_report")
+                if outcome.get("written_report") is not None or not isinstance(switched, dict):
+                    return "report_unverifiable"
+                now = report_fingerprint({**row, "custom_role_readers": dep._custom_role_readers(name)})
+                return None if now == switched else "report_changed"
+            if unreadable is not None:
+                raise unreadable
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        return "report_unverifiable"
+
+    def _legacy_refusal(self, f: Any, dep: Any, tenant_id: str, rep_id: str, row: dict[str, Any] | None,
+                        legacy: dict[str, Any], *, enable: bool = False) -> str | None:
+        """#1115 M4, M5: the one check for the two writes to a legacy report, the fix in place (`legacy` is the record's
+        no-entity definition, or the fix's on its way back) and the enable (`enable`, `legacy` the definition the step
+        puts back). None, or a reason on the wire. The row must be what the old code wrote for `legacy`
+        (`legacy_report_refusal`), one we made (`_report_ours`: an `APPLIED` `dep_rep_` row of this site names it, as the
+        old code's report deployments did; #1115 N1), with no Custom Role reader (the old code made none), and, where one
+        of our deployments stamped it, still our last write (`report_differs_from_last_write`). With no stamp, the
+        content compare is the only check of its content, and it skips the fields the old code never wrote (description,
+        letter head and the like). The enable ignores the switch-off alone, as accepted on #917 (Eldon's change 1: a
+        report with no entity held disabled on its old type is only enabled): a plan before slice B switched it off with
+        no row, which reads like a person's switch-off. A failed read is a side-effect-free `engine_unavailable`."""
+        reason = legacy_report_refusal({**row, "disabled": 0} if enable and isinstance(row, dict) else row, legacy)
+        if reason or not isinstance(row, dict):
+            return reason or "unsupported_value_type"
+        try:
+            if not self._report_ours(f, tenant_id, row):
+                return "protected_subject"
+            if dep._custom_role_readers(rep_id):
+                return "protected_subject"
+            differs = dep.report_differs_from_last_write(tenant_id, row)
+            if differs is True and enable:
+                differs = dep.report_differs_from_last_write(tenant_id, {**row, "disabled": 0})
+        except Exception as exc:
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True) from exc
+        return "protected_subject" if differs is True else None
+
+    @staticmethod
+    def _disabled_report_id(step: dict[str, Any]) -> str:
+        subject = step.get("subject") if isinstance(step.get("subject"), dict) else {}
+        segs = [s.replace("~1", "/").replace("~0", "~") for s in str(step.get("pointer") or "").split("/")[1:]]
+        return str(subject.get("id") or (segs[-1] if segs else ""))
+
+    def report_gone(self, tenant_id: str, step: dict[str, Any]) -> bool:
+        """#1115 M2 (b): is the report this `report.disable` names absent from the engine? Read-only; a failed read is a
+        side-effect-free `engine_unavailable` (`_read_report`)."""
+        with self._site_session(tenant_id) as (f, _):
+            return self._read_report(f, self._disabled_report_id(step)) is None
+
+    def inspect_report_plan(self, tenant_id: str, step: dict[str, Any]) -> tuple[str, str] | None:
+        """BPL-033 slice B: the plan's answer for a report step, with execute's own check (`_report_step_refusal`), so a
+        plan never says "will apply" where the apply refuses for a person's change. Then, as execute asks it, the hold on
+        the type its write locks (slice E, L1 of #1128: `recovery_required`). Read-only."""
+        with self._site_session(tenant_id) as (f, _):
+            dep = self._deployment_adapter(f)
+            reason = self._report_step_refusal(f, dep, tenant_id, step)
+            held = not reason and self._report_type_held(f, dep, tenant_id, step)
+        if reason:
+            logger.warning("report step blocked at plan: %s (%s)", reason, step.get("pointer"))
+            return ("blocked", "protected_subject")
+        return ("blocked", "recovery_required") if held else None
+
+    def _report_type_held(self, f: Any, dep: Any, tenant_id: str, step: dict[str, Any]) -> bool:
+        """Slice E (L1 of #1128): is the record type a report step's write locks held for recovery? An upsert's type is
+        its definition's entity (or the no-entity default, as `_deploy_report` takes it); a disable's, and the enable of
+        a legacy report's, is the report's own; a disable of a report that is gone writes nothing and locks nothing. Any
+        answer but an exact "no" is held. A failed read raises."""
+        kind = step.get("kind")
+        if kind == "report.upsert" and not (unbuilt_definition_reason(step) and self._restorable_report(f, step)):
+            defn = (step.get("params") or {}).get("definition")
+            doctype = entity_to_doctype(str((defn if isinstance(defn, dict) else {}).get("entity") or "sales_order"))
+        elif kind in ("report.upsert", "report.disable"):
+            row = self._read_report(f, self._step_report_id(step) if kind == "report.upsert"
+                                    else self._disabled_report_id(step))
+            doctype = row.get("ref_doctype") if row else None
+        else:
+            return False
+        return bool(doctype) and dep.is_target_in_recovery_required(tenant_id, str(doctype)) is not False
+
+    def _switch_report(self, f: Any, dep: Any, tenant_id: str, rep_id: str, checked: dict[str, Any], disabled: int,
+                       check: Callable[[dict[str, Any] | None], str | None], *, stamp: bool = True) -> None:
+        """BPL-033 slice B: the plan path's raw writes to a report (`report.disable`, and the enable of a legacy report)
+        go through the report engine's order and leave a deployment row, so the next compare reads our true last write:
+        scoped locks on the report's type, a fresh read view, the type's hold, the check again under the locks, the
+        locked re-read (`report_changed`), the lock wait, an intent, the write, then an `APPLIED` row whose
+        `written_report` is the checked row switched, readers included (never a later re-read; none when `stamp` is
+        False: content nobody verified is never stamped as ours). Every refusal comes before the intent. Known gap: the
+        intent's commit releases the locked re-read's row lock, so a desk save landing between the intent and the write
+        is not refused; its content stays, and the stamp then differs from the row, so the next plan refuses (fail
+        closed). `check` is the step's own refusal, asked again under the locks.
+        #1115 M1, M3: a write that raised is settled as the report engine settles its own apply: when a fresh read after
+        the rollback shows our value is not there, the intent is closed `FAILED_CLEAN` (no hold) and the step is a
+        side-effect-free `engine_unavailable`; anything else, or a final row that could not be written, is held with the
+        whole outcome (`hold_failed_finalization`: `written_report` is what we meant to write, so a recovery can tell our
+        write from a person's) and the step is `recovery_required`. The read judges the one column we write, never a
+        locking read (a person's open save holds that row lock)."""
+        doctype = str(checked.get("ref_doctype") or "")
+        dep_id = self._next_id("dep_rep")
+        held: list[str] = []
+        unavailable = FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
+        try:
+            if acquire_scoped_locks(dep, held, tenant_id, doctype, f"idemp-{dep_id}", 5) is not None:
+                raise unavailable
+            if begin_fresh_read_view_checked(dep):
+                raise unavailable
+            try:
+                if dep.is_target_in_recovery_required(tenant_id, doctype):
+                    raise FrappeBackendError("recovery_required", stage="execute", side_effect_free=True)
+                row = self._read_report(f, rep_id)
+                reason = check(row)
+                moved = row is None or dep.report_changed(rep_id, row) or report_fingerprint(row) != report_fingerprint(checked)
+                readers = dep._custom_role_readers(rep_id)
+            except FrappeBackendError:
+                raise
+            except Exception as exc:
+                raise unavailable from exc
+            if reason:
+                raise self._refuse_report(reason, rep_id)
+            if moved:
+                raise self._refuse_report("report_changed", rep_id)
+            if not set_lock_wait_timeout_checked(dep, 5):
+                raise unavailable
+            written = {**report_fingerprint({**checked, "custom_role_readers": readers}), "disabled": disabled}
+            baseline = {"had_existing_report": True, "previous_report_name": rep_id, "deployed_report_name": rep_id,
+                        "previous_report_data": json.loads(json.dumps(checked, default=str))}
+            payload_hash = compute_canonical_payload_hash(tenant_id, doctype, {"report_name": rep_id, "disabled": disabled})
+            try:
+                dep.persist_prepare_and_audit_intent({
+                    "deployment_id": dep_id, "idempotency_key": f"idemp-{dep_id}", "payload_hash": payload_hash,
+                    "site_id": tenant_id, "doctype": doctype, "fieldname": None, "deployment_type": "report",
+                    "report_name": rep_id, "baseline_snapshot": baseline, "status": "PREPARED"})
+            except Exception as exc:
+                raise unavailable from exc
+            outcome = {"deployment_id": dep_id, "status": "APPLIED", "success": True, "stage": "FINALIZE",
+                       "disposition": "REPORT_DISABLED_BY_PLAN" if disabled else "REPORT_ENABLED_BY_PLAN",
+                       "doctype": doctype, "report_name": rep_id, "baseline_snapshot": baseline,
+                       "written_report": written if stamp else None}
+            if not stamp:  # #1115 Eldon M1: what this switch wrote, for the switch-off only (`_switch_record_refusal`)
+                outcome["switched_report"] = written
+            on_hold = FrappeBackendError("recovery_required", stage="execute")
+            try:
+                dep.set_report_disabled(rep_id, disabled)  # commits
+            except Exception:
+                logger.exception("the report switch %s raised", dep_id)
+                if not settle_apply(dep, failed=True):
+                    raise on_hold from None  # a session that cannot be relied on: the intent stays as the hold
+                try:
+                    now = self._read_report(f, rep_id)
+                    clean = now is not None and int(now.get("disabled") or 0) != disabled
+                except Exception:
+                    clean = False
+                outcome = {**outcome, "status": "FAILED_CLEAN" if clean else "RECOVERY_REQUIRED", "success": False,
+                           "stage": "APPLY", "disposition": "REPORT_SWITCH_FAILED"}
+                if clean:
+                    outcome["written_report"] = None  # nothing was written
+                    outcome.pop("switched_report", None)
+            try:
+                dep.persist_final_outcome_and_audit(dep_id, {"payload_hash": payload_hash, "outcome": outcome,
+                                                             "baseline_snapshot": baseline})
+            except Exception:
+                hold_failed_finalization(dep, dep_id, payload_hash, outcome)
+                raise on_hold from None
+            if outcome["status"] != "APPLIED":
+                raise unavailable if outcome["status"] == "FAILED_CLEAN" else on_hold
+            with contextlib.suppress(Exception):  # as the report engine's Step 8: the write and its row stand
+                dep.clear_doctype_cache(doctype)
+        finally:
+            release_scoped_locks(dep, held)
 
     def _refuse_unheld_relation(self, f: Any, step: dict[str, Any]) -> None:
         """BPL-033 (#917 round 2): `relation.quarantine` of a reference the engine holds no field for (an inline reference
@@ -1728,23 +2702,34 @@ class FrappeRuntimeBackend:
                     defn = params.get("definition") or {}
                     restorable = self._restorable_report(f, step) if unbuilt_definition_reason(step) else None
                     if restorable:
-                        # BPL-033: the engine still holds this report as it was; enable it, never deploy it on a type
-                        f.db.set_value("Report", restorable, "disabled", 0)
-                        if hasattr(f.db, "commit"):
-                            f.db.commit()
-                        dep.clear_doctype_cache(entity_to_doctype(self._NO_ENTITY_REPORT_TYPE))
+                        # BPL-033: the engine still holds this report as it was; enable it, never deploy it on a type.
+                        # Slice B: compared first and written with its deployment row (`_switch_report`).
+                        reason = self._report_step_refusal(f, dep, tenant_id, step)
+                        if reason:
+                            raise self._refuse_report(reason, restorable)
+                        row = self._read_report(f, restorable) or {}
+                        verified = self._report_write_refusal(f, dep, tenant_id, restorable, row) is None or (
+                            self._report_write_refusal(f, dep, tenant_id, restorable, {**row, "disabled": 0}) is None)
+                        self._switch_report(f, dep, tenant_id, restorable, row, 0,
+                                            lambda now: self._legacy_refusal(f, dep, tenant_id, restorable, now, defn,
+                                                                             enable=True), stamp=verified)
                     else:
                         self._deploy_report(f, dep, tenant_id, defn, legacy=legacy_report)
 
                 elif kind == "report.disable":
-                    rep_id = str(subject.get("id") or segs[-1])
-                    if hasattr(f.db, "exists") and f.db.exists("Report", rep_id):
-                        rep_dt = f.db.get_value("Report", rep_id, "ref_doctype") if hasattr(f.db, "get_value") else None
-                        f.db.set_value("Report", rep_id, "disabled", 1)
-                        if hasattr(f.db, "commit"):
-                            f.db.commit()
-                        if rep_dt:
-                            dep.clear_doctype_cache(str(rep_dt))
+                    # BPL-033 slice B: a report a person changed, switched off or deleted is refused before any write
+                    # (`_report_write_refusal`); our report is switched off with its deployment row (`_switch_report`).
+                    rep_id = self._disabled_report_id(step)
+                    reason = self._report_step_refusal(f, dep, tenant_id, step)
+                    if reason:
+                        raise self._refuse_report(reason, rep_id)
+                    row = self._read_report(f, rep_id)
+                    if row is not None:
+                        # #1115 Eldon M1: a report passed only by our own unstamped switch is switched off unstamped.
+                        verified = self._report_write_refusal(f, dep, tenant_id, rep_id, row) is None
+                        self._switch_report(f, dep, tenant_id, rep_id, row, 1,
+                                            lambda now: self._disable_refusal(f, dep, tenant_id, rep_id, now),
+                                            stamp=verified)
 
                 elif kind == "role.upsert":
                     defn = params.get("definition")
@@ -2256,6 +3241,7 @@ class FrappeRuntimeBackend:
             if self._default_refusals(f, steps):  # fix round 2 (Eldon 18, 25): a default the engine would refuse
                 raise self._refuse("unsupported_value_type")
             made: set[tuple[str, str]] = set()  # fields an earlier step of this run adds (BPL-033 slice 2)
+            reports: set[str] = set()  # reports an earlier step of this run writes (slice B)
             for step in steps:
                 if named_subject_conflict(step):
                     raise self._refuse("definition_conflict")  # fix round 1 (H1): one report, workflow or role
@@ -2270,6 +3256,27 @@ class FrappeRuntimeBackend:
                     self._refuse_unplaced_field(f, tenant_id, step, made)  # slice 2: set_property on a field not ours
                     if self._step_field(step) not in made:
                         self._refuse_unheld_constraint(f, step)
+                if step.get("kind") in ("report.upsert", "report.disable"):
+                    rep_id = (self._step_report_id(step) if step["kind"] == "report.upsert"
+                              else self._disabled_report_id(step))
+                    # slice B: a person's change of our report since the plan, before step 1; the first step of the run
+                    # on it only (a later one meets what an earlier step wrote). The other reasons stay with the plan and
+                    # the step, as before this slice: a legacy fix in place, which may have no stamp, is judged at its
+                    # step by `_legacy_refusal` (ours, as the old code wrote it, no Custom Role reader, the stamp if any).
+                    reason = None if rep_id in reports else self._report_step_refusal(f, self._deployment_adapter(f), tenant_id,
+                                                                                         step)
+                    reports.add(rep_id)
+                    if reason in ("report_changed", "report_unfinished"):
+                        raise self._refuse_report(reason, rep_id)
+                    # slice E (L1 of #1128): a hold on the type the step's write locks, before step 1, nothing written
+                    try:
+                        held = not reason and self._report_type_held(f, self._deployment_adapter(f), tenant_id, step)
+                    except FrappeBackendError:
+                        raise
+                    except Exception as exc:
+                        raise FrappeBackendError("engine_unavailable", stage="prepare", side_effect_free=True) from exc
+                    if held:
+                        raise FrappeBackendError("recovery_required", stage="prepare", side_effect_free=True)
                 entity_id = _step_entity_id(step)
                 if (step.get("kind") == "entity.quarantine" and is_contract_mapped_entity(entity_id)
                         and self._doctype_exists(f, entity_to_doctype(entity_id))):
@@ -2999,10 +4006,12 @@ class FrappeRuntimeBackend:
         doctype = entity_to_doctype(entity_id)
 
         def check(row: Any) -> None:
-            if legacy is not None:
-                reason = legacy_report_refusal(row, legacy)
-            else:  # slice 4 (#953 residual 3): a report the engine holds that we did not make is never overwritten
-                reason = "protected_subject" if isinstance(row, dict) and not self._report_ours(f, tenant_id, row) else None
+            if legacy is not None:  # #1115 M5: the same check as the legacy enable, Custom Role readers included
+                reason = self._legacy_refusal(f, dep, tenant_id, report_id, row if isinstance(row, dict) else None, legacy)
+            else:  # slice 4 (#953 residual 3) and slice B (Q-960): not ours, or ours changed by a person since our write
+                reason = self._report_write_refusal(f, dep, tenant_id, report_id, row if isinstance(row, dict) else None)
+                if reason:
+                    raise self._refuse_report(reason, report_id)
             if reason:
                 raise self._refuse(reason)
 
@@ -3147,6 +4156,42 @@ class FrappeRuntimeBackend:
         if hasattr(f.db, "commit"):
             f.db.commit()
 
+    def role_gives_first_read(self, tenant_id: str, role_id: Any, defn: Any, fields: set[tuple[str, str]]) -> bool:
+        """Fix round 1 (M1 of the RULES 42 review on #1118), read only, at plan: True when writing the role `defn` would
+        give the role a read of one of `fields` ((entity, field) pairs, none of a child entity) that its rules on the
+        engine do not give today. What a role reads depends on the engine as well as on its definition: a hidden field
+        that had no place on the type withholds the grant until the field is added, so an unchanged definition can open
+        the field when written again. Planned as `_upsert_role` would write it (`_role_grants`, `_plan_rules`): read on
+        the field's level after the write, and no read on its level now. It reads the engine as it is now: the engine
+        adapter leaves out of `defn` what an earlier step of the same plan adds (fix round 2, `_gives_first_read`). A
+        refusal the write would meet as well (a type that is protected or missing, a conflict, too many levels) is True:
+        the step is refused at plan, fail closed. A retryable answer and any other error are raised, never False (fix
+        round 2, Low 5): the engine adapter answers `engine_unavailable`."""
+        try:
+            with self._site_session(tenant_id) as (f, _):
+                name = engine_role_name(role_id)
+                grants = self._role_grants(f, defn if isinstance(defn, dict) else {})
+                for entity, field in sorted(fields):
+                    doctype = self._grant_doctype(f, entity)
+                    if doctype not in grants:
+                        continue  # withheld, or no grant on this type: nothing read after the write either
+                    plan = self._plan_rules(f, doctype, name, grants[doctype])
+                    meta = f.get_meta(doctype)
+                    names = {d.fieldname for d in meta.fields if getattr(d, "fieldname", None)} & {
+                        field, CONTRACT_NATIVE_FIELDS.get((entity, field)), _sanitize_custom_fieldname(field)}
+                    setters = dict(plan["setters"])
+                    for fn in names:
+                        now = int(getattr(meta.get_field(fn), "permlevel", 0) or 0)
+                        after = int(setters.get(fn, now))
+                        reads_now = any(r["read"] for r in plan["rows"].get((name, now), []))
+                        if plan["target"].get((name, after), {}).get("read") and not reads_now:
+                            return True
+                return False
+        except FrappeBackendError as exc:
+            if exc.code in _RETRY_CODES:
+                raise
+            return True
+
     def can_grant_own_doctype(self, tenant_id: str, entity: str) -> bool:
         """Plan-time check: True only when an unmapped entity's derived doctype is adapter-owned or not yet created."""
         if is_protected_entity(entity) or entity in ENTITY_TO_DOCTYPE:
@@ -3182,6 +4227,17 @@ class FrappeRuntimeBackend:
         if scope not in ("company", "own_records"):
             return {}  # branch, warehouse, department: withheld until record scoping on holders exists (ADR-0051)
         metas = {doctype: f.get_meta(doctype) for doctype in resolved}
+        for doctype, p in list(resolved.items()):
+            # N4 of #1118: a hide the engine adapter added for a quarantined field with a rule (`_quarantinedHides`,
+            # `_engine_role_step`) is dropped when the type no longer holds the field in any form: there is nothing to read,
+            # and an unplaced hide would withhold the whole grant for good. A hide the Blueprint wrote is never dropped.
+            soft = p.get("_quarantinedHides")
+            if isinstance(soft, list) and soft and isinstance(p.get("hiddenFields"), list):
+                names = {getattr(d, "fieldname", None) for d in metas[doctype].fields}
+                gone = {str(h) for h in soft if (p["entity"], str(h)) not in CONTRACT_NATIVE_FIELDS
+                        and str(h) not in names and _sanitize_custom_fieldname(str(h)) not in names}
+                if gone:
+                    resolved[doctype] = {**p, "hiddenFields": [h for h in p["hiddenFields"] if str(h) not in gone]}
         # BPL-068: the engine judges a child row on its parent's rules, never the child type's own (frappe 15.126.0
         # Document.get_permissions and has_child_permission), so a child grant cannot be enforced as written and
         # nothing hidden on a child can be hidden from a role that reads the parent. Fail closed: a grant on a table

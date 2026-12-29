@@ -98,6 +98,7 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
     plain('inbox no match', 'input[type="search"]', <InboxScreen />, { steps: () => fill('input[type="search"]', 'zzzz'), says: (l) => messages[l].inbox.noMatch }),
     plain('inbox empty', 'input[type="search"]', <ConversationList allowed rows={[]} />, { says: (l) => messages[l].inbox.empty }),
     plain('inbox thread', 'ol li', <InboxScreen id="conv_0001" />),
+    plain('inbox instagram thread', 'ol li', <InboxScreen id="conv_0060" />),
     plain('inbox blocked thread', 'ol li', <InboxScreen id="conv_0003" />),
     plain('inbox not found', alert, <InboxScreen id="nope" />),
     denied('inbox', <InboxScreen />),
@@ -199,7 +200,8 @@ export function moreScreens({ plain, staff, click, fill }: Helpers): (Screen & {
         holds(trigger, requests(`${name} confirm cancelled`, trigger, node, {}, inOrder(asked, nth('[data-testid] button', 1)))),
       ];
     }),
-    requests('packs empty', 'main section [role="status"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: true, me: { staffId: 's', roles: [] }, drafts: [] }) }} />),
+    requests('pack confirm step with a code', '[data-testid="confirm"] input', <PackPublishScreen port={{ ...packPort, live: true }} />, {}, inOrder(pack(0), nth('main li[data-done="false"] button:not(:disabled)', 0))),
+    requests('packs empty', 'main section [role="status"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: true, me: { staffId: 's' }, drafts: [] }) }} />),
     requests('packs failed', 'main section [role="alert"]', <PackPublishScreen port={{ ...packPort, list: async () => ({ ok: false, code: 'unavailable' }) }} />),
   ];
   return screens.map((s) => ({ ...s, strict: true }));

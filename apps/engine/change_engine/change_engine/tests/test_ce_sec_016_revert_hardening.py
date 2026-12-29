@@ -242,7 +242,9 @@ class TestCStableReasonCodes(unittest.TestCase):
         bench, adapter = _applied()
         _nth_setter(bench, 1, lambda: _raise(_DbDown(SECRET)))
         out = _revert(adapter)
-        self.assertEqual((out["status"], out["reason_code"]), ("RECOVERY_REQUIRED", "revert_failed"), out)
+        # BPL-033 slice F (#979 M1): the first write wrote nothing (its target reads back as before), so the hold is
+        # given back; the error still never reaches the answer or the row.
+        self.assertEqual((out["status"], out["reason_code"]), ("FAILED_CLEAN", "revert_failed_clean"), out)
         self.assertNotIn("SECRET", json.dumps(out))
         self.assertNotIn("SECRET", bench.db.committed["dep_1"]["outcome_json"])
 
@@ -366,6 +368,8 @@ class TestDAPartialRevertIsHeld(unittest.TestCase):
         adapter.audit_journal["dep_ps"] = _memory_record("APPLIED", outcome={"status": "APPLIED", "success": True,
                                                                              "property_name": "label"})
         adapter.delete_property_setter = lambda *a, **k: _raise(_DbDown(SECRET))
+        # BPL-033 slice F (#979 M1): the target cannot be read back, so nothing proves the write wrote nothing: held.
+        adapter.read_apply_target = lambda *a, **k: _raise(_DbDown(SECRET))
         out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
         self.assertEqual((out["status"], out["reason_code"]), ("RECOVERY_REQUIRED", "revert_failed"), out)
         stored = adapter.audit_journal["dep_ps"]

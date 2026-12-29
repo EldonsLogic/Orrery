@@ -17,4 +17,4 @@ Applies to the two founders and every AI agent working for them. Rules of record
 - No secrets, customer data or `.env` files. Use `.env.example`.
 - UI uses tokens only, never hard-coded colours; strings go through i18n; test in Arabic RTL and in both themes.
 - Cite URL and access date for external facts; mark the rest UNVERIFIED.
-- Install hooks once: `pip install pre-commit && pre-commit install`.
+- Install hooks once: `pip install pre-commit && pre-commit install`. The secret scan, hygiene and engine-import checks run once per `git commit` and per clean `git merge`, whatever the commit changes (the engine-import check runs once per push; the scan and hygiene checks also run again in the pre-push guard). Clones made before GOV-102 run `pre-commit install` once more.

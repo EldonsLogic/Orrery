@@ -6,19 +6,25 @@ import { Alert, Badge, Button, Card, Select } from '../../../ui';
 import { fixtureBlueprint as bp } from '../../../blueprint/fixture';
 import { joinList, numberText, pick } from '../../../blueprint/format';
 import type { BpGuard, BpRole } from '../../../blueprint/types';
+import { identityOf } from '../../../lib/liveData';
 import { callerOf } from '../../../lib/session';
 import { canManageUsers } from '../../../settings/users/access';
+import { httpMembers, membersLive, type MembersPort } from '../../../settings/users/httpPort';
 import { createFakeUsersPort, type Member, type UsersPort } from '../../../settings/users/port';
 import { rightsOf } from '../../../settings/users/rights';
 import { useSession } from '../../shell/SessionProvider';
+import { LiveUsers } from './LiveUsers';
 import styles from './UsersScreen.module.css';
 
-/** Settings > Users and roles (WEB-010). Sample data, read only; the session decides who may see it. */
-export function UsersScreen({ portFor }: { portFor?: (tenantId: string) => UsersPort }) {
+/**
+ * Settings > Users and roles (WEB-010). Read only. Sample data by default, and then the session decides who may see it;
+ * with the real port the server decides, and no sample is read.
+ */
+export function UsersScreen({ portFor, live = membersLive() ? httpMembers : undefined }: { portFor?: (tenantId: string) => UsersPort; live?: MembersPort }) {
   const { session } = useSession();
   const t = useTranslations('settingsUsers');
   const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
-  const allowed = session.status === 'ready' && canManageUsers(bp, callerOf(session.claims));
+  const allowed = session.status === 'ready' && canManageUsers(bp, callerOf(session.claims)) && !live;
   // A denied caller never gets a port, so no name or count is ever read for them.
   const port = useMemo(() => (tenantId === null || !allowed ? null : (portFor ?? (() => createFakeUsersPort()))(tenantId)), [tenantId, allowed, portFor]);
   if (session.status !== 'ready') return null;
@@ -28,7 +34,9 @@ export function UsersScreen({ portFor }: { portFor?: (tenantId: string) => Users
         <h1 id="users-title" className={styles.heading}>{t('title')}</h1>
         {port ? <p className={styles.muted}>{t('intro')}</p> : null}
       </header>
-      {port ? (
+      {live ? (
+        <LiveUsers key={identityOf(session.claims)} port={live} />
+      ) : port ? (
         // The key drops one workspace's people before another's are read.
         <People key={tenantId} port={port} selfId={session.claims.personId} />
       ) : (

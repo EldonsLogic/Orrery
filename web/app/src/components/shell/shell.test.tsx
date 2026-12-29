@@ -59,6 +59,27 @@ describe('app shell (Arabic, rtl)', () => {
       fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [] } } : fixtureSession;
     expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
   });
+  it('links to users and roles only for a role that may open them (WEB-010)', () => {
+    const as = (role: string): SessionState =>
+      fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [role] } } : fixtureSession;
+    const out = render(<HomeView />, as('owner'));
+    expect(out).toMatch(/href="\/settings\/users\/?"/);
+    expect(out).toContain(`data-label="${ar.nav.users}"`);
+    for (const role of ['accountant', 'sales_rep', 'general_manager', 'warehouse_keeper', 'nobody']) {
+      expect(render(<HomeView />, as(role))).not.toMatch(/href="\/settings\/users/);
+    }
+  });
+  it('links everybody signed in to users and roles on the real port, where the server decides (WEB-010)', () => {
+    vi.stubEnv('NEXT_PUBLIC_MEMBERS_LIVE', '1');
+    try {
+      for (const roles of [['it_admin'], ['sales_rep'], []]) {
+        const as: SessionState = fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles } } : fixtureSession;
+        expect(render(<HomeView />, as)).toMatch(/href="\/settings\/users\/?"/);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('links to the owner approval only when the local demo host is set (WEB-062)', () => {
     expect(render(<HomeView />)).not.toMatch(/href="\/approval\/?"/);
     vi.stubEnv('NEXT_PUBLIC_SERVICES_URL', 'http://127.0.0.1:8766');

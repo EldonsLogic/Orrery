@@ -93,6 +93,7 @@ from change_engine.guarded_apply.report_engine import (
     execute_report_deployment,
     AUTHORIZED_REPORT_ROLES,
     ReportChangedSinceCheck,
+    ReportWriteNotStarted,
     report_fingerprint,
     restorable_report,
 )
@@ -112,8 +113,7 @@ AUTHORIZED_REPORT_DEPLOYMENT_ROLES: Set[str] = {
     "System Manager",
     "Finance Director",
     "Operations Director",
-    "Sales Manager",
-}
+}  # Q-962 (both founders, option 1): Sales Manager may not change a report through the direct door
 
 
 # Roles used when running outside Frappe (unit tests only). Empty by default: fail closed.
@@ -1483,7 +1483,20 @@ class FrappeDeploymentAdapter:
         self, *, name: str, deployment_id: str, idempotency_key: str, payload_hash: str, site_id: str,
         doctype: str, fieldname: str, base_revision_hash: str, blob: str, status: str, sql: Any = None,
     ) -> None:
-        """A strict INSERT (no upsert) into the audit table; the caller commits."""
+        """A strict INSERT (no upsert) into the audit table; the caller commits. BPL-033 slice E: while the direct report
+        door names its signed-in user (`intent_requested_by`, set by the report engine around its intent only), the main
+        row also gets the held answer with that user as its outcome, so an intent left by a crash, a discarded session or
+        a lost final record still says who (a replay drops the user); every other row is written as before."""
+        user = getattr(self, "intent_requested_by", None)
+        if isinstance(user, str) and user and "#" not in name:
+            (sql or self._frappe.db.sql)(f"""
+                INSERT INTO `{self.audit_table}` (
+                    name, deployment_id, idempotency_key, payload_hash, site_id, doctype,
+                    fieldname, base_revision_hash, ddl_plan_statements, status, created_at, updated_at, outcome_json
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(6), NOW(6), %s)
+            """, (name, deployment_id, idempotency_key, payload_hash, site_id, doctype, fieldname,
+                  base_revision_hash, blob, status, json.dumps({**self._hold_outcome(), "requested_by": user})))
+            return
         (sql or self._frappe.db.sql)(f"""
             INSERT INTO `{self.audit_table}` (
                 name, deployment_id, idempotency_key, payload_hash, site_id, doctype,
@@ -2198,6 +2211,15 @@ class FrappeDeploymentAdapter:
             return self._frappe.get_doc("Report", report_name).as_dict()
         return None
 
+    def missing_roles(self, names: List[str]) -> List[str]:
+        """Slice F fix round (M2 of the slice F read): the reader names of a report door call that are not a role the
+        engine holds under exactly that name, in their order. The engine's stored name is read back and compared
+        exactly, so a name the database matches in another width, letter case or with a hidden character is missing
+        too. In memory, a role is held unless `absent_links` lists it. A failed read raises (the door refuses)."""
+        if self.in_memory:
+            return [n for n in names if ("Role", n) in self.absent_links]
+        return [n for n in names if self._frappe.db.get_value("Role", n, "name") != n]
+
     def _custom_role_readers(self, report_name: str) -> List[str]:
         """#979 M4: the readers of the report's Custom Role, sorted; ``[]`` when it has none or one without readers
         (the engine then reads the report's own Has Role rows: custom_role.py:29-36, report.py:124-130). A failed read
@@ -2263,10 +2285,19 @@ class FrappeDeploymentAdapter:
         return missing
 
     def later_report_deployments(self, site_id: str, report_name: str, deployment_id: str) -> List[str]:
-        """#979 M2: the other ``APPLIED`` deployments of this site whose outcome names ``report_name`` and that were
-        recorded after ``deployment_id`` (the same time counts as later). Any id and any record type: a caller may pick
-        the id, and a report may move to another type. A failed read, a missing time or an unreadable outcome raises."""
+        """#979 M2: the other deployments of this site whose outcome names ``report_name``, recorded after
+        ``deployment_id`` (the same time counts as later), that are ``APPLIED`` or held (``PREPARED``,
+        ``RECOVERY_REQUIRED``; slice D, M2's second half). Any id and any record type: a caller may pick the id, and a
+        report may move to another type. A held row whose stored outcome is absent or unreadable names no report and is
+        passed over (an unnamed held plan step is `adapter_report_held_unnamed`). Names are compared as the report
+        door compares them (`report_named_by_adapter`: letter case and outer spaces folded; #1120 Low 3). A failed read,
+        a missing time or an unreadable outcome of an applied row raises."""
         read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        wanted = report_name.strip().casefold() if isinstance(report_name, str) else None
+
+        def same(named: Any) -> bool:
+            return wanted is not None and isinstance(named, str) and named.strip().casefold() == wanted
+
         if self.in_memory:
             ids = list(self.audit_journal)
             if deployment_id not in ids:
@@ -2275,8 +2306,9 @@ class FrappeDeploymentAdapter:
             for dep in ids[ids.index(deployment_id) + 1:]:
                 rec = self.audit_journal[dep]
                 outcome = rec.get("outcome") if isinstance(rec.get("outcome"), dict) else {}
-                if (rec.get("status") == "APPLIED" and rec.get("site_id") in read_ids
-                        and (rec.get("report_name") or outcome.get("report_name")) == report_name):
+                named = rec.get("report_name") if rec.get("status") == "APPLIED" else None
+                if (rec.get("status") in ("APPLIED", "PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids
+                        and same(named or outcome.get("report_name"))):
                     later.append(dep)
             return later
         self._ensure_audit_table()
@@ -2290,17 +2322,54 @@ class FrappeDeploymentAdapter:
         if since is None:
             raise DurableEvidenceError("the deployment's time could not be read")
         rows = self._frappe.db.sql(f"""
-            SELECT deployment_id, outcome_json FROM `{self.audit_table}`
-            WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status = 'APPLIED' AND deployment_id <> %s
+            SELECT deployment_id, outcome_json, status FROM `{self.audit_table}`
+            WHERE site_id IN ({", ".join(["%s"] * len(read_ids))})
+            AND status IN ('APPLIED', 'PREPARED', 'RECOVERY_REQUIRED') AND deployment_id <> %s
             AND created_at >= %s AND {_MAIN_ROWS_ONLY}
         """, (*read_ids, deployment_id, since))
         later = []
         for row in rows or ():
-            if not isinstance(row, (tuple, list)) or len(row) < 2:
+            if not isinstance(row, (tuple, list)) or len(row) < 3:
                 raise DurableEvidenceError("an audit row has an unexpected shape")
-            if self._parse_outcome(row[1]).get("report_name") == report_name:
+            try:
+                named = self._parse_outcome(row[1]).get("report_name")
+            except DurableEvidenceError:
+                if row[2] == "APPLIED":
+                    raise
+                continue
+            if same(named):
                 later.append(row[0])
         return later
+
+    def adapter_report_held_unnamed(self, site_id: str) -> bool:
+        """ADR-0161 (must-close before the doors are called): is a report step of a plan on this site (an id of the
+        adapter's shape with the `dep_rep_` prefix) ``PREPARED`` or ``RECOVERY_REQUIRED`` with a stored outcome that names
+        no report (an intent stores none; `mark_recovery_required` stores only its reason)? It may hold a report of any
+        record type, so the direct report door and undo refuse while one exists (`recovery_hold`). A failed read or a row
+        of another shape raises."""
+        read_ids = _read_site_ids(site_id, self._frappe, self.site_resolver)
+        if self.in_memory:
+            rows = [(dep, rec.get("outcome")) for dep, rec in self.audit_journal.items()
+                    if rec.get("status") in ("PREPARED", "RECOVERY_REQUIRED") and rec.get("site_id") in read_ids]
+        else:
+            self._ensure_audit_table()
+            rows = self._frappe.db.sql(f"""
+                SELECT deployment_id, outcome_json FROM `{self.audit_table}`
+                WHERE site_id IN ({", ".join(["%s"] * len(read_ids))}) AND status IN ('PREPARED', 'RECOVERY_REQUIRED')
+                AND COALESCE(fieldname, '') = '' AND deployment_id LIKE %s AND {_MAIN_ROWS_ONLY}
+            """, (*read_ids, "dep_rep_%")) or ()
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) < 2:
+                raise DurableEvidenceError("an audit row has an unexpected shape")
+            if not (adapter_made(row[0]) and row[0].strip().lower().startswith("dep_rep_")):
+                continue
+            try:
+                named = (row[1] if isinstance(row[1], dict) else self._parse_outcome(row[1])).get("report_name")
+            except DurableEvidenceError:
+                return True
+            if not (isinstance(named, str) and named.strip()):
+                return True
+        return False
 
     def report_named_by_adapter(self, site_id: str, report_name: str) -> bool:
         """ADR-0161 (#1042 review, question 2; #1064 round 1): does a report deployment of this site whose id has the
@@ -2461,18 +2530,11 @@ class FrappeDeploymentAdapter:
         doc = restorable_report(report_doc)
         if self.in_memory:
             if expected is not None:
-                held = self.get_report_state(report_name)
-                if held is None or report_fingerprint(held) != expected:
-                    raise ReportChangedSinceCheck(report_name)
+                self._locked_report(report_name, expected)
             self.reports[report_name] = {"name": report_name, **doc}  # the engine stores the row under its name
             return self.get_report_state(report_name)
         if expected is not None:
-            if not self._frappe.db.exists("Report", report_name):
-                raise ReportChangedSinceCheck(report_name)
-            r_doc = self._frappe.get_doc("Report", report_name, for_update=True)
-            held = {**r_doc.as_dict(), "custom_role_readers": self._custom_role_readers(report_name)}
-            if report_fingerprint(held) != expected:
-                raise ReportChangedSinceCheck(report_name)
+            r_doc = self._locked_report(report_name, expected)
             r_doc.update(doc)
             r_doc.save(ignore_permissions=True)
         elif self._frappe.db.exists("Report", report_name):
@@ -2490,8 +2552,33 @@ class FrappeDeploymentAdapter:
         self._commit_durable()
         return written
 
-    def set_report_disabled(self, report_name: str, disabled: int = 1) -> None:
+    def _locked_report(self, report_name: str, expected: Dict[str, Any]) -> Any:
+        """Slice D2: the report, read under a row lock that holds until the commit (live: the lock first, as
+        `report_changed` takes it, so the whole row and its Custom Role readers are read after the wait), when it is
+        still ``expected`` (`report_fingerprint`). A changed or missing report raises `ReportChangedSinceCheck`; a
+        locking read that fails, times out or deadlocks raises `ReportWriteNotStarted`. Both come before any write.
+        Not covered: a change of the report's Custom Role takes no lock on the report's row."""
+        if self.in_memory:
+            held, r_doc = self.get_report_state(report_name), None
+        else:
+            try:
+                r_doc = (self._frappe.get_doc("Report", report_name, for_update=True)
+                         if self._frappe.db.get_value("Report", report_name, "name", for_update=True) else None)
+                held = None if r_doc is None else {**r_doc.as_dict(),
+                                                   "custom_role_readers": self._custom_role_readers(report_name)}
+            except Exception as exc:
+                raise ReportWriteNotStarted(report_name) from exc
+        if held is None or report_fingerprint(held) != expected:
+            raise ReportChangedSinceCheck(report_name)
+        return r_doc
+
+    def set_report_disabled(self, report_name: str, disabled: int = 1,
+                            expected: Optional[Dict[str, Any]] = None) -> None:
+        """Switch the report off or on and commit. With ``expected`` (the undo, slice D2) only while the report is still
+        that row, read under its row lock first (`_locked_report`); never "done" for a report that is not there."""
         self._require_guarded_write()
+        if expected is not None:
+            self._locked_report(report_name, expected)
         if self.in_memory:
             if report_name in self.reports:
                 self.reports[report_name]["disabled"] = disabled
@@ -3342,7 +3429,7 @@ def apply_report_change(
     """
     Whitelisted RPC endpoint for deploying declarative Report Builder definitions.
     Adheres strictly to PRD-001 and ADR-001 / ADR-006:
-    - Role checks: System Manager, Finance Director, Operations Director, Sales Manager.
+    - Role checks: System Manager, Finance Director, Operations Director.
     - Validates report definition, columns, filters, and operators.
     - Captures baseline snapshot for 1-click rollback.
     - Creates or updates native Frappe Report document.
@@ -3568,6 +3655,22 @@ def enforce_runtime_policies_on_update_after_submit(doc, method=None, user_roles
     return result
 
 
+def _raise_policy_store_refusal(exc: Exception, read: bool = False) -> None:
+    """ERP-022 review L3: a rule call refused by the policy store raises PolicyStoreError with the plain text in the
+    person's language; the original error goes to the server log only (it may name the site or the cause)."""
+    from change_engine.guarded_apply.policy_enforcer import person_store_refusal
+    from change_engine.guarded_apply.policy_store import PolicyStoreError
+    logger.error("policy store refused a rule call", exc_info=exc)
+    lang = getattr(getattr(frappe, "local", None), "lang", None) if frappe is not None else None
+    text = person_store_refusal(exc, lang, read=read)
+    if frappe is not None and hasattr(frappe, "throw"):
+        try:
+            frappe.throw(text, exc=PolicyStoreError)
+        except PolicyStoreError as shown:
+            raise shown from None
+    raise PolicyStoreError(text) from None
+
+
 def get_runtime_policies(
     doctype: Optional[str] = None,
     stage: Optional[str] = None,
@@ -3579,14 +3682,18 @@ def get_runtime_policies(
     context only) and lifecycle stage. Built-in Tier 0 policies are always included.
     """
     _require_authorized_caller(kwargs)
-    from change_engine.guarded_apply.policy_store import policy_store
-    if doctype and not include_inactive:
-        policies = policy_catalog.get_active_policies(doctype, stage=stage)
-    else:
-        policies = [
-            p for p in policy_store.get_policies(doctype=doctype, stage=stage, active_only=not include_inactive)
-            if not policy_catalog.is_protected_policy_id(p.policy_id)
-        ]
+    from change_engine.guarded_apply.policy_store import PolicyStoreError, policy_store
+    try:
+        if doctype and not include_inactive:
+            policies = policy_catalog.get_active_policies(doctype, stage=stage)
+        else:
+            policies = [
+                p for p in policy_store.get_policies(doctype=doctype, stage=stage, active_only=not include_inactive)
+                if not policy_catalog.is_protected_policy_id(p.policy_id)
+            ]
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc, read=True)
+    if not (doctype and not include_inactive):
         for dt, pol_list in policy_catalog._policies.items():
             if doctype and dt != doctype:
                 continue
@@ -3608,12 +3715,15 @@ def register_runtime_policy(
     _require_admin_caller(kwargs)
     policy = _policy_from_request(policy_data)
     actor = _policy_actor(kwargs)
-    from change_engine.guarded_apply.policy_store import policy_store
+    from change_engine.guarded_apply.policy_store import PolicyStoreError, policy_store
     if policy_catalog.is_protected_policy_id(policy.policy_id):
         raise PermissionError(f"Policy id '{policy.policy_id}' is reserved for built-in Tier 0 invariants")
     from change_engine.guarded_apply.policy_expression import validate_condition
     validate_condition(policy.condition_expr)
-    saved_policy, audit = policy_store.save_policy(policy, actor=actor)
+    try:
+        saved_policy, audit = policy_store.save_policy(policy, actor=actor)
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc)
     policy_catalog.register_policy(saved_policy, actor=actor, persist=False)
     return {
         "success": True,
@@ -3635,7 +3745,11 @@ def unregister_runtime_policy(
     """
     _require_admin_caller(kwargs)
     actor = _policy_actor(kwargs)
-    removed = policy_catalog.unregister_policy(policy_id, doctype=doctype, actor=actor)
+    from change_engine.guarded_apply.policy_store import PolicyStoreError
+    try:
+        removed = policy_catalog.unregister_policy(policy_id, doctype=doctype, actor=actor)
+    except PolicyStoreError as exc:
+        _raise_policy_store_refusal(exc)
     return {"success": True, "policy_id": policy_id, "removed": removed}
 
 

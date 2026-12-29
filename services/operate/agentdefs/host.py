@@ -13,12 +13,14 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from runtime.admin_notice import AppNotifier
 from runtime.kill_switch import RunGate, SourceKillSwitch
 from runtime.schedule import (MAX_SCHEDULES_PER_OWNER, Principal, ReadRefused, Schedule, Scheduler, ScheduleRefused,
                               gateway_agent_id)
 
 from .definition import load_definition
 from .desk import CALL_TIMEOUT_S, CUSTOMER, INVOICE, LIST, Bounded, Desk, NoModel, PilotKillSource
+from .inbox import DraftInbox
 from .messages import explain
 from .reminders import clean_name, pick
 from .turns import Turns
@@ -38,25 +40,35 @@ class PilotHost:
     """Ports, each a trusted store or service of the platform: `is_practice(tenant)`, only `True` is a made-up company;
     `roles_of(tenant, user)`; `tool_defs(tenant)`; `service_of(tenant)`, its `ToolCallService`; `grants.current(tenant,
     agent)`, the grant record or None; `flags.get(level, key)`; `usage`, a `UsageStore`; `inbox`, a `DraftInbox`;
-    `time_zone_of(tenant)`, an IANA name. The others are the scheduler's. The four that the scheduler asks about one
-    company get a time limit here: no answer counts as a no, for that company only."""
+    `time_zone_of(tenant)`, an IANA name; `admins_of(tenant)`, the user ids of its admins. The others are the scheduler's;
+    `store` is its `ScheduleStore`, required so that a host cannot forget what was spent without saying so. Drafts are put
+    in while that store is held, so no other inbox than the `DraftInbox`, which waits for nothing, is taken (ADR-0167
+    item 3). The ports asked about one company get a time limit here: no answer counts as a no, for that company only.
+    `emit`, the audit sink, gets its own in `Scheduler.audit`, which every record of this host passes too. The owner is
+    told how each run ended, and owner and admins of a pause, in the app (ADR-0169)."""
 
     def __init__(self, *, enabled=False, is_practice, roles_of, tool_defs, service_of, grants, flags, usage, inbox,
-                 time_zone_of, clock, emit, market_for, person_class, notifier=None, call_timeout_s=CALL_TIMEOUT_S):
+                 time_zone_of, clock, emit, market_for, person_class, admins_of, store, on_alert=None,
+                 call_timeout_s=CALL_TIMEOUT_S):
+        if not isinstance(inbox, DraftInbox):
+            raise TypeError("inbox must be a DraftInbox: one that can wait needs two steps, outside the schedule store")
         self.definition = load_definition()
         self._ask = Bounded(call_timeout_s)
         self._enabled, self._is_practice = enabled, self._ask.lookup(is_practice)
-        self._inbox, self._clock, self._emit, roles_of = inbox, clock, emit, self._ask.lookup(roles_of)
+        self._inbox, self._clock, roles_of = inbox, clock, self._ask.lookup(roles_of)
         self._desk = Desk(SimpleNamespace(
             defn=self.definition, is_practice=is_practice, roles_of=roles_of, tool_defs=tool_defs,
             service_of=service_of, grants=grants, flags=flags, usage=usage, time_zone_of=time_zone_of,
             last_drafted=inbox.last_drafted, now=lambda: datetime.fromtimestamp(clock(), timezone.utc)), self._ask)
-        self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants))
+        # places of their own: a system that hangs must not hide the switch, nor a switch that hangs the rest
+        self._kill = SourceKillSwitch(PilotKillSource(self.definition, flags, grants, Bounded(call_timeout_s)))
         self._scheduler = Scheduler(
             self._ask.lookup(tool_defs), roles_of, NoModel, clock, emit,
             market_for=self._ask.lookup(market_for), person_class=self._ask.lookup(person_class),
             agent_classes=lambda tenant, role: self.definition["data_classes"], kill_switch=self._kill,
-            notifier=notifier, tool_port=self._open, own_drafts=frozenset({KIND}))
+            notifier=AppNotifier(self._ask.lookup(admins_of), roles_of, lambda record: self._scheduler.audit(record)),
+            tool_port=self._open,
+            own_drafts=frozenset({KIND}), store=store, on_alert=on_alert)
         self._sessions: dict = {}             # run id -> its session, until the run is handed over
         self._turns: dict = {}                # agent id -> what it remembers from run to run
         self._runs: dict = {}                 # schedule id -> its last runs
@@ -117,16 +129,37 @@ class PilotHost:
     def tick(self) -> list:
         if self._enabled is not True:
             return []
+        runs: list = []
+
+        def hand_over(rec) -> tuple:
+            runs.append(self._hand_over(rec))
+            return tuple(runs[-1][k] for k in ("drafts", "code", "detail"))
         try:
-            done = self._scheduler.tick(lambda ctx: self._work(ctx))
+            self._scheduler.tick(lambda ctx: self._work(ctx), hand_over)
         except ScheduleRefused as exc:
             self._trouble = exc.code
             return []
-        except BaseException:                                     # a stop signal: none of its runs is handed over
+        except BaseException:                                     # a stop signal: what is not handed over is lost
             self._sessions.clear()
             raise
         self._trouble = None
-        return [self._hand_over(rec) for rec in done]
+        return runs
+
+    @property
+    def trouble(self) -> str | None:
+        """Why the last tick could not start at all, for the process that calls it (`runtime/runner.py`)."""
+        return self._trouble
+
+    @property
+    def lasting(self) -> bool:
+        """Whether its schedules outlive the process: `runtime/runner.py` takes no host without."""
+        return self._scheduler.lasting
+
+    def announce_stop(self) -> None:
+        self._scheduler.announce_stop()
+
+    def open_runs(self) -> tuple:
+        return self._scheduler.open_runs()
 
     def _open(self, principal: dict):
         session = self._desk.open(principal)
@@ -207,10 +240,11 @@ class PilotHost:
         """(how many drafts are new in the inbox, or 0; why none went in; its detail). Runs of other companies may have
         gone in between, so the person's rights are asked once more first. A stop is looked for before each of those
         reads and after the last; the owner's own stop cannot fall between that look and the inbox."""
-        detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version)
+        detail, gate = "", RunGate(self._kill, session.tenant, gateway_agent_id(rec.schedule_id), session.grant_version,
+                                   self._scheduler.silent)
 
         def go_on(act=lambda: None):
-            stop = gate.check(self._clock())                      # outside the scheduler's lock: this may take a while
+            stop = gate.check(self._clock())                      # with the scheduler's store free: this may take a while
             if stop is not None:
                 raise ScheduleRefused(*stop)
             return self._scheduler.unless_changed(rec, act)
@@ -229,11 +263,12 @@ class PilotHost:
             log.error("run %s: its drafts were not kept: %s", rec.run_id, type(exc).__name__)
             code = "platform_unavailable"
         try:
-            self._emit({"type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
-                        "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
-                                 "on_behalf_of": session.owner, "code": code, "detail": detail,
-                                 "withheld": len(rec.drafts)},    # its cost is in the scheduler's own record
-                        "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}})
+            self._scheduler.audit({
+                "type": "agent.run_failed", "tenant_id": session.tenant, "subject": rec.schedule_id,
+                "data": {"run_id": rec.run_id, "slot": rec.slot, "at": self._clock(), "owner_id": session.owner,
+                         "on_behalf_of": session.owner, "code": code, "detail": detail,
+                         "withheld": len(rec.drafts)},            # its cost is in the scheduler's own record
+                "trace": {"model_id": None, "prompt_version": None, "tool": None, "audit_id": None}}, later=True)
         except Exception:
             log.error("run %s: its drafts were withheld and that was not audited", rec.run_id)
         return 0, code, detail

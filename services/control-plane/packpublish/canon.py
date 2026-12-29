@@ -15,6 +15,7 @@ IDENTITY = ("packId", "countryCode", "componentId", "version")  # set by the wor
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}\Z")
 SUBJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\Z")
+TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")  # what identity mints, bare
 SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")  # release versions only, no pre-release
 
 

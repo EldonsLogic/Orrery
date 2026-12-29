@@ -43,6 +43,7 @@ export function ResultView({ result: res, kind, beside }: { result: ReportResult
   const tableRows = res.rows.filter((r) => !tiles.includes(r));
   return (
     <>
+      {res.branch ? <p>{t('branch', { name: name(res.branch) })}</p> : null}
       {tiles.length > 0 && (
         <section aria-label={t('kpi.group')}>
           <ul className={styles.tiles}>

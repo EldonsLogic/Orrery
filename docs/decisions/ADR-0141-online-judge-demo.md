@@ -96,8 +96,8 @@ requests of WEB-062.
    - *What our own team uses*: our staff console with sample customers, marked as such.
 
    Nothing in the last three groups sends, pays, files or publishes anything or calls another service, except the AI that
-   picks a question, as above. What a visitor types there stays in the browser, except a typed question, which goes to the
-   service and is not stored. Decisions on practice approvals are kept and deleted with the space. The
+   picks a question, as above. What a visitor types there stays in the browser, except a typed question and the words of a search,
+   which go to the service and are not stored (the search words added on 2026-12-25; partner: pending). Decisions on practice approvals are kept and deleted with the space. The
    service holds one list of page addresses, `web/app/demo-pages.json`, the same one the menu is drawn from; any other address
    leads back to the sign-in page, and from there to Chat. A missing or wrong list stops the start. A result from our real
    engine is shown only as a dated record of a CI run of the sample company's plan.

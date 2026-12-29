@@ -5,9 +5,10 @@ import json
 import pytest
 from jsonschema import Draft202012Validator
 
-from helpers import ANSWERS, BLUEPRINT_SCHEMA, QUESTIONS, QUESTIONS_SCHEMA, TEMPLATE, TEMPLATE_DIR, registry
+from helpers import ANSWERS, QUESTIONS, QUESTIONS_SCHEMA, TEMPLATE, TEMPLATE_DIR, registry
 from instantiate import InstantiationError, instantiate, load_template, main
 from validator import ValidationContext, validate
+from validator.versions import schema_of
 
 PLACEHOLDER = "{{company.name}}"
 
@@ -64,8 +65,8 @@ def test_template_files_are_short():
 
 
 def test_template_is_schema_valid():
-    schema = json.loads(BLUEPRINT_SCHEMA.read_text(encoding="utf-8"))
-    errs = list(Draft202012Validator(schema).iter_errors(load_template(TEMPLATE)))
+    template = load_template(TEMPLATE)
+    errs = list(Draft202012Validator(schema_of(template)).iter_errors(template))
     assert errs == [], [e.message for e in errs[:3]]
 
 

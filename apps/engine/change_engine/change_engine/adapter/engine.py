@@ -1351,7 +1351,9 @@ class ChangeEngineAdapter:
             steps.append(entry)
         if self.frappe_backend is not None and forward:
             self._refuse_aliases(site, artifact["steps"], steps, trial)
+            self._refuse_column_aliases(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
+            self._refuse_loose_inverse(site, artifact, steps)
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
             steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
@@ -1540,6 +1542,237 @@ class ChangeEngineAdapter:
             if steps[index]["disposition"] not in ("ok", "gated"):
                 continue
             if any(x not in held or y not in held for x in named[index] for y in by_type[entity_to_doctype(x)] - {x}):
+                steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
+
+    def _refuse_loose_inverse(self, site: SiteRecord, artifact: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+        """Held point 2 of BPL-033: the stored inverse travels in the artifact and may be made or changed by hand; a
+        rollback and a compensation run it without the forward refusals. So, on a forward run, it is judged here on
+        copies of the record, before any write, when every step plans: what it leaves (a rollback: every inverse step in
+        order on what the forward leaves; a compensation of a run stopped after any step k: steps k..1 undone with the
+        inverse step `_undo_for` picks, the record's put-aside definition first) and every state on the way may give no
+        access the record before the forward did not (`_wider`), except what the forward itself gave at that point. A
+        forward with such an inverse does not plan (`definition_conflict`, on the step whose undo widens, else the
+        first). The artifact id is the hash of the whole artifact, inverse included, so a rollback runs only the inverse
+        judged here (contract 9.1). Where it ends, see `_ends_wider`."""
+        inverse = artifact.get("inverse")
+        if not (isinstance(inverse, dict) and isinstance(inverse.get("steps"), list) and inverse["steps"]):
+            return
+        if any(s["disposition"] not in ("ok", "gated") for s in steps):
+            return
+        bad = self._inverse_widens(site, artifact["steps"], inverse)
+        if bad is not None:
+            steps[bad] = {**steps[bad], "disposition": "blocked", "reasonCode": "definition_conflict"}
+
+    def _inverse_widens(self, site: SiteRecord, fwd_steps: list[dict[str, Any]], inverse: dict[str, Any]) -> int | None:
+        """Index of the forward step to refuse, or None (also when the forward cannot run on a copy: the step checks
+        judge it). An inverse step that cannot run on the copy gives nothing (the run would stop there)."""
+        states, trial = [], copy.deepcopy(site)
+        try:
+            for step in fwd_steps:
+                self._exec(trial, step, persist_storage=False)
+                states.append(copy.deepcopy(trial))
+        except Exception:  # noqa: BLE001 - judged by the step checks, not here
+            return None
+        if not states:
+            return None
+        stop = copy.deepcopy(states[-1])
+        for step in inverse["steps"]:  # the rollback (its plan judges each step first, so one that cannot run stops it)
+            try:
+                self._exec(stop, step, persist_storage=False)
+            except Exception:  # noqa: BLE001
+                break
+            if self._wider(site, stop) & self._wider(states[-1], stop):
+                return 0
+        else:
+            if self._ends_wider(site, states[-1], stop):
+                return 0
+        for last, state in enumerate(states):  # a compensation of a run stopped after step `last`
+            at_stop, used = copy.deepcopy(state), set()
+            for index in range(last, -1, -1):
+                try:
+                    undo = self._undo_for({"step": fwd_steps[index], "before": _MISSING}, inverse, used)
+                except RuntimeError:  # no inverse step: the compensation stops there, recovery_required, as before;
+                    if self._stops_wider(site, at_stop, state):  # it may leave the forward's state, nothing wider
+                        return index
+                    break
+                held = state.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
+                if held is not None:
+                    undo = {**undo, "params": {**(undo.get("params") or {}), "definition": copy.deepcopy(held["definition"])}}
+                try:
+                    self._exec(state, undo, persist_storage=False)
+                except Exception:  # noqa: BLE001 - not judged first: the engine may hold the undo already
+                    if undo["kind"].endswith((".add", ".upsert", ".enable", ".set_property")):
+                        return index  # one that can give: refused
+                    if self._stops_wider(site, at_stop, state):  # a removal that cannot run stops it there too
+                        return index
+                    break  # (a report outside the record, the legacy report's own undo)
+                if self._wider(site, state) & self._wider(at_stop, state):
+                    return index
+            else:
+                if self._ends_wider(site, at_stop, state):
+                    return last
+        return None
+
+    def _ends_wider(self, site: SiteRecord, stopped: SiteRecord, end: SiteRecord) -> bool:
+        """Where a whole undo ends (a rollback, or a compensation that undid every step): nothing that was there before
+        the forward may be left wider, and what the forward only added may stay (a missing or wrong inverse step,
+        contract 5.6) only if nothing is then wider than the state the undo started from."""
+        left = self._wider(site, end)
+        return bool(left & set(self._live(site)) or (left and self._wider(stopped, end)))
+
+    def _stops_wider(self, site: SiteRecord, stopped: SiteRecord, end: SiteRecord) -> bool:
+        """Where a compensation stops early (`recovery_required`): it may leave the forward's own state, but, while
+        anything is wider than before the forward, nothing wider than the state it started from."""
+        return bool(self._wider(site, end) and self._wider(stopped, end))
+
+    @staticmethod
+    def _live(rec: SiteRecord) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for section in ("locations", "entities", "roles", "workflows", "approvals", "reports"):
+            for e in rec.config.get(section) or []:
+                if isinstance(e, dict) and isinstance(e.get("id"), str):
+                    out[f"/{section}/{e['id']}"] = e
+                    for part in ("fields", "relations") if section == "entities" else ():
+                        out |= {f"/entities/{e['id']}/{part}/{x['id']}": x for x in e.get(part) or []
+                                if isinstance(x, dict) and isinstance(x.get("id"), str)}
+        return out
+
+    def _wider(self, base: SiteRecord, left: SiteRecord) -> set[str]:
+        """Held point 2: the pointers where `left` gives access `base` does not: an element live in `left` and not in
+        `base` (a restore, or a new one); a role whose scope reaches further, with a grant or an action `base` did not
+        give, a hidden or read-only field `base` held that it drops, or any other change but its labels; a field whose
+        `visibleToRoles` names a role `base` did not, or is gone, or that is no longer read-only; a workflow with a move
+        or a role on a move `base` did not allow, or a state that no longer locks editing; a report with more readers or
+        columns, or any other change but its labels; an approval changed; a workflow or an approval `base` held and
+        `left` does not (a guard gone; one that comes is none). A narrower one is no widening. Anything that
+        cannot be read so counts as wider (fail closed)."""
+        from change_engine.adapter.frappe_backend import _REACH
+
+        def reach(r: dict[str, Any]) -> int:
+            return _REACH.get(r["scope"].get("type") if isinstance(r.get("scope"), dict) else None, 0)
+
+        def role_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:
+            if any(a.get(k) != b.get(k) for k in set(a) | set(b) if k not in ("labels", "permissions", "scope")):
+                return True
+            if reach(a) > reach(b) or (reach(a) == reach(b) > 0 and a.get("scope") != b.get("scope")):
+                return True
+            if not (isinstance(a.get("permissions"), list) and isinstance(b.get("permissions"), list)):
+                return a.get("permissions") != b.get("permissions")
+            given = {p.get("entity"): p for p in b["permissions"] if isinstance(p, dict)}
+            for p in a["permissions"]:
+                q = given.get(p.get("entity")) if isinstance(p, dict) else None
+                if q is None:
+                    return True
+                lists = {k: [set(x.get(k)) if isinstance(x.get(k), list) else None for x in (p, q)]
+                         for k in ("actions", "hiddenFields", "readOnlyFields")}
+                if any(k not in lists and p.get(k) != q.get(k) for k in set(p) | set(q)) or None in lists["actions"] \
+                        or not lists["actions"][0] <= lists["actions"][1]:
+                    return True
+                for k in ("hiddenFields", "readOnlyFields"):
+                    mine, theirs = (x if x is not None else set() for x in lists[k])
+                    if not theirs <= mine:
+                        return True
+            return False
+
+        def field_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:
+            rule, mine = b.get("visibleToRoles"), a.get("visibleToRoles")
+            if isinstance(rule, list) and rule and not (isinstance(mine, list) and mine and set(map(str, mine)) <= set(map(str, rule))):
+                return True
+            return b.get("readOnly") is True and a.get("readOnly") is not True
+
+        def subset(a: Any, b: Any) -> bool:
+            """A list of roles that names nothing more than the other, where an empty one names everyone; else equal."""
+            if isinstance(a, list) and isinstance(b, list):
+                return not b or bool(a) and set(map(str, a)) <= set(map(str, b))
+            return a == b
+
+        def flow_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:  # a move, or a role on one, `b` did not allow
+            if a.get("entity") != b.get("entity"):
+                return True
+            moves = {t.get("id"): t for t in b.get("transitions") or [] if isinstance(t, dict)}
+            locks = {st.get("id") for st in b.get("states") or [] if isinstance(st, dict) and st.get("locksEditing") is True}
+            if any(isinstance(st, dict) and st.get("id") in locks and st.get("locksEditing") is not True
+                   for st in a.get("states") or []):
+                return True
+            for t in a.get("transitions") or []:
+                was = moves.get(t.get("id")) if isinstance(t, dict) else None
+                if was is None or any(t.get(k) != was.get(k) for k in set(t) | set(was)
+                                      if k not in ("actionLabels", "allowedRoles")) \
+                        or not (isinstance(t.get("allowedRoles"), list) and t["allowedRoles"]
+                                and subset(t["allowedRoles"], was.get("allowedRoles") or [None])):
+                    return True
+            return False
+
+        def report_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:  # more readers or more columns than `b`
+            return any(a.get(k) != b.get(k) for k in set(a) | set(b) if k not in ("labels", "visibleToRoles", "metrics")) \
+                or not subset(a.get("visibleToRoles"), b.get("visibleToRoles")) \
+                or not {str(m) for m in a.get("metrics") or []} <= {str(m) for m in b.get("metrics") or []}
+
+        held, now, out = self._live(base), self._live(left), set()
+        out |= {p for p in held if p not in now and p.split("/")[1] in ("workflows", "approvals")}  # a guard gone
+        for ptr, node in now.items():
+            was = held.get(ptr)
+            section = ptr.split("/")[1]
+            if was is None:
+                if section not in ("workflows", "approvals"):  # a guard that comes is no widening
+                    out.add(ptr)
+            elif section == "roles" and role_wider(was, node):
+                out.add(ptr)
+            elif "/fields/" in ptr and field_wider(was, node):
+                out.add(ptr)
+            elif section == "workflows" and flow_wider(was, node) or section == "reports" and report_wider(was, node):
+                out.add(ptr)
+            elif section == "approvals" and any(node.get(k) != was.get(k) for k in set(node) | set(was) if k != "labels"):
+                out.add(ptr)
+        return out
+
+    @staticmethod
+    def _column_members(rec: SiteRecord | None) -> set[tuple[str, str, str]]:
+        """(entity id, `fields` or `relations`, id) of every field and relation the record holds, put aside ones too."""
+        if rec is None:
+            return set()
+        out = {(e["id"], part, x["id"]) for e in rec.config.get("entities") or [] if isinstance(e, dict)
+               and isinstance(e.get("id"), str) for part in ("fields", "relations") for x in e.get(part) or []
+               if isinstance(x, dict) and isinstance(x.get("id"), str)}
+        return out | {(sg[1], sg[2], sg[3]) for sg in map(_segs, rec.retained)
+                      if len(sg) == 4 and sg[0] == "entities" and sg[2] in ("fields", "relations")}
+
+    def _refuse_column_aliases(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+                               trial: SiteRecord | None) -> None:
+        """Held point 1 of BPL-033 (Low 3 of review 6524065084 on #1128): as `_refuse_aliases` for types, block as
+        `definition_conflict` each step that names a field or relation another field or relation of the same engine type
+        shares an engine field with (`secret` and `secret_` are one `custom_secret`; a field and a relation of one id are
+        one; a contract's native field is named as the backend names it): the two would share their data, and a rule on
+        one would be judged without the other. The members are the site's, put aside ones too, the artifact's end state
+        and what the steps name (pointer, or an `entity.add`'s inline lists). A pair the site already holds both of is
+        not refused here (an older site is never stuck on it)."""
+        from change_engine.adapter.mapping import CONTRACT_NATIVE_FIELDS
+
+        def names(member: tuple[str, str, str]) -> set[tuple[str, str]]:
+            eid, _part, fid = member
+            native = CONTRACT_NATIVE_FIELDS.get((eid, fid))
+            return {(entity_to_doctype(eid), n) for n in {fid, _sanitize_custom_fieldname(fid), native} if n}
+
+        def named(step: dict[str, Any]) -> set[tuple[str, str, str]]:
+            sg = _segs(step.get("pointer") or "")
+            if len(sg) == 4 and sg[0] == "entities" and sg[2] in ("fields", "relations"):
+                return {(sg[1], sg[2], sg[3])}
+            defn = (step.get("params") or {}).get("definition") if isinstance(step.get("params"), dict) else None
+            if step.get("kind") == "entity.add" and isinstance(defn, dict) and isinstance(defn.get("id"), str):
+                return {(defn["id"], part, x["id"]) for part in ("fields", "relations") for x in defn.get(part) or []
+                        if isinstance(x, dict) and isinstance(x.get("id"), str)}
+            return set()
+
+        held = self._column_members(site)
+        per_step = [named(step) for step in art_steps]
+        by_name: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
+        for member in held | self._column_members(trial) | set().union(*per_step):
+            for key in names(member):
+                by_name.setdefault(key, set()).add(member)
+        for index, members in enumerate(per_step):
+            if steps[index]["disposition"] not in ("ok", "gated"):
+                continue
+            if any(m not in held or o not in held for m in members for key in names(m) for o in by_name[key] - {m}):
                 steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
 
     def _gives_first_read(self, site: SiteRecord, role_id: str, defn: Any, fields: set[tuple[str, str]],
@@ -2800,7 +3033,7 @@ class ChangeEngineAdapter:
         outside its rule reads: a rule of the role reads the level an engine field of it sits on (its own name, the
         contract's native field, its `custom_` column; a child entity's own type included), or, for a field held as a
         child, a holder's level 0. A type or
-        column the engine does not hold is read by nobody. None with no ruled field or no engine to read; an error is
+        column the engine does not hold is read by nobody, through a holder too (held point 3). None with no ruled field or no engine to read; an error is
         raised, never "not read"."""
         backend = self.frappe_backend
         session = getattr(backend, "_site_session", None)
@@ -2849,17 +3082,19 @@ class ChangeEngineAdapter:
                 outside = [rid for rid in names if rid not in allowed]
                 if not outside:
                     continue
-                holding = [reads_on(entity_to_doctype(h)) for h in sorted(via or ())]
-                for rid in outside:
-                    if any(h is not None and 0 in h[1].get(rid, set()) for h in holding):
-                        closed.add((rid, eid, fid))
                 held_type = reads_on(entity_to_doctype(eid))  # a child entity's own type too, where a grant reads it
                 if held_type is None:
                     continue
                 meta, levels = held_type
                 present = {d.fieldname for d in meta.fields if getattr(d, "fieldname", None)}
-                at = {int(getattr(meta.get_field(fn), "permlevel", 0) or 0)
-                      for fn in present & {fid, CONTRACT_NATIVE_FIELDS.get((eid, fid)), _sanitize_custom_fieldname(fid)}}
+                here = present & {fid, CONTRACT_NATIVE_FIELDS.get((eid, fid)), _sanitize_custom_fieldname(fid)}
+                if not here:  # held point 3 (second Low of review 6532130523): no column, read by nobody, holders too
+                    continue
+                holding = [reads_on(entity_to_doctype(h)) for h in sorted(via or ())]
+                for rid in outside:
+                    if any(h is not None and 0 in h[1].get(rid, set()) for h in holding):
+                        closed.add((rid, eid, fid))
+                at = {int(getattr(meta.get_field(fn), "permlevel", 0) or 0) for fn in here}
                 for rid in outside:
                     if at & levels.get(rid, set()):
                         closed.add((rid, eid, fid))

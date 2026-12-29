@@ -498,14 +498,31 @@ rule, R a role that reads its type, H a field with no rule.
 | `role.disable` R, then R as before / wider | passes / refused (the reviewer's runs) |
 | R without the hide, then `field.quarantine` F (either order) | passes; the engine is given R with the hide of F, so R does not read the column the engine keeps (N4 of #1118, below) |
 | `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
+| `field.add` F_ (or a reference of id F) beside F on one type, live or put aside | refused at plan, `definition_conflict` (held point 1) |
+| any step, with a stored inverse that would leave R wider than before (a rollback or a compensation) | the forward is refused at plan, `definition_conflict` (held point 2) |
 
 **What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
 - Closed on the engine (round 2 of the fix of Medium 1 of #1128): a rollback and a compensation are not judged at plan,
   so a hand-made inverse (checked by its hash only) can put a role in the record without a hide, for example an inverse
   whose role step drops it. On the engine both are held to what each role read (the two bullets below): such a role reads
-  the field there only if it read it right before the run, or, for a rollback, right before the plan it undoes. Left for
-  D2, the record only: the record can show such a role without the hide; D2 checks that the inverse puts back the stored
-  base configuration.
+  the field there only if it read it right before the run, or, for a rollback, right before the plan it undoes. The
+  record too since held point 2 of BPL-033 (`_refuse_loose_inverse`): on a forward run, before any write, the stored
+  inverse is run on copies of the record, whole (as a rollback runs it) and walked back from every step (as a
+  compensation picks its undo, `_undo_for`); no state on the way may give access the record before the forward did not
+  give, except what the forward gave at that point (`_wider`: an element live that was not, a role with a wider scope, a
+  grant, action or flag it did not have, or a hidden or read-only field dropped; a field rule that names more roles or is
+  gone; a workflow with a move or a role on a move it did not allow, or a state that no longer locks editing; a
+  report with more readers or columns; an approval changed; a workflow or approval gone counts as a guard gone, a new one
+  as no widening; site settings are not judged). Where a whole undo ends (a rollback, or a compensation that undid every
+  step), nothing that was there before the forward may be left wider, and what the forward only added may be left (a
+  missing or wrong inverse step; contract 5.6) only if nothing is then wider than the state the undo started from
+  (`_ends_wider`). Where a compensation stops early (no undo step, or a removal that cannot run), it may leave the
+  forward's own state but nothing wider than it (`_stops_wider`). A leftover within these limits is not refused: a
+  compensation ends `recovery_required`, while a rollback reports `applied` and leaves the added element live (as before
+  this check). Else the forward does not plan (`definition_conflict`). The artifact id
+  is the hash of the whole artifact, inverse included, so a rollback runs only the inverse judged at its apply. Not
+  covered: a forward applied before this check (its rollback is held on the engine only, as above); an inverse that
+  narrows passes (a narrower record is no widening, and the compensation's own record check still fails it closed).
 - Closed (N4 of #1118): a quarantined field with a rule keeps its column on the engine, so every role written to the
   engine (forward, readiness, rollback, compensation) is given the hide of each such field on its type that its rule does
   not list it for (`_engine_role_step`), also once the Blueprint drops the hide with the field (the validator asks it to,
@@ -531,7 +548,8 @@ rule, R a role that reads its type, H a field with no rule.
   before the first write, the adapter reads on the engine, for each role the site holds or the plan names, the types it
   holds a rule on and the ruled fields outside its rule it reads (`_closed_reads`: a rule of the role on the level the
   field's engine field sits on; a field of a child entity counts as read by a reader of an entity holding it; a type or
-  column the engine does not hold is read by nobody; a read that fails ends the run `failed_clean`,
+  column the engine does not hold is read by nobody, also through a holder (held point 3: a child field whose column
+  is not there yet is no read a rollback could give back); a read that fails ends the run `failed_clean`,
   `engine_unavailable`, before any write). Every role write of the compensation (the undo of a role step and
   `_rehide_added`) is then held to it, per grant (`_clamp_reads`, on the engine's step only; the record keeps the role as
   written): a grant on a type where the role held no rule before the run is left out, so the role again holds none there;
@@ -588,6 +606,12 @@ rule, R a role that reads its type, H a field with no rule.
   (`unsupported_value_type`, fix round 1, L4). Not refused: its restore, an `entity.add` of a mapped type that carries it,
   and a site that already holds one; there every role outside the rule that hides it has no access to that type, and
   nothing tells the owner (fail closed). D2.
+- Closed (held point 1 of BPL-033, Low 3 of the read of #1128): two field or relation ids of one engine type that the
+  engine stores in one field (`secret` and `secret_` are one `custom_secret`; a field and a relation of one id; a field
+  and the contract's native field it maps to) are refused at plan (`definition_conflict`, `_refuse_column_aliases`), on
+  the same terms as the types below: live or put aside on the site, in the artifact's end state, or named by its steps;
+  a pair the site already holds both of is not refused. Roles, workflow states, reports and workflows need no such check:
+  each is named on the engine by its own id (a role or a state with the `bp-` prefix), so two ids never share a name.
 - Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
   (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a
   relation target), also when one is on the site, held or put aside, and the other comes in the plan. A pair a site
@@ -600,10 +624,14 @@ rule, R a role that reads its type, H a field with no rule.
 - Inside one apply, the steps are written one by one and record reads do not wait for the apply (no site-state check on
   the record path: `execute_action`, the action policy, `_execute_as_caller`; by reading), so a reader can see the state
   between two steps. If a later step fails and its compensation fails too, the site stays `recovery_required` and that
-  state stays until a person fixes it. After `field.add` F and before the role
-  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), but a restored
-  field still holds its old values, and a value written in that moment can be read. (The window between R dropping the
-  hide and `field.quarantine` F is closed: R is given the hide while a step of the plan quarantines F.) D2.
+  state stays until a person fixes it. After a first-time `field.add` F and before the role
+  step that hides it, F sits on level 0: a new column is empty (a default is in the Blueprint, not data), and a value
+  written in that moment can be read (D2). A restored ruled field does not: it keeps the level the added hides (N4)
+  kept it on while it was put aside, so no role outside its rule reads it between the two steps, nor after a stop
+  between them, compensated or not (held point 5, `test_bpl_033_held_points.py`). Where a restored field sits on level 0
+  (a field with no rule whose only hide went with it, or a site whose roles were written before N4), the roles that read
+  it in that moment read the column before the plan already. Not checked here: whether the engine's hidden mark stops a
+  record read (bench).
 
 **A report's `filters`: refusal decided, not in this code.** Both founders chose to refuse them too (Q-961 option 1, 2026-12-24):
 the engine gets them written empty and our own report builder refuses a filter. The refusal is written as a patch kept

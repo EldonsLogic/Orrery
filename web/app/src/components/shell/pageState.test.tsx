@@ -11,6 +11,7 @@ import GlobalError from '../../app/global-error';
 import { messages } from '../../i18n';
 import { PracticeState } from '../../home/PracticeState';
 import { PracticeStates } from '../practice/PracticeStates';
+import { ReminderCard } from '../practice/ReminderCard';
 import { Providers } from '../Providers';
 import { DocumentTemplatesEditor } from '../settings/documents/DocumentTemplatesScreen';
 import { FactoryScreen } from '../factory/FactoryScreen';
@@ -120,6 +121,12 @@ describe('screens that stand in for a page once an answer came (QA-014)', () => 
     expect(stateOf(<TryPlanPage services={services} />)).toBe('loading');
     vi.stubGlobal('fetch', async () => new Response('not found', { status: 404 }));
     expect(marksOf(await drawn(<TryPlanPage services={services} />))).toEqual(['error']);
+  });
+  it('the reminders page says that it is loading, then that it did not load; the card on the home page says neither', async () => {
+    expect(stateOf(<ReminderCard heading="h1" />)).toBe('loading');
+    vi.stubGlobal('fetch', async () => new Response('not found', { status: 404 }));
+    expect(marksOf(await drawn(<ReminderCard heading="h1" />))).toEqual(['error']);
+    expect(marksOf(await drawn(<ReminderCard />))).toEqual([]);
   });
   it('the component requests say that they did not load', async () => {
     const claims = { realm: 'staff' as const, staffId: 'staff-fixture-1', roles: ['owner'], mfaSatisfied: true, sessionVersion: 1 };

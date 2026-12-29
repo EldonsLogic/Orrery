@@ -40,3 +40,6 @@ export function languageFindings({ lang, dir }, locale) {
   const wanted = locale === 'ar' ? 'rtl' : 'ltr';
   return lang === locale && (dir || 'ltr') === wanted ? [] : [`language: the page is ${lang} ${dir}, asked for ${locale}`];
 }
+
+/** Green only when nothing was found, every page showed its content, and there was something to look at. */
+export const exitCode = ({ failures, unshown, pages, skipped }) => (failures || unshown || !(pages + skipped) ? 1 : 0);

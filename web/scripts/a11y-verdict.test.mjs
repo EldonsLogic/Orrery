@@ -1,7 +1,7 @@
 // QA-014: the ways the browser pass must not be green. One test for each.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { languageFindings, missingPages, notCheckedFindings, screenFindings, staleEntries } from './a11y-browser/verdict.mjs';
+import { exitCode, languageFindings, missingPages, notCheckedFindings, screenFindings, staleEntries } from './a11y-browser/verdict.mjs';
 
 const good = { main: true, text: 40, screen: null, thrown: [] };
 
@@ -45,4 +45,12 @@ test('a page listed as not checked must still just show its error screen', () =>
   assert.match(notCheckedFindings([])[0], /shows content.*remove the entry/);
   assert.match(notCheckedFindings(screenFindings({ ...good, screen: 'not-found' }))[0], /remove the entry/);
   assert.match(notCheckedFindings(screenFindings({ ...good, screen: 'error', thrown: ['TypeError'] }))[0], /remove the entry/);
+});
+test('the run is red on a finding, on a page that did not show its content, and when nothing was looked at', () => {
+  const sound = { failures: 0, unshown: 0, pages: 3, skipped: 0 };
+  assert.equal(exitCode(sound), 0);
+  assert.equal(exitCode({ ...sound, pages: 0, skipped: 1 }), 0);
+  assert.equal(exitCode({ ...sound, failures: 1 }), 1);
+  assert.equal(exitCode({ ...sound, unshown: 1 }), 1);
+  assert.equal(exitCode({ ...sound, pages: 0 }), 1);
 });

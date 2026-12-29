@@ -1,5 +1,6 @@
 // QA-014: the confirm dialogs that a page opens only after something was done on it. Each is driven by keyboard:
-// open, Tab stays inside, Escape closes, focus is back where the person was.
+// open, Tab stays inside, Escape closes, focus is back where the person was. `whileOpen` is what else is checked on the open
+// dialog (axe): its findings count too.
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The import is the one screen of the fixture whose action asks before it writes; the other confirm steps (component
 // requests, pack publishing, payroll approval) have their focus tests in jsdom.
@@ -18,7 +19,7 @@ export const FLOWS = [
   },
 ];
 
-export async function dialog(page, flow) {
+export async function dialog(page, flow, whileOpen = async () => []) {
   const where = `dialog: ${flow.name}:`;
   for (const step of flow.ready) {
     await page.evaluate(`(() => { ${step}; })()`);
@@ -32,7 +33,7 @@ export async function dialog(page, flow) {
   await sleep(150);
   const inside = `Boolean(document.querySelector('[role="dialog"]')?.parentElement.contains(document.activeElement))`;
   if (!(await page.evaluate(inside))) return [`${where} it does not open with the focus inside`];
-  const found = [];
+  const found = (await whileOpen(page)).map((f) => `${where} ${f}`);
   for (let i = 0; i < 4; i += 1) {
     await page.press('Tab');
     if (!(await page.evaluate(inside))) {

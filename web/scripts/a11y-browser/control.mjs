@@ -21,7 +21,7 @@ const BROKEN = `<!doctype html><html lang="en"><head><title>broken</title><style
   <button aria-haspopup="true" aria-expanded="false" id="drops" onclick="this.setAttribute('aria-expanded','true')" onkeydown="if (event.key === 'Tab' && this.getAttribute('aria-expanded') === 'true') { event.preventDefault(); this.setAttribute('aria-expanded','false'); this.blur(); }">drops the focus</button>
   <a href="#">in the popup</a>
   <p class="wide">A line that does not reflow.</p><p class="cut">A sentence that is cut off in its box.</p>
-  <p class="faint">faint text</p>
+  <p class="faint">faint text</p><input>
 </body></html>`;
 const TRAP = `<!doctype html><html lang="en"><head><title>trap</title></head><body><a href="#main">skip</a><button id="a">a</button><button id="b">b</button><button>beyond</button><main id="main"></main>
 <script>addEventListener('keydown', (e) => { if (e.key === 'Tab' && document.activeElement.id === 'b') { e.preventDefault(); document.getElementById('a').focus(); } });</script></body></html>`;
@@ -73,6 +73,7 @@ const PAGES = {
 
 const WANTED = [
   [/axe color-contrast/, 'axe'],
+  [/axe label:/, 'missing label'],
   [/positive tabindex/, 'tab order'],
   [/Tab goes back up/, 'going back up'],
   [/Enter does not open/, 'opener that does nothing'],
@@ -91,8 +92,26 @@ const WANTED = [
 
 const NO_DIALOG = { name: 'control', ready: [], opener: `document.getElementById('dead')` };
 
+/** A sound confirm dialog, or one with a single fault: it takes the focus in, wraps Tab, closes on Escape, gives the focus back. */
+const confirm = ({ opens = 'yes.focus()', tab = 'event.preventDefault(); (document.activeElement === yes ? no : yes).focus()', escape = 'box.replaceChildren(); start.focus()', text = '' } = {}) => page(
+  `<main><p>text</p><button id="start">Import</button><button>beside it</button><div id="box"></div></main>`, `
+  start.onclick = () => { box.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Import?"><p style="${text}">One row.</p><button id="yes">Yes</button><button id="no">No</button></div>'; ${opens}; };
+  addEventListener('keydown', (event) => { if (!box.firstChild) return; if (event.key === 'Tab') { ${tab}; } if (event.key === 'Escape') { ${escape}; } });`);
+/** For each condition of the dialog check, a page on which only that one is broken, with the one finding it must give. */
+const DIALOGS = [
+  ['sound', confirm(), null],
+  ['not opened with the focus inside', confirm({ opens: '' }), /it does not open with the focus inside$/],
+  ['Tab leaves', confirm({ tab: '' }), /Tab leaves it$/],
+  ['Escape does nothing', confirm({ escape: '' }), /Escape does not close it$/],
+  ['focus not given back', confirm({ escape: 'box.replaceChildren(); start.nextSibling.focus()' }), /closing it leaves focus on button "beside it"$/],
+  ['no button to open it', confirm().replace('id="start"', 'id="start" disabled'), /the button that opens it was not found or is off$/],
+  ['faint text inside', confirm({ text: 'color:#ccc;background:#fff' }), /axe color-contrast/],
+];
+const CONFIRM = { name: 'control', ready: [], opener: `document.getElementById('start')` };
+
 export async function control(browser, axeSource) {
-  const server = await serve((path) => new Response(PAGES[path] ?? (path === '/trap' ? TRAP : BROKEN), { headers: { 'content-type': 'text/html' } }));
+  const pages = { ...PAGES, ...Object.fromEntries(DIALOGS.map(([, html], i) => [`/dialog-${i}`, html])) };
+  const server = await serve((path) => new Response(pages[path] ?? (path === '/trap' ? TRAP : BROKEN), { headers: { 'content-type': 'text/html' } }));
   const loud = [];
   const found = [];
   try {
@@ -143,6 +162,17 @@ export async function control(browser, axeSource) {
         const said = await check(page);
         for (const pattern of says) if (!said.some((f) => pattern.test(f))) throw new Error(`Control failed: no finding ${pattern} on ${path} (${said.join('; ') || 'none'}).`);
         if (!says.length) loud.push(...said.map((f) => `${path}: ${f}`));
+      } finally {
+        await page.close();
+      }
+    }
+    for (const [i, [name, , says]] of DIALOGS.entries()) {
+      const page = await openPage(browser, { width: 1280, height: 800, scheme: 'light' });
+      try {
+        await page.goto(`${server.origin}/dialog-${i}`);
+        const said = [...(await screen(page)), ...(await dialog(page, CONFIRM, (open) => axe(open, axeSource)))];
+        // Exactly the one fault: a second finding would hide that the one meant here had gone quiet.
+        if (says ? said.length !== 1 || !says.test(said[0]) : said.length) throw new Error(`Control failed: the confirm dialog "${name}" gave: ${said.join('; ') || 'no finding'}.`);
       } finally {
         await page.close();
       }

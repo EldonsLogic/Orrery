@@ -14,7 +14,7 @@ import { control } from './control.mjs';
 import { dialog, FLOWS } from './flows.mjs';
 import { NOT_CHECKED, OPEN } from './open.mjs';
 import { part, runParts } from './parts.mjs';
-import { languageFindings, missingPages, notCheckedFindings, staleEntries } from './verdict.mjs';
+import { exitCode, languageFindings, missingPages, notCheckedFindings, staleEntries } from './verdict.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
 const axeSource = readFileSync(createRequire(join(web, 'package.json')).resolve('axe-core/axe.min.js'), 'utf8');
@@ -73,11 +73,20 @@ const TARGETS = {
     const missing = own.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route);
     missingPages('app', pages, built.has('/404/') ? missing : [...missing, '/404/']);
     const server = await serve(staticHandler(join(web, 'app/out')));
-    // Every demo page asks the demo's server for a session before it draws anything. This says "signed in" and serves no
-    // data, so the pages that need none are checked for real. The sign-in page itself gets no answer.
+    // Every demo page asks the demo's server for a session before it draws anything. This says "signed in" and serves the
+    // answers that the web tests keep (real output of the service), so those pages and the ones that need no data are
+    // checked for real. The sign-in page itself gets no answer.
+    const sample = (file) => JSON.parse(readFileSync(join(web, 'app/src', file), 'utf8'));
+    const planPages = sample('practice-tools/answers.fixture.json');
+    const answers = {
+      '/v1/demo/tools': planPages.tools,
+      '/v1/demo/accountant': planPages.accountant,
+      '/v1/demo/search': planPages.search.owner,
+      '/v1/demo/reminders': sample('components/practice/ReminderCard.fixture.json').drafts,
+    };
     const demoFiles = staticHandler(join(web, 'app/out-demo'));
     const demoServer = await serve((path, request) =>
-      path === '/v1/demo/session' && !request.headers.get('referer')?.endsWith('/demo/') ? Response.json({ signedIn: true }) : demoFiles(path));
+      path === '/v1/demo/session' && !request.headers.get('referer')?.endsWith('/demo/') ? Response.json({ signedIn: true }) : answers[path] ? Response.json(answers[path]) : demoFiles(path));
     const visits = LOCALES.flatMap((locale) => {
       const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true, phone: true };
       return [
@@ -157,7 +166,7 @@ async function visit(browser, origin, v, undecided) {
     }
   };
   if (v.flow) {
-    await on(DESKTOP, 'light', 'dialog', [(p) => axe(p, axeSource).then(() => dialog(p, v.flow))]);
+    await on(DESKTOP, 'light', 'dialog', [(p) => dialog(p, v.flow, (open) => axe(open, axeSource, undecided))]);
     return { found, shown };
   }
   await on(DESKTOP, 'light', 'light', [(p) => axe(p, axeSource, undecided), (p) => keyboard(p, v), openers]);
@@ -243,4 +252,4 @@ try {
 console.log(`\n${pages} pages showed their content and were checked, ${failures} findings, ${known} lines listed as open in open.mjs.`);
 console.log(`${skipped} pages listed as NOT checked, ${unshown} did not show their content.`);
 console.log(`axe could not decide ${unsure} elements (text over pictures or gradients, mostly); a person looks at those.`);
-process.exitCode = failures || unshown || !(pages + skipped) ? 1 : 0;
+process.exitCode = exitCode({ failures, unshown, pages, skipped });

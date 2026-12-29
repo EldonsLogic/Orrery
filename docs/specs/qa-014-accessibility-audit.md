@@ -93,11 +93,11 @@ Open:
 ### Two answers
 **The marketing 404 page:** one 404 page for each language, with its own `lang` (built; which of the two the host serves for an unknown address is in the open table).
 > Eldon, 2026-12-26, about 23:09Z, asked "Do these nine points stand as they are?", answered "Yes to all 9" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105903731)). Point 6 of that table: "The website has its own 'page not found' page in each language." What it means: "An unknown Arabic address may still show the English page."
-> Partner: open.
+> Partner, 2026-12-28 at 18:03:09Z, shown "Website: own 'page not found' page per language, and a home animation that plays once?", A: "Yes to both; Eldon agreed", answered "A for all" ([#1058](https://github.com/EldonsLogic/Orrery/pull/1058#issuecomment-8159528020)).
 
 **The home pipeline animation:** it plays once and then stands still, and does not move with reduced motion (built).
 > Eldon, 2026-12-26, about 23:09Z, asked "Do these nine points stand as they are?", answered "Yes to all 9" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8105903731)). Point 7 of that table: "The animation on the home page plays once and then stops." What it means: "Easier for people who are bothered by movement." The table does not name reduced motion: open for Eldon.
-> Partner: open.
+> Partner, 2026-12-28 at 18:03:09Z, shown "Website: own 'page not found' page per language, and a home animation that plays once?", A: "Yes to both; Eldon agreed", answered "A for all" ([#1058](https://github.com/EldonsLogic/Orrery/pull/1058#issuecomment-8159528020)).
 
 ## Screen-reader script (for a person; open)
 Run with VoiceOver and Safari, or NVDA and Firefox, once in English and once in Arabic (set the language in the app, or open `/ar/` and `/en/`). Write what was heard next to each line; the full app tasks, devices and results template are in the [protocol](../runbooks/screen-reader-test-protocol.md). These are the steps for what this audit changed or could not judge.

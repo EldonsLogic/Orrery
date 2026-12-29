@@ -24,7 +24,7 @@ Plan IDs: QA-014,WEB-029
 - docs/specs/qa-014-accessibility-audit.md; docs/PLAN.md (row QA-014)
 
 ## Tests
-- Browser pass: @@PASS@@
+- Browser pass: the whole pass on the joined tree, local Chrome 159, 3 parts, about 9 minutes: 239 pages checked, 0 findings, nothing listed as open, no page listed as not checked. Before the repairs, on the joined tree: 0 findings, the builder row listed as open, 12 pages not checked.
 - vitest 4,188 passed; the web script tests 304 passed; lint, types, builds, the demo build and the engine-word check pass; message keys in English and Arabic are the same (app 3,197, marketing 385).
 - The fixed Chrome has not run here: its archive is for Linux. Its checksum was taken from the download and the archive is sound. The first run is this pull request's `web` job.
 

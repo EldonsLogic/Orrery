@@ -1,3 +1,4 @@
+import signal
 import sys
 from pathlib import Path
 
@@ -38,6 +39,14 @@ def _loop_tools_take_the_key_only_filter(monkeypatch):
     the key-only filter, as the reviewed entity-less tools do. A definition with no `entity` key is still withheld."""
     import privacy.policy as PP
     monkeypatch.setattr(PP, "ENTITYLESS_TOOLS", PP.ENTITYLESS_TOOLS | {d["name"] for d in DEFS})
+
+
+@pytest.fixture
+def ctrl_c():
+    """Python's own handler, as in a program that sets none (a test run in the background may have another)."""
+    old = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield lambda: signal.raise_signal(signal.SIGINT)
+    signal.signal(signal.SIGINT, old)
 
 
 class Script:

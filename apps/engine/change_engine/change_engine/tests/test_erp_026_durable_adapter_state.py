@@ -9,6 +9,7 @@ tests cannot silently stop running on main.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from change_engine.adapter import ChangeEngineAdapter
 from change_engine.adapter.mariadb_store import MariaDBAdapterStore
-from change_engine.adapter.storage import IdempotencyConflict, SQLiteAdapterStore
+from change_engine.adapter.storage import IdempotencyConflict, SQLiteAdapterStore, TenantMismatch
 from change_engine.adapter.store_api import AdapterStore, StoreRefused
 from change_engine.tests.test_bpl_012_engine_adapter import _ctx, _make_initial_build
 
@@ -102,6 +103,26 @@ class StoreConformance:
         self.assertEqual(s.events(), [{"eventId": "e1", "type": "apply.done", "data": {"n": 1}}])
         self.assertEqual(s.get_member("t", "m1")["displayName"], "ن")
         self.assertFalse(s.get_members("t")["m1"]["canAuthenticate"])
+
+    def test_prepare_intents_read_back_by_tenant_and_artifact(self):
+        """Round 2 of Medium 1 of #1128: the rollback reads the intents of the apply it undoes. Only this tenant's rows for
+        this artifact, the payload as stored (the caller judges it), an upsert seen as its last write; a bound store
+        refuses another tenant."""
+        s = self.make_store()
+        s.save_prepare_intent("op_b", "t", "art1", {"operation": "apply", "closedReads": []})
+        s.save_prepare_intent("op_a", "t", "art1", {"operation": "apply"})
+        s.save_prepare_intent("op_b", "t", "art1", {"operation": "apply", "closedReads": [], "finalized": True})
+        s.save_prepare_intent("op_c", "t", "art2", {"operation": "apply"})
+        s.save_prepare_intent("op_d", "t_other", "art1", {"operation": "apply", "closedReads": [["r", "e", "f"]]})
+        s = self.reopen(s)
+        got = s.prepare_intents("t", "art1")
+        self.assertEqual([op for op, _ in got], ["op_a", "op_b"])
+        self.assertEqual([json.loads(raw) for _, raw in got],
+                         [{"operation": "apply"}, {"operation": "apply", "closedReads": [], "finalized": True}])
+        self.assertEqual(s.prepare_intents("t", "nope"), [])
+        s.bound_tenant = "t"
+        with self.assertRaises(TenantMismatch):
+            s.prepare_intents("t_other", "art1")
 
     def test_site_and_tenant_field_data_survive_reopen(self):
         s = self.make_store()

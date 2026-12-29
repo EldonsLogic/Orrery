@@ -1,8 +1,8 @@
 """PLT-028 slice 2b-2: path R, the in-memory buffer, TX9 and the in-flight cap of reads (gateway-audit-spool.md 2.3,
 sections 3, 4.1, 5.1, 5.2 and 5.4).
 
-The buffer of a failed `tenant` file goes to the late file (TX10, `late.py`, slice 2b-8). Not built: the sign-in window
-of 4.6.
+The buffer of a failed `tenant` file goes to the late file (TX10, `late.py`, slice 2b-8). The sign-in window of 4.6
+is `signin.py` (slice 6); path R below applies it.
 README.md lists every condition.
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any, Mapping
 
 from . import rows
 from .admission import ordinary_refusal
+from .signin import SIGNIN_SERVED_OVER, SIGNIN_UNRECORDED
 from .constants import (
     FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
     RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_FLOOR_SECONDS, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING,
@@ -37,14 +38,21 @@ class BufferWrites:
         failure on any route. The response does not wait for the flush, and a crash loses the record (D4).
 
         True: buffered. False: over a limit, or the file cannot append or is stopping; the record exists only as a
-        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`, except for
-        sign-in (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the instance is not ready and refuses
-        everything (4.8). Raises `BodyTooLarge` for a body over 4,096 bytes (1) and `RecordRefused` for fields that are
-        not acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11).
+        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`. A sign-in
+        goes through `record_signin` instead (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the
+        instance is not ready and refuses everything (4.8). Raises `BodyTooLarge` for a body over 4,096 bytes (1)
+        and `RecordRefused` for fields that are not acceptable, an `audit_id` in use, or a security refusal, which
+        only TX12 may record (3, A11).
 
         Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
         never reaches a tenant's aggregate (5.2 step 5).
         """
+        return self._path_r(audit_id, tenant_id, fields, outcome, signin=False)
+
+    def _path_r(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any], outcome: Mapping[str, Any], *,
+                signin: bool) -> bool:
+        """`buffer_record`, and `record_signin` with `signin`: inside the window a sign-in that the limits refuse is
+        served and counted once as `preauth_unrecorded`, and its id is used (4.6)."""
         self._check_ids(audit_id, tenant_id)
         ledger = self._ledger
         try:
@@ -62,6 +70,7 @@ class BufferWrites:
                 ledger.refused[(tenant_id, path, reason)] += 1
             raise
         with ledger.mutex:
+            window = self._signin_now()  # every `preauth` path R call moves the window (4.6); False in `tenant`
             state = self.state
             if state == STATE_SERVING:
                 held = ledger.reads.get(audit_id) == tenant_id  # `begin_read`'s, never a TX3's own place (H2)
@@ -83,6 +92,10 @@ class BufferWrites:
                 ledger.enqueue(Buffered(audit_id, tenant_id, spool_fields["ts"], record))
                 if len(ledger.buffer) >= FLUSH_BATCH_RECORDS:
                     ledger.mutex.notify_all()
+                return True
+            if signin and window and reason in SIGNIN_SERVED_OVER:
+                ledger.issued.discard(audit_id)
+                ledger.refused[(tenant_id, "R", SIGNIN_UNRECORDED)] += 1
                 return True
             ledger.refused[(tenant_id, "R", reason)] += 1
         if reason == "not_serving" and self.stream == "tenant":
@@ -177,6 +190,7 @@ class BufferWrites:
             self._retry_markers()
             self._alert_undecided()
             self._alert_unconfirmed()
+            self._signin_tick(tell=True)  # 4.6: the window moves also with no sign-in; changes page
             try:
                 self.retry_outcomes()
             except Exception as exc:  # noqa: BLE001 - what is kept stays kept

@@ -58,6 +58,7 @@ from .schema import SCHEMA_SQL, SPOOL_DDL, expected_schema
 from .reads import ReadCalls
 from .reconcile import Reconcile
 from .security import SecurityBuckets, SecurityRefusals
+from .signin import SigninWindow
 from .outcomes import OutcomeRetry
 from .prune import Pruning
 from .stops import WriteStops
@@ -167,7 +168,7 @@ def _create_pinned(path: str) -> int:
 
 
 class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, StoreComparison, Reconcile,
-                ReadCalls, Pruning, OutcomeRetry, LateWrites, LateStart, Confirmation, SliceTwoWrites):
+                ReadCalls, Pruning, OutcomeRetry, LateWrites, LateStart, Confirmation, SigninWindow, SliceTwoWrites):
     """One `tenant` or `preauth` spool file of one gateway instance. Use `SpoolFile.start(...)`."""
 
     def __init__(self) -> None:  # use start()
@@ -230,6 +231,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._commit_carries: int | str | None = None
         self._init_late()  # TX10 (`late.py`)
         self._init_confirmation()  # 6.5: nothing counts as confirmed in a new run (`confirm.py`)
+        self._init_signin()  # 4.6: the sign-in window, `preauth` only (`signin.py`)
 
     # ------------------------------------------------------------------ start
     @classmethod
@@ -269,6 +271,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             raise SpoolStartRefused("instance_id is not valid text") from exc
         if id_bytes > INSTANCE_ID_MAX_BYTES:
             raise SpoolStartRefused(f"instance_id is over {INSTANCE_ID_MAX_BYTES} encoded bytes")
+        if tenant_file is not None and tenant_file.instance_id != instance_id:  # slice 6: 4.6 reads its flags
+            raise SpoolStartRefused("tenant_file belongs to another instance")
 
         self = cls()
         self.directory = os.fspath(directory)
@@ -276,6 +280,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self.path = os.path.join(self.directory, FILE_NAMES[stream])
         # `preauth` only: the `tenant` file of this instance, whose open rows the volume floor must count (5.3).
         self._guard = PhysicalGuard(self.path, stream, *([tenant_file.held_rows] if tenant_file is not None else []))
+        self._tenant_file = tenant_file  # whose store, reports, key and backlog the window reads too (4.6, Q-1025)
         self._ring, self._store = KeyRing(keys), store
         self._hook, self._clock, self._pager = test_hook, clock, pager
         self._platform_stream = platform_stream
@@ -297,6 +302,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if self.state == STATE_STARTING:
                 self._set_state(STATE_SERVING, "")
             self._start_deferred()
+            self._signin_tick()  # slice 6 (4.6): a `preauth` file that starts with a missing key has its window open
         except BaseException as exc:
             if isinstance(exc, StartInterrupted):  # #1034 item 19: one page, no marker; the next start checks again
                 self._page("start_interrupted", f"{self.stream}: {exc}")

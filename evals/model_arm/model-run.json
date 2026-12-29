@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "set": "arabic_core",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-6",
+  "effort": "low",
+  "max_output_tokens": 2000,
+  "max_cost_usd": 2.0
+}

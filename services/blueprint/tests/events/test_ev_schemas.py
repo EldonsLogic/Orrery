@@ -83,7 +83,7 @@ def test_scheduler_types_do_not_take_over_any_entity_domain():
             else:
                 assert info is None, (entity, verb)
     for name in ("agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_suspended",
-                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.spend_window_reset", "agent.scheduler_clock_fault",
+                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.spend_window_reset", "agent.notice_sent", "agent.scheduler_clock_fault",
                  "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"):
         info = reg.lookup(name)
         assert info is not None and info.pattern is None and info.data_class == "operational", name
@@ -98,11 +98,27 @@ def test_a_window_reset_names_our_record_and_nothing_about_us(change):
     assert not validate_event(stamp(ev, 1)).ok
 
 
+@pytest.mark.parametrize("change", [{"text": "Your agent"}, {"cost": 5}, {"kind": "paused"}, {"recipients": []},
+                                    {"recipients": ["u_1", "u_1"]}, {"drafts": -1}, {"drafts": None}])
+def test_a_notice_to_people_holds_ids_and_codes_only(change):
+    ev = make("agent.notice_sent")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], **change}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
 @pytest.mark.parametrize("ref,ok", [("aud_7", True), ("Sara asked for it", False), ("a" * 65, False), ("", False), (None, False)])
 def test_a_reset_that_did_not_happen_names_our_record_in_the_same_form(ref, ok):
     ev = make("agent.schedule_change_refused")
     assert validate_event(stamp(ev, 1)).ok
     ev["data"] = {**ev["data"], "owner_id": "u_1", "audit_ref": ref}
+    assert validate_event(stamp(ev, 1)).ok is ok
+
+
+@pytest.mark.parametrize("change,ok", [("agent.schedule_disabled", True), ("stopped by Sara", False), ("", False), (None, False)])
+def test_a_refused_change_names_the_type_of_the_change_and_no_text(change, ok):
+    ev = make("agent.schedule_change_refused")
+    ev["data"] = {**ev["data"], "change": change}
     assert validate_event(stamp(ev, 1)).ok is ok
 
 

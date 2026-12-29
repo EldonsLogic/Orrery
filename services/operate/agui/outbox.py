@@ -9,14 +9,17 @@ error, or no answer in `resolve_seconds`, is not a None: the page ends there wit
 and the position before it, and the stream asks again (a bounded number of times). An event too badly shaped to read
 is skipped, since asking again cannot help. Both are counted and passed to `on_alert(name, own tenant id)`, on a
 thread of its own and limited in number (`alerts.py`). Only the error's type is logged. Entities outside the closed
-`ENTITIES` table and every other event type are skipped.
+`ENTITIES` table and every other event type are skipped. `agent.notice_sent` (ADR-0169) says all of it by
+itself: the people it names were looked up when it was sent, so nobody is asked.
 
 With no cursor the newest `window` events are looked at, newest first. If one of them cannot be looked up, or the time is
 up, the older ones have not been asked about yet. Then the read starts again at the oldest event that belongs to the
 backlog and goes forward, as with a cursor, so nothing from there on is passed over without a look-up. Which event that is
 is counted without asking anybody, so such a backlog can hold fewer items than a healthy one (`_start`). The stream's own
 audit events share the store (they stay there; this is a read) and do not count against the window, so reconnecting does
-not push other users' notifications out of their first backlog. The look-back is still hard-bounded at `max_look_back`
+not push other users' notifications out of their first backlog. Nor do notices about an agent that name other people, so an
+owner's notice is not pushed out by those of colleagues. Record events do count before the rights are asked, so many of them
+that the reader may not see can still push older notifications out. The look-back is still hard-bounded at `max_look_back`
 events of any kind: audit events beyond that bound do push older notifications out (same tenant only).
 
 The store holds every event of the tenant, so most of them are not notifications. `read_page` therefore also says
@@ -44,6 +47,9 @@ VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "up
          "submitted": ("item_updated", "updated"), "cancelled": ("item_updated", "updated"),
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
 APPROVAL_REQUESTED = "approval.requested"
+NOTICE_SENT = "agent.notice_sent"
+NEEDS_SOMEBODY = frozenset({"run_drafts", "run_not_allowed", "run_cost_unknown", "paused_permission", "paused_budget",
+                            "paused_failures"})
 AUDIT_SERVICE = "operate.agui"  # the `source.service` that `audit.Auditor` stamps on the stream's own events
 
 
@@ -74,6 +80,23 @@ def _own_audit(tenant: str, event) -> bool:
     return isinstance(source, dict) and source.get("service") == AUDIT_SERVICE and event.get("subject") is None
 
 
+def _for_others(principal: Principal, event) -> bool:
+    """True only when the event is clearly a notice of the person's company that names other people and not this one."""
+    if not isinstance(event, dict) or event.get("tenant_id") != principal.tenant_id or event.get("type") != NOTICE_SENT:
+        return False
+    data = event.get("data")
+    named = data.get("recipients") if isinstance(data, dict) else None
+    return isinstance(named, (list, tuple)) and principal.subject not in named
+
+
+def _agent_notice(event: dict) -> dict:
+    """Its id is the notice's: one that was sent twice, or replaced by what really happened, stays one item."""
+    d = event["data"]
+    return {"id": d["notice_id"], "surface": "agents", "kind": d["kind"], "ref_type": "agent", "ref_id": d["schedule_id"],
+            "severity": "attention" if d["kind"] in NEEDS_SOMEBODY else "info",
+            "params": {"count": str(d["drafts"])} if d["drafts"] else {}, "audience_subjects": tuple(d["recipients"])}
+
+
 class OutboxNotificationFeed:
     def __init__(self, store: TenantEventReader, resolve: Callable[[str, dict], Optional[Target]], *,
                  window: int = 1000, page: int = 200, max_scan: int = 1000, on_alert=None,
@@ -101,7 +124,7 @@ class OutboxNotificationFeed:
         first backlog starts; after a fault or a slow look-up it can start later than a healthy one (`_start`)."""
         tenant, wanted, end = principal.tenant_id, frozenset(surfaces), self._clock() + self._read_seconds
         if cursor is None:
-            left, position = self._backlog(tenant)
+            left, position = self._backlog(principal)
             newest: deque = deque()
             while left and len(newest) < limit:  # newest first, so no more is looked up than is shown
                 n = self._notification(tenant, wanted, left.pop())
@@ -133,9 +156,10 @@ class OutboxNotificationFeed:
                 break
         return found, position
 
-    def _backlog(self, tenant: str) -> tuple:
-        """The newest `window` events that are not the stream's own audit, oldest first, and the last sequence
-        scanned. Reads backwards a page at a time and never further than the look-back bound."""
+    def _backlog(self, principal: Principal) -> tuple:
+        """The newest `window` events that are neither the stream's own audit nor a notice for other people, oldest first,
+        and the last sequence scanned. Reads backwards a page at a time and never further than the look-back bound."""
+        tenant = principal.tenant_id
         end = int(self._store.last_sequence(tenant))
         floor = max(0, end - self._look_back)
         kept, high, position = deque(), end, floor
@@ -148,7 +172,7 @@ class OutboxNotificationFeed:
                     if sequence > high:  # past a gap in the sequences: a later page already had it
                         continue
                     position = max(position, sequence)
-                if not _own_audit(tenant, event):
+                if not _own_audit(tenant, event) and not _for_others(principal, event):
                     chunk.append(event)
             kept.extendleft(reversed(chunk[-(self._window - len(kept)):]))
             high = low
@@ -184,6 +208,8 @@ class OutboxNotificationFeed:
         shape = self._shape(wanted, event)
         if shape is None:
             return None
+        if event.get("type") == NOTICE_SENT:  # it says all of it: nothing to look up
+            return Notification(tenant_id=tenant, seq=event["sequence"], **shape)
         try:
             target = self._calls.run((tenant, "resolve"), self._resolve_seconds, self._resolve, tenant, event)
         except Exception as exc:
@@ -200,6 +226,8 @@ class OutboxNotificationFeed:
         """What the event itself says of its notification, or None when it is none for these surfaces."""
         if type(event.get("sequence")) is not int:
             raise TypeError("event without a usable sequence")
+        if event.get("type") == NOTICE_SENT:
+            return _agent_notice(event) if "agents" in wanted else None
         subject = event.get("subject") or {}
         entity = subject.get("entity")
         mapped = ENTITIES.get(entity) if isinstance(entity, str) else None

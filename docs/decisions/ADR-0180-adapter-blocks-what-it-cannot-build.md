@@ -18,7 +18,9 @@ pointed to `item`, while the golden-path mapping names `sales_order.lines` to `s
    Conformance case ADP-C-078.
 2. On an entity mapped to a built-in engine record, an inline list is accepted only when the reviewed engine mapping
    names it (`parent.relation` and `parent.engineField` of a child entry whose parent is that entity) and it points to
-   that child entry's entity. Every other inline list on such an entity is blocked.
+   that child entry's entity. Every other inline list on such an entity is blocked by an adapter that builds on an
+   engine (a list kept only in its own record is not built); an adapter with no engine behind it (the fake, the
+   in-memory adapter) may keep it in its own record and apply it, and its export then lists it (section 5.4).
 3. The example Blueprint is corrected first: its sales order list points to a new `sales_order_line` child entity. The
    compiled samples built from it are sealed again with the new hashes.
 
@@ -27,16 +29,39 @@ pointed to `item`, while the golden-path mapping names `sales_order.lines` to `s
 - Accept every list there: an invented list would be answered "applied" with nothing behind it.
 
 ## Consequences
-- The real adapter refuses, at plan, readiness and execute, every other inline relation on a mapped entity; the
-  trading template's `price_list.lines` (to `price_list_item`, which the mapping gives no parent) is refused, and the
-  fixture used on the bench drops it until a mapping names it.
-- A mapped entity whose record holds any other list can no longer be removed or rolled back: its undo would be the
-  refused step. That covers a site built before this with such a list; a plan that does not touch it still applies. A
-  single reference added later by `relation.add` is not a list: while the engine holds it as the adapter wrote it, the
-  entity is removed, undone, rolled back and restored as before (decision 1: the undo is built in full).
-- The fake and the in-memory adapter keep such a list in their own record and pass ADP-C-078 by holding it in full.
+- With the engine part of BPL-033, the engine adapter refuses at plan, readiness and execute every other inline list on
+  a mapped entity (decision 2) and, by decision 1, an inline single reference on one, which it builds in no engine field.
+  The trading template's `price_list.lines` (to `price_list_item`, which the mapping gives no parent) is refused, and the
+  fixture used on the bench drops it until a mapping names it. Without that part, the engine adapter answers "applied"
+  for such a list and writes nothing for it.
+- ADP-C-078 checks one case. A green run proves nothing about a write on an engine: an adapter whose export reads its
+  own record passes it while writing nothing there, as the engine adapter without its BPL-033 part does. The engine side
+  is tested in `apps/engine`. The fake and the in-memory adapter keep such a list in their own record and pass by
+  applying it, the second outcome that section 5.4 names.
+- A single reference added later by `relation.add` is not a list: while the engine holds it as the adapter wrote it,
+  the entity is removed, undone, rolled back and restored as before (decision 1: the undo is built in full).
 - Building any other list, or lists added later by `relation.add`, stays refused until a plan row builds it (BPL-033
   leaves them as they are).
+
+## Open for a founder
+Q-968 does not answer these; nobody has said yes to them.
+1. The lock on older sites. A site built before this rule with a list the mapping does not name (the trading template's
+   `price_list.lines`), or with a single reference written inside a built-in record's definition (which the engine
+   never held), can neither remove that record type nor roll back the revision that built it. Both are refused before
+   any write; the site keeps working and every other plan applies. The only way out is to build the test site again.
+2. Lines that go further than Q-968's words:
+   - what counts as a list (kind `child_table` or `many_to_many`, or cardinality `many`);
+   - "rather than apply part of it and answer applied" in section 5.4;
+   - section 5.4 lets an adapter with no engine behind it (the fake, the in-memory adapter) keep an unnamed list and
+     apply it, where Q-968 says "block every other";
+   - ADP-C-078 passes two outcomes (blocked, or applied and listed in the export) and the suite runs it on adapters
+     that list only an older contract version;
+   - the version is a patch, 0.4.2, though the engine adapter's behaviour changes with its BPL-033 part;
+   - the six compiled samples sealed again and the suite's golden export hashes changed;
+   - the consequences above (the reference exception, the fake keeping such lists, the bench fixture dropping
+     `price_list.lines`, later lists staying refused);
+   - the corrected sample's `sales_order_line` entity with two fields, item and quantity;
+   - Eldon as owner of this record.
 
 ## Supersedes
 none

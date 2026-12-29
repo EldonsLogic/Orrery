@@ -16,7 +16,9 @@ const call = async (path: string, { signal, ...init }: RequestInit = {}): Promis
   };
   try {
     const res = await patientFetch(`/v1/demo/${path}`, { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...init, signal: limit.signal }, startAgain);
-    return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+    // A request that the front door turns away (nginx.conf, @busy) never reached the service, and its page is no JSON.
+    const turnedAway = res.status === 429 ? { error: { code: 'busy' } } : null;
+    return { status: res.status, body: (await res.json().catch(() => turnedAway)) as Record<string, unknown> | null };
   } finally {
     clearTimeout(timer);
   }

@@ -350,6 +350,9 @@ class Interviewer:
         return a["values"].get(key or qid)
 
     def _cross_checks(self, s: Session) -> None:
+        number, country = self._val(s, VAT_NUMBER, "vat_number"), self.country(s)
+        if number and country and not instantiate_module().number_fits("vat_number", number, country):
+            self.ask_again(s, VAT_NUMBER)  # it came before the country, and a plan of this country cannot hold it
         rules = [
             ("vat_number given but the company is not VAT registered", self._val(s, "q_vat_registered", "vat_registered") is False
              and self._val(s, "q_vat_number", "vat_number") is not None, "q_vat_number"),

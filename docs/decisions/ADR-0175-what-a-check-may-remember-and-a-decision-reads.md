@@ -2,8 +2,9 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: both founders, for what the words below name: items 1 and 2 of the decision (Tier 3). Items 3 and 4 were not in the question and are
-open. A yes to these points is no read of a pull request and no approval of one.
+Approved by: both founders, for what the words below name (Tier 3): item 1, item 2 for the approval of a plan, and items 3 and 4. Open: the rest of
+item 2 (ask for changes, reject, and the approvals inside the practice company), which no question named. A yes to these points is no read of a pull
+request and no approval of one.
 
 > Eldon, 2026-12-26, about 23:13Z, asked "Do these ten points stand as recommended?", answered "Yes to all 10" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106020849)). Row 4 of the
 > table he was shown: "The practice company may remember that a document has already passed its check. Approving a plan always checks everything
@@ -11,6 +12,11 @@ open. A yes to these points is no read of a pull request and no approval of one.
 
 > The partner, 2026-12-28, 19:12Z, typed in chat: "A as recommended for all the opened cards" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8161380391)). What A was on the card "ADR-0175":
 > "The practice company may remember that a document passed its check; approving a plan always checks everything again".
+
+> Items 3 and 4. Eldon, 2026-12-29, by button, to a list whose row 5 was "#1093: ADR-0175 items 3 and 4": "Yes, recommended for all five
+> (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8199689398)). The partner, 2026-12-29, about 20:30Z, typed in chat: "A for all"; the
+> card "says that the yes also covers ADR-0175 item 3 (a page shows the approval as last read) and item 4 (approvals go ahead of new practice
+> companies for up to 8 seconds)" ([#1093](https://github.com/EldonsLogic/Orrery/pull/1093#pullrequestreview-6550946771)).
 
 ## Context
 Ten judges may open the online demo ([ADR-0141](ADR-0141-online-judge-demo.md)) at one moment, and the service works out one

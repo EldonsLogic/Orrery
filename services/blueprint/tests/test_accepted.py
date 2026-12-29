@@ -114,6 +114,20 @@ def test_the_memory_answers_only_for_the_schema_of_the_version_the_plan_names(ve
     assert reads == ["blueprint"] and len(accepted._seen) == 1
 
 
+@pytest.mark.parametrize("version", ["9.9.9", "not a version", None])
+def test_a_plan_whose_version_is_refused_is_neither_remembered_nor_answered_from_memory(version, reads):
+    plan = {**PLAN, "meta": {**PLAN["meta"], "schemaVersion": version}}
+
+    def against(schema):
+        report = validator.report.Report()
+        schema_step.run_schema(plan, schema, report)
+        return [i.path for i in report.errors]
+    with remembered():
+        for _ in range(2):
+            assert against({}) == [] and against(versions.schema_of(PLAN)) == ["/meta/schemaVersion"]  # {} accepts everything
+    assert not reads and not accepted._seen
+
+
 def test_the_compiled_plan_is_read_once_by_the_compiler_and_the_stand_in_together(reads):
     ask = {"input": {"artifact": ARTIFACT}, "context": {}}
     outside = [e.json_path for e in contract.validator_for(PREVIEW).iter_errors(ask)]

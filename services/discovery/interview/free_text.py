@@ -46,6 +46,7 @@ _NAMES = re.compile(
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
 _LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
+_ITS_NAME = {"q_cr_number": "CRN?", "q_vat_number": "VAT|TAX|TIN|TRN"}  # with only this in front a number is still on its own: "TRN 123456789"
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
                                 r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
@@ -266,12 +267,19 @@ def number_alone(text: str) -> str:
     return _code_alone(text)[1]
 
 
+def _number_for(q: Question, text: str) -> tuple:
+    """`_code_alone` for the registration number that `q` asks for: only its digits are stored when its own name stands in front."""
+    code, plain = _code_alone(text)
+    named = re.fullmatch(rf"(?:{_ITS_NAME[q.id]})[ \-]?({_DIGITS_AND_MARKS.pattern})", plain, re.IGNORECASE)
+    return code, re.sub(r"\D", "", named[1]) if named else plain
+
+
 def unfit_number(q: Question, text: str, country: Optional[str], named: bool = False) -> bool:
     """The number given for `q`, a registration number, is one that a plan of this country cannot hold (`instantiate.number_digits`). It is
     the whole message, or (`named`) stands in words that name it. Where the length is not known, the plan decides."""
     if instantiate_module().number_digits(q.keys[0], country) is None or q.id == REGISTRATION[1] and vat_number_in(text, True, country)[1]:
         return False
-    alone = number_alone(text)
+    alone = _number_for(q, text)[1]
     codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
     return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
 
@@ -308,6 +316,8 @@ def _registration_facts(asked: Optional[str], catalog, text: str, country: Optio
     typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
     if number and (not code or asked != REGISTRATION[0]):  # alone at the question for the commercial registration, it is an answer to that one
         return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
+    if q and q.id in REGISTRATION:
+        code, plain = _number_for(q, text)
     # over 15 digits (the longest VAT number) it is two numbers, and joining them would make a wrong one
     if q and q.id in REGISTRATION and code and sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]

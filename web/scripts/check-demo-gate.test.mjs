@@ -27,6 +27,10 @@ test('a page drawn without the check fails, also one below a listed page, and on
   const out = exported(t, { home: open, crm: closed, 'crm/leads': '<main>page</main>', 'crm/leads/1': closed + open, demo: '' });
   assert.deepEqual(openPages(out, { demo: true, list }).sort(), ['home', 'crm/leads', 'crm/leads/1'].map((p) => `/${p}/index.html: drawn without the check of the session`).sort());
 });
+test('a page that stands in no list fails too without the check; the way in and the pages without data need none', (t) => {
+  const out = exported(t, { home: closed, crm: closed, 'crm/leads': closed, forgotten: open, 'demo/more': '<main>page</main>', '': '', 404: '', login: '', 'login/preview': '', preview: open, 'reset-password': '', 'reset-password/confirm': '' });
+  assert.deepEqual(openPages(out, { demo: true, list }).sort(), ['demo/more', 'forgotten'].map((p) => `/${p}/index.html: drawn without the check of the session`));
+});
 test('a listed page that was not built fails', (t) => {
   assert.deepEqual(openPages(exported(t, { home: closed }), { demo: true, list }), ['/crm/: no page was built']);
 });

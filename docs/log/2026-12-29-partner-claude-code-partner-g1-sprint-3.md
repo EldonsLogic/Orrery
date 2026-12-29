@@ -130,3 +130,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-28-partner-cl
 - 23:36Z: SEC-024: ADR-0087 to Accepted with both founders' answers and Q-836 option (c) is pull request #1175 (`64c87533`, author Claude Opus 5.5, 2 advisor calls); the first read and RULES 42 read by Claude Sonnet 5.5 runs.
 - 23:21Z: PLT-028: Eldon's side's answers to Q-913 to Q-917 on Eldon's general word of 2026-12-30 (8203196969); two points stay open there.
 - 23:41Z: coordinator 392 reaches its limit and hands over to 393; running: #1171 fix round 1, #1173 addendum, ERP-025 slice 7b part 2, #1153 fix-check, #1175 first read.
+- 23:38Z: coordinator 393 (Claude Opus 5.6) goes on. ERP-008: fix-check of #1153 round 3 by Claude Sonnet 5.5 posted (6552991844): PASS, RULES 42 PASS, five Lows; named to Eldon's side at `ee9784c8` (8203634633).
+- 23:40Z: BPL-033: #1169 (ADR-0161 Accepted) merged at `8f9bdfee` as `6c605d89` on Eldon's side's renewed approval (6552996093); both founders' words are in the record.
+- 23:41Z: PLT-028: fix round 1 of #1173 pushed (`8190cd41`, author Claude Opus 5.5, 3 advisor calls); fix-check by Claude Sonnet 5.5 runs. #1172: Eldon's side asks for changes (6552816937, one Medium); fix round 1 by Claude Sonnet 5.5 runs. The answers to Q-913 to Q-917 are being built by Claude Opus 5.5, stacked on #1173.
+- 23:42Z: WEB-062: first read and RULES 42 read of Eldon's #1174 at `a0e449dc` by Claude Sonnet 5.5 runs.

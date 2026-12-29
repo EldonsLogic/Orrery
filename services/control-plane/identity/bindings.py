@@ -33,8 +33,10 @@ def staff_session_digest(staff_id) -> str:
 
 
 def role_change_digest(action, tenant_id, person_id, role) -> str:
-    """`["member.role/v1", action, tenant_id, person_id, name, is_admin, [functions...]]`, the functions sorted."""
-    return digest("member.role/v1", action, tenant_id, person_id, role.name, role.is_admin, sorted(role.functions))
+    """`["member.role/v1", action, tenant_id, person_id, name, scope_type, is_admin, [functions...]]`, the functions
+    sorted. The scope is part of it: the same name for a branch and for the whole company are two roles."""
+    return digest("member.role/v1", action, tenant_id, person_id, role.name, role.scope_type, role.is_admin,
+                  sorted(role.functions))
 
 
 def staff_role_digest(staff_id, role) -> str:

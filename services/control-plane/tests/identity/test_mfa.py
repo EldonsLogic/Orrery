@@ -4,9 +4,9 @@ from identity import IdentityError, RoleInfo
 from identity.bindings import ROLE_GRANT, role_change_digest
 from identity.service import MFA_FOR_ALL_ACTION, tenant_mfa_digest
 
-ADMIN = RoleInfo("it_admin", is_admin=True)
+ADMIN = RoleInfo("it_admin", is_admin=True, scope_type="company")
 ACCOUNTING = RoleInfo("accounting", functions=frozenset({"accounting"}))
-SALES = RoleInfo("sales", functions=frozenset({"sales"}))
+SALES = RoleInfo("sales", functions=frozenset({"sales"}), scope_type="branch")
 
 
 def code(fn):

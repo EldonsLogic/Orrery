@@ -72,7 +72,7 @@ def test_only_an_owner_or_admin_of_this_tenant_changes_a_role(s, action):
         change(s, action, s.claims(who), pid, role)
         event = s.audit.events()[-1]
         assert (event.action, event.decision, event.subject) == (action, "allow", who)
-        assert event.detail == "person=p-clerk role=sales"
+        assert event.detail == "person=p-clerk role=sales scope=branch"
 
 
 @pytest.mark.parametrize("action", HELD)
@@ -133,12 +133,12 @@ def test_the_last_owner_who_can_sign_in_keeps_the_owner_role(s):
 
 
 def test_the_store_asks_for_the_other_owner_inside_the_write(s):
-    c, write = s.claims("p-owner"), s.repo._cas_membership_keeping_owner
+    c, write = s.claims("p-owner"), s.repo._cas_membership_by
 
     def late(*a):  # after every check of the service
         s.repo._store_person(dataclasses.replace(s.repo.get_person("p-owner2"), active=False))
         return write(*a)
-    s.repo._cas_membership_keeping_owner = late
+    s.repo._cas_membership_by = late
     assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner", OWNER)) == "IDN-082"
     s.idn._live_member(c, "t-a")
 
@@ -256,7 +256,7 @@ def test_the_list_shows_requests_to_approve_and_those_with_a_record_missing(admi
 @pytest.mark.parametrize("dead", [
     lambda w: approve(w, ask(w, who="s-admin2"), "s-admin3"),
     lambda w: [approve(w, ask(w, on, "s-admin2"), "s-admin3") for on in (True, False)], lambda w: w.idn.staff_roles.table.pop("s-admin"),
-    lambda w: w.repo.bump_staff_session("s-admin"),
+    lambda w: w.repo.bump_staff_session("s-admin", None),
     lambda w: w.repo.put_tenant(dataclasses.replace(w.repo.get_tenant("t-a"), status=TenantStatus.DELETED))],
     ids=["already suspended", "suspended and reopened since", "role of the asker", "sessions of the asker", "company closed"])
 def test_a_request_that_nobody_can_approve_any_more_is_not_in_the_list(admins, dead):
@@ -353,11 +353,12 @@ def test_without_the_intent_record_no_staff_role_goes(admins):
 def broken(w, what):
     def down(*a):
         raise RuntimeError("down")
-    if what == "roles":  # they answer until the role is gone
-        real, removed = w.idn.staff_roles.remove_staff_role, w.idn.staff_roles
+    # both answer until the role is gone
+    real, removed = w.idn.staff_roles.remove_staff_role, w.idn.staff_roles
+    if what == "roles":
         removed.remove_staff_role = lambda *a: (real(*a), setattr(removed, "staff_roles_for", down))
     if what == "sessions":
-        w.repo.bump_staff_session = down
+        removed.remove_staff_role = lambda *a: (real(*a), setattr(w.repo, "bump_staff_session", down))
 
 
 @pytest.mark.parametrize("works, down, decision, happened", [
@@ -394,6 +395,6 @@ def test_who_may_take_a_staff_role_and_what_it_costs(admins):
 
 def test_the_new_digests_are_pinned():
     assert role_change_digest(ROLE_GRANT, "t-a", "p-1", dataclasses.replace(SALES, functions=frozenset({"b", "a"}))) == (
-        digest("member.role/v1", "role.grant", "t-a", "p-1", "sales", False, ["a", "b"]))
+        digest("member.role/v1", "role.grant", "t-a", "p-1", "sales", "branch", False, ["a", "b"]))
     assert staff_role_digest("s-1", "platform_admin") == digest("staff.role.remove/v1", "s-1", "platform_admin")
     assert (ROLE_GRANT, ROLE_REMOVE, STAFF_ROLE_REMOVE) == ("role.grant", "role.remove", "staff.role.remove")

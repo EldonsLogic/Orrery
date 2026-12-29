@@ -36,7 +36,7 @@ service checks them under its process lock) and compare the claim's random
 caller read (ADR-0110). ADR-0118: a write on somebody else's membership or staff sessions,
 on a support grant or on the tenant's second-factor switch checks inside the
 same transaction that the person who acts is still signed in, and one that suspends or
-removes an owner that another owner's membership and person are active (lock those rows),
+removes an owner or takes the owner role that another owner's membership and person are active (lock those rows),
 and `apply_tenant_change` writes the tenant row and the change row in one transaction.
 Who is an owner comes from the tenant's own role store, outside it."""
 
@@ -196,7 +196,7 @@ class Repository(ABC):
         DELETE). False otherwise."""
     @abstractmethod
     def _cas_membership_by(self, actor, expected, new, other_owners) -> bool:
-        """`_cas_membership` for an act of `actor` on somebody else. In the same atomic step, with
+        """`_cas_membership` for an act of `actor` on a member. In the same atomic step, with
         nothing written: IDN-082 unless `other_owners` is None or `has_active_member(tenant,
         other_owners)`, and IDN-009 unless `still_signed_in(actor, tenant)`."""
     @abstractmethod
@@ -229,9 +229,9 @@ class Repository(ABC):
             raise IdentityError("IDN-009", "caller_gone")
 
     def _write_membership(self, cur, new, actor, other_owners) -> bool:
-        """`actor`: the verified claims of somebody who acts on another member; None for one's own sessions
-        and for the service's own steps. `other_owners`: the tenant's other owners when `cur` is an owner's,
-        else None."""
+        """`actor`: the verified claims of somebody who acts on another member, leaves or changes a role; None
+        for one's own sessions and for the service's own steps. `other_owners`: the tenant's other owners when
+        `cur` is an owner's, else None."""
         if actor is None and other_owners is None:
             return self._cas_membership(cur, new)
         return self._cas_membership_by(actor, cur, new, other_owners)
@@ -250,6 +250,17 @@ class Repository(ABC):
                 return False
             new = replace(cur, session_version=cur.session_version + 1, **fields)
             if self._write_membership(cur, new, actor, other_owners):
+                return True
+        raise IdentityError("IDN-075")
+
+    def confirm_membership(self, person_id: str, tenant_id: str, actor) -> bool:
+        """For an act on a member that changes nothing on their row: the row is written back as it is, in the
+        step that asks whether `actor` is still signed in (IDN-009). False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_membership(person_id, tenant_id)
+            if cur is None:
+                return False
+            if self._cas_membership_by(actor, cur, cur, None):
                 return True
         raise IdentityError("IDN-075")
 

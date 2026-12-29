@@ -18,7 +18,7 @@ from .errors import IdentityError
 from .models import (OPEN_TENANT, MembershipStatus, Realm, StaffChangeStatus, TenantChange,
                      TenantState, TenantStatus)
 from .policy import (RoleInfo, is_company_owner, is_company_owner_or_admin, is_owner, resolve_roles,
-                     role_requires_mfa)
+                     role_requires_mfa, well_formed)
 from .reason import MAX_REASON_LEN, reason_ok
 from .repository import AUDITED
 from .tokens import own_tenant
@@ -75,12 +75,12 @@ class Revocation:
 
     def _may_act_on(self, caller, person_id, tenant_id, *, leaving=False, giving=()):
         """An owner or admin of this tenant, for a member of it; only an owner for an owner or for `giving`
-        the owner role. Someone who is `leaving` may act on themselves whatever their role. For an
+        an owner role. Someone who is `leaving` may act on themselves whatever their role. For an
         owner the answer is the ids of the tenant's other owners, for anyone else None. A member whose
         roles cannot be read does not count as an owner who stays.
         The caller's role, and that of an owner who stays, holds for the whole company: the store names the kind
         of scope and not which branch, so a narrower role covers nobody else for sure (ADR-0159). A target with a
-        role of no stated scope is refused."""
+        role of no stated scope is refused, and so is `giving` one: nobody could act on that person afterwards."""
         self.require_human(caller)
         roles = self.caller_roles(caller, tenant_id)
         alone = leaving and caller.subject == person_id
@@ -95,7 +95,7 @@ class Revocation:
             raise IdentityError("IDN-012", "role_scope_missing")
         if is_owner((*target, *giving)) and not is_company_owner(roles) and not alone:  # an owner role of any scope
             raise IdentityError("IDN-081")
-        if not is_owner(theirs):
+        if not is_owner(target):
             return None
         others = set()
         for m in self.repo.memberships_for_tenant(tenant_id):
@@ -167,9 +167,10 @@ class Revocation:
     # `role` is the tenant's own definition from that store, never a value from a request. The ticket is
     # `ROLE_GRANT` or `ROLE_REMOVE`, the person id and `role_change_digest(...)`.
     def check_role_grant(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:
-        """An owner or admin gives a role; only an owner gives the owner role. A role that needs MFA needs an
-        enrolled person: the membership is flagged and its sessions end, so tokens without MFA stop at once."""
-        with self._role_change(ROLE_GRANT, caller, person_id, tenant_id, role):
+        """An owner or admin gives a role; only an owner gives an owner role. A role that needs MFA needs an
+        enrolled person: the membership is flagged and its sessions end, so tokens without MFA stop at once.
+        Any other role changes nothing on the row, but the store asks for the caller all the same."""
+        with self._role_change(ROLE_GRANT, caller, person_id, role):
             strong = role_requires_mfa(role)
 
             def check():
@@ -179,33 +180,37 @@ class Revocation:
                     raise IdentityError("IDN-014")
             self._pay(check, caller, step_up_ticket, ROLE_GRANT, person_id,
                       role_change_digest(ROLE_GRANT, tenant_id, person_id, role))
-            counts = {"owner_role_ending": False} if is_owner((role,)) else {}
-            if strong and not self.repo.bump_membership_session(person_id, tenant_id, mfa_required=True, **counts):
+            counts = {"owner_role_ending": False} if is_company_owner((role,)) else {}
+            if not (self.repo.bump_membership_session(person_id, tenant_id, caller, mfa_required=True, **counts)
+                    if strong else self.repo.confirm_membership(person_id, tenant_id, caller)):
                 raise IdentityError("IDN-083")
 
     def check_role_removal(self, caller, person_id, tenant_id, role: RoleInfo, step_up_ticket=None) -> None:
-        """An owner or admin takes a role the person holds; the owner role only while another owner who can
-        sign in stays. The person's sessions in this tenant end. The role store is written after this, so the same
-        write marks them (`owner_role_ending`): from now on they are not the owner who stays, for anyone, until
-        the owner role is given again. What the mark cannot cover is in ADR-0118 ("Before anything writes roles")."""
-        with self._role_change(ROLE_REMOVE, caller, person_id, tenant_id, role):
+        """An owner or admin takes a role the person holds; the owner role of the whole company only while another
+        such owner who can sign in stays. The person's sessions in this tenant end. The role store is written after
+        this, so the same write marks them (`owner_role_ending`): from now on they are not the owner who stays, for
+        anyone, until that role is given again. An owner role for a part of the company never made them that owner,
+        so it neither sets nor clears the mark. What the mark cannot cover is in ADR-0118 ("Before anything writes
+        roles")."""
+        with self._role_change(ROLE_REMOVE, caller, person_id, role):
             def check():
                 owners = self._may_act_on(caller, person_id, tenant_id)
                 if role not in resolve_roles(self.roles, tenant_id, person_id):
                     raise IdentityError("IDN-012")  # another definition could hide that it is the owner role
-                owners = owners if is_owner((role,)) else None
+                owners = owners if is_company_owner((role,)) else None
                 self._keep_an_owner(tenant_id, owners)
                 return owners
             owners = self._pay(check, caller, step_up_ticket, ROLE_REMOVE, person_id,
                                role_change_digest(ROLE_REMOVE, tenant_id, person_id, role))
             ending = {"owner_role_ending": True} if owners is not None else {}
-            if not self.repo.bump_membership_session(person_id, tenant_id, other_owners=owners, **ending):
+            if not self.repo.bump_membership_session(person_id, tenant_id, caller, owners, **ending):
                 raise IdentityError("IDN-083")
 
     @contextmanager
-    def _role_change(self, action, caller, person_id, tenant_id, role):
-        with self._ending(action, caller, person_id, tenant_id, f" role={getattr(role, 'name', None)}"):
-            if not isinstance(role, RoleInfo):
+    def _role_change(self, action, caller, person_id, role):
+        named = f" role={getattr(role, 'name', None)} scope={getattr(role, 'scope_type', None)}"
+        with self._ending(action, caller, person_id, named):
+            if not well_formed(role):
                 raise IdentityError("IDN-012")
             yield
 
@@ -234,8 +239,9 @@ class Revocation:
         `staff_role_digest`). `platform_admin` itself is refused: it takes two people and leaves at least two, which
         is not built (ADR-0118). A role store without `remove_staff_role` refuses (Q-225 (b)).
 
-        The role goes first, or a new sign-in in between would keep it; the sessions end whatever the role store
-        answers. The log gets the intent before, and afterwards what really happened: once the store was asked, an
+        The sessions end first, in the write that asks whether the caller still counts: the role store cannot ask,
+        so nothing goes there for somebody who does not. They end once more after it, or a sign-in in between would
+        stay. The log gets the intent before, and afterwards what really happened: once the role store was asked, an
         incomplete result is IDN-074 and says so, never a plain refusal. A second call is safe."""
         me, detail = getattr(caller, "subject", None), f"staff={staff_id} role={role}"
         with self.decision("staff.role.remove", Realm.STAFF, me, None, detail) as ctx:
@@ -251,9 +257,12 @@ class Revocation:
             self._pay(check, caller, step_up_ticket, STAFF_ROLE_REMOVE, staff_id, staff_role_digest(staff_id, role))
             self.audit.record(at=self.clock(), action="staff.role.remove_intent", decision=ALLOW, code="OK",
                               realm=Realm.STAFF.value, subject=me, tenant=None, detail=detail)
+            if not self.repo.bump_staff_session(staff_id, caller):
+                raise IdentityError("IDN-010")
             ctx["no_deny"] = True
             self._answer(lambda: self.staff_roles.remove_staff_role(staff_id, role))  # an error may still have done it
-            ended = self._answer(lambda: self.repo.bump_staff_session(staff_id))
+            # the service's own step: what was allowed is finished, also if the caller went meanwhile
+            ended = self._answer(lambda: self.repo.bump_staff_session(staff_id, None))
             left = self._answer(lambda: role in self.staff_roles_of(staff_id))
             if ended is not True or left is not False:
                 word = {True: "yes", False: "no"}

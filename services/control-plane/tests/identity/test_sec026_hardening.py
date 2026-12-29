@@ -538,7 +538,7 @@ def test_a_mark_dated_in_the_future_does_not_block_sign_in(m):
 
 
 def test_role_grant_fails_when_the_membership_goes_before_the_bump(w):
-    admin, c, bump = RoleInfo("it_admin", is_admin=True), w.claims("p-owner"), w.repo.bump_membership_session
+    admin, c, bump = RoleInfo("it_admin", is_admin=True, scope_type="company"), w.claims("p-owner"), w.repo.bump_membership_session
 
     def late(*a, **kw):
         w.repo._drop_membership("p-acct", "t-a")

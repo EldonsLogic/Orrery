@@ -13,7 +13,7 @@ from identity.audit import ALLOW, DENY
 from identity.invites import CHANNEL_KINDS
 from identity.models import Invite, MembershipStatus, Realm
 from identity.policy import is_company_owner_or_admin, resolve_roles
-from identity.support import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
+from identity.reason import _INVISIBLE  # signs outside _HIDDEN that show as nothing; one list with the support reasons
 
 log = logging.getLogger("members")
 # contracts/member-routes.json `limits`; a longer list is refused and never cut

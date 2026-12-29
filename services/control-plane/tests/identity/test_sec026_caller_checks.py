@@ -297,11 +297,11 @@ def row(w, get, put, *key, **now):
 
 
 LOST = {  # how p-owner stops counting
-    "suspended": lambda w: row(w, "get_membership", "put_membership", "p-owner", "t-a",
+    "suspended": lambda w: row(w, "get_membership", "_store_membership", "p-owner", "t-a",
                                status=MembershipStatus.SUSPENDED),
-    "removed": lambda w: w.repo.delete_membership("p-owner", "t-a"),
+    "removed": lambda w: w.repo._drop_membership("p-owner", "t-a"),
     "signed out": lambda w: w.repo.bump_membership_session("p-owner", "t-a"),
-    "account closed": lambda w: row(w, "get_person", "put_person", "p-owner", active=False),
+    "account closed": lambda w: row(w, "get_person", "_store_person", "p-owner", active=False),
     "company suspended": lambda w: row(w, "get_tenant", "put_tenant", "t-a", status=TenantStatus.SUSPENDED)}
 
 
@@ -439,7 +439,7 @@ def test_a_refusal_names_who_can_really_do_it(c, en, ar):
 
 def test_signing_in_again_with_the_second_factor_is_the_way_out_of_idn_013(s):
     """Somebody became an admin during a sign-in without one."""
-    s.repo.put_person(dataclasses.replace(s.repo.get_person("p-clerk"), mfa_enrolled=True))
+    s.repo._store_person(dataclasses.replace(s.repo.get_person("p-clerk"), mfa_enrolled=True))
     c = s.claims("p-clerk", mfa=False)
     s.resolver.roles[("t-a", "p-clerk")] = (ADMIN,)
     with pytest.raises(IdentityError) as refusal:

@@ -8,7 +8,6 @@ TEMPLATE_DIR = DISCOVERY / "templates" / "trading-distribution"
 TEMPLATE = TEMPLATE_DIR / "blueprint.template.json"
 QUESTIONS = TEMPLATE_DIR / "questions.json"
 QUESTIONS_SCHEMA = TEMPLATE_DIR / "questions.schema.json"
-BLUEPRINT_SCHEMA = REPO / "contracts" / "blueprint.schema.json"
 REGISTRY_DIR = REPO / "services" / "blueprint" / "fixtures" / "registry"
 REPORT_LIBRARY_DIR = REPO / "services" / "blueprint" / "library" / "reports"   # the template's report components (BPL-073)
 

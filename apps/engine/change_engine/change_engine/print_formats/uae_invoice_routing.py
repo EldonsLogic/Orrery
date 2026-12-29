@@ -60,7 +60,9 @@ from .uae_tax_invoice import (
     UaeTaxInvoiceRefused,
     _CATEGORIES,
     _ENGLISH_ADDRESS_KEYS,
+    _is_exactly_uae,
     _refuse_unbuilt_cases,
+    _seller_countries,
     render_branded_uae_tax_invoice_html,
 )
 from .uae_party_facts import MISSING as PARTIES_MISSING, stored_parties, stored_rounding, with_fixed_parties
@@ -242,18 +244,24 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any], rates: list[Decimal] | No
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        buyer = _party(invoice["buyer"])
-        registered = answer(BUYER_REGISTERED_FIELD)
-        # Only the TRN the posted invoice carries: never the customer record's, read at print time
-        # (ADR-0142 point 8). Posting checked it against the stated registration.
-        trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
-        country = str(buyer["address"].get("country_code") or "")
-        if registered is False and country not in ("", "AE"):
-            # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
-            # blank country is not abroad, as at posting: the number stays and the page refuses it.
-            trn = None
-        payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
+        payload["buyer"] = _uae_buyer(doc, _party(invoice["buyer"]))
     return payload
+
+
+def _uae_buyer(doc: Any, buyer: Mapping[str, Any]) -> dict[str, Any]:
+    """The buyer with the TRN and registration the UAE page prints; also judged at posting
+    (``uae_party_facts.print_refusals``)."""
+    raw = _get_attr_or_key(doc, BUYER_REGISTERED_FIELD)
+    registered = _ANSWERS.get(raw.strip()) if isinstance(raw, str) else None
+    # Only the TRN the posted invoice carries: never the customer record's, read at print time
+    # (ADR-0142 point 8). Posting checked it against the stated registration and its format.
+    trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
+    country = str((buyer.get("address") or {}).get("country_code") or "")
+    if registered is False and country not in ("", "AE"):
+        # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
+        # blank country is not abroad, as at posting: the number stays and the page refuses it.
+        trn = None
+    return {**buyer, "vat_number": trn, "vat_registered": registered}
 
 
 def _lacks_details(party: Mapping[str, Any]) -> bool:
@@ -269,6 +277,9 @@ def _party_refusals(payload: Mapping[str, Any], trn_re: re.Pattern[str]) -> list
         codes.append("uae_supplier_details_missing")
     if not trn_re.fullmatch(seller.get("vat_number") or ""):
         codes.append("uae_supplier_trn_invalid")
+    if any(c and not _is_exactly_uae(c) for c in _seller_countries(seller)):
+        # A company address in another country: the layout refuses it too (its country check).
+        codes.append("uae_supplier_address_not_in_uae")
     if not isinstance(buyer, Mapping):
         return [*codes, "uae_buyer_details_missing"]
     trn, registered = buyer.get("vat_number"), buyer["vat_registered"]

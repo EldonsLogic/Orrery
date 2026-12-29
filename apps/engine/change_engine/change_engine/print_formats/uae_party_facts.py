@@ -1,9 +1,10 @@
 """The parties of a UAE tax invoice, copied when it is posted (CMP-046, ADR-0142 point 8).
 
-When a UAE company's invoice passes every posting check, ``copy_at_posting`` writes what the UAE page
-prints of the supplier and the buyer (names, Arabic names, the supplier's TRN and country, both
+When a UAE company's invoice passes every other posting check, ``copy_at_posting`` writes what the UAE
+page prints of the supplier and the buyer (names, Arabic names, the supplier's TRN and country, both
 addresses) into a hidden field of the invoice, read from the records with the posting user's own rights:
-a record that user may not read refuses posting. The buyer's address is copied only when the invoice
+a record that user may not read refuses posting. So does every value of the copy the UAE page would refuse
+for good, and tax rounding per row (``print_refusals``); nothing is then written. The buyer's address is copied only when the invoice
 names one (``customer_address``); the customer's primary address is never copied, as the print's rights
 check could not tell which address the copy holds (#1161 review Low 2). The copy also keeps whether
 tax was rounded per row, read with the system's rights (ordinary users cannot read that setting; unreadable counts as on), so
@@ -20,12 +21,10 @@ usable copy (posted before it existed, or changed outside the engine's checks) w
 in the UAE is refused (``MISSING``). One whose company's country was changed later takes the page of
 that country, read from the live records as before this copy existed (#1161 review Low 4). The buyer's
 TRN is the invoice's own ``tax_id``, fixed at posting already; the copy does not hold it, and the UAE
-page reads it from the invoice (``uae_invoice_routing._uae_payload``).
+page reads it from the invoice (``uae_invoice_routing._uae_buyer``); posting judges its format.
 
-Before posting, the draft is warned of the party details the UAE page will refuse for good
-(``print_refusals``), from the same values the copy would hold, in the way of the warning Eldon asked for
-on advances and several deliveries (ADR-0142, ``uae_invoice_facts.print_blockers``); extended to the
-party details by #1161 review M1, with no founder's word yet. Nothing here is an amount (ADR-0031).
+Those refusals follow the partner's answer of 2026-12-29 (refuse at posting, #1161 review M1); the
+draft is warned of the same codes before. Nothing here is an amount (ADR-0031).
 """
 
 from __future__ import annotations
@@ -62,30 +61,53 @@ def copied_parties(fm: Any, doc: Any) -> tuple[dict[str, Any], dict[str, Any] | 
             None if buyer is None else {k: v for k, v in buyer.items() if k in _BUYER_KEYS})
 
 
-def party_copy(fm: Any, doc: Any) -> str:
-    """The copy as JSON text (``copied_parties`` and the per-row tax rounding setting)."""
+def _rounds(fm: Any) -> bool:
     from .uae_invoice_routing import _rounds_tax_per_row  # the router imports this module
 
-    seller, buyer = copied_parties(fm, doc)
-    data = {"version": VERSION, "seller": seller, "buyer": buyer, "rounds_tax_per_row": _rounds_tax_per_row(fm)}
+    return _rounds_tax_per_row(fm)
+
+
+def _dumped(seller: dict[str, Any], buyer: dict[str, Any] | None, rounds: bool) -> str:
+    data = {"version": VERSION, "seller": seller, "buyer": buyer, "rounds_tax_per_row": rounds}
     return json.dumps(data, ensure_ascii=False, sort_keys=True)
 
 
-def print_refusals(fm: Any, doc: Any) -> list[str]:
-    """The codes of the party details the UAE page refuses, by its own rule (``_party_refusals``), on
-    the values the copy would hold: the supplier's name and address, the supplier's TRN, the buyer's
-    name and address. They cannot be corrected once posted. Empty when the user may not read a record:
-    posting refuses that user (``NOT_READABLE``). The buyer's TRN and registration are the invoice's
-    own fields, checked at posting already, and not judged here."""
-    from .uae_invoice_routing import _ae_pack, _party, _party_refusals  # the router imports this module
+def party_copy(fm: Any, doc: Any) -> str:
+    """The copy as JSON text (``copied_parties`` and the per-row tax rounding setting)."""
+    return _dumped(*copied_parties(fm, doc), _rounds(fm))
 
+
+# Refused at posting by ``posting_refusals`` already, from the same invoice fields.
+_REGISTRATION = frozenset({"uae_buyer_registration_missing", "uae_buyer_trn_missing", "uae_buyer_trn_unexpected"})
+ROUNDING = "uae_row_tax_rounding_unsupported"
+
+
+def _judged(doc: Any, seller: dict[str, Any], buyer: dict[str, Any] | None, rounds: bool) -> list[str]:
+    """The page's own rule (``_party_refusals``) on these values, with the buyer's TRN as the page reads
+    it from the invoice (``_uae_buyer``), and the rounding setting. Raises ``UaeInvoiceNotPrintable``
+    when the AE pack cannot be read."""
+    from .uae_invoice_routing import _ae_pack, _party, _party_refusals, _uae_buyer  # the router imports this
+
+    seen = None if buyer is None else _uae_buyer(doc, _party(buyer))
+    if seen is not None and seen["vat_registered"] is None:
+        # No registration answer: posting refuses that first (``posting_refusals``), and the TRN is judged
+        # once the answer says whether the page prints it.
+        seen = {**seen, "vat_number": None}
+    payload = {"seller": _party(seller), "buyer": seen}
+    codes = _party_refusals(payload, re.compile(_ae_pack()["tax"]["vatNumberPattern"]))
+    return [c for c in codes if c not in _REGISTRATION] + ([ROUNDING] if rounds else [])
+
+
+def print_refusals(fm: Any, doc: Any) -> list[str]:
+    """The codes the UAE page refuses for good on the values the copy would hold: the supplier's name,
+    address, address country and TRN, the buyer's name, address and TRN format, and per-row tax rounding.
+    Posting refuses them (``copy_at_posting``); the draft is warned of them. Only the rounding code
+    when the user may not read a record: posting refuses that user (``NOT_READABLE``)."""
     try:
         seller, buyer = copied_parties(fm, doc)
     except InvoiceReadRefused:
-        return []
-    payload = {"seller": _party(seller),
-               "buyer": None if buyer is None else {**_party(buyer), "vat_number": None, "vat_registered": False}}
-    return _party_refusals(payload, re.compile(_ae_pack()["tax"]["vatNumberPattern"]))
+        return [ROUNDING] if _rounds(fm) else []
+    return _judged(doc, seller, buyer, _rounds(fm))
 
 
 def _set(doc: Any, value: str) -> None:
@@ -102,16 +124,28 @@ def clear(doc: Any) -> None:
 
 def copy_at_posting(fm: Any, doc: Any, refuse: Any) -> None:
     """Write the copy; ``refuse(codes)`` stops posting, and nothing is written, when a record may not
-    be read or the print would not read the copy back (``TOO_LONG``, see ``MAX_CHARS``)."""
+    be read, when the page would refuse a value of the copy for good (``_judged``; also when the AE pack
+    cannot be read), or when the print would not read the copy back (``TOO_LONG``, see ``MAX_CHARS``).
+    The records are read once: the values judged are the values written."""
+    from .uae_invoice_routing import UaeInvoiceNotPrintable  # the router imports this module
+
     try:
-        value = party_copy(fm, doc)
+        seller, buyer = copied_parties(fm, doc)
     except InvoiceReadRefused:
         refuse([NOT_READABLE])
         return
+    rounds = _rounds(fm)
+    try:
+        codes = _judged(doc, seller, buyer, rounds)
+    except UaeInvoiceNotPrintable as exc:  # fail closed
+        codes = list(exc.codes)
+    value = _dumped(seller, buyer, rounds)
     try:
         stored_copy({PARTY_FACTS_FIELD: value})
     except ValueError:
-        refuse([TOO_LONG])
+        codes.append(TOO_LONG)
+    if codes:
+        refuse(codes)
         return
     _set(doc, value)
 
@@ -179,6 +213,7 @@ def with_fixed_parties(doc: Any, invoice: dict[str, Any]) -> dict[str, Any]:
     return {**invoice, "seller": seller, "buyer": buyer}
 
 
-__all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "TOO_LONG", "clear", "copied_parties",
+__all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "ROUNDING", "TOO_LONG", "clear",
+           "copied_parties",
            "copy_at_posting", "party_copy", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
            "with_fixed_parties"]

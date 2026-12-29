@@ -46,7 +46,8 @@ class _Engine:
                                                                      "Riyadh office": "Saudi Arabia",
                                                                      "No country office": None}).items()})
         self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)),
-                                  exists=lambda doctype, name: (doctype, name) in self.rows)
+                                  exists=lambda doctype, name: (doctype, name) in self.rows,
+                                  get_single_value=lambda doctype, field: 0)  # tax rounding per row off
         self.unreadable = set()
         self.messages = []
 
@@ -385,6 +386,8 @@ class TestPosting(unittest.TestCase):
                 doc = _Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None})
                 if address in ("gone", "Paris office"):  # its parties cannot be copied (ADR-0142 point 8)
                     self.assertEqual(self._refusal(doc), DOCUMENT_LABELS["uae_party_facts_not_readable"][1])
+                elif not address:  # the UAE page would refuse it for good (the partner's answer of 2026-12-29)
+                    self.assertEqual(self._refusal(doc), DOCUMENT_LABELS["uae_buyer_details_missing"][1])
                 else:
                     self._post(doc)
 

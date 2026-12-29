@@ -26,6 +26,7 @@ from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
 F = parties.PARTY_FACTS_FIELD
 HEAD = "uae_invoice_posts_but_will_not_print"
+STOPS = "uae_invoice_will_not_post"
 
 
 def _words(*codes):
@@ -96,6 +97,34 @@ class _BadTrn(_Engine):
         if doctype == "Company":
             record.tax_id = "12345"
         return record
+
+
+class _Rounding(_Engine):
+    """The posting fakes' site, with tax rounding per row on."""
+
+    def __init__(self):
+        super().__init__()
+        self.db.get_single_value = lambda doctype, field: 1
+
+
+class _AddressAbroad(_Site):
+    """The print fakes' site, with the company's address in France and the company in the UAE."""
+
+    def get_doc(self, doctype, name):
+        record = super().get_doc(doctype, name)
+        if doctype == "Address" and name == "SELLER":
+            record.country = "France"
+        return record
+
+
+# What the UAE page refuses for good and posting now refuses, each with its own code (the partner's answer
+# of 2026-12-29 to #1161 review M1): the posting fakes' site, the invoice's changes, the code.
+STOPPED = ((_BadTrn, {}, "uae_supplier_trn_invalid"),
+           (_Engine, {"company_address": None}, "uae_supplier_details_missing"),
+           (_Engine, {"customer_address": None}, "uae_buyer_details_missing"),
+           (_Engine, {"company_address": "Paris office"}, "uae_supplier_address_not_in_uae"),
+           (_Engine, {"tax_id": "12345"}, "uae_buyer_trn_invalid"),
+           (_Rounding, {}, "uae_row_tax_rounding_unsupported"))
 
 
 class TestCopyAtPosting(unittest.TestCase):
@@ -175,10 +204,9 @@ class TestEverySaveClearsTheCopy(unittest.TestCase):
 
 
 class TestTheDraftIsWarned(unittest.TestCase):
-    """#1161 review M1: the copy fixes the supplier's and the buyer's details for good, so a draft whose UAE
-    page would refuse them is warned before posting, in the way of the warning Eldon asked for on advances and
-    several deliveries (ADR-0142). No founder has answered whether posting should refuse them, so posting still
-    allows them."""
+    """#1161 review M1: the copy fixes the supplier's and the buyer's details for good. By the partner's
+    answer of 2026-12-29 posting refuses each one the UAE page would refuse, and the rounding setting, with
+    its own code, and writes nothing; the draft is warned of the same codes under their own heading."""
 
     def setUp(self):
         patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
@@ -191,18 +219,56 @@ class TestTheDraftIsWarned(unittest.TestCase):
         facts.fill_defaults(doc, frappe_module=engine)
         return engine.messages
 
-    def test_each_party_detail_the_page_refuses_is_named_and_the_invoice_still_posts(self):
-        for engine, changes, code in ((_BadTrn, {}, "uae_supplier_trn_invalid"),
-                                      (_Engine, {"company_address": None}, "uae_supplier_details_missing"),
-                                      (_Engine, {"customer_address": None}, "uae_buyer_details_missing")):
+    def test_each_detail_the_page_refuses_is_warned_and_refused_at_posting_with_nothing_written(self):
+        for engine, changes, code in STOPPED:
             with self.subTest(code=code):
-                self.assertEqual(self._warned(_Invoice(**changes), engine()), [_words(HEAD, code)])
-                facts.check_before_posting(doc := _Invoice(**{**ANSWERED, **changes}), frappe_module=engine())
-                self.assertTrue(getattr(doc, F), "a warning, never a refusal")
+                self.assertEqual(self._warned(_Invoice(**changes), engine()), [_words(STOPS, code)])
+                with self.assertRaises(_Refused) as caught:
+                    facts.check_before_posting(doc := _Invoice(**{**ANSWERED, **changes}), frappe_module=engine())
+                self.assertEqual(str(caught.exception), _words(code))
+                self.assertIsNone(getattr(doc, F))
         every = _Invoice(company_address=None, customer_address=None, advances=[SimpleNamespace(allocated_amount=5)])
-        self.assertEqual(self._warned(every, _BadTrn()), [_words(
-            HEAD, "uae_advance_allocated_unsupported", "uae_supplier_details_missing", "uae_supplier_trn_invalid",
-            "uae_buyer_details_missing")])
+        self.assertEqual(self._warned(every, _BadTrn()), [_words(  # never "can be posted" beside the list
+            "uae_invoice_will_not_print", "uae_advance_allocated_unsupported", STOPS, "uae_supplier_details_missing",
+            "uae_supplier_trn_invalid", "uae_buyer_details_missing")])
+        with self.assertRaises(_Refused) as caught:  # every reason at once
+            facts.check_before_posting(_Invoice(**{**ANSWERED, "company_address": "Paris office", "tax_id": "1"}),
+                                       frappe_module=_Rounding())
+        self.assertEqual(str(caught.exception), _words(
+            "uae_supplier_address_not_in_uae", "uae_buyer_trn_invalid", "uae_row_tax_rounding_unsupported"))
+
+    def test_what_the_page_prints_still_posts(self):
+        # A customer abroad answered not registered: its foreign VAT number is not printed, so not judged. A
+        # company address without a country takes the company's. Another company and a note are not judged.
+        for engine, doc in ((_Engine(), _Invoice(**{**ANSWERED, "customer_address": "Paris office",
+                                                     facts.BUYER_REGISTERED_FIELD: "No", "tax_id": "FR123"})),
+                            (_Engine(), _Invoice(company_address="No country office", **ANSWERED)),
+                            (_Rounding(), _Invoice(company="Riyadh Co", company_address=None, **ANSWERED)),
+                            (_Rounding(), _Invoice(is_return=1, company_address=None))):
+            with self.subTest(doc=(doc.company, doc.company_address, doc.is_return)):
+                facts.check_before_posting(doc, frappe_module=engine)
+                self.assertEqual(bool(getattr(doc, F)), doc.company == "Gulf LLC" and not doc.is_return)
+
+    def test_a_foreign_number_is_not_called_invalid_before_the_registration_is_answered(self):
+        abroad = {"customer_address": "Paris office", "tax_id": "FR123"}
+        self.assertEqual(self._warned(_Invoice(**abroad)), [])
+        self.assertEqual(self._warned(_Invoice(**abroad, **{facts.BUYER_REGISTERED_FIELD: "Yes"})),
+                         [_words(STOPS, "uae_buyer_trn_invalid")])
+
+    def test_the_rounding_setting_is_named_even_for_a_user_who_may_not_read_a_record(self):
+        engine = _Rounding()
+        engine.unreadable.add("Dubai office")
+        self.assertEqual(self._warned(_Invoice(), engine), [_words(STOPS, "uae_row_tax_rounding_unsupported")])
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(_Invoice(**ANSWERED), frappe_module=engine)
+        self.assertEqual(str(caught.exception), _words(parties.NOT_READABLE))
+
+    def test_posting_refuses_when_the_country_pack_cannot_be_read(self):
+        with mock.patch.object(routing, "_load_ae_pack", side_effect=OSError("no pack")), \
+                self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc := _Invoice(**ANSWERED), frappe_module=_Engine())
+        self.assertEqual(str(caught.exception), _words("uae_country_pack_unavailable"))
+        self.assertIsNone(getattr(doc, F))
 
     def test_a_complete_draft_another_company_and_a_posting_save_are_not_warned(self):
         for doc in (_Invoice(), _Invoice(company="Riyadh Co", company_address=None),
@@ -215,14 +281,15 @@ class TestTheDraftIsWarned(unittest.TestCase):
         engine.unreadable.add("Dubai office")  # posting refuses this user (NOT_READABLE), so not "can be posted"
         self.assertEqual(self._warned(_Invoice(), engine), [])
 
-    def test_a_failure_gives_the_general_warning_and_keeps_the_other_reasons(self):
+    def test_a_failure_says_the_checks_did_not_run_and_keeps_the_other_reasons(self):
         advance = [SimpleNamespace(allocated_amount=5)]
+        checks = "uae_invoice_checks_not_run"
         with mock.patch.object(parties, "print_refusals", side_effect=RuntimeError("lost")):
-            self.assertEqual(self._warned(_Invoice()), [_words(HEAD)])
+            self.assertEqual(self._warned(_Invoice()), [_words(checks)])
             self.assertEqual(self._warned(_Invoice(advances=advance)),
-                             [_words(HEAD, "uae_advance_allocated_unsupported")])
+                             [_words(HEAD, "uae_advance_allocated_unsupported", checks)])
         with mock.patch.object(routing, "_load_ae_pack", side_effect=OSError("no pack")):
-            self.assertEqual(self._warned(_Invoice()), [_words(HEAD)])
+            self.assertEqual(self._warned(_Invoice()), [_words(checks)])
 
 
 class TestPrintFromTheCopy(unittest.TestCase):
@@ -292,9 +359,13 @@ class TestPrintFromTheCopy(unittest.TestCase):
             parties.stored_rounding(_posted(**{F: "not json"}))
 
     def test_a_draft_warned_of_a_party_detail_is_refused_at_print_with_the_same_code(self):
+        # The copy is written here by hand: posting refuses each of these (TestTheDraftIsWarned).
         for site, changes, code in ((_Site(trn="12345"), {}, "uae_supplier_trn_invalid"),
                                     (_Site(), {"company_address": None}, "uae_supplier_details_missing"),
-                                    (_Site(), {"customer_address": None}, "uae_buyer_details_missing")):
+                                    (_Site(), {"customer_address": None}, "uae_buyer_details_missing"),
+                                    (_AddressAbroad(), {}, "uae_supplier_address_not_in_uae"),
+                                    (_Site(), {"tax_id": "12345"}, "uae_buyer_trn_invalid"),
+                                    (_Site(row_rounding=1), {}, "uae_row_tax_rounding_unsupported")):
             with self.subTest(code=code):
                 doc = _posted(**changes)
                 self.assertEqual(parties.print_refusals(site, doc), [code])
@@ -308,8 +379,11 @@ class TestPrintFromTheCopy(unittest.TestCase):
         site, engine = _Moved(), print_tests._Engine()
         engine.get_doc, engine.db.get_single_value = site.get_doc, site.db.get_single_value  # rounding off
         doc = print_tests.TestPostingComparesTheRateOnceTheFileIsReviewed._invoice(None, customer_address=None)
-        facts.check_before_posting(doc, frappe_module=engine)
+        with self.assertRaises(ValueError) as caught:  # refused at posting: the page would refuse it for good
+            facts.check_before_posting(doc, frappe_module=engine)
+        self.assertEqual(str(caught.exception), _words("uae_buyer_details_missing"))
         self.assertNotIn(("Address", "OLD"), site.read, "the primary address is not read at posting")
+        setattr(doc, F, parties.party_copy(engine, doc))  # as if it had posted, to show the print
         self.assertNotIn("address", parties.stored_parties(doc)[1])
         doc.docstatus = 1
         for reader in (_Moved(), _Moved(primary="NEW", denied="OLD")):

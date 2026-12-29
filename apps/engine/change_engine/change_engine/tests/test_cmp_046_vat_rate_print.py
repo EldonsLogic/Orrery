@@ -260,7 +260,8 @@ class _Engine:
 
     def __init__(self):
         self.db = mock.Mock(get_value=lambda doctype, name, field: "United Arab Emirates",
-                            exists=lambda doctype, name: True, get_all=_Site().db.get_all)
+                            exists=lambda doctype, name: True, get_all=_Site().db.get_all,
+                            get_single_value=_Site().db.get_single_value)  # tax rounding per row off
         self.get_doc = _Site().get_doc
         self.messages = []
 

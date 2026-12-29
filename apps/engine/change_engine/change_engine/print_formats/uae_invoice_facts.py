@@ -325,27 +325,31 @@ def print_blockers(doc: Any) -> list[str]:
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting). Extended by
-    #1161 review M1, with no founder's word yet, to the supplier and buyer details the copy of the
-    parties fixes at posting (``party_facts.print_refusals``). And, in the
-    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
-    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
+    posted but its UAE print would be refused for good (the fields lock after posting). In the same
+    message, the supplier and buyer details and the rounding setting that posting refuses
+    (``party_facts.print_refusals``; the partner's answer of 2026-12-29 on #1161 review M1), under
+    their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
+    ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
-    try:  # the party details the copy fixes at posting (#1161 review M1; ``uae_party_facts``)
+    try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
         parties: list[str] | None = party_facts.print_refusals(fm, doc)
-    except Exception:  # never stops a save; warned without a reason
+    except Exception:  # never stops a save; posting checks again
         parties = None
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
-    found = [*(codes or []), *(parties or [])]
-    head = ["uae_invoice_posts_but_will_not_print", *found] if found or None in (codes, parties) else []
-    warn(fm, head + rate_codes)  # one message per save
+    # The list of what stops posting comes last, under its own heading; beside it the print blockers do
+    # not say that the invoice can be posted.
+    lead = "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print"
+    head = [lead, *(codes or [])] if codes or codes is None else []
+    stops = ["uae_invoice_will_not_post", *parties] if parties else []
+    failed = ["uae_invoice_checks_not_run"] if parties is None else []
+    warn(fm, head + rate_codes + failed + stops)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -598,7 +602,8 @@ def _on_supply_day(doc: Any, day: date) -> Any:
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``before_submit`` hook: refuse posting with every reason. Nothing is filled here. A note:
+    """``before_submit`` hook: refuse posting with every reason; the party details and the rounding
+    setting only once the rest passes (``copy_at_posting``). Nothing is filled here. A note:
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
@@ -624,7 +629,8 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     codes += rate_codes
     if codes:
         _refuse(fm, doc, codes, typed)
-    # Last, once nothing refuses: read with the posting user's own rights (ADR-0142 point 8).
+    # Last, once nothing else refuses: the parties, read with the posting user's own rights (ADR-0142
+    # point 8), refused with every reason the page would refuse them for (the partner's answer of 2026-12-29).
     party_facts.copy_at_posting(fm, doc, lambda refused: _refuse(fm, doc, refused, ([], [], [])))
     _warn_if_late(fm, doc)
 

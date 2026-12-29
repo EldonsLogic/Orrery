@@ -65,15 +65,15 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:ab8ae1d8f3b893c8cd4bba4d477bc2106ffe4bb9ae30318705d96309e873e515",
-                        "sha256:2eaf2ed0ed8f21bb4f249f8a8d38f63c5b20272bdd4f8ed57455958bfdc2ac11"),
+    "DOCUMENT_LABELS": ("sha256:6c3b1897710b04c45fbb9983ea53823a3af7a214c63f54fa3d5534f4cf691c43",
+                        "sha256:58c61e449e7a5e28461ff126303464776f7dff8c16320e0c2f52f0e7a4669dcd"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
 # labels of ERP-025, and its slice 8d mail_ready_print and mail_no_way_out, the four note labels of the CMP-046
 # notes slice, and the twelve of its line comparison (ADR-0179), and the two of the profit margin answer
-# (ADR-0142 point 7), and the four of the parties copied at posting (point 8): 158 labels).
-DOCUMENT_KEYS_HASH = "sha256:54773cd6ddc4bafefd02ce5b8474b74bb23b05d6f7972255e91afcce95d726c9"
+# (ADR-0142 point 7), and the eight of the parties copied at posting (point 8): 162 labels).
+DOCUMENT_KEYS_HASH = "sha256:62813e4807cb88a08628b054f952686bdbe151a188e30a85d50c4e4bbf98653a"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

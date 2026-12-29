@@ -7,10 +7,12 @@ Real files on disk, as slice 7; nothing sleeps.
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tempfile
@@ -23,13 +25,16 @@ import test_plt_028_audit_spool_slice7 as s7  # noqa: E402
 from gateway.spool import destroy as destroy_mod  # noqa: E402
 from gateway.spool.destroy import DestroyRefused, destroy, release_facts  # noqa: E402
 from gateway.spool.file_guard import MARKER_MAX_BYTES, marker_whole, tombstone_at  # noqa: E402
-from gateway.spool.release import FileRelease, FounderSignoff, note, release_id  # noqa: E402
+from gateway.spool import release as release_mod  # noqa: E402
+from gateway.spool.reconcile import _staff_subject  # noqa: E402
+from gateway.spool.release import FileRelease, FounderSignoff, ReleaseRefused, note, release_id  # noqa: E402
 from gateway.spool.retire import probe, retire_key  # noqa: E402
 
 ADMIN, BOTH, GONE, FIELDS, OK = s7.ADMIN, s7.BOTH, s7.GONE, s7.FIELDS, s7.OK
 NOW = "2026-12-30T12:00:00.000Z"
 LATER = "2027-01-08T12:00:00.000Z"  # 9 days on: a first run's release is too old by then
 COPY = "seal-0042"
+NOTE_ENOUGH = ("log_tail:no_commit", "late_log_tail:no_commit", "corrupt")  # written out: the table is under test
 
 
 def _checkpoint(path: str) -> None:
@@ -46,27 +51,34 @@ class Case(s7.Case):
     def setUp(self) -> None:
         super().setUp()
         self.clock = NOW
+        self.storage = True  # the path behind the gate; the tests of the gate as shipped set False
 
-    def facts(self, stream: str = "tenant", drained=None):
-        return release_facts(self.dir, stream=stream, instance_id=base.INSTANCE, drained=drained)
+    def behind_gate(self):
+        """The one place the sealed-copy storage gate is opened, for the tests of what lies behind it."""
+        return mock.patch.object(release_mod, "SEALED_COPY_STORAGE", True) if self.storage else contextlib.nullcontext()
+
+    def facts(self, stream: str = "tenant", drained=None, instance_id: str = base.INSTANCE):
+        return release_facts(self.dir, stream=stream, instance_id=instance_id, drained=drained)
 
     def release(self, facts, *, kept: str | None = None, issued=("2026-12-30T10:00:00.000Z",
                                                                  "2026-12-30T11:00:00.000Z"), **changes) -> FileRelease:
-        kept = kept or ("sealed_copy" if "not_drained" in facts.gaps else "note")
+        kept = kept or ("note" if all(g in NOTE_ENOUGH for g in facts.gaps) else "sealed_copy")
         common = dict(instance_id=base.INSTANCE, stream="tenant" if facts.file_name == "spool-tenant.db"
                       else "preauth", file_name=facts.file_name, sha256=facts.sha256, gaps=facts.gaps, kept=kept,
                       copy_reference=COPY if kept == "sealed_copy" else "",
-                      copy_sha256=facts.sha256 if kept == "sealed_copy" else "")
+                      copy_sha256=facts.sha256 if kept == "sealed_copy" else "", folder=getattr(facts, "folder", ""))
         common.update(changes)
         return FileRelease((FounderSignoff("founder:eldon", "c-8101", issued[0], **common),
                             FounderSignoff("founder:partner", "c-8102", issued[1], **common)))
 
-    def run_destroy(self, stream: str = "tenant", drained=None, release=None, *, approval=None, stream_fn=None):
+    def run_destroy(self, stream: str = "tenant", drained=None, release=None, *, approval=None, stream_fn=None,
+                    instance_id: str = base.INSTANCE):
         self.told = []
         record = stream_fn or (lambda event, fields: self.told.append((event, dict(fields))))
-        return destroy(self.dir, stream=stream, instance_id=base.INSTANCE, drained=drained,
-                       approval=approval or self.approval(stream), operator=ADMIN, platform_stream=record,
-                       clock=lambda: self.clock, release=release)
+        with self.behind_gate():
+            return destroy(self.dir, stream=stream, instance_id=instance_id, drained=drained,
+                           approval=approval or self.approval(stream), operator=ADMIN, platform_stream=record,
+                           clock=lambda: self.clock, release=release)
 
     def refused(self, why: str, stream: str = "tenant", drained=None, release=None, **kw) -> None:
         before = self.names()
@@ -84,6 +96,7 @@ class Case(s7.Case):
         self.assertEqual(outcomes, ["started", "released", "files_gone"])
         released = self.told[1][1]
         self.assertEqual((released["id"], len(released["founders"])), (report.released, 2))
+        self.assertEqual(self.told[2][1]["release"], report.released)  # F7: the end names the release
         pre = self.drained("preauth")
         self.assertTrue(self.run_destroy("preauth", pre).gone)
         done = self.place(destroyed=BOTH)
@@ -137,9 +150,10 @@ class DeadEndTests(Case):
         Path(self.db + ".corrupt").touch()
         os.unlink(self.db + "-wal")
         facts = self.facts()
-        self.assertEqual(facts.gaps, ("corrupt", "not_drained", "wal_absent", "late_file_not_read:not_drained"))
+        self.assertEqual(facts.gaps, ("corrupt", "not_drained", "owner_unread", "wal_absent",
+                                      "late_file_not_read:not_drained"))  # the owner row was in the `-wal` only
         self.refused("release_gaps_differ", release=self.release(facts, gaps=(
-            "corrupt", "not_drained", "late_file_not_read:not_drained")))
+            "corrupt", "not_drained", "owner_unread", "late_file_not_read:not_drained")))
         os.rename(self.db, os.path.join(self.dir, "elsewhere"))
         self.refused("destroy_main_file_missing", release=self.release(facts))
 
@@ -172,6 +186,7 @@ class DeadEndTests(Case):
         self.assertEqual(facts.gaps, ("log_tail:unread_bytes", "late_file_not_read:late_shm_missing"))
         partial = self.release(facts, gaps=("late_file_not_read:late_shm_missing",))
         self.refused("release_gaps_differ", drained=drained, release=partial)  # covers only the gaps it names
+        self.refused("release_needs_sealed_copy", drained=drained, release=self.release(facts, kept="note"))
         self.gone_and_retired(self.run_destroy("tenant", drained, self.release(facts)))
 
     def test_a_late_wal_without_a_commit(self) -> None:
@@ -246,6 +261,8 @@ class DeadEndTests(Case):
                 self.assertEqual(self.facts(drained=drained).gaps, gaps)
                 self.refused("release_gaps_differ", drained=drained, release=self.release(
                     self.facts(drained=drained), gaps=("log_tail:no_commit",)))
+                self.refused("release_needs_sealed_copy", drained=drained, release=self.release(
+                    self.facts(drained=drained), kept="note"))
                 self.assertTrue(self.run_destroy("tenant", drained, self.release(self.facts(drained=drained))).gone)
 
     def test_a_preauth_file_released(self) -> None:
@@ -288,6 +305,7 @@ class WrongReleaseTests(Case):
             "release_founder_twice": FileRelease((e, dataclasses.replace(e, reference="c-8103"))),
             "release_needs_both_founders": FileRelease((e,)),
             "release_same_reference": FileRelease((e, dataclasses.replace(p, reference=e.reference))),
+            "release_same_reference:case": FileRelease((e, dataclasses.replace(p, reference=e.reference.upper()))),
             "release_signoffs_differ": FileRelease((e, dataclasses.replace(p, kept="note", copy_reference="",
                                                                             copy_sha256=""))),
             "release_for_another_file": self.release(facts, instance_id="gw-other"),
@@ -441,7 +459,8 @@ class MarkerTests(Case):
         self.assertLess(len(json.dumps(content).encode()), MARKER_MAX_BYTES)
         self.assertTrue(marker_whole(content, "spool-tenant.db", "spool-late.db"))
         self.assertEqual(content["release"]["id"], release_id(rel))
-        for bad in ({"id": "x"}, {**note(rel), "kept": "maybe"}, {**note(rel), "gaps": []},
+        for bad in ({"id": "x"}, {**note(rel), "id": "x" * 64}, {**note(rel), "kept": "maybe"},
+                    {**note(rel), "gaps": []},
                     {**note(rel), "gaps": [[1]]}, {**note(rel), "gaps": [{"a": 1}]},
                     {**note(rel), "extra": 1}, "a release"):
             with self.subTest(bad=bad):
@@ -462,3 +481,261 @@ class MarkerTests(Case):
         with self.assertRaises(DestroyRefused) as caught:
             release_facts(self.dir, stream="other", instance_id=base.INSTANCE, drained=None)
         self.assertEqual(caught.exception.reason, "destroy_stream_unknown")
+
+
+class FixRoundOneTests(Case):
+    """The read of #1173, round 1 (F1 to F9)."""
+
+    def corrupt_pair(self, owner_sql: str = "") -> None:
+        """A `.corrupt` failed pair; `owner_sql` changes the owner row first, and the `-wal` is then folded in and gone
+        (a 7.3 cause), so the row is read from the main file alone."""
+        self.failed_pair()
+        if owner_sql:
+            conn = sqlite3.connect(self.db, isolation_level=None)
+            try:
+                conn.execute(owner_sql)
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            finally:
+                conn.close()
+            for side in ("-wal", "-shm"):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(self.db + side)
+        Path(self.db + ".corrupt").touch()
+
+    def test_an_undrained_file_of_another_instance_is_refused(self) -> None:
+        """F1: with no drain, the owner row is read; another instance's file is refused before anything is told or
+        written, by `release_facts` and by the destroy, whatever the release says."""
+        self.corrupt_pair()
+        facts = self.facts()
+        self.assertEqual(facts.folder, "")  # the owner row was read: no folder to sign
+        with self.assertRaises(DestroyRefused) as caught:
+            self.facts(instance_id="gw-other")
+        self.assertEqual(caught.exception.reason, "destroy_file_of_another_instance")
+        rel = self.release(facts, instance_id="gw-other")
+        self.refused("destroy_file_of_another_instance", release=rel, instance_id="gw-other",
+                     approval=self.approval(instance_id="gw-other"))
+        self.assertNotIn("released", [f["outcome"] for _, f in self.told])
+        self.assertFalse(os.path.exists(self.db + ".destroying"))
+        self.assertTrue(self.run_destroy("tenant", None, self.release(facts)).gone)
+
+    def test_an_owner_row_of_another_stream_is_refused(self) -> None:
+        self.corrupt_pair("UPDATE owner SET stream = 'preauth'")
+        with self.assertRaises(DestroyRefused) as caught:
+            self.facts()
+        self.assertEqual(caught.exception.reason, "destroy_file_of_another_instance")
+
+    def test_the_owner_row_of_the_main_file_alone_when_the_wal_is_gone(self) -> None:
+        """F1: the `-wal` gone (7.3), the owner row in the main file is still read (never a side file made)."""
+        self.failed_pair()
+        _checkpoint(self.db)
+        os.unlink(self.db + "-wal")
+        os.unlink(self.db + "-shm")
+        Path(self.db + ".corrupt").touch()
+        before = self.names()
+        with self.assertRaises(DestroyRefused) as caught:
+            self.facts(instance_id="gw-other")
+        self.assertEqual(caught.exception.reason, "destroy_file_of_another_instance")
+        facts = self.facts()
+        self.assertEqual(self.names(), before)
+        self.assertNotIn("owner_unread", facts.gaps)
+        self.assertTrue(self.run_destroy("tenant", None, self.release(facts)).gone)
+
+    def test_an_unreadable_log_still_shows_another_instance_in_the_main_file(self) -> None:
+        """F1: the `-wal` there but not readable (cut to its header, or its `-shm` gone): the main file alone is read;
+        another instance there is refused by name; this one there is still no proof (the log is not read), so the gap
+        `owner_unread` stays and the folder is needed."""
+        for how in ("wal_cut", "shm_gone"):
+            with self.subTest(how=how):
+                self.dir = os.path.join(tempfile.mkdtemp(dir=self.dir), "spool")
+                os.makedirs(self.dir)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                self.failed_pair()
+                conn = sqlite3.connect(self.db, isolation_level=None)
+                conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()  # the owner row into the main file
+                finally:
+                    conn.close()
+                self.assertTrue(os.path.getsize(self.db + "-wal") > 0)
+                if how == "wal_cut":
+                    os.truncate(self.db + "-wal", 32)  # cut to its header: the drain's open says SQLITE_PROTOCOL
+                else:
+                    os.unlink(self.db + "-shm")
+                Path(self.db + ".corrupt").touch()
+                with self.assertRaises(DestroyRefused) as caught:
+                    self.facts(instance_id="gw-other")
+                self.assertEqual(caught.exception.reason, "destroy_file_of_another_instance")
+                facts = self.facts()
+                self.assertIn("owner_unread", facts.gaps)
+                if how == "wal_cut":
+                    continue  # SQLite retries a log it cannot read for seconds each time: the rest with the `-shm` gone
+                self.refused("destroy_file_of_another_instance", release=self.release(facts, instance_id="gw-other"),
+                             instance_id="gw-other", approval=self.approval(instance_id="gw-other"))
+                self.refused("release_folder_differs", release=self.release(facts, folder=""))
+                self.assertTrue(self.run_destroy("tenant", None, self.release(facts)).gone)
+
+    def test_a_folder_must_be_a_whole_path(self) -> None:
+        self.corrupt_pair()
+        e, p = self.release(self.facts()).signoffs
+        for folder in ("spool", "/" + "f" * 4096):
+            with self.subTest(folder=folder[:10]):
+                bad = FileRelease(tuple(dataclasses.replace(s, folder=folder) for s in (e, p)))
+                self.refused("release_malformed", release=bad)
+
+    def test_an_owner_row_that_cannot_be_read_needs_the_folder(self) -> None:
+        """F1: an owner row that cannot be read (the `-wal` that held it gone, the file not a database, the reader
+        failing) is the gap `owner_unread`, never a match: the release must name the folder given to the destroy."""
+        for how in ("wal_gone", "garbage", "reader_fails", "no_row", "replaced_between_looks"):
+            with self.subTest(how=how):
+                self.dir = os.path.join(tempfile.mkdtemp(dir=self.dir), "spool")
+                os.makedirs(self.dir)
+                self.db = os.path.join(self.dir, "spool-tenant.db")
+                self.corrupt_pair("DELETE FROM owner" if how == "no_row" else "")
+                patch = contextlib.nullcontext()
+                if how == "reader_fails":
+                    patch = mock.patch.object(destroy_mod, "_tenant_view", side_effect=RuntimeError("x"))
+                elif how == "replaced_between_looks":
+                    patch = mock.patch.object(destroy_mod, "changed", return_value="file_replaced")
+                if how == "wal_gone":
+                    os.unlink(self.db + "-wal")
+                elif how == "garbage":
+                    with open(self.db, "r+b") as f:
+                        f.write(b"\xff" * 100)
+                with patch:
+                    facts = self.facts(instance_id="gw-other")  # the instance is now the caller's claim
+                    self.assertIn("owner_unread", facts.gaps)
+                    self.assertEqual(facts.folder, self.dir)
+                    other = {"instance_id": "gw-other", "approval": self.approval(instance_id="gw-other")}
+                    self.refused("release_folder_differs", release=self.release(facts, instance_id="gw-other",
+                                                                                folder=""), **other)
+                    self.refused("release_folder_differs", release=self.release(
+                        facts, instance_id="gw-other", folder=self.dir + "-elsewhere"), **other)
+                    report = self.run_destroy("tenant", None, self.release(facts, instance_id="gw-other"), **other)
+                self.assertEqual((report.gone, report.left), (True, []))
+                self.assertEqual(self.told[1][1]["folder"], self.dir)
+
+    def test_a_note_is_enough_only_where_every_entry_was_read(self) -> None:
+        """F2: the one table; a gap it does not know needs a sealed copy (fail closed)."""
+        F = dataclasses.make_dataclass("F", ["file_name", "sha256", "gaps"])
+        copy_needed = ("not_drained", "late_file_not_read:late_shm_missing", "late_file_not_read:anything",
+                       "late_rows_limit:reached", "log_tail:unread_bytes", "log_tail:not_walked",
+                       "late_log_tail:unread_bytes", "late_log_tail:not_walked", "wal_absent", "a_gap_nobody_knows")
+        for gap in copy_needed + NOTE_ENOUGH:
+            with self.subTest(gap=gap), self.behind_gate():
+                facts = F("spool-tenant.db", "a" * 64, (gap,))
+                rel = self.release(facts, kept="note", copy_reference="", copy_sha256="")
+                if gap in NOTE_ENOUGH:
+                    release_mod.check_shape(rel, base.INSTANCE, "tenant", _staff_subject)
+                else:
+                    with self.assertRaises(ReleaseRefused) as caught:
+                        release_mod.check_shape(rel, base.INSTANCE, "tenant", _staff_subject)
+                    self.assertEqual(caught.exception.reason, "release_needs_sealed_copy")
+                release_mod.check_shape(self.release(facts, kept="sealed_copy", copy_reference=COPY,
+                                                     copy_sha256="a" * 64), base.INSTANCE, "tenant", _staff_subject)
+
+    def test_each_agreed_field_of_the_second_signoff_alone(self) -> None:
+        """F4: the second founder's signature names the same file, gaps and copy as the first, field by field. The
+        list is written out and checked against the dataclass, so a field added there cannot be skipped here."""
+        self.corrupt_pair()
+        facts = self.facts()
+        e, p = self.release(facts).signoffs
+        other = {"instance_id": "gw-other", "stream": "preauth", "file_name": "spool-preauth.db", "sha256": "0" * 64,
+                 "gaps": facts.gaps + ("wal_absent",), "kept": "note", "copy_reference": "seal-0043",
+                 "copy_sha256": "1" * 64, "folder": "/elsewhere"}
+        fields = {f.name for f in dataclasses.fields(FounderSignoff)} - {"founder", "reference", "issued"}
+        self.assertEqual(set(other), fields)
+        for name, value in other.items():
+            with self.subTest(field=name):
+                changed = FileRelease((e, dataclasses.replace(p, **{name: value})))
+                self.refused("release_signoffs_differ", release=changed)
+        same = FileRelease((e, dataclasses.replace(p, gaps=tuple(reversed(p.gaps)))))  # F9: order is not a field
+        self.assertEqual(release_id(same), release_id(FileRelease((e, p))))
+        self.assertTrue(self.run_destroy("tenant", None, same).gone)
+
+    def test_a_resumed_run_tells_the_release_again_before_any_unlink(self) -> None:
+        """F4, F7: stopped after the main file went; the rerun tells `released` again before its first unlink, and the
+        end and the stop name the release; a rerun whose tell fails unlinks nothing."""
+        self.corrupt_pair()
+        rel = self.release(self.facts())
+        unlink = os.unlink
+
+        def failing(n):
+            if os.path.basename(n) == "spool-tenant.db-wal":
+                raise OSError(5, "I/O error")
+            unlink(n)
+
+        with mock.patch.object(destroy_mod.os, "unlink", failing):
+            first = self.run_destroy("tenant", None, rel)
+        self.assertTrue(first.stopped)
+        self.assertEqual(self.told[-1][1]["outcome"], "stopped")
+        self.assertEqual(self.told[-1][1]["release"], release_id(rel))
+        self.assertFalse(os.path.exists(self.db))
+        before, events = self.names(), []
+
+        def down(event, fields):
+            events.append(fields["outcome"])
+            if fields["outcome"] == "released":
+                raise ConnectionError("down")
+
+        with self.assertRaises(DestroyRefused) as caught:
+            self.run_destroy("tenant", None, rel, stream_fn=down)
+        self.assertEqual((caught.exception.reason, events), ("destroy_release_unaudited",
+                                                             ["started", "released", "refused"]))
+        self.assertEqual(self.names(), before)
+        order = []
+        with mock.patch.object(destroy_mod.os, "unlink", lambda n: (order.append("unlink"), unlink(n))):
+            again = self.run_destroy("tenant", None, rel, stream_fn=lambda event, fields: order.append(
+                fields["outcome"]))
+        self.assertTrue(again.gone)
+        self.assertEqual(order[:2], ["started", "released"])
+        self.assertLess(order.index("released"), order.index("unlink"))
+
+    def test_the_time_takes_ascii_digits_only(self) -> None:
+        """F9: the pattern itself (`fromisoformat` refuses other digits too, so only the pattern can show it)."""
+        self.assertIsNotNone(re.fullmatch(release_mod._TIME, NOW))
+        self.assertIsNone(re.fullmatch(release_mod._TIME, "\u0662026-12-30T12:00:00.000Z"))
+
+
+class StorageGateTests(Case):
+    """Both founders: until the storage for a sealed copy exists, the software refuses a release kept as one."""
+
+    def test_a_release_kept_as_a_sealed_copy_is_refused_as_shipped(self) -> None:
+        self.storage = False
+        self.assertIs(release_mod.SEALED_COPY_STORAGE, False)
+        self.failed_pair()
+        Path(self.db + ".corrupt").touch()
+        self.refused("release_no_sealed_copy_storage", release=self.release(self.facts()))
+        self.assertEqual([f["outcome"] for _, f in self.told], ["refused"])  # nothing else told, nothing read
+        self.assertFalse(os.path.exists(self.db + ".destroying"))
+        os.unlink(self.db + ".corrupt")
+        _checkpoint(self.db)
+        drained = self.drained()
+        facts = self.facts(drained=drained)
+        self.assertEqual(facts.gaps, ("log_tail:no_commit",))
+        self.refused("release_no_sealed_copy_storage", drained=drained, release=self.release(
+            facts, kept="sealed_copy"))  # a copy where a note would do is refused too
+        report = self.run_destroy("tenant", drained, self.release(facts))  # a release a note covers still works
+        self.assertEqual((report.gone, report.left), (True, []))
+
+    def test_a_destroy_begun_under_a_sealed_copy_waits_for_the_storage(self) -> None:
+        """The strict side: a run stopped after the main file went, under a release kept as a sealed copy, is refused
+        again while the storage is missing (nothing more unlinked), and refused without its release."""
+        self.failed_pair()
+        Path(self.db + ".corrupt").touch()
+        rel = self.release(self.facts())
+        unlink = os.unlink
+
+        def failing(n):
+            if os.path.basename(n) == "spool-tenant.db-wal":
+                raise OSError(5, "I/O error")
+            unlink(n)
+
+        with mock.patch.object(destroy_mod.os, "unlink", failing):
+            self.assertTrue(self.run_destroy("tenant", None, rel).stopped)
+        self.assertFalse(os.path.exists(self.db))
+        self.storage = False
+        self.refused("release_no_sealed_copy_storage", release=rel)
+        self.assertEqual([f["outcome"] for _, f in self.told], ["refused"])
+        self.refused("destroy_release_differs")
+        self.storage = True
+        self.assertTrue(self.run_destroy("tenant", None, rel).gone)

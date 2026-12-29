@@ -1,8 +1,18 @@
 # ADR-0174: E-invoicing in a Saudi plan waits for the VAT number, and a sample never covers a tax need
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending, both founders (Tier 3, compliance)
+Approved by: both founders, points 1 and 2, as far as the words below name them (Tier 3, compliance). A yes to these points is no read of a
+pull request and no approval of one.
+
+> Eldon, 2026-12-26, about 23:13Z, asked "Do these ten points stand as recommended?", answered "Yes to all 10" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8106020849)). Row 1 of the
+> table he was shown: "A Saudi company that's registered for VAT but doesn't have its VAT number at hand can still approve its plan." What it
+> means: "E-invoicing stays off, and the company can't go live until the number is in." Row 2: "Sample parts never count as covering taxes or
+> payroll." What it means: "The page then honestly says "Not covered yet"."
+
+> The partner, 2026-12-28, 19:12Z, typed in chat: "A as recommended for all the opened cards" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8161380391)). What A was on the card "ADR-0174,
+> points 1 and 2": "A Saudi company registered for VAT, without its number at hand, can approve its plan. E-invoicing stays off and it cannot go
+> live until the number is in. Sample parts never count as covering tax or payroll".
 
 ## Context
 The interview asks for the VAT number, and an owner may not have it at hand. Until WEB-062 (#1091), a Saudi plan of a company that is

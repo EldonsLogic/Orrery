@@ -1,4 +1,5 @@
 import copy
+import json
 
 import pytest
 
@@ -20,7 +21,8 @@ def test_missing_sections_are_reported():
         bp = load_example()
         del bp[section]
         rep = validate(bp, full_ctx())
-        assert any(e.code == "BP-SCHEMA-001" for e in rep.errors), section
+        code = "BP-VER-001" if section == "meta" else "BP-SCHEMA-001"  # no meta, no version, no schema to check against
+        assert any(e.code == code for e in rep.errors), section
 
 
 def test_wrongly_typed_nested_values_never_raise():
@@ -51,3 +53,14 @@ def test_permission_without_read_is_a_schema_error():
     bp["roles"][0]["permissions"][0]["actions"] = ["export"]
     rep = validate(bp, full_ctx())
     assert any(e.code == "BP-SCHEMA-001" for e in rep.errors)
+
+
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_a_number_json_cannot_hold_is_refused_where_it_stands(text):
+    """Python's JSON reader takes these four; no approval digest does. Next to a field that sets no type at all."""
+    bp = load_example()
+    bp["entities"][0]["fields"][0]["default"] = json.loads(text)
+    found = [(e.code, e.path) for e in validate(bp, full_ctx()).errors]
+    assert found == [("BP-SCHEMA-001", "/entities/0/fields/0/default")]
+    bp["entities"][0]["fields"][0]["default"] = [{"a": json.loads(text)}] * 500  # a long list of them stays a short report
+    assert 0 < len(validate(bp, full_ctx()).errors) <= 101

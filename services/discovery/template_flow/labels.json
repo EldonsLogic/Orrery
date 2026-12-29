@@ -1,6 +1,7 @@
 {
  "ar": {
   "tpl.action.correct": "صححوا هذا",
+  "tpl.action.remove": "احذفوا هذا",
   "tpl.action.send": "تطبيق التصحيحات",
   "tpl.confirm.title": "ما زلنا نحتاج لتأكيده معكم",
   "tpl.count.approvals": "الموافقات",
@@ -54,6 +55,7 @@
  },
  "en": {
   "tpl.action.correct": "Correct this",
+  "tpl.action.remove": "Remove this",
   "tpl.action.send": "Apply corrections",
   "tpl.confirm.title": "Still to confirm with you",
   "tpl.count.approvals": "Approvals",

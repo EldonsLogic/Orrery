@@ -31,7 +31,9 @@ made, without the approval its plan asks for. Its question 1 asked where the rul
    or field change through it either (before slice D it could undo any of them, although it could never make one:
    those deployments need the same three roles, `AUTHORIZED_DEPLOYMENT_ROLES`). The two answers do not say so
    expressly. The partner, asked for exactly this, on 2026-12-27: keep it as built ("10. A", typed in chat, passed on in
-   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8130412228); Eldon's answer is open.
+   https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8130412228). On Eldon's side the same, "No, as built":
+   approved on recommendation, on Eldon's general word of 2026-12-28
+   (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8163283819); he did not answer it as a single question.
 2. **Which reports the report door may touch.** A new report, or an existing report that is ours: made by a report
    deployment of this site under exactly that name, a non-standard Report Builder report in module "Change Engine"
    (`report_owned_here`); on exactly the call's record type; still what our newest deployment of it left there

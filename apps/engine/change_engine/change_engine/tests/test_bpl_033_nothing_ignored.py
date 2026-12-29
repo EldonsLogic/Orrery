@@ -2,8 +2,8 @@
 
 1. `entity.add` of an entity with no contract mapping that carries inline relations: the adapter makes that type itself
    and creates no inline relation (engine-adapter.md 9.4 item 4), so the step is refused (`unsupported_value_type`) at
-   plan, at the readiness check and on the execute path. On a mapped built-in type nothing changes yet (the step applies
-   and the engine holds nothing for the list); that case stays open for slice 2.
+   plan, at the readiness check and on the execute path. On a mapped built-in type only the list the mapping names passes
+   (Q-968 point 2; test_bpl_033_mapped_relations.py).
 2. `entity.add` of an entity with no contract mapping and a field type the adapter cannot build (for example
    `attachment`): refused, never created without that field.
 3. `relation.add` that is not a single reference (`child_table`, `many_to_many`, or `cardinality: many`): refused, never
@@ -129,7 +129,7 @@ class TestRefusedNotIgnored(unittest.TestCase):
         """Controls: an empty relations list, a mapped type's inline relation (unchanged, still open), a single reference
         relation and a supported unmapped entity all apply."""
         plan = [entity_step(1, with_relations(entity("customer", ("vat_number", "string")))),
-                # records today's behaviour on a mapped type (still open, BPL-033 slice 2); flip when it is decided
+                # the list the mapping names on a mapped type (Q-968 point 2): the engine already has it
                 entity_step(5, with_relations(entity("sales_order", ("memo", "string")), child_lines("sales_order_line"))),
                 entity_step(2, with_relations(entity("widget", ("note", "string")))),
                 relation_step(3, "customer", reference("item")),
@@ -445,7 +445,7 @@ class TestEldonsUndoCases(UndoSite):
         self.assert_refused_at_plan(self.built[1], operation="rollback")
 
     def test_purchase_order_lines_removed_on_a_new_site(self) -> None:
-        """The trading template's `purchase_order.lines`: the mapped type is applied with its list (still open, slice 2),
+        """The trading template's `purchase_order.lines`: the mapped type is applied with its list (the one the mapping names),
         and the engine holds no field for it. Removing the list is refused; no `custom_lines` appears anywhere."""
         self.legacy_site([[], [entity_add(PURCHASE_ORDER)]], old_code=False)
         lines = child_lines("purchase_order_line")
@@ -750,13 +750,14 @@ class TestQuarantineJudgedOnTheHeldRelation(UndoSite):
 
 class TestUnheldReferenceNotRemoved(UndoSite):
     """A mapped type built with an inline reference: the engine holds no field for it. Removing it would write property
-    setters for that field, and its undo would add a Link field the engine never held (round 2 New 1, for a reference)."""
+    setters for that field, and its undo would add a Link field the engine never held (round 2 New 1, for a reference).
+    Since Q-968 point 2 such an `entity.add` is refused, so only an older site holds one (`OLD_CODE`)."""
 
     CUSTOMER_WITH_OWNER = with_relations(entity("customer", ("vat_number", "string")), OWNER)
 
     def setUp(self) -> None:
         super().setUp()
-        self.legacy_site([[], [entity_add(self.CUSTOMER_WITH_OWNER)]], old_code=False)
+        self.legacy_site([[], [entity_add(self.CUSTOMER_WITH_OWNER)]])
         self.assertIsNone(self.eng.get_meta("Customer").get_field("custom_owner"))
 
     def assert_failed_clean(self, out: dict, before: dict) -> None:
@@ -907,6 +908,7 @@ class TestPlanBlocksEachKind(UndoSite):
         by_seq = {s["seq"]: s["pointer"] for s in art["steps"]}
         got = sorted((by_seq[seq], reason) for seq, reason in self.blocked(art))
         self.assertEqual(got, [("/entities/credit_note", "unsupported_value_type"),
+                               ("/entities/price_list", "unsupported_value_type"),  # Q-968 point 2
                                ("/entities/sales_quote", "unsupported_value_type"),
                                ("/entities/stock_transfer", "unsupported_value_type"),
                                ("/reports/stock_on_hand", "unsupported_value_type")])

@@ -9,6 +9,8 @@ guarantee them, this package cannot):
   "service" and can never decide.
 - When `step_up` is true the adapter consumes one fresh MFA step-up (ADR-0047) and raises when there is none; it sets
   `Principal.step_up` True only then. This package requires both.
+- When `step_up` is false the adapter spends nothing and records nothing, also when it refuses: the flow asks so for
+  every call with a sign-in and may ask once more after a refusal, to learn whose log the refusal goes to.
 - An owner is a tenant-realm principal bound to exactly one tenant; `roles` come from the identity service's role
   resolver. A staff principal (realm "staff") can never decide for an owner.
 identity.step_up_available(claims) -> bool (Q-541, Q-544, ADR-0047 F2): NON-consuming. True only when a fresh MFA step-up
@@ -29,6 +31,11 @@ gate: status(tenant_id, blueprint_id) -> dict              the build state machi
                                                             consumes a step-up itself (Q-520).
 content_digest(content) -> str                              the machine's content digest function (build_state).
 clock() -> int                                              whole epoch seconds from the host clock.
+audit(line) (optional): action, code, subject, tenant, blueprint. `tenant` is the company whose log gets the line; None is
+the platform log. A host that wires a log must first have a place for those lines: the audit store (AUD-001) refuses a
+line without a company, and an error of `audit` is swallowed, so the line would be lost without a sound.
+A refusal that is not in the log of the company the call named has `detail` ("company=<id>", or "company=-" when that was
+no company id). To learn whose log it is, the flow may ask `resolve(claims, step_up=False)` after it refused.
 """
 from __future__ import annotations
 

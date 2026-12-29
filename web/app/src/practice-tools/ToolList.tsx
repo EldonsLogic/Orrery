@@ -59,7 +59,7 @@ function Tools({ data }: { data: ToolRows }) {
   const people = data.total - data.assistant;
   const roles = data.roles.map((r) => inLocale(r, locale));
   const asks = data.types.reduce((n, type) => n + type.actions.filter((a) => a.assistant === 'asks').length, 0);
-  const unasked = data.types.reduce((n, type) => n + type.actions.filter((a) => a.notAsked).length, 0);
+  const reads = data.types.reduce((n, type) => n + type.actions.filter((a) => a.assistant === 'reads').length, 0);
   const shown = data.types
     .map((type) => ({ ...type, actions: type.actions.filter((a) => (show === 'people' ? a.assistant === 'never' : show === 'all' || a.level === Number(show))) }))
     .filter((type) => type.actions.length);
@@ -73,8 +73,9 @@ function Tools({ data }: { data: ToolRows }) {
           </div>
         ))}
       </dl>
-      <p className={practice.quiet}>{t('needYes', { count: asks })}</p>
-      {unasked ? <p className={practice.quiet}>{t('notAsked', { count: unasked })}</p> : null}
+      <p className={practice.quiet}>{t('needYes', { assistant: data.assistant, reads, asks })}</p>
+      {/* No step asks for that yes yet: the call service refuses every such call of the assistant (services/operate/toolapi/calls.py). */}
+      {asks ? <p className={practice.quiet}>{t('notAsked')}</p> : null}
       <p className={practice.note}>{t('list')}</p>
       <section className={practice.section} aria-labelledby="tool-levels">
         <h2 id="tool-levels" className={practice.heading}>{t('levels')}</h2>

@@ -393,7 +393,7 @@ NOBODY = frozenset(_plain(
     "the a an our my your this that these those there it he she they them we us i me you all any anyone anybody everyone everybody each every other else people money amount "
     "customer customers client clients buyer buyers debtor debtors supplier suppliers vendor vendors creditor creditors invoice invoices bill bills payment payments anything practice "
     "bank loan loans vat tax month today date october shops companies stores businesses firms sales purchase purchases order orders delivery deliveries shipment shipments report reports figure figures reminder reminders "
-    "most least company government authority هناك بالمال الطلبات طلبات التسليم المشتريات المبيعات للحكومه لهييه "
+    "most least company government authority هناك بالمال بمال بفلوس بمبالغ بمبلغ الطلبات طلبات التسليم المشتريات المبيعات للحكومه لهييه "
     "من مين كم ما ماذا هل هو هي الذي التي اللي مع في عن عند لمن الي او و وكم وما ومن ومتي وحتي حتي متي اكثر باكثر اقل فوق العملاء عملاء العميل عميل للعملاء الزبائن زبائن الزبون زبون للزبائن "
     "الموردين موردين المورد مورد الموردون للموردين الناس الكل كل جميع احد شخص هذا هذه الشهر شهر الان حاليا اكتوبر البنك للبنك الضريبه للضريبه التجريبيه فاتوره فواتير الفواتير"))
 NAME_TAIL = re.compile(r"(?: (?:in total|altogether|overall|in all|right now|now|currently|today|so far|yet|this month|at the moment|(?:in|for) october|هذا الشهر|الان|حاليا))+$")

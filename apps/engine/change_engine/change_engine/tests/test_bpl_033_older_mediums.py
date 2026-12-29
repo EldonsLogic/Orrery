@@ -15,13 +15,14 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 from change_engine.adapter import FrappeBackendError
 from change_engine.adapter.engine import ChangeEngineAdapter
 from change_engine.adapter.frappe_backend import FrappeRuntimeBackend, visibility_gaps
-from change_engine.api.endpoints import DurableEvidenceError, FrappeDeploymentAdapter
-from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint
+from change_engine.api.endpoints import DurableEvidenceError, FrappeDeploymentAdapter, revert_configuration_change
+from change_engine.guarded_apply.report_engine import execute_report_deployment, report_fingerprint, report_name_fold
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (  # noqa: F401  (module patch)
     TENANT as TENANT_031, backend_for, can_read, engine, entity, entity_add, role, role_step, setUpModule, tearDownModule)
@@ -155,6 +156,189 @@ class TestFC1TheSwitchOffIsCheckedAgainUnderTheLocks(_OldSwitchedOff):
         self.assertEqual((err.exception.details.get("reasonCode"), getattr(err.exception, "report_reason", None),
                           err.exception.side_effect_free), ("protected_subject", "report_changed", True))
         self.assertEqual((self.held(), len(self.rep_rows())), (held, rows), "a refused switch wrote")
+
+
+ACCENTED = "stock_on_h\u00e1nd"
+RUB = "stock_on_hand\u06de"  # the store passes this sign over (measured on the pinned database); the fold keeps it
+
+
+def door(case: unittest.TestCase, name: str, dep_id: str, roles: list) -> dict:
+    """The direct report endpoint's write of ``name`` on the simulated site (`refuse_unowned_report`)."""
+    with case.backend._site_session(bpl027.TENANT) as (f, _):
+        return execute_report_deployment(
+            db=case.backend._deployment_adapter(f), deployment_id=dep_id, site_id=bpl027.TENANT, doctype="Customer",
+            report_def={"report_name": name, "ref_doctype": "Customer", "columns": [{"fieldname": "name"}],
+                        "filters": [], "roles": roles},
+            user_roles=["System Manager"], idempotency_key=f"idemp-{dep_id}", refuse_unowned_report=True)
+
+
+def store_passing_over_rub(db):
+    """The simulated store ``db``'s name compare, passing over U+06DE as the real store does (#1167 L2)."""
+    real = db.sql
+
+    def sql(query, params=None, *args, **kwargs):
+        if " ".join(query.split()).upper().startswith("SELECT CONVERT(%S USING"):
+            fold = lambda n: report_name_fold(n.replace("\u06de", ""))  # noqa: E731
+            return [tuple(int(fold(a) == fold(b)) for a, b in zip(params[::2], params[1::2]))]
+        return real(query, params, *args, **kwargs)
+    return mock.patch.object(db, "sql", sql)
+
+
+class _Door(_Direct):
+    """The simulated site holding the reader roles the door reads back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("System Manager", "Accounts Manager", "Accounts User"):  # the door reads each reader role back
+            self.eng.current_site_db().rows.setdefault("tabRole", {})[name] = {
+                "doctype": "Role", "name": name, "role_name": name, "disabled": 0}
+
+    def reports(self) -> dict:
+        return self.eng.current_site_db().rows["tabReport"]
+
+
+class TestFix1L1TheDoorAndANewerDeploymentOfAnotherSpelling(_Door):
+    """#1167 L1 (the review's sequence): the door writes `stock_on_hand` v1, a person deletes it, the door writes v2
+    under another spelling, a person deletes that and makes `stock_on_hand` again exactly as v1 was; the door's v3 is
+    refused (`report_changed`) and writes nothing. A company with one spelling keeps its answers."""
+
+    def story(self, second: str) -> dict:
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789a1", ["System Manager"])["status"], "APPLIED")
+        v1 = copy.deepcopy(self.reports()["stock_on_hand"])
+        del self.reports()["stock_on_hand"]
+        out = door(self, second, "dep_rep_0123456789a2", ["System Manager", "Accounts Manager"])
+        self.assertEqual(out["status"], "APPLIED", out)
+        self.reports().clear()
+        self.reports()["stock_on_hand"] = v1  # a person makes it again, exactly as v1 was
+        before = json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())
+        out = door(self, "stock_on_hand", "dep_rep_0123456789a3", ["System Manager", "Accounts User"])
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_changed"), out)
+        self.assertEqual((json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())), before)
+        return out
+
+    def test_two_spellings_are_refused_as_one_spelling_is(self) -> None:
+        self.story(ACCENTED)
+
+    def test_two_spellings_and_a_store_that_cannot_compare_names_refuse_as_unavailable(self) -> None:
+        """#1167 L1, "or it cannot be asked": the story's v3 is refused (`engine_unavailable`), nothing written."""
+        real = self.eng.db.sql
+
+        def sql(query, params=None, *args, **kwargs):
+            if " ".join(query.split()).upper().startswith("SELECT CONVERT(%S USING"):
+                raise ConnectionError("lost")
+            return real(query, params, *args, **kwargs)
+
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789c1", ["System Manager"])["status"], "APPLIED")
+        v1 = copy.deepcopy(self.reports()["stock_on_hand"])
+        del self.reports()["stock_on_hand"]
+        self.assertEqual(door(self, ACCENTED, "dep_rep_0123456789c2", ["System Manager", "Accounts Manager"])["status"],
+                         "APPLIED")
+        self.reports().clear()
+        self.reports()["stock_on_hand"] = v1
+        before = json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())
+        with mock.patch.object(self.eng.db, "sql", sql), self.assertLogs(level="ERROR"):
+            out = door(self, "stock_on_hand", "dep_rep_0123456789c3", ["System Manager", "Accounts User"])
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "engine_unavailable"), out)
+        self.assertEqual((json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())), before)
+
+    def test_control_one_spelling(self) -> None:
+        self.story("stock_on_hand")
+
+    def test_one_spelling_with_other_reports_written_since_is_no_new_refusal(self) -> None:
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789b1", ["System Manager"])["status"], "APPLIED")
+        self.assertEqual(door(self, "other_report", "dep_rep_0123456789b2", ["System Manager"])["status"], "APPLIED")
+        out = door(self, "stock_on_hand", "dep_rep_0123456789b3", ["System Manager", "Accounts User"])
+        self.assertEqual(out["status"], "APPLIED", out)
+
+
+class TestFix1L5AnUndoRunsOnTheSimulatedStore(_Door):
+    """#1167 L5: the simulated store reads the undo's own time and its later rows (`deployment_id <> %s`), so a door
+    undo runs there end to end; a later deployment of another spelling refuses it and nothing is written."""
+
+    def undo(self, dep_id: str) -> dict:
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            return revert_configuration_change(dep_id, adapter=self.backend._deployment_adapter(f),
+                                               caller_roles=["System Manager"], site_id=bpl027.TENANT)
+
+    def test_an_undo_of_a_new_report_switches_it_off(self) -> None:
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789e1", ["System Manager"])["status"], "APPLIED")
+        out = self.undo("dep_rep_0123456789e1")
+        self.assertEqual((out["status"], out.get("disposition")), ("ROLLED_BACK", "REPORT_DISABLED"), out)
+        self.assertEqual(int(self.reports()["stock_on_hand"]["disabled"]), 1)
+
+    def test_a_later_deployment_of_another_spelling_refuses_the_undo(self) -> None:
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789e2", ["System Manager"])["status"], "APPLIED")
+        del self.reports()["stock_on_hand"]
+        self.assertEqual(door(self, ACCENTED, "dep_rep_0123456789e3", ["System Manager"])["status"], "APPLIED")
+        before = json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())
+        out = self.undo("dep_rep_0123456789e2")
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_newer_deployment"), out)
+        self.assertEqual((json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())), before)
+
+
+class TestFix1L4TheUndoSaysWhenNamesCouldNotBeCompared(_Door):
+    """#1167 L4 (the coordinator's answer 1): the store cannot compare names: the undo is refused with the same code
+    (`report_newer_deployment`), says so and writes nothing; a later call of the same adapter whose names were compared
+    says the usual text (the mark is reset)."""
+
+    def test_the_text_is_true_and_the_mark_does_not_stay(self) -> None:
+        real = self.eng.db.sql
+
+        def lost(query, params=None, *args, **kwargs):
+            if " ".join(query.split()).upper().startswith("SELECT CONVERT(%S USING"):
+                raise ConnectionError("lost")
+            return real(query, params, *args, **kwargs)
+
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789d1", ["System Manager"])["status"], "APPLIED")
+        self.assertEqual(door(self, "other_report", "dep_rep_0123456789d2", ["System Manager"])["status"], "APPLIED")
+        with self.backend._site_session(bpl027.TENANT) as (f, _):
+            dep = self.backend._deployment_adapter(f)
+        undo = lambda: revert_configuration_change(  # noqa: E731  (one adapter for both calls)
+            "dep_rep_0123456789d1", adapter=dep, caller_roles=["System Manager"], site_id=bpl027.TENANT)
+        before = json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())
+        with mock.patch.object(self.eng.db, "sql", lost), self.assertLogs(level="ERROR"):
+            out = undo()
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_newer_deployment"), out)
+        self.assertIn("could not be compared", out["reason"])
+        self.assertEqual((json.dumps(self.reports(), sort_keys=True, default=str), len(self.audit())), before)
+        self.assertEqual(door(self, "stock_on_hand", "dep_rep_0123456789d3", ["System Manager", "Accounts User"])[
+            "status"], "APPLIED")  # a real later deployment of the report
+        out = undo()
+        self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_newer_deployment"), out)
+        self.assertIn("still applied or held", out["reason"])
+        self.assertNotIn("could not be compared", out["reason"])
+
+
+class TestFix1L1ThePlanTwinBehindAnUnstampedSwitch(_OldSwitchedOff):
+    """#1167 L1, the plan twin (`_switch_record_refusal`): reached only through rows written before this pull request,
+    when the door folded letter case and outer spaces only and could write another spelling of a plan report a person
+    had deleted. A newer such row over our older unstamped switch refuses the switch-off (`report_changed`)."""
+
+    def test_a_newer_row_of_another_spelling_refuses_the_switch_off(self) -> None:
+        self.backend.execute_step(bpl027.TENANT, PUT_BACK)
+        self.assertIsNone(self.backend.inspect_report_plan(bpl027.TENANT, SWITCH_OFF), "control: passes")
+        table = self.eng.current_site_db().rows["tabChange Engine Audit"]
+        newest = max(self.rep_rows(), key=lambda r: r["created_at"])
+        table["dep_rep_0123456789cd"] = {
+            **copy.deepcopy(newest), "name": "dep_rep_0123456789cd", "deployment_id": "dep_rep_0123456789cd",
+            "status": "APPLIED", "created_at": newest["created_at"] + timedelta(seconds=1),
+            "outcome_json": json.dumps({"status": "APPLIED", "report_name": ACCENTED, "written_report": {"x": 1}})}
+        self.assert_refused(SWITCH_OFF, "report_changed")
+
+
+class TestFix1L2ThePlanAsksTheStore(_Direct):
+    def test_a_door_report_a_person_deleted_named_by_a_sign_only_the_store_passes_over(self) -> None:
+        """#1167 L2: the plan's "the door made this and a person deleted it" check is handed the store: the door's row
+        names `stock_on_hand` with U+06DE, which the store passes over and the fold keeps; the plan refuses."""
+        self.direct()
+        for rec in self.audit():
+            stored = json.loads(rec["outcome_json"])
+            stored["report_name"] = RUB
+            rec["outcome_json"] = json.dumps(stored)
+        del self.eng.current_site_db().rows["tabReport"]["stock_on_hand"]
+        self.assertNotEqual(report_name_fold(RUB), report_name_fold("stock_on_hand"))
+        with store_passing_over_rub(self.eng.db):
+            self.assert_refused(report_upsert(1, report("customer")), "report_changed")
 
 
 class _Dep:

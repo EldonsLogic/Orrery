@@ -1,5 +1,6 @@
 'use client';
 
+import { useLocale } from 'next-intl';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { fixtureData, fixtureStaffClaims, FIXTURE_NOW, FIXTURE_SESSION_VERSION } from '../../console/fixture';
 import { mayEnterTenant } from '../../console/guard';
@@ -61,7 +62,10 @@ export function ConsoleProvider({
 }: ConsoleProviderProps) {
   const live = nowProp === undefined;
   const [now, setNow] = useState(nowProp ?? FIXTURE_NOW);
-  const [data, setData] = useState<ConsoleData>(() => dataProp ?? fixtureData(nowProp ?? FIXTURE_NOW));
+  /** When the made-up records start; the ticking clock does not move them. */
+  const [since, setSince] = useState(nowProp ?? FIXTURE_NOW);
+  const locale = useLocale();
+  const data = useMemo(() => dataProp ?? fixtureData(since, locale), [dataProp, since, locale]);
   const [activeTenantId, setActive] = useState<string | null>(initialTenantId);
   const session = useMemo(() => buildStaffSessionView(claims, currentSessionVersion), [claims, currentSessionVersion]);
 
@@ -69,10 +73,10 @@ export function ConsoleProvider({
     if (!live) return;
     const t0 = Math.floor(Date.now() / 1000);
     setNow(t0);
-    if (!dataProp) setData(fixtureData(t0));
+    setSince(t0);
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
-  }, [live, dataProp]);
+  }, [live]);
 
   const enterTenant = useCallback(
     async (tenantId: string) => {

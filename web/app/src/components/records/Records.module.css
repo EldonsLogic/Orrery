@@ -395,9 +395,7 @@ a.card:active {
 }
 
 .cardTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: var(--text-label-size);
   line-height: var(--text-label-line);
 }

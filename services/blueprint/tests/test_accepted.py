@@ -13,7 +13,7 @@ from adapter import contract
 from registry import Registry, admission
 from registry.store import RawManifest
 from compiler import artifact as art
-from validator import accepted, schema_step
+from validator import accepted, schema_step, versions
 from validator.accepted import remembered
 
 REPO = Path(__file__).resolve().parents[3]
@@ -92,6 +92,26 @@ def test_a_plan_checked_against_another_schema_is_not_taken_as_accepted(reads):
         report = validator.report.Report()
         schema_step.run_schema(PLAN, strict, report)
     assert [i.code for i in report.errors] == ["BP-SCHEMA-001"] and reads == ["blueprint"]
+
+
+@pytest.mark.parametrize("version", versions.known_versions())
+def test_the_memory_answers_only_for_the_schema_of_the_version_the_plan_names(version, tmp_path, reads):
+    plan = {**PLAN, "meta": {**PLAN["meta"], "schemaVersion": version}}
+    strict = tmp_path / "strict.json"
+    strict.write_text(json.dumps({**versions.schema_of(plan), "required": ["nothingHasThis"]}), encoding="utf-8")
+
+    def against(schema):
+        report = validator.report.Report()
+        schema_step.run_schema(plan, schema, report)
+        return [i.path for i in report.errors]
+    with remembered():
+        for _ in range(2):  # neither answers for another schema, nor remembers what another schema said
+            assert "BP-SCHEMA-001" not in {code for code, *_ in codes(plan)}
+            for other, schema in versions.load_versions().items():
+                assert against(schema) == ([] if other == version else ["/meta/schemaVersion"])
+            told = validator.validate(plan, validator.ValidationContext(schema_path=strict)).errors
+            assert "'nothingHasThis' is a required property" in {i.message for i in told}
+    assert reads == ["blueprint"] and len(accepted._seen) == 1
 
 
 def test_the_compiled_plan_is_read_once_by_the_compiler_and_the_stand_in_together(reads):

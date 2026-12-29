@@ -455,5 +455,50 @@ class TestFieldAndPatch(unittest.TestCase):
         self.assertIn(f"run-patch --force {patch.PATCH}", str(caught.exception))
 
 
+class _Corrected(_Engine):
+    """The posting fakes' site after the owner corrected the customer's TRN too (the company's is valid)."""
+
+    def get_doc(self, doctype, name):
+        record = super().get_doc(doctype, name)
+        if doctype == "Customer":
+            record.tax_id = facts_tests.TRN
+        return record
+
+
+class TestTheWayOut(unittest.TestCase):
+    """#1161 Eldon's side Lows 1 and 4: each refusal says what to do, in both languages."""
+
+    # The way out, as words each language must hold (Arabic wording not checked by a native reader).
+    WAY_OUT = {"uae_supplier_trn_invalid": (("سجل الشركة", "واحفظها", "الرقم المصحّح"),
+                                            ("company's record", "save it", "takes the corrected TRN")),
+               "uae_buyer_trn_invalid": (("سجل العميل", "واحفظها", "الرقم المصحّح"),
+                                         ("customer's record", "save it", "takes the corrected TRN")),
+               parties.MISSING: (("محاسب الشركة", "إلغاءها وتعديلها"), ("company's accountant", "cancel and amend")),
+               parties.NOT_READABLE: (("أن يرحّلها", "المسؤول"), ("to post it", "an administrator"))}
+
+    def test_each_refusal_names_the_way_out_in_both_languages(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        for key, (arabic, english) in self.WAY_OUT.items():
+            for language, words in (("ar", arabic), ("en", english)):
+                for word in words:
+                    with self.subTest(key=key, language=language, word=word):
+                        self.assertIn(word, group[key][language])
+
+    def test_posting_reads_the_numbers_the_draft_holds_not_the_corrected_records(self):
+        # The engine fetches both TRNs into the draft on each save of a draft, not on the posting save
+        # (frappe Document.get_invalid_links at the pinned commit: neither field is fetch_if_empty, and
+        # posting sets docstatus 1 first). Correcting the records alone does not lift a refusal of a number
+        # the draft holds.
+        stale = _Invoice(company_tax_id="12345", tax_id="12345", **ANSWERED)
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(stale, frappe_module=_Corrected())
+        self.assertEqual(str(caught.exception), _words("uae_supplier_trn_invalid", "uae_buyer_trn_invalid"))
+        self.assertIsNone(getattr(stale, F))
+        # The draft saved again holds the records' numbers, and posts.
+        saved = _Invoice(company_tax_id=facts_tests.TRN, tax_id=facts_tests.TRN, **ANSWERED)
+        facts.check_before_posting(saved, frappe_module=_Corrected())
+        self.assertEqual(json.loads(getattr(saved, F))["seller"]["vat_number"], facts_tests.TRN)
+
+
 if __name__ == "__main__":
     unittest.main()

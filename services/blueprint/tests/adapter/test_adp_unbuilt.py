@@ -1,8 +1,12 @@
 """ADP-C-078 (since 0.4.2, Q-968): a step the adapter cannot build in full is blocked with `unsupported_value_type` and
-applying it has no effect; a step it applies, it builds in full. Shown on an inline list on the example's sales order that
-no engine mapping names. The fake and the in-memory adapter hold such a list in their own record and export it; the real
-adapter cannot build it and blocks it. The suite cannot see an engine, so the real adapter's engine side is proven in
-apps/engine (test_bpl_033_mapped_relations.py)."""
+applying it has no effect; a step it applies, it holds in full. Shown on one case: an inline list on the example's sales
+order that no engine mapping names. Two outcomes pass (5.4): blocked, or applied with the export listing the relation's
+`id`, `target` and `kind` as the step gave them. The fake and the in-memory adapter keep such a list in
+their own record and take the second. A green run proves nothing about a write on an engine: an adapter whose export
+reads its own record passes the second outcome while writing nothing there. The engine adapter on code without the engine
+part of BPL-033 does exactly that (it answers applied, writes nothing for the list, and its export lists it); with that
+part it blocks the list, which apps/engine tests (test_bpl_033_mapped_relations.py). The suite runs this case whatever
+contract version the adapter lists."""
 from adapter import testkit as t
 from conftest import assert_no_effect
 
@@ -35,4 +39,6 @@ def test_adp_c_078_a_list_no_mapping_names_is_blocked_or_held_in_full(h):
     assert out["ok"] and out["result"]["status"] == "applied", out
     held = next(e for e in t.export(h)["export"]["sections"]["entities"] if e["id"] == "sales_order")
     rel = next(r for r in held["relations"] if r["id"] == INVENTED["id"])  # as its exportedProperties list it (5.1)
+    assert {k: rel.get(k) for k in ("id", "target", "kind")} == {
+        k: INVENTED[k] for k in ("id", "target", "kind")}, rel
     assert rel == {k: INVENTED[k] for k in rel}, rel

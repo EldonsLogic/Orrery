@@ -13,9 +13,9 @@ from pathlib import Path
 
 from .rules_components import resolve_components
 from .report import Report, ValidationContext, as_dict, as_list, items, ptr, sid
-from .schema_step import DEFAULT_SCHEMA_PATH, load_schema
+from .schema_step import CONTRACTS, load_schema
 
-RIGID_FIELDS_PATH = DEFAULT_SCHEMA_PATH.parent / "engine-rigid-fields.json"
+RIGID_FIELDS_PATH = CONTRACTS / "engine-rigid-fields.json"
 # A registry manifest counts as an invoicing component when it provides a capability under one of these prefixes
 # (BP-MOD-003, #396 line-by-line review item 49).
 INVOICING_CAPABILITY_PREFIXES = ("core.sales_invoice.",)
@@ -95,9 +95,9 @@ def rule_modules(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
     _invoicing(bp, as_dict(modules.get("projects")), ctx, rep)
     _warehouses(bp, as_dict(modules.get("manufacturing")), rep)
     mkt = as_dict(modules.get("marketing"))
-    _messaging(bp, mkt, load_schema(ctx).get("x-messaging-connectors"), rep)
+    _messaging(bp, mkt, load_schema(ctx, bp).get("x-messaging-connectors"), rep)
     _segment_identifiers(bp, mkt, as_dict(modules.get("crm")), ents, rep)
-    _email_channel(bp, mkt, load_schema(ctx).get("x-email-connectors"), rep)
+    _email_channel(bp, mkt, load_schema(ctx, bp).get("x-email-connectors"), rep)
     _email_templates(bp, mkt, ents, rep)
     _ab_tests(mkt, rep)
     _send_windows(mkt, rep)

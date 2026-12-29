@@ -97,3 +97,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-28-partner-cl
 - 22:36Z: builders started (Claude Opus 5.5, effort high): #1161 the four Lows and the facts on rounded totals; #1169 fix round 1 with the join of main. #1153: our two fix rounds are used, so the partner decides on one more (card).
 - 22:37Z: asked Eldon on #950 (8202166996): ADR-0183 points 1 to 6, Q-913 to Q-917; and to wait with row 1 of 8201485213 until the facts on rounding are checked.
 - 22:42Z: PLT-028: the four Lows of #1172 are closed by Claude Sonnet 5.5 (tests, README and plan text only); pushed, one short check by Claude Opus 5.5 follows.
+- 22:42Z: PLT-028: #1172 at `3b250598`: fix-check by Claude Opus 5.5 posted (6552432527), PASS, all four Lows closed. The head is named to Eldon's side when its checks are green.
+- 22:44Z: ERP-025: #1157 merged at `2c40dcdb` as `462aef9d` (approval 6551924814, eight required checks green, Eldon's yes 8199689398 row 3; red and not required: the image scan and the order of two index rows, explained in 8201079793).
+- 22:47Z: CMP-046: main joined into #1160; besides the decision index the engine's patch list clashed (both lines kept, main's first); 399 tests of the group passed. New head and a request to renew the approval go on the pull request.
+- 22:50Z: coordinator 389 reaches its limit and hands over to 390; running: #1161 Lows, #1169 fix round 1, the RULES 42 read of #1173, #1171 fix round 1 (started by 388).

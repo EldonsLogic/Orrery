@@ -18,6 +18,7 @@ from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
 from . import _paths as P
+from . import currency
 from .server import ENGINE_NAME
 
 _MARK = "\ufdd0"  # not a character: no text has it
@@ -340,11 +341,15 @@ class Talk:
 
     def no_limit(self, s, q, text: str, words: dict, lang: str) -> list:
         """What to say when an answer to the question about a limit holds a number that is not surely that limit: two of them, or one about
-        something else ("our building is 4500"). Empty when it is an answer, also "I don't know"."""
-        if q is None or q.id not in LIMITS or _direct(q, text) or is_unknown(text) or asks(text) or not any(map(str.isdigit, text)):
+        something else ("our building is 4500"). Empty when it is an answer, also "I don't know", and when code reads no number there or one in
+        another currency: that is answered in its own words."""
+        if q is None or q.id not in LIMITS or _direct(q, text) or is_unknown(text) or asks(text):
             return []
         sure, unsure = limits_in(clean_untrusted(text, MAX_OWNER_TEXT)[0], {}, asked=q.id)
-        if q.id in sure or None in unsure.get(q.id, ()):  # how to write a number like 90.000 is said by itself
+        read = parse_deterministic(q, text)
+        if q.id in sure or None in unsure.get(q.id, ()) or read is None and len(unsure.get(q.id, ())) < 2:
+            return []
+        if read and q.id in MONEY and currency.another({"quote": text}, currency.of_company(s.answers), read[q.id]):
             return []
         self.iv.amount_typed(s, *(x for x in unsure if x == q.id))
         return [self._which_limit(s, {q.id: [x for x in unsure[q.id].values() if x]}, words, lang)] if q.id in unsure else [words["retry"]]

@@ -148,7 +148,7 @@ ORDINARY = [
     ("Approval limits: sales 90,000, purchases 30,000, discounts 15%", {SALES: 90000, ORDERS: 30000, DISCOUNT: 15}), ("Limits:\nSales 90,000\nPurchases 30,000", {SALES: 90000, ORDERS: 30000}),
     ("طلبات البيع فوق 90 ألف لازم تمر علي", {SALES: 90000}), ("طلبات البيع فوق 90,000 تحتاج موافقتي", {SALES: 90000}), ("أي طلب بيع أكثر من 90 ألف لازم أوافق عليه", {SALES: 90000}),
     ("طلبات البيع تحتاج موافقتي\nفوق 90,000", {SALES: 90000}), ("أي أمر بيع يتجاوز 90,000 ريال لازم أوقعه", {SALES: 90000}), ("أوامر البيع فوق 90,000 لازم ترجع لي", {SALES: 90000}),
-    ("أوامر الشراء فوق 30 ألف لازم تعدي عليا", {ORDERS: 30000}), ("المشتريات فوق 30,000 درهم تحتاج اعتمادي", {ORDERS: 30000}), ("الخصم أكثر من 15% لازم أوافق عليه", {DISCOUNT: 15}),
+    ("أوامر الشراء فوق 30 ألف لازم تعدي عليا", {ORDERS: 30000}), ("طلبات البيع فوق 90,000 ر.س تحتاج موافقتي", {SALES: 90000}), ("المشتريات فوق 30,000 درهم تحتاج اعتمادي", {ORDERS: 30000}), ("الخصم أكثر من 15% لازم أوافق عليه", {DISCOUNT: 15}),
     ("حد الموافقة على أوامر البيع 90,000", {SALES: 90000}), ("لدينا 1200 منتج وطلبات البيع فوق 90,000 تحتاج موافقتي", {SALES: 90000}), ("أوامر البيع والشراء فوق 90,000 تحتاج موافقتي", {SALES: 90000, ORDERS: 90000}),
     ("أوامر البيع من 90,000 وفوق تحتاج موافقتي", {SALES: 90000}), ("ما في طلب بيع فوق 90,000 يطلع بدون موافقتي", {SALES: 90000}), ("الحد 90 ألف لأوامر البيع", {SALES: 90000}),
     ("حدود الموافقة: البيع 90,000، الشراء 30,000، الخصم 15%", {SALES: 90000, ORDERS: 30000, DISCOUNT: 15}), ("طلبات البيع فوق 90,000 تحتاج موافقتي وعنواننا مبنى 4500", {SALES: 90000}),
@@ -271,8 +271,8 @@ def test_at_the_question_itself_a_doubtful_number_is_no_answer(at_question, qid,
 @pytest.mark.parametrize("qid,text,new", [(q, t, n) for q, text, n in [
     (SALES, "95000", 95000), (SALES, "95,000", 95000), (SALES, "above 5000", 5000), (SALES, "AED 95,000", 95000), (SALES, "95,000 dirhams", 95000), (SALES, "no more than 5000", 5000), (SALES, "it's 95,000", 95000),
     (SALES, "500", 500), (SALES, "anything above 95,000", 95000), (SALES, "I think 95,000", 95000), (SALES, "95,000 please", 95000), (SALES, "orders above 95,000", 95000), (SALES, "maybe above 95,000 dirhams", 95000),
-    (DISCOUNT, "15", 15), (DISCOUNT, "15%", 15), (DISCOUNT, "above 15%", 15), (DISCOUNT, "up to 15 percent", 15), (ORDERS, "30,000 or more", 30000),
-    (SALES, "فوق 5000", 5000), (SALES, "95,000 درهم", 95000), (SALES, "أي شيء فوق 95,000", 95000), (SALES, "الحد 95,000", 95000), (DISCOUNT, "15 بالمئة", 15), (DISCOUNT, "حتى 15%", 15)] for t in spellings(text)])
+    (SALES, "about 95,000", 95000), (SALES, "0.5", 0.5), (DISCOUNT, "about 7.5", 7.5), (DISCOUNT, "15", 15), (DISCOUNT, "15%", 15), (DISCOUNT, "above 15%", 15), (DISCOUNT, "up to 15 percent", 15), (ORDERS, "30,000 or more", 30000),
+    (SALES, "فوق 5000", 5000), (SALES, "95,000 درهم", 95000), (SALES, "95,000 د.إ", 95000), (SALES, "حوالي 95,000", 95000), (SALES, "أي شيء فوق 95,000", 95000), (SALES, "الحد 95,000", 95000), (DISCOUNT, "15 بالمئة", 15), (DISCOUNT, "حتى 15%", 15)] for t in spellings(text)])
 def test_at_the_question_itself_an_ordinary_answer_is_taken(at_question, qid, text, new):
     s = at(at_question, qid, NEEDED)
     say(at_question, text, locale="ar" if words(text) is AR else "en")

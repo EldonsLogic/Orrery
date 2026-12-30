@@ -25,7 +25,7 @@ _FOR = re.compile(r"(?P<unsure>sales invoices?|فواتير (?:ال)?(?:بيع|�
                   r"|مصاريف|مصروف|نفقات|راتب|رواتب|سلف|ا[ئي]تمان|دفع|فاتور|فواتير|مرتجع|عهد[هة]|ميزاني|تحويل|مخزون|رقم|ضريب|هاتف|جوال|سجل"
                   r"|راسمال|راس ?مال|راس المال|عنوان|مبني|بناي[هة]|فيلا|مكتب|مستودع|شارع|طريق|طابق|شق[هة]|صندوق|بريد|رخص[هة]|ايجار|ارباح|دخل(?:نا|ي)|واتساب|فاكس|اتصل|كلم)"
                   r"|(?P<q_sales_order_threshold>\bsales?\b(?: orders?)?|\borders?\b|بيع|مبيعات|طلب|(?<![^\W_])(?:ال)?(?:امر|اوامر)(?![^\W_]))")
-_COIN = r"(?:sar|aed|egp|qar|dhs?|sr|qr|le|usd|[$€£]|riyals?|dirhams?|pounds?|ريال|درهم|جنيه)"
+_COIN = r"(?:sar|aed|egp|qar|dhs?|sr|qr|le|usd|[$€£]|riyals?|dirhams?|pounds?|ريال|درهم|جنيه|ر\.س|د\.ا|ج\.م|ر\.ق)"
 _BELOW = r"up to|under|below|less than|at most|حتي|اقل من|تحت"
 _ABOVE = rf"[>\u2265]=?|\b(?:above|over|exceed\w*|(?:more|greater|higher|bigger) than|beyond|between|at least|{_BELOW})|فوق|(?:اكثر|اكبر|اعلي|اقل) من|تجاوز|[تي]زيد (?:عن|علي)|بين|حتي|تحت"
 _STRONG = re.compile(rf"(?:{_ABOVE})[\s:]{{0,3}}(?:{_COIN}\s?)?$")  # it says by itself that the number is a limit
@@ -61,10 +61,10 @@ _WORDS = """a an any all each every new the this that these those my our his its
     just now then please thanks thank you i we me us myself value valued total totals totalling amount amounts figure number one size large big single put set make made change changed raise raised lower lowered increase
     increased reduce reduced decrease move update fix correct correction right actually sorry no not yes ok okay oh wait oops mean meant said instead rather than from until more less above over under below up greater
     higher beyond exceed exceeds exceeding between least most limit limits need needs require requires required have has had do does don t doesn go goes gone come comes pass passes before after without
-    want wants like anything everything something think thinks guess maybe always first ask check checked sign signed sold sell which who them they ones day week month year reach reaches reaching worth and up aed
+    want wants like anything everything something think thinks guess maybe about around roughly approximately always first ask check checked sign signed sold sell which who them they ones day week month year reach reaches reaching worth and up aed
     اي كل جميع هذا هذه ذلك التي الذي اللي هو هي يكون تكون كان بقيمة قيمة قيمته قيمتها بمبلغ مبلغ مجموع مجموعه اجمالي اجماليها في من عن على الى حتى فوق تحت اكثر اكبر اعلى اقل تجاوز يتجاوز تتجاوز يزيد تزيد زاد بين لا نعم مو مش ليس
     وليس بل بدل بدلا عفوا اسف اسفه معذره قصدي اقصد صحيح صح غير غيره غيرها خلي خليه خليها خله اجعل اجعله اجعلها عدل عدله عدلها ارفع ارفعه ارفعها زود زوده زودها نزل نزله نزلها خفض خفضه خفضها حط حطها فضلك لو سمحت شكرا الان بس فقط
-    انا نحن احنا او و ثم حد رقم تحتاج يحتاج محتاج محتاجه لازم يجب يلزم تلزم ضروري الا عليه عليها لي جديد جديده كبير كبيره واحد واحده تمام طيب امر اوامر طلب طلبات لكن قلت بدون ما يطلع يخرج شيء شي حاجه ممكن يمكن اظن اعتقد"""
+    انا نحن احنا او و ثم حد رقم تحتاج يحتاج محتاج محتاجه لازم يجب يلزم تلزم ضروري الا عليه عليها لي جديد جديده كبير كبيره واحد واحده تمام طيب امر اوامر طلب طلبات لكن قلت بدون ما يطلع يخرج شيء شي حاجه ممكن يمكن اظن اعتقد حوالي تقريبا نحو"""
 # What may follow the amount of a rule: these words go on with the rule. Another one may be what is counted ("5000 pallets").
 _GOES_ON = """and or but not to for in on by from with within before after unless until if when is are was be must has have had should shall will would can cannot need needs needing needed require requires required
     come comes go goes get gets do does don doesn without only at as also too please thanks now instead rather than i we my me myself that which who the a an per each any excluding including excl incl plus this it then
@@ -238,8 +238,9 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
                 ours = _OURS.search(copy[start:near[0].end() + 2]) and (m := _RULE.search(copy, p.to, end)) and re.search(r" and | و", copy[p.to:m.start()] + " ")
                 unclear = unclear or bool(turnover or ours)
             both = kind in LIMITS and len(to) > 1
-            fits = x.clear and p.value is not None and (not share if to[0] in MONEY else p.value <= 100 and not x.coin) and not (
-                to[0] in MONEY and p.value < 1000 and not x.coin and not _BOUND.search(copy[max(0, p.at - 40):p.at]) and not _MORE.match(copy, p.to))
+            typed = bare and to == [asked]  # "0.5" as the whole answer to the question about this limit
+            fits = (x.clear or typed) and p.value is not None and (not share if to[0] in MONEY else p.value <= 100 and not x.coin) and not (
+                to[0] in MONEY and p.value < 1000 and not typed and not x.coin and not _BOUND.search(copy[max(0, p.at - 40):p.at]) and not _MORE.match(copy, p.to))
             for q in to:
                 given.setdefault(q, []).append((x, fits and (len(to) == 1 or both) and not unclear and kind != "unsure" and bool(rule or corrects or bare or follows or entry)))
         # "orders above 90,000 don't need approval" is no limit of 90,000, and "orders up to 90,000 don't need approval" is one

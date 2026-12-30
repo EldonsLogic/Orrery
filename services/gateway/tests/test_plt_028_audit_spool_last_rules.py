@@ -2,7 +2,7 @@
 
 Q-911 (a): the code `cross_tenant_refused`, and the file a verified refusal goes to (#1172 Low). The fix-check of
 #1178, Low 1: a long `memberRef` beside a role list that fits alone. README 12 (a): the file cap counts the pages in
-use.
+use. Q-910 (a): the outcome of a write that names a security refusal is a `security` record.
 """
 from __future__ import annotations
 
@@ -17,13 +17,17 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2b3 as slice2b3  # noqa: E402
+import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
+import test_plt_028_audit_spool_slice2b5 as slice2b5  # noqa: E402
 import test_plt_028_audit_spool_slice2b6c as slice2b6c  # noqa: E402
+import test_plt_028_audit_spool_slice4 as slice4  # noqa: E402
 
-from gateway.spool import AckReceipt, SpoolFull, admission, constants, crypto, rows  # noqa: E402
+from gateway.spool import AckReceipt, RecordRefused, SpoolFull, admission, constants, crypto, rows  # noqa: E402
 from gateway.spool.constants import SECURITY_REFUSALS  # noqa: E402
 
 FIELDS = base.INTENT_FIELDS
 REAL_MEASURE = admission._measure  # the base case patches it in `setUp`
+REFUSED = {"status": 403, "error_code": "caller_mismatch"}  # found after TX1 used the id (section 3, Q-910)
 CROSS = "cross_tenant_refused"
 
 
@@ -156,6 +160,78 @@ class LivePagesTests(slice2b6c.Case):
                 s.write_intent("w2", "t1", FIELDS)
         self.assertEqual(s.refusal_counts()[("t1", "W", "guard_unreadable")], 1)
         s.write_intent("w3", "t1", FIELDS)
+
+
+class SecurityOutcomeTests(slice2b6c.Case):
+    """Q-910 (a): TX2 carries the code, the row is `security`; its intent stays `write_through` (the tenant's view shows
+    the start and no end), no admission S is taken, and the write counts as closed everywhere a write is."""
+
+    def row(self, seq: int) -> tuple:
+        row, = self.rows("SELECT phase, audit_class, tenant_id FROM records WHERE seq = ?", (seq,))
+        return row["phase"], row["audit_class"], row["tenant_id"], self.body(seq)["audit_class"]
+
+    def test_tx2_and_the_kept_retry_write_a_security_outcome(self) -> None:
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        s.write_intent("w2", "t1", FIELDS)
+        s.write_intent("w3", "t1", FIELDS)
+        with mock.patch.dict(constants.SECURITY_RESERVE_UNITS, {"tenant": 0}):  # R_s full: TX2 is path O, never S
+            self.assertEqual(s.write_outcome("w1", REFUSED), 4)
+            self.assertEqual(s.record_outcome("w2", dict(REFUSED, error_code="cross_tenant_refused")), 5)
+        self.assertEqual(s.write_outcome("w3", {"status": 200}), 6)
+        self.assertEqual([self.row(n) for n in (1, 4, 5, 6)], [
+            ("intent", "write_through", "t1", "write_through"), ("outcome", "security", "t1", "security"),
+            ("outcome", "security", "t1", "security"), ("outcome", "write_through", "t1", "write_through")])
+        self.assertEqual(self.body(4)["error_code"], "caller_mismatch")
+        units = {("t1", "write_through"): 4, ("t1", "security"): 2}
+        self.assertEqual(self.usage(), {**units, **{("*", c): u for (_, c), u in units.items()}})
+        self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, self.usage())
+        self.assertEqual(s.refusal_counts(), {})
+
+    def test_restart_with_the_store_holding_it_open_passes(self) -> None:
+        """Recovery recounts the same usage, and step 7 takes the security outcome as the write's end."""
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        s.write_outcome("w1", REFUSED)
+        s.close()
+        s = self.start(store=slice2b5.FakeAuditStore(held=[slice2b5.held("w1")]))
+        self.assert_passed(s)
+        self.assertNotIn("usage_mismatch_rewritten", [e for e, _ in s.pages])
+
+    def test_a_security_refusal_of_tx12_closes_no_write(self) -> None:
+        """Only a write's own outcome closes it: a TX12 record under an id the store holds open does not."""
+        s = self.start()
+        s.write_security_refusal("x1", "t1", "caller_mismatch", {"token_id": "tok"})
+        s.close()
+        self.assert_missing(self.start(store=slice2b5.FakeAuditStore(held=[slice2b5.held("x1")])), {"x1": "t1"})
+
+    def test_pruning_the_security_outcome_needs_its_receipt(self) -> None:
+        s = self.forwarding()
+        s.write_intent("w1", "t1", FIELDS)
+        s.write_outcome("w1", REFUSED)
+        with self.assertRaises(RecordRefused):
+            s.apply_ack("tenant", 2, 2, 1, [AckReceipt(1, "committed")])
+        self.assertEqual(s.apply_ack("tenant", 2, 2, 1, [AckReceipt(n, "committed") for n in (1, 2)]), 2)
+        self.assertEqual(self.usage(), {})
+
+
+class LateSecurityOutcomeTests(slice4.Case):
+    def test_a_held_security_outcome_goes_late_and_then_to_the_platform(self) -> None:
+        """TX10 writes the class the outcome names; the late file's start takes it, and the drain routes it to the
+        platform stream, while the intent goes to the tenant's."""
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        real = s._conn
+        s._conn = slice2a._FailingConn(real, "COMMIT", slice2a.IOERR)
+        self.assertIsNone(s.record_outcome("w1", REFUSED))
+        s._conn = real
+        self.assertEqual(s.state, "failed_closed")
+        s.close()
+        self.run_drain()
+        routes = {(i.kind, i.audit_id): i.route for i in self.sender.items}
+        self.assertEqual(routes, {("record", "w1"): "tenant", ("late", "w1"): "platform"})
+        late, = [i for i in self.sender.items if i.kind == "late"]
+        self.assertEqual(json.loads(late.body)["audit_class"], "security")
 
 
 if __name__ == "__main__":

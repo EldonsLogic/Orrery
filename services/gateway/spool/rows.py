@@ -8,8 +8,8 @@ from typing import Any, Callable, Mapping
 from .constants import (
     ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
-    PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS,
-    TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    PLATFORM_ONLY_PATHS, READ_OUTCOME_FIELD, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES,
+    SECURITY_REFUSALS, TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -143,6 +143,20 @@ def ordinary_fields(fields: Mapping[str, Any], outcome: Mapping[str, Any], *, ve
     if out.get("reason") == UNKNOWN_AFTER_RESTART:
         raise RecordRefused("unknown_after_restart is written by recovery only")
     return out
+
+
+def closing_class(outcome: Mapping[str, Any]) -> str:
+    """Q-910 (a): the record that closes a write's intent is `security` when its outcome names a security refusal
+    (section 3: found after TX1 used the id), else `write_through`."""
+    return "security" if names_security_refusal(outcome) else "write_through"
+
+
+# Q-910 (a): which `outcome` and `reconcile` rows close a write. A `write_through` one that is not a read's (TX3), and
+# a `security` one that carries `status`, which TX2 always writes and TX12 never can (its fields are an allow list
+# without it). In a canonical body these bytes are the field itself: inside a string value each quote has a backslash.
+CLOSES_WRITE_SQL = ("((audit_class = 'write_through' AND instr(body, ?) = 0) "
+                    "OR (audit_class = 'security' AND instr(body, ?) > 0))")
+CLOSES_WRITE_ARGS = (f'"{READ_OUTCOME_FIELD}":true'.encode(), b'"status":')
 
 
 def names_security_refusal(outcome: Any) -> bool:

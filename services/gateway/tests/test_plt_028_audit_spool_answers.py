@@ -106,8 +106,9 @@ class SigninTooLargeTests(s6.Case):
 
 
 class FlushFloorTests(b4.Case):
-    """Q-915: TX9 stops at its own floor of 40 MiB free (the partner's answer of 2026-12-30: ordinary records stop
-    earlier), so the 16 MiB of `M_lo` stays for security refusals and the counts; path R keeps 64 MiB and its signal
+    """Q-915: TX9 stops at its own floor of 40 MiB free (the partner's "A" of 2026-12-30 to "ordinary entries stop
+    earlier"); (P) our reading: the 16 MiB of `M_lo` stay for security refusals and the counts (a failed sign-in is
+    ordinary and stops at 40 MiB too); path R keeps 64 MiB and its signal
     (README condition 10). (P) Once `close()` has begun, the `preauth` file flushes down to 16 MiB, as before."""
 
     FLOOR = constants.VOLUME_FLOOR_BYTES["TX9"]

@@ -166,11 +166,12 @@ class BufferWrites:
 
         The batch is copied under the buffer mutex, which is free again during the inserts and the `COMMIT`, and leaves
         the buffer only after `COMMIT`; on any failure it stays where it was (5.4 L2). The 5.3 guard applies as a full
-        disk does (7.2), with TX9's own floor of 40 MiB (Q-915, the partner's answer of 2026-12-30: ordinary records
-        stop earlier, so the 16 MiB of `M_lo` stays for security refusals and the counts); once `close()` has begun the
-        `preauth` file keeps 16 MiB, as TX10 never takes its records. `guard_refusal` and its pages keep following path
-        R's 64 MiB (README condition 10), so path R never refuses on the guard unsignalled while TX9 still flushes. With
-        nothing to flush, only the guard's reading is refreshed: path R never measures.
+        disk does (7.2), with TX9's own floor of 40 MiB (Q-915, the partner's "A" of 2026-12-30 to "ordinary entries
+        stop earlier"; (P) our reading: the 16 MiB of `M_lo` stay for security refusals and the counts, and a failed
+        sign-in is ordinary, so it stops at 40 MiB too; the partner is asked again, Eldon's word is open); once
+        `close()` has begun the `preauth` file keeps 16 MiB, as TX10 never takes its records. `guard_refusal` and its
+        pages keep following path R's 64 MiB (README condition 10), so path R never refuses on the guard unsignalled
+        while TX9 still flushes. With nothing to flush, only the guard's reading is refreshed: path R never measures.
         """
         ledger = self._ledger
         duplicates: list[str] = []

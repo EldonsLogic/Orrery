@@ -122,8 +122,10 @@ AGGREGATE_SOURCES_MAX = 16
 AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
 # Q-915: TX9, the buffer flush, has its own key; path R keeps `M_hi`, so nothing new is buffered below 64 MiB. The
-# partner's own answer of 2026-12-30 ("A", PR #950 comment 8231591221; Eldon's own word asked): ordinary records stop
-# earlier, so the 16 MiB of `M_lo` stays for security refusals (S, X) and the counts (G, K). (P) TX9's floor is `M_lo`
+# partner's "A" to "ordinary entries stop earlier" (2026-12-30, PR #950 comment 8231591221). (P) Our reading of it: the
+# last 16 MiB of `M_lo` stay for security refusals (S, X) and the counts (G, K); a failed sign-in is an ordinary record
+# and stops at 40 MiB too. The partner is asked again about exactly this (2026-12-30, open); Eldon's own word is open.
+# (P) TX9's floor is `M_lo`
 # plus both files' whole buffers flushed on one reading (2 x 9.5 MiB measured, spec 5.3) and 5 MiB of margin: 40 MiB,
 # under `M_hi`. (P) At `close()`, the listener stopped, the `preauth` file flushes down to `M_lo` as before: TX10 never
 # takes its records, so the new floor would lose them there.

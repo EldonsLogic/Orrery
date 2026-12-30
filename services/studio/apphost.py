@@ -225,6 +225,9 @@ class DiscoveryRuntime:
                     parts = [words["how_it_goes"]]
                 if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
                     parts, chat = [words["how_it_goes"]], True  # below the question it says how to go on without an answer
+            elif not waiting and asked and (unsure := self.lists.no_limit(session, self.interviewer.catalog.get(asked), text, words, lang)):
+                self.interviewer.begin_turn(session)
+                parts += unsure
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:

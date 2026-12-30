@@ -20,7 +20,7 @@ from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated, unclear_number
-from .limits import LIMITS, limits_in
+from .limits import DISCOUNT, LIMITS, limits_in, shown
 from .number_words import number_values, read
 from .session import MAX_QUOTE, Session
 
@@ -112,7 +112,7 @@ class TellResult:
     suspicious: bool = False                            # the message holds instruction-like text
     failed: bool = False                                # no usable reply: ask one question at a time
     limits: list = field(default_factory=list)          # the owner's words for approval limits that code read, and the AI did not
-    unplaced: bool = False                              # an amount for an approval rule that code cannot place
+    unplaced: dict = field(default_factory=dict)        # approval limits to ask about: {question: the numbers that it may be, as shown}
 
 
 def _within(part: str, whole: str) -> bool:
@@ -427,7 +427,8 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     # Code reads the approval limits too, and keeps those that the AI passes over, or that were not sent to it ("above 90000" beside "VAT").
     given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
              if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
-    limits, unsure = limits_in(text, given, asked, waiting) if rest and limits_too else ({}, {})
+    listed = tuple(dict.fromkeys([*(q for q, a in s.answers.items() if a["status"] == "proposed"), *s.pending]))
+    limits, unsure = limits_in(text, given, asked, listed) if rest and limits_too else ({}, {})
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -490,10 +491,21 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     for quote in out.limits if out.hidden else []:  # an amount that is in the list was not left out
         heard = heard.replace(quote, " ")
         out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
-    asks_for = [q for q, amounts in unsure.items() if q not in kept and not any(amounts & v for v in placed.values())]
+    # The AI places one amount that code cannot place. It does not pick one of several, and where it and code differ the owner is asked.
+    for qid, (value, _) in limits.items():
+        rivals = [q for q, v in placed.items() if q in LIMITS and (q == qid and v != {value} or q not in limits and qid not in placed and value in v)]
+        for q in {qid, *rivals} if rivals else ():
+            unsure[q] = {v: shown(v, q == DISCOUNT) for v in sorted({value, *(placed[q] if q == qid and q in placed else ())})}
+            kept.pop(q, None)
+            placed.pop(q, None)
+    for q in [q for q, amounts in unsure.items() if len(amounts) > 1]:
+        kept.pop(q, None)
+        placed.pop(q, None)
+    asks_for = [q for q, amounts in unsure.items() if q not in kept and not any(amounts.keys() & v for v in placed.values())]
     asks_for += [q for q, found in kept.items() if q in LIMITS and len({repr(v) for _, v, *_ in found}) > 1]
     iv.amount_typed(s, *asks_for, *lost)
-    out.unplaced = bool(asks_for) and (any(unsure.get(q) != {None} for q in asks_for) or not unclear_number(text))  # that one is asked about by itself
+    if any(set(unsure.get(q, ())) != {None} for q in asks_for) or not unclear_number(text):  # that one is asked about by itself
+        out.unplaced = {q: [x for x in unsure.get(q, {}).values() if x] for q in LIMITS if q in asks_for}
     for q in iv.catalog.questions:
         found = kept.get(q.id, [])
         if len({repr(sorted(v.items())) for _, v, *_ in found}) > 1:  # two values: ask rather than choose

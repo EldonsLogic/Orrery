@@ -13,7 +13,7 @@ from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_u
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
 from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
-from interview.limits import LIMITS
+from interview.limits import LIMITS, limits_in
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -21,6 +21,7 @@ from . import _paths as P
 from .server import ENGINE_NAME
 
 _MARK = "\ufdd0"  # not a character: no text has it
+MOST_SHOWN = 5  # numbers that one question names
 SHORT = 8  # words: longer text is a description, never one answer (a paragraph is not a company name)
 # What an owner writes in place of a registration number, as `_plain_words` has it: there is none, or the company is not
 # registered (any more). "were not registered" is "we're" without its mark; "we were not" is about another time.
@@ -301,13 +302,13 @@ class Talk:
         kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
         self.unheard = r.failed
-        which = [words["which_limit"]] if r.unplaced else []
+        which = [self._which_limit(s, r.unplaced, words, lang)] if r.unplaced else []
         if r.failed:
             read = (r.limits or which) and _short(text)  # by code: not a longer message that nobody reads
             lines = [*([] if read else [words["ai_down"]]), *([words["flagged"]] if r.suspicious else []), *which, *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
             if q and not waiting and not self.open(s) and not r.suspicious and _short(text) and (not which or q.id in LIMITS):  # and it is not called a longer one
-                lines = kept + self.by_code(s, text, words)
+                lines = kept + (self.no_limit(s, q, text, words, lang) or self.by_code(s, text, words))
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
                                         ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + which + kept
@@ -317,6 +318,36 @@ class Talk:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]
+
+    def _which_limit(self, s, unplaced: dict, words: dict, lang: str) -> str:
+        """Asks about an amount that code cannot place: the numbers it saw, the limits they may be, what stands until then, and how to write it."""
+        def joined(items: list) -> str:
+            out = items[0]
+            for x in items[1:]:
+                out = words["limit_and"].format(first=out, next=x)
+            return out
+        seen = list(dict.fromkeys(x for shown in unplaced.values() for x in shown))[:MOST_SHOWN]
+        kind = "none" if not seen else f"{'one' if len(seen) == 1 else 'some'}_{'one' if len(unplaced) == 1 else 'some'}"
+        lines = [words[f"which_limit_{kind}"].format(amounts=joined([_own(sendable(x)) for x in seen] or [""]), limits=joined([words[f"limit_{q}"] for q in unplaced]))]
+        for q in unplaced:
+            values = s.pending.get(q) or (s.answers.get(q) or {}).get("values")
+            if values:
+                lines.append(words["limit_stays"].format(limit=words[f"limit_{q}"], value=_value(self.iv.catalog.get(q), values, lang, _currency(s, waiting=q in s.pending))))
+        if PERCENT[0] in unplaced and not any(x.endswith("%") for x in unplaced[PERCENT[0]]):
+            lines.append(words["limit_percent"].format(limit=words[f"limit_{PERCENT[0]}"]))
+        examples = [words[f"limit_example_{q}"] for q in unplaced]
+        return " ".join([*lines, words["limit_write"].format(example=examples[0]), *(words["limit_or"].format(example=x) for x in examples[1:])])
+
+    def no_limit(self, s, q, text: str, words: dict, lang: str) -> list:
+        """What to say when an answer to the question about a limit holds a number that is not surely that limit: two of them, or one about
+        something else ("our building is 4500"). Empty when it is an answer, also "I don't know"."""
+        if q is None or q.id not in LIMITS or _direct(q, text) or is_unknown(text) or asks(text) or not any(map(str.isdigit, text)):
+            return []
+        sure, unsure = limits_in(clean_untrusted(text, MAX_OWNER_TEXT)[0], {}, asked=q.id)
+        if q.id in sure or None in unsure.get(q.id, ()):  # how to write a number like 90.000 is said by itself
+            return []
+        self.iv.amount_typed(s, *(x for x in unsure if x == q.id))
+        return [self._which_limit(s, {q.id: [x for x in unsure[q.id].values() if x]}, words, lang)] if q.id in unsure else [words["retry"]]
 
     def by_code(self, s, text: str, words: dict) -> list:
         """What code alone reads in a short message as the answer to the question on the screen. It waits for the owner's yes."""

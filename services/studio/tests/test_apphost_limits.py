@@ -12,6 +12,7 @@ from test_apphost_free_text import ai, at, host, session  # noqa: F401
 from interview.limits import limits_in  # after `services.studio`, which puts the interview on the path
 
 W, SALES, DISCOUNT, ORDERS = apphost.LABELS["en"], "q_sales_order_threshold", "q_discount_threshold", "q_po_threshold"
+WHICH = "Please write the limit in one sentence"
 NEEDED = {"q_sector": {"q_sector": "trading_distribution"}, "q_country": {"country": "ae"}}
 
 
@@ -69,7 +70,7 @@ def test_code_reads_the_limit_and_the_rule_it_is_for(text, found):
     ("حد الموافقة 90,000 ورقم الهاتف لاحقا", {SALES, ORDERS})])
 def test_an_amount_that_code_cannot_place_is_asked_for_before_the_usual_settings(chat, text, asks):
     held(chat)
-    assert (W["which_limit"] if "90.000" not in text else "Please write “90.000”") in say(chat, text)
+    assert (WHICH if "90.000" not in text else "Please write “90.000”") in say(chat, text)
     say(chat, "usual settings")
     for _ in asks:
         assert (current := session(chat).current) in asks and value(chat, current) is None
@@ -81,13 +82,13 @@ def test_an_amount_that_code_cannot_place_is_asked_for_before_the_usual_settings
 @pytest.mark.parametrize("text", ["no, make it 90,000", "No, 90k", "sorry, 90000 not 75,000", "it should be 90,000 instead of 75,000", "لا، خليها ٩٠ ألف", "غيّرها إلى 90,000", "The approval limit is 90,000", "Change the sales limit from 75,000 to 90,000"])
 def test_a_correction_changes_the_limit_that_was_given(chat, text):
     s = held(chat, **{SALES: 75000})
-    assert W["which_limit"] not in say(chat, "The approval limit is 75,000") and not s.pending  # the one that we have
+    assert WHICH not in say(chat, "The approval limit is 75,000") and not s.pending  # the one that we have
     reply = say(chat, text)
     assert W["ai_down"] not in reply or len(text.split()) > 6  # a longer message
     assert s.pending == {SALES: {SALES: 90000}} and "75,000" in reply and "90,000" in reply
     say(chat, "yes")
     s.answers[ORDERS] = {"values": {ORDERS: 20000}, "source": "owner", "status": "confirmed"}
-    assert W["which_limit"] in say(chat, "no, make it 95,000") and not s.pending  # which of the two?
+    assert WHICH in say(chat, "no, make it 95,000") and not s.pending  # which of the two?
     say(chat, "no, 30,000 and not 20,000")
     assert value(chat, SALES) == (90000, "confirmed") and s.pending == {ORDERS: {ORDERS: 30000}}
 
@@ -95,7 +96,7 @@ def test_a_correction_changes_the_limit_that_was_given(chat, text):
 def test_an_amount_that_is_changed_in_the_list_or_taken_back(chat):
     s = held(chat)
     say(chat, "usual settings")
-    assert W["which_limit"] in say(chat, "The approval limit is 90,000") and s.state == "complete"  # a finished plan stays until a yes
+    assert WHICH in say(chat, "The approval limit is 90,000") and s.state == "complete"  # a finished plan stays until a yes
     say(chat, "Sales orders above 75,000 need my approval")
     say(chat, "our TRN: 300.0000.0000.0003")  # no amount
     say(chat, "90,000")
@@ -110,7 +111,7 @@ def test_an_amount_that_is_changed_in_the_list_or_taken_back(chat):
 def test_the_reading_of_the_ai_stands_and_an_amount_that_it_misquotes_is_asked_for(host, ai):  # noqa: F811
     ai.on("Anything above 90,000 needs my approval", [(SALES, {SALES: 90000}, "above 90,000")])
     s = held(host)
-    assert W["which_limit"] not in say(host, "Anything above 90,000 needs my approval") and value(host, SALES) == (90000, "proposed") and not s.unread
+    assert WHICH not in say(host, "Anything above 90,000 needs my approval") and value(host, SALES) == (90000, "proposed") and not s.unread
     say(host, "yes")
     del s.answers[SALES]
     ai.on("Big deals over 80,000 need my nod", [(SALES, {SALES: 80000}, "over AED 80,000")])  # not the owner's words, so it is refused

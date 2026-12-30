@@ -237,7 +237,7 @@ def test_the_last_owner_who_can_sign_in_stays(s, act, other):
     alone(s, other)
     c = s.claims("p-owner")
     t = pay(s, act, c, "p-owner")
-    refused(s, act, c, "p-owner", "IDN-082", t)
+    refused(s, act, c, "p-owner", "IDN-012" if other == "unreadable" else "IDN-082", t)
     assert unspent(s, c, t, binding(act, "p-owner"))
     run(s, act, c, "p-clerk", pay(s, act, c, "p-clerk"))  # members can still be ended
 

@@ -96,18 +96,24 @@ class Revocation:
             raise IdentityError("IDN-081")
         return is_owner(target)
 
-    def _other_owners(self, tenant_id, person_id) -> dict:
-        """The other owners of the whole company: person id -> the names of the roles that make them one. A member
-        whose roles cannot be read does not count."""
-        others = {}
+    def _other_owners(self, tenant_id, person_id) -> dict | None:
+        """The other owners of the whole company, person id -> the names of the roles that make them one; None if
+        none of them can sign in. Asked here so a refusal costs no code, and decided by the store inside the write,
+        so two owners who remove each other cannot both pass. A member whose roles cannot be read does not count,
+        and if nobody else does, that refuses (IDN-012): they may be the owner who stays, and may leave next."""
+        others, unread = {}, None
         for m in self.repo.memberships_for_tenant(tenant_id):
             try:
                 if m.person_id != person_id:
                     others[m.person_id] = frozenset(
                         r.name for r in resolve_roles(self.roles, tenant_id, m.person_id) if is_company_owner((r,)))
-            except IdentityError:
-                continue
-        return others
+            except IdentityError as err:
+                unread = err
+        if self.repo.has_active_member(tenant_id, others):
+            return others
+        if unread is not None:
+            raise unread
+        return None
 
     def revoke_sessions(self, caller, person_id, tenant_id, reason: str, step_up_ticket=None) -> None:
         """End a member's sessions in this tenant. One's own cost nothing; someone else's need
@@ -153,12 +159,6 @@ class Revocation:
         return self.decision(action, Realm.CUSTOMER, getattr(caller, "subject", None), own_tenant(caller),
                              f"person={person_id}{more}")
 
-    def _keep_an_owner(self, tenant_id, owners) -> None:
-        """The tenant keeps an active owner: asked here so a refusal costs no code, and decided by the
-        store inside the write, so two owners who remove each other cannot both pass."""
-        if not self.repo.has_active_member(tenant_id, owners):
-            raise IdentityError("IDN-082")
-
     def _pay_to_end(self, action, caller, person_id, tenant_id, ticket):
         """The answer: the other owners, for the write. It asks for them also when the member is no owner: they may
         become the only one before it. None if no other owner can sign in: only somebody who is no owner goes then,
@@ -166,11 +166,9 @@ class Revocation:
         def check():
             an_owner = self._may_act_on(caller, person_id, tenant_id, leaving=action == MEMBER_REMOVE)
             owners = self._other_owners(tenant_id, person_id)
-            if self.repo.has_active_member(tenant_id, owners):
-                return owners
-            if an_owner or is_owner(resolve_roles(self.roles, tenant_id, person_id)):
+            if owners is None and (an_owner or is_owner(resolve_roles(self.roles, tenant_id, person_id))):
                 raise IdentityError("IDN-082")
-            return None
+            return owners
         return self._pay(check, caller, ticket, action, person_id, member_act_digest(action, tenant_id, person_id))
 
     # -- roles in a tenant: asked right before the tenant's role store is written ----------------
@@ -213,7 +211,8 @@ class Revocation:
                 if not is_company_owner((role,)):
                     return None
                 owners = self._other_owners(tenant_id, person_id)
-                self._keep_an_owner(tenant_id, owners)
+                if owners is None:
+                    raise IdentityError("IDN-082")
                 return owners
             owners = self._pay(check, caller, step_up_ticket, ROLE_REMOVE, person_id,
                                role_change_digest(ROLE_REMOVE, tenant_id, person_id, role))

@@ -108,10 +108,11 @@ PUBLIC_TEXT = {
     "IDN-088": "This request was already carried out and logged. Nothing more is needed. The status "
                "of the company shows how it stands now.",
     "IDN-089": "Write why this company should be suspended: 10 to 500 characters of plain text without line breaks. "
-               "Extra spaces do not count towards the 10. Then send the request again.",
+               "Extra spaces and vowel marks do not count towards the 10. Then send the request again.",
     "IDN-090": "Nobody can give themselves a role or take one of their own roles away. Ask another owner or admin of "
                "the whole company to do it. If you are an owner, or if this is about an owner role, ask another owner "
-               "of the whole company.",
+               "of the whole company. If you are the only owner, this works once another person is an owner of the "
+               "whole company too.",
 }
 # The same in Arabic. The older codes above have no Arabic text yet; `public_text` answers
 # those with the general line.
@@ -133,8 +134,8 @@ PUBLIC_TEXT_AR = {
     "IDN-086": "يجب أن يوافق شخص ثانٍ. اطلب ذلك من مشرف آخر للمنصة، ولا يُحتسب حساب آخر للشخص نفسه.",
     "IDN-087": "لم نتمكن من تأكيد حفظ هذا الإجراء وتسجيله. انتظر دقيقة وراجع حالة الشركة، ثم وافق على الطلب نفسه مرة أخرى لإكماله.",
     "IDN-088": "نُفّذ هذا الطلب وسُجّل من قبل، ولا يلزم شيء آخر. راجع حالة الشركة لمعرفة وضعها الآن.",
-    "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي دون فواصل أسطر. لا تُحتسب المسافات الزائدة ضمن الحد الأدنى (10 أحرف). ثم أرسل الطلب مرة أخرى.",
-    "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها.",
+    "IDN-089": "اكتب سبب إيقاف هذه الشركة في 10 إلى 500 حرف من نص عادي دون فواصل أسطر. لا تُحتسب المسافات الزائدة ولا علامات التشكيل ضمن الحد الأدنى (10 أحرف). ثم أرسل الطلب مرة أخرى.",
+    "IDN-090": "لا يستطيع أحد أن يمنح نفسه دورًا أو أن يزيل أحد أدواره بنفسه. اطلب ذلك من مالك آخر أو مشرف آخر للشركة كلها. إذا كنت مالكًا أو كان الأمر يخص دور المالك، فاطلبه من مالك آخر للشركة كلها. وإذا كنت المالك الوحيد، فيصبح هذا ممكنًا عندما يكون للشركة كلها مالك آخر.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 GENERIC_PUBLIC_TEXT_AR = "لم تنجح العملية. سجّل الدخول من جديد أو اسأل أحد مشرفي المنصة."

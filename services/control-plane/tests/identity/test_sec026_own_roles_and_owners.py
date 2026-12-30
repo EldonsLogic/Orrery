@@ -5,7 +5,7 @@ import dataclasses
 import pytest
 from conftest import ADMIN, OWNER, SALES
 from test_plt034 import code
-from test_sec026_caller_checks import pay, refused, run, s, unspent  # noqa: F401  (s is a fixture)
+from test_sec026_caller_checks import ACTS, pay, refused, run, s, unspent  # noqa: F401  (s is a fixture)
 from test_sec026_reasons_and_roles import INTENT, change, store, take, told
 from test_sec026_role_scope import hold
 from test_sec026_tenant_suspension import WHY, ask, failing
@@ -53,6 +53,16 @@ def test_the_refusal_says_who_can_do_it():
     en, ar = public_text("IDN-090"), public_text("IDN-090", "ar")
     assert "another owner or admin of the whole company" in en and "another owner of the whole company" in en
     assert "مالك آخر أو مشرف آخر للشركة كلها" in ar and "من مالك آخر للشركة كلها" in ar
+    assert "only owner, this works once another person is an owner" in en and "إذا كنت المالك الوحيد" in ar
+
+
+def test_the_only_owner_gets_another_role_once_there_is_a_second_owner(s):  # noqa: F811
+    hold(s, "p-owner2", SALES)
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-owner"), "p-owner", SALES)) == "IDN-090"
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-admin"), "p-owner", SALES)) == "IDN-081"
+    change(s, ROLE_GRANT, s.claims("p-owner"), "p-owner2", OWNER)
+    hold(s, "p-owner2", OWNER)
+    change(s, ROLE_GRANT, s.claims("p-owner2"), "p-owner", SALES)
 
 
 # --- the role as the company defines it --------------------------------------------------------------------------------
@@ -134,6 +144,50 @@ def test_a_company_whose_owners_cannot_sign_in_can_still_remove_a_member(s):  # 
     assert s.repo.get_membership("p-clerk", "t-a") is None
 
 
+def unread(w, who, times=99):
+    """The role store does not answer for `who`, `times` times."""
+    ask, left = w.resolver.roles_for, [times]
+
+    def roles_for(tenant_id, person_id):
+        if person_id == who and left[0]:
+            left[0] -= 1
+            raise RuntimeError("down")
+        return ask(tenant_id, person_id)
+    w.resolver.roles_for = roles_for
+
+
+@pytest.mark.parametrize("act, who", [("remove", "p-admin"), ("suspend", "p-admin"), ("remove", "p-acct")],
+                         ids=["removed", "paused", "leaves"])
+def test_nobody_goes_while_the_roles_of_the_only_other_owner_cannot_be_read(s, act, who):  # noqa: F811
+    hold(s, "p-owner2", SALES)
+    c, b, redeem = s.claims(who), ACTS[act][0], s.idn.step_up_redeemer
+    t = pay(s, act, c, "p-acct")
+
+    def late(*a):  # the store fails once, in the last check; then the owner hands over and leaves
+        redeem(*a)
+        unread(s, "p-owner", 1)
+    s.idn.step_up_redeemer = late
+    row = s.repo.get_membership("p-acct", "t-a")
+    refused(s, act, c, "p-acct", "IDN-012", t)
+    assert s.repo.get_membership("p-acct", "t-a") == row and s.audit.events()[-1].action == b
+
+
+def test_an_owner_role_stays_while_the_roles_of_the_only_other_owner_cannot_be_read(s):  # noqa: F811
+    c = s.claims("p-owner")
+    unread(s, "p-owner")
+    s.idn.caller_roles = lambda *a: (OWNER,)
+    assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner2", OWNER)) == "IDN-012"
+
+
+@pytest.mark.parametrize("act", ["remove", "suspend"])
+def test_one_broken_role_record_stops_nobody_else_while_an_owner_can_sign_in(s, act):  # noqa: F811
+    hold(s, "p-owner2", SALES)
+    unread(s, "p-owner2")
+    for who, target in (("p-owner", "p-clerk"), ("p-admin", "p-acct")):
+        c = s.claims(who)
+        run(s, act, c, target, pay(s, act, c, target))
+
+
 @pytest.fixture
 def two(s):  # noqa: F811
     """p-owner2 is an owner twice; the role store still answers as before, whatever is taken."""
@@ -195,5 +249,5 @@ def test_a_staff_role_whose_last_line_fails_is_not_confirmed_and_a_second_call_f
 
 
 def test_the_text_about_a_reason_names_the_line_break():
-    assert "without line breaks" in public_text("IDN-089") and "Extra spaces do not count towards the 10" in public_text("IDN-089")
-    assert "دون فواصل أسطر" in public_text("IDN-089", "ar") and "المسافات الزائدة ضمن الحد الأدنى" in public_text("IDN-089", "ar")
+    assert "without line breaks" in public_text("IDN-089") and "spaces and vowel marks do not count towards the 10" in public_text("IDN-089")
+    assert "دون فواصل أسطر" in public_text("IDN-089", "ar") and "المسافات الزائدة ولا علامات التشكيل ضمن الحد الأدنى" in public_text("IDN-089", "ar")

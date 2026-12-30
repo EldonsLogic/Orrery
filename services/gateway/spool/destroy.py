@@ -38,6 +38,16 @@ the file's name is never "gone" while it is there: it is listed as left, or refu
 removed with the names the run removes (`-shm`, `.failed`, `.wt_stopped.*`); a `.lock` counts as the lock only while it
 is an empty plain file with one name (`file_guard.lock_plain`, #1145 round 3), so a file moved onto it is listed too.
 And after it removed or moved the main file it could write a whole `.destroying` too.
+
+Q-1028, option A (`release.py`, 7.4 step 3a): a file it cannot prove whole (a `.corrupt` marker; a main or late `-wal`
+with unread bytes, not walked or with no commit, the main one now refused as the late one; a late file not read or at
+its bound) is refused with the reasons above unless the founders' release names this file, its digest and exactly the
+gaps found now. The release is told to the platform stream before `.destroying`, which keeps its id and gaps; a
+`.corrupt` it names is unlinked with the other markers. Once the main file is gone, only the marker's release goes on.
+With no drain (a `.corrupt` file), the owner row of the main file is read read-only under the locks: another
+instance's is refused (`destroy_file_of_another_instance`); one that cannot be read is the gap `owner_unread`, and the
+release must then name the folder. Who signed, that the two writings are genuine and distinct, the times, the sealed
+copy, and the drain report itself are facts the caller proves; the spool checks their shape and match only.
 """
 from __future__ import annotations
 
@@ -45,8 +55,10 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import os
+import sqlite3
 import stat
 from typing import Any, Callable, Mapping
+import urllib.parse
 
 from .constants import (
     CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, LATE_FILE_NAME, LOCK_SUFFIX,
@@ -54,11 +66,14 @@ from .constants import (
 )
 from .drain import DrainRefused, DrainReport, _instance_ok, _locked
 from .errors import MainFileUnseen
+from .late_start import LateCheck, _tenant_view
 from .file_guard import (
-    ABSENT, MARKER_MAX_BYTES, SIDES, _look, file_digest, file_digests, joined_digest, lock_plain, look_all,
+    ABSENT, MARKER_MAX_BYTES, SIDES, _look, changed, file_digest, file_digests, joined_digest, lock_plain, look_all,
     marker_whole, tombstone_at, tombstone_suffix, why_not_ours,
 )
 from .reconcile import PlatformOperator, _staff_subject
+from .release import FileRelease, ReleaseFacts, ReleaseRefused, check_match, check_shape, gap_text, note, release_id
+from .release import told as release_told
 
 AUDIT_EVENT = "spool_destroy"
 APPROVAL_KINDS = ("deprovisioning", "forensic")
@@ -91,14 +106,18 @@ class DestroyReport:
     removed: list[str] = field(default_factory=list)
     left: list[str] = field(default_factory=list)  # names of the file still there (unknown ones are never deleted)
     stopped: str = ""  # why the run ended before "gone"
+    released: str = ""  # the id of the founders' release (Q-1028) this run went on under; "" if none
 
 
 def destroy(directory: str | os.PathLike[str], *, stream: str, instance_id: str, drained: DrainReport | None,
             approval: DestroyApproval, operator: PlatformOperator,
             platform_stream: Callable[[str, Mapping[str, Any]], None],
-            clock: Callable[[], str] | None = None) -> DestroyReport:
+            clock: Callable[[], str] | None = None, release: FileRelease | None = None) -> DestroyReport:
     """One run for one stream. Raises `DestroyRefused` with nothing unlinked; else returns the report. Every run,
-    refused or not, goes to `platform_stream` with its operator and approval; a start that cannot be told is refused."""
+    refused or not, goes to `platform_stream` with its operator and approval; a start that cannot be told is refused.
+    `release`: the founders' release of a file that cannot be proven whole (Q-1028, `release.py`), else None. Who
+    signed it, that its two writings are genuine and distinct, their times, that its sealed copy exists, and the drain
+    report are facts the caller proves; the spool checks their shape and match only."""
     if not callable(platform_stream):
         raise DestroyRefused("destroy_unaudited")
     from .spool import _utc_ms  # noqa: PLC0415
@@ -117,6 +136,11 @@ def destroy(directory: str | os.PathLike[str], *, stream: str, instance_id: str,
         why = _why_not(operator, stream, instance_id, approval)
         if why is not None:
             raise DestroyRefused(why)
+        if release is not None:
+            try:
+                check_shape(release, instance_id, stream, _staff_subject)
+            except ReleaseRefused as exc:
+                raise DestroyRefused(exc.reason) from None
         path = os.path.join(os.fspath(directory), FILE_NAMES[stream])
         late = os.path.join(os.fspath(directory), LATE_FILE_NAME) if stream == "tenant" else None
         try:
@@ -139,21 +163,28 @@ def destroy(directory: str | os.PathLike[str], *, stream: str, instance_id: str,
             if marker is not None and marker["approval"] != base["approval"]:
                 raise DestroyRefused("destroy_approval_differs")  # #1145 L3
             if marker is None or _there(path):  # #1145 M1: nothing unlinked yet, so every first check, with a drain
-                parts = _first_checks(path, late, stream, instance_id, drained)
+                parts, gaps = _first_checks(path, late, stream, instance_id, drained, collect=release is not None)
                 if marker is not None and marker["parts"] != parts:
                     raise DestroyRefused("destroy_files_changed_since_drain")
+                kept = _released(release, parts, gaps, now, os.fspath(directory))  # nothing unlinked yet: a new
+                _tell_release(told, release)  # valid release may replace the marker's
                 _write_marker(path, {"instance_id": instance_id, "stream": stream, "approval": base["approval"],
-                                     "parts": parts, "time": now()})  # again: an earlier fsync of it may have failed
-            else:
-                _rerun_checks(path, late, marker["parts"])
-            _unlink_all(path, late, report)
+                                     "parts": parts, "release": kept, "time": now()})  # again: an earlier fsync of it
+            else:  # may have failed
+                kept = marker.get("release")
+                if (kept or {}).get("id") != (None if release is None else release_id(release)):
+                    raise DestroyRefused("destroy_release_differs")  # the main file is gone: the marker binds
+                _rerun_checks(path, late, marker["parts"], corrupt_ok="corrupt" in (kept or {}).get("gaps", ()))
+                _tell_release(told, release)
+            report.released = (kept or {}).get("id", "")
+            _unlink_all(path, late, report, corrupt_too="corrupt" in (kept or {}).get("gaps", ()))
             if not report.stopped:
                 report.left = _left(path, late)  # an OSError here: `failed`, and `.destroying` stays
                 if report.left:
                     report.stopped = "names left that are not the spool's own"
             if not report.stopped:
                 try:
-                    told(outcome="files_gone", removed=len(report.removed))
+                    told(outcome="files_gone", removed=len(report.removed), release=report.released)
                 except Exception:  # noqa: BLE001 - `.destroying` stays; the next run tells it again
                     report.stopped = "the end could not be told to the platform stream"
             if not report.stopped:
@@ -171,7 +202,7 @@ def destroy(directory: str | os.PathLike[str], *, stream: str, instance_id: str,
             report.gone = not report.stopped and not report.left
             if not report.gone:
                 with contextlib.suppress(Exception):
-                    told(outcome="stopped", reason=report.stopped, left=len(report.left))
+                    told(outcome="stopped", reason=report.stopped, left=len(report.left), release=report.released)
             return report
         finally:
             locks.__exit__(None, None, None)
@@ -213,37 +244,172 @@ def _there(name: str) -> bool:
         raise DestroyRefused("destroy_file_unseen") from None
 
 
-def _first_checks(path: str, late: str | None, stream: str, instance_id: str, drained: Any) -> dict[str, str]:
+def _first_checks(path: str, late: str | None, stream: str, instance_id: str, drained: Any,
+                  collect: bool) -> tuple[dict[str, str], list[str]]:
+    """Today's first checks in today's order. Each thing that keeps the file from being proven whole is a gap: refused
+    with its reason as before, unless `collect` (a release is given, or `release_facts` asks), when it is listed."""
+    gaps: list[str] = []
+
+    def gap(name: str, reason: str) -> None:
+        if not collect:
+            raise DestroyRefused(reason)
+        gaps.append(gap_text(name))
+
     if not _there(path):
         leftover = _left(path, late, marker_too=True)
         raise DestroyRefused("destroy_main_file_missing" if leftover else "destroy_nothing_there")
     if _there(path + CORRUPT_MARKER_SUFFIX):
-        raise DestroyRefused("destroy_file_corrupt")  # 7.3 keeps it for forensics; its exit is a question
-    if not isinstance(drained, DrainReport) or (drained.instance_id, drained.stream) != (instance_id, stream):
+        gap("corrupt", "destroy_file_corrupt")  # 7.3 keeps it for forensics; only a release lets it go (Q-1028)
+    if drained is None and gaps == ["corrupt"]:
+        gaps.append("not_drained")  # the drain refuses a `.corrupt` file; a wrong or unfinished report never counts
+        if not _owner_read(path, instance_id, stream):
+            gaps.append("owner_unread")  # the instance is then the caller's claim: the release names the folder
+    elif not isinstance(drained, DrainReport) or (drained.instance_id, drained.stream) != (instance_id, stream):
         raise DestroyRefused("destroy_no_drain_of_this_file")
-    if drained.stopped or not drained.finish_audited:
+    elif drained.stopped or not drained.finish_audited:
         raise DestroyRefused("destroy_drain_not_finished")
-    if drained.tail in ("unread_bytes", "not_walked"):
-        raise DestroyRefused("destroy_drain_left_wal_unread")
-    if late is not None and (drained.late not in ("absent", "rows") or drained.late == "rows" and (
-            drained.late_tail != "ends_at_commit" or drained.late_limit != "not_reached")):
-        raise DestroyRefused("destroy_drain_left_late_file_unread")
+    else:
+        if drained.tail in ("unread_bytes", "not_walked"):
+            gap(f"log_tail:{drained.tail}", "destroy_drain_left_wal_unread")
+        elif drained.tail == "no_commit":  # Q-1028: refused as the late file's, until released
+            gap("log_tail:no_commit", "destroy_drain_left_wal_without_commit")
+        if late is not None:
+            why = "destroy_drain_left_late_file_unread"
+            if drained.late not in ("absent", "rows"):
+                gap(f"late_file_not_read:{drained.late or 'unknown'}", why)
+            elif drained.late == "rows":
+                if drained.late_tail != "ends_at_commit":
+                    gap(f"late_log_tail:{drained.late_tail or 'unknown'}", why)
+                if drained.late_limit != "not_reached":
+                    gap(f"late_rows_limit:{drained.late_limit or 'unknown'}", why)
     try:
         parts = file_digests(path, late)
-        if not drained.files or joined_digest(parts) != drained.files:
+        if "not_drained" in gaps:
+            base, late_base = os.path.basename(path), None if late is None else os.path.basename(late)
+            if parts[base + "-wal"] == ABSENT:
+                gaps.append("wal_absent")
+            if late_base is not None and parts[late_base] != ABSENT:
+                gaps.append("late_file_not_read:not_drained")
+                if parts[late_base + "-wal"] == ABSENT:
+                    gaps.append("late_wal_absent")
+            elif late_base is not None and parts[late_base + "-wal"] != ABSENT:
+                gaps.append("late_main_absent")  # a late `-wal` without its file: the rows only it held go too
+        elif not drained.files or joined_digest(parts) != drained.files:
             raise DestroyRefused("destroy_files_changed_since_drain")
         _one_name_each(path, late)
     except (OSError, MainFileUnseen):
         raise DestroyRefused("destroy_file_unseen") from None
-    return parts
+    return parts, gaps
 
 
-def _rerun_checks(path: str, late: str | None, parts: Mapping[str, str]) -> None:
+def _owner_read(path: str, instance_id: str, stream: str) -> bool:
+    """With no drain nothing else ties the file to the instance named (read of #1173, F1). The owner row, read as the
+    drain reads it (`late_start._tenant_view`, `-shm` never written); where that gives none, from the main file alone
+    (`immutable`: no side file read or made; the instance id is written once, at creation). Another instance or stream
+    in either read: refused. True only for this instance and stream read with the `-wal`, or from the main file with the
+    `-wal` gone. Anything else (an error, no row, a wrong type, a match in the main file alone beside a `-wal`): False,
+    "cannot be read", never a match."""
+    from .spool import SpoolFile  # noqa: PLC0415
+    try:
+        main, sides = look_all(path, "the file")
+    except Exception:  # noqa: BLE001 - a failing look: cannot be read
+        return False
+    if main is None or why_not_ours(main, sides) is not None:
+        return False
+    row = None
+    if sides["-wal"] is not None and sides["-shm"] is not None:
+        row = _owner_row(path, main, sides, lambda: _tenant_view(path, SpoolFile._set_pragmas, LateCheck("rows"),
+                                                                 shm_ro=True)[0])
+    alone = row is None
+    if alone:
+        row = _owner_row(path, main, sides, lambda: sqlite3.connect(
+            "file:" + urllib.parse.quote(path) + "?mode=ro&immutable=1", uri=True, isolation_level=None,
+            check_same_thread=False))
+    if row is None:
+        return False
+    if row != (instance_id.encode(), stream.encode()):
+        raise DestroyRefused("destroy_file_of_another_instance")
+    return not (alone and sides["-wal"] is not None)
+
+
+def _owner_row(path: str, main: os.stat_result, sides: dict[str, Any],
+               connect: Callable[[], sqlite3.Connection | None]) -> tuple[bytes, bytes] | None:
+    """The owner row's instance id and stream as bytes, or None for any error, no row or a wrong type."""
+    try:
+        conn = connect()
+        if conn is None:
+            return None
+        try:
+            if changed(path, "the file", main, sides) is not None:
+                return None
+            conn.execute("PRAGMA trusted_schema=OFF").fetchall()
+            conn.text_factory = bytes
+            row = conn.execute("SELECT instance_id, stream FROM owner WHERE one = 1").fetchone()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - a reading error of any kind is "cannot be read", never a match
+        return None
+    return (row[0], row[1]) if row is not None and all(isinstance(v, bytes) for v in row) else None
+
+
+def _released(release: FileRelease | None, parts: dict[str, str], gaps: list[str],
+              now: Callable[[], str], folder: str) -> dict[str, Any] | None:
+    """Q-1028: with gaps, only a release that names exactly them and these files goes on; never one with no gap."""
+    if release is None:
+        return None
+    if not gaps:
+        raise DestroyRefused("release_not_needed")  # never a general override
+    try:
+        check_match(release, sha256=joined_digest(parts), gaps=gaps, now=now(), folder=folder)
+    except ReleaseRefused as exc:
+        raise DestroyRefused(exc.reason) from None
+    return note(release)
+
+
+def _tell_release(told: Callable[..., None], release: FileRelease | None) -> None:
+    """6.8: the release goes to the platform stream before `.destroying` is written (or a stopped run goes on)."""
+    if release is None:
+        return
+    try:
+        told(outcome="released", **release_told(release))
+    except Exception as exc:  # noqa: BLE001 - an unaudited release unlinks nothing
+        raise DestroyRefused("destroy_release_unaudited") from exc
+
+
+def release_facts(directory: str | os.PathLike[str], *, stream: str, instance_id: str,
+                  drained: DrainReport | None) -> ReleaseFacts:
+    """What the founders sign (Q-1028): read under the destroy's own locks, with the destroy's own gap list, changing
+    no name and no byte but the lock files a destroy also takes. Raises `DestroyRefused` as the destroy would."""
+    if not isinstance(stream, str) or stream not in FILE_NAMES:
+        raise DestroyRefused("destroy_stream_unknown")
+    if not _instance_ok(instance_id):
+        raise DestroyRefused("destroy_instance_id_required")
+    path = os.path.join(os.fspath(directory), FILE_NAMES[stream])
+    late = os.path.join(os.fspath(directory), LATE_FILE_NAME) if stream == "tenant" else None
+    try:
+        if not _left(path, late, marker_too=True):
+            raise DestroyRefused("destroy_nothing_there")
+    except OSError:
+        raise DestroyRefused("destroy_file_unseen") from None
+    try:
+        locks = _locked(path, late is not None)
+        locks.__enter__()
+    except DrainRefused as exc:
+        raise DestroyRefused(exc.reason.replace("drain_", "destroy_", 1)) from None
+    try:
+        parts, gaps = _first_checks(path, late, stream, instance_id, drained, collect=True)
+        return ReleaseFacts(FILE_NAMES[stream], parts, joined_digest(parts), tuple(gaps),
+                            os.fspath(directory) if "owner_unread" in gaps else "")
+    finally:
+        locks.__exit__(None, None, None)
+
+
+def _rerun_checks(path: str, late: str | None, parts: Mapping[str, str], corrupt_ok: bool = False) -> None:
     """#1145 M1: the main file is gone, so an earlier run passed the first checks and began. Each digested file still
     there (main, `-wal`, late, late `-wal`) is one the drain read (the digest the marker holds); every file and side
-    file there has one name; no `.corrupt` came. An absent one counts as removed (N1); `-shm` bytes are not digested
-    (N3)."""
-    if _there(path + CORRUPT_MARKER_SUFFIX):
+    file there has one name; no `.corrupt` came, unless the marker's release names it (Q-1028). An absent one counts as
+    removed (N1); `-shm` bytes are not digested (N3)."""
+    if not corrupt_ok and _there(path + CORRUPT_MARKER_SUFFIX):
         raise DestroyRefused("destroy_file_corrupt")
     try:
         _one_name_each(path, late)
@@ -303,14 +469,14 @@ def _read_marker(path: str, instance_id: str, stream: str, late: str | None) -> 
     return content
 
 
-def _unlink_all(path: str, late: str | None, report: DestroyReport) -> None:
+def _unlink_all(path: str, late: str | None, report: DestroyReport, corrupt_too: bool = False) -> None:
     folder, step = os.path.dirname(path), "the folder"
     groups = [[path], [path + s for s in SIDES]]
     if late is not None:
         groups += [[late], [late + s for s in SIDES]]
     try:
         stops = os.path.basename(path) + STOP_MARKER_INFIX
-        groups.append([path + FAILED_MARKER_SUFFIX] + sorted(
+        groups.append([path + FAILED_MARKER_SUFFIX] + [path + CORRUPT_MARKER_SUFFIX] * corrupt_too + sorted(
             os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(stops)))
         for group in groups:
             for name in group:

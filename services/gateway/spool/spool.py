@@ -188,6 +188,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._buckets = SecurityBuckets()
         self._source_key: bytes | None = None
         self._unrecorded_paged_at: int | None = None
+        self._too_large_paged_at: float | None = None  # Q-914 (b): `buffer.py`
         self.audit_ids_refused = 0  # fix round 1, M1: `issue_audit_id` calls refused at the cap; under the mutex
         self._exhausted_paged_at: int | None = None
         self._aggregated_at = time.monotonic()

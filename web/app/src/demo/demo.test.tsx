@@ -160,6 +160,11 @@ describe('answers of the service', () => {
     vi.stubGlobal('fetch', reply(500, { error: { code: 'constructor' } }));
     await expect(demoSignIn('x')).resolves.toBe('generic');
   });
+  it.each([[429, 'busy', 'busy'], [502, 'generic', 'unknown']] as const)('reads the page of the front door, which is no JSON (%i)', async (status, signIn, leave) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html><title>Seshna</title>', { status })));
+    await expect(demoSignIn('x')).resolves.toBe(signIn);
+    await expect(demoLeave('restart')).resolves.toBe(leave);
+  });
 });
 
 describe.each(['en', 'ar'] as const)('screens (%s)', (locale) => {

@@ -1,5 +1,5 @@
 {
- "artifactId": "art_d170d17bce16b025105a2ec4511042e0",
+ "artifactId": "art_22f0ecd0c3c188ed9563e405b97c3597",
  "artifactSchema": "0.1.0",
  "blueprint": {"base": null, "diffHash": null, "id": "trading-distribution-fixture", "target": {"hash": "$blueprintHash", "revision": 1}},
  "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
@@ -22,7 +22,7 @@
   {"id": "stock.transfer", "version": "0.1.0"}
  ],
  "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
- "integrity": {"algorithm": "sha256-canonical-json-v1", "contentHash": "sha256:d170d17bce16b025105a2ec4511042e0de380426891e7248913e31db5588d76a", "signature": null},
+ "integrity": {"algorithm": "sha256-canonical-json-v1", "contentHash": "sha256:22f0ecd0c3c188ed9563e405b97c3597d6bd7862af4133bd8c53a5fac4922736", "signature": null},
  "inverse": null,
  "kind": "forward",
  "postConditions": [

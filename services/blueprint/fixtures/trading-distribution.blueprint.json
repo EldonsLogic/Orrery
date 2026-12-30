@@ -2861,11 +2861,6 @@
         { "ref": "sales.revenue_by_customer", "display": "bar", "groupBy": ["customer"] },
         { "ref": "sales.revenue_by_branch", "display": "pie", "groupBy": ["branch"] }
       ],
-      "filters": [
-        { "field": "order_date", "type": "date_range" },
-        { "field": "branch", "type": "select" },
-        { "field": "customer", "type": "link" }
-      ],
       "visibleToRoles": ["owner", "general_manager", "branch_sales_manager", "auditor"],
       "schedule": { "frequency": "weekly", "deliverTo": ["owner", "general_manager"], "channel": "in_app" },
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
@@ -2877,10 +2872,6 @@
       "entity": "sales_invoice",
       "metrics": [
         { "ref": "finance.receivables_aging", "display": "table", "groupBy": ["customer"] }
-      ],
-      "filters": [
-        { "field": "invoice_date", "type": "date_range" },
-        { "field": "customer", "type": "link" }
       ],
       "visibleToRoles": ["owner", "general_manager", "accountant", "auditor"],
       "schedule": { "frequency": "weekly", "deliverTo": ["accountant"], "channel": "email" },
@@ -2894,10 +2885,6 @@
       "metrics": [
         { "ref": "finance.payables_aging", "display": "table", "groupBy": ["supplier"] }
       ],
-      "filters": [
-        { "field": "invoice_date", "type": "date_range" },
-        { "field": "supplier", "type": "link" }
-      ],
       "visibleToRoles": ["owner", "general_manager", "accountant", "purchasing_officer", "auditor"],
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
     },
@@ -2907,9 +2894,6 @@
       "labels": { "ar": "المخزون المتوفر حسب المستودع", "en": "Stock on hand by warehouse" },
       "metrics": [
         { "ref": "stock.on_hand_by_warehouse", "display": "table", "groupBy": ["warehouse"] }
-      ],
-      "filters": [
-        { "field": "warehouse", "type": "select" }
       ],
       "visibleToRoles": ["owner", "general_manager", "purchasing_officer", "warehouse_keeper", "auditor"],
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
@@ -2924,9 +2908,6 @@
         { "ref": "vat.input_vat", "display": "kpi" },
         { "ref": "vat.net_payable", "display": "kpi" }
       ],
-      "filters": [
-        { "field": "invoice_date", "type": "date_range" }
-      ],
       "visibleToRoles": ["accountant"],
       "schedule": { "frequency": "monthly", "deliverTo": ["accountant"], "channel": "in_app" },
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
@@ -2938,10 +2919,6 @@
       "entity": "sales_order",
       "metrics": [
         { "ref": "sales.order_list", "display": "table" }
-      ],
-      "filters": [
-        { "field": "order_date", "type": "date_range" },
-        { "field": "customer", "type": "link" }
       ],
       "visibleToRoles": ["sales_rep"],
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }

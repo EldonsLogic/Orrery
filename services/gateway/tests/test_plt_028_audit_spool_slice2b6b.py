@@ -35,6 +35,8 @@ class Case(step7.Case):
     def fill_file(self, s: SpoolFile, count: int, **fields) -> None:
         for i in range(count):
             s.buffer_record(f"r{i}", f"t{i % 2 + 1}", dict(FIELDS, **fields), OK)
+            if i % 256 == 255:  # Q-913 (a): one tenant holds at most 204 places of the buffer
+                s.flush_batch()
         while s.flush_batch():
             pass
 

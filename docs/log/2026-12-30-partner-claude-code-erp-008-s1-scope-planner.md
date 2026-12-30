@@ -1,0 +1,30 @@
+# Session log: erp-008-s1-scope-planner
+
+Date: 2026-12-30
+Author: partner
+Tool and model: claude-code / claude-opus-5-5 (author; sub-agent of the coordinator). Two advisor calls.
+Plan IDs: ERP-008
+
+## Summary
+Slice S1 of ERP-008: a pure scope planner for branch, warehouse and department roles (ADR-0039 item 4 and 14), with offline tests, and ADR-0039 recorded as Accepted with both founders' own words. Nothing live changes: the planner has no caller, and every entity a place-limited role grants stays withheld, as on main.
+
+## Files touched
+- `apps/engine/change_engine/change_engine/adapter/role_scopes.py` (new):
+  - A reviewed table of the place links (Link fields to a branch, warehouse or department, and every Dynamic Link) on each of the 17 mapped business types and every child table under them, read from the pinned engine's doctype definitions.
+  - `plan_role` and `plan_member` give, for each role and each entity it grants, no place limit (company, own records), class 1 with the User Permission rows to write (`applicable_for` the type, `hide_descendants` on), class 2 (`item`, read only), or class 3 with one reason code from a closed list. Unreadable, missing or odd input refuses the whole role or member, with a code from a closed list, for every scope: empty values, places on a company or own-records role, a place that is not applied, a place of another kind, an unknown scope kind, `assigned_records`, a protected entity, an entity neither reviewed nor applied, a type granted twice, a grant of a place role without read, and different scopes on one shared type (`scope_conflict`). An applied entity with no reviewed entry is withheld (class 3) for a place role, and the role's other grants stay.
+  - The place guard, `item`'s shown list and the item 14 gates are closed module constants, never caller arguments. A type that the engine alone could serve for reading says `place_guard_missing`, also for a read-only grant.
+- `apps/engine/change_engine/change_engine/tests/test_erp_008_role_scopes.py` (new): 21 tests. The table is pinned to the adapter's mapping and to the contract examples, so a new entity or a new place field without an entry fails. Each denied case has an allowed control; the class 1 path runs on a synthetic entry with the gates patched.
+- `apps/engine/change_engine/change_engine/tests/test_erp_020_route_guard.py`: `validate_link` added to the routes that are blocked for everyone (DENY-39 names it).
+- `docs/decisions/ADR-0039-role-and-permission-mapping.md`, `docs/architecture/role-and-permission-mapping.md`, `docs/decisions/INDEX.md`:
+  - Status Accepted, with the partner's answer (#950 comment 8231591221) and Eldon's two answers by button (comments 8235209466, for the text at 26bc537e, and 8235236366) quoted; each of Eldon's says "It is a click, not a read of the code."
+  - Stale facts corrected: the gateway authorizer and ADR-0153 are on main (PR #1011 merged 2026-12-30, also where Q-992 and Q-995 are cited), ADR-0087 is Accepted, main's gateway already refuses with `scope_conflict`, and D-1, D-3, D-5 and item 25 now have Eldon's answer.
+  - The five other Lows of the approval review are open points in the detail doc, section 9, with two new denied cases (DENY-66 other read routes, DENY-67 a lookup of the limit that fails or is odd; a lost row stays under item 14). No rule changed.
+
+## Decisions
+- None made. `hide_descendants` is on for every row because the place rule takes the nearest location of the scope's kind (a child warehouse is not inside its group), as the gateway does; this reads the accepted text and is noted for the review.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+ERP-008 S2: `sync_members` and grant hardening. The new test file must be wired into the tests workflow before merge.

@@ -4,7 +4,8 @@ When a UAE company's invoice passes every other posting check, ``copy_at_posting
 page prints of the supplier and the buyer (names, Arabic names, the supplier's TRN and country, both
 addresses) into a hidden field of the invoice, read from the records with the posting user's own rights:
 a record that user may not read refuses posting. So does every value of the copy the UAE page would refuse
-for good, and tax rounding per row (``print_refusals``); nothing is then written. The buyer's address is copied only when the invoice
+for good, and tax rounding per row (``print_refusals``); nothing is then written. One exception (card 32,
+ADR-0183 point 7): a company without a TRN posts an invoice that carries no VAT, and the page refuses it. The buyer's address is copied only when the invoice
 names one (``customer_address``); the customer's primary address is never copied, as the print's rights
 check could not tell which address the copy holds (#1161 review Low 2). The copy also keeps whether
 tax was rounded per row, read with the system's rights (ordinary users cannot read that setting; unreadable counts as on), so
@@ -95,13 +96,35 @@ def _judged(doc: Any, seller: dict[str, Any], buyer: dict[str, Any] | None, roun
         seen = {**seen, "vat_number": None}
     payload = {"seller": _party(seller), "buyer": seen}
     codes = _party_refusals(payload, re.compile(_ae_pack()["tax"]["vatNumberPattern"]))
+    if _no_trn(seller):  # card 32: no TRN refuses only an invoice that carries VAT; a wrong one always
+        from .uae_invoice_facts import SUPPLIER_TRN_NEEDED, carries_vat  # imports this module
+
+        needed = [SUPPLIER_TRN_NEEDED] if carries_vat(doc) else []
+        codes = [n for c in codes for n in (needed if c == "uae_supplier_trn_invalid" else [c])]
     return [c for c in codes if c not in _REGISTRATION] + ([ROUNDING] if rounds else [])
+
+
+def _no_trn(seller: dict[str, Any]) -> bool:
+    return not str(seller.get("vat_number") or "").strip()
+
+
+def plain_sale(fm: Any, doc: Any) -> bool:
+    """True when the company has no TRN and the invoice carries no VAT (card 32): it posts, and the UAE
+    tax invoice page does not print it. False when the user may not read a record (posting refuses)."""
+    from .uae_invoice_facts import carries_vat  # imports this module
+
+    try:
+        seller, _ = copied_parties(fm, doc)
+    except InvoiceReadRefused:
+        return False
+    return _no_trn(seller) and not carries_vat(doc)
 
 
 def print_refusals(fm: Any, doc: Any) -> list[str]:
     """The codes the UAE page refuses for good on the values the copy would hold: the supplier's name,
     address, address country and TRN, the buyer's name, address and TRN format, and per-row tax rounding.
-    Posting refuses them (``copy_at_posting``); the draft is warned of them. Only the rounding code
+    Posting refuses them (``copy_at_posting``); the draft is warned of them. No TRN only when the invoice carries
+    VAT (card 32, ``_judged``). Only the rounding code
     when the user may not read a record: posting refuses that user (``NOT_READABLE``)."""
     try:
         seller, buyer = copied_parties(fm, doc)
@@ -124,7 +147,8 @@ def clear(doc: Any) -> None:
 
 def copy_at_posting(fm: Any, doc: Any, refuse: Any) -> None:
     """Write the copy; ``refuse(codes)`` stops posting, and nothing is written, when a record may not
-    be read, when the page would refuse a value of the copy for good (``_judged``; also when the AE pack
+    be read, when the page would refuse a value of the copy for good (``_judged``, except no TRN on an invoice
+    without VAT; also when the AE pack
     cannot be read), or when the print would not read the copy back (``TOO_LONG``, see ``MAX_CHARS``).
     The records are read once: the values judged are the values written."""
     from .uae_invoice_routing import UaeInvoiceNotPrintable  # the router imports this module
@@ -215,5 +239,5 @@ def with_fixed_parties(doc: Any, invoice: dict[str, Any]) -> dict[str, Any]:
 
 __all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "ROUNDING", "TOO_LONG", "clear",
            "copied_parties",
-           "copy_at_posting", "party_copy", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
+           "copy_at_posting", "party_copy", "plain_sale", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
            "with_fixed_parties"]

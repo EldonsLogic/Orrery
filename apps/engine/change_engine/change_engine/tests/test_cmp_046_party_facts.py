@@ -500,5 +500,143 @@ class TestTheWayOut(unittest.TestCase):
         self.assertEqual(json.loads(getattr(saved, F))["seller"]["vat_number"], facts_tests.TRN)
 
 
+class _NoTrn(_Engine):
+    """The posting fakes' site, with no TRN on the company's record (``tax_id``): ``""`` or None."""
+
+    def __init__(self, trn=""):
+        super().__init__()
+        self.trn = trn
+
+    def get_doc(self, doctype, name):
+        record = super().get_doc(doctype, name)
+        if doctype == "Company":
+            record.tax_id = self.trn
+        return record
+
+
+NEEDS_TRN = facts.SUPPLIER_TRN_NEEDED
+PLAIN = facts.PLAIN_INVOICE_UNSUPPORTED
+# What makes an invoice carry VAT for a company without a TRN (card 32, the partner's A of 2026-12-29),
+# read strictly: any tax or charge row, a total of taxes and charges, any rate key on a line (0 and N/A
+# too), a zero-rated or exempt mark or a stated VAT category on a line, reverse charge answered Yes, and
+# anything unreadable.
+CARRIES_VAT = {
+    "a VAT row": {"taxes": [SimpleNamespace(rate=5, tax_amount=5, account_head="VAT - G")]},
+    "a freight row": {"taxes": [SimpleNamespace(rate=0, tax_amount=20, account_head="Freight - G")]},
+    "a row of nothing": {"taxes": [SimpleNamespace(rate=0, tax_amount=0, account_head="VAT - G")]},
+    "a total of taxes": {"total_taxes_and_charges": 5},
+    "an unreadable total": {"total_taxes_and_charges": "five"},
+    "a zero rate on a line": {"items": [SimpleNamespace(item_tax_rate='{"VAT - G": 0}')]},
+    "N/A on a line": {"items": [SimpleNamespace(item_tax_rate='{"VAT - G": "N/A"}')]},
+    "an unreadable line rate": {"items": [SimpleNamespace(item_tax_rate="{5")]},
+    "a zero-rated line": {"items": [SimpleNamespace(is_zero_rated=1)]},
+    "an exempt line": {"items": [SimpleNamespace(is_exempt=1)]},
+    "a stated line category": {"items": [SimpleNamespace(custom_vat_category="Z")]},
+    "the engine's line category": {"items": [SimpleNamespace(vat_category="E")]},
+    "reverse charge": {facts.FLAG_FIELDS["reverse_charge"]: "Yes"},
+}
+
+
+class TestACompanyWithoutTrn(unittest.TestCase):
+    """Card 32 (the partner's A, 2026-12-29): a UAE company without a TRN posts an invoice that carries no
+    VAT; one that carries VAT stays refused. The UAE tax invoice page never prints such an invoice."""
+
+    def _post(self, doc, engine=None):
+        facts.check_before_posting(doc, frappe_module=engine or _NoTrn())
+        return doc
+
+    def test_an_invoice_without_vat_posts_and_its_copy_holds_no_trn(self):
+        for trn in ("", None, "  "):
+            with self.subTest(trn=trn):
+                doc = self._post(_Invoice(**ANSWERED,
+                                          items=[SimpleNamespace(item_tax_rate="{}", is_zero_rated=0)]),
+                                 _NoTrn(trn))
+                self.assertFalse((json.loads(getattr(doc, F))["seller"].get("vat_number") or "").strip())
+
+    def test_an_invoice_that_carries_vat_is_refused_and_says_both_ways_out(self):
+        for case, changes in CARRIES_VAT.items():
+            with self.subTest(case=case):
+                doc = _Invoice(**{**ANSWERED, **changes})
+                with self.assertRaises(_Refused) as caught:
+                    self._post(doc)
+                self.assertEqual(str(caught.exception), _words(NEEDS_TRN))
+                self.assertIsNone(getattr(doc, F))
+
+    def test_a_trn_in_the_wrong_format_stays_refused_without_vat(self):
+        doc = _Invoice(**ANSWERED)
+        self.assertFalse(facts.carries_vat(doc))
+        with self.assertRaises(_Refused) as caught:
+            self._post(doc, _BadTrn())
+        self.assertEqual(str(caught.exception), _words("uae_supplier_trn_invalid"))
+
+    def test_the_other_posting_questions_are_still_asked(self):
+        doc = _Invoice(**{**ANSWERED, facts.SUPPLY_DATE_FIELD: None, facts.BUYER_REGISTERED_FIELD: None})
+        with self.assertRaises(_Refused) as caught:
+            self._post(doc)
+        self.assertEqual(str(caught.exception), _words("uae_supply_date_missing", "uae_buyer_registration_missing"))
+        with self.assertRaises(_Refused) as caught:
+            self._post(_Invoice(**ANSWERED, customer_address=None))
+        self.assertEqual(str(caught.exception), _words("uae_buyer_details_missing"))
+
+    def test_the_draft_is_told_it_posts_but_will_not_print(self):
+        engine = _NoTrn()
+        facts.fill_defaults(_Invoice(), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(HEAD, PLAIN)])
+        engine = _NoTrn()
+        facts.fill_defaults(_Invoice(total_taxes_and_charges=5), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(STOPS, NEEDS_TRN)])
+
+    def test_a_trn_hidden_from_the_poster_is_not_read_as_no_trn(self):
+        class _HiddenTrn(_Engine):  # a person whose field levels hide the company's TRN, which holds one
+            session = SimpleNamespace(user="accounts.user@example.test")
+
+            def get_meta(self, doctype):
+                levels = ("tax_id",) if doctype == "Company" else ()
+                return SimpleNamespace(fields=[SimpleNamespace(fieldname=f, permlevel=1) for f in levels],
+                                       get_table_fields=lambda: [])
+
+            def get_doc(self, doctype, name):
+                record = super().get_doc(doctype, name)
+                record.get_permlevel_access = lambda ptype: [0]
+                return record
+
+        doc = _Invoice(**ANSWERED)
+        with self.assertRaises(_Refused) as caught:
+            self._post(doc, _HiddenTrn())
+        self.assertEqual(str(caught.exception), _words(parties.NOT_READABLE))
+        self.assertIsNone(getattr(doc, F))
+
+    def test_the_tax_invoice_page_refuses_it_with_its_own_reason(self):
+        patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        use_signed_vat_copy(self)
+        doc = _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0)
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            print_tests.render_frappe_sales_invoice_html(doc, frappe_module=_Site(trn=""))
+        self.assertEqual(caught.exception.codes, (PLAIN,))
+        self.assertFalse(json.loads(getattr(doc, F))["seller"]["vat_number"])
+
+
+class TestTheNewWords(unittest.TestCase):
+    """#1161 review Low L1 and card 32: each message names the way out, in both languages."""
+
+    WAY_OUT = {"uae_buyer_trn_missing": (("سجل العميل", "واحفظها", "لتأخذ الرقم", "«لا»"),
+                                         ("customer's record", "save it", "takes the TRN", "answer No")),
+               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف"),
+                           ("company's record", "save it", "not registered", "remove")),
+               PLAIN: (("غير مسجلة",), ("not registered", "cannot print yet"))}
+
+    def test_each_names_the_way_out_and_never_the_engine(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        for key, (arabic, english) in self.WAY_OUT.items():
+            self.assertFalse(group[key]["reviewed"])
+            for language, words in (("ar", arabic), ("en", english)):
+                self.assertNotRegex(group[key][language].lower(), "frappe|erpnext")
+                for word in words:
+                    with self.subTest(key=key, language=language, word=word):
+                        self.assertIn(word, group[key][language])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -325,6 +325,37 @@ def print_blockers(doc: Any) -> list[str]:
     return codes
 
 
+# Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
+# carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
+# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; the plain invoice it
+# needs is not built yet (``PLAIN_INVOICE_UNSUPPORTED``). To be confirmed by a UAE tax adviser before the
+# first real customer (UNVERIFIED reading).
+SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
+PLAIN_INVOICE_UNSUPPORTED = "uae_plain_invoice_unsupported"
+
+
+def carries_vat(doc: Any) -> bool:
+    """False only when nothing on the invoice states VAT, read strictly (card 32): no tax or charge row
+    at all (a freight row too, and a row of nothing), no total of taxes and charges, no key in any line's
+    ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated supply), no zero-rated or
+    exempt mark and no VAT category on a line, and reverse charge not answered ``Yes``. Anything that
+    cannot be read carries VAT (fail closed). No amount is computed or changed (ADR-0031)."""
+    try:
+        if _get_attr_or_key(doc, "taxes"):
+            return True
+        total = _get_attr_or_key(doc, "total_taxes_and_charges")
+        if total not in (None, "") and Decimal(str(total).strip()) != 0:
+            return True
+        for item in _get_attr_or_key(doc, "items") or []:
+            if (item_tax_map(_get_attr_or_key(item, "item_tax_rate"))
+                    or any(_ticked(_get_attr_or_key(item, mark)) for mark in ("is_zero_rated", "is_exempt"))
+                    or any(_raw(item, field) for field in ("custom_vat_category", "vat_category"))):
+                return True
+    except Exception:
+        return True
+    return _raw(doc, FLAG_FIELDS["reverse_charge"]) == "Yes"
+
+
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting). In the same
@@ -341,6 +372,11 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         parties: list[str] | None = party_facts.print_refusals(fm, doc)
     except Exception:  # never stops a save; posting checks again
         parties = None
+    try:  # card 32: it posts, and the UAE tax invoice page does not print it
+        if codes is not None and party_facts.plain_sale(fm, doc):
+            codes = [*codes, PLAIN_INVOICE_UNSUPPORTED]
+    except Exception:  # never stops a save; the print refuses
+        pass
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
@@ -662,7 +698,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "PLAIN_INVOICE_UNSUPPORTED", "SUPPLIER_TRN_NEEDED",
+           "carries_vat", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
            "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",

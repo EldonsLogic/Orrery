@@ -70,6 +70,7 @@ describe('Try your plan', () => {
       await mount(locale);
       expect(host.querySelector('form')).toBeNull();
       expect(plain()).toContain(messages[locale].ownerApproval.try.first);
+      expect(host.querySelector<HTMLElement>('[data-page-state]')?.dataset.pageState).toBe('error'); // QA-014
       expect(plain().split(messages[locale].ownerApproval.try.example)).toHaveLength(2);
       expect(host.querySelector('a')!.getAttribute('href')).toMatch(/^\/approval\/?$/);
       expect(host.querySelectorAll('h1')).toHaveLength(1);
@@ -92,6 +93,7 @@ describe('Try your plan', () => {
     expect(plain().split(messages.en.ownerApproval.try.example)).toHaveLength(2);
     expect(host.querySelector('a')?.getAttribute('href')?.replace(/\/$/, '') ?? null).toBe(to);
     expect(host.querySelector('form')).toBeNull();
+    expect(host.querySelector<HTMLElement>('[data-page-state]')?.dataset.pageState).toBe('error'); // QA-014
   });
 
   it('says that it is an example while the plan is on its way, and an answer that comes after the page is left changes nothing', async () => {

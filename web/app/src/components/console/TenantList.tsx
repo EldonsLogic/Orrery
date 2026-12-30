@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Select, Table, TextField, type BadgeTone } from '../../ui';
 import { liveGrantFor } from '../../console/grants';
@@ -28,16 +28,22 @@ export function TenantList() {
   const [refused, setRefused] = useState(false);
   const audit = useViewAudit('tenants');
   if (session.status !== 'ready') return null;
-  if (audit !== 'ok') return <AuditGate state={audit} />;
-  const label = (ns: 'regions' | 'plan', v: string) => (tc.has(`${ns}.${v}`) ? tc(`${ns}.${v}`) : v);
-
-  const rows = buildTenantList(data.tenants, session.roles, { query, status, region, health });
-  return (
+  // The title stays while the view is not recorded, so the page always says where the person is.
+  const page = (content: ReactNode) => (
     <section className={styles.page} aria-labelledby="tenants-h">
       <header className={styles.head}>
         <h1 id="tenants-h">{t('title')}</h1>
         <p className={styles.intro}>{t('intro')}</p>
       </header>
+      {content}
+    </section>
+  );
+  if (audit !== 'ok') return page(<AuditGate state={audit} />);
+  const label = (ns: 'regions' | 'plan', v: string) => (tc.has(`${ns}.${v}`) ? tc(`${ns}.${v}`) : v);
+
+  const rows = buildTenantList(data.tenants, session.roles, { query, status, region, health });
+  return page(
+    <>
       <div className={styles.filters}>
         <TextField label={t('search')} type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
         <Select label={t('status')} value={status} onChange={(e) => setStatus(e.target.value as TenantStatus | '')}>
@@ -103,6 +109,6 @@ export function TenantList() {
           ]}
         />
       </div>
-    </section>
+    </>,
   );
 }

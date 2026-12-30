@@ -183,3 +183,11 @@ div:has(> .thread) > header > p:last-child {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* At 400% zoom the line wraps instead of being cut off (WCAG 1.4.10). */
+@media (max-width: 22rem) {
+  .preview {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

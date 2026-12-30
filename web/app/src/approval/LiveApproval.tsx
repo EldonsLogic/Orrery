@@ -84,6 +84,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   };
   const failed = titled(
     <Alert tone="danger">
+      <span hidden data-page-state="error" />
       {online ? td('error') : t('live.error')} {online ? <Button variant="secondary" size="sm" onClick={again}>{td('retry')}</Button> : null}
     </Alert>,
   );
@@ -125,6 +126,7 @@ export function LiveApproval({ services }: { services: LiveServices }) {
   if (state.status === 'error') return failed;
   return titled(
     <Alert tone="info">
+      <span hidden data-page-state={state.status === 'loading' ? 'loading' : 'error'} />
       {online && state.status === 'expired' ? td('error') : t(`live.${state.status}`)} {state.status === 'incomplete' ? <Link href="/chat/">{t('live.toChat')}</Link> : null}
     </Alert>,
   );

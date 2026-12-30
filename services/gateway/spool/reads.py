@@ -129,11 +129,20 @@ class ReadCalls:
 
     def _check_owner(self, conn: sqlite3.Connection) -> None:
         """A read opens the file by its path, and the writer keeps the one it opened first. If another file is there
-        now, this writer stops as in TX0 fencing: without a marker, which would stop that file's owner."""
+        now, this writer stops as in TX0 fencing: without a marker, which would stop that file's owner. Low 1 of the
+        first read of #1191: this file's own owner row with a lower epoch is an older copy written over it in place
+        (each start raises the epoch), so a running file stops as the check of every write does: `corrupt`,
+        `main_file_rewritten`, with the marker behind the lock-file check (`_stop_for`)."""
         owner = conn.execute("SELECT instance_id, stream, epoch FROM owner WHERE one = 1").fetchone()
         if owner == (self.instance_id, self.stream, self.epoch):
             return
+        older = owner is not None and tuple(owner[:2]) == (self.instance_id, self.stream) \
+            and isinstance(owner[2], int) and owner[2] < self.epoch
         with self._writer_lock:
+            if older and self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_for("rewritten")  # `_epoch_moved` on the writer's own connection may still say fenced
+                raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
+                    f"{self.stream}: an older copy of this writer's file is at its path")
             if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
                 self._stop_writer(STATE_FENCED, "read_owner_differs")
         raise EpochFenced(f"{self.stream}: the file that was read is not this writer's")

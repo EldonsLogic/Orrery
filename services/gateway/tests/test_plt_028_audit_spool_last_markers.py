@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import unittest
 from unittest import mock
@@ -68,6 +69,64 @@ class ReplacedFileTests(Case):
         self.assertIn("marker_withheld", [event for event, _ in s.pages])
         s.close()
         self.no_marker()
+
+    def test_a_replaced_file_found_by_a_read_of_a_key_missing_file_is_marked(self) -> None:
+        """Low 5 of the first read: `key_missing` is a running state too, so a read there (one that answers under
+        `key_missing`) stops as `fenced` with the marker, as in a serving file."""
+        self.start().close()
+        s = self.start(slice2b6b2.FakeKeys(unloadable=("k1",)))
+        self.assertEqual(s.state, "key_missing")
+        self.put_copy_in_place()
+        with self.assertRaises(EpochFenced):
+            s.key_dependents("k1")
+        self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
+        s.close()
+        self.replaced_marker()
+        self.assertEqual(self.restarted_state(), ("corrupt", "corrupt_marker_present"))
+
+    def test_an_older_copy_found_by_a_read_is_marked_as_a_write_finds_it(self) -> None:
+        """Low 1 of the first read: an older copy written over the file in place (same inode, a lower epoch) found by a
+        read stops as the check of every write stops it: `corrupt`, `main_file_rewritten`, with the marker. A higher
+        epoch found by a read stays `fenced` without one (a take over, `test_the_file_of_another_writer_is_not_read`)."""
+        self.start().close()
+        s = self.start()  # epoch 2
+        s.write_intent("a1", "t1", FIELDS)
+        conn = self.raw()
+        conn.execute("UPDATE owner SET epoch = epoch - 1")
+        conn.close()
+        with self.assertRaises(SpoolCorrupt):
+            s.local_snapshot()
+        self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
+        s.close()
+        self.assertEqual(self.marker()["reason"], "main_file_rewritten")
+        self.assertEqual(self.restarted_state(), ("corrupt", "corrupt_marker_present"))
+
+    def test_a_lower_epoch_of_another_writer_or_during_the_start_keeps_no_marker(self) -> None:
+        """Low 1's two guards: only this file's own owner row (same instance and stream) and only a running file."""
+        self.start().close()
+        s = self.start()
+        conn = self.raw()
+        conn.execute("UPDATE owner SET instance_id = 'gw-OTHER', epoch = epoch - 1")
+        conn.close()
+        with self.assertRaises(EpochFenced):
+            s.local_snapshot()
+        self.assertEqual((s.state, s.reason), ("fenced", "read_owner_differs"))
+        s.close()
+        self.assertFalse(os.path.exists(self.db + ".corrupt"))
+        self.clear()
+        self.start().close()
+
+        def lower() -> None:  # step 7 of the start reads the file after the store's list
+            conn = sqlite3.connect(self.db, isolation_level=None)
+            conn.execute("UPDATE owner SET epoch = epoch - 1")
+            conn.close()
+
+        fake = slice2b6b2.FakeAuditStore()
+        fake.on_list = lower
+        s = self.start(store=fake)
+        self.assertEqual((s.state, s.reason), ("fenced", "read_owner_differs"))
+        s.close()
+        self.assertFalse(os.path.exists(self.db + ".corrupt"))
 
     def test_a_take_over_keeps_no_marker(self) -> None:
         """A higher epoch is another writer's take over (GLB-T08): `fenced`, and no marker."""

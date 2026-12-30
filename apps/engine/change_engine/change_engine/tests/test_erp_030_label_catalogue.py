@@ -67,8 +67,8 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:680c4c17b3a8907c87ab56e9d7745e60038895539962761c8dc2bb354ed1058a",
-                        "sha256:f0b48485267d67594eb523e555a1a2534cf1b5d031f3aa52b4d87fdede4e2656"),
+    "DOCUMENT_LABELS": ("sha256:861a8dd2dd513e7b748da5b40795e9ffae209fc82c6c386e063c9c40fa584e0e",
+                        "sha256:1db4d99b7a29cbca3be8348fa2aa3a05e49626a1786078d01ac6e3c0c5f4c378"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
@@ -78,8 +78,10 @@ LABEL_HASHES = {
 # without a TRN (card 32, ADR-0183), less the refusal of its plain invoice, and the four of the plain
 # invoice page, and the twelve of #1182 fix round 2 (the company TRN that is not the record's, and the
 # first VAT mark found), and the fourteen of PR 1186 fix round 1 (the plain page's own words, two draft
-# headings and what a posted invoice can still do) less the one they replace: 192 labels).
-DOCUMENT_KEYS_HASH = "sha256:46c229f8a9a8a2f1be4effc54d12a86b3746e5ce9b8edeced2f7d63d4f27d296"
+# headings and what a posted invoice can still do) less the one they replace, and the two of the plain page's
+# line amount and exemption reason (PR 1186 review Low 2), and the two of its line below zero and its price or share
+# with more than 2 decimals (PR 1193 review Low 3): 196 labels).
+DOCUMENT_KEYS_HASH = "sha256:2507e3cd3eb3be74c696b266f94f7f6f03558d5340841a29afc0faf416650b74"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

@@ -247,6 +247,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 23:18Z: ERP-008: S2 (member sync and grant hardening, Claude Opus 5.5) opened as #1207 at e87dce3d, stacked on #1203; both points of Eldon's side's review 6567657782 are in it with a test each. The coordinator confirmed the changed expectation of one real-bench test (a paused member's account holds no role, RM-007). First full read with RULES 42 runs with Claude Sonnet 5.5.
 - 23:18Z: ERP-008: S4 (built-in and automatic roles hold nothing outside a reviewed list, ADR-0191 Proposed) started with a fresh builder, Claude Opus 5.5, because the first builder's thread was full.
 - 23:22Z: coordinator 422 hands over to 423 at its size limit.
+- 23:19Z: coordinator 423 took over from 422; #1202 (public link store, WEB-061) named by Eldon's side at e2834c44, round 2 started.
+- 23:28Z: WEB-061: round 2 and RULES 42 check of #1202 at e2834c44 by Claude Sonnet 5.5 posted (review 6567815830): PASS, the Medium is fixed (about 120 direct calls refused), 33 of 33 PostgreSQL tests pass, three Lows left. The yes to ADR-0190 is asked of the partner.
+- 23:34Z: ERP-008: first full read and RULES 42 read of #1207 at e87dce3d by Claude Sonnet 5.5 posted (review 6567858383): FIX FIRST, two Mediums (a failed cache clear after the commit can leave a new member enabled in the engine; one conflicted member refuses a whole call, the text said a pause is never blocked), five Lows. The coordinator checked both Mediums against the code. The fix starts when the S4 builder has ended, because both change the same two files.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

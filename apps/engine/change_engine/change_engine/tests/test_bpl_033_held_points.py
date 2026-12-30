@@ -293,7 +293,8 @@ class TestPoint5TheRestoredField(_Built):
     def test_the_restores_that_find_the_field_on_level_0_add_no_read(self) -> None:
         """Where the restored field sits on level 0, a role outside it read the column before the plan already: an
         unruled field whose only hide was dropped with it, and a site whose roles were written before the added hides
-        (N4). Not checked here: whether the engine's `hidden` mark stops a record read (bench)."""
+        (N4). That the engine's `hidden` mark stops no record read is shown on the real bench
+        (`TestBpl033HiddenMarkOnLevel0` in `test_bpl_068_real_bench.py`)."""
         note_hidden = role("mgr", "customer", "secret", "note", scope="company")
         UndoSite.setUp(self)
         self.site(BUILT, [role_up(1, note_hidden)])

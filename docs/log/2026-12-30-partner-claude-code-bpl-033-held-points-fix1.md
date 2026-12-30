@@ -11,12 +11,12 @@ M1, M2, L1, L2) and Eldon's review (H1, H2, M1, L1 to L5). The inverse check now
 writes of it and on the one workflow the engine keeps active per type; a plan or inverse that leaves a type with none,
 another one or two live is refused at plan. The check runs element by element: 500 steps take about 0.4 s on the
 simulated engine instead of about 111 s (the reviewer's run), proven equal to the full walk on 600 seeded random
-plans. A retained element that is put back (GHSA-j384-g223-wfjp) is closed by the contract 5.6 restore rule, before
-any write. An empty or missing inverse is judged. Each of the 52 guards listed in fix round 1 of the pull request turns
+plans. A restore of an element held aside takes the definition held (contract 5.6 restore rule), checked
+before any write. An empty or missing inverse is judged. Each of the 52 guards listed in fix round 1 of the pull request turns
 a test red when taken out alone. Simulated engine only; no real bench run here.
 
 ## Files touched
-- apps/engine/change_engine/change_engine/adapter/engine.py: `_exec`: a retained element that is put back (H1,
+- apps/engine/change_engine/change_engine/adapter/engine.py: `_exec`: a restore takes the definition held aside (H1,
   `_RestoreConflict`, contract 5.6 restore rule, before any write); `_refuse_loose_inverse` judges an empty or
   missing inverse and rejects an empty forward whose inverse widens; `_inverse_widens` split by element (`_split`,
   `_part`, `_sim`, per-element walks with counters); `_wider` reads a workflow through `_flow_view` and the active
@@ -33,7 +33,7 @@ a test red when taken out alone. Simulated engine only; no real bench run here.
 - .github/workflows/tests.yml: the new test file in the BPL-033 step.
 
 ## Decisions
-- H1 (GHSA-j384-g223-wfjp): closed by the contract 5.6 restore rule (`definition_conflict`), applied before any write
+- H1: closed by the contract 5.6 restore rule (`definition_conflict`), applied before any write
   wherever a step runs (`_exec`), so the record and the engine hold one definition; ADR-0180 has the adapter block what
   it cannot build in full.
   Existing tests that expect a compensation still pass unchanged.

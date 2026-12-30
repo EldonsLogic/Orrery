@@ -8,7 +8,7 @@ M2: the check runs element by element; the full walk on whole copies of the reco
 L1: a list where a name belongs is refused at plan, `definition_conflict`, never a retryable error.
 L2: `secret` beside `custom_secret` stays refused: the engine stores them in two columns, but reads a hide by its raw id.
 L3: each guard that stayed green when turned off alone is pinned (review 6552261300 and M1 of Eldon's review).
-Eldon's review of #1171: H1, a retained element that is put back, contract 5.6 restore rule (GHSA-j384-g223-wfjp); H2, an empty or missing inverse is judged; L2, a locking state removed counts as wider.
+Eldon's review of #1171: H1, a restore takes the definition held aside (contract 5.6 restore rule); H2, an empty or missing inverse is judged; L2, a locking state removed counts as wider.
 Offline, on the simulated engine; synthetic data.
 """
 from __future__ import annotations
@@ -48,7 +48,8 @@ NARROW = {**FLOW, "id": "other_flow"}  # the same moves as `customer_flow`, by a
 def full_walk(adapter: ChangeEngineAdapter, site: SiteRecord, fwd_steps: list, inverse: dict | None) -> int | None:
     """The judgement of held point 2 walked on whole copies of the record, as before fix round 1 (with the rules of fix
     round 1: the engine's active workflow per type, a step that cannot be read refused, a forward that cannot run on a
-    copy refused; a retained element that is put back refused; an empty or missing inverse judged).
+    copy refused; a restore with another definition than the one held aside refused; an empty or missing inverse
+    judged).
     `_inverse_widens` must give the same index on every plan it does not refuse for its shape."""
     a = adapter
     if not all(a._step_readable(s) for s in [*fwd_steps, *(inverse or {"steps": []})["steps"]]):
@@ -443,7 +444,7 @@ class TestL3EachGuardOnItsOwn(_Flows):
     def test_a_compensation_restores_the_put_aside_definition(self) -> None:
         """An undo that brings back a put-aside element runs with the record's definition (as `_compensate` gives the
         engine), so an inverse step without one is not refused for it in a compensation (a step that cannot run first
-        stops the rollback here; the rollback's own plan refuses such a step, `TestH1ARetainedElementPutBack`)."""
+        stops the rollback here; the rollback's own plan refuses such a step, `TestH1ARestoreTakesTheDefinitionHeldAside`)."""
         disable = {**full_step(1, "role.disable", "/roles/viewer", widened(), 14), "impact": "access"}
         bare = {**role_up(1, widened()), "params": {}}
         gone = full_step(1, "field.quarantine", "/entities/customer/fields/gone", {"id": "gone"}, 15, parent="customer")
@@ -500,15 +501,16 @@ class TestL3EachGuardOnItsOwn(_Flows):
 WIDE = widened(scope="company", actions=["read", "delete", "export"])
 
 
-def put_back(kind: str, pointer: str, held: dict, given: dict, phase_off: int, phase_on: int, **kw) -> list:
-    """A retained element that is put back, as two steps (contract 5.6 restore rule)."""
+def aside_then_restore(kind: str, pointer: str, held: dict, given: dict, phase_off: int, phase_on: int, **kw) -> list:
+    """An element set aside with the definition `held`, then restored with `given`, as two steps (contract 5.6 restore
+    rule: the restore must give the definition held)."""
     prefix, back = kind.split(".")
     return [full_step(1, f"{prefix}.{'quarantine' if back == 'add' else 'disable'}", pointer, held, phase_off, **kw),
             full_step(2, kind, pointer, given, phase_on, **kw)]
 
 
-class TestH1ARetainedElementPutBack(_Flows):
-    """H1 of Eldon's review of #1171 (GHSA-j384-g223-wfjp): a retained element that is put back. After every step the
+class TestH1ARestoreTakesTheDefinitionHeldAside(_Flows):
+    """H1 of Eldon's review of #1171: a restore of an element held aside takes the definition held. After every step the
     record and the engine hold one definition of an element: the contract 5.6 restore rule (`definition_conflict`)
     holds before any write, at the plan of a forward and of a rollback."""
 
@@ -522,18 +524,18 @@ class TestH1ARetainedElementPutBack(_Flows):
         site = self.site_record().config
         wh = next(loc for loc in site["locations"] if loc["id"] == "wh_a")
         note = next(f for f in site["entities"][0]["fields"] if f["id"] == "note")
-        return {  # kind: (held, given wider or other)
-            "role": (lambda h, g: put_back("role.upsert", "/roles/viewer", h, g, 14, 7, impact="access"), VIEWER, WIDE),
-            "report": (lambda h, g: put_back("report.upsert", "/reports/customer_list", h, g, 11, 10),
+        return {  # kind: (definition held aside, another definition given at the restore)
+            "role": (lambda h, g: aside_then_restore("role.upsert", "/roles/viewer", h, g, 14, 7, impact="access"), VIEWER, WIDE),
+            "report": (lambda h, g: aside_then_restore("report.upsert", "/reports/customer_list", h, g, 11, 10),
                        self.rep, {**self.rep, "visibleToRoles": ["viewer", "mgr"]}),
-            "workflow": (lambda h, g: put_back("workflow.upsert", "/workflows/customer_flow", h, g, 13, 8),
+            "workflow": (lambda h, g: aside_then_restore("workflow.upsert", "/workflows/customer_flow", h, g, 13, 8),
                          FLOW, {**LOOSE, "id": "customer_flow"}),
-            "location": (lambda h, g: put_back("location.upsert", "/locations/wh_a", h, g, 17, 3),
+            "location": (lambda h, g: aside_then_restore("location.upsert", "/locations/wh_a", h, g, 17, 3),
                          wh, {**wh, "labels": {"en": "other", "ar": "other"}}),
-            "field": (lambda h, g: put_back("field.add", "/entities/customer/fields/note", h, g, 15, 5, parent="customer"),
+            "field": (lambda h, g: aside_then_restore("field.add", "/entities/customer/fields/note", h, g, 15, 5, parent="customer"),
                       note, {**note, "labels": {"en": "other"}})}
 
-    def test_in_a_forward_plan_it_is_refused_at_plan_for_five_kinds(self) -> None:
+    def test_a_restore_with_another_definition_does_not_plan_for_five_kinds(self) -> None:
         none = artifact([], kind="inverse", base=revision(self.revision + 1), target=self.revision)  # nothing to undo
         for name, (make, held, given) in self.pairs().items():
             with self.subTest(name):
@@ -548,7 +550,7 @@ class TestH1ARetainedElementPutBack(_Flows):
                                                          self.plan(make(held, held), inverse=none)["steps"]],
                                  "an equal definition plans")
 
-    def test_in_a_stored_inverse_the_rollback_is_refused_before_any_write(self) -> None:
+    def test_a_rollback_restoring_another_definition_is_refused_before_any_write(self) -> None:
         for n, name in enumerate(("role", "report")):
             make, held, given = self.pairs()[name]
             with self.subTest(name):
@@ -569,7 +571,7 @@ class TestH1ARetainedElementPutBack(_Flows):
                 self.assertEqual(self.eng.current_site_db().rows.get("tabReport"), reports)
                 self.assertEqual(self.site_record().config, record)
 
-    def test_the_step_is_refused_before_the_engine_is_given_it(self) -> None:
+    def test_the_restore_is_refused_before_the_engine_runs_it(self) -> None:
         site = self.site_record()
         make, held, given = self.pairs()["role"]
         disable, back = make(held, given)

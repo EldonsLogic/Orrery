@@ -407,7 +407,9 @@ class LateFileTests(Case):
 
     def test_more_than_one_batch_keeps_the_order_and_empties_the_buffer(self) -> None:
         s = self.start()
-        self.buffering(s, *[f"b{i:03}" for i in range(292)])
+        s.flush_batch()  # the guard's first reading, as in `buffering`
+        for i in range(292):  # Q-913 (a): two tenants, as one holds at most 204 places
+            self.assertTrue(s.buffer_record(f"b{i:03}", f"t{i % 2 + 1}", FIELDS, OK))
         for i in range(8):  # the per-tenant cap of 5.4
             self.failed_mid_request(s, f"w{i}", FULL)
         s.fail_closed("from_plt_032")
@@ -716,7 +718,9 @@ class ReviewRound1Tests(Case):
                 return result
 
         s = self.start()
-        self.buffering(s, *[f"b{i:03}" for i in range(292)])
+        s.flush_batch()  # the guard's first reading, as in `buffering`
+        for i in range(292):  # Q-913 (a): two tenants, as one holds at most 204 places
+            self.assertTrue(s.buffer_record(f"b{i:03}", f"t{i % 2 + 1}", FIELDS, OK))
         for i in range(8):
             self.failed_mid_request(s, f"w{i}", FULL)
         s.fail_closed("from_plt_032")

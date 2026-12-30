@@ -80,6 +80,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:46Z SEC-024, #1179: fix round 2 of 2 has ended (all three Mediums and six Lows closed in the text, four new rows: the store's administration and migration credentials, the drift check's identity, the backup key); it is being pushed, a fix-check by Claude Sonnet 5.5 follows.
 - 01:47Z PLT-028, #1178: the fix-check runs on; after it fix round 2 of 2 with the three points of Eldon's side (8206294982).
 - 01:48Z Coordinator 399 handed over to 400 at the soft limit (automatic start 266 of 325); eight children keep running: last fix round of #1171, fix-checks of #1178, #1179, #1180 and #1182, fix round 1 of #1183 and #1184, and the builder of the plain invoice page (CMP-046).
+- 01:50Z ERP-022 #1140 and ERP-025 #1177: Eldon's side said yes to both cards under his general word of 2026-12-30 (8206501555, 8206502033) and wrote that Eldon has seen neither card. NOT merged: ADR-0164 point 3 asks for a founder's decision on each card; the two cards wait for Eldon's own answer.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

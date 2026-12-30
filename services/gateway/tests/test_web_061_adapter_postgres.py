@@ -2,18 +2,24 @@
 test_web_061_postgres.py. The payments service is synthetic: no real one exists behind the port yet."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
+import re
 import secrets
 import sys
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_web_061_postgres as pg  # noqa: E402
 from gateway.public_links import Checkout, PublicLinks, PublicLinksUnavailable, RequestRefused  # noqa: E402
 from test_web_061_postgres import N1, TARGET, setUpModule, tearDownModule  # noqa: E402,F401
+
+ADR = Path(__file__).resolve().parents[3] / "docs/decisions/ADR-0190-the-store-behind-the-public-links.md"
 
 
 class FakePayments:
@@ -53,6 +59,19 @@ class AdapterCase(pg.PgCase):
                 "storefront": {"slug": shop}}
 
 
+    @contextmanager
+    def slow_checkouts(self):
+        """A new checkout takes 0.3 seconds to be written."""
+        pg.DB.admin("""CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+                       $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
+                       CREATE TRIGGER slow BEFORE INSERT ON gateway_public.pay_session
+                       FOR EACH ROW EXECUTE FUNCTION public.slow()""", script=True)
+        try:
+            yield
+        finally:
+            pg.DB.admin("DROP TRIGGER slow ON gateway_public.pay_session; DROP FUNCTION public.slow", script=True)
+
+
 class OperationTests(AdapterCase):
     def test_every_operation_serves_the_company_of_its_link(self):
         for tenant in ("t_a", "t_b"):
@@ -89,24 +108,37 @@ class OperationTests(AdapterCase):
         self.assertEqual(len(self.payments.asked), 1)
 
 
-class NumberAlertTests(AdapterCase):
-    def test_only_a_number_that_was_not_issued_raises_its_alert_and_every_answer_is_unknown(self):
-        sent = self.fields()
-        for operation in ("pay-start", "unsubscribe", "accept"):
-            ref, kind = sent[operation]["ref"], operation.removesuffix("-start")
-            revoked, expired = self.link("t_a", kind, TARGET[kind]), self.link("t_a", kind, TARGET[kind])
+class AlertTests(AdapterCase):
+    def test_a_link_that_cannot_be_ours_raises_its_alert_whatever_state_the_link_is_in(self):
+        """A made-up number, a made-up ref and a link of another kind; the page gets the same answer for all."""
+        sent, wrong = self.fields(), {"pay": "accept", "unsubscribe": "pay", "accept": "unsubscribe"}
+        for operation in ("pay-start", "unsubscribe", "accept", "accept-document"):
+            kind = operation.removesuffix("-start").removesuffix("-document")
+            live, revoked, expired = (self.link("t_a", kind, TARGET[kind]) for _ in range(3))
+            other = self.link("t_a", wrong[kind], TARGET[wrong[kind]])
             self.withdraw(revoked)
             pg.DB.admin("UPDATE gateway_public.link SET created_at = now() - interval '2 h', expires_at = now() - "
                         "interval '1 h' WHERE ref = $1", expired)
-            for name, bad in (("not_issued", ref), ("no_link", "ref_never_made"), ("revoked", revoked),
-                              ("expired", expired)):
-                with self.subTest(operation=operation, reason=name):
-                    self.alerts.clear()
-                    self.assertEqual(self.call(operation, {**sent[operation], "ref": bad, "nonce": N1}),
-                                     {"status": "unknown"})
-                    self.assertEqual(pg.DB.admin(pg.LAST_AUDIT)[0]["reason"], name)
-                    self.assertEqual([a for a in self.alerts if a[0] == "public_links_number_not_issued"],
-                                     [("public_links_number_not_issued", bad)] if name == "not_issued" else [])
+            for reason, ref in ((None, live), ("revoked", revoked), ("expired", expired), ("other_kind", other),
+                                ("no_link", "ref_never_made")):
+                for number in ("issued", "made up"):
+                    event = {"no_link": "ref_not_issued", "other_kind": "other_kind"}.get(reason)
+                    fields = {**sent[operation], "ref": ref}
+                    if operation == "accept-document":  # it sends no number
+                        if number == "made up" or reason is None:
+                            continue
+                    else:
+                        fields["nonce"] = self.numbers.get(ref, N1) if number == "issued" else N1
+                        if number == "made up" and reason != "no_link":
+                            event = "number_not_issued"
+                        elif reason is None:
+                            continue
+                    with self.subTest(operation=operation, reason=reason, number=number):
+                        self.alerts.clear()
+                        self.assertEqual(self.call(operation, fields), {"status": "unknown"})
+                        self.assertEqual(pg.DB.admin(pg.LAST_AUDIT)[0]["reason"], reason or "not_issued")
+                        more = [("public_links_unsubscribe_unknown", ref)] if operation == "unsubscribe" else []
+                        self.assertEqual(self.alerts, ([(f"public_links_{event}", ref)] if event else []) + more)
         self.assert_nothing_recorded()
         self.assertEqual(self.payments.asked, [])
 
@@ -114,6 +146,53 @@ class NumberAlertTests(AdapterCase):
         fields, request_id = self.fields()["unsubscribe"], self.claimed()
         self.assertEqual(self.store.unsubscribe(request_id, fields["ref"], N1), "not_issued")
         self.assertEqual(self.store.unsubscribe(request_id, **fields), "ok")
+
+
+class RemovedTests(AdapterCase):
+    """The two removals of ADR-0190, run as they stand there."""
+
+    def remove(self, what: int, **names) -> None:
+        sql = re.findall(r"```sql\n(.*?)```", ADR.read_text(encoding="utf-8"), re.DOTALL)[what]
+        for name, value in names.items():
+            self.assertIn(f"'<{name}>'", sql)
+            sql = sql.replace(f"<{name}>", value)
+        self.assertNotIn("<", sql)
+        pg.DB.admin(f"BEGIN; SET LOCAL ROLE gateway_public_owner; {sql} COMMIT", script=True)
+
+    def test_an_old_link_of_a_removed_contact_is_unknown_and_quiet_and_a_made_up_number_on_it_is_not(self):
+        mine, other = self.fields("t_a")["unsubscribe"], self.fields("t_b")["unsubscribe"]
+        used = self.link("t_a", "unsubscribe", "CON-1")
+        self.assertEqual(self.call("unsubscribe", {"ref": used, "nonce": self.numbers[used]}), {"status": "ok"})
+        self.remove(0, company="t_a", contact="CON-1")
+        for ref in (mine["ref"], used):
+            self.assertEqual(self.call("unsubscribe", {"ref": ref, "nonce": self.numbers[ref]}), {"status": "unknown"})
+        self.assertEqual(self.alerts, [])
+        self.assertEqual(self.call("unsubscribe", {**mine, "nonce": N1}), {"status": "unknown"})
+        self.assertEqual(self.alerts, [("public_links_number_not_issued", mine["ref"]),
+                                       ("public_links_unsubscribe_unknown", mine["ref"])])
+        self.assertEqual(self.call("unsubscribe", other), {"status": "ok"})
+
+    def test_the_links_of_a_removed_company_are_unknown_and_quiet_and_the_mark_names_no_one(self):
+        mine, other = self.fields("t_a"), self.fields("t_b")
+        for operation, fields in mine.items():
+            self.assertEqual(self.call(operation, fields)["status"], "ok")
+        self.call("storefront", other["storefront"])
+        pg.DB.issuer("set_storefront", "u_1", "t_a", "shop-of-a", False)
+        self.assertEqual(self.call("storefront", {"slug": "shop-of-a"}), {"status": "unknown"})  # its row names no company
+        self.remove(1, company="t_a")
+        for table in pg.TABLES:
+            rows = repr([tuple(r) for r in pg.DB.admin(f"SELECT * FROM gateway_public.{table}")])
+            for name in ("'t_a'", "'t-a'", "storefront t-a", "shop-of-a", *(fields["ref"] for fields in mine.values() if "ref" in fields)):
+                self.assertNotIn(name, rows, table)
+        self.assertEqual(pg.DB.one("SELECT count(*) FROM gateway_public.removed_link"), 3)
+        self.assertEqual(pg.DB.one("SELECT count(*) FROM gateway_public.audit WHERE action = 'storefront'"), 1)
+        self.assertEqual(pg.DB.one("SELECT count(*) FROM gateway_public.seen_request"), 1)
+        for table in ("audit", "acceptance", "document_revision"):  # closed again
+            with self.assertRaisesRegex(Exception, "only added"):
+                pg.DB.admin(f"DELETE FROM gateway_public.{table}")
+        self.assertEqual({op: self.call(op, fields)["status"] for op, fields in mine.items()}, dict.fromkeys(mine, "unknown"))
+        self.assertEqual(self.alerts, [])
+        self.assertEqual({op: self.call(op, fields)["status"] for op, fields in other.items()}, dict.fromkeys(other, "ok"))
 
 
 class PayTests(AdapterCase):
@@ -147,15 +226,8 @@ class PayTests(AdapterCase):
     def test_two_links_for_one_invoice_share_one_checkout(self):
         second = self.link("t_a", "pay", "INV-1")
         calls = [lambda store, ref=ref: self.pay(store, ref)["redirect_url"] for ref in (self.ref, second) * 2]
-        # All have looked for a checkout before the first one is there, unless they wait for each other.
-        pg.DB.admin("""CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
-                       $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
-                       CREATE TRIGGER slow BEFORE INSERT ON gateway_public.pay_session
-                       FOR EACH ROW EXECUTE FUNCTION public.slow()""", script=True)
-        try:
+        with self.slow_checkouts():  # all have looked before the first one is there, unless they wait for each other
             got = self.at_once(calls)
-        finally:
-            pg.DB.admin("DROP TRIGGER slow ON gateway_public.pay_session; DROP FUNCTION public.slow", script=True)
         self.assertEqual((len(set(got)), len({key for *_, key in self.payments.asked})), (1, 1))
         pg.DB.issuer("revoke_link", "u_1", "t_a", self.ref)
         self.assertEqual([self.pay(ref=r)["status"] for r in (self.ref, second)], ["unknown", "ok"])
@@ -211,7 +283,7 @@ class PayTests(AdapterCase):
                 self.store.pay_finish(self.claimed(), self.ref, nonce, key, state, checkout, end)
         self.assertIsNone(pg.DB.one("SELECT max(checkout_id) FROM gateway_public.pay_session"))
         hashed = hashlib.sha256(nonce.encode()).digest()
-        for function, args in (("pay_begin", (self.ref, hashed)), ("number_not_issued", ()),
+        for function, args in (("pay_begin", (self.ref, hashed)), ("refusal_of", ()),
                                ("pay_finish", (self.ref, hashed, key, "open", "c1", soon))):
             marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))
             with self.subTest(function=function), self.assertRaisesRegex(Exception, "another region"):
@@ -223,6 +295,139 @@ class PayTests(AdapterCase):
         with self.assertRaises(PublicLinksUnavailable):
             self.pay()
         self.assertEqual(len({key for *_, key in self.payments.asked}), 2)
+        self.assertEqual(self.alerts, [("public_links_checkout_stuck", self.ref)])
+
+
+class SyntheticPayments:
+    """A payments service with amounts, that keeps to the port and to section 3 of contracts/connector-payments.md: it
+    ends an older checkout before it makes a new one, and refuses when it cannot confirm the end."""
+
+    def __init__(self) -> None:
+        self.owed, self.made, self.asked, self.most_payable = 100, {}, [], 0
+        self.lose_answers, self.can_end, self.lock = 0, True, threading.Lock()
+
+    def payable(self) -> list[int]:
+        return [c["amount"] for c in self.made.values() if c["open"]]
+
+    def end(self, checkout) -> None:
+        if checkout["open"] and not self.can_end:
+            raise RuntimeError("idempotency_conflict, and the end of the old checkout is not confirmed")
+        checkout["open"] = False
+
+    def checkout(self, *, tenant_id, invoice_id, idempotency_key, timeout_s):
+        with self.lock:
+            self.asked.append(idempotency_key)
+            mine, state = self.made.get(idempotency_key), "open"
+            if self.owed == 0:
+                state = "paid"
+            elif mine is None:
+                for older in self.made.values():
+                    self.end(older)
+                self.made[idempotency_key] = {"amount": self.owed, "open": True}
+            elif not mine["open"] or mine["amount"] != self.owed:
+                self.end(mine)
+                state = "ended"
+            self.most_payable = max(self.most_payable, len(self.payable()))
+            if self.lose_answers:
+                self.lose_answers -= 1
+                raise TimeoutError
+            address = f"https://pay.example.test/{idempotency_key}"
+            return Checkout(tenant_id, invoice_id, state, *((f"c-{idempotency_key}", address, datetime.now(timezone.utc)
+                                                             + timedelta(hours=1)) if state == "open" else ()))
+
+
+class AmountTests(AdapterCase):
+    """The amount of an invoice changes while a checkout may be open: it can always be paid again, and never twice."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.payments, self.ref = SyntheticPayments(), self.link("t_a", "pay", "INV-1")
+
+    def pay(self, store=None, ref=None) -> dict:
+        return self.call("pay-start", {"ref": ref or self.ref, "nonce": self.numbers[ref or self.ref]}, store)
+
+    def fails(self) -> None:
+        with self.assertRaises(PublicLinksUnavailable):
+            self.pay()
+
+    def amount_at(self, answer) -> int:
+        return self.payments.made[answer["redirect_url"].rsplit("/", 1)[1]]["amount"]
+
+    def test_a_lost_first_answer_and_a_part_payment_leave_an_invoice_that_can_be_paid_once(self):
+        self.payments.lose_answers = 1
+        self.fails()
+        self.payments.owed = 60
+        self.assertEqual(self.amount_at(self.pay()), 60)
+        self.assertEqual((self.payments.payable(), self.payments.most_payable, self.alerts), ([60], 1, []))
+        self.payments.owed = 0
+        self.assertEqual(self.pay(), {"status": "used"})
+
+    def test_a_part_payment_replaces_a_checkout_that_has_not_expired(self):
+        self.assertEqual(self.amount_at(self.pay()), 100)
+        self.payments.owed = 60
+        self.assertEqual(self.amount_at(self.pay()), 60)
+        self.assertEqual((self.payments.payable(), self.payments.most_payable, self.alerts), ([60], 1, []))
+
+    def test_while_the_end_of_the_old_checkout_is_not_confirmed_nothing_new_is_opened_and_a_person_hears(self):
+        self.payments.lose_answers, self.payments.can_end = 1, False
+        self.fails()
+        self.assertEqual(self.alerts, [])
+        self.payments.owed = 60
+        self.fails()
+        self.fails()
+        self.assertEqual(self.alerts, [("public_links_checkout_stuck", self.ref)] * 2)
+        self.assertEqual((len(set(self.payments.asked)), self.payments.payable()), (1, [100]))
+        self.payments.can_end = True
+        self.assertEqual(self.amount_at(self.pay()), 60)
+        self.assertEqual((self.payments.payable(), self.payments.most_payable), ([60], 1))
+
+    def test_calls_that_hear_of_the_end_at_the_same_moment_share_the_next_checkout(self):
+        second = self.link("t_a", "pay", "INV-1")
+        self.pay()
+        self.payments.owed = 60
+        got = self.at_once([lambda store, ref=ref: self.pay(store, ref)["redirect_url"] for ref in (self.ref, second) * 2])
+        self.assertEqual((len(set(got)), len(set(self.payments.asked)), self.payments.most_payable), (1, 2, 1))
+
+    def test_an_answer_waits_for_the_next_checkout_that_is_being_made(self):
+        second, soon = self.link("t_a", "pay", "INV-1"), datetime.now(timezone.utc) + timedelta(hours=1)
+        key = self.store.pay_begin(self.claimed(), self.ref, self.numbers[self.ref])["idempotency_key"]
+        pg.DB.admin("UPDATE gateway_public.pay_session SET expires_at = now()")
+
+        def begin():
+            return self.open().pay_begin(self.claimed(), second, self.numbers[second])
+        with self.slow_checkouts(), ThreadPoolExecutor(1) as pool:
+            begun, request_id = pool.submit(begin), self.claimed()
+            for _ in range(200):  # until the insert is under way
+                if pg.DB.one("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND datname = $1", pg.DB.name):
+                    break
+            late = self.store.pay_finish(request_id, self.ref, self.numbers[self.ref], key, "open", "c1", soon)
+            self.assertNotEqual(begun.result(10)["idempotency_key"], key)
+        self.assertEqual(late, "expired")
+
+    def test_an_answer_for_a_checkout_that_was_replaced_meanwhile_gives_no_address(self):
+        nonce, soon = self.numbers[self.ref], datetime.now(timezone.utc) + timedelta(hours=1)
+
+        def begin():
+            return self.store.pay_begin(self.claimed(), self.ref, nonce)
+
+        def finish(key, state="open"):
+            return self.store.pay_finish(self.claimed(), self.ref, nonce, key, state, "c1" if state == "open" else None,
+                                         soon if state == "open" else None)
+        first = begin()
+        self.assertEqual((first["asked_before"], begin()["asked_before"]), (False, True))
+        self.assertEqual(finish(first["idempotency_key"], "ended"), "expired")
+        self.assertEqual(finish(first["idempotency_key"]), "expired")  # ended, and nothing took its place yet
+        second = begin()
+        self.assertNotEqual(second["idempotency_key"], first["idempotency_key"])
+        self.assertIs(second["asked_before"], False)
+        self.assertEqual(finish(second["idempotency_key"]), "ok")
+        pg.DB.admin("UPDATE gateway_public.pay_session SET expires_at = now()")
+        third = begin()
+        self.assertEqual([finish(b["idempotency_key"]) for b in (first, second, third)], ["expired", "expired", "ok"])
+        other = self.link("t_b", "pay", "INV-1")
+        self.assertEqual(self.store.pay_finish(self.claimed(), other, self.numbers[other], third["idempotency_key"],
+                                               "ended", None, None), "mismatch")
+        self.assertEqual(begin()["idempotency_key"], third["idempotency_key"])
 
 
 if __name__ == "__main__":

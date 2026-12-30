@@ -23,7 +23,7 @@ from gateway.public_links.store import FUNCTIONS  # noqa: E402
 
 MIGRATIONS = sorted((Path(__file__).resolve().parents[1] / "public_links" / "migrations").glob("0*.sql"))
 TABLES = ("store_region", "link", "issued", "document_revision", "document", "acceptance", "opt_out", "pay_session",
-          "storefront", "seen_request", "audit")
+          "storefront", "seen_request", "audit", "removed_link")
 LAST_AUDIT = "SELECT * FROM gateway_public.audit ORDER BY id DESC LIMIT 1"
 N1, N2 = "nonceAAAAAA1", "nonceBBBBBB2"
 AT = datetime(2030, 1, 1, tzinfo=timezone.utc)
@@ -108,10 +108,13 @@ class PgCase(unittest.TestCase):
     def setUp(self) -> None:
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        DB.admin("SET session_replication_role = replica; TRUNCATE "
-                 + ", ".join(f"gateway_public.{t}" for t in TABLES if t != "store_region"), script=True)
+        self.empty()
         self.store = self.open()
         self.numbers: dict[str, str] = {}  # the link number each ref was issued with
+
+    def empty(self) -> None:
+        DB.admin("SET session_replication_role = replica; TRUNCATE "
+                 + ", ".join(f"gateway_public.{t}" for t in TABLES if t != "store_region"), script=True)
 
     def open(self, **kw) -> PostgresLinkStore:
         """A store with connections of its own: one gateway process."""
@@ -126,7 +129,8 @@ class PgCase(unittest.TestCase):
         return request_id
 
     def show(self, ref, store=None):
-        return tuple((store or self.store).accept_document(self.claimed(store), ref))
+        row = (store or self.store).accept_document(self.claimed(store), ref)
+        return row["status"], row["title"], row["version"]
 
     def shop(self, slug="shop", store=None) -> str:
         return (store or self.store).storefront(self.claimed(store), slug)
@@ -475,6 +479,15 @@ class AuditTests(PgCase):
         self.shop("shop")
         self.assertEqual(last(), ("storefront", "unknown", None, None, "shop", None, None))
 
+    def test_the_public_side_cannot_write_the_words_of_the_company_side(self):
+        for action in ("issue-link", "revoke-link", "publish-document", "set-storefront", "claim"):
+            with self.subTest(action=action), self.assertRaises(PublicLinksUnavailable):
+                self.store.note_refusal(self.claimed(), action, "bad_request")
+        self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.audit"), 0)
+        for action in ("pay-start", "unsubscribe", "accept-document", "accept", "storefront", "other"):
+            self.store.note_refusal(self.claimed(), action, "bad_request")
+            self.assertEqual(DB.admin(LAST_AUDIT)[0]["action"], action)
+
     def test_nothing_of_a_wrong_shape_or_length_gets_into_a_row(self):
         for call in (lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "r" * 100_000),
                      lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "ref with a space"),
@@ -484,8 +497,9 @@ class AuditTests(PgCase):
             with self.assertRaises(PublicLinksUnavailable):
                 call()
         for column, actor, tenant, ref in (
-                ("ref", "u_1", "t_a", "r" * 65), ("actor", "u" * 201, "t_a", "ref_never_made"),
-                ("actor", "", "t_a", "ref_never_made"), ("tenant_id", "u_1", "t" * 65, "ref_never_made"),
+                ("ref", "u_1", "t_a", "r" * 65), ("actor", "u" * 65, "t_a", "ref_never_made"),
+                ("actor", "", "t_a", "ref_never_made"), ("actor", "A Name\n+000 synthetic", "t_a", "ref_never_made"),
+                ("actor", "u_1\n", "t_a", "ref_never_made"), ("tenant_id", "u_1", "t" * 65, "ref_never_made"),
                 ("tenant_id", "u_1", "a company", "ref_never_made")):
             with self.subTest(column=column), self.assertRaisesRegex(Exception, f"audit_{column}_check"):
                 DB.issuer("revoke_link", actor, tenant, ref)
@@ -517,7 +531,8 @@ class RefusalTests(PgCase):
                                 "expired": expired, **empty}.items():
                 with self.subTest(operation=operation, reason=reason):
                     answer = self.show(bad) if operation == "accept-document" else self.status(operation, bad)
-                    self.assertIn(answer, ("unknown", ("unknown", None, None)))
+                    status = reason if reason in ("no_link", "other_kind") else "unknown"  # only the adapter hears of these
+                    self.assertIn(answer, (status, (status, None, None)))
                     row = DB.admin(LAST_AUDIT)[0]
                     self.assertEqual((row["action"], row["status"], row["reason"], row["ref"], row["key_id"]),
                                      (operation, "unknown", reason, bad, "g1"))
@@ -529,7 +544,7 @@ class RefusalTests(PgCase):
         for operation in ("unsubscribe", "accept"):
             self.assertEqual(self.status(operation, refs[operation]), "ok")
             self.withdraw(refs[operation])
-            self.assertEqual([self.status(operation, refs[operation], n) for n in (None, N2)], ["unknown"] * 2)
+            self.assertEqual([self.status(operation, refs[operation], n) for n in (None, N2)], ["unknown", "not_issued"])
 
     def test_the_callers_own_refusal_is_written_with_the_company_of_the_link(self):
         ref = self.each_kind()["accept"]

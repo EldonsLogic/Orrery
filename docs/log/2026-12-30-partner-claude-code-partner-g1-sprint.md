@@ -44,6 +44,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:53Z: ERP-008: the short re-check of the prepared text for #1153 (Claude Sonnet 5.5) closes C2 to C7 and asks for six wording repairs of C1; the author does them; still not pushed before the partner's answer.
 - 00:54Z: PLT-028: #1180 opened at c850c7db (the last code slice, stacked on #1178).
 - 00:55Z: coordinator 396 reaches its limit and hands over to 397; running: the reads of #1011 and #1180, the fix rounds of #1171, #1178 and #1179, the wording repair of #1153, the builders of ERP-025 slice 7c and of the next CMP-046 slice, the decision cards of PLT-028.
+- 00:58Z: coordinator 397 (Claude Opus 5.6) takes over; the open tasks of 396 run on.
+- 00:58Z: SEC-024: Eldon's side corrected the lane of the new folder `services/role-store/` (open, both founders) and split the papers the build waits for (#950, 8205387132). Our answer: 8205434105; we take the ADR on direct database changes and the paper check of both key services. Its seven questions and the lane wait for the founders.
+- 00:58Z: delegated, all to Claude Sonnet 5.5: first read and security read of #1181 (SEC-024, plan row); round 2 fix-check of #1058 (QA-014, WEB-029), which left draft; ERP-008: last look at the prepared text of #1153.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

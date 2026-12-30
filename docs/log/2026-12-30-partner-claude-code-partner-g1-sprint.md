@@ -24,6 +24,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:16Z: SEC-040: ADR-0092 read as a whole for the partner by Claude Sonnet 5.5 (2 advisor calls): no defect in the format, five follow-ups, posted for Eldon's side (8204468887). Not the RULES 42 review, no founder's yes.
 - 00:19Z: ERP-008: Eldon's side on #1153 at `ee9784c8`: changes asked (6553339567, one Medium: the place rule covers reading only). Agreed (8204536718). Round 3 was the last on the partner's word, so the text is prepared by Claude Opus 5.5 and pushed only after the partner's word.
 - 00:20Z: ERP-025: slice 7c part 1 (the PDF worker process and the real lease store) is being built by Claude Opus 5.5 on top of #1177; its five open questions are taken as recommended on the partner's general word of 2026-12-29.
+- 00:22Z: SEC-024: #1175 (ADR-0087 Accepted by both founders, Q-836 (c)) merged at `faaabd83` as `289e14479`: approved by Eldon's side at that head (6553362241, RULES 42 PASS, five Low), the eight required checks green, both founders' yes on record (8201257112, 8202827930).
+- 00:27Z: coordinator 394 reaches its limit and hands over to 395; running: the fix-check of #1171, the first reads of #1177 and #1178, the builders of ERP-025 slice 7c and of the last PLT-028 slice, the prepared text for #1153.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

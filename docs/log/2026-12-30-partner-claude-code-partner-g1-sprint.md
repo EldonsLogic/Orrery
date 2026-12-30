@@ -237,6 +237,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:41Z: #1194 (ERP-025) merged at 95a69c19 as 3d3942f68, on approval 6567372828; joined with main and #1195 before the merge, 1,247 related tests green. #1195 moved to main, head unchanged; Eldon's side is asked to confirm it.
 - 22:45Z: fix-check of #1191 at 256f24451 posted (6567464033, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium. A job names the head to Eldon's side when its eight checks are green. Eldon's side said yes to the merge of #1171 (8236907103); the partner's yes to contract 5.7 is still open.
 - 22:47Z: coordinator 421 hands over to 422 at its size limit.
+- 22:51Z: coordinator 422 (Claude Opus 5.6) took over from 421. ERP-008: the second fix round of #1203 is pushed (e30df1e9, two commits, both reviews answered); its last check (round 2 of 2, RULES 42) runs with Claude Sonnet 5.5.
+- 22:54Z: ERP-025: #1195 (statement and receipt documents of the engine) merged at f0ca047b as c664b614c, on the approval of Eldon's side 6567373158 and its confirmation of the base (8237139110), all eight required checks green. The next change of the row waits for the partner's answers about statements and the documents text.
+- 22:55Z: Eldon's side pushed new heads of #1202 (e2834c44), #1201 (e517cb46) and #1198 (69a1d1a9); our fix-checks start when they name the heads.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

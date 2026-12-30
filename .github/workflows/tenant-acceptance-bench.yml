@@ -1,0 +1,39 @@
+name: Tenant Acceptance Bench
+
+# QA-018: every tenant of evals/sets/tenant_acceptance on a fresh site of the pinned engine, scripted transactions in,
+# hand-worked postings out, and three wrong setups that must be caught by name. A file of its own, so that a change in
+# evals/ does not start the bench jobs of real-bench.yml.
+on:
+  pull_request:
+    paths:
+      - "evals/harness/tenant_bench/**"
+      - "evals/harness/tenant_acceptance.py"
+      - "evals/sets/tenant_acceptance/**"
+      - "apps/engine/**"
+      - "infra/dev/docker/**"
+      - "scripts/provision_tenant_site.py"
+      - ".github/workflows/tenant-acceptance-bench.yml"
+  schedule:
+    - cron: "30 4 * * 1"  # weekly, Monday UTC, after the real-bench run
+  workflow_dispatch:
+
+concurrency:
+  group: tenant-acceptance-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tenant-acceptance:
+    runs-on: ubuntu-latest  # amd64, which the engine image needs (it is amd64 only); do not use an arm runner
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Stand up a pinned bench; run every tenant and the three seeded faults
+        run: python3 -m evals.harness.tenant_bench.runner

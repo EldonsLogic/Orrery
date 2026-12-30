@@ -212,3 +212,13 @@ test('WEB-056: arrays are refused for the key ring, a set and its secrets', () =
   assert.throws(() => verifyToken(ring(Object.assign(['k1'], { active: 'k1', secrets: { k1: K1 } })), 'x', 'pay'), /not configured for pay/);
   assert.throws(() => verifyToken(ring({ active: '0', secrets: [K1] }), 'x', 'pay'), /not configured for pay/);
 });
+
+test('signToken takes the link number the gateway made, and refuses one of another shape', () => {
+  const nonce = 'nonceAAAAAA1';
+  for (const purpose of Object.keys(PURPOSES)) {
+    const t = mk({ purpose, nonce });
+    assert.equal(verifyToken(keys, t, purpose, clock(T0)).nonce, nonce);
+  }
+  assert.notEqual(verifyToken(keys, mk(), 'pay', clock(T0)).nonce, verifyToken(keys, mk(), 'pay', clock(T0)).nonce); // none given: a new one each time
+  for (const bad of [null, '', 'short', `${nonce}x`, `${nonce}\n`, 'nonce AAAAA1', 5, [nonce]]) assert.throws(() => mk({ nonce: bad }), /bad nonce/);
+});

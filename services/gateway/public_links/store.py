@@ -20,7 +20,7 @@ _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "unsubscribe", "accept_document", "accept",
-             "storefront_of", "number_not_issued")
+             "storefront_of", "not_on_list")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
 # or sequence of the schema (the check of budget_postgres.py). Rights in other schemas are not looked at.
@@ -72,38 +72,42 @@ class PostgresLinkStore:
         self._call("note_refusal", request_id, action, reason, ref)
 
     def pay_begin(self, request_id: str, ref: str, nonce: str) -> Mapping[str, Any]:
-        """`status` (`begun`, `unknown` or `not_issued`), `tenant_id`, `invoice_id`, `idempotency_key`."""
+        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`."""
         status, row = self._use("pay_begin", request_id, ref, nonce)
         return {**row, "status": status}
 
     def pay_finish(self, request_id: str, ref: str, nonce: str, key: str, state: str, checkout_id: str | None,
                    expires_at: datetime | None) -> str:
-        """`ok`, `used`, `pending`, `unknown`, `not_issued`, `expired` or `mismatch`."""
+        """`ok`, `used`, `pending`, `expired`, `mismatch` or a refusal of `_use`."""
         return self._use("pay_finish", request_id, ref, nonce, key, state, checkout_id, expires_at)[0]
 
     def unsubscribe(self, request_id: str, ref: str, nonce: str) -> str:
-        """`ok`, `used`, `unknown` or `not_issued`."""
+        """`ok`, `used` or a refusal of `_use`."""
         return self._use("unsubscribe", request_id, ref, nonce)[0]
 
     def accept_document(self, request_id: str, ref: str) -> Mapping[str, Any]:
-        """`status` (`ok` or `unknown`), `title`, `version`."""
-        return self._call("accept_document", request_id, ref)
+        """`status` (`ok`, `unknown` or `no_link`), `title`, `version`."""
+        status, row = self._use("accept_document", request_id, ref)
+        return {**row, "status": status}
 
     def accept(self, request_id: str, ref: str, nonce: str, *, page_at: datetime, version: str, locale: str,
                link_kid: str | None) -> str:
-        """`ok`, `used`, `unknown`, `not_issued` or `stale`. `page_at` is the page's clock: kept, never judged."""
+        """`ok`, `used`, `stale` or a refusal of `_use`. `page_at` is the page's clock: kept, never judged."""
         return self._use("accept", request_id, ref, nonce, page_at, version, locale, link_kid)[0]
 
     def storefront(self, request_id: str, slug: str) -> str:
         """`ok` or `unknown`."""
         return self._call("storefront_of", request_id, slug)["storefront_of"]
 
-    def _use(self, function: str, request_id: str, ref: str, nonce: str, *args: Any) -> tuple[str, Mapping[str, Any]]:
-        """A call with a link number: its status and its row. `not_issued` is an `unknown` that a person must hear of;
-        the page gets `unknown` for both."""
-        row = self._call(function, request_id, ref, _hash(nonce), *args,
-                         columns="*, gateway_public.number_not_issued($1, $2)")
-        return "not_issued" if row[0] == "unknown" and row["number_not_issued"] else row[0], row
+    def _use(self, function: str, request_id: str, ref: str, nonce: str | None = None,
+             *args: Any) -> tuple[str, Mapping[str, Any]]:
+        """A call on a link: its status and its row. A refused link is `unknown`, `not_issued` (a number that was not
+        issued with this ref) or `no_link` (no such ref). Of the last two a person must hear; the page gets `unknown`
+        for all three."""
+        number = () if nonce is None else (_hash(nonce),)
+        row = self._call(function, request_id, ref, *number, *args,
+                         columns="*, gateway_public.not_on_list($1, $2)")
+        return (row["not_on_list"] or "unknown") if row[0] == "unknown" else row[0], row
 
     def _call(self, function: str, *args: Any, columns: str = "*") -> Mapping[str, Any]:
         marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))

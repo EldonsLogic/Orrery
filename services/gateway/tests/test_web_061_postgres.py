@@ -108,10 +108,13 @@ class PgCase(unittest.TestCase):
     def setUp(self) -> None:
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        DB.admin("SET session_replication_role = replica; TRUNCATE "
-                 + ", ".join(f"gateway_public.{t}" for t in TABLES if t != "store_region"), script=True)
+        self.empty()
         self.store = self.open()
         self.numbers: dict[str, str] = {}  # the link number each ref was issued with
+
+    def empty(self) -> None:
+        DB.admin("SET session_replication_role = replica; TRUNCATE "
+                 + ", ".join(f"gateway_public.{t}" for t in TABLES if t != "store_region"), script=True)
 
     def open(self, **kw) -> PostgresLinkStore:
         """A store with connections of its own: one gateway process."""
@@ -126,7 +129,8 @@ class PgCase(unittest.TestCase):
         return request_id
 
     def show(self, ref, store=None):
-        return tuple((store or self.store).accept_document(self.claimed(store), ref))
+        row = (store or self.store).accept_document(self.claimed(store), ref)
+        return row["status"], row["title"], row["version"]
 
     def shop(self, slug="shop", store=None) -> str:
         return (store or self.store).storefront(self.claimed(store), slug)
@@ -517,7 +521,8 @@ class RefusalTests(PgCase):
                                 "expired": expired, **empty}.items():
                 with self.subTest(operation=operation, reason=reason):
                     answer = self.show(bad) if operation == "accept-document" else self.status(operation, bad)
-                    self.assertIn(answer, ("unknown", ("unknown", None, None)))
+                    status = "no_link" if reason == "no_link" else "unknown"  # the adapter alone hears of this one
+                    self.assertIn(answer, (status, (status, None, None)))
                     row = DB.admin(LAST_AUDIT)[0]
                     self.assertEqual((row["action"], row["status"], row["reason"], row["ref"], row["key_id"]),
                                      (operation, "unknown", reason, bad, "g1"))

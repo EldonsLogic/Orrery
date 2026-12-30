@@ -53,14 +53,17 @@ const setFor = (keys, purpose) => keys[purpose];
 
 const mac = (secret, signed) => createHmac('sha256', secret).update(signed).digest();
 
-export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now() }) {
+/** `ref` and `nonce` of a real link are the two that the gateway's `issue_link` gave: the gateway refuses a number it never issued (ADR-0189).
+ * Without a nonce it makes one, which only the synthetic preview adapter and tests take. */
+export function signToken(keys, { purpose, ref, ttlSeconds, nonce = b64(randomBytes(9)), now = () => Date.now() }) {
   assertKeys(keys);
   if (typeof purpose !== 'string' || !Object.hasOwn(PURPOSES, purpose)) throw new Error('unknown purpose'); // not constructor, __proto__, toString
   const rule = PURPOSES[purpose];
   if (!REF.test(ref)) throw new Error('bad ref');
+  if (typeof nonce !== 'string' || !NONCE.test(nonce)) throw new Error('bad nonce');
   if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > rule.maxTtlSeconds) throw new Error('bad ttl');
   const iat = Math.floor(now() / 1000);
-  const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: b64(randomBytes(9)) }));
+  const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: nonce }));
   const set = setFor(keys, purpose);
   const signed = `v1.${set.active}.${purpose}.${payload}`;
   return `${signed}.${b64(mac(set.secrets[set.active], signed))}`;

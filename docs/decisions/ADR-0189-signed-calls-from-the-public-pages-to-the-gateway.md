@@ -9,7 +9,7 @@ Plan ID: WEB-061.
 ## Context
 The public pages (`web/public`: pay, unsubscribe, accept, storefront) are a project of their own, apart from the app and from the gateway. To act on a link they must ask the gateway. The people who use these pages have no account, so there is no user identity to pass on: the gateway needs another proof that a call comes from our pages. That is a new way of signing in between two services, so RULES 42 asks for a record. Both security reads of [PR #1197](https://github.com/EldonsLogic/Orrery/pull/1197) found it missing. [ADR-0119](ADR-0119-per-purpose-public-link-keys.md) (Proposed) covers the keys that sign the links themselves, not this step.
 
-The partner said yes to building this piece on 2026-12-30 ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)); that is not an answer to this record. The exact wire rules are in the [web/public README](../../web/public/README.md), "Gateway wire rules". The page's half is in PR #1197; the gateway's half is not built, and nothing here is switched on.
+The partner said yes to building this piece on 2026-12-30 ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)); that is not an answer to this record. The exact wire rules are in the [web/public README](../../web/public/README.md), "Gateway wire rules". The page's half is in PR #1197, the gateway's half in the last PR of WEB-061 (`services/gateway/public_links/route.py`). Nothing here is switched on.
 
 ## Decision
 1. **What is signed.** Every call carries an HMAC-SHA256 over a fixed tag with a version, the key id, the method, the path (which names the operation), the time, a request id and the SHA-256 of the body. The ref, the nonce and everything else a call says are in the body, so nothing can be changed on the way. The host is not signed; point 4 covers that.
@@ -41,8 +41,9 @@ Both founders must accept this record, and the partner must answer the question 
 - One secret per operation: the same page holds all of them, so whoever gets one gets the rest.
 
 ## Consequences
-- The gateway's half (WEB-061, next PRs) needs a small shared table of request ids, clocks in step, and the key set.
-- The [key runbook](../runbooks/public-link-keys.md) gets the steps of point 4 with the last PR of WEB-061, before go-live.
+- The gateway keeps the request ids in the store of [ADR-0190](ADR-0190-the-store-behind-the-public-links.md). Its host has to keep the clock in step and hand the route its key set, which takes only key ids that start with the name of its own environment.
+- The steps of point 4 are in the [runbook of this secret](../runbooks/public-gateway-keys.md).
+- A validly signed link whose ref or number is not on the list raises an alert at the gateway, one for each of the two reasons, because a key may have leaked. The page still gets `unknown`.
 - Clock drift of more than a minute stops all public pages. The log line shows it as `status_401`.
 
 **What a later change must prove.** A change to the signed text, the window, the key handling or the answers is Tier 3 and needs a new record. It shows that:

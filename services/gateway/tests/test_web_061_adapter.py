@@ -2,10 +2,12 @@
 What the store itself guarantees is in test_web_061_postgres.py."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
+import threading
 import unittest
 import uuid
 
@@ -135,18 +137,23 @@ class AdapterCase(unittest.TestCase):
         self.assertEqual(self.call("unsubscribe"), {"status": "unknown"})
         self.assertEqual(self.alerts, [("public_links_unsubscribe_unknown", REF)])
 
-    def test_a_number_that_was_not_issued_reaches_a_person_and_the_page_gets_unknown(self):
-        number, opt_out = ("public_links_number_not_issued", REF), ("public_links_unsubscribe_unknown", REF)
-        for operation, answers, alerts in (
-                ("pay-start", {"pay_begin": {"status": "not_issued"}}, [number]),
-                ("pay-start", {"pay_finish": "not_issued"}, [number]),
-                ("unsubscribe", {"unsubscribe": "not_issued"}, [number, opt_out]),
-                ("accept", {"accept": "not_issued"}, [number])):
-            with self.subTest(answers=answers):
-                self.make(FakeStore(**answers))
-                self.assertEqual(self.call(operation), {"status": "unknown"})
-                self.assertEqual(self.alerts, alerts)
-        for operation, answers in (("storefront", {"storefront": "not_issued"}),  # these two send no number
+    def test_a_ref_or_number_that_was_not_issued_reaches_a_person_and_the_page_gets_unknown(self):
+        opt_out = ("public_links_unsubscribe_unknown", REF)
+        for status, event in (("not_issued", "public_links_number_not_issued"),
+                              ("no_link", "public_links_ref_not_issued")):
+            for operation, answers, more in (("pay-start", {"pay_begin": {"status": status}}, []),
+                                             ("pay-start", {"pay_finish": status}, []),
+                                             ("unsubscribe", {"unsubscribe": status}, [opt_out]),
+                                             ("accept", {"accept": status}, [])):
+                with self.subTest(answers=answers):
+                    self.make(FakeStore(**answers))
+                    self.assertEqual(self.call(operation), {"status": "unknown"})
+                    self.assertEqual(self.alerts, [(event, REF), *more])
+        self.make(FakeStore(accept_document={"status": "no_link"}))
+        self.assertEqual(self.call("accept-document"), {"status": "unknown"})
+        self.assertEqual(self.alerts, [("public_links_ref_not_issued", REF)])
+        for operation, answers in (("storefront", {"storefront": "not_issued"}),  # sends neither ref nor number
+                                   ("storefront", {"storefront": "no_link"}),  # and accept-document no number
                                    ("accept-document", {"accept_document": {"status": "not_issued"}})):
             self.make(FakeStore(**answers))
             with self.assertRaises(PublicLinksUnavailable):
@@ -191,6 +198,34 @@ class AdapterCase(unittest.TestCase):
                     self.call("pay-start")
                 self.assertNotIn("pay.internal", str(caught.exception))
                 self.assertEqual(self.store.names(), ["claim_request", "pay_begin", "note_refusal"])
+
+    def test_only_so_many_calls_wait_for_the_payments_service_at_once(self):
+        inside, go = threading.Event(), threading.Event()
+
+        class Slow(FakePayments):
+            def checkout(self, **kw):
+                if not go.is_set():
+                    inside.set()
+                    go.wait(10)
+                return super().checkout(**kw)
+        self.make(payments=Slow(), most_waiting=1)
+        with ThreadPoolExecutor(1) as pool:
+            first = pool.submit(self.call, "pay-start")
+            try:
+                self.assertTrue(inside.wait(10))
+                with self.assertRaises(PublicLinksUnavailable):
+                    self.call("pay-start")
+                self.assertIn(("note_refusal", RID, "pay-start", "payments_unavailable", REF), self.store.calls)
+                self.assertEqual(self.call("unsubscribe"), {"status": "ok"})
+            finally:
+                go.set()
+            self.assertEqual(first.result(10)["status"], "ok")
+        self.payments.answer = TimeoutError()
+        for _ in range(2):  # a fault gives its place back
+            with self.assertRaises(PublicLinksUnavailable):
+                self.call("pay-start")
+        self.payments.answer = paying()
+        self.assertEqual(self.call("pay-start")["status"], "ok")
 
     def test_the_payments_service_gets_the_time_that_is_left_and_a_late_answer_is_not_used(self):
         clock = [0.0]

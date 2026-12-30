@@ -89,24 +89,28 @@ class OperationTests(AdapterCase):
         self.assertEqual(len(self.payments.asked), 1)
 
 
-class NumberAlertTests(AdapterCase):
-    def test_only_a_number_that_was_not_issued_raises_its_alert_and_every_answer_is_unknown(self):
-        sent = self.fields()
-        for operation in ("pay-start", "unsubscribe", "accept"):
-            ref, kind = sent[operation]["ref"], operation.removesuffix("-start")
+class NotOnTheListTests(AdapterCase):
+    def test_only_a_ref_or_number_that_was_not_issued_raises_its_alert_and_every_answer_is_unknown(self):
+        sent, events = self.fields(), {"not_issued": "public_links_number_not_issued",
+                                       "no_link": "public_links_ref_not_issued"}
+        for operation in ("pay-start", "unsubscribe", "accept", "accept-document"):
+            ref, kind = sent[operation]["ref"], operation.removesuffix("-start").removesuffix("-document")
             revoked, expired = self.link("t_a", kind, TARGET[kind]), self.link("t_a", kind, TARGET[kind])
             self.withdraw(revoked)
             pg.DB.admin("UPDATE gateway_public.link SET created_at = now() - interval '2 h', expires_at = now() - "
                         "interval '1 h' WHERE ref = $1", expired)
             for name, bad in (("not_issued", ref), ("no_link", "ref_never_made"), ("revoked", revoked),
                               ("expired", expired)):
+                number = {} if operation == "accept-document" else {"nonce": N1}
+                if name == "not_issued" and not number:
+                    continue
                 with self.subTest(operation=operation, reason=name):
                     self.alerts.clear()
-                    self.assertEqual(self.call(operation, {**sent[operation], "ref": bad, "nonce": N1}),
+                    self.assertEqual(self.call(operation, {**sent[operation], "ref": bad, **number}),
                                      {"status": "unknown"})
                     self.assertEqual(pg.DB.admin(pg.LAST_AUDIT)[0]["reason"], name)
-                    self.assertEqual([a for a in self.alerts if a[0] == "public_links_number_not_issued"],
-                                     [("public_links_number_not_issued", bad)] if name == "not_issued" else [])
+                    self.assertEqual([a for a in self.alerts if a[0] != "public_links_unsubscribe_unknown"],
+                                     [(events[name], bad)] if name in events else [])
         self.assert_nothing_recorded()
         self.assertEqual(self.payments.asked, [])
 
@@ -211,7 +215,7 @@ class PayTests(AdapterCase):
                 self.store.pay_finish(self.claimed(), self.ref, nonce, key, state, checkout, end)
         self.assertIsNone(pg.DB.one("SELECT max(checkout_id) FROM gateway_public.pay_session"))
         hashed = hashlib.sha256(nonce.encode()).digest()
-        for function, args in (("pay_begin", (self.ref, hashed)), ("number_not_issued", ()),
+        for function, args in (("pay_begin", (self.ref, hashed)), ("not_on_list", ()),
                                ("pay_finish", (self.ref, hashed, key, "open", "c1", soon))):
             marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))
             with self.subTest(function=function), self.assertRaisesRegex(Exception, "another region"):

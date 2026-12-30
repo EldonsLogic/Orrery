@@ -192,15 +192,25 @@ class RefusalTests(DocumentCase):
                 hook._read_receipt(json.dumps({"kind": "payment_receipt", "name": text}).encode(), base.SITE)
             self.assertEqual(caught.exception.code, "document_request_invalid")
 
-    def test_statement_waits_for_the_account_mapping(self):
-        """No statement takes a slot, is read or reaches the render worker until 7c part 2 (ADR-0145 section 6)."""
+    def test_statement_waits_for_the_founders_cap(self):
+        """No statement takes a slot, maps an id, reads the ledger or reaches the render worker, though the account
+        mapping and the count are built (7c part 2): the method refuses it until both founders settle the cap."""
         store = self.store(Store())
-        worker = mock.patch.object(render_worker, "render_pdf", side_effect=AssertionError("reached the worker"))
-        worker.start()
-        self.addCleanup(worker.stop)
+        for target, name in ((render_worker, "render_pdf"), (reader, "read_member_statement"),
+                             (reader, "render_document_pdf_pages"), (hook, "member_statement_request"),
+                             (hook, "_record_name")):
+            p = mock.patch.object(target, name, side_effect=AssertionError("reached " + name))
+            p.start()
+            self.addCleanup(p.stop)
+        customer, company = "rec_01KDQ0V3C70R000000000000C5", "rec_01KDQ0V3C70R000000000000C0"  # well-formed ids
         for body in (b'{"customer":"C","from_date":"2026-01-01","kind":"customer_statement","to_date":"2026-01-31"}',
                      b'{"company":"X","customer":"C","from_date":"2026-01-01","kind":"customer_statement",'
-                     b'"to_date":"2026-01-31"}'):
+                     b'"to_date":"2026-01-31"}',
+                     json.dumps({"customer": customer, "from_date": "2026-11-01", "kind": "customer_statement",
+                                 "to_date": "2026-11-30"}, sort_keys=True, separators=(",", ":")).encode(),
+                     json.dumps({"company": company, "customer": customer, "from_date": "2026-11-01",
+                                 "kind": "customer_statement", "to_date": "2026-11-30"}, sort_keys=True,
+                                separators=(",", ":")).encode()):
             with self.subTest(body=body):
                 self.assertEqual(self.code(self.answer(body)), "document_kind_unsupported")
         self.assertEqual((self.reads, store.calls), ([], []))

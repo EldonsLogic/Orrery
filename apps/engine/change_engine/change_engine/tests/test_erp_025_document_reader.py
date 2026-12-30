@@ -70,13 +70,22 @@ DECOYS = {"account": _gle("2026-11-05", "0.01", "0", account="1320 - Other - ANT
 
 
 class _Meta:
-    """The ledger entry's link fields, as the framework's meta gives them."""
+    """The ledger entry's link fields, field permission levels and the levels the user may read, as the meta gives."""
 
-    def __init__(self, links):
-        self.links = links
+    def __init__(self, links, fields=None, levels=(0,), calls=None):
+        self.links, self.fields, self.levels, self.calls = links, fields or {}, levels, calls
 
     def get_link_fields(self):
         return [dict(link) for link in self.links]
+
+    def get_permlevel_access(self, permission_type="read", parenttype=None, *, user=None):
+        if self.calls is not None:
+            self.calls.append(("get_permlevel_access", permission_type, user))
+        return list(self.levels)
+
+    def get_field(self, fieldname):
+        level = self.fields.get(fieldname)
+        return None if level is None else {"fieldname": fieldname, "permlevel": level}
 
 
 class FakeEngine:
@@ -133,6 +142,8 @@ class FakeEngine:
             ("project", "Project"), ("finance_book", "Finance Book"),
             ("party_type", "DocType"), ("voucher_type", "DocType"))]
         self.role = {"read": 1, "select": 1, "if_owner": {}}
+        self.field_levels = {f: 0 for f in reader.LEDGER_FIELDS}  # every field at level 0, as the engine ships it
+        self.read_levels = (0,)
         self.user_permissions = {"Company": [{"doc": CO, "applicable_for": None}],
                                  "Customer": [{"doc": CUST, "applicable_for": None}]}
         engine = self
@@ -152,7 +163,9 @@ class FakeEngine:
 
     def get_meta(self, doctype):
         self.calls.append(("get_meta", doctype))
-        return _Meta(self.links if doctype == "GL Entry" else [])
+        if doctype != "GL Entry":
+            return _Meta([])
+        return _Meta(self.links, self.field_levels, self.read_levels, self.calls)
 
     @staticmethod
     def _row(name, posted, vtype, subtype, number, dr, cr):
@@ -188,6 +201,8 @@ class FakeEngine:
             raise _Denied("tabGL Entry")
         if fields and len(fields) == 1 and fields[0].startswith("sum("):
             return self._sum(filters, fields[0])
+        if fields == ["count(name) as value"]:
+            return [{"value": len([r for r in self.ledger if self._keep(r, filters)])}]
         names = filters["name"][1]
         return [{f: {"name": n, "company": self.gl_meta[n][0], "is_cancelled": self.gl_meta[n][1],
                      "account_currency": self.gl_meta[n][2]}[f] for f in fields}
@@ -198,21 +213,29 @@ class FakeEngine:
             raise _Denied("tabGL Entry")
         side, alias = re.fullmatch(r"sum\((\w+)\) as (\w+)", field).groups()
 
-        def keep(row):
-            for key, want in filters.items():
-                if key == self.dropped_filter:
-                    continue
-                if isinstance(want, list):
-                    op, value = want
-                    assert op == "<=", op
-                    if not row[key] <= value:
-                        return False
-                elif row[key] != want:
-                    return False
-            return True
-
-        rows = [r for r in self.ledger if keep(r)]
+        rows = [r for r in self.ledger if self._keep(r, filters)]
         return [{alias: sum((r[side] for r in rows), Decimal(0)) if rows else None}]
+
+    def _keep(self, row, filters):
+        for key, want in filters.items():
+            if key == self.dropped_filter:
+                continue
+            if isinstance(want, list):
+                op, value = want
+                if op == "!=":
+                    if row[key] == value:
+                        return False
+                    continue
+                if op == "between":
+                    if not value[0] <= row[key] <= value[1]:
+                        return False
+                    continue
+                assert op == "<=", op
+                if not row[key] <= value:
+                    return False
+            elif row[key] != want:
+                return False
+        return True
 
     def get_attr(self, path):
         return {"frappe.desk.query_report.run": self._run,
@@ -534,8 +557,8 @@ class TestNoLedgerEntryHidden(unittest.TestCase):
                 overrides = {"company": OTHER_CO}
             elif case == "missing customer":
                 overrides = {"customer": "CUST-9999"}
-            else:
-                fm.get_attr = lambda path: (_ for _ in ()).throw(_Denied(path))
+            else:  # the report only: the hidden-row check before it also reads through get_attr (ADR-0145 3.1)
+                fm._run = lambda *args, **kwargs: (_ for _ in ()).throw(_Denied("report"))
             with self.assertRaises(DocumentReadRefused) as caught:
                 _statement(fm, **overrides)
             answers.add((caught.exception.code, str(caught.exception)))

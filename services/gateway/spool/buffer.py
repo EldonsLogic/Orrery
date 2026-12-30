@@ -19,8 +19,8 @@ from .signin import SIGNIN_SERVED_OVER, SIGNIN_UNRECORDED
 from .constants import (
     BODY_MAX_BYTES, FLUSH_BATCH_RECORDS, FLUSH_FLOOR_KEY, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS,
     FLUSH_RETRY_MIN_SECONDS, FLUSH_TENANT_RECORDS, IDENTITY_FIELDS, KEY_ID_MAX_BYTES, MALFORMED_PLACEHOLDER,
-    RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SHUTDOWN_FLUSH_FLOOR_SECONDS, SHUTDOWN_FLUSH_SECONDS,
-    STATE_KEY_MISSING, STATE_SERVING, TOO_LARGE_PAGE_SECONDS,
+    PREAUTH_CLOSE_FLOOR_KEY, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SHUTDOWN_FLUSH_FLOOR_SECONDS,
+    SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING, TOO_LARGE_PAGE_SECONDS,
 )
 from .errors import (AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing,
                      short_error)
@@ -166,7 +166,9 @@ class BufferWrites:
 
         The batch is copied under the buffer mutex, which is free again during the inserts and the `COMMIT`, and leaves
         the buffer only after `COMMIT`; on any failure it stays where it was (5.4 L2). The 5.3 guard applies as a full
-        disk does (7.2), with TX9's own floor of 16 MiB (Q-915 (b)); `guard_refusal` and its pages keep following path
+        disk does (7.2), with TX9's own floor of 40 MiB (Q-915, the partner's answer of 2026-12-30: ordinary records
+        stop earlier, so the 16 MiB of `M_lo` stays for security refusals and the counts); once `close()` has begun the
+        `preauth` file keeps 16 MiB, as TX10 never takes its records. `guard_refusal` and its pages keep following path
         R's 64 MiB (README condition 10), so path R never refuses on the guard unsignalled while TX9 still flushes. With
         nothing to flush, only the guard's reading is refreshed: path R never measures.
         """
@@ -178,7 +180,8 @@ class BufferWrites:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
             self._commit_carries = len(batch)  # #1114 F4: `_stop_writer` marks it if the file stops during COMMIT
             self.guard_refusal = self._guard.refusal(conn, "R")  # the signal follows path R (condition 10)
-            reason = self._guard.refusal(conn, FLUSH_FLOOR_KEY)  # the same reading: measured at most once a second
+            floor = PREAUTH_CLOSE_FLOOR_KEY if self._stopping and self.stream == "preauth" else FLUSH_FLOOR_KEY
+            reason = self._guard.refusal(conn, floor)  # the same reading: measured at most once a second
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
             written = []
@@ -268,8 +271,8 @@ class BufferWrites:
             left = delay
             if self._stopping:  # #1114 F1, as above
                 return
-            # Also after a failed flush: a crash loses unwritten counts. TX4 (G) has the same 16 MiB floor as TX9 now
-            # (5.3, Q-915 (b)), but a flush can fail for reasons a small TX4 does not meet.
+            # Also after a failed flush: a crash loses unwritten counts. TX4 (G) keeps 16 MiB, below TX9's 40 MiB (5.3,
+            # Q-915), and a flush can fail for other reasons a small TX4 does not meet.
             try:
                 self._write_due_aggregates()
             except SpoolNotServing:  # the next flush finds it

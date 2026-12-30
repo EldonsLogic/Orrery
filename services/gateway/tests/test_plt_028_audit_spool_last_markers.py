@@ -1,4 +1,4 @@
-"""PLT-028, the last slice, part B: the stop markers that wait for the partner's own yes (gateway-audit-spool.md 3).
+"""PLT-028, the last slice, part B: the stop markers the partner said yes to on 2026-12-30 (gateway-audit-spool.md 3).
 
 Card 2 (Q-927 (5), Eldon's item 54): a main file replaced under a running writer stays `fenced` and leaves `.corrupt`
 (`main_file_replaced`), only while the lock file at the path is this writer's. Card 6 (Q-926 (6)): a running file that

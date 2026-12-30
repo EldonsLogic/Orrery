@@ -565,13 +565,15 @@ class AggregateTests(Case):
             s._run_flusher()
 
     def test_they_are_written_while_the_flush_fails(self) -> None:
-        """#870 review M1 (5.2 step 5): below 16 MiB neither TX9 nor TX4 writes; from 16 MiB both do (Q-915 (b): TX9 has
-        its own floor, 16 MiB, while path R keeps 64 MiB)."""
+        """#870 review M1 (5.2 step 5): below 16 MiB neither TX9 nor TX4 writes; from 16 MiB TX4 does, and from 40 MiB
+        TX9 too (Q-915: TX9 has its own floor, 40 MiB since the partner's answer of 2026-12-30, while path R keeps
+        64 MiB)."""
         s = self.start()
         self.assertIs(self.put(s, "waiting"), True)
         s._ledger.refused[("t1", "R", "tenant_limit")] += 2
         s.record_security_refusal("x", "t1", "no_such_code", {"token_id": "a"}, lambda c: None)
-        for free, written, left in ((16 * MIB - 1, 0, 1), (16 * MIB, 2, 0), (64 * MIB - 1, 2, 0)):
+        for free, written, left in ((16 * MIB - 1, 0, 1), (16 * MIB, 2, 1), (40 * MIB - 1, 2, 1), (40 * MIB, 2, 0),
+                                    (64 * MIB - 1, 2, 0)):
             with self.subTest(free=free), mock.patch.object(admission, "_measure", return_value=(0, free)):
                 self.flusher_ticks(s, 1, 60)
                 self.assertEqual(len(self.aggregates()), written)

@@ -1,6 +1,6 @@
 """PLT-028: the answers to Q-913, Q-914, Q-915 and Q-917 (gateway-audit-spool.md 2.3, sections 1, 4.1, 5.1, 5.3, 6.7
 and 7.2). On recommendation, on both founders' general words of 2026-12-29 and 12-30; Q-916 is a finding only, and
-nothing of it is built here. Q-917 (3) (b) turns a stop into a retry: the partner's own yes to it is on no record.
+nothing of it is built here. Q-917 (3) (b) turns a stop into a retry: the partner's own yes to it came on 2026-12-30.
 
 Real files on disk, fake stores; clocks are patched, nothing sleeps.
 """
@@ -106,14 +106,22 @@ class SigninTooLargeTests(s6.Case):
 
 
 class FlushFloorTests(b4.Case):
-    """Q-915 (b): TX9 goes on down to 16 MiB free; path R keeps 64 MiB and its signal (README condition 10)."""
+    """Q-915: TX9 stops at its own floor of 40 MiB free (the partner's answer of 2026-12-30: ordinary records stop
+    earlier), so the 16 MiB of `M_lo` stays for security refusals and the counts; path R keeps 64 MiB and its signal
+    (README condition 10). (P) Once `close()` has begun, the `preauth` file flushes down to 16 MiB, as before."""
+
+    FLOOR = constants.VOLUME_FLOOR_BYTES["TX9"]
 
     def reading(self, s: SpoolFile, free: int):
         s._guard._read_at = None
         return mock.patch.object(admission, "_measure", return_value=(0, free))
 
-    def test_the_flush_goes_on_between_16_and_64_mib_and_path_r_signals(self) -> None:
-        self.assertEqual((constants.VOLUME_FLOOR_BYTES["TX9"], constants.VOLUME_FLOOR_BYTES["R"]), (16 * MIB, 64 * MIB))
+    def test_the_floors(self) -> None:
+        floors = constants.VOLUME_FLOOR_BYTES
+        self.assertEqual((floors["TX9"], floors["R"], floors["S"], floors["X"], floors["G"], floors["K"],
+                          floors[constants.PREAUTH_CLOSE_FLOOR_KEY]), (40 * MIB, 64 * MIB) + (16 * MIB,) * 5)
+
+    def test_the_flush_goes_on_between_40_and_64_mib_and_path_r_signals(self) -> None:
         s = self.start()
         self.assertIs(self.put(s, "a1"), True)
         with self.reading(s, 64 * MIB - 1):
@@ -123,33 +131,53 @@ class FlushFloorTests(b4.Case):
             self.counted(s, "volume_floor")
         self.assertEqual(self.ids(), ["a1"])
 
-    def test_below_16_mib_the_batch_stays(self) -> None:
+    def test_just_below_40_mib_the_batch_stays_and_at_40_it_goes(self) -> None:
         s = self.start()
         self.assertIs(self.put(s, "a1"), True)
-        with self.reading(s, 16 * MIB - 1), self.assertRaises(SpoolFull):
+        with self.reading(s, self.FLOOR - 1), self.assertRaises(SpoolFull) as caught:
             s.flush_batch()
-        self.assertEqual((len(s._ledger.buffer), s.state), (1, "serving"))
-        with self.reading(s, 16 * MIB):
+        self.assertIn("volume_floor", str(caught.exception))  # the page names it (`buffer_flush_failing`)
+        self.assertEqual((len(s._ledger.buffer), s.state, s.guard_refusal), (1, "serving", "volume_floor"))
+        with self.reading(s, self.FLOOR):
             self.assertEqual(s.flush_batch(), 1)
 
-    def test_a_close_below_16_mib_retries_for_30_s_then_writes_the_records_late(self) -> None:
-        """A close while the TX9 floor refuses every flush: TX9 is tried again until the 30 s of 7.2 end (the test's
-        clock; nothing sleeps), then TX10 writes the records to the late file, which no floor guards; none is lost."""
+    def test_below_the_flush_floor_a_security_refusal_and_the_counts_are_written(self) -> None:
         s = self.start()
-        for audit_id in ("a1", "a2", "a3"):
-            self.assertIs(self.put(s, audit_id), True)
+        self.assertIs(self.put(s, "a1"), True)
+        sent: list = []
+        with self.reading(s, 16 * MIB):
+            self.assertRaises(SpoolFull, s.flush_batch)
+            self.assertIs(s.record_security_refusal("s1", "t1", "cross_tenant_refused", {"named_tenant_id": "t2"},
+                                                    sent.append, peer="10.0.0.1"), True)
+            s.write_aggregate("t1", base.TS, base.TS, {"R": {"volume_floor": 1}})
+        self.assertEqual(sent, ["cross_tenant_refused"])
+        rows = [r[0] for r in sqlite3.connect(self.db).execute("SELECT audit_class FROM records ORDER BY seq")]
+        self.assertEqual(rows, ["security", "band"])  # the refusal and the count; the ordinary record waits
+        self.assertEqual(len(s._ledger.buffer), 1)
+
+    def close_below_the_floor(self, s: SpoolFile) -> list[float]:
         now, tries, flush = [5000.0], [], s.flush_batch
 
         def tried():
             tries.append(now[0])
             return flush()
 
-        with self.reading(s, 16 * MIB - 1), mock.patch.object(buffer, "_monotonic", lambda: now[0]), \
+        with self.reading(s, self.FLOOR - 1), mock.patch.object(buffer, "_monotonic", lambda: now[0]), \
                 mock.patch.object(buffer, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)), \
                 mock.patch.object(s, "flush_batch", tried):
             s.close()
         self.assertGreater(len(tries), 3)  # retried, the delay doubling up to 5 s
         self.assertEqual((tries[0], max(tries) < 5030.0, now[0] >= 5030.0), (5000.0, True, True))
+        return tries
+
+    def test_a_tenant_close_below_40_mib_retries_for_30_s_then_writes_the_records_late(self) -> None:
+        """A close while the TX9 floor refuses every flush: TX9 is tried again until the 30 s of 7.2 end (the test's
+        clock; nothing sleeps), then TX10 writes the records to the late file, which no floor guards; none is lost.
+        The cost: the next start finds the late file and fails closed (`late_file_present`, 7.4)."""
+        s = self.start()
+        for audit_id in ("a1", "a2", "a3"):
+            self.assertIs(self.put(s, audit_id), True)
+        self.close_below_the_floor(s)
         self.assertEqual(self.ids(), [])  # none reached the tenant file
         late = sqlite3.connect(os.path.join(self.dir, constants.LATE_FILE_NAME))
         self.addCleanup(late.close)
@@ -157,6 +185,51 @@ class FlushFloorTests(b4.Case):
         events = [event for event, _ in s.pages]
         self.assertIn("late_rows_written", events)
         self.assertNotIn("buffered_records_lost", events)
+
+    def test_a_preauth_close_below_40_mib_flushes_down_to_16(self) -> None:
+        """(P) TX10 never takes `preauth` records, so at `close()` that file keeps the old floor: nothing is lost."""
+        p = self.start(stream="preauth")
+        p.flush_batch()  # the guard's first reading
+        for audit_id in ("p1", "p2"):
+            self.assertIs(self.put(p, audit_id, ""), True)
+        with self.reading(p, self.FLOOR - 1):
+            self.assertRaises(SpoolFull, p.flush_batch)  # while serving, the new floor holds
+            p.close()
+        self.assertEqual(self.ids("preauth"), ["p1", "p2"])
+        self.assertNotIn("buffered_records_lost", [event for event, _ in p.pages])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, constants.LATE_FILE_NAME)))
+
+    def test_both_files_flushing_their_whole_buffers_on_one_reading_leave_16_mib(self) -> None:
+        """The sum of 5.3, measured on real files: both files' whole buffers of the largest records (1,024 each, the
+        `tenant` one over six tenants as the 204 share needs), flushed on one reading just at the floor, grow the main
+        files and `-wal`s together by less than the 24 MiB between the floor and `M_lo`."""
+        tenant, pre = self.start(), self.start(stream="preauth")
+        for s in (tenant, pre):
+            s.flush_batch()
+        pads = {"tenant": "p" * 3_580, "preauth": "p" * 3_735}  # the largest a buffered body can be
+        files = [self.db + suffix for suffix in ("", "-wal")] + [self.db.replace("tenant", "preauth") + suffix
+                                                                  for suffix in ("", "-wal")]
+        size = lambda: sum(os.path.getsize(f) for f in files if os.path.exists(f))  # noqa: E731
+        for i in range(constants.BUFFER_RECORDS):
+            fields = {**FIELDS, "path_normalisation": pads["tenant"]}
+            self.assertIs(tenant.buffer_record(f"a{i:05}", f"t{i % 6}", fields, OK), True)
+            self.assertIs(pre.buffer_record(f"p{i:05}", "", {**ROUTE, "path_normalisation": pads["preauth"]}, OK), True)
+        before = size()
+        for s in (tenant, pre):
+            with self.reading(s, self.FLOOR):
+                while s._ledger.buffer:
+                    self.assertGreater(s.flush_batch(), 0)
+        grown = size() - before
+        for path in (self.db, self.db.replace("tenant", "preauth")):
+            conn = sqlite3.connect(path)
+            self.addCleanup(conn.close)
+            ((n, shortest, longest),) = conn.execute(
+                "SELECT count(*), min(length(body)), max(length(body)) FROM records WHERE audit_class = 'ordinary'")
+            self.assertEqual(n, constants.BUFFER_RECORDS)
+            self.assertGreater(shortest, 4_000)  # the largest records (a buffered body keeps room for its seq)
+            self.assertLessEqual(longest, constants.BODY_MAX_BYTES)
+        self.assertEqual((tenant.refusal_counts(), pre.refusal_counts()), ({}, {}))
+        self.assertLess(grown, self.FLOOR - 16 * MIB, grown / MIB)
 
 
 class CheckpointConformance:

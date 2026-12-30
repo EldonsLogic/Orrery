@@ -240,6 +240,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:51Z: coordinator 422 (Claude Opus 5.6) took over from 421. ERP-008: the second fix round of #1203 is pushed (e30df1e9, two commits, both reviews answered); its last check (round 2 of 2, RULES 42) runs with Claude Sonnet 5.5.
 - 22:54Z: ERP-025: #1195 (statement and receipt documents of the engine) merged at f0ca047b as c664b614c, on the approval of Eldon's side 6567373158 and its confirmation of the base (8237139110), all eight required checks green. The next change of the row waits for the partner's answers about statements and the documents text.
 - 22:55Z: Eldon's side pushed new heads of #1202 (e2834c44), #1201 (e517cb46) and #1198 (69a1d1a9); our fix-checks start when they name the heads.
+- 23:10Z: ERP-008: our fix-check of #1203 at e30df1e9 posted (6567588922, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium. Eldon's side approved it (6567657782) and said yes to the merge (8237527664, on his general word). Joined with main c664b614 in a scratch copy: 529 related engine tests green, docs check clean. Merge when python-tests is green.
+- 23:14Z: BPL-033: python-tests of #1171 failed on GitHub with "Cannot allocate memory" in three fork tests of the rate limiter (test_sharedlimit.py), files this change does not touch; the job runs again.
+- 23:08Z: BPL-061: Eldon's side named #1198 at 69a1d1a9 (8237300578); our fix-check runs with Claude Sonnet 5.5.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

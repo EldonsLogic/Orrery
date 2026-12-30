@@ -98,6 +98,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 02:39Z CMP-046: #1186 opened, the plain invoice page of a UAE company without a tax number (Claude Opus 5.5, advisor Opus 5.5), on top of #1182. One question to Eldon's side in its text: a discount on the grand total. Its first read waits for the new head of #1182.
 - 02:39Z SEC-024: Eldon's side answered our six points for the adapter contract (8207612743); passed to the author of the running fix round on #1184.
 - 02:39Z Coordinator 401 hands over to 402 at the soft limit (automatic start 268 of 325); six children keep running: fix-checks of #1171, #1178 and #1183, the second read of #1174, the last fix rounds of #1182 and #1184.
+- 02:48Z (coordinator 402, Claude Opus 5.6): **#1171 (BPL-033)**: fix-check of the last round by Claude Sonnet 5.5 posted (6554529030, RULES 42 PASS). The High of Eldon's side's review 6553914842 (an undo says "applied" although something the change added stays) is not in that pull request; a builder (Claude Opus 5.5) started on it as the next slice of the row, on top of `d224f937`. The note that names the pull request to Eldon's side says so.
+- 02:48Z: **#1184 (SEC-024, ADR-0185)**: fix round 2 of 2 pushed (`e4b33220`), reply 8207809899, answer to Eldon's side on the adapter contract 8207810267; the fix-check by Claude Sonnet 5.5 runs.
+- 02:42Z: **#1180 (PLT-028)**: Eldon's side asked for changes (6554478241: one Medium, a restore that lands while the gateway writes goes unseen; two Low). One builder (Claude Opus 5.5) does fix round 2 of 2 and then the last slice of the row.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

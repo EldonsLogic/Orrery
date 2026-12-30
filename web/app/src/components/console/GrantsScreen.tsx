@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Checkbox, Select, Table, TextField } from '../../ui';
 import { can } from '../../console/access';
@@ -41,7 +41,17 @@ export function GrantsScreen() {
   const [notice, setNotice] = useState<Notice>(null);
   const audit = useViewAudit('grants');
   if (session.status !== 'ready') return null;
-  if (audit !== 'ok') return <AuditGate state={audit} />;
+  // The title stays while the view is not recorded, so the page always says where the person is.
+  const page = (content: ReactNode) => (
+    <div className={styles.page}>
+      <header className={styles.head}>
+        <h1>{t('title')}</h1>
+        <p className={styles.intro}>{t('intro')}</p>
+      </header>
+      {content}
+    </div>
+  );
+  if (audit !== 'ok') return page(<AuditGate state={audit} />);
 
   const { roles, staffId } = session;
   const screen = buildGrantsScreen(data.grants, roles, staffId, now);
@@ -78,12 +88,8 @@ export function GrantsScreen() {
     </section>
   );
 
-  return (
-    <div className={styles.page}>
-      <header className={styles.head}>
-        <h1>{t('title')}</h1>
-        <p className={styles.intro}>{t('intro')}</p>
-      </header>
+  return page(
+    <>
       {notice ? (
         <Alert tone={notice.tone} title={t('notSentTitle')}>
           {notice.text}
@@ -119,6 +125,6 @@ export function GrantsScreen() {
       {section('pending', screen.pending)}
       {section('approved', screen.approved)}
       {section('closed', screen.closed)}
-    </div>
+    </>,
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
@@ -73,6 +73,14 @@ const ICONS: Readonly<Record<string, IconName>> = {
   'console/controls': 'settings',
 };
 
+/** The short rail of Shell.module.css, where the drawn tooltips are off: the links then name themselves on hover. */
+const SHORT_RAIL = '(min-width: 48rem) and (max-width: 63.9375rem) and (max-height: 60rem)';
+const watchShortRail = (changed: () => void) => {
+  const query = window.matchMedia?.(SHORT_RAIL);
+  query?.addEventListener('change', changed);
+  return () => query?.removeEventListener('change', changed);
+};
+
 /**
  * The online judge demo's menu (WEB-062): the page list, demo-pages.json, in its groups and order. It is drawn from the list
  * alone, whatever the visitor's roles and the sample company's rights are, so a page that is served is always in it.
@@ -138,6 +146,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const locale = useLocale();
   const pathname = usePathname() ?? '';
   const caller = callerOf(claims);
+  const shortRail = useSyncExternalStore(watchShortRail, () => window.matchMedia?.(SHORT_RAIL).matches ?? false, () => false);
   const demo = onlineDemo();
   // The demo's menu is longer than most windows: it scrolls to the page that is open, so it always shows where you are.
   const nav = useRef<HTMLElement>(null);
@@ -190,7 +199,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}
-                  <Link href={i.href} className={styles.navLink} data-label={i.label} aria-current={current ? 'page' : undefined} onClick={onNavigate}>
+                  <Link href={i.href} className={styles.navLink} data-label={i.label} title={shortRail ? i.label : undefined} aria-current={current ? 'page' : undefined} onClick={onNavigate}>
                     <Icon name={ICONS[i.id] ?? 'file'} size="md" className={styles.navIcon} />
                     <span className={styles.navText}>{i.label}</span>
                   </Link>

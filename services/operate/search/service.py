@@ -13,7 +13,9 @@ What a caller may search, per source:
   search (`definition_invalid`), never a search without it.
 - the inbox: the caller's own pending approvals (`approval.list_mine`, a read tool with `entity` None), keyed on the
   verified user id; only the approval's `summary` is searched, only id, summary and status are returned, and an
-  approval that is no longer pending is dropped.
+  approval that is no longer pending is dropped. A summary is free text and may hold any figure of the record, so the
+  inbox is left out for whom the tool calls hold back the platform's lists: a caller with a narrower scope than the
+  company, or from whom the plan hides anything (ADR-0153 item 7).
 Every entity row returned is passed through OPR-026 `filter_result`; an inbox row is not, and keeps instead only the
 fixed allow-list of id, summary and status, each a string. Then salary, identity, bank and access fields are dropped
 here again from every row (top-level keys, read for the row's entity) and bidi and zero-width controls removed from
@@ -28,10 +30,12 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import islice
 
 from privacy import policy as PP
 from privacy.fields import WITHHELD, _hidden, entity_class, field_class, filter_result
+from toolapi.made_of import Hidden
 
 from . import normalise as N
 
@@ -151,6 +155,14 @@ class SearchService:
         self.backend, self.audit = backend, audit
         self.groups = {k: tuple(v) for k, v in (sources or {}).items() if isinstance(k, str) and k != INBOX}
 
+    @cached_property
+    def _graph(self) -> Hidden:
+        """What each role may not see, over all definitions at once; they are frozen, so it is built once."""
+        try:
+            return Hidden(self.defs.values())
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise SearchError("definition_invalid") from None
+
     def _entity_plan(self, eid: str, role_ids: tuple) -> _Plan | None:
         tool = self.defs.get(f"{eid}.list")
         if eid == INBOX or not isinstance(tool, dict) or tool.get("entity") != eid or tool.get("kind") != "read" \
@@ -159,7 +171,7 @@ class SearchService:
         roles = _caller_roles(tool, role_ids)
         if not roles:
             return None
-        hidden = _hidden(tool, role_ids)
+        hidden = _hidden(tool, role_ids, self._graph)
         if hidden is None:
             raise SearchError("definition_invalid")  # malformed hidden-field metadata: refuse, never search without it
         props = _record_props(tool)
@@ -182,7 +194,14 @@ class SearchService:
         if not isinstance(tool, dict) or tool.get("kind") != "read" or "entity" not in tool \
                 or tool["entity"] is not None or not _caller_roles(tool, role_ids):
             return None
-        return _Plan(INBOX, tool, INBOX_FIELDS)
+        by_role = tool["requires"].get("scopes_by_role")
+        if not isinstance(by_role, dict) or {_scope(by_role.get(r)) for r in _caller_roles(tool, role_ids)} != {Scope("company")}:
+            return None
+        try:
+            hides = any(self._graph.of(role_ids).values())
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise SearchError("definition_invalid") from None
+        return None if hides else _Plan(INBOX, tool, INBOX_FIELDS)
 
     def _plans(self, role_ids: tuple, sources) -> list:
         entities = sorted({d["entity"] for d in self.defs.values()
@@ -211,7 +230,7 @@ class SearchService:
             kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows
                     if r.get("status") == "pending"]  # decided approvals and nested payloads dropped
         else:
-            out = filter_result(plan.tool, role_ids, {"rows": rows})
+            out = filter_result(plan.tool, role_ids, {"rows": rows}, self._graph)
             kept = [] if out == WITHHELD or not isinstance(out, dict) else out.get("rows") or []
         hits = []
         for r in kept:

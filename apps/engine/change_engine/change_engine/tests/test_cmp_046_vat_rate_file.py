@@ -174,8 +174,10 @@ class TestTheRealFile(unittest.TestCase):
                          "amounts, quantities, currency and exchange rate against its original's, earlier notes "
                          "added up. ADR-0179 builds both as strict readings that wait for the accountant's answers. "
                          "Money a debit note charged cannot be given back by any credit note until the accountant "
-                         "answers ADR-0179 question 5. Settle them first (the accountant's answers, and ADR-0179 "
-                         "accepted), then remove this test in that same PR.")
+                         "answers ADR-0179 question 5. Open question Q-1030 must be answered too: a note of a UAE "
+                         "company without a TRN may carry VAT today (ADR-0183 point 7). Settle them first (the "
+                         "accountant's answers, ADR-0179 accepted, and Q-1030), then remove this test in that "
+                         "same PR.")
 
     def test_signed_as_it_stands_the_unverified_label_alone_gives_no_rate(self):
         with tempfile.TemporaryDirectory() as folder:

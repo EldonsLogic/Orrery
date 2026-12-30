@@ -162,7 +162,8 @@ export function DemoGate({ children }: { children: ReactNode }) {
   if (state === 'ready') return children;
   return (
     <main className={styles.loading} data-demo-gate={state}>
-      {state === 'loading' ? <LoadingMark label={t('loading')} /> : null}
+      {state === 'loading' ? <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></> : null}
+      {state === 'error' || state === 'busy' ? <span hidden data-page-state="error" /> : null}
       {state === 'error' ? <Alert tone="danger" title={t('error')} /> : null}
       {state === 'busy' ? (
         <Alert tone="warning" title={t('signIn.error.busy')}>

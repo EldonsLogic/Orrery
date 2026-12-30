@@ -45,7 +45,7 @@ function Blocked({ title, message }: { title: ReactNode; message: 'denied' | 'no
       <header className={styles.screenHead}>
         <h1 className={styles.screenTitle}>{title}</h1>
       </header>
-      <Alert tone="warning">{t(message)}</Alert>
+      <Alert tone="warning"><span hidden data-page-state={message === 'notFound' ? 'not-found' : 'error'} />{t(message)}</Alert>
     </div>
   );
 }

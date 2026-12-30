@@ -53,7 +53,7 @@ export function Denied() {
   return (
     <div className={page.page}>
       <h1 className={page.title}>{t('library.title')}</h1>
-      <Alert tone="warning">{t('denied')}</Alert>
+      <Alert tone="warning"><span hidden data-page-state="error" />{t('denied')}</Alert>
     </div>
   );
 }

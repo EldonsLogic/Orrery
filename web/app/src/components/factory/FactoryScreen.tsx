@@ -75,6 +75,7 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
   if (!allowed) {
     return page(
       <Alert tone="danger" title={t('noAccess.title')}>
+        <span hidden data-page-state="error" />
         {t('noAccess.body')}
       </Alert>,
     );
@@ -82,16 +83,18 @@ export function FactoryScreen({ port = fixturePort }: { port?: FactoryReviewPort
   if (gate !== 'ok') return page(<AuditGate state={gate} />);
 
   const body = () => {
-    if (load === 'loading') return <LoadingMark label={t('loading')} />;
+    if (load === 'loading') return <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>;
     if (!load.ok)
       return (
         <Alert tone="danger" title={t('error.title')}>
+          <span hidden data-page-state="error" />
           <p>{te.has(load.code) ? te(load.code) : te('other')}</p>
           <Button variant="secondary" className={styles.retry} onClick={() => { title.current?.focus(); setLoad('loading'); reload(); }}>
             {t('error.retry')}
           </Button>
         </Alert>
       );
+    if (load.requests.length === 0) return <p role="status">{t('list.none')}</p>;
     const requests = port.sample ? inLanguage(load.requests, locale) : load.requests;
     const counts = countByStatus(requests);
     const rows = filterByStatus(requests, status);

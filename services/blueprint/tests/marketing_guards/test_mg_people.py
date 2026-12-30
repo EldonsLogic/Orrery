@@ -56,6 +56,19 @@ def test_the_rule_on_places_is_the_shared_one():
     assert (guards._inside, guards._readers, guards._reading) == (rights._inside, rights._readers, rights._reading)
 
 
+def test_a_branch_sees_the_people_of_its_warehouses_as_the_tool_calls_do(world):
+    people = [contact("c7", "u_2", "riyadh_store")]
+    assert ids(world.guards.members(person("riyadh"), "vip", people)) == ["c7"]
+    assert ids(world.guards.members(person("jeddah"), "vip", people)) == []
+
+
+@pytest.mark.parametrize("locations", [None, [{"kind": "branch"}], [{"id": "riyadh"}]])
+def test_locations_that_cannot_be_read_open_nothing(world, locations):
+    world.blueprint["locations"] = locations
+    for call in everything(world, person("riyadh"))[:4]:
+        assert refused(*call).code == "MKG-003"
+
+
 @pytest.mark.parametrize("roles", [("riyadh", "jeddah"), ("rep", "marketer"), ("riyadh", "outsider"), ("owner", "picker"), ("owner", "riyadh")])
 def test_roles_with_different_scopes_are_never_added_up(world, roles):
     for call in everything(world, person(*roles)):

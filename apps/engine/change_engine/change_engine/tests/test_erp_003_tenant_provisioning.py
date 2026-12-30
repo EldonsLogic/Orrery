@@ -40,12 +40,14 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from provision_tenant_site import (  # noqa: E402
     DEFAULT_IN_SCOPE_APPS,
     INDEX_SYNC_PY,
+    _COUNT_LINES_NAMING_SITE,
     LEDGER_SETTINGS,
     LOOK_BEFORE_CREATE_PY,
     LEDGER_SETTINGS_PY,
     REGIONAL_SETTINGS_PY,
     SUPPORTED_COUNTRIES,
     ProvisioningError,
+    ProvisioningTimeout,
     TenantConfig,
     TenantProvisioner,
     index_sync_command,
@@ -53,6 +55,7 @@ from provision_tenant_site import (  # noqa: E402
     look_before_create_command,
     main as cli_main,
     regional_settings_command,
+    still_running_check,
 )
 
 LOOK_CLEAR = json.dumps({"site_folder": False, "database": False})  # ERP-022: neither the folder nor the database is there
@@ -1319,7 +1322,8 @@ class TestLookBeforeCreate(unittest.TestCase):
     """ERP-022 (#1052 Low 1): an existing site folder or database may be a live company on a lost or wrong sites folder;
     the script refuses before anything is made, and no message advises removal unless this run made the site."""
 
-    def _cli(self, look=(0, LOOK_CLEAR), fail=None, new_site_raises=False, env=None):
+    def _cli(self, look=(0, LOOK_CLEAR), fail=None, new_site_raises=False, env=None, times_out=None, creds=None,
+             creds_lost=False):
         calls = []
 
         def run(cmd, **_kwargs):
@@ -1331,14 +1335,19 @@ class TestLookBeforeCreate(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, look[0], look[1], "")
             if new_site_raises and "new-site" in " ".join(inner):
                 raise subprocess.TimeoutExpired(cmd, 600)
+            if times_out is not None and times_out in " ".join(inner):
+                raise subprocess.TimeoutExpired(cmd, 600)
             if "list-apps" in inner:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"t-cairo.localhost": ["frappe", *DEFAULT_IN_SCOPE_APPS]}), "")
             failed = fail is not None and fail in " ".join(inner)
             return subprocess.CompletedProcess(cmd, *((1, "", "boom") if failed else _bench_ok(inner)))
         out = StringIO()
+        lost = mock.patch("provision_tenant_site._write_reserved_credentials_file", side_effect=OSError("disk full"))
         with mock.patch("provision_tenant_site.subprocess.run", side_effect=run), \
-                mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root", **(env or {})}), redirect_stdout(out):
-            code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test", "--json"])
+                mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": "root", **(env or {})}), redirect_stdout(out), \
+                (lost if creds_lost else mock.patch.dict({})):
+            code = cli_main(["--tenant-id", "t_cairo", "--country", "EG", "--compose-project", "platform-test", "--json",
+                             *(["--credentials-file", str(creds)] if creds else [])])
         self.assertEqual(code, 1)
         return json.loads(out.getvalue())["error"], calls
 
@@ -1403,6 +1412,124 @@ class TestLookBeforeCreate(unittest.TestCase):
                 json.dump({"db_name": db, "db_password": "dummy-s3cret"}, fh)
             done = subprocess.run([sys.executable, *argv[1:]], cwd=bench, capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, f"{db}\n", ""))
+
+    # Review 6530812409 Low 3: after a later step times out, its program in the container may still be running.
+    STEPS = (("index sync", INDEX_SYNC_PY), ("site config", "set-config"), ("app list", "list-apps"),
+             ("ledger settings", LEDGER_SETTINGS_PY), ("regional settings", REGIONAL_SETTINGS_PY))
+    BRANCHES = ("no file, password given", "no file, password generated", "file kept", "file not written")
+
+    def _after(self, branch, **kwargs):
+        env = {"ADMIN_PASSWORD": "operator-given-pw"} if branch == "no file, password given" else {}
+        if not branch.startswith("file"):
+            return self._cli(env=env, **kwargs)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            return self._cli(env=env, creds=Path(tmp) / "creds.json", creds_lost=branch == "file not written",
+                             **kwargs)[0]
+
+    def test_a_timeout_after_the_site_was_made_asks_to_check_that_it_ended_before_any_advice(self):
+        for (step, marker), branch in [(s, b) for s in self.STEPS for b in self.BRANCHES]:
+            with self.subTest(step=step, branch=branch):
+                error = self._after(branch, times_out=marker)
+                self.assertIn("timed out", error)
+                self.assertIn("a step timed out, and its program in the engine container may still be running", error)
+                check = error.index("check that it has ended")
+                advice = [error.index(w) for w in ("finish it with", "remove the site", "may be removed now") if w in error]
+                self.assertTrue(advice, error)
+                self.assertLess(check, min(advice), error)
+                self.assertIn("run where this script ran (not inside the engine container)", error)
+                command = error.split("must print exactly 0: ", 1)[1].split(" (end of the command). An error", 1)[0]
+                self.assertEqual(command, still_running_check("t-cairo.localhost", "platform-test", "engine"))
+                self.assertIn("label=com.docker.compose.project=platform-test", command)
+                self.assertIn("label=com.docker.compose.service=engine", command)
+                shlex.split(command)
+                self.assertIn("An error, no output or a larger number proves nothing", error)
+
+    def test_a_failure_that_is_no_timeout_keeps_its_text(self):
+        steps = [s for s in self.STEPS if s[1] != "list-apps"]  # the stub always answers the app list
+        for (step, marker), branch in [(s, b) for s in steps for b in self.BRANCHES]:
+            with self.subTest(step=step, branch=branch):
+                error = self._after(branch, fail=marker)
+                self.assertIn("boom", error)
+                self.assertNotIn("timed out", error)
+                self.assertNotIn("check that it has ended", error)
+                self.assertNotIn("docker top", error)
+
+    def test_the_executor_raises_a_timeout_as_its_own_kind_with_the_same_text(self):
+        config = TenantConfig(tenant_id="t_cairo", country="EG")
+        for project in ("platform-test", None):
+            for raised, kind in ((subprocess.TimeoutExpired(["x"], 600), ProvisioningTimeout),
+                                 (OSError("no docker"), ProvisioningError)):
+                with self.subTest(project=project, raised=type(raised).__name__):
+                    provisioner = TenantProvisioner(config=config, compose_project=project)
+                    with mock.patch("provision_tenant_site.subprocess.run", side_effect=raised), \
+                            self.assertRaises(ProvisioningError) as caught:
+                        provisioner._run(["bench", "version"])
+                    self.assertIs(type(caught.exception), kind)
+                    prefix = "Docker Compose execution failed: " if project else "Command execution failed: "
+                    self.assertEqual(str(caught.exception), prefix + str(raised))
+
+    def test_the_check_counts_only_lines_naming_the_site_and_never_shows_them(self):
+        """The printed command, run with a stand-in `docker` and `ps`: 0 when no process names the site, the count
+        when one does (its command line, with a password on it, is not shown), and no output when the list fails."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp)
+            (stub / "docker").write_text(
+                "#!/bin/sh\n"
+                "echo \"$*\" >> \"$STUB_LOG\"\n"
+                "case \"$1\" in\n"
+                "  ps) echo c0ffee ;;\n"
+                "  top) [ \"$2\" = c0ffee ] || { echo 'invalid container' >&2; exit 1; }\n"
+                "       [ -z \"$STUB_FAIL\" ] || { echo 'daemon down' >&2; exit 1; }\n"
+                "       printf 'PID COMMAND\\n%s\\n' \"$STUB_LINES\" ;;\n"
+                "esac\n", encoding="utf-8")
+            (stub / "ps").write_text("#!/bin/sh\necho \"$*\" >> \"$STUB_LOG\"\n"
+                                     "[ -z \"$STUB_FAIL\" ] || exit 1\nprintf 'PID COMMAND\\n%s\\n' \"$STUB_LINES\"\n",
+                                     encoding="utf-8")
+            for name in ("docker", "ps"):
+                os.chmod(stub / name, 0o755)
+            log = stub / "calls.log"
+            setup = "1 bench new-site t-cairo.localhost --db-root-password dummy-s3cret\n2 python -c x t-cairo.localhost"
+            as_printed = [(p, still_running_check("t-cairo.localhost", p, "engine")) for p in ("platform-test", None)]
+            # the run book's form, with the name typed by hand in mixed case: a running step is still counted
+            by_hand = [(p, c.replace("S=t-cairo.localhost", "S=T-Cairo.Localhost")) for p, c in as_printed]
+            self.assertNotEqual(as_printed, by_hand)
+            for project, command in as_printed + by_hand:
+                for lines, failing, printed, code in (("1 gunicorn --bind 0.0.0.0:8000", "", "0\n", 0),
+                                                      (setup, "", "2\n", 0),
+                                                      ("1 python -c x t-other.localhost", "", "0\n", 0),
+                                                      ("", "1", "", 2)):
+                    with self.subTest(command=command, lines=lines, failing=bool(failing)):
+                        done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=60,
+                                              env={"PATH": f"{stub}{os.pathsep}{os.environ['PATH']}",
+                                                   "STUB_LINES": lines, "STUB_FAIL": failing, "STUB_LOG": str(log)})
+                        self.assertEqual((done.stdout, done.returncode), (printed, code), done.stderr)
+                        self.assertNotIn("s3cret", done.stdout + done.stderr)
+            calls = log.read_text(encoding="utf-8")
+            self.assertIn("ps -q --filter label=com.docker.compose.project=platform-test "
+                          "--filter label=com.docker.compose.service=engine", calls)
+            self.assertIn("top c0ffee -ww -eo pid,args", calls)
+            self.assertIn("\n-ww -eo pid,args", "\n" + calls)  # the local form
+        runbook = Path(__file__).resolve().parents[5] / "docs/runbooks/adapter-recovery-required.md"
+        self.assertIn(_COUNT_LINES_NAMING_SITE, runbook.read_text(encoding="utf-8"))  # the same counter in both
+
+    def test_the_local_check_runs_on_the_real_process_list_and_never_counts_itself(self):
+        """Without a compose project the steps run on this computer: the check reads the real `ps`, run through
+        `sh -c` (whose own command line holds the site name too)."""
+        site = f"t-check{os.getpid()}.localhost"
+        command = still_running_check(site, None)
+
+        def count():
+            done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout
+        self.assertEqual(count(), "0\n")
+        step = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", site])
+        try:
+            self.assertEqual(count(), "1\n")
+        finally:
+            step.kill()
+            step.wait(timeout=30)
+        self.assertEqual(count(), "0\n")
 
     def test_the_program_looks_at_the_folder_and_the_database(self):
         """LOOK_BEFORE_CREATE_PY against a stand-in driver: a dangling link counts, names compare without case."""

@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 
 from conftest import CALLER, DEFS, FakeTools, Script, reply
-from runtime import AssistantConfig, CancelToken, Limits, ToolResponse, resolve_allowlist
+from runtime import AssistantConfig, Caller, CancelToken, Limits, ToolResponse, resolve_allowlist
+from toolapi.generate import generate_tool_api
 
 GET = ("sales_order.get", {"id": "SO-1"})
 
@@ -19,6 +21,29 @@ def test_happy_path_data_stays_out_of_instruction_position(env):
     assert "10.00" not in visible and second.tainted
     assert [s.name for s in m.requests[0].tools] == sorted(
         ["sales_order.get", "sales_order.list", "sales_order.update", "purchase_order.cancel", "sales_order.transition"])
+
+
+def test_a_value_made_through_a_link_to_a_hidden_field_never_reaches_the_model(env):
+    """Only the plan as a whole says it: the order has no rule of its own, the credit limit of its customer has one."""
+    path = Path(__file__).resolve().parents[4] / "contracts/examples/blueprint-trading-minimal.json"
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    order, customer = (next(e for e in plan["entities"] if e["id"] == i) for i in ("sales_order", "customer"))
+    name = {"ar": "حقل", "en": "Field"}
+    customer["fields"].append({"id": "ceiling", "type": "money", "labels": name})
+    order["fields"].append({"id": "headroom", "type": "string", "labels": name, "readOnly": True,
+                            "computed": {"function": "sample.made", "inputs": ["customer"]}})
+    for r in plan["roles"]:
+        for p in r["permissions"]:
+            p.pop("hiddenFields", None)
+            if (r["id"], p["entity"]) == ("sales_rep", "customer"):
+                p["hiddenFields"] = ["ceiling"]
+    made = generate_tool_api(plan)
+    assert made.ok, made.errors
+    for who, seen in (("owner", True), ("sales_rep", False)):
+        m = Script(reply("", [GET]), reply("done"))
+        tools = FakeTools({GET[0]: ToolResponse("ok", {"id": "SO-1", "headroom": "sentinel"}, audit_id="a")})
+        env.run(m, tools=tools, defs=made.tools, roles=(who,), caller=Caller("t_acme", "u_1", (who,), "s1"))
+        assert "SO-1" in m.requests[1].data[0].text and ("sentinel" in m.requests[1].data[0].text) is seen, who
 
 
 def test_cap_max_steps(env):

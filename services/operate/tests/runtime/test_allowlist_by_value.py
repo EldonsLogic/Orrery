@@ -54,6 +54,21 @@ def test_the_definitions_of_the_company_stay_as_they_are():
     assert TOOLS == before and set(allow.defs["report.run"]["input_schema"]["properties"]["report_id"]["enum"]) == set(REPORTS)
 
 
+@pytest.mark.parametrize("wants_a_person", [True, False])
+def test_what_the_roles_may_ask_for_and_who_confirms_it_hold_together(wants_a_person):
+    """OPR-004: nothing left to ask for means no tool, whoever would confirm the call; and a tool that wants a person is
+    proposed, with only the values of these roles."""
+    tools = copy.deepcopy(TOOLS)
+    for name in ("report.run", "metric.query"):
+        t = next(t for t in tools if t["name"] == name)
+        t["approval"]["agent_required"] = wants_a_person
+        t["requires"]["roles"] = sorted({*t["requires"]["roles"], "clerk"})  # may use the tool, but no value of it
+    allow = resolve_allowlist(tools, ("accountant",))
+    assert {allow.menu[n].mode for n in ("report.run", "metric.query")} == {"propose" if wants_a_person else "run"}
+    assert shown("report.run", "report_id", ("accountant",), tools) == ["payables_aging", "receivables_aging", "vat_summary"]
+    assert not {"report.run", "metric.query"} & set(resolve_allowlist(tools, ("clerk",)).menu)
+
+
 def broken(change):
     tools = copy.deepcopy(TOOLS)
     change(next(t for t in tools if t["name"] == "report.run"))

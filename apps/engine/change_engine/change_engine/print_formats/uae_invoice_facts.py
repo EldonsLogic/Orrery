@@ -1,7 +1,8 @@
 """The facts of a UAE tax invoice on the Sales Invoice itself (CMP-046 slice 2, ADR-0142).
 
-Six fields state what Art. 59 needs and the engine does not hold; a seventh, hidden, records which
-answers code suggested. This module:
+Six fields state what Art. 59 needs and the engine does not hold, and a seventh whether the sale is
+under the profit margin scheme (ADR-0142 point 7); a hidden field records which answers code
+suggested. This module:
 
 * defines them, and installs them on every site (``install_fields``, from a patch that runs once per
   site at install or migration; run it again with ``run-patch --force`` after a failure);
@@ -9,7 +10,7 @@ answers code suggested. This module:
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
   answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
-  five are asked again when the customer changes or the invoice is an amendment. Who answered is
+  six are asked again when the customer changes or the invoice is an amendment. Who answered is
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
@@ -20,7 +21,8 @@ answers code suggested. This module:
   rate pin says signed, a UAE credit or debit note gets the same VAT account, VAT row and rate checks,
   read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice), and is then
   compared line by line with its original (``uae_note_compare``, ADR-0179, Proposed); the facts of a
-  note (Art. 60) are not asked, and the print still refuses every note.
+  note (Art. 60) are not asked, and the print still refuses every note. When every check passed, the
+  parties are copied onto the invoice for the page (``uae_party_facts``, ADR-0142 point 8).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -38,6 +40,7 @@ from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
 from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
+from . import uae_party_facts as party_facts
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -47,17 +50,26 @@ FLAG_FIELDS = {
     "raised_by_buyer": "custom_uae_raised_by_buyer",
     "agent_supply": "custom_uae_agent_supply",
     "implementing_state_supply": "custom_uae_implementing_state_supply",
+    # ADR-0142 point 7: Executive Regulation Art. 29(7) asks for an invoice without the VAT amount, which
+    # this layout always prints, so ``Yes`` is refused (``PROFIT_MARGIN_UNSUPPORTED``). The wording that
+    # article asks for is still a question for the UAE tax lawyer (ADR-0142 "Still to answer"). Last, so
+    # a record of who answered stored before it keeps its five letters in place (``_sources``).
+    "profit_margin_scheme": "custom_uae_profit_margin_scheme",
 }
+PROFIT_MARGIN_UNSUPPORTED = "uae_profit_margin_scheme_unsupported"
 ANSWER_FIELDS = (BUYER_REGISTERED_FIELD, *FLAG_FIELDS.values())
 ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # Hidden: one letter per answer, in ANSWER_FIELDS order. "c" code suggested the stored value,
-# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-". Read only
+# "p" a person gave or cleared it, "-" nobody answered. A record of one letter fewer was stored before
+# the profit margin answer and reads with "-" for it; anything else reads as all "-". Read only
 # from the stored invoice: the engine (15.131.0) keeps a value a client sends for a read-only field
 # (it resets only fields on a permission level the user lacks), so the value a save carries is
 # never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
-INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
+# Hidden, read only: the parties copied at posting (ADR-0142 point 8, ``uae_party_facts``).
+PARTY_FACTS_FIELD = party_facts.PARTY_FACTS_FIELD
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD, PARTY_FACTS_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
@@ -89,6 +101,8 @@ def field_definitions() -> list[dict[str, Any]]:
             row["fieldtype"] = "Date"
         elif field == SOURCE_FIELD:
             row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        elif field == PARTY_FACTS_FIELD:
+            row.update({"fieldtype": "Long Text", "read_only": 1, "hidden": 1})
         else:
             row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
         if field in HELP_KEYS:
@@ -117,7 +131,14 @@ def install_fields(fm: Any) -> None:
         held = meta.get_field(row["fieldname"])
         if held is None:
             raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} is missing after install")
-        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only"):
+        # create_custom_fields(update=True) writes print_hide and reqd from the row but leaves a property
+        # the row does not name as it was: the ones that change who may set or see an answer, or fill it,
+        # are checked too (#1160 review Low b). A difference on the field itself is corrected there; a
+        # Customize Form change is stored as a Property Setter, which this call never removes, so the
+        # migration stops until that Property Setter is removed.
+        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only", "print_hide",
+                    "reqd", "permlevel", "fetch_from", "depends_on", "read_only_depends_on", "set_only_once",
+                    "ignore_user_permissions"):
             if (getattr(held, key, None) or 0) != (row.get(key) or 0):
                 raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has a different {key}")
         if getattr(held, "default", None) is not None:  # "" too: see field_definitions
@@ -170,7 +191,7 @@ def registered_default(tax_id: Any, billing_in_uae: bool) -> str:
 
 
 def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool) -> dict[str, str]:
-    """The four special cases (ADR-0142 point 1). Every answer in doubt stays blank.
+    """The five special cases (ADR-0142 points 1 and 7). Every answer in doubt stays blank.
 
     * Reverse charge: ``No`` only when the buyer is answered not registered and both the billing
       and the delivery address are in the UAE. Between two UAE registrants it is ordinary trade for
@@ -178,6 +199,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
     * Implementing State: ``No`` only when both addresses are in the UAE (Art. 27(3), Art. 66).
     * Raised by the buyer, agent: ``No``; a Sales Invoice is the supplier's own, and the engine has
       no agent record for a sale.
+    * Profit margin scheme: ``No`` (point 7); a sale under it is the user's to state.
     """
     domestic = billing_in_uae and delivery_in_uae
     return {
@@ -185,6 +207,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
         FLAG_FIELDS["raised_by_buyer"]: "No",
         FLAG_FIELDS["agent_supply"]: "No",
         FLAG_FIELDS["implementing_state_supply"]: "No" if domestic else "",
+        FLAG_FIELDS["profit_margin_scheme"]: "No",
     }
 
 
@@ -210,6 +233,8 @@ def _set(doc: Any, field: str, value: str) -> None:
 def _sources(doc: Any) -> dict[str, str]:
     """The record of the stored invoice ``doc`` (the before-copy), never of the save itself."""
     raw = _raw(doc, SOURCE_FIELD)
+    if len(raw) == len(ANSWER_FIELDS) - 1:  # stored before the profit margin answer (ADR-0142 point 7)
+        raw += _NOBODY
     if len(raw) != len(ANSWER_FIELDS) or set(raw) - {_CODE, _PERSON, _NOBODY}:
         raw = _NOBODY * len(ANSWER_FIELDS)
     return dict(zip(ANSWER_FIELDS, raw))
@@ -221,13 +246,15 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     before = _before(doc)
     # The stored record only; a new invoice has none, and the value the save carries is ignored.
     source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
-    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all five again.
+    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all six again.
     restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
                or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
     tax_id = _get_attr_or_key(doc, "tax_id")
     billing = _address_in_uae(fm, _get_attr_or_key(doc, "customer_address"))
     delivery = _address_in_uae(fm, _get_attr_or_key(doc, "shipping_address_name"))
     for field in ANSWER_FIELDS:  # the buyer's answer first: the reverse-charge default rests on it
+        if not _has_field(doc, field):
+            continue  # not installed yet (its patch has not run): never read or set; its letter stays as stored
         current = _raw(doc, field)
         if restart:
             current, source[field] = "", _NOBODY
@@ -258,8 +285,9 @@ def _before(doc: Any) -> Any:
 
 
 def _keep_stored_source(doc: Any) -> None:
-    """Every save that skips the defaults stores the record it found, never the one it carries."""
-    if _has_fields(doc):
+    """Every save that skips the defaults stores the record it found, never the one it carries; also
+    while another field is not installed yet (#1160 review M1)."""
+    if _has_field(doc, SOURCE_FIELD):
         before = _before(doc)
         _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
 
@@ -297,22 +325,195 @@ def print_blockers(doc: Any) -> list[str]:
     return codes
 
 
+# PR 1186 review M1, M2: what the plain invoice page (``plain_invoice_ae``, card 32) refuses although posting allows
+# it, each in the plain page's own words, never the tax invoice's. One list: the draft of such an invoice is
+# warned of it under the plain invoice's heading (``_warn_if_unprintable``) and the page refuses it
+# (``uae_invoice_routing._plain_refusals``), so the two cannot drift apart. The draft of a note is not warned
+# (notes skip the draft checks for every company, as ``fill_defaults`` did before), nor of what only the
+# finished page shows (the tax invoice's title in a name or an item, amounts that do not agree). A warning, not a refusal at posting:
+# whether posting should refuse such an invoice is a founders' question. A tax row (also one with VAT inside the
+# price) makes the invoice carry VAT, so it never reaches this list.
+_PLAIN_OF_TAX = {"uae_advance_allocated_unsupported": "uae_plain_invoice_advance_unsupported",
+                 "uae_several_deliveries_unsupported": "uae_plain_invoice_deliveries_unsupported"}
+
+
+def _line_discount_too_large(item: Any) -> bool:
+    """The engine's share of an invoice discount on the line is above its quantity x price once rounded to
+    the fils, as the page's amount check rounds it (``document_reconciliation.check_amounts``, half away from
+    zero): 2.5 x 33.33 = 83.325, less a share of 83.33, is -0.01 (PR 1186 review Low 3). The page cannot show
+    such a line adding up. An unreadable number is left to the page, which refuses it."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import round_amount
+
+    raw = _get_attr_or_key(item, "distributed_discount_amount")
+    if raw in (None, ""):
+        return False
+    try:
+        share = _doc_num_to_dec(raw, "distributed_discount_amount")
+        if share <= 0:  # no share of an invoice discount on this line: not this case
+            return False
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return round_amount(qty * rate - share, 2) < 0
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def plain_blockers(doc: Any) -> list[str]:
+    """Catalogue codes of what the plain invoice page refuses on the invoice's own fields (the list above),
+    in the order the page names them. The same tests as the page's: the terms as the page reads them (an empty
+    editor is no terms), the amendment reason, an item discount (``_has_item_discount``), a cash or non-trade
+    discount with an amount (the converter's test), a line whose discount share is above its amount, an
+    advance or several deliveries (``print_blockers``), and a rounded total. Also the profit margin scheme
+    answered Yes, in its own words (posting refuses it for every company)."""
+    from .uae_invoice_routing import _has_item_discount, _nonzero, _plain  # the router imports this module
+
+    codes = []
+    currency = str(_get_attr_or_key(doc, "currency") or "").strip().upper()
+    if currency and currency != "AED":
+        codes.append("uae_plain_invoice_currency_unsupported")
+    if _is_note(doc):
+        codes.append("uae_plain_invoice_note_unsupported")
+    if _raw(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":  # refused at posting too, for every company
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
+    if _plain(_get_attr_or_key(doc, "terms")):
+        codes.append("uae_plain_invoice_terms_unsupported")
+    if _get_attr_or_key(doc, "custom_amendment_reason") or _get_attr_or_key(doc, "reason_for_issuance"):
+        codes.append("uae_plain_invoice_amendment_reason_unsupported")
+    items = _get_attr_or_key(doc, "items") or []
+    if any(_has_item_discount(item) for item in items):
+        codes.append("uae_plain_invoice_item_discount_unsupported")
+    if _get_attr_or_key(doc, "is_cash_or_non_trade_discount") and _nonzero(doc, "discount_amount"):
+        codes.append("uae_plain_invoice_cash_discount_unsupported")
+    if any(_line_discount_too_large(item) for item in items):
+        codes.append("uae_plain_invoice_line_discount_too_large")
+    codes += [_PLAIN_OF_TAX.get(code, code) for code in print_blockers(doc)]  # one added later stays refused
+    if _nonzero(doc, "rounding_adjustment"):
+        codes.append("uae_plain_invoice_rounded_total_unsupported")
+    return codes
+
+
+# Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
+# carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
+# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; it prints as a plain
+# invoice (``uae_invoice_routing``, kind ``plain_invoice_ae``). To be confirmed by a UAE tax adviser before
+# the first real customer (UNVERIFIED reading).
+SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
+
+
+# Card 32: these answered ``Yes`` state a VAT treatment, so they carry VAT for a company without a TRN
+# (the builder's strict reading, #1182 review Low 3, not part of the card; Q-1031 asks the tax adviser).
+# The profit margin scheme is refused for every company (``PROFIT_MARGIN_UNSUPPORTED``).
+_VAT_ANSWERS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply")
+
+
+def _not_nil(value: Any) -> bool:
+    """A stated amount other than 0; an unreadable one counts as stated (``Decimal`` raises)."""
+    return value not in (None, "") and Decimal(str(value).strip()) != 0
+
+
+def carries_vat(doc: Any) -> bool:
+    """False only when nothing on the invoice states VAT, read strictly (card 32): no tax or charge row
+    at all (a freight row too, and a row of nothing), no total of taxes and charges, no tax refund to
+    tourists other than 0 (the engine's own ``tourist_tax_return``, which its UAE VAT return counts as
+    VAT), no key in any line's ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated
+    supply), no zero-rated or exempt mark and no VAT category on a line, and none of ``_VAT_ANSWERS``
+    answered ``Yes``. Anything that cannot be read carries VAT (fail closed). No amount is computed or
+    changed (ADR-0031)."""
+    return vat_mark(doc) is not None
+
+
+def _row_number(row: Any, position: int) -> int:
+    """The row's own number (the engine's ``idx``), else its place in the table, from 1."""
+    idx = _get_attr_or_key(row, "idx")
+    return idx if isinstance(idx, int) and not isinstance(idx, bool) and idx > 0 else position
+
+
+# The words of each mark ``vat_mark`` finds; the ones with a number name a row or a line.
+_MARK_KEYS = {"is_zero_rated": "uae_vat_mark_zero_rated", "is_exempt": "uae_vat_mark_exempt"}
+
+
+def vat_mark(doc: Any) -> tuple[str, int | str | None] | None:
+    """The first mark ``carries_vat`` finds, in its order, as ``(catalogue key, row or line number)``, or
+    ``(key, answer's field)`` for an answer, or ``(key, None)``; None when the invoice carries no VAT
+    (#1182 review Low 2). Something that cannot be read is a mark of its own (fail closed)."""
+    line = None
+    try:
+        for position, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
+            return "uae_vat_mark_tax_row", _row_number(row, position)
+        if _get_attr_or_key(doc, "taxes"):  # a value that is not a list of rows
+            return "uae_vat_mark_tax_row", None
+        if _not_nil(_get_attr_or_key(doc, "total_taxes_and_charges")):
+            return "uae_vat_mark_tax_total", None
+        if _not_nil(_get_attr_or_key(doc, "tourist_tax_return")):
+            return "uae_vat_mark_tourist_refund", None
+        for position, item in enumerate(_get_attr_or_key(doc, "items") or [], start=1):
+            line = _row_number(item, position)
+            if item_tax_map(_get_attr_or_key(item, "item_tax_rate")):
+                return "uae_vat_mark_line_rate", line
+            for mark in ("is_zero_rated", "is_exempt"):
+                if _ticked(_get_attr_or_key(item, mark)):
+                    return _MARK_KEYS[mark], line
+            if any(_raw(item, field) for field in ("custom_vat_category", "vat_category")):
+                return "uae_vat_mark_category", line
+        line = None
+    except Exception:
+        return ("uae_vat_mark_unreadable_line", line) if line is not None else ("uae_vat_mark_unreadable", None)
+    for answer in _VAT_ANSWERS:
+        if _raw(doc, FLAG_FIELDS[answer]) == "Yes":
+            return "uae_vat_mark_yes_to", FLAG_FIELDS[answer]
+    return None
+
+
+def vat_mark_words(doc: Any) -> str:
+    """The refusal's sentence naming the first VAT mark (``vat_mark``) in the catalogue's English words;
+    empty when there is none."""
+    from .document_labels import DOCUMENT_LABELS
+
+    found = vat_mark(doc)
+    if found is None:
+        return ""
+    key, where = found
+    text = DOCUMENT_LABELS[key][1]
+    if isinstance(where, int):
+        text += " " + str(where)
+    elif isinstance(where, str):
+        text += " " + DOCUMENT_LABELS[LABEL_KEYS[where]][1]
+    return DOCUMENT_LABELS["uae_vat_mark_found"][1] + " " + text + "."
+
+
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting); and, in the
-    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
-    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
+    posted but its UAE print would be refused for good (the fields lock after posting). In the same
+    message, the supplier and buyer details and the rounding setting that posting refuses
+    (``party_facts.print_refusals``; the partner's answer of 2026-12-29 on #1161 review M1), under
+    their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
+    ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
-    try:
-        codes: list[str] | None = print_blockers(doc)
+    try:  # card 32: a company without a TRN and an invoice without VAT print the plain page (PR 1186 review M2)
+        plain = party_facts.plain_sale(fm, doc)
+    except Exception:  # never stops a save; the print refuses in its own words
+        plain = False
+    try:  # the plain page's list, under its own heading, or the tax invoice's
+        codes: list[str] | None = plain_blockers(doc) if plain else print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
+    try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
+        parties: list[str] | None = party_facts.print_refusals(fm, doc)
+    except Exception:  # never stops a save; posting checks again
+        parties = None
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
-    head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
-    warn(fm, head + rate_codes)  # one message per save
+    # The list of what stops posting comes last, under its own heading; beside it the print blockers do
+    # not say that the invoice can be posted.
+    lead = (("uae_plain_invoice_will_not_print" if parties else "uae_plain_invoice_posts_but_will_not_print")
+            if plain else "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print")
+    head = [lead, *(codes or [])] if codes or codes is None else []
+    stops = ["uae_invoice_will_not_post", *parties] if parties else []
+    failed = ["uae_invoice_checks_not_run"] if parties is None else []
+    warn(fm, head + rate_codes + failed + stops)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -331,13 +532,19 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus in (0, 1) and _has_field(doc, PARTY_FACTS_FIELD):
+        party_facts.clear(doc)  # any company: only the posting check writes the copy (ADR-0142 point 8)
     # The Company is read with the system's rights on purpose: an unreadable one would read as not
     # in the UAE, and the checks would then be skipped (fail open).
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         _keep_stored_source(doc)
         return
-    if not _has_fields(doc):
-        return  # refused at posting
+    if not _has_field(doc, SOURCE_FIELD):
+        # No column for the record of who answered (the first patch not run, or failed half way): a
+        # suggestion would later read as a person's answer, so nothing is filled. Refused at posting.
+        return
+    # Also while an answer field is not installed yet (a later patch not run): the installed answers
+    # are handled as always and the record keeps who gave them (#1160 review M1); posting is refused.
     _apply_defaults(fm, doc, fill=docstatus == 0)
     if docstatus == 0:
         _warn_if_late(fm, doc)
@@ -345,10 +552,12 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
 
 
 def _has_fields(doc: Any) -> bool:
+    return all(_has_field(doc, field) for field in INSTALLED_FIELDS)
+
+
+def _has_field(doc: Any, field: str) -> bool:
     meta = getattr(doc, "meta", None)
-    if meta is None:
-        return isinstance(doc, dict) and all(field in doc for field in INSTALLED_FIELDS)
-    return all(meta.has_field(field) for field in INSTALLED_FIELDS)
+    return isinstance(doc, dict) and field in doc if meta is None else bool(meta.has_field(field))
 
 
 def _as_date(value: Any) -> date | None:
@@ -367,7 +576,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
     when unknown. Only a customer abroad (a stated country other than ``AE``) may be
     answered ``No`` with a VAT number on file; the page does not print that number as a TRN. A
     missing billing address, or one without a country, is not abroad: posting is refused and the
-    message asks for the address (ADR-0142 point 1)."""
+    message asks for the address (ADR-0142 point 1). A sale stated as under the profit margin scheme
+    is refused (point 7), here too: the stricter reading, as the fields lock after posting."""
     if not _has_fields(doc):
         return ["uae_invoice_facts_not_installed"]
     codes = []
@@ -391,6 +601,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
         codes.append("uae_buyer_country_needed")
     if missing_special_cases(doc):
         codes.append("uae_special_cases_missing")
+    if _answer(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
     return codes
 
 
@@ -554,7 +766,8 @@ def _on_supply_day(doc: Any, day: date) -> Any:
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``before_submit`` hook: refuse posting with every reason. Nothing is filled here. A note:
+    """``before_submit`` hook: refuse posting with every reason; the party details and the rounding
+    setting only once the rest passes (``copy_at_posting``). Nothing is filled here. A note:
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
@@ -580,6 +793,9 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     codes += rate_codes
     if codes:
         _refuse(fm, doc, codes, typed)
+    # Last, once nothing else refuses: the parties, read with the posting user's own rights (ADR-0142
+    # point 8), refused with every reason the page would refuse them for (the partner's answer of 2026-12-29).
+    party_facts.copy_at_posting(fm, doc, lambda refused: _refuse(fm, doc, refused, ([], [], [])))
     _warn_if_late(fm, doc)
 
 
@@ -601,6 +817,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
             elif code == CHARGE_EXCEEDS and accounts:
                 text += " " + ", ".join(accounts)
+            elif code == SUPPLIER_TRN_NEEDED and (mark := vat_mark_words(doc)):  # #1182 review Low 2
+                text += " " + mark
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
@@ -608,7 +826,9 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",
+           "carries_vat", "INSTALLED_FIELDS", "plain_blockers", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
+           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

@@ -37,13 +37,15 @@ export function TryPlanPage({ services }: { services: LiveServices }) {
   if (state.status === 'review') {
     return state.view.state?.value === 'approved'
       ? <div className={styles.route}><TryPlan services={services} page /></div>
-      : titled(<Alert tone="info">{t('try.first')} <Link href="/approval/">{td('chat.next.approval')}</Link></Alert>);
+      : titled(<Alert tone="info"><span hidden data-page-state="error" />{t('try.first')} <Link href="/approval/">{td('chat.next.approval')}</Link></Alert>);
   }
-  if (state.status === 'loading') return titled(<Alert tone="info">{tb('loading')}</Alert>);
-  if (state.status === 'incomplete') return titled(<Alert tone="info">{tb('incomplete')} <Link href="/chat/">{tb('toChat')}</Link></Alert>);
+  if (state.status === 'loading') return titled(<Alert tone="info"><span hidden data-page-state="loading" />{tb('loading')}</Alert>);
+  if (state.status === 'incomplete') return titled(<Alert tone="info"><span hidden data-page-state="error" />{tb('incomplete')} <Link href="/chat/">{tb('toChat')}</Link></Alert>);
   return titled(
     <Alert tone="danger">
-      {online ? td('error') : state.status === 'expired' ? t('live.expired') : tb('error')} {online ? <Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{td('retry')}</Button> : null}
+      <span hidden data-page-state="error" />
+      {online ? td('error') : state.status === 'expired' ? t('live.expired') : tb('error')}
+      {online ? <div className={styles.retry}><Button variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>{td('retry')}</Button></div> : null}
     </Alert>,
   );
 }

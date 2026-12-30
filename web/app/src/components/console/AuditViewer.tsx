@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Badge, Select, Table } from '../../ui';
 import { actorOf, buildAuditView, distinct } from '../../console/audit';
@@ -26,7 +26,17 @@ export function AuditViewer() {
   const [action, setAction] = useState('');
   const gate = useViewAudit('audit');
   if (session.status !== 'ready') return null;
-  if (gate !== 'ok') return <AuditGate state={gate} />;
+  // The title stays while the view is not recorded, so the page always says where the person is.
+  const page = (content: ReactNode) => (
+    <section className={styles.page} aria-labelledby="audit-h">
+      <header className={styles.head}>
+        <h1 id="audit-h">{t('title')}</h1>
+        <p className={styles.intro}>{t('intro')}</p>
+      </header>
+      {content}
+    </section>
+  );
+  if (gate !== 'ok') return page(<AuditGate state={gate} />);
 
   const visible = buildAuditView(data.audit, session.roles, session.staffId);
   const rows = buildAuditView(data.audit, session.roles, session.staffId, { tenant, actor, action }, data.grants);
@@ -39,12 +49,8 @@ export function AuditViewer() {
   const actionLabel = (code: string) =>
     LABELLED.has(code) ? t(`actions.${code.replace('.', '_')}`) : t('actions.unknown', { code });
   const tenantName = (id: string) => data.tenants.find((x) => x.tenantId === id)?.name ?? id;
-  return (
-    <section className={styles.page} aria-labelledby="audit-h">
-      <header className={styles.head}>
-        <h1 id="audit-h">{t('title')}</h1>
-        <p className={styles.intro}>{t('intro')}</p>
-      </header>
+  return page(
+    <>
       <div className={styles.filters}>
         <Select label={t('tenant')} value={tenant} onChange={(e) => setTenant(e.target.value)}>
           <option value="">{t('any')}</option>
@@ -76,6 +82,6 @@ export function AuditViewer() {
           ]}
         />
       </div>
-    </section>
+    </>,
   );
 }

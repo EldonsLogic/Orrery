@@ -288,6 +288,8 @@ export function ReminderCard({ heading: Heading = 'h2' }: { heading?: 'h1' | 'h2
         <p className={styles.intro}>{t('intro')}</p>
         <p className={styles.intro}>{t('madeUp')}</p>
       </header>
+      {/* As a page of its own it says when it stands in for its content (QA-014); on the home page it is one card among others. */}
+      {Heading === 'h1' && state.kind !== 'ready' ? <span hidden data-page-state={state.kind === 'loading' ? 'loading' : state.kind === 'signedOut' ? 'signed-out' : 'error'} /> : null}
       {body()}
       <VisuallyHidden role="status">{said()}</VisuallyHidden>
     </section>

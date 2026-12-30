@@ -146,6 +146,7 @@ function LivePage({ create, notice, after }: { create: () => ReportsPort; notice
       <section className={styles.page} aria-labelledby="reports-title">
         <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
         <Alert tone="danger" title={t('errors.title')}>
+          <span hidden data-page-state="error" />
           <p>{t('errors.denied')}</p>
         </Alert>
       </section>

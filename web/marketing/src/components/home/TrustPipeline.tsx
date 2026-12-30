@@ -11,9 +11,9 @@ const ICONS = [FileText, Lock, UserCheck, ScrollText];
 export function TrustPipeline() {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
-  const { tick } = useLoop(ref, 1600, 5);
+  const { tick } = useLoop(ref, 1600, 5, true); // once, then it stands still (WCAG 2.2.2)
   const reduced = useReduced();
-  const stage = reduced ? 4 : tick; // 0..3 active stage, 4 = all done (pause before the loop)
+  const stage = reduced ? 4 : tick; // 0..3 active stage, 4 = all done
   return (
     <div ref={ref} className="h-pipeline" data-stage={stage} aria-hidden="true">
       <span className="h-caption">{t('pipe.title')}</span>

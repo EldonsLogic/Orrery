@@ -173,17 +173,14 @@ def test_an_action_names_its_people_and_its_moves():
     assert say["Supplier"]["Change bank details"]["assistant"] == say["The whole company"]["Decide an approval"]["assistant"] == "never"
 
 
-KNOWN_DIFFERENCE = "approval.agent_required"   # the page follows the contract; the chat runtime does not read this field yet (OPR-004)
-
-
 @pytest.mark.parametrize("name", PLANS)
 def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
-    """Every action of the page against the runtime's own list and its own word on a call. The one difference is named."""
+    """Every action of the page against the runtime's own list and its own word on a call."""
     bp = PLANS[name]
     made = make_tools(bp)["tools"]
     allow = resolve_allowlist(made, [r["id"] for r in bp["roles"]])
     types = {e["id"]: e["labels"]["en"] for e in bp["entities"]} | {None: "The whole company"}
-    expected, unread = Counter(), 0
+    expected = Counter()
     for t in made:
         calls = [{"transition_id": m["id"]} for m in t.get("transitions", [])] or [{}]
         kinds = {allow.classify(t["name"], args, False).kind for args in calls}
@@ -194,10 +191,6 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
             state = "reads"
         elif "propose" in kinds:
             state = "asks"
-        elif t["approval"]["agent_required"]:
-            state, unread = "asks", unread + 1   # KNOWN_DIFFERENCE
-            # the chat runtime asks for these only after it has read a record or a document
-            assert {allow.classify(t["name"], args, True).kind for args in calls} == {"propose"}, t["name"]
         else:
             state = "does"
         expected[types[t["entity"]], int(t["risk_class"][1]), state] += 1
@@ -207,7 +200,6 @@ def test_the_assistant_is_given_no_more_than_the_chat_runtime_allows(name):
     # the page marks every action that needs a yes, also where the chat would propose one: the call service runs none of them
     assert Counter((t["label"]["en"], a["level"]) for t in out["types"] for a in t["actions"] if a["notAsked"]) == Counter(
         {(kind, level): n for (kind, level, state), n in expected.items() if state == "asks"})
-    assert unread, f"the runtime now reads {KNOWN_DIFFERENCE}: take the exception out of this test"
 
 
 @pytest.mark.parametrize("name", PLANS)

@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import re
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -364,3 +365,10 @@ def test_the_chat_and_the_plan_have_one_rule_for_the_length_of_a_number(country,
         else:
             with pytest.raises(InstantiationError, match=f"{digits} digits"):
                 instantiate(TEMPLATE, {**answers, key: number})
+
+
+def test_every_arabic_text_of_the_questions_speaks_to_one_person():
+    """As the rest of the chat does: «شركتك» and «هل تصدر», where the plural would be «شركتكم» and «هل تصدرون»."""
+    texts = [v for path, v in walk(json.loads(QUESTIONS.read_text(encoding="utf-8"))) if path.endswith("/ar")]
+    assert len(texts) > 100
+    assert [t for t in texts if re.search(r"\b(?:\w{2,}كم|ت\w+ون|\w+وا)\b", t)] == []

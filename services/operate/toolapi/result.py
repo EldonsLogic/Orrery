@@ -5,7 +5,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-SET_VERSION = "0.2.0"  # 0.2.0 adds `manifests` (ADR-0037)
+SET_VERSION = "0.3.0"  # 0.2.0 adds `manifests` (ADR-0037); 0.3.0 field rules for rows inside a record (ADR-0153)
 
 
 @dataclass(frozen=True)

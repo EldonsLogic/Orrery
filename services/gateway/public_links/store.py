@@ -42,6 +42,10 @@ class PublicLinksUnavailable(Exception):
     """No answer that can be relied on. The page must show its 503, never `ok` and never `unknown`."""
 
 
+class LoginHasTooManyRights(Exception):
+    """Never leaves this module; its name is in the log line, so the cause can be seen."""
+
+
 def _hash(nonce: str) -> bytes:
     """The nonce itself never leaves this process."""
     return hashlib.sha256(nonce.encode()).digest()
@@ -59,7 +63,8 @@ class PostgresLinkStore:
         self._lock, self._loop, self._pid, self._closed = threading.Lock(), None, 0, False
 
     def claim_request(self, request_id: str, key_id: str) -> bool:
-        """True once per request id. The functions below refuse an id that was not claimed first."""
+        """True once per request id. At False the caller must refuse the call. The functions below refuse an id that was
+        not claimed, or that already served another operation or link."""
         return self._call("claim_request", request_id, key_id)["claim_request"]
 
     def note_refusal(self, request_id: str, action: str, reason: str, ref: str | None = None) -> None:
@@ -134,7 +139,7 @@ class PostgresLinkStore:
             "synchronous_commit": "on", "default_transaction_isolation": "read committed"})
         try:
             if await conn.fetchval(_TOO_MUCH, list(FUNCTIONS)) is not False:
-                raise PublicLinksUnavailable("the login may do more than run the functions")
+                raise LoginHasTooManyRights("the login may do more than run the functions")
         except BaseException:
             conn.terminate()
             raise

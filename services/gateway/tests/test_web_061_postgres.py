@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -21,8 +22,9 @@ from gateway.public_links import PostgresLinkStore, PublicLinksUnavailable  # no
 from gateway.public_links.store import FUNCTIONS  # noqa: E402
 
 MIGRATION = Path(__file__).resolve().parents[1] / "public_links" / "migrations" / "0001_public_links.sql"
-TABLES = ("store_region", "link", "document_revision", "document", "acceptance", "opt_out", "storefront",
+TABLES = ("store_region", "link", "issued", "document_revision", "document", "acceptance", "opt_out", "storefront",
           "seen_request", "audit")
+LAST_AUDIT = "SELECT * FROM gateway_public.audit ORDER BY id DESC LIMIT 1"
 N1, N2 = "nonceAAAAAA1", "nonceBBBBBB2"
 AT = datetime(2030, 1, 1, tzinfo=timezone.utc)
 TARGET = {"pay": "INV-1", "unsubscribe": "CON-1", "accept": "DOC-1"}
@@ -108,6 +110,7 @@ class PgCase(unittest.TestCase):
         DB.admin("SET session_replication_role = replica; TRUNCATE "
                  + ", ".join(f"gateway_public.{t}" for t in TABLES if t != "store_region"), script=True)
         self.store = self.open()
+        self.numbers: dict[str, str] = {}  # the link number each ref was issued with
 
     def open(self, **kw) -> PostgresLinkStore:
         """A store with connections of its own: one gateway process."""
@@ -127,7 +130,8 @@ class PgCase(unittest.TestCase):
     def shop(self, slug="shop", store=None) -> str:
         return (store or self.store).storefront(self.claimed(store), slug)
 
-    def status(self, operation, ref, nonce=N1, store=None, **more) -> str:
+    def status(self, operation, ref, nonce=None, store=None, **more) -> str:
+        nonce = nonce or self.numbers.get(ref, N1)
         if operation == "accept-document":
             return self.show(ref, store)[0]
         if operation == "accept":
@@ -135,7 +139,15 @@ class PgCase(unittest.TestCase):
         return getattr(store or self.store, operation)(self.claimed(store), ref, nonce, **more)
 
     def link(self, tenant, kind, target, life=timedelta(days=1)) -> str:
-        return DB.issuer("issue_link", "u_1", tenant, kind, target, datetime.now(timezone.utc) + life)[0][0]
+        end = None if kind == "unsubscribe" else datetime.now(timezone.utc) + life
+        ref, nonce = DB.issuer("issue_link", "u_1", tenant, kind, target, end)[0]
+        self.numbers[ref] = nonce
+        return ref
+
+    def also_issued(self, ref, *nonces) -> None:
+        """More links with the same ref, which the port contract allows and `issue_link` never makes."""
+        for nonce in nonces:
+            DB.admin("INSERT INTO gateway_public.issued VALUES ($1, $2)", ref, hashlib.sha256(nonce.encode()).digest())
 
     def document(self, tenant="t_a", document="DOC-1", version="rev-1", title="Synthetic terms") -> None:
         DB.issuer("publish_document", "u_1", tenant, document, version, title)
@@ -149,14 +161,14 @@ class PgCase(unittest.TestCase):
         counts = "SELECT (SELECT count(*) FROM gateway_public.acceptance) + (SELECT count(*) FROM gateway_public.opt_out)"
         self.assertEqual(DB.one(counts), 0)
 
-    def at_once(self, calls) -> list:
-        """Runs the calls, each on a store of its own, and lets none pass the link until all of them wait for it."""
+    def at_once(self, calls, held="SELECT FROM gateway_public.link FOR UPDATE") -> list:
+        """Runs the calls, each on a store of its own, and lets none pass `held` until all of them wait for it."""
         stores = [self.open() for _ in calls]
 
         async def hold():
             conn = await DB.connect()
             try:
-                await conn.execute("BEGIN; SELECT FROM gateway_public.link FOR UPDATE")
+                await conn.execute(f"BEGIN; {held}")
                 with ThreadPoolExecutor(len(calls)) as pool:
                     running = [pool.submit(call, store) for call, store in zip(calls, stores)]
                     end = time.monotonic() + 8
@@ -198,8 +210,12 @@ class RightsTests(PgCase):
                            (f"ALTER ROLE {user} CREATEROLE", f"ALTER ROLE {user} NOCREATEROLE")):
             DB.admin(give, script=True)
             try:
-                with self.assertRaises(PublicLinksUnavailable):
+                logging.disable(logging.NOTSET)
+                with self.assertLogs("gateway.public_links.store", "WARNING") as log, \
+                        self.assertRaises(PublicLinksUnavailable):
                     self.status("unsubscribe", ref, store=self.open())
+                self.assertEqual([r.getMessage() for r in log.records], [
+                    "public link store call failed: call=claim_request error=LoginHasTooManyRights/None"])
             finally:
                 DB.admin(take, script=True)
         self.assertEqual(self.status("unsubscribe", ref, store=self.open()), "ok")
@@ -254,7 +270,7 @@ class TwoCompanyTests(PgCase):
         self.assertIs(DB.issuer("revoke_link", "u_1", "t_b", a["unsubscribe"])[0][0], False)
         self.assertEqual(self.status("unsubscribe", a["unsubscribe"]), "ok")
         self.assertIs(DB.issuer("revoke_link", "u_1", "t_a", a["unsubscribe"])[0][0], True)
-        self.assertEqual([self.status("unsubscribe", r["unsubscribe"], N2) for r in (a, b)], ["unknown", "ok"])
+        self.assertEqual([self.status("unsubscribe", r["unsubscribe"]) for r in (a, b)], ["unknown", "ok"])
 
     def test_a_shop_address_belongs_to_one_company_also_after_it_is_taken_down(self):
         def put(tenant, live):
@@ -265,8 +281,9 @@ class TwoCompanyTests(PgCase):
 
     def test_a_record_cannot_name_another_company_than_its_link(self):
         ref = self.each_kind("t_a")["unsubscribe"]
-        with self.assertRaisesRegex(Exception, "foreign key"):
-            DB.admin("INSERT INTO gateway_public.opt_out VALUES ($1, $2, 't_b', 'CON-1', now(), now())", ref, bytes(32))
+        with self.assertRaisesRegex(Exception, "opt_out_ref_tenant_id_contact_id_fkey"):
+            DB.admin("INSERT INTO gateway_public.opt_out VALUES ($1, $2, 't_b', 'CON-1', now(), now())", ref,
+                     hashlib.sha256(self.numbers[ref].encode()).digest())
 
 
 class ReplayTests(PgCase):
@@ -297,12 +314,13 @@ class ReplayTests(PgCase):
     def test_no_call_works_with_a_request_id_that_was_not_claimed(self):
         ref = self.each_kind()["unsubscribe"]
         with self.assertRaises(PublicLinksUnavailable):
-            self.store.unsubscribe(secrets.token_urlsafe(16), ref, N1)
+            self.store.unsubscribe(secrets.token_urlsafe(16), ref, self.numbers[ref])
         self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.opt_out"), 0)
 
     def test_single_use_is_keyed_on_ref_and_nonce_and_an_acceptance_starts_things_once_per_version(self):
         first = self.each_kind()["accept"]
         second = self.link("t_a", "accept", "DOC-1")
+        self.also_issued(first, N1, N2, "nonceCCCCCC3")
         self.assertEqual(self.status("accept", second), "ok")
         got = self.at_once([lambda store, n=n: self.status("accept", first, n, store) for n in (N1, N2)])
         self.assertEqual(got, ["ok", "ok"])
@@ -311,10 +329,54 @@ class ReplayTests(PgCase):
                          "ok")
         rows = [r for r in DB.issuer("acceptances_of", "t_a", "DOC-1") if r["ref"] == first]
         self.assertEqual([r["version"] for r in rows], ["rev-1", "rev-1", "rev-2"])
-        self.assertEqual([r["starts"] for r in rows], [True, False, True])
+        self.assertEqual([r["starts"] for r in rows], [False, False, True])  # the second link has the start of rev-1
         self.assertEqual([(r["locale"], r["link_kid"]) for r in rows], [("ar", "a1"), ("ar", "a1"), ("en", None)])
         self.assertEqual({r["page_at"] for r in rows}, {AT})
         self.assertLess(rows[0]["at"], datetime.now(timezone.utc) + timedelta(hours=1))
+
+    def test_two_links_for_one_document_accepted_at_the_same_moment_start_things_once(self):
+        """Eldon on Q-844: every acceptance is kept, and what an acceptance starts runs once per document version."""
+        self.document()
+        self.document("t_b")
+        links = [self.link("t_a", "accept", "DOC-1") for _ in range(2)]
+        # Both have decided whether they are the first before either row is there, unless one waits for the other.
+        DB.admin("""CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+                    $$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$;
+                    CREATE TRIGGER slow BEFORE INSERT ON gateway_public.acceptance
+                    FOR EACH ROW EXECUTE FUNCTION public.slow()""", script=True)
+        try:
+            for held in ("link", "document"):
+                with self.subTest(held=held):
+                    DB.admin("SET session_replication_role = replica; TRUNCATE gateway_public.acceptance", script=True)
+                    got = self.at_once([lambda store, r=r: self.status("accept", r, store=store) for r in links],
+                                       f"SELECT FROM gateway_public.{held} FOR UPDATE")
+                    self.assertEqual(got, ["ok", "ok"])
+                    rows = DB.issuer("acceptances_of", "t_a", "DOC-1")
+                    self.assertEqual({r["ref"] for r in rows}, set(links))
+                    self.assertEqual(sorted(r["starts"] for r in rows), [False, True])
+        finally:
+            DB.admin("DROP TRIGGER slow ON gateway_public.acceptance; DROP FUNCTION public.slow", script=True)
+        DB.issuer("revoke_link", "u_1", "t_a", links[0])
+        self.assertEqual(self.status("accept", self.link("t_a", "accept", "DOC-1")), "ok")
+        self.assertEqual([r["starts"] for r in DB.issuer("acceptances_of", "t_a", "DOC-1")].count(True), 1)
+        self.assertEqual(self.status("accept", self.link("t_b", "accept", "DOC-1")), "ok")  # another company's own
+        self.assertEqual([r["starts"] for r in DB.issuer("acceptances_of", "t_b", "DOC-1")], [True])
+
+    def test_an_acceptance_waits_for_a_new_version_that_is_being_published(self):
+        ref = self.each_kind()["accept"]
+        publish = "SELECT gateway_public.publish_document('r1', 'u_1', 't_a', 'DOC-1', 'rev-2', 'New terms')"
+        self.assertEqual(self.at_once([lambda store: self.status("accept", ref, store=store)], publish), ["stale"])
+        self.assertEqual(DB.issuer("acceptances_of", "t_a", "DOC-1"), [])
+
+    def test_a_request_id_serves_one_operation_on_one_link(self):
+        refs, rid = self.each_kind(), self.claimed()
+        self.assertEqual(self.store.accept_document(rid, refs["accept"])["status"], "ok")
+        for call in (lambda: self.store.accept_document(rid, self.link("t_a", "accept", "DOC-1")),
+                     lambda: self.store.unsubscribe(rid, refs["unsubscribe"], self.numbers[refs["unsubscribe"]]),
+                     lambda: self.store.storefront(rid, "shop")):
+            with self.assertRaises(PublicLinksUnavailable):
+                call()
+        self.assert_nothing_recorded()
 
     def test_a_stale_version_records_nothing_and_leaves_the_link_usable(self):
         ref = self.each_kind()["accept"]
@@ -330,6 +392,86 @@ class ReplayTests(PgCase):
         before = DB.issuer("opted_out_at", "t_a", "CON-1")[0][0]
         self.assertEqual(self.status("unsubscribe", ref), "used")
         self.assertGreater(DB.issuer("opted_out_at", "t_a", "CON-1")[0][0], before)
+
+
+class IssuedTests(PgCase):
+    """ADR-0189, Eldon's choice (b): the gateway checks a link against its own list of issued links."""
+
+    def test_a_link_number_that_was_not_issued_for_this_link_is_refused(self):
+        refs = self.each_kind()
+        others = {op: self.link("t_a", op, TARGET[op]) for op in ("unsubscribe", "accept")}  # same contact and document
+        for operation in ("unsubscribe", "accept"):
+            ref, crossed = refs[operation], "accept" if operation == "unsubscribe" else "unsubscribe"
+            wrong = {"never issued": N1, "of another link": self.numbers[others[operation]],
+                     "of another purpose": self.numbers[refs[crossed]]}
+            for name, nonce in wrong.items():
+                with self.subTest(operation=operation, number=name):
+                    self.assertEqual(self.status(operation, ref, nonce), "unknown")
+                    row = DB.admin(LAST_AUDIT)[0]
+                    self.assertEqual((row["status"], row["reason"], row["ref"], row["tenant_id"], row["nonce_hash"]),
+                                     ("unknown", "not_issued", ref, "t_a", hashlib.sha256(nonce.encode()).digest()))
+        self.assert_nothing_recorded()
+        self.assertEqual({op: self.status(op, ref) for op, ref in refs.items()}, dict.fromkeys(refs, "ok"))
+
+    def test_five_guesses_and_the_real_number_at_once_record_the_real_one_only(self):
+        ref = self.each_kind()["accept"]
+        numbers = [f"nonceGUESS0{n}" for n in range(5)] + [self.numbers[ref]]
+        got = self.at_once([lambda store, n=n: self.status("accept", ref, n, store) for n in numbers])
+        self.assertEqual(got, ["unknown"] * 5 + ["ok"])
+        self.assertEqual(len(DB.issuer("acceptances_of", "t_a", "DOC-1")), 1)
+
+    def test_the_database_itself_refuses_a_record_for_a_number_that_was_not_issued(self):
+        refs = self.each_kind()
+        for table, sql in (
+                ("opt_out", "INSERT INTO gateway_public.opt_out VALUES ($1, $2, 't_a', 'CON-1', now(), now())"),
+                ("acceptance", "INSERT INTO gateway_public.acceptance VALUES ($1, $2, 't_a', 'DOC-1', 'rev-1', 'ar', "
+                               "NULL, now(), now(), true)")):
+            with self.assertRaisesRegex(Exception, f"{table}_ref_nonce_hash_fkey"):
+                DB.admin(sql, refs["unsubscribe" if table == "opt_out" else "accept"], bytes(32))
+
+    def test_a_link_number_fits_the_page_and_is_new_every_time(self):
+        self.each_kind()
+        self.each_kind("t_b")
+        self.assertEqual(len(set(self.numbers.values())), len(self.numbers))
+        for ref, nonce in self.numbers.items():
+            self.assertRegex(ref, r"\A[A-Za-z0-9_-]{43}\Z")
+            self.assertRegex(nonce, r"\A[A-Za-z0-9_-]{12}\Z")
+
+    def test_an_unsubscribe_link_outlives_the_pages_ten_years_and_no_one_can_shorten_it(self):
+        ref = self.link("t_a", "unsubscribe", "CON-1")
+        self.assertGreater(DB.one("SELECT expires_at - now() FROM gateway_public.link WHERE ref = $1", ref),
+                           timedelta(days=3650))
+        soon = datetime.now(timezone.utc) + timedelta(seconds=1)
+        for kind, end in (("unsubscribe", soon), ("pay", None), ("accept", None)):
+            with self.subTest(kind=kind), self.assertRaisesRegex(Exception, "bad life"):
+                DB.issuer("issue_link", "u_1", "t_a", kind, TARGET[kind], end)
+
+
+class AuditTests(PgCase):
+    def test_a_row_names_the_text_or_the_shop_address_that_was_changed_or_asked_for(self):
+        def last() -> tuple:
+            row = DB.admin(LAST_AUDIT)[0]
+            return tuple(row[c] for c in ("action", "status", "actor", "tenant_id", "subject", "version", "live"))
+        self.document(version="rev-7")
+        self.assertEqual(last(), ("publish-document", "ok", "u_1", "t_a", "DOC-1", "rev-7", None))
+        for tenant, live, status in (("t_a", True, "ok"), ("t_b", True, "refused"), ("t_a", False, "ok")):
+            DB.issuer("set_storefront", "u_2", tenant, "shop", live)
+            self.assertEqual(last(), ("set-storefront", status, "u_2", tenant, "shop", None, live))
+        self.shop("shop")
+        self.assertEqual(last(), ("storefront", "unknown", None, None, "shop", None, None))
+
+    def test_nothing_of_a_wrong_shape_or_length_gets_into_a_row(self):
+        for call in (lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "r" * 100_000),
+                     lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "ref with a space"),
+                     lambda: self.store.note_refusal(self.claimed(), "a" * 65, "bad_request"),
+                     lambda: self.store.note_refusal(self.claimed(), "accept", "b" * 65),
+                     lambda: self.show("r" * 65), lambda: self.shop("s" * 65), lambda: self.shop("a shop")):
+            with self.assertRaises(PublicLinksUnavailable):
+                call()
+        for actor, ref in (("u_1", "r" * 65), ("u" * 201, "ref_never_made")):
+            with self.assertRaisesRegex(Exception, "audit"):
+                DB.issuer("revoke_link", actor, "t_a", ref)
+        self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.audit"), 0)
 
 
 class RefusalTests(PgCase):
@@ -348,7 +490,7 @@ class RefusalTests(PgCase):
                 with self.subTest(operation=operation, reason=reason):
                     answer = self.show(bad) if operation == "accept-document" else self.status(operation, bad)
                     self.assertIn(answer, ("unknown", ("unknown", None, None)))
-                    row = DB.admin("SELECT * FROM gateway_public.audit ORDER BY id DESC LIMIT 1")[0]
+                    row = DB.admin(LAST_AUDIT)[0]
                     self.assertEqual((row["action"], row["status"], row["reason"], row["ref"], row["key_id"]),
                                      (operation, "unknown", reason, bad, "g1"))
                     self.assertEqual(row["tenant_id"], None if reason == "no_link" else "t_a")
@@ -359,13 +501,13 @@ class RefusalTests(PgCase):
         for operation in ("unsubscribe", "accept"):
             self.assertEqual(self.status(operation, refs[operation]), "ok")
             DB.issuer("revoke_link", "u_1", "t_a", refs[operation])
-            self.assertEqual([self.status(operation, refs[operation], n) for n in (N1, N2)], ["unknown", "unknown"])
+            self.assertEqual([self.status(operation, refs[operation], n) for n in (None, N2)], ["unknown"] * 2)
 
     def test_the_callers_own_refusal_is_written_with_the_company_of_the_link(self):
         ref = self.each_kind()["accept"]
         for given, tenant in ((ref, "t_a"), ("ref_never_made", None), (None, None)):
             self.store.note_refusal(self.claimed(), "accept", "bad_request", given)
-            row = DB.admin("SELECT * FROM gateway_public.audit ORDER BY id DESC LIMIT 1")[0]
+            row = DB.admin(LAST_AUDIT)[0]
             self.assertEqual((row["status"], row["reason"], row["ref"], row["tenant_id"]),
                              ("refused", "bad_request", given, tenant))
 
@@ -399,7 +541,7 @@ class RefusalTests(PgCase):
                 await asyncio.to_thread(self.shop, "shop", store)  # connected before the clock starts
                 began = time.monotonic()
                 with self.assertRaises(PublicLinksUnavailable):
-                    await asyncio.to_thread(self.status, "accept", ref, N1, store)
+                    await asyncio.to_thread(self.status, "accept", ref, None, store)
                 return time.monotonic() - began
             finally:
                 await conn.close()
@@ -411,14 +553,16 @@ class RefusalTests(PgCase):
         for operation, ref in refs.items():
             self.status(operation, ref)
         for table in TABLES:
-            self.assertNotIn(N1, repr([tuple(r) for r in DB.admin(f"SELECT * FROM gateway_public.{table}")]))
+            rows = repr([tuple(r) for r in DB.admin(f"SELECT * FROM gateway_public.{table}")])
+            self.assertEqual([n for n in self.numbers.values() if n in rows], [])
 
     def test_a_text_is_published_once_per_version_in_lengths_the_page_shows(self):
         self.document(title="\u200fشروط \U0001f600" + "x" * 292)  # 300 units: the emoji is two
         self.assertEqual(self.show(self.link("t_a", "accept", "DOC-1"))[0], "ok")
         for version, title in (("rev-1", "Another text"), ("rev-2", "x" * 301), ("rev-2", "\U0001f600" * 151),
                                ("rev-2", ""), ("", "x"), ("v" * 129, "x"), ("a\nb", "x"), ("rev-2", "a\x7fb"),
-                               ("rev-2", "a\x85b"), ("rev-2", "a\u202eb"), ("rev-2", "a\ufffdb")):
+                               ("rev-2", "a\x85b"), ("rev-2", "a\u202eb"),
+                               ("rev-2", "a\u2066b"), ("rev-2", "a\u2069b"), ("rev-2", "a\ufffdb")):
             with self.subTest(version=version[:9], title=title[:9]), self.assertRaises(Exception):
                 self.document(version=version, title=title)
         self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.document_revision"), 1)

@@ -21,6 +21,15 @@ The gateway's store behind the public links (pay, unsubscribe, accept, storefron
 - Cut in two, because the whole gateway half came to about 1,400 lines. The adapter (field checks, alerts) and the checkouts of pay links are the next PR.
 - Documents, contacts and storefronts are rows the company side writes ahead of time, where the plan had services asked during the call. Reason: a new version of a text cannot slip in between the answer and the record.
 
+## Fix round 1 (2026-12-30, writer W29, Claude Opus 5.6)
+The read of 8481747c for Eldon asked for two Mediums and seven Lows; the partner's side has not written on the PR yet. The migration has run nowhere, so it is corrected in place.
+- Medium 1, two links for one document both started things: the mark is now per company, document and version. Acceptances of one document take turns, so two links used at the same moment give one start and two records.
+- Medium 2, audit rows: a published text is named by document and version, a shop address by the address and whether it was put up or taken down.
+- Lows: (1) the store sets the life of an unsubscribe link, ten days more than the page's ten years; (2) a new version against an acceptance has a test; (3) the audit table refuses identifiers and words of a wrong shape or length; (4) a request id serves one operation on one link, and the comment says that the caller must stop at a second claim; (5) logins and removal are written at the top of the migration and were tried on an empty server; (6) a login with too many rights has its own name in the log, and ADR-0190 says when it is refused; (7) U+2066 to U+2069 are refused in a title.
+- Added: the list of issued links. Eldon, by button, 2026-12-30, on ADR-0189: "Server checks its own list (Recommended)" (#950 comment 8235478461). `issue_link` makes the link number too, the store keeps its hash, and a number not issued with that ref is refused in the transaction of the effect. It is here and not in the next PR because the store already held ref, purpose, expiry and withdrawal; only the number was missing.
+- ADR-0190's open question: Eldon, by button, 2026-12-30, "Yes, name the link (Recommended)" (#950 comment 8235490963). The partner's answer is owed.
+- Checked on a throwaway PostgreSQL 17.12 on the Mac: 32 tests pass; 23 guards broken one at a time, each turned a test red.
+
 ## Tokens or cost
 Unknown.
 

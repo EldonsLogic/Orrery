@@ -17,15 +17,19 @@ Plan IDs: OPR-004
 - **Tests.** New `test_authorize_linked_rows.py`. The 20 tests that were red on the joined tree keep their expectations and now make rows of the item themselves (`item_rows`), a form that the plan format still has. The slow second reading (`hidden_reference.py`) has the new rules too.
 - **The join by hand.** `tests.yml` (one line from each side), the decision index (row by row), and the demo's tool page. There `main`'s newer text stays: the call service refuses the assistant every action that needs a yes, and this PR does not change that. The exception this PR closes comes out of `test_practice_plan_tools.py`.
 
+- **The second join, `main` at a34e8c1b9 (#1157, #1160, #1090).** One clash, the decision index, joined row by row by `scripts/merge_bookkeeping.py`; the rows of both sides stand, also in `contracts/README.md`. No number is used twice.
+- **PR #1174 (open) takes the report filters out of the plans.** Tried together with this branch: it merges without a clash and no test of this branch changes.
+
 ## Files touched
 - `services/operate/toolapi/made_of.py`, `services/operate/metrics/rights.py`, `services/operate/tests/toolapi/*`, `docs/decisions/ADR-0153-who-may-call-which-tool.md`, `contracts/tool-api.md`; the join: `.github/workflows/tests.yml`, `docs/decisions/INDEX.md`, `services/studio/practice/tool_list.py`, `services/studio/tests/test_practice_plan_tools.py`, `web/app/messages/*.json`, `web/app/src/practice-tools/*`
 
 ## Checks
-- `services/operate/tests`: toolapi 2,188, agui 624 (1 skipped), runtime 1,372 (1 skipped), the other folders 5,076 (137 skipped, most need PostgreSQL). No failure.
-- Studio 7,153; blueprint 7,856; evals and scripts 2,489; contracts, marketing guards, operate memory and gap analysis 3,444; web tool pages, walk findings and messages 120. The evals check and gate pass.
+- `services/operate/tests`: toolapi 2,188, agui 624 (1 skipped), runtime 1,372 (1 skipped), the other folders 3,797 (136 skipped, most need PostgreSQL). No failure.
+- Studio 7,153; blueprint 7,924; evals and scripts 2,489 (1 skipped, 22 expected failures); control-plane 4,129; contracts, marketing guards, operate memory and gap analysis 3,451; web tool pages, walk findings and messages 120. The evals check and gate pass.
 - Each of the seven parts of the fix taken out in a copy: 1 to 8 tests turn red each time.
 - 227 more random plans against the slow second reading, half of them with rows without a typed price: no difference.
-- Not run here: control-plane, gateway, the discovery suite except gap analysis, engine, web lint and types, tests that need PostgreSQL, MariaDB or a bench.
+- All of these ran on the tree with `main` at a34e8c1b9, except the web tests, the breakages and the random plans, which ran on the join before it.
+- Not run here: gateway, the discovery suite except gap analysis, engine, web lint and types, tests that need PostgreSQL, MariaDB or a bench.
 
 ## Decisions
 - None new. For a reader to judge: the accountant of the minimal plan may not read items, holds no rule of their own, and keeps the order totals that the plan gives them, as before (ADR-0153 item 14).

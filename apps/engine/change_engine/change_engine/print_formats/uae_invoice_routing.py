@@ -5,10 +5,15 @@ builds the layout's payload from the posted invoice and refuses, in the words of
 catalogue, whatever the layout needs and the record does not say. Nothing is assumed and no amount
 is computed here (ADR-0031):
 
-* the four special-case flags, the recipient's registration and the supply date come only from the
+* the five special-case flags (the fifth: the profit margin scheme, ADR-0142 point 7), the recipient's registration and the supply date come only from the
   invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
+* the supplier, the buyer and the per-row tax rounding setting come from the copy made when the
+  invoice was posted (ADR-0142 point 8, ``uae_party_facts``); without one the invoice is refused (an
+  invoice reaches this page without one only while its company's country is still the UAE; after a
+  change it takes that country's page from the live records). The records are still read first, with
+  the printing user's own rights, by the converter;
 * the TRN pattern comes from the AE country pack. The standard VAT rate comes from the one UAE VAT
   file the pack's ``tax.taxCodesRef`` names (Q-945, ADR-0142 point 3; ``uae_vat_rates``), for the
   invoice's date of supply; the pack holds no rate (Q-657). Until that file is reviewed, an invoice
@@ -40,7 +45,9 @@ from .bilingual_tax_invoice import (
     _get_attr_or_key,
 )
 from .brand_tokens import BrandingError
+from .branded_documents import render_branded_uae_plain_invoice_html
 from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
+from .document_layout import LockedLayoutViolation, only_forbidden_words
 # Sales Invoice fields that state what Art. 59 needs and the engine does not hold, installed and
 # defaulted by ``uae_invoice_facts`` (ADR-0142). Each answer is the text "Yes" or "No" with a blank
 # option, never a tick box. The page reads the stored answer and never fills a default.
@@ -48,6 +55,8 @@ from .uae_invoice_facts import (
     BUYER_REGISTERED_FIELD,
     FLAG_FIELDS,
     SUPPLY_DATE_FIELD,
+    carries_vat,
+    plain_blockers,
     print_blockers,
 )
 from .uae_tax_invoice import (
@@ -55,14 +64,21 @@ from .uae_tax_invoice import (
     UaeTaxInvoiceRefused,
     _CATEGORIES,
     _ENGLISH_ADDRESS_KEYS,
+    _is_exactly_uae,
     _refuse_unbuilt_cases,
+    _seller_countries,
     render_branded_uae_tax_invoice_html,
 )
+from .uae_party_facts import MISSING as PARTIES_MISSING, stored_parties, stored_rounding, with_fixed_parties
 from .uae_vat_account import NOT_IN_FORCE, NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
 _ZERO = Decimal(0)
 TEMPLATE_REF = f"apps/engine/change_engine/change_engine/print_formats/uae_tax_invoice.py#{KIND}"
+# Card 32: the plain invoice has a release switch of its own, so releasing the tax invoice does not release
+# it before a UAE tax adviser confirms it. The pack schema has no such template kind yet: outside dev and
+# test it stays refused until the schema and the AE pack name it.
+PLAIN_TEMPLATE_REF = "apps/engine/change_engine/change_engine/print_formats/branded_documents.py#plain_invoice_ae"
 _AE_PACK = Path("components/compliance/country_pack/packs/ae/0.1.0/pack.json")
 # The pack loader's PRODUCTION_STATUSES (CMP-034). Its module cannot be imported here: it needs the
 # JSON Schema library, which the bench does not have. A test keeps the two sets equal.
@@ -126,14 +142,18 @@ def _ae_pack() -> dict[str, Any]:
         raise UaeInvoiceNotPrintable(["uae_country_pack_unavailable"]) from exc
 
 
-def _released(pack: Mapping[str, Any]) -> bool:
+def _released(pack: Mapping[str, Any], kind: str = "tax_invoice", ref: str = TEMPLATE_REF) -> bool:
+    """Released outside dev and test only by a production status and a template naming ``ref``; a pack of
+    any other shape is not released (refused with a code, PR 1186 review Low 6)."""
     if os.environ.get(ENGINE_ENV_VAR, "").strip().lower() in REVIEW_EXEMPT_ENVS:
         return True
     status = pack.get("status")
     if not isinstance(status, str) or status not in _PRODUCTION_STATUSES:
         return False
-    return any(t.get("kind") == "tax_invoice" and t.get("templateRef") == TEMPLATE_REF
-               for t in pack["printFormats"]["templates"])
+    formats = pack.get("printFormats")
+    templates = formats.get("templates") if isinstance(formats, Mapping) else None
+    return isinstance(templates, list) and any(
+        isinstance(t, Mapping) and t.get("kind") == kind and t.get("templateRef") == ref for t in templates)
 
 
 def _plain(value: Any) -> str:
@@ -156,7 +176,8 @@ def _has_item_discount(item: Any) -> bool:
 
 
 def _rounds_tax_per_row(fm: Any) -> bool:
-    """False only when the engine says per-row tax rounding is off; unreadable counts as on."""
+    """False only when the engine says per-row tax rounding is off; unreadable counts as on. Read at
+    posting, with the system's rights, into the copy (``uae_party_facts``)."""
     try:
         value = fm.db.get_single_value("Accounts Settings", "round_row_wise_tax")
     except Exception:
@@ -235,18 +256,24 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any], rates: list[Decimal] | No
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        buyer = _party(invoice["buyer"])
-        registered = answer(BUYER_REGISTERED_FIELD)
-        # Only the TRN the posted invoice carries: never the customer record's, read at print time
-        # (ADR-0142 point 8). Posting checked it against the stated registration.
-        trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
-        country = str(buyer["address"].get("country_code") or "")
-        if registered is False and country not in ("", "AE"):
-            # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
-            # blank country is not abroad, as at posting: the number stays and the page refuses it.
-            trn = None
-        payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
+        payload["buyer"] = _uae_buyer(doc, _party(invoice["buyer"]))
     return payload
+
+
+def _uae_buyer(doc: Any, buyer: Mapping[str, Any]) -> dict[str, Any]:
+    """The buyer with the TRN and registration the UAE page prints; also judged at posting
+    (``uae_party_facts.print_refusals``)."""
+    raw = _get_attr_or_key(doc, BUYER_REGISTERED_FIELD)
+    registered = _ANSWERS.get(raw.strip()) if isinstance(raw, str) else None
+    # Only the TRN the posted invoice carries: never the customer record's, read at print time
+    # (ADR-0142 point 8). Posting checked it against the stated registration and its format.
+    trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
+    country = str((buyer.get("address") or {}).get("country_code") or "")
+    if registered is False and country not in ("", "AE"):
+        # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
+        # blank country is not abroad, as at posting: the number stays and the page refuses it.
+        trn = None
+    return {**buyer, "vat_number": trn, "vat_registered": registered}
 
 
 def _lacks_details(party: Mapping[str, Any]) -> bool:
@@ -262,6 +289,9 @@ def _party_refusals(payload: Mapping[str, Any], trn_re: re.Pattern[str]) -> list
         codes.append("uae_supplier_details_missing")
     if not trn_re.fullmatch(seller.get("vat_number") or ""):
         codes.append("uae_supplier_trn_invalid")
+    if any(c and not _is_exactly_uae(c) for c in _seller_countries(seller)):
+        # A company address in another country: the layout refuses it too (its country check).
+        codes.append("uae_supplier_address_not_in_uae")
     if not isinstance(buyer, Mapping):
         return [*codes, "uae_buyer_details_missing"]
     trn, registered = buyer.get("vat_number"), buyer["vat_registered"]
@@ -315,7 +345,7 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")
-    if _rounds_tax_per_row(fm):
+    if stored_rounding(doc):  # the setting when the invoice was posted (ADR-0142 point 8)
         codes.append("uae_row_tax_rounding_unsupported")
     # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
     if account_code == NOT_IN_FORCE and payload["supply_date"] is None:
@@ -348,6 +378,65 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
     return codes
 
 
+# Added last to a refusal of the plain page: a posted invoice cannot be changed, so the words of each case say
+# only what is so, and this says what can still be done (PR 1186 review M1). Not for a note.
+PLAIN_POSTED_WAY_OUT = "uae_plain_invoice_posted_way_out"
+PLAIN_NOTE = "uae_plain_invoice_note_unsupported"
+
+
+def _plain_refusals(doc: Any, payload: Mapping[str, Any]) -> list[str]:
+    """What the plain page refuses (card 32), in its own words (PR 1186 review M1, M2). Kept from the tax invoice:
+    the parties' names and addresses and a company in the UAE (also when no country is stated, as the tax
+    invoice's own check, which the plain path does not run). Then the plain list (``plain_blockers``), which
+    the draft is warned of: another currency, a note, terms, an amendment reason, an item discount, a cash or
+    non-trade discount, a line whose discount share is above its amount, an advance, several deliveries and a
+    rounded total. Not asked: the TRNs, the date of supply, the VAT account, rate and treatment (no VAT is
+    printed), and the basis of an invoice discount (below)."""
+    seller, buyer = payload["seller"], payload.get("buyer")
+    codes = ["uae_supplier_details_missing"] if _lacks_details(seller) else []
+    countries = _seller_countries(seller)
+    if any(c and not _is_exactly_uae(c) for c in countries) or not any(_is_exactly_uae(c) for c in countries):
+        codes.append("uae_supplier_address_not_in_uae")
+    if not isinstance(buyer, Mapping) or _lacks_details(buyer):
+        codes.append("uae_buyer_details_missing")
+    # An invoice discount on the grand total is not refused here, unlike on the tax invoice: without any tax
+    # row the engine spreads it over the net total on either basis (erpnext 15.129.2 taxes_and_totals.py,
+    # get_total_for_discount_amount and apply_discount_amount, read, not run). ``check_amounts`` and the page
+    # check it; a cash or non-trade discount, not spread, is refused in the list. Our reading, an open
+    # question to Eldon's side.
+    codes += plain_blockers(doc)
+    if codes and PLAIN_NOTE not in codes:
+        codes.append(PLAIN_POSTED_WAY_OUT)
+    return codes
+
+
+def _plain_invoice(doc: Any, payload: Mapping[str, Any], pack: Mapping[str, Any],
+                   branding: InvoiceBranding | Mapping[str, Any] | None) -> str:
+    if not _released(pack, "plain_invoice", PLAIN_TEMPLATE_REF):
+        raise UaeInvoiceNotPrintable(["uae_plain_invoice_not_released"])
+    codes = _plain_refusals(doc, payload)
+    if codes:
+        raise UaeInvoiceNotPrintable(codes)
+    try:
+        return render_branded_uae_plain_invoice_html(payload, branding=_branding(branding))
+    except BrandingError:
+        raise
+    except LockedLayoutViolation as exc:
+        if only_forbidden_words(exc.problems):  # a name or an item holds the tax invoice's title (Low 4)
+            raise UaeInvoiceNotPrintable(["uae_plain_invoice_title_words", PLAIN_POSTED_WAY_OUT]) from exc
+        raise UaeInvoiceNotPrintable(["uae_plain_invoice_details_disagree"]) from exc
+    except ValueError as exc:  # the page's own checks, whose words are for developers
+        raise UaeInvoiceNotPrintable(["uae_plain_invoice_details_disagree"]) from exc
+
+
+def _branding(branding: InvoiceBranding | Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    if isinstance(branding, InvoiceBranding):
+        return {"display_name": branding.display_name, "primary_color": branding.primary_color,
+                "logo": branding.logo_data_uri, "mono_logo": branding.mono_logo,
+                "remove_powered_by": branding.remove_powered_by}
+    return branding
+
+
 def render_uae_sales_invoice_html(
     doc: Any,
     invoice: Mapping[str, Any],
@@ -355,38 +444,53 @@ def render_uae_sales_invoice_html(
     frappe_module: Any,
     branding: InvoiceBranding | Mapping[str, Any] | None = None,
 ) -> str:
-    """The UAE full tax invoice of a posted engine invoice, or a refusal that says why.
+    """The UAE full tax invoice of a posted engine invoice, or a refusal that says why. A company without
+    a TRN at posting gets the plain invoice of an invoice without VAT (card 32).
 
     ``invoice`` is what ``sales_invoice_to_zatca_dict`` made of ``doc``.
     """
     if _get_attr_or_key(doc, "docstatus") != 1:
         raise UaeInvoiceNotPrintable(["uae_invoice_not_posted"])
+    invoice = with_fixed_parties(doc, invoice)  # as ``render_frappe_sales_invoice_html`` already did
     payload = _uae_payload(doc, invoice)
-    try:  # first: a credit note is not a list of missing answers
-        _refuse_unbuilt_cases(payload)
-    except UaeTaxInvoiceRefused as exc:
-        raise UaeInvoiceNotPrintable([exc.code]) from exc
+    stored = stored_parties(doc)
+    # Card 32: a company without a TRN posted an invoice without VAT; it is not a tax invoice and prints as
+    # a plain invoice, behind its own release switch. The copy decides, so it stays so after a TRN is added.
+    # With VAT (a copy posting never writes) the TRN is refused below, as before. Decided first, so that the
+    # plain page refuses in its own words, never the tax invoice's (PR 1186 review M1).
+    plain = stored is not None and not str(stored[0].get("vat_number") or "").strip() and not carries_vat(doc)
+    if not plain:
+        try:  # first: a credit note is not a list of missing answers
+            _refuse_unbuilt_cases(payload)
+        except UaeTaxInvoiceRefused as exc:
+            code = exc.code
+            if code == "uae_tax_note_unsupported" and not str(
+                    payload["seller"].get("vat_number") or "").strip() and not carries_vat(doc):
+                # A note holds no copy (posting writes none), so its words follow its own company TRN; it is
+                # refused either way.
+                code = PLAIN_NOTE
+            raise UaeInvoiceNotPrintable([code]) from exc
     pack = _ae_pack()
-    if not _released(pack):
+    if not plain and not _released(pack):
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
+    if stored is None:  # posted before the copy existed: the UAE page is never read from the records
+        raise UaeInvoiceNotPrintable([PARTIES_MISSING])
+    if plain:
+        return _plain_invoice(doc, payload, pack, branding)
     rates, account_code, vat_row = line_rates(doc, frappe_module)
     if rates is not None:
         payload = _uae_payload(doc, invoice, rates)
     codes = _refusals(doc, payload, frappe_module, pack, account_code, vat_row)
     if codes:
         raise UaeInvoiceNotPrintable(codes, named_number(doc) if account_code in NUMBERED else None)
-    if isinstance(branding, InvoiceBranding):
-        branding = {"display_name": branding.display_name, "primary_color": branding.primary_color,
-                    "logo": branding.logo_data_uri, "mono_logo": branding.mono_logo,
-                    "remove_powered_by": branding.remove_powered_by}
     try:
         return render_branded_uae_tax_invoice_html(
-            payload, vat_number_pattern=pack["tax"]["vatNumberPattern"], branding=branding)
+            payload, vat_number_pattern=pack["tax"]["vatNumberPattern"], branding=_branding(branding))
     except BrandingError:
         raise  # not about the invoice; worded by the branding check every layout shares
     except ValueError as exc:  # the layout's own checks, whose words are for developers
         raise UaeInvoiceNotPrintable(["uae_invoice_details_disagree"]) from exc
 
 
-__all__ = ["BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLY_DATE_FIELD", "TEMPLATE_REF",
+__all__ = ["BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "PLAIN_TEMPLATE_REF", "SUPPLY_DATE_FIELD", "TEMPLATE_REF",
            "UaeInvoiceNotPrintable", "render_uae_sales_invoice_html"]

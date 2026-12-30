@@ -58,7 +58,7 @@ export function SampleCases({ title, intro, choose, came, did, unreadable, cases
           {chosen.note ? <p className={practice.note}>{chosen.note}</p> : null}
         </>
       ) : (
-        <Alert tone="warning" title={unreadable} />
+        <Alert tone="warning" title={unreadable}><span hidden data-page-state="error" /></Alert>
       )}
     </div>
   );

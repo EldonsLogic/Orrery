@@ -282,6 +282,7 @@ describe('bring your files', () => {
     await mount(<FileCheck />, locale);
     expect([...host.querySelectorAll('thead th')].map((th) => th.textContent)).toContain(header);
     expect(host.querySelector('tbody')!.textContent).toContain('1448-04-28');
+    expect([...host.querySelectorAll('tbody bdi')].map((x) => x.textContent)).toContain('SAR 150.00');
   });
 });
 
@@ -396,9 +397,9 @@ describe('the cases', () => {
     expect(select().value).toBe('en');
   });
   it.each([
-    ['en', 'The lasting audit log, the feature switch and the plan limits are not in use yet.'],
-    ['ar', 'أما سجل التدقيق الدائم ومفتاح الميزة وحدود الباقات فلم تدخل الاستخدام بعد.'],
-  ] as const)('name what is not in use yet (%s)', async (locale, words) => {
+    ['en', 'The lasting audit log, the feature switch and the plan limits are not in use.'],
+    ['ar', 'أما سجل التدقيق الدائم ومفتاح الميزة وحدود الباقات فليست قيد الاستخدام.'],
+  ] as const)('name what is not in use (%s)', async (locale, words) => {
     await mount(<Controls />, locale);
     expect(text()).toContain(words);
   });

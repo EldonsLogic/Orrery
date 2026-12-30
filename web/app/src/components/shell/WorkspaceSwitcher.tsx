@@ -104,9 +104,7 @@ export function WorkspaceSwitcher({ claims, memberships }: { claims: SessionClai
           }
         }}
       >
-        <span aria-hidden="true" className={styles.orgAvatar}>
-          {initial(current?.name ?? '')}
-        </span>
+        <span aria-hidden="true" className={styles.orgAvatar} data-initial={initial(current?.name ?? '')} />
         <span id={`${id}-name`} className={styles.switchName} dir="auto">
           {current?.name}
         </span>
@@ -135,9 +133,7 @@ export function WorkspaceSwitcher({ claims, memberships }: { claims: SessionClai
             onMouseEnter={() => usable[i] && setActive(i)}
             onClick={() => pick(i)}
           >
-            <span aria-hidden="true" className={styles.orgAvatar}>
-              {initial(m.name)}
-            </span>
+            <span aria-hidden="true" className={styles.orgAvatar} data-initial={initial(m.name)} />
             <span>{m.status === 'active' ? <bdi>{m.name}</bdi> : t('suspended', { name: `\u2068${m.name}\u2069` })}</span>
           </li>
         ))}

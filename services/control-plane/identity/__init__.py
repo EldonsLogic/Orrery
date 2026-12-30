@@ -8,7 +8,7 @@ from .errors import IdentityError
 from .invites import InviteService
 from .models import (Channel, GrantStatus, Membership, MembershipStatus, Person, PrincipalKind,
                      Realm,
-                     StaffChange, StaffChangeStatus, StaffIdentity, TenantState, TenantStatus,
+                     StaffChange, StaffChangeStatus, StaffIdentity, TenantChange, TenantState, TenantStatus,
                      TokenPair, VerifiedWorkload)
 from .policy import RoleInfo, RoleResolver
 from .repository import InMemoryRepository, Repository
@@ -21,6 +21,6 @@ __all__ = [
     "AccessClaims", "AuditEvent", "AuditLog", "Channel", "GrantStatus", "IdentityError",
     "IdentityService", "InMemoryRepository", "InviteService", "Membership",
     "MembershipStatus", "Person", "PrincipalKind", "Realm", "RealmConfig", "Repository", "RoleInfo",
-    "RoleResolver", "Signer", "StaffChange", "StaffChangeStatus", "StaffIdentity", "VerifiedWorkload", "SupportGrantService", "TenantState",
+    "RoleResolver", "Signer", "StaffChange", "StaffChangeStatus", "StaffIdentity", "VerifiedWorkload", "SupportGrantService", "TenantChange", "TenantState",
     "TenantStatus", "TestOnlyHmacSha256Signer", "TokenPair", "VerifiedClaims",
 ]

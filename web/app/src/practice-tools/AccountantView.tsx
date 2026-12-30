@@ -47,7 +47,7 @@ export function AccountantView() {
           {data.sections.map((s) => (
             <section key={s.title.en} className={practice.section}>
               <h2 className={practice.heading}>{inLocale(s.title, locale)}</h2>
-              {s.text ? <p>{inLocale(s.text, locale)}</p> : null}
+              {s.text ? <p className={styles.text}>{inLocale(s.text, locale)}</p> : null}
               {s.rules.length ? (
                 <ul className={styles.groups}>
                   {s.rules.map((r) => (

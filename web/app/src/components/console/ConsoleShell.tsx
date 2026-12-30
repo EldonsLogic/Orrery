@@ -6,10 +6,12 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Icon, Mark, type IconName } from '../../ui';
 import { canSeeAudit, canSeeGrants, can } from '../../console/access';
+import { listComma } from '../../lib/format';
 import { useSettings } from '../Providers';
 import { GrantBanner } from './GrantBanner';
 import { useConsole } from './ConsoleProvider';
 import styles from './Console.module.css';
+import shellStyles from '../shell/Shell.module.css';
 
 const trim = (p: string) => p.replace(/\/+$/, '');
 /** The console home matches only itself; every other section also matches its sub-pages. */
@@ -52,6 +54,7 @@ export function StaffFrame({ children }: { children: ReactNode }) {
  */
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const t = useTranslations('console');
+  const tShell = useTranslations('shell');
   const { session } = useConsole();
   const { locale, setLocale } = useSettings();
   const pathname = usePathname() ?? '';
@@ -62,6 +65,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         <Realm />
         <main id="main" tabIndex={-1} className={styles.main}>
           <Alert tone="danger" title={t('denied.title')}>
+            <span hidden data-page-state="error" />
             <p>{t(`denied.reason.${session.reason}`)}</p>
           </Alert>
         </main>
@@ -79,6 +83,9 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={styles.root} data-realm="staff">
+      <a href="#main" className={shellStyles.skip}>
+        {tShell('skip')}
+      </a>
       <Realm />
       <header className={styles.topBar}>
         <span className={styles.brand}>
@@ -90,7 +97,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             {t('session.mfa')}
           </Badge>
           <span className={styles.meta}>
-            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(', ')}
+            {t('session.roles')}: {roles.map((r) => t(`roles.${r}`)).join(listComma(locale))}
           </span>
           <span className={styles.meta}>
             {t('session.version')} <bdi dir="ltr">{session.sessionVersion}</bdi>

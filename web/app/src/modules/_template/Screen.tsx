@@ -16,7 +16,7 @@ export type TemplateScreenProps = {
 
 /** Skeleton list screen: empty, denied and filled states on fixtures (add a loading state when the module reads from a live source, as the reports screens do). Copy it, rename it, replace the fixture. */
 export function TemplateScreen({ t, allowed, rows }: TemplateScreenProps) {
-  if (!allowed) return <Alert tone="warning">{t('denied')}</Alert>;
+  if (!allowed) return <Alert tone="warning"><span hidden data-page-state="error" />{t('denied')}</Alert>;
   return (
     <Card as="section" aria-labelledby="tpl-title">
       <h1 id="tpl-title">{t('title')}</h1>

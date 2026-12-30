@@ -84,6 +84,11 @@
   margin: 0;
 }
 
+/* The button under the sentence of a notice. */
+.retry {
+  margin-block-start: var(--space-1);
+}
+
 /* A state sentence can be long: let it wrap on phones instead of running off the screen. */
 .badges > span {
   white-space: normal;

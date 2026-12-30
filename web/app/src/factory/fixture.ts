@@ -1,3 +1,4 @@
+import { reword } from '../lib/reword';
 import type { ComponentRequestRecord, DraftClassification, HistoryEvent, RequestDraft } from './types';
 
 /** Synthetic data only: invented ids and text, opaque tenant references, no real person or company. */
@@ -9,36 +10,72 @@ const ev = (kind: 'blueprint' | 'provenance', id: string) => ({ kind, id });
 const h = (seq: number, at: string, actor: string, actor_kind: string, event: string, from: string | null, to: string, extra: Partial<HistoryEvent> = {}): HistoryEvent =>
   ({ seq, at, actor, actor_kind, event, from, to, code: null, detail: {}, ...extra });
 
-const draft = (id: string, over: Partial<RequestDraft['manifest']> = {}, fieldsExtra: RequestDraft['spec']['fields'] = []): RequestDraft => ({
-  manifest: {
-    id: `factory.${id}`,
-    version: '0.1.0',
-    name: { ar: 'سجل الزيارات', en: 'Visit log' },
-    description: 'Keeps a dated list of site visits with a short note and an attachment.',
-    provides: [{ capability: `${id}.log`, artifacts: [{ type: 'entity', ref: `entity/${id}` }, { type: 'screen', ref: `screen/${id}_list` }] }],
-    tests: [
-      { id: 't1', kind: 'unit', path: 'tests/unit/test_log.py', blocking: true },
-      { id: 't2', kind: 'rtl', path: 'tests/rtl/test_log_rtl.py', blocking: true },
-    ],
-    ...over,
+type Kind = { name: { ar: string; en: string }; description: string; summary: string; fields: RequestDraft['spec']['fields'] };
+const text = (entity: string, name: string) => ({ entity, name, type: 'long_text' as const });
+/** What each made-up draft is about. */
+const KINDS: Record<string, Kind> = {
+  visit_log: {
+    name: { ar: 'سجل الزيارات', en: 'Visit log' }, description: 'Keeps a dated list of site visits with a short note and an attachment.', summary: 'Record and list visits.',
+    fields: [{ entity: 'visit_log', name: 'visit_date', type: 'date', required: true }, text('visit_log', 'note'), { entity: 'visit_log', name: 'outcome', type: 'select', options: ['done', 'follow_up'] }],
   },
-  spec: {
-    capabilities: [{ id: `${id}.log`, summary: 'Record and list visits.' }],
-    fields: [
-      { entity: id, name: 'visit_date', type: 'date', required: true },
-      { entity: id, name: 'note', type: 'long_text' },
-      { entity: id, name: 'outcome', type: 'select', options: ['done', 'follow_up'] },
-      ...fieldsExtra,
-    ],
-    permissions: [{ role: 'sales_user', action: 'create' }, { role: 'sales_user', action: 'list' }],
-    i18n_keys: [`${id}.title`, `${id}.note`, `${id}.outcome`],
-    test_plan: [
-      { id: 'p1', kind: 'unit', covers: [`${id}.log`], blocking: true },
-      { id: 'p2', kind: 'arabic_text', covers: [`${id}.log`], blocking: true },
-    ],
+  price_list: {
+    name: { ar: 'قائمة الأسعار', en: 'Price list' }, description: 'Keeps the price of each item from a chosen date.', summary: 'Record and list the price of each item.',
+    fields: [{ entity: 'price_list', name: 'item', type: 'string', required: true }, { entity: 'price_list', name: 'valid_from', type: 'date', required: true }],
   },
-  generalisation: { rationale: 'Many owner-led firms keep visit notes; nothing here is specific to one company.', tenant_specific: false },
-});
+  asset_register: {
+    name: { ar: 'سجل الأصول', en: 'Asset register' }, description: 'Keeps a list of the equipment the company owns and who holds it.', summary: 'Record and list equipment.',
+    fields: [{ entity: 'asset_register', name: 'asset_name', type: 'string', required: true }, text('asset_register', 'holder')],
+  },
+  meeting_notes: {
+    name: { ar: 'محاضر الاجتماعات', en: 'Meeting notes' }, description: 'Keeps the date and notes of each meeting.', summary: 'Record and list meetings.',
+    fields: [{ entity: 'meeting_notes', name: 'meeting_date', type: 'date', required: true }, text('meeting_notes', 'note')],
+  },
+  complaint_log: {
+    name: { ar: 'سجل الشكاوى', en: 'Complaint log' }, description: 'Keeps each complaint with its date and how it ended.', summary: 'Record and list complaints.',
+    fields: [{ entity: 'complaint_log', name: 'received_on', type: 'date', required: true }, text('complaint_log', 'note')],
+  },
+  duplicate_register: {
+    name: { ar: 'سجل أصول ثانٍ', en: 'Second asset register' }, description: 'Keeps a list of equipment, as the asset register already does.', summary: 'Record and list equipment.',
+    fields: [{ entity: 'duplicate_register', name: 'asset_name', type: 'string', required: true }],
+  },
+  room_booking: {
+    name: { ar: 'حجز القاعات', en: 'Room booking' }, description: 'Keeps each booking of a room with its day and price.', summary: 'Record and list bookings.',
+    fields: [{ entity: 'room_booking', name: 'room', type: 'string', required: true }, { entity: 'room_booking', name: 'booked_for', type: 'date', required: true }],
+  },
+  tool_loans: {
+    name: { ar: 'إعارة الأدوات', en: 'Tool loans' }, description: 'Keeps who borrowed which tool and from which day.', summary: 'Record and list loans.',
+    fields: [{ entity: 'tool_loans', name: 'tool', type: 'string', required: true }, { entity: 'tool_loans', name: 'lent_on', type: 'date', required: true }],
+  },
+};
+
+const draft = (id: string, over: Partial<RequestDraft['manifest']> = {}, fieldsExtra: RequestDraft['spec']['fields'] = []): RequestDraft => {
+  const kind = KINDS[id]!;
+  return {
+    manifest: {
+      id: `factory.${id}`,
+      version: '0.1.0',
+      name: kind.name,
+      description: kind.description,
+      provides: [{ capability: `${id}.record`, artifacts: [{ type: 'entity', ref: `entity/${id}` }, { type: 'screen', ref: `screen/${id}_list` }] }],
+      tests: [
+        { id: 't1', kind: 'unit', path: `tests/unit/test_${id}.py`, blocking: true },
+        { id: 't2', kind: 'rtl', path: `tests/rtl/test_${id}_rtl.py`, blocking: true },
+      ],
+      ...over,
+    },
+    spec: {
+      capabilities: [{ id: `${id}.record`, summary: kind.summary }],
+      fields: [...kind.fields, ...fieldsExtra],
+      permissions: [{ role: 'sales_representative', action: 'create' }, { role: 'sales_representative', action: 'list' }],
+      i18n_keys: [`${id}.title`, ...kind.fields.map((f) => `${id}.${f.name}`)],
+      test_plan: [
+        { id: 'p1', kind: 'unit', covers: [`${id}.record`], blocking: true },
+        { id: 'p2', kind: 'arabic_text', covers: [`${id}.record`], blocking: true },
+      ],
+    },
+    generalisation: { rationale: 'Many owner-led firms keep such a list; nothing here is specific to one company.', tenant_specific: false },
+  };
+};
 
 const plain: DraftClassification = { proven: true, reasons: [], has_money_field: false };
 const base = (id: string, status: ComponentRequestRecord['status'], need: string, over: Partial<ComponentRequestRecord> = {}): ComponentRequestRecord => ({
@@ -171,3 +208,28 @@ export const fixtureRequests: ReadonlyArray<ComponentRequestRecord> = [
     ],
   }),
 ];
+
+/** The Arabic of what the made-up drafts say about themselves. */
+const ARABIC: Record<string, string> = {
+  'Keeps a dated list of site visits with a short note and an attachment.': 'قائمة بزيارات المواقع مع التاريخ وملاحظة قصيرة ومرفق.',
+  'Record and list visits.': 'تسجيل الزيارات وعرضها.',
+  'Keeps the price of each item from a chosen date.': 'سعر كل صنف ابتداءً من تاريخ محدد.',
+  'Record and list the price of each item.': 'تسجيل سعر كل صنف وعرضه.',
+  'Keeps a list of the equipment the company owns and who holds it.': 'قائمة بمعدات الشركة ومن هي في عهدته.',
+  'Record and list equipment.': 'تسجيل المعدات وعرضها.',
+  'Keeps the date and notes of each meeting.': 'تاريخ كل اجتماع وملاحظاته.',
+  'Record and list meetings.': 'تسجيل الاجتماعات وعرضها.',
+  'Keeps each complaint with its date and how it ended.': 'كل شكوى مع تاريخها ونتيجتها.',
+  'Record and list complaints.': 'تسجيل الشكاوى وعرضها.',
+  'Keeps a list of equipment, as the asset register already does.': 'قائمة بالمعدات، كما في سجل الأصول الموجود.',
+  'Keeps each booking of a room with its day and price.': 'كل حجز لقاعة مع يومه وسعره.',
+  'Record and list bookings.': 'تسجيل الحجوزات وعرضها.',
+  'Keeps who borrowed which tool and from which day.': 'من استعار كل أداة ومن أي يوم.',
+  'Record and list loans.': 'تسجيل الإعارات وعرضها.',
+  'Many owner-led firms keep such a list; nothing here is specific to one company.': 'شركات كثيرة يديرها أصحابها تحتفظ بقائمة كهذه، ولا شيء هنا يخص شركة واحدة.',
+};
+const arabic = reword(fixtureRequests, ARABIC);
+/** Made-up requests in the language of the page. The page asks with the list it was given, so an empty list stays empty. */
+export const inLanguage = (requests: ReadonlyArray<ComponentRequestRecord>, locale: string): ReadonlyArray<ComponentRequestRecord> =>
+  locale !== 'ar' ? requests : requests === fixtureRequests ? arabic : reword(requests, ARABIC);
+export const sampleFor = (locale: string) => inLanguage(fixtureRequests, locale);

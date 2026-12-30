@@ -14,17 +14,17 @@ The partner said yes to building this piece in `services/gateway` on 2026-12-30 
 ## Decision
 1. **PostgreSQL, one store per region**, with a schema of its own (`gateway_public`) next to the budget store's pattern (ADR-0138). Two gateway processes must not both say yes to one link.
 2. **The company comes only from the stored link.** No function that the public side may call takes a company. Every record points at its link by ref, company and target together, so the database refuses a record that names another company.
-3. **Each call is one transaction with its audit row in it.** No row, no effect, no answer. Rows of the audit, the acceptances and the published texts can only be added. A refused link always gets `unknown`; the reason is in the audit row only. A row names what was done to what: the link and its number, or the document and version that was published, or the shop address and whether it was put up or taken down. The table itself refuses an identifier or a word of a wrong shape or length, because its rows cannot be deleted.
-4. **A second link for the same document may be accepted again, each acceptance its own record.** Eldon, 2026-12-30, Q-844: "Yes, each kept as a record (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8234431486)). What an acceptance starts runs once per company, document and version, whichever links it was accepted by: exactly one record is marked for it, also when two links are used at the same moment.
-5. **Two logins that cannot do each other's work.** The public side uses links. The company side makes and withdraws them, publishes texts and reads its own records. Neither has a right on a table, and the store checks its login at every new connection and refuses to work with one that can do more.
-6. **Texts, opt-outs and shop addresses are kept in the store**, written ahead of time by the company side, so an acceptance or an opt-out depends on no other service. An opt-out counts from the last click, so an old link still works after a later opt-in.
+3. **Each call of the public side and each change by the company side is one transaction with its audit row in it.** No row, no effect, no answer. The company side's two reads (its acceptances, and whether a contact opted out) leave no row. Rows of the audit, the acceptances and the published texts can only be added. A refused link always gets `unknown`; the reason is in the audit row only. A row names what was done to what: the link and its number, or the document and version that was published, or the shop address and whether it was put up or taken down. Its rows cannot be deleted by either login, so the table itself refuses an identifier of a wrong shape or length, and any action, answer or reason that is not on its fixed lists.
+4. **A second link for the same document may be accepted again, each acceptance its own record.** Eldon, 2026-12-30, Q-844: "Yes, each kept as a record (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8234431486)). What an acceptance starts runs once per company, document and version, whichever links it was accepted by: exactly one record is marked for it, also when two links are used at the same moment. **A document id stands for one deal:** one text, put to one customer, for one agreement. Terms that go to several customers get a document id for each deal, also when the words are the same, because of all acceptances of one document version only the first starts anything.
+5. **Two logins that cannot do each other's work.** The public side uses links. The company side makes and withdraws them, publishes texts and reads its own records. Neither has a right on a table, and the store checks its login at every new connection and refuses to work with one that can do more in this schema. It does not look at other schemas (the budget store's check does not either), so neither login is given rights elsewhere. The company comes from the link only on the public side: the company login works for whichever company its caller names, so that caller has to have verified it. The database does not separate companies by itself (no row-level security), the same limit as ADR-0138 item 7 (Q-922).
+6. **What an answer needs is kept in the store.** The company side writes the title and version id of each document and its shop addresses ahead of time, so an acceptance or an opt-out depends on no other service. The full text and its hash are not kept here. An opt-out is written when the visitor clicks and counts from the last click, so an old link still works after a later opt-in. There is one opt-out per contact, for every kind of message.
 7. **A call is tried once.** If its answer is lost it may have taken effect; the page shows 503 and the visitor's next try says `used`. A request id serves one operation on one link; at the second claim of an id the caller is told so and must stop.
 8. **The store keeps its own list of issued links** and checks every call against it. Eldon, 2026-12-30, on ADR-0189: "Server checks its own list (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235478461)); the partner's answer is owed. The store makes the ref and the link number (72 random bits) itself, tells them once to whoever signs the link, and keeps the number only as a hash. A number that was not issued with that ref is refused like any other bad link, in the transaction of the effect, and the database cannot hold an acceptance or an opt-out for it. Showing a document's text is checked by ref only, because the page sends no number there.
-9. **An unsubscribe link cannot be made short.** The store sets its life itself, ten days more than the ten years of the page's link: an expired one would show "done" and store no opt-out.
+9. **An unsubscribe link cannot be made short or withdrawn.** The store sets its life itself, ten days more than the ten years of the page's link, and refuses the company side's request to withdraw one: an expired or withdrawn link would show "done" and store no opt-out.
 
 ## Open before acceptance (for the partner)
 The gateway README allows no live route "until tenant, user and session from verified identity are bound to every audit record". A person with a public link has no user and no session. **How does that rule read here?**
-- (a) For these five operations the audit row names the signing key of the page, the request id, the link and the link's company instead (recommended: it is all that is known, and it claims no identity nobody checked).
+- (a) For these operations the audit row names the signing key of the page, the request id, the link and the link's company instead (recommended: it is all that is known, and it claims no identity nobody checked).
 - (b) The rule stays as it is, and public links wait for a way to identify the person.
 
 Eldon, by button, 2026-12-30: "Yes, name the link (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235490963)), which is (a). He was told that such a row proves that this link was used and not who used it. The partner's answer is owed, and nothing is live before it.
@@ -39,8 +39,45 @@ Eldon, by button, 2026-12-30: "Yes, name the link (Recommended)" ([#950](https:/
 - How to make the two logins, and how to take the whole schema out again, is written at the top of the migration.
 - Whoever builds the part that signs links must take the ref and the link number from `issue_link`. No real link is sent before that.
 - Whoever sends mail must ask `opted_out_at` first. No code does yet.
-- The audit table grows with every call and has no end date yet; that belongs with the retention rules before go-live.
+- Whoever publishes texts makes a document id for each deal. The store cannot see when one id is used for several.
+- The store marks which acceptance starts things and does not know whether they were started. Whoever builds that part needs a list of marked acceptances that were not acted on yet, or a crash in between goes unseen.
+- WEB-058 asks for a hash of the text and a link to the full text with each acceptance. Both are added with that row, before a real accept link is sent.
+- The migration closes the database to every login that is not named in it, as the budget store's does (ADR-0138 item 10).
 - The adapter with the checkouts of pay links, and then the signed route and the conformance run, are the next PRs of WEB-061.
+
+## How long rows stay, and how to remove one contact or one company
+**No end date is set yet.** The audit table grows with every call, also with each shop address a visitor tries. Before go-live it needs the flood limit of WEB-055 and an end date per table from the retention rules. Only request ids go by themselves, after ten minutes.
+
+Neither login can delete anything. Until a procedure of its own with its own record exists, which go-live needs, the owner of the tables does it by hand, each in one transaction, after `SET LOCAL ROLE gateway_public_owner`. Both were tried on an empty server.
+
+One contact, only when the company has removed the contact too, because the opt-out is forgotten with it:
+```sql
+DELETE FROM gateway_public.opt_out WHERE tenant_id = '<company>' AND contact_id = '<contact>';
+DELETE FROM gateway_public.issued i USING gateway_public.link l
+  WHERE i.ref = l.ref AND l.tenant_id = '<company>' AND l.kind = 'unsubscribe' AND l.target_id = '<contact>';
+DELETE FROM gateway_public.link WHERE tenant_id = '<company>' AND kind = 'unsubscribe' AND target_id = '<contact>';
+```
+The audit rows stay. They hold the ref and the hash of the number, which then lead to no one.
+
+One company, after an export of what the law asks to keep. The three tables that only take new rows are opened and closed again in the same transaction:
+```sql
+ALTER TABLE gateway_public.acceptance DISABLE TRIGGER only_added;
+ALTER TABLE gateway_public.document_revision DISABLE TRIGGER only_added;
+ALTER TABLE gateway_public.audit DISABLE TRIGGER only_added;
+DELETE FROM gateway_public.opt_out WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.acceptance WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.issued i USING gateway_public.link l WHERE i.ref = l.ref AND l.tenant_id = '<company>';
+DELETE FROM gateway_public.link WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.document WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.document_revision WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.storefront WHERE tenant_id = '<company>';
+DELETE FROM gateway_public.audit WHERE tenant_id = '<company>';
+ALTER TABLE gateway_public.acceptance ENABLE TRIGGER only_added;
+ALTER TABLE gateway_public.document_revision ENABLE TRIGGER only_added;
+ALTER TABLE gateway_public.audit ENABLE TRIGGER only_added;
+```
+If only the audit rows are kept, leave their three lines out. Those rows name the company, its documents and the people or services that acted for it.
+
 
 ## Supersedes
 none

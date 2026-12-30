@@ -22,7 +22,7 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 FUNCTIONS = ("claim_request", "note_refusal", "unsubscribe", "accept_document", "accept", "storefront_of")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
-# or sequence of the schema (the check of budget_postgres.py).
+# or sequence of the schema (the check of budget_postgres.py). Rights in other schemas are not looked at.
 _TOO_MUCH = """WITH mine AS (SELECT oid FROM pg_roles WHERE rolname IN (current_user, 'gateway_public_runtime')
                            UNION ALL SELECT 0::oid)  -- 0 is PUBLIC
     SELECT EXISTS (SELECT FROM pg_roles r WHERE r.oid IN (SELECT oid FROM mine)

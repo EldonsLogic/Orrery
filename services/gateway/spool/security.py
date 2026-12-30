@@ -129,7 +129,8 @@ class SecurityRefusals:
     def _fit_security_record(self, record: dict[str, Any], audit_id: str, tenant_id: str) -> None:
         """The requester picks some of the route fields (`method`, for one). Text that cannot be written becomes the
         #825 M2 placeholder, the longest first, until the body fits: nothing is cut short (1) and the refusal is still
-        recorded. What no placeholder can fix raises, and `record_security_refusal` counts it."""
+        recorded. Only a text longer than the placeholder, or one that is not UTF-8, is replaced (#1178 N1). What no
+        placeholder can fix raises, and `record_security_refusal` counts it."""
         spool_fields = self._spool_fields(
             RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "security")
         rows.fit_texts(record, lambda r: self._encode(dict(r, **spool_fields)), (BodyTooLarge, RecordRefused))

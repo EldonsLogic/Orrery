@@ -163,27 +163,39 @@ def fit_texts(record: dict[str, Any], encode: Callable[[dict[str, Any]], Any], e
     raises one of `errors`, the longest text of the first group that still has one becomes the placeholder: nothing is
     cut short (1) and the record is still written. TX12 replaces route texts only; path R then the identity texts, so a
     requester's long route text always goes before the caller's identity. Returns whether a text was replaced; raises
-    the last error when no text is left to replace. `record` is changed in place."""
+    the last error when no text is left to replace. `record` is changed in place.
+
+    #1178 N1: a text is replaced only when that makes the record smaller (its JSON value is longer than the
+    placeholder's) or it cannot be written (not UTF-8, TX12). A text of a later group (path R: the caller's identity)
+    goes only when it is the cause, our reading (P): its JSON value is longer than every value of the record that is
+    not text (`role_ids`, a number); else the error is raised and the record only counted."""
     replaced = False
     while True:
         try:
             encode(record)
             return replaced
         except errors:
-            for group in groups:
-                texts = [n for n in group if isinstance(record.get(n), str) and record[n] != MALFORMED_PLACEHOLDER]
+            other = max((_json_size(v) for v in record.values() if not isinstance(v, str)), default=0)
+            for i, group in enumerate(groups):
+                texts = {n: _json_size(record[n]) for n in group if isinstance(record.get(n), str)}
+                texts = {n: size for n, size in texts.items() if size > _PLACEHOLDER_SIZE and (not i or size > other)}
                 if texts:
-                    record[max(texts, key=lambda n: _text_size(record[n]))] = MALFORMED_PLACEHOLDER
+                    record[max(texts, key=texts.__getitem__)] = MALFORMED_PLACEHOLDER
                     replaced = True
                     break
             else:
                 raise
 
 
-def _text_size(text: str) -> tuple[bool, int]:
-    """Text that is not valid UTF-8 (a lone surrogate) sorts above any length."""
-    data = text.encode("utf-8", "surrogatepass")
-    return data != text.encode("utf-8", "replace"), len(data)
+def _json_size(value: Any) -> float:
+    """The bytes of a value in a record body; one that cannot be written counts as larger than any (a lone surrogate)."""
+    try:
+        return len(canonical_body([value])) - 2
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+_PLACEHOLDER_SIZE = _json_size(MALFORMED_PLACEHOLDER)
 
 
 def string_within(value: Any, cap: int) -> bool:

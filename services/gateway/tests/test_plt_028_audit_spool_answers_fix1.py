@@ -75,7 +75,7 @@ class FittedRecordTests(b4.Case):
         self.assertIs(s.buffer_record("a2", "t1", {**FIELDS, "memberRef": BIG, "realm": "q" * 3_000}, OK), True)
         s.flush_batch()
         self.assertEqual((self.body(1)["route"], self.body(1)["memberRef"]), (BAD, "m" * 3_000))
-        # every route text goes first, short ones included; then only the identity text that is needed
+        # every route text longer than the placeholder goes first; then only the identity text that is needed
         self.assertEqual((self.body(2)["memberRef"], self.body(2)["realm"], self.body(2)["route"]),
                          (BAD, "q" * 3_000, BAD))
         self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 2})
@@ -139,14 +139,15 @@ class SigninTooLargeTests(s6.Case):
         self.assertIs(self.signin(p, {**s6.FORM, "method": BIG}), True)
         self.assertEqual((self.counts(p), len(p._ledger.buffer)), ({"body_too_large": 1}, 1))
 
-    def test_a_fitted_sign_in_over_a_limit_is_served(self) -> None:
-        """Q-914 (b): the request is served, outside the window too; counted under the limit, and paged."""
+    def test_a_fitted_sign_in_over_a_limit_gets_429_as_a_normal_one(self) -> None:
+        """#1178 A (Eldon's side, PR #950 comment 8206294982, point A): outside the window it gets the 429 a normal sign-in gets,
+        counted under the limit, and still pages; inside the window it is served as a normal one."""
         tenant, p = self.pair()
         self.fill(p)
         self.assertIs(self.signin(p), False)  # the window is closed: an ordinary sign-in gets 429
-        self.assertIs(p.record_signin("big", "t1", {**s6.FORM, "method": BIG}, s6.DENIED, s6.SIGNIN), True)
+        self.assertIs(p.record_signin("big", "t1", {**s6.FORM, "method": BIG}, s6.DENIED, s6.SIGNIN), False)
         self.assertEqual(self.counts(p), {"buffer_full": 3})
-        self.assertNotIn("big", p._ledger.issued)
+        self.assertIn("big", p._ledger.issued)
         self.assertEqual([p_ for p_ in p.pages if p_[0] == "ordinary_record_too_large"], [told("preauth")])
         self.now[0] += 30  # no report confirmed for 30 s: the window opens
         self.assertIs(self.signin(p, {**s6.FORM, "method": BIG}), True)

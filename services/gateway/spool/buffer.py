@@ -43,14 +43,16 @@ class BufferWrites:
         goes through `record_signin` instead (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the
         instance is not ready and refuses everything (4.8). Raises `RecordRefused` for fields that are not
         acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11). A body over
-        4,096 bytes is never raised (Q-914 (b)), and pages `ordinary_record_too_large` at most once a minute. First its
-        longest route text, then its longest identity text, becomes the #825 M2 placeholder until it fits (#1178 L1):
-        such a record then meets the limits as any other; written, it returns True and is counted `body_too_large`; over
-        a limit it is counted under that limit only. What no placeholder can fix (`role_ids`, a huge number) is counted
-        `body_too_large` before the limits. Over a limit or unfitted, it returns False, so a `tenant` caller serves the
-        request and a `preauth` caller answers 429 as for any refusal of path R (4.1; (P)); a sign-in returns True
-        (Q-914 (b)). Both are judged after the state, the id and the stopping check, so a failed `tenant` file still
-        raises `SpoolNotServing` and an id in use still raises `RecordRefused`.
+        4,096 bytes is never raised (Q-914 (b)), and pages `ordinary_record_too_large` at most once a minute. Its route
+        texts, the longest first, then (P) an identity text that is the cause (`rows.fit_texts`), become the #825 M2
+        placeholder until it fits (#1178 L1, N1): such a record then meets the limits as any other; written, it returns
+        True and is counted `body_too_large`; over a limit it is counted under that limit only. What no placeholder can
+        fix (`role_ids`, a huge number) is counted `body_too_large` before the limits. Over a limit or unfitted, it
+        returns False, so a `tenant` caller serves the request and a `preauth` caller answers 429 as for any refusal of
+        path R (4.1; (P)). A sign-in too large gets exactly the answer a normal sign-in gets at that moment (#1178 A):
+        refused when that one is, else served, counted and paged (Q-914 (b)). All are judged after the state, the id
+        and the stopping check, so a failed `tenant` file still raises `SpoolNotServing` and an id in use still raises
+        `RecordRefused`.
 
         Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
         never reaches a tenant's aggregate (5.2 step 5).
@@ -92,13 +94,17 @@ class BufferWrites:
                     raise RecordRefused(f"audit_id {audit_id!r} is already in use")
                 if self._stopping:  # set under this mutex before the last flush, so nothing is enqueued after it
                     reason = "stopping"
-                elif too_large:  # before the limits, so every such record pages
+                elif too_large and not signin:  # before the limits, so every such record pages
                     reason, paged = "body_too_large", True
-                else:  # a fitted record pages whether the limits take it or not
-                    reason, paged = ordinary_refusal(self.stream, tenant_id, self._guard, ledger), fitted
+                else:  # #1178 A: a sign-in too large meets the limits as a normal one; it pages either way
+                    reason, paged = ordinary_refusal(self.stream, tenant_id, self._guard, ledger), fitted or too_large
             else:
                 reason = "key_missing" if state == STATE_KEY_MISSING else "not_serving"
-            if reason is None:
+            if reason is None and too_large:  # a sign-in only: served, counted and paged, never written (Q-914 (b))
+                ledger.issued.discard(audit_id)
+                ledger.refused[(tenant_id, "R", "body_too_large")] += 1
+                served = True
+            elif reason is None:
                 if held:  # fix round 1, M2: the denial ends the read, so path R refuses the id from now on
                     ledger.end_read(audit_id, tenant_id)
                 else:
@@ -112,13 +118,11 @@ class BufferWrites:
             elif signin and window and reason in SIGNIN_SERVED_OVER:
                 ledger.issued.discard(audit_id)
                 ledger.refused[(tenant_id, "R", SIGNIN_UNRECORDED)] += 1
+                paged = fitted or too_large  # #1178 A: served, so paged also under `key_missing` (Q-914 (b))
                 served = True
-            else:
+            else:  # #1178 A: a sign-in too large gets the 429 a normal one gets at this moment
                 ledger.refused[(tenant_id, "R", reason)] += 1
                 served = None
-                if paged and signin:  # Q-914 (b): people can always sign in; the record is only counted
-                    ledger.issued.discard(audit_id)
-                    served = True
         if paged:
             self._page_too_large()
         if served is not None:

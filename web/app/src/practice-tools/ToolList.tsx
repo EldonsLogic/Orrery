@@ -65,18 +65,20 @@ function Tools({ data }: { data: ToolRows }) {
     .filter((type) => type.actions.length);
   return (
     <>
-      <dl className={practice.totals}>
-        {([['total', data.total], ['assistant', data.assistant], ['people', people]] as const).map(([key, value]) => (
-          <div key={key} className={practice.total}>
-            <dt>{t(key)}</dt>
-            <dd className={practice.figure}>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className={practice.quiet}>{t('needYes', { assistant: data.assistant, reads, asks })}</p>
-      {/* No step asks for that yes yet: the call service refuses every such call of the assistant (services/operate/toolapi/calls.py). */}
-      {asks ? <p className={practice.quiet}>{t('notAsked')}</p> : null}
-      <p className={practice.note}>{t('list')}</p>
+      <div className={styles.about}>
+        <dl className={practice.totals}>
+          {([['total', data.total], ['assistant', data.assistant], ['people', people]] as const).map(([key, value]) => (
+            <div key={key} className={practice.total}>
+              <dt>{t(key)}</dt>
+              <dd className={practice.figure}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className={practice.quiet}>{t('needYes', { assistant: data.assistant, reads, asks })}</p>
+        {/* No step asks for that yes yet: the call service refuses every such call of the assistant (services/operate/toolapi/calls.py). */}
+        {asks ? <p className={practice.quiet}>{t('notAsked')}</p> : null}
+        <p className={practice.note}>{t('list')}</p>
+      </div>
       <section className={practice.section} aria-labelledby="tool-levels">
         <h2 id="tool-levels" className={practice.heading}>{t('levels')}</h2>
         <ul className={practice.steps}>

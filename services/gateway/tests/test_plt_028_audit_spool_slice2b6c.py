@@ -351,7 +351,7 @@ class CrashTests(Case):
         self.assertEqual(proc.returncode, -signal.SIGKILL, proc.stderr.decode()[-2000:])
 
     def test_sigkill_at_dp5(self) -> None:
-        """7.1 DP5: before COMMIT nothing is pruned and the same ack prunes after the restart; after COMMIT the rows are
+        """GLB-T66 (and T30), 7.1 DP5: before COMMIT nothing is pruned and the same ack prunes after the restart; after COMMIT the rows are
         gone, the open row is untouched (GLB-T30), the file starts from the new anchor, and the ack again is a no-op."""
         self.crash_at("tx5.before_commit")
         c = self.chains()

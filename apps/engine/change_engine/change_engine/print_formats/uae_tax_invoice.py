@@ -16,7 +16,9 @@ Refused with a stable code until a later slice builds them: the simplified tax i
 e-invoicing), any currency but AED (Art. 59(1)(h), (j), (k) need the engine's AED amounts and the
 exchange rate; this renderer never converts), reverse charge (Art. 59(1)(l)), invoices raised by
 the buyer (Art. 59(9)), agent invoices (Art. 59(11)), supplies treated as made in an Implementing
-State (Art. 59(12)) and tax credit or debit notes (Art. 60). The caller states each of those flags
+State (Art. 59(12)), sales under the profit margin scheme (Executive Regulation Art. 29(7) asks for an
+invoice without the VAT amount, which this layout prints; ADR-0142 point 7, the wording is a question for
+the lawyer) and tax credit or debit notes (Art. 60). The caller states each of those flags
 as false, the supply date and whether the recipient is registered: nothing is assumed.
 
 Every number is the engine's, checked by ``check_amounts`` (ADR-0031). The total VAT is also
@@ -93,6 +95,8 @@ _UNBUILT_FLAGS = (
      "invoices issued by an agent (Art. 59(11)) are not built yet"),
     ("implementing_state_supply", "uae_implementing_state_supply_unsupported",
      "supplies treated as made in an Implementing State (Art. 59(12)) are not built yet"),
+    ("profit_margin_scheme", "uae_profit_margin_scheme_unsupported",
+     "sales under the profit margin scheme (Art. 29(7)) are not built yet"),
 )
 
 

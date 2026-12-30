@@ -5,10 +5,15 @@ builds the layout's payload from the posted invoice and refuses, in the words of
 catalogue, whatever the layout needs and the record does not say. Nothing is assumed and no amount
 is computed here (ADR-0031):
 
-* the four special-case flags, the recipient's registration and the supply date come only from the
+* the five special-case flags (the fifth: the profit margin scheme, ADR-0142 point 7), the recipient's registration and the supply date come only from the
   invoice fields of ``uae_invoice_facts``; a blank or unknown value is "not stated" and is refused;
 * a line without VAT needs a treatment stated on the line: the engine can set its own zero-rated
   mark by itself, so that mark alone is not a statement;
+* the supplier, the buyer and the per-row tax rounding setting come from the copy made when the
+  invoice was posted (ADR-0142 point 8, ``uae_party_facts``); without one the invoice is refused (an
+  invoice reaches this page without one only while its company's country is still the UAE; after a
+  change it takes that country's page from the live records). The records are still read first, with
+  the printing user's own rights, by the converter;
 * the TRN pattern comes from the AE country pack. The standard VAT rate comes from the one UAE VAT
   file the pack's ``tax.taxCodesRef`` names (Q-945, ADR-0142 point 3; ``uae_vat_rates``), for the
   invoice's date of supply; the pack holds no rate (Q-657). Until that file is reviewed, an invoice
@@ -55,9 +60,12 @@ from .uae_tax_invoice import (
     UaeTaxInvoiceRefused,
     _CATEGORIES,
     _ENGLISH_ADDRESS_KEYS,
+    _is_exactly_uae,
     _refuse_unbuilt_cases,
+    _seller_countries,
     render_branded_uae_tax_invoice_html,
 )
+from .uae_party_facts import MISSING as PARTIES_MISSING, stored_parties, stored_rounding, with_fixed_parties
 from .uae_vat_account import NOT_IN_FORCE, NUMBERED, line_rates, named_number
 from .uae_vat_rates import standard_rate
 
@@ -156,7 +164,8 @@ def _has_item_discount(item: Any) -> bool:
 
 
 def _rounds_tax_per_row(fm: Any) -> bool:
-    """False only when the engine says per-row tax rounding is off; unreadable counts as on."""
+    """False only when the engine says per-row tax rounding is off; unreadable counts as on. Read at
+    posting, with the system's rights, into the copy (``uae_party_facts``)."""
     try:
         value = fm.db.get_single_value("Accounts Settings", "round_row_wise_tax")
     except Exception:
@@ -235,18 +244,24 @@ def _uae_payload(doc: Any, invoice: Mapping[str, Any], rates: list[Decimal] | No
         **{flag: answer(field) for flag, field in FLAG_FIELDS.items()},
     }
     if isinstance(invoice.get("buyer"), Mapping):
-        buyer = _party(invoice["buyer"])
-        registered = answer(BUYER_REGISTERED_FIELD)
-        # Only the TRN the posted invoice carries: never the customer record's, read at print time
-        # (ADR-0142 point 8). Posting checked it against the stated registration.
-        trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
-        country = str(buyer["address"].get("country_code") or "")
-        if registered is False and country not in ("", "AE"):
-            # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
-            # blank country is not abroad, as at posting: the number stays and the page refuses it.
-            trn = None
-        payload["buyer"] = {**buyer, "vat_number": trn, "vat_registered": registered}
+        payload["buyer"] = _uae_buyer(doc, _party(invoice["buyer"]))
     return payload
+
+
+def _uae_buyer(doc: Any, buyer: Mapping[str, Any]) -> dict[str, Any]:
+    """The buyer with the TRN and registration the UAE page prints; also judged at posting
+    (``uae_party_facts.print_refusals``)."""
+    raw = _get_attr_or_key(doc, BUYER_REGISTERED_FIELD)
+    registered = _ANSWERS.get(raw.strip()) if isinstance(raw, str) else None
+    # Only the TRN the posted invoice carries: never the customer record's, read at print time
+    # (ADR-0142 point 8). Posting checked it against the stated registration and its format.
+    trn = str(_get_attr_or_key(doc, "tax_id") or "").strip() or None
+    country = str((buyer.get("address") or {}).get("country_code") or "")
+    if registered is False and country not in ("", "AE"):
+        # A customer abroad answered not registered: a foreign VAT number is not a TRN. A missing or
+        # blank country is not abroad, as at posting: the number stays and the page refuses it.
+        trn = None
+    return {**buyer, "vat_number": trn, "vat_registered": registered}
 
 
 def _lacks_details(party: Mapping[str, Any]) -> bool:
@@ -262,6 +277,9 @@ def _party_refusals(payload: Mapping[str, Any], trn_re: re.Pattern[str]) -> list
         codes.append("uae_supplier_details_missing")
     if not trn_re.fullmatch(seller.get("vat_number") or ""):
         codes.append("uae_supplier_trn_invalid")
+    if any(c and not _is_exactly_uae(c) for c in _seller_countries(seller)):
+        # A company address in another country: the layout refuses it too (its country check).
+        codes.append("uae_supplier_address_not_in_uae")
     if not isinstance(buyer, Mapping):
         return [*codes, "uae_buyer_details_missing"]
     trn, registered = buyer.get("vat_number"), buyer["vat_registered"]
@@ -315,7 +333,7 @@ def _refusals(doc: Any, payload: Mapping[str, Any], fm: Any, pack: Mapping[str, 
     if _nonzero(doc, "rounding_adjustment"):
         # The customer is asked for the rounded total, not the grand total the page prints.
         codes.append("uae_rounded_total_unsupported")
-    if _rounds_tax_per_row(fm):
+    if stored_rounding(doc):  # the setting when the invoice was posted (ADR-0142 point 8)
         codes.append("uae_row_tax_rounding_unsupported")
     # An unreadable line rate comes as ``account_code`` (``line_rates``), also with no tax row.
     if account_code == NOT_IN_FORCE and payload["supply_date"] is None:
@@ -361,6 +379,7 @@ def render_uae_sales_invoice_html(
     """
     if _get_attr_or_key(doc, "docstatus") != 1:
         raise UaeInvoiceNotPrintable(["uae_invoice_not_posted"])
+    invoice = with_fixed_parties(doc, invoice)  # as ``render_frappe_sales_invoice_html`` already did
     payload = _uae_payload(doc, invoice)
     try:  # first: a credit note is not a list of missing answers
         _refuse_unbuilt_cases(payload)
@@ -369,6 +388,8 @@ def render_uae_sales_invoice_html(
     pack = _ae_pack()
     if not _released(pack):
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
+    if stored_parties(doc) is None:  # posted before the copy existed: the UAE page is never read from the records
+        raise UaeInvoiceNotPrintable([PARTIES_MISSING])
     rates, account_code, vat_row = line_rates(doc, frappe_module)
     if rates is not None:
         payload = _uae_payload(doc, invoice, rates)

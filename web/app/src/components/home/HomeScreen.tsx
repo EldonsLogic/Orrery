@@ -391,7 +391,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
           </div>
         </div>
       ) : loading ? (
-        <LoadingMark label={t('loading')} />
+        <><span hidden data-page-state="loading" /><LoadingMark label={t('loading')} /></>
       ) : null}
     </section>
   );

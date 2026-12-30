@@ -20,7 +20,7 @@ export function ExportDialog({ data, entityId, caller }: ExportDialogProps) {
   const tf = useTranslations('records.form');
   const locale = useLocale();
   const model = buildExportModel(data, entityId, caller, locale, t('id'), { yes: tf('yes'), no: tf('no') });
-  if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default
+  if (!model) return <p role="alert"><span hidden data-page-state="error" />{t('noAccess')}</p>; // deny by default
   const entity = data.entities.find((e) => e.id === entityId);
   const n = (v: number) => formatNumber(locale as Locale, v, 'latn');
   type Row = Record<string, string>;

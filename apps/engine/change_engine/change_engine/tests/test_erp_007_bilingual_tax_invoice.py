@@ -1208,8 +1208,18 @@ class TestInvoiceRecordsReadWithTheUsersRights(unittest.TestCase):
         from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
         use_signed_vat_copy(self)  # the shipped UAE VAT file is a draft (CMP-046 slice 3)
+        posted = uae._posted()  # posting copies the parties (CMP-046, ADR-0142 point 8); the page is unchanged
+        posted.custom_uae_party_facts = uae.party_copy(uae._Site(), posted)
         with patch.object(uae.routing, "_load_ae_pack", return_value=uae._pack()):
-            self.assertEqual(self._sha_of_print(uae._posted(), uae._Site()), self._PINS["uae"])
+            self.assertEqual(self._sha_of_print(posted, uae._Site()), self._PINS["uae"])
+
+    def test_a_blank_copy_of_the_parties_changes_no_saudi_or_neutral_print(self):
+        # #1161 review Low 3: every saved invoice holds "" in the UAE copy field (CMP-046, ADR-0142 point 8).
+        for kind in ("ksa", "neutral"):
+            with self.subTest(kind=kind):
+                engine, invoice = self._engine(kind)
+                invoice.custom_uae_party_facts = ""
+                self.assertEqual(self._sha_of_print(invoice, engine), self._PINS[kind])
 
     def test_each_record_the_user_may_not_read_is_refused_in_every_mode(self):
         for kind, mode in (("ksa", "auto"), ("ksa", "zatca_sa"), ("neutral", "auto"),

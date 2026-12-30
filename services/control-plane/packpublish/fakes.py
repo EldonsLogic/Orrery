@@ -45,7 +45,8 @@ class FakeAuditStore:
     def write(self, audit_id, entry):
         if self.fail:
             raise OSError("audit down")
-        self.entries[audit_id] = copy.deepcopy(entry)
+        if {**self.entries.setdefault(audit_id, copy.deepcopy(entry)), "at": None} != {**entry, "at": None}:
+            raise ValueError("same audit id, another body")
 
 
 def _atomic(fn):
@@ -59,8 +60,8 @@ def _atomic(fn):
 class FakePackStore:
     def __init__(self):
         self.lock = threading.Lock()
-        self.indexes, self.records, self.pins, self.requests, self.pin_log = {}, {}, {}, {}, []
-        self.change_records = {}
+        self.indexes, self.records, self.requests, self.change_records = {}, {}, {}, {}
+        self.bindings = {}
 
     def latest_index(self, country):
         return self.indexes.get(country)
@@ -69,12 +70,23 @@ class FakePackStore:
         r = self.requests.get(request_id)
         return None if r is None else (r[0], copy.deepcopy(r[1]))
 
+    def draft_binding(self, statement_digest):
+        return copy.deepcopy(self.bindings.get(statement_digest))
+
+    @_atomic
+    def bind_draft(self, statement_digest, binding):
+        self.bindings.setdefault(statement_digest, {"binding": copy.deepcopy(binding), "signers": []})
+        return self.draft_binding(statement_digest)
+
+    @_atomic
+    def count_signer(self, statement_digest, binding, signer_id):
+        held = self.bindings.get(statement_digest)
+        if held is not None and held["binding"] == binding and signer_id not in held["signers"]:
+            held["signers"].append(signer_id)
+        return self.draft_binding(statement_digest)
+
     def get_record(self, publish_id):
         return copy.deepcopy(self.records.get(publish_id))
-
-    def get_pin(self, tenant_id, country):
-        p = self.pins.get((tenant_id, country))
-        return None if p is None else copy.deepcopy(p)
 
     @_atomic
     def commit_publish(self, country, expected_seq, record, index_bytes, request_id, fingerprint, result):
@@ -92,15 +104,6 @@ class FakePackStore:
             raise RuntimeError("conflict")
         self.indexes[country] = index_bytes
         self.change_records[change_record["id"]] = copy.deepcopy(change_record)
-        self.requests[request_id] = (fingerprint, copy.deepcopy(result))
-
-    @_atomic
-    def commit_pin(self, tenant_id, country, expected_pin_seq, pin, request_id, fingerprint, result):
-        cur = self.pins.get((tenant_id, country))
-        if (cur["pinSeq"] if cur else 0) != expected_pin_seq or request_id in self.requests:
-            raise RuntimeError("conflict")
-        self.pins[(tenant_id, country)] = copy.deepcopy(pin)
-        self.pin_log.append(copy.deepcopy(pin))
         self.requests[request_id] = (fingerprint, copy.deepcopy(result))
 
 

@@ -33,7 +33,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   }, [state.kind]);
   if (state.kind === 'loading' || state.kind === 'signedOut') {
     return (
-      <p role="status">
+      <p role="status" data-page-state={state.kind === 'loading' ? 'loading' : 'signed-out'}>
         <Spinner /> {t('loading')}
       </p>
     );
@@ -41,6 +41,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   if (state.kind === 'notApproved') {
     return (
       <Alert tone="info" title={t('notApproved')}>
+        <span hidden data-page-state="error" />
         <p>
           <Link href="/approval/">{t('toApproval')}</Link>
         </p>
@@ -55,6 +56,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   if (state.kind === 'refused') {
     return (
       <Alert tone="warning" title={state.again ? busy('busy') : t('refused')}>
+        <span hidden data-page-state="error" />
         <p>{state.message[locale]}</p>
         {state.again ? again : (
           <p>
@@ -66,6 +68,7 @@ export function PracticeState({ state, retry }: { state: { kind: 'loading' } | R
   }
   return (
     <Alert tone="danger" title={t('failed')}>
+      <span hidden data-page-state="error" />
       <p>{t('failedBody')}</p>
       {again}
     </Alert>

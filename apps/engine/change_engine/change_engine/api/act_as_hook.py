@@ -244,17 +244,28 @@ def answer_code(exc: BaseException) -> str:
 
 
 def outcome_code(exc: BaseException) -> str:
-    """The original code for the internal log: a listed code of either row, else `other` (never exception text)."""
+    """The original code for the internal log: a listed code of either row, else `other` (never exception text).
+
+    `document_pdf_unavailable` carries the render worker's word for why (`render_worker.UNAVAILABLE`: the lock step
+    that failed, or no PDF library) as `document_pdf_unavailable:<word>`, still one code from a closed list (#1183 L5).
+    """
+    from change_engine.print_formats.render_worker import UNAVAILABLE
+
     code = getattr(exc, "code", None)
-    return code if type(code) is str and code in PASSED_ON + AS_OTHER else "other"
+    if type(code) is not str or code not in PASSED_ON + AS_OTHER:
+        return "other"
+    lock = getattr(exc, "lock", None)
+    if code == "document_pdf_unavailable" and type(lock) is str and lock in UNAVAILABLE:
+        return f"{code}:{lock}"
+    return code
 
 
 class _ReleaseFault(RuntimeError):
     """`release` failed after the reader had refused: the answer is `other`, the log keeps the reader's code."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, first: BaseException) -> None:
         super().__init__("release failed")
-        self.code = code
+        self.code, self.lock = getattr(first, "code", None), getattr(first, "lock", None)
 
 
 def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
@@ -295,7 +306,7 @@ def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
         except Exception as fault:
             if first is None:
                 raise
-            raise _ReleaseFault(outcome_code(first)) from fault  # answered `other`, logged with the first code
+            raise _ReleaseFault(first) from fault  # answered `other`, logged with the first code
     if len(pdf) > MAX_PDF_BYTES:
         raise DocumentReadRefused("document_pdf_too_long", "the PDF is too large")
     return pdf, pages

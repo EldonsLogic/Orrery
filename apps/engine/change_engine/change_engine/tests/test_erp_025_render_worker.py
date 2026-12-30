@@ -231,14 +231,16 @@ class FilterTests(unittest.TestCase):
         one that started it: nothing is rendered."""
         with mock.patch.object(w, "_CHILD", CHILD):
             self.assertEqual(w.render_pdf("stub_ok\n"), (b"%PDF-1.7 stub", 1))  # the same stub renders here
-            for mode in ("foreign", "no_filter", "no_landlock", "no_landlock_restrict", "thread"):
+            # #1183 L5: the step that failed comes back as a word of the closed list, for the engine's log
+            for mode, step in (("foreign", "processor"), ("no_filter", "seccomp"), ("no_landlock", "landlock"),
+                               ("no_landlock_restrict", "landlock"), ("thread", "threads")):
                 with self.subTest(mode=mode), self.assertRaises(w.RenderRefused) as caught:
                     w.render_pdf(mode + "\n")
-                self.assertEqual(caught.exception.code, "document_pdf_unavailable")
+                self.assertEqual((caught.exception.code, caught.exception.reason), ("document_pdf_unavailable", step))
             wrong = os.getpid() + 1  # any number but this process's own
             with mock.patch.object(w.os, "getpid", return_value=wrong), self.assertRaises(w.RenderRefused) as caught:
                 w.render_pdf("stub_ok\n")
-            self.assertEqual(caught.exception.code, "document_pdf_unavailable")
+            self.assertEqual((caught.exception.code, caught.exception.reason), ("document_pdf_unavailable", "parent_gone"))
 
     def test_the_child_ends_when_its_parent_dies(self):
         """A parent that is killed mid-render (no group kill runs): the parent-death signal ends the child."""
@@ -365,12 +367,25 @@ class ParentTests(unittest.TestCase):
                 self.assert_group_gone()
 
     def test_only_a_listed_status_is_accepted(self):
-        for status in ("pages:0", "pages:1x", "pages:1234567", "code:made_up", "code:other", ""):
+        for status in ("pages:0", "pages:1x", "pages:1234567", "code:made_up", "code:other", "",
+                       "code:document_pdf_unavailable", "code:document_pdf_unavailable:made_up",
+                       "code:document_pdf_unavailable:landlock:x", "code:document_pdf_failed:landlock",
+                       "code:document_pdf_unavailable:/etc/passwd"):
             with self.subTest(status=status):
                 self.assertEqual(self.refused(f"status {status}\n"), "document_pdf_failed")
         for code in w.CODES:
-            with self.subTest(code=code):
-                self.assertEqual(self.refused(f"status code:{code}\n"), code)
+            if code == "document_pdf_unavailable":
+                continue
+            with self.subTest(code=code), self.assertRaises(w.RenderRefused) as caught:
+                w.render_pdf(f"status code:{code}\n")
+            self.assertEqual((caught.exception.code, caught.exception.reason), (code, None))
+        for word in w.UNAVAILABLE:
+            with self.subTest(word=word), self.assertRaises(w.RenderRefused) as caught:
+                w.render_pdf(f"status code:document_pdf_unavailable:{word}\n")
+            self.assertEqual((caught.exception.code, caught.exception.reason), ("document_pdf_unavailable", word))
+            self.assertLessEqual(len(f"code:document_pdf_unavailable:{word}"), 64)  # the status cap
+        for code, word in (("document_pdf_unavailable", "made_up"), ("document_pdf_failed", "landlock")):
+            self.assertIsNone(w.RenderRefused(code, word).reason)  # the refusal itself keeps only a listed word
         self.assertEqual(w.render_pdf("status pages:3\n"), (b"%PDF-1.7 x", 3))
 
     def test_output_that_is_not_a_pdf_or_a_child_that_ends_early_is_failed(self):

@@ -779,9 +779,23 @@ class TestPdfFetchesNothing(unittest.TestCase):
                 self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")), code)
 
     def test_without_the_pdf_library_the_pdf_is_refused(self):
-        with mock.patch.dict("sys.modules", {"weasyprint": None}):
-            self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")),
-                             "document_pdf_unavailable")
+        with mock.patch.dict("sys.modules", {"weasyprint": None}), self.assertRaises(DocumentReadRefused) as caught:
+            reader.render_document_pdf("<html></html>")
+        self.assertEqual((caught.exception.code, caught.exception.lock), ("document_pdf_unavailable", "no_library"))
+
+    def test_the_lock_word_is_carried_and_only_for_the_unavailable_code(self):
+        """#1183 L5: the worker's word for why reaches the hook's log line; no other code carries one."""
+        for code, word, kept in (("document_pdf_unavailable", "landlock", "landlock"),
+                                 ("document_pdf_unavailable", "made_up", None),
+                                 ("document_pdf_failed", "landlock", None)):
+            refusal = render_worker.RenderRefused(code)
+            refusal.reason = word  # set past the worker's own check: the reader checks again
+            with self.subTest(code=code, word=word), mock.patch.object(render_worker, "render_pdf",
+                                                                     side_effect=refusal), \
+                    self.assertRaises(DocumentReadRefused) as caught:
+                reader.render_document_pdf("<html></html>")
+            self.assertEqual((caught.exception.code, caught.exception.lock), (code, kept))
+            self.assertNotIn(word, str(caught.exception))
 
     def test_the_fetcher_allows_data_only_and_stops_on_any_other_url(self):
         captured = {}

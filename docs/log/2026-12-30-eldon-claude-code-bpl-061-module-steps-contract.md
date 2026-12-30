@@ -65,8 +65,14 @@ The read of head 4da661264 for Eldon said FIX FIRST with two Mediums; the partne
 - Eldon's side of the five open points is in ADR-0187, taken by the coordinator on Eldon's general word of 2026-12-30 23:52; not read or answered one by one. The partner's yes is owed for points 2 to 5. The record stays Proposed.
 - Tests first: the undo and the comparison were written as the old text had them, and the new tests were red for exactly the two reported cases. The rules are code in `module_samples.py` for the next changes to take over. Every part of them removed once: a test notices each.
 - Security look at this diff: no code outside tests, no dependency, network, auth or tenancy code. The undo of a failed run only runs steps that were compared with the forward part before the first write, and it still has to end on the hash from before. The other clauses block more than before. The exception in M2 lets an entry go that the old text would have refused; the adapter then builds nothing new on that entity until the entry is back.
-- Not covered by an answer: whether a check for unfinished documents also stops the undo of a failed run (ADR-0187, open point 4).
 - Tests: contracts 1,633; compiler 609; adapter suite on the fake and the engine mapping tests 500. All passed. The engine harnesses, the other blueprint suites and the bench were not run again: no schema, sample, compiler or adapter file changed. Python 3.15 on the Mac, no Docker, no sub-agents.
+
+### Two decisions after that push (2026-12-31 00:36, same writer)
+Eldon's side, taken by the coordinator on the same general word, criterion correctness; can be changed.
+- Open point 1 (a), narrower: an entry may be missing on one side only when, besides, the mapping schema does not allow it without a concept. `customer` keeps its entry when `crm` goes off. This replaces the wider wording above and in comment 8236432489.
+- Open point 4: the check for open work does not stop the undo of a failed run. The undo runs to its end, documents made in between are kept, and the run's result lists them for a person. The partner's answer is owed. The result's schema is closed, so the list needs a field before `manufacturing`, or `projects` that bills hours, can be applied (BPL-058, BPL-057).
+- Tests first: 7 red, then green. Contracts 1,633; compiler 615; adapter suite on the fake and the engine mapping tests 500. Each new part removed once: a test notices each.
+- Security look: the first is tighter than before. The second ends in a known state and deletes nothing; no adapter lists 0.5.0 and both modules stay blocked, so nothing runs it yet.
 
 ## Tokens or cost
 Unknown.

@@ -14,6 +14,8 @@ from __future__ import annotations
 import copy
 import hashlib
 
+from jsonschema import Draft202012Validator
+
 import bpdiff
 import cmp_helpers as H
 from compiler import artifact as art
@@ -164,15 +166,22 @@ def between(base: dict, target: dict) -> dict:
 
 # --- one mapping for each revision (ADR-0187 open point 1 (a)); the compiler takes this over
 FILE_KEYS = {"$schema", "version", "mappingId", "status", "verification", "blueprintRef"}  # they describe the file
+_ENTRY = Draft202012Validator({"$ref": "#/$defs/entityMapping",
+                               "$defs": H.load(H.REPO / "contracts" / "engine-mapping.schema.json")["$defs"]})
+
+
+def can_stay(entry: dict) -> bool:
+    """The mapping schema takes this entry without its concepts: one engine record and at least one mapped field."""
+    return _ENTRY.is_valid({k: v for k, v in entry.items() if k != "concepts"})
 
 
 def mapping_for(bp: dict) -> dict:
-    """The example mapping as this revision needs it: the concepts it binds, and no entry that cannot stay without one
-    (several engine records, none, or no mapped field: engine-mapping.schema.json), nor what names such an entry."""
+    """The example mapping as this revision needs it: the concepts it binds, and no entry that cannot stay without one,
+    nor what names such an entry."""
     m = mapping()
     for e in m["entities"]:
         e["concepts"] = concepts(bp, e["blueprintEntity"])
-    m["entities"] = [e for e in m["entities"] if e["concepts"] or ("engineDocType" in e and e["fields"])]
+    m["entities"] = [e for e in m["entities"] if e["concepts"] or can_stay(e)]
     for e in m["entities"]:
         if not e["concepts"]:
             del e["concepts"]
@@ -188,7 +197,8 @@ def mapping_for(bp: dict) -> dict:
 
 def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[str]:
     """What both revisions have and the two mappings do not map the same, concepts apart. An entry may be in one mapping
-    only when every concept it carries belongs to a module that the other revision does not have."""
+    only when every concept it carries belongs to a module that the other revision does not have, and the mapping schema
+    does not take the entry without a concept."""
     fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in bp["entities"]} for bp in (base, target)]
     entries = [{e["blueprintEntity"]: e for e in m["entities"]} for m in (was, now)]
     one_sided = {e for e in fields[0].keys() & fields[1].keys() if (e in entries[0]) != (e in entries[1])}
@@ -196,8 +206,8 @@ def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[st
     out = []
     for name in one_sided:
         side = 0 if name in entries[0] else 1
-        carried = {c.split(".")[0] for c in entries[side][name].get("concepts", [])}
-        if not carried or carried & modules[1 - side]:
+        entry = entries[side][name]
+        if can_stay(entry) or {c.split(".")[0] for c in entry["concepts"]} & modules[1 - side]:
             out.append(f"entity {name}")
     both = {e: fields[0][e] & fields[1][e] for e in fields[0].keys() & fields[1].keys() - one_sided}
     roles = {r["id"] for r in base["roles"]} & {r["id"] for r in target["roles"]}
@@ -229,15 +239,17 @@ def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[st
 
 
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
-def refusal(on: dict, step: dict, steps: list[dict]) -> str | None:
-    """The reason code of "Refuses what cannot run", for the part that is about the modules themselves."""
+def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
+    """The reason code of "Refuses what cannot run", for the part that is about the modules themselves, and of the check for
+    unfinished documents (ADR-0187 open point 4). `opened`: document to the module it is a document of."""
     key, kind = step["subject"]["id"], step["kind"]
     if kind == "module.enable":
         return "subject_exists" if key in on else "subject_missing" if key == "marketing" and "crm" not in on else None
     if key not in on:
         return "subject_missing"
     off = {s["subject"]["id"] for s in steps if s["kind"] == "module.disable"}
-    return "subject_in_use" if kind == "module.disable" and key == "crm" and "marketing" in on and "marketing" not in off else None
+    needed = key == "crm" and "marketing" in on and "marketing" not in off
+    return "subject_in_use" if kind == "module.disable" and (needed or key in (opened or {}).values()) else None
 
 
 def after(on: dict, step: dict) -> dict:
@@ -245,18 +257,20 @@ def after(on: dict, step: dict) -> dict:
     return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
 
 
-def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int) -> tuple[str, list[str]]:
-    """A run that fails after `ran` steps: how it ends, and the reason codes that its undo steps would get in a plan.
-    Those do not stop the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
+def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, list]:
+    """A run that fails after `ran` steps, while people opened these documents: how it ends, the reason codes that its undo
+    steps would get in a plan, and the documents to name for a person because the undo left their module off. Neither stops
+    the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
     now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
     for s in steps[:ran]:
         assert refusal(now, s, steps) is None
         now = after(now, s)
     for s in reversed(steps[:ran]):
         s = by_pointer[s["pointer"]]
-        codes += [c for c in [refusal(now, s, undo)] if c]
+        codes += [c for c in [refusal(now, s, undo, opened)] if c]
         now = after(now, s)
-    return ("compensated" if now == on else "recovery_required"), codes
+    left = sorted(d for d, module in (opened or {}).items() if module not in now)
+    return ("compensated" if now == on else "recovery_required"), codes, left
 
 
 def concept_conflicts(steps: list[dict]) -> list[str]:

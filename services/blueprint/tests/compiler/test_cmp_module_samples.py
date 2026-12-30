@@ -139,7 +139,7 @@ def test_every_failed_run_over_the_four_modules_ends_on_its_base():
     for frm, to in PAIRS:
         steps, undo = _module_steps(docs[frm], docs[to]), _module_steps(docs[to], docs[frm])
         for ran in range(len(steps) + 1):
-            end, codes = M.failed_run(docs[frm].get("modules", {}), steps, undo, ran)
+            end, codes, _ = M.failed_run(docs[frm].get("modules", {}), steps, undo, ran)
             assert end == "compensated", (frm, to, ran)
             if codes:
                 would_be_refused.add((frozenset(frm) - frozenset(to) >= {"crm", "marketing"}, *codes))
@@ -153,6 +153,20 @@ def test_an_undo_that_does_not_end_on_the_base_is_not_called_undone():
     assert M.failed_run(base, a["steps"], undo, 2)[0] == "compensated"
     undo[0]["params"]["definition"]["pipeline"]["stages"].pop()
     assert M.failed_run(base, a["steps"], undo, 2)[0] == "recovery_required"
+
+
+def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
+    """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run,
+    which ends on the base revision, keeps the documents and names them for a person."""
+    base, target = M._with((), 1), M._with(("manufacturing", "projects"), 2)
+    a = M.between(base, target)
+    opened = {"work_order_7": "manufacturing"}
+    assert M.refusal(target["modules"], a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
+    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, opened) == ("compensated", ["subject_in_use"], ["work_order_7"])
+    # nothing to name when the undo leaves the module of the document on
+    both = M.between(M._with(("manufacturing",), 1), target)
+    on = M._with(("manufacturing",), 1)["modules"]
+    assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], [])
 
 
 def _checked(bp, mapping):
@@ -215,6 +229,17 @@ def test_anything_else_mapped_two_ways_is_a_conflict(on, edit, found):
     edit(now)
     assert found in M.mapping_conflicts(was, now, base, target)
     assert found in M.mapping_conflicts(now, was, target, base)
+
+
+@pytest.mark.parametrize("name", ["customer", "contact", "lead", "opportunity", "campaign"])
+def test_an_entry_that_can_stay_without_its_concept_stays(name):
+    """ADR-0187 open point 1 (a): sales use the customer whether crm is on or not, so its entry does not go with crm."""
+    base, target = M._with(("crm", "marketing"), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    assert "concepts" in _entry(was, name) and "concepts" not in _entry(now, name)
+    _drop(now, name)
+    assert f"entity {name}" in M.mapping_conflicts(was, now, base, target)
+    assert f"entity {name}" in M.mapping_conflicts(now, was, target, base)
 
 
 def test_an_entry_without_concepts_is_missing_on_no_side():

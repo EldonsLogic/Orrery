@@ -65,8 +65,8 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:2963b6b08bce9840dbb1654a03421003788d9efae9ae82706bd0ae73b888438a",
-                        "sha256:0d87c7ce17582aea5716b91dbd2532377e6a25644be7d132fa32701e2d47584c"),
+    "DOCUMENT_LABELS": ("sha256:03c0fc9e7f2fadf7017537ac30ac3f131fb32146beacdd78ba7740768cac3bfb",
+                        "sha256:010170c3228c602ee5ee938d2430378dc19f7c23fe521bdb8c7678b51a5b062e"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email

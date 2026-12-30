@@ -518,8 +518,9 @@ NEEDS_TRN = facts.SUPPLIER_TRN_NEEDED
 PLAIN = facts.PLAIN_INVOICE_UNSUPPORTED
 # What makes an invoice carry VAT for a company without a TRN (card 32, the partner's A of 2026-12-29),
 # read strictly: any tax or charge row, a total of taxes and charges, any rate key on a line (0 and N/A
-# too), a zero-rated or exempt mark or a stated VAT category on a line, reverse charge answered Yes, and
-# anything unreadable.
+# too), a zero-rated or exempt mark or a stated VAT category on a line, reverse charge, raised by the
+# buyer, an agent's supply or an Implementing State's supply answered Yes, a tax refund to tourists
+# other than 0 (the engine's VAT return reads it as VAT), and anything unreadable.
 CARRIES_VAT = {
     "a VAT row": {"taxes": [SimpleNamespace(rate=5, tax_amount=5, account_head="VAT - G")]},
     "a freight row": {"taxes": [SimpleNamespace(rate=0, tax_amount=20, account_head="Freight - G")]},
@@ -534,6 +535,12 @@ CARRIES_VAT = {
     "a stated line category": {"items": [SimpleNamespace(custom_vat_category="Z")]},
     "the engine's line category": {"items": [SimpleNamespace(vat_category="E")]},
     "reverse charge": {facts.FLAG_FIELDS["reverse_charge"]: "Yes"},
+    "raised by the buyer": {facts.FLAG_FIELDS["raised_by_buyer"]: "Yes"},
+    "an agent's supply": {facts.FLAG_FIELDS["agent_supply"]: "Yes"},
+    "an Implementing State's supply": {facts.FLAG_FIELDS["implementing_state_supply"]: "Yes"},
+    "a tax refund to tourists": {"tourist_tax_return": 25},
+    "a negative tax refund to tourists": {"tourist_tax_return": "-25"},
+    "an unreadable tax refund to tourists": {"tourist_tax_return": "some"},
 }
 
 
@@ -562,6 +569,12 @@ class TestACompanyWithoutTrn(unittest.TestCase):
                 self.assertEqual(str(caught.exception), _words(NEEDS_TRN))
                 self.assertIsNone(getattr(doc, F))
 
+    def test_a_tax_refund_to_tourists_of_nothing_carries_no_vat(self):
+        for refund in (0, 0.0, "0", "0.00", "", None):  # the engine's default is "0"
+            with self.subTest(refund=refund):
+                doc = self._post(_Invoice(**ANSWERED, tourist_tax_return=refund))
+                self.assertFalse((json.loads(getattr(doc, F))["seller"].get("vat_number") or "").strip())
+
     def test_a_trn_in_the_wrong_format_stays_refused_without_vat(self):
         doc = _Invoice(**ANSWERED)
         self.assertFalse(facts.carries_vat(doc))
@@ -585,6 +598,10 @@ class TestACompanyWithoutTrn(unittest.TestCase):
         engine = _NoTrn()
         facts.fill_defaults(_Invoice(total_taxes_and_charges=5), frappe_module=engine)
         self.assertEqual(engine.messages, [_words(STOPS, NEEDS_TRN)])
+
+    def test_a_draft_that_carries_vat_reads_no_record_for_the_plain_question(self):  # #1182 review Nit 5
+        with mock.patch.object(parties, "copied_parties", side_effect=AssertionError("read")):
+            self.assertFalse(parties.plain_sale(_NoTrn(), _Invoice(total_taxes_and_charges=5)))
 
     def test_a_trn_hidden_from_the_poster_is_not_read_as_no_trn(self):
         class _HiddenTrn(_Engine):  # a person whose field levels hide the company's TRN, which holds one
@@ -623,8 +640,10 @@ class TestTheNewWords(unittest.TestCase):
 
     WAY_OUT = {"uae_buyer_trn_missing": (("سجل العميل", "واحفظها", "لتأخذ الرقم", "«لا»"),
                                          ("customer's record", "save it", "takes the TRN", "answer No")),
-               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف"),
-                           ("company's record", "save it", "not registered", "remove")),
+               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف", "أجب «لا»", "للسياح", "سجل الصنف",
+                            "«لا» صحيحة"),
+                           ("company's record", "save it", "not registered", "remove", "raised by the buyer",
+                            "tourists", "change the item's record", "Answer No to a question only where No is true")),
                PLAIN: (("غير مسجلة",), ("not registered", "cannot print yet"))}
 
     def test_each_names_the_way_out_and_never_the_engine(self):

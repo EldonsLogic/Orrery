@@ -334,17 +334,30 @@ SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
 PLAIN_INVOICE_UNSUPPORTED = "uae_plain_invoice_unsupported"
 
 
+# Card 32: these answered ``Yes`` state a VAT treatment, so they carry VAT for a company without a TRN
+# (the builder's strict reading, #1182 review Low 3, not part of the card; Q-1031 asks the tax adviser).
+# The profit margin scheme is refused for every company (``PROFIT_MARGIN_UNSUPPORTED``).
+_VAT_ANSWERS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply")
+
+
+def _not_nil(value: Any) -> bool:
+    """A stated amount other than 0; an unreadable one counts as stated (``Decimal`` raises)."""
+    return value not in (None, "") and Decimal(str(value).strip()) != 0
+
+
 def carries_vat(doc: Any) -> bool:
     """False only when nothing on the invoice states VAT, read strictly (card 32): no tax or charge row
-    at all (a freight row too, and a row of nothing), no total of taxes and charges, no key in any line's
-    ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated supply), no zero-rated or
-    exempt mark and no VAT category on a line, and reverse charge not answered ``Yes``. Anything that
-    cannot be read carries VAT (fail closed). No amount is computed or changed (ADR-0031)."""
+    at all (a freight row too, and a row of nothing), no total of taxes and charges, no tax refund to
+    tourists other than 0 (the engine's own ``tourist_tax_return``, which its UAE VAT return counts as
+    VAT), no key in any line's ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated
+    supply), no zero-rated or exempt mark and no VAT category on a line, and none of ``_VAT_ANSWERS``
+    answered ``Yes``. Anything that cannot be read carries VAT (fail closed). No amount is computed or
+    changed (ADR-0031)."""
     try:
         if _get_attr_or_key(doc, "taxes"):
             return True
-        total = _get_attr_or_key(doc, "total_taxes_and_charges")
-        if total not in (None, "") and Decimal(str(total).strip()) != 0:
+        if _not_nil(_get_attr_or_key(doc, "total_taxes_and_charges")) or _not_nil(
+                _get_attr_or_key(doc, "tourist_tax_return")):
             return True
         for item in _get_attr_or_key(doc, "items") or []:
             if (item_tax_map(_get_attr_or_key(item, "item_tax_rate"))
@@ -353,7 +366,7 @@ def carries_vat(doc: Any) -> bool:
                 return True
     except Exception:
         return True
-    return _raw(doc, FLAG_FIELDS["reverse_charge"]) == "Yes"
+    return any(_raw(doc, FLAG_FIELDS[answer]) == "Yes" for answer in _VAT_ANSWERS)
 
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:

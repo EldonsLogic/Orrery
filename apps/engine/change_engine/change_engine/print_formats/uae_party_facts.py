@@ -110,14 +110,18 @@ def _no_trn(seller: dict[str, Any]) -> bool:
 
 def plain_sale(fm: Any, doc: Any) -> bool:
     """True when the company has no TRN and the invoice carries no VAT (card 32): it posts, and the UAE
-    tax invoice page does not print it. False when the user may not read a record (posting refuses)."""
+    tax invoice page does not print it. False when the user may not read a record (posting refuses).
+    An invoice that carries VAT reads no record here (#1182 review Nit 5); one without still reads them a
+    second time after ``print_refusals``."""
     from .uae_invoice_facts import carries_vat  # imports this module
 
+    if carries_vat(doc):
+        return False
     try:
         seller, _ = copied_parties(fm, doc)
     except InvoiceReadRefused:
         return False
-    return _no_trn(seller) and not carries_vat(doc)
+    return _no_trn(seller)
 
 
 def print_refusals(fm: Any, doc: Any) -> list[str]:

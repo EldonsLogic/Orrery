@@ -31,7 +31,7 @@ import sys
 from unittest import mock
 import unittest
 
-from change_engine.print_formats import render_frappe_sales_invoice_html
+from change_engine.tests.test_cmp_046_uae_tax_invoice import render_frappe_sales_invoice_html  # posts first
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats import uae_vat_account as account

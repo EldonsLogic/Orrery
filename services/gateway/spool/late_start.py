@@ -56,6 +56,7 @@ class LateRow(NamedTuple):
     tenant_id: str
     key_id: str
     body: bytes
+    raw: tuple = ()  # slice 4: the columns as read (with `row_mac`), for the 7.4 drain's keys
 
 
 @dataclass
@@ -73,6 +74,9 @@ class LateCheck:
     tenant_wal_unread: int | None = 0  # N1: bytes of the tenant `-wal` after its last readable commit; None: not walked
     tenant_wal_commit: bool = True  # N1: the tenant `-wal` holds a readable commit
     not_compared: int = 0  # believed rows not compared: the read of the tenant file failed half way (M1)
+    bad_rows: list[tuple[str, tuple]] = field(default_factory=list)  # slice 4: (why, raw columns), for the 7.4 drain
+    capped: bool = False  # slice 5: rows at or over the 7.4 bound (the writer stops at it: outcomes may never be in)
+    tenant_sqlite: str = ""  # slice 4: SQLite's error name when the tenant file could not be read
     lock_fd: int | None = None
     pin: int | None = None
 
@@ -117,10 +121,11 @@ class LateCheck:
 
 
 def _connect_ro(path: str, set_pragmas: Callable[[sqlite3.Connection], None],
-                before_first: Callable[[], None]) -> sqlite3.Connection:
+                before_first: Callable[[], None], shm_ro: bool = False) -> sqlite3.Connection:
     """`before_first` looks again after the connect and before the first statement, where SQLite opens the side files
-    (as `spool._hard_link_refused` does twice); it raises to refuse."""
-    conn = sqlite3.connect(ro_uri(path), uri=True, isolation_level=None, check_same_thread=False)
+    (as `spool._hard_link_refused` does twice); it raises to refuse. `shm_ro` (slice 4, the 7.4 drain): the `-shm` is
+    never written either (`file_guard.ro_uri`)."""
+    conn = sqlite3.connect(ro_uri(path, shm_ro=shm_ro), uri=True, isolation_level=None, check_same_thread=False)
     try:
         before_first()
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
@@ -133,16 +138,19 @@ def _connect_ro(path: str, set_pragmas: Callable[[sqlite3.Connection], None],
 
 
 def check_late_file(directory: str, tenant_path: str, ring: KeyRing, instance_id: str,
-                    set_pragmas: Callable[[sqlite3.Connection], None]) -> LateCheck:
+                    set_pragmas: Callable[[sqlite3.Connection], None], *, lock_held: bool = False,
+                    shm_ro: bool = False) -> LateCheck:
     """Never writes, and holds nothing when it returns. Raises `LateRefused`, `MainFileUnseen` (a failing look) or
-    `StartInterrupted`; returns "absent" or "rows"."""
+    `StartInterrupted`; returns "absent" or "rows". Slice 4, for the 7.4 drain: `lock_held`, the caller holds the late
+    lock for its whole run (it is neither taken nor released here); `shm_ro`, no `-shm` is written either."""
     path = os.path.join(directory, LATE_FILE_NAME)
     main, sides = look_all(path, "the late file")
     if main is None and not any(sides.values()):
         return LateCheck("absent")
     check = LateCheck("rows")
     try:
-        check.lock_fd = _take_late_lock(path + LOCK_SUFFIX)
+        if not lock_held:
+            check.lock_fd = _take_late_lock(path + LOCK_SUFFIX)
         main, sides = look_all(path, "the late file")  # again, now that no writer that respects the lock can change it
         if main is None and not any(sides.values()):
             return LateCheck("absent")
@@ -151,9 +159,9 @@ def check_late_file(directory: str, tenant_path: str, ring: KeyRing, instance_id
         why = why_not_ours(main, sides)  # H2: before anything opens the file or a side file
         if why is not None:
             raise LateRefused(f"late_{why}", marker=True)
-        raw = _read_rows(path, main, sides, check, set_pragmas)
+        raw = _read_rows(path, main, sides, check, set_pragmas, shm_ro)
         check.release()  # the file and its `-wal` were read: the late lock is not needed to judge the rows
-        _classify(raw, check, tenant_path, ring, instance_id, set_pragmas)
+        _classify(raw, check, tenant_path, ring, instance_id, set_pragmas, shm_ro)
         return check
     except sqlite3.DatabaseError as exc:
         if is_corrupt(exc):
@@ -198,7 +206,7 @@ def _take_late_lock(lock_path: str) -> int:
 
 
 def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: LateCheck,
-               set_pragmas: Callable[[sqlite3.Connection], None]) -> list[tuple]:
+               set_pragmas: Callable[[sqlite3.Connection], None], shm_ro: bool = False) -> list[tuple]:
     """The rows of the late file, read-only, after `why_not_ours` passed. No row that can be read is a refusal (H1)."""
     check.pin = os.open(path, _RO)  # a link put in after the look: ELOOP, a failing look (no marker)
     pinned = os.fstat(check.pin)
@@ -217,7 +225,7 @@ def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: La
         if why is not None:
             raise LateRefused(f"late_{why}", marker=True)
 
-    conn = _connect_ro(path, set_pragmas, before_first)
+    conn = _connect_ro(path, set_pragmas, before_first, shm_ro)
     try:
         if conn.execute("PRAGMA quick_check").fetchall() != [(b"ok",)]:
             raise LateRefused("late_file_corrupt", marker=True)
@@ -225,7 +233,8 @@ def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: La
         if schema and schema != expected_schema((LATE_DDL,)):
             raise LateRefused("late_file_schema", marker=True)
         if schema:
-            (check.rows,) = conn.execute("SELECT count(*) FROM late").fetchone()
+            (check.rows,) = conn.execute("SELECT count(*) FROM late NOT INDEXED").fetchone()  # #1145 N-1: the table,
+            # never an index: an emptied one answered 0 and `capped` (7.4 item 4) said the bound was not reached
         raw = [] if not schema else conn.execute(  # 7.4 item 4: a planted file is not read past the bound
             "SELECT audit_id, phase, tenant_id, key_id, body, row_mac FROM late ORDER BY rowid LIMIT ?",
             (LATE_ROWS_CAP,)).fetchall()
@@ -235,7 +244,7 @@ def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: La
     try:
         if identity(os.fstat(wal)) != identity(sides["-wal"]):
             raise LateRefused("late_file_replaced", marker=False)
-        check.wal_unread, check.wal_commit = wal_walk(wal)
+        check.wal_unread, check.wal_commit = wal_walk(wal)  # never `older_frames_read`: TX10 never checkpoints (slice 4)
     finally:
         os.close(wal)
     if raw:
@@ -248,12 +257,13 @@ def _read_rows(path: str, main: os.stat_result, sides: dict[str, Any], check: La
 
 
 def _classify(raw: list[tuple], check: LateCheck, tenant_path: str, ring: KeyRing, instance_id: str,
-              set_pragmas: Callable[[sqlite3.Connection], None]) -> None:
+              set_pragmas: Callable[[sqlite3.Connection], None], shm_ro: bool = False) -> None:
     """Two passes (M1): every row is judged first; only then are the believed rows compared with the tenant file, so a
     read that fails half way leaves each row counted, as not compared."""
+    check.capped = check.rows >= LATE_ROWS_CAP  # `late.py` writes no row at `count >= LATE_ROWS_CAP`
     if check.rows > LATE_ROWS_CAP:  # 7.4 item 4 (L1): the true number past the bound
         check.bad["over_the_7_4_bound"] = check.rows - LATE_ROWS_CAP
-    conn, check.tenant_unread = _tenant_view(tenant_path, set_pragmas, check)
+    conn, check.tenant_unread = _tenant_view(tenant_path, set_pragmas, check, shm_ro)
     try:
         used = None if conn is None else _used_keys(conn)
         if conn is not None and used is None:
@@ -262,6 +272,7 @@ def _classify(raw: list[tuple], check: LateCheck, tenant_path: str, ring: KeyRin
             why, row = _row_fault(values, used, ring, instance_id)
             if why is not None:
                 check.bad[why] = check.bad.get(why, 0) + 1
+                check.bad_rows.append((why, values))
             else:
                 check.good.append(row)
         for done, row in enumerate(check.good):
@@ -304,11 +315,11 @@ def _row_fault(values: tuple, used: set[str] | None, ring: KeyRing, instance_id:
                        key_id=key_id, body=body)
     if not isinstance(row_mac, bytes) or not hmac.compare_digest(mac, row_mac):
         return "row_mac", None
-    return None, LateRow(audit_id, phase, tenant_id, key_id, body)
+    return None, LateRow(audit_id, phase, tenant_id, key_id, body, tuple(values))
 
 
 def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None],
-                 check: LateCheck) -> tuple[sqlite3.Connection | None, str]:
+                 check: LateCheck, shm_ro: bool = False) -> tuple[sqlite3.Connection | None, str]:
     """The tenant file, read-only, and ""; or None and why it was not read (H3: twins and keys then stay unknown). It
     runs before the start's own guards of the tenant file (and after a `.failed` marker, instead of them), so it makes
     the same ones and more first: every file plain, one name, owner-only, no `-journal`, a `-wal` there; nothing is
@@ -343,10 +354,11 @@ def _tenant_view(path: str, set_pragmas: Callable[[sqlite3.Connection], None],
             if again is not None:
                 raise _NotRead(again.replace("_", " "))
 
-        return _connect_ro(path, set_pragmas, before_first), ""  # `before_first`: also the file SQLite opened
+        return _connect_ro(path, set_pragmas, before_first, shm_ro), ""  # `before_first`: also the file SQLite opened
     except _NotRead as exc:
         return None, str(exc)
     except (OSError, sqlite3.Error, MemoryError, Exception) as exc:  # noqa: BLE001 - a pragma read back too
+        check.tenant_sqlite = str(getattr(exc, "sqlite_errorname", ""))
         return None, type(exc).__name__
 
 

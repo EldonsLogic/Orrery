@@ -52,7 +52,7 @@ VALUATION_LAYERS = (
 )
 # BPL-046: only the bench class (the module's offline tests are not part of this phase), and all of its tests.
 BPL027_LIVE_CLASS = "change_engine.tests.test_bpl_027_fixture_real_adapter.TestBpl027FixtureRealAdapter"
-BPL027_MINIMUM_TESTS = 32  # BPL-033 slice 5 B: test_16 to test_20 and test_18b; #985 fix round 1: test_18c, test_18d; #1042 fix round 1: test_15b; #1055 fix round 1: test_18e; slice A: test_21 to test_23
+BPL027_MINIMUM_TESTS = 33  # BPL-033 slice 5 B: test_16 to test_20 and test_18b; #985 fix round 1: test_18c, test_18d; #1042 fix round 1: test_15b; #1055 fix round 1: test_18e; slice A: test_21 to test_23; slice B: test_24
 # ERP-046 slice 2: the engine adapter's fail-closed component-level refusal (contract 4.4, ADP-C-074 to ADP-C-076) on the
 # real engine. The case is a script run inside the engine container (like the index sync), on the CE-SEC-005 site.
 ERP046_MINIMUM_TESTS = 6
@@ -748,10 +748,12 @@ def run_real_bench_ci(
             "change_engine.tests.test_ce_sec_005_live_http",
             "change_engine.tests.test_cmp_005_hijri_real_bench",
             "change_engine.tests.test_bpl_068_real_bench",
+            "change_engine.tests.test_erp_008_scope_real_bench",
             "change_engine.tests.test_erp_037_branded_real_bench",
             "change_engine.tests.test_erp_030_net_total_discount",
             "change_engine.tests.test_erp_025_document_reader_real_bench",
             "change_engine.tests.test_erp_025_queued_invoice_email_real_bench",
+            "change_engine.tests.test_erp_025_act_as_real_bench",
             "-v",
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,

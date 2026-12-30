@@ -116,9 +116,17 @@ class PackDesk:
         return staff, role, row
 
     def _standing(self, row) -> tuple:
-        """The sign-offs that still count."""
-        shown = shown_digest(row)
-        return tuple(s for s in row.sign_offs if s.shown == shown and self._still_signs(row.draft.country, s))
+        """The sign-offs that still count: made for exactly this draft, on record in the store, by a signer who still is one."""
+        if not row.sign_offs:
+            return ()
+        try:
+            shown, counted = shown_digest(row), self.pub.signers_on_record(row.draft)
+        except PublishError as e:
+            if e.code != "PP-023":
+                raise
+            return ()  # the first sign-off was for other evidence or another review
+        return tuple(s for s in row.sign_offs if s.shown == shown and s.record["signerId"] in counted
+                     and self._still_signs(row.draft.country, s))
 
     def _still_signs(self, country, s) -> bool:
         staff = _port("PP-032", self.idn.repo.get_staff, s.record["signerId"])
@@ -186,6 +194,7 @@ class PackDesk:
     def _to_sign(self, claims, draft_id):
         staff, role, row = self._open(claims, draft_id)
         _check(self._landed(row.draft, self._index(row.draft.country)) is None, "PP-024")
+        self.pub.signers_on_record(row.draft)  # PP-023: a corrected reference needs a new version, and costs no ticket
         standing = self._standing(row)
         others = {s.record["role"]: s.record["signerId"] for s in standing if s.record["signerId"] != staff.staff_id}
         _check(role not in others, "PP-016")
@@ -207,10 +216,9 @@ class PackDesk:
             mfa = self._spend(claims, ticket, binding, spent)
             again = self._to_sign(claims, draft_id)
             _check((again[1], again[2]) == (role, row), "PP-025")
-            record = self.pub.sign_off(row.draft, role=role, signer_id=staff.staff_id, mfa=mfa, signature=signature)
-            d = row.draft
-            self._audit("sign_off", mfa["assertionRef"], claims, row, statementDigest=d.statement_digest, role=role,
-                        contentDigest=d.content_digest, stepUpRef=mfa["assertionRef"])
+            # writes the audit entries of this sign-off, and refuses without them
+            record = self.pub.sign_off(row.draft, role=role, signer_id=staff.staff_id, mfa=mfa, signature=signature,
+                                       actor=_actor(claims), draft_id=draft_id)
             signed = Signed(record, shown_digest(row), staff.session_version)
             self._save(row.seq, replace(row, seq=row.seq + 1, sign_offs=(*again[3], signed)))
             return {"status": "signed"}

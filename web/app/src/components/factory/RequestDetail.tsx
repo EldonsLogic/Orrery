@@ -1,13 +1,15 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { Alert, Badge, Card } from '../../ui';
+import { Alert, Badge, Card, Table } from '../../ui';
 import { APPROVERS, evidencedTenants, statusTone, type Reviewer } from '../../factory/model';
 import type { FactoryReviewPort } from '../../factory/port';
 import { asList, detailLines, plainText } from '../../factory/text';
 import type { ComponentRequestRecord } from '../../factory/types';
 import { ReviewActions } from './ReviewActions';
+import { usePersonName } from '../../console/names';
 import { useRequestName } from './requestName';
+import { listComma } from '../../lib/format';
 import { StatusMark, type StatusMarkKind } from '../marks/StatusMark';
 import styles from './Factory.module.css';
 
@@ -26,6 +28,13 @@ function Code({ v }: { v: unknown }) {
       {plainText(v, 200)}
     </bdi>
   );
+}
+
+/** Who did it: a name for the made-up people, else the id as a code. */
+function Who({ v }: { v: unknown }) {
+  const who = usePersonName();
+  const id = plainText(v, 200);
+  return who(id) === id ? <Code v={id} /> : <bdi>{who(id)}</bdi>;
 }
 
 /** Brand status mark for the request (BRD-014): no draft yet, drafted by the AI and awaiting review, approved by a person. */
@@ -58,25 +67,30 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
           <bdi dir="auto" className={styles.plain}>{name}</bdi>
         </h2>
         <p className={styles.id}><Code v={r.id} /></p>
-        <p>
-          {mark ? <><StatusMark status={mark} />{' '}</> : null}
-          <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>{' '}
+        <p className={styles.itemTop}>
+          {mark ? <StatusMark status={mark} /> : null}
+          <Badge tone={statusTone(r.status)}>{known('status', r.status) ?? <Code v={r.status} />}</Badge>
           <Badge tone="neutral">{known('kind', r.need?.kind) ?? <Code v={r.need?.kind} />}</Badge>
         </p>
         <p className={styles.note}>{t('plainTextNote')}</p>
         <dl className={styles.facts}>
-          <dt>{t('summary.need')}</dt>
-          <dd><Code v={r.need?.ref} /></dd>
+          {/* A made-up request's need only repeats its heading as a code. */}
+          {port.sample && /^[a-z0-9_]+$/.test(r.need?.ref ?? '') ? null : (
+            <>
+              <dt>{t('summary.need')}</dt>
+              <dd><Code v={r.need?.ref} /></dd>
+            </>
+          )}
           <dt>{t('summary.requestedBy')}</dt>
-          <dd><Code v={r.requested_by} /></dd>
+          <dd><Who v={r.requested_by} /></dd>
           <dt>{t('summary.drafter')}</dt>
-          <dd>{r.drafted_by ? <Code v={r.drafted_by} /> : t('none')}</dd>
+          <dd>{r.drafted_by ? <Who v={r.drafted_by} /> : t('none')}</dd>
           <dt>{t('summary.submitter')}</dt>
-          <dd>{r.submitted_by ? <Code v={r.submitted_by} /> : t('none')}</dd>
+          <dd>{r.submitted_by ? <Who v={r.submitted_by} /> : t('none')}</dd>
           <dt>{t('summary.approvals')}</dt>
           <dd>
             {t('summary.approvalsCount', { n: asList(r.approvals).length, min: APPROVERS })}
-            {asList(r.approvals).map((a, i) => <span key={i}>{' '}<Code v={a?.by} /></span>)}
+            {asList(r.approvals).map((a, i) => <span key={i}>{' '}<Who v={a?.by} /></span>)}
           </dd>
           <dt>{t('summary.createdAt')}</dt>
           <dd><Code v={r.created_at} /></dd>
@@ -97,7 +111,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         {r.decision ? (
           <Alert tone={r.decision.outcome === 'approved' ? 'success' : r.decision.outcome === 'withdrawn' ? 'warning' : 'danger'} title={t('decision.title')}>
             <p>
-              {known('decisionOutcome', r.decision.outcome) ?? <Code v={r.decision.outcome} />} {t('decision.by')} <Code v={r.decision.by} /> <Code v={r.decision.at} />
+              {known('decisionOutcome', r.decision.outcome) ?? <Code v={r.decision.outcome} />} {t('decision.by')} <Who v={r.decision.by} /> <Code v={r.decision.at} />
             </p>
             {r.decision.reason ? <p>{known(r.decision.outcome === 'withdrawn' ? 'withdrawReason' : 'rejectReason', r.decision.reason) ?? <Code v={r.decision.reason} />}</p> : null}
           </Alert>
@@ -116,7 +130,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         ) : null}
         {cls?.need_attested_by ? (
           <p>
-            {t('risk.needAttested')} <Code v={cls.need_attested_by} />
+            {t('risk.needAttested')} <Who v={cls.need_attested_by} />
           </p>
         ) : null}
         {cls?.draft ? (
@@ -139,7 +153,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               <p>
                 {attestedDraft ? (
                   <>
-                    {t('risk.draftAttested')} <Code v={cls.draft_attested_by} />
+                    {t('risk.draftAttested')} <Who v={cls.draft_attested_by} />
                   </>
                 ) : (
                   t('risk.draftNotAttested')
@@ -159,8 +173,13 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         ) : (
           <>
             <dl className={styles.facts}>
-              <dt>{t('draft.id')}</dt>
-              <dd><Code v={d.manifest?.id} /></dd>
+              {/* A made-up request's id only repeats its name as a code; an id that says anything else is shown. */}
+              {port.sample && /^factory\.[a-z0-9_]+$/.test(d.manifest?.id ?? '') ? null : (
+                <>
+                  <dt>{t('draft.id')}</dt>
+                  <dd><Code v={d.manifest?.id} /></dd>
+                </>
+              )}
               <dt>{t('draft.version')}</dt>
               <dd><Code v={d.manifest?.version} /></dd>
               <dt>{t('draft.name')}</dt>
@@ -187,31 +206,20 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
               ))}
             </ul>
             <h4>{t('draft.fields')}</h4>
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <caption className={styles.srOnly}>{t('draft.fields')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('draft.col.entity')}</th>
-                    <th scope="col">{t('draft.col.field')}</th>
-                    <th scope="col">{t('draft.col.type')}</th>
-                    <th scope="col">{t('draft.col.required')}</th>
-                    <th scope="col">{t('draft.col.options')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {asList(d.spec?.fields).map((f, i) => (
-                    <tr key={i}>
-                      <td><Code v={f?.entity} /></td>
-                      <th scope="row"><Code v={f?.name} /></th>
-                      <td><Code v={f?.type} /></td>
-                      <td>{f?.required ? t('yes') : t('no')}</td>
-                      <td data-code><P v={asList(f?.options).join(', ') || f?.target} max={300} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table
+              caption={t('draft.fields')}
+              captionHidden
+              columns={[
+                { key: 'entity', header: t('draft.col.entity'), render: (f) => <Code v={f?.entity} /> },
+                { key: 'field', header: t('draft.col.field'), rowHeader: true, render: (f) => <Code v={f?.name} /> },
+                { key: 'type', header: t('draft.col.type'), render: (f) => <Code v={f?.type} /> },
+                { key: 'required', header: t('draft.col.required'), render: (f) => (f?.required ? t('yes') : t('no')) },
+                { key: 'options', header: t('draft.col.options'), wrap: true, render: (f) => <span data-code><P v={asList(f?.options).join(listComma(locale)) || f?.target} max={300} /></span> },
+              ]}
+              rows={asList(d.spec?.fields)}
+              rowKey={(_, i) => i}
+              empty={t('none')}
+            />
             <h4>{t('draft.permissions')}</h4>
             <ul>
               {asList(d.spec?.permissions).map((p, i) => (
@@ -264,7 +272,7 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
         <p>
           {r.generalisation?.attested_by ? (
             <>
-              {t('gen.attested')} <Code v={r.generalisation.attested_by} /> <Code v={r.generalisation.attested_at} />
+              {t('gen.attested')} <Who v={r.generalisation.attested_by} /> <Code v={r.generalisation.attested_at} />
             </>
           ) : (
             t('gen.notAttested')
@@ -305,15 +313,16 @@ export function RequestDetail({ record: r, reviewer, minTenants, port, locale, o
 
       <Card as="section" className={styles.block} aria-labelledby={`hist-${r.id}`}>
         <h3 id={`hist-${r.id}`}>{t('history.title')}</h3>
-        <ol className={styles.history}>
+        {/* role="list": list-style none drops list semantics in Safari and VoiceOver. */}
+        <ol role="list" className={styles.history}>
           {asList(r.history).map((e) => (
             <li key={e.seq}>
-              <Code v={e.at} /> <Badge tone="neutral">{known('actorKind', e.actor_kind) ?? <Code v={e.actor_kind} />}</Badge> <Code v={e.actor} />{' '}
+              <Code v={e.at} /> <Badge tone="neutral">{known('actorKind', e.actor_kind) ?? <Code v={e.actor_kind} />}</Badge> <Who v={e.actor} />{' '}
               <strong>{known('event', e.event) ?? <Code v={e.event} />}</strong>
               {e.from ? (
                 <>
                   {' '}
-                  {known('status', e.from) ?? <Code v={e.from} />} {'→'} {known('status', e.to) ?? <Code v={e.to} />}
+                  {known('status', e.from) ?? <Code v={e.from} />} {locale === 'ar' ? '←' : '→'} {known('status', e.to) ?? <Code v={e.to} />}
                 </>
               ) : null}
               {e.code ? <> {reasonText(e.code)}</> : null}

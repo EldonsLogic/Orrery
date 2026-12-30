@@ -72,6 +72,8 @@ async function show(query: string, locale: Locale = 'en', node: ReactNode = <Pla
   await settle();
   return host;
 }
+/** What the screen says it is when it stands in for the page (QA-014). */
+const marks = () => [...host.querySelectorAll<HTMLElement>('[data-page-state]')].map((el) => el.dataset.pageState);
 const type = (name: string, value: string) => {
   const field = host.querySelector<HTMLInputElement>(`[name="${name}"]`) ?? [...host.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === value))!;
   act(() => {
@@ -110,7 +112,7 @@ afterEach(() => { act(() => root?.unmount()); root = null; vi.unstubAllEnvs(); v
 describe('the answer of the service', () => {
   it('is asked for once, without anything in the address, and drawn only when it is whole', async () => {
     expect((await readPlanRecords()).kind).toBe('ready');
-    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: undefined }]]);
+    expect(vi.mocked(fetch).mock.calls).toEqual([['/v1/demo/records', { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: expect.any(AbortSignal) }]]);
     for (const broken of [{ ...plan, standIn: undefined }, { ...plan, realSystemBuilt: true }, { ...plan, rows: { customer: [{}] } }, { ...plan, tools: [{}] }, { ...plan, currency: 'aed' }, [], null]) {
       answer = json(200, broken);
       expect((await readPlanRecords()).kind).toBe('error');
@@ -129,6 +131,7 @@ describe('the answer of the service', () => {
       expect(host.textContent).toContain(words);
       expect(host.querySelector('h1')!.textContent).toBe(m.title);
       expect(host.querySelector('a')?.getAttribute('href') ?? null).toBe(link);
+      expect(marks()).toEqual(['error']);
     }
     answer = json(200, plan); // Try again
     await act(async () => host.querySelector('button')!.click());
@@ -200,6 +203,7 @@ describe('the pages', () => {
       expect(host.textContent).toContain(words);
       expect(host.querySelector('a')!.getAttribute('href')).toBe(way);
       expect(host.querySelectorAll('h1')).toHaveLength(1);
+      expect(marks()).toEqual([q.endsWith('new') || q.endsWith('import') ? 'error' : 'not-found']);
     }
   });
   it('follows its own links without loading the page, leaves every other click alone, and moves focus to the new heading', async () => {
@@ -489,7 +493,7 @@ describe('what the visitor adds stays in this tab', () => {
   it('a list goes out as CSV and comes back in', async () => {
     const view = planView(plan, {}, 'en');
     const caller = { roleIds: ['owner'] };
-    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.')!.csv).rows;
+    const [head, ...body] = parseCsv(buildExportModel(view, 'customer', caller, 'en', 'No.', { yes: 'Yes', no: 'No' })!.csv).rows;
     const importPlan = buildImportPlan(view, 'customer', caller, 'en')!;
     expect(validateRows(body, autoMap(head!, importPlan, view), importPlan, view)).toMatchObject({ validCount: 2, invalidCount: 0 });
     await show('type=customer&id=import');
@@ -528,4 +532,23 @@ it('leaves out columns that say nothing, keeps total and status near the start, 
   expect(shown('sales_order', wide)).toEqual(['customer', 'order_date', 'total_amount', 'state', 'branch']);
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '');
   expect([recordHref('item'), recordHref('item', 'ITM-001')]).toEqual(['/records/item/', '/records/item/ITM-001/']);
+});
+
+describe('a busy demo on the records pages (WEB-062)', () => {
+  it.each(['en', 'ar'] as const)('says try again, not that the records did not load, in %s', async (l) => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'busy', message: both('Wait.', 'انتظر.') } }), { status: 429 })));
+    vi.useFakeTimers();
+    try {
+      nav.at = new URLSearchParams('');
+      host = document.body.appendChild(document.createElement('div'));
+      root = createRoot(host);
+      await act(async () => root!.render(<NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC"><SessionProvider initial={session}><PlanRecordsPage /></SessionProvider></NextIntlClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      expect(host.textContent).toContain(messages[l].practice.busy);
+      expect(host.textContent).not.toContain(messages[l].records.plan.error.title);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

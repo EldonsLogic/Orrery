@@ -1,0 +1,166 @@
+/* What the assistant may do, search as one role, and the accountant's view (WEB-062, slice E2). The page, its sections, figures and
+   lists are those of the practice company (Practice.module.css); here is only what opens and closes, and the search form. */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.fold {
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-0_5) var(--space-1);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.sign {
+  flex: none;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.fold[open] .sign {
+  transform: rotate(180deg);
+}
+
+/* Beside a long word at the end it takes the first line for itself. */
+.name {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.inside {
+  padding-block-end: var(--space-1_5);
+  padding-inline: var(--space-1_5);
+}
+
+.choice {
+  max-inline-size: 24rem;
+}
+
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.box {
+  min-inline-size: 0;
+}
+
+/* Both fields and the button on one line. The boxes stay level when a message comes under the name: the role has a hint
+   above its box, so the name starts one line lower and the button two (see ui/Field.module.css). */
+@container (min-width: 42rem) {
+  .search {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .box {
+    margin-block-start: calc(var(--text-small-line) + var(--space-unit) / 2);
+  }
+
+  .send {
+    margin-block-start: calc(2 * var(--text-small-line) + var(--space-unit));
+  }
+}
+
+/* The next role, after the results: as wide as its words. */
+.again {
+  align-self: flex-start;
+}
+
+.hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-block-end: var(--hairline);
+}
+
+.hit:last-child {
+  border-block-end: 0;
+}
+
+/* What a plan sets, label and value: a list on a surface, like the others. */
+.rows {
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-0_5) var(--space-2);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-1_5);
+  border-block-end: var(--hairline);
+}
+
+.rows > div:last-child {
+  border-block-end: 0;
+}
+
+.rows dt {
+  color: var(--color-text-muted);
+}
+
+.text {
+  max-inline-size: var(--measure);
+}
+
+/* The figures of the plan and what has to be said about them. */
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.about > p {
+  max-inline-size: var(--measure);
+}
+
+/* Three in a row, or one under another. A label on two lines leaves the figures level. */
+.about > dl {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.about > dl > div {
+  justify-content: space-between;
+}
+
+@container (min-width: 28rem) {
+  .about > dl {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

@@ -220,6 +220,19 @@
   text-overflow: ellipsis;
 }
 
+/* Phones and 400 % zoom: the whole preview line of a block, under its kind (QA-014). */
+@media screen and (width < 37.5rem) {
+  .rowName {
+    flex-wrap: wrap;
+    align-content: center;
+    white-space: normal;
+  }
+
+  .rowDetail {
+    overflow-wrap: anywhere;
+  }
+}
+
 .rowKind {
   color: var(--color-text-muted);
   margin-inline-end: var(--space-0_5);
@@ -628,9 +641,12 @@
   align-content: start;
 }
 
+/* The picture is cut at its foot: a line there closes it, and the name stands clear of it. */
 .thumb {
   block-size: 20rem;
+  margin-block-end: var(--space-1);
   overflow: hidden;
+  border-block-end: var(--hairline);
   border-radius: var(--radius-md);
   pointer-events: none;
 }

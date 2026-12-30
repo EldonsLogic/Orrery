@@ -442,7 +442,7 @@ def test_a_retry_after_a_lost_save_does_not_end_the_roll_back_when_the_company_i
 def test_one_roll_back_moves_every_company_of_the_schedule():
     w, r = _wired()
     r.reg.set_row("req:row-t_co_c2", tenant_id="t_co_c2", country="SA", site_class="production",
-                  cohort="canary", schedule_ref=SCHED, actor=SVC)
+                  cohort="canary", schedule_ref=SCHED, actor=FOUNDER)
     r.store.seed_pin("t_co_c2", "SA", "sa", "0.2.0", r.store.get_pin("t_co_c1", "SA")["contentDigest"],
                      PID["0.2.0"])
     sid = w.create()["schedule"]["id"]

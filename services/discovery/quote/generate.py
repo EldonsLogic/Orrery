@@ -25,6 +25,7 @@ GAP_SCHEMA = "1"
 MAX_LINES = 2000
 MAX_REQUESTS = 5000
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
+OWNER_GIVES = frozenset({"vat:vat.number"})   # an answer that the owner still has to give: it blocks production and has no price
 # statutory areas (RIGID_KINDS, from contracts/gap-analysis-kinds.json) are rigid-zone (RULES 21, 30): a build for them is never priced as
 # configurable (BPL-071)
 # the gap analysis kinds (DSC-020); any other kind, a case variant included, is refused, never priced (fail closed)
@@ -239,7 +240,7 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
             ref = _clean(uncovered_open[rid].get("ref"))
             unpriced.append({"requirement": rid, "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
                              "labels": _lab("quote.unpriced.requirement", {"ref": ref})})
-    for rid in sorted(not_analysed):
+    for rid in sorted(set(not_analysed) - OWNER_GIVES):
         ref = _clean(not_analysed[rid].get("ref"))
         unpriced.append({"requirement": rid, "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
                          "labels": _lab("quote.unpriced.requirement", {"ref": ref})})

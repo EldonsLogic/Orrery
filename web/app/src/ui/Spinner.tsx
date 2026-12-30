@@ -15,7 +15,8 @@ export function Spinner({ label, decorative = false, className, ...rest }: Spinn
     return <span aria-hidden="true" className={cx(styles.root, className)} {...rest} />;
   }
   return (
-    <span role="status" className={cx(styles.wrap, className)} {...rest}>
+    // data-loading: the browser pass (QA-014) reads it, so that a page stuck on a spinner never counts as checked.
+    <span role="status" data-loading="true" className={cx(styles.wrap, className)} {...rest}>
       <span aria-hidden="true" className={styles.root} />
       {label ? <VisuallyHidden>{label}</VisuallyHidden> : null}
     </span>

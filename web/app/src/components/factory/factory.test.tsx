@@ -49,7 +49,7 @@ describe('component factory screens', () => {
     }
     const ready = detail(rec('CR-0a1b2c3d4e5f6071'));
     expect(ready).toContain('visit_date');
-    expect(ready).toContain('tests/unit/test_log.py');
+    expect(ready).toContain('tests/unit/test_visit_log.py');
     expect(ready).toContain('Customers with evidence: 3, needed: 2');
   });
 
@@ -215,7 +215,7 @@ describe('component factory screens', () => {
       expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).toContain(name);
       expect(out.match(/<h2[^>]*>(.*?)<\/h2>/)?.[1]).not.toContain('CR-');
       expect(out).toMatch(/data-code[^>]*>CR-718293041526a7b8</);
-      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} → ${messages[l].console.factory.status.in_review}`);
+      expect(out.replaceAll('<!-- -->', '')).toContain(`${messages[l].console.factory.status.drafted} ${l === 'ar' ? '←' : '→'} ${messages[l].console.factory.status.in_review}`);
     }
     for (const r of fixtureRequests) for (const l of ['en', 'ar'] as const) expect(Object.keys(messages[l].console.factory.sample)).toContain(r.need.ref);
   });
@@ -223,7 +223,7 @@ describe('component factory screens', () => {
   it('calls a real request by the name in its draft, and by what was asked for while it has none', () => {
     const real = { ...fixturePort, sample: undefined };
     const heading = (id: string) => detail(rec(id), 'en', reviewer, real).match(/<h2[^>]*>(.*?)<\/h2>/)?.[1];
-    expect(heading('CR-4e5f607182930415')).toContain('Visit log');
+    expect(heading('CR-4e5f607182930415')).toContain('Asset register');
     expect(heading('CR-5f60718293041526')).toContain('training_record');
   });
 

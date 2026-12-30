@@ -119,7 +119,7 @@ describe('the three pages of the practice company', () => {
     expect(tile.textContent).toContain(messages.en.practiceHome.entered);
     const call = host.querySelector('section[aria-labelledby="waiting-call"]')!;
     expect(call.textContent).toContain(`${data.waiting} items wait for your decision`);
-    expect(call.textContent).toContain('9,604.68 AED of sales, before VAT, is not counted yet.');
+    expect(call.textContent).toContain('AED 9,604.68 of sales, before VAT, is not counted yet.');
     expect(call.querySelector('a[href^="/approvals"]')!.textContent).toBe('Approve what is waiting');
     expect(call.compareDocumentPosition(tile)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(out).not.toContain('NaN');
@@ -163,6 +163,17 @@ describe('the three pages of the practice company', () => {
     expect(host.textContent).not.toContain('1,234.56');
   });
 
+  it.each(['en', 'ar'] as const)('home and reports lead to the questions and the reminders, and say one thing about due dates (%s)', async (locale) => {
+    const to = (href: string) => [...host.querySelectorAll('a')].filter((a) => a.getAttribute('href')!.replace(/\/?$/, '/') === href).map((a) => a.textContent);
+    await mount(<HomeView />, locale);
+    expect(to('/ask/')).toEqual([messages[locale].practiceHome.go.ask]); // one way there, not two
+    expect(to('/reminders/')).toEqual([messages[locale].practiceHome.go.reminders]);
+    for (const [url, block] of [['remind', messages[locale].practiceHome.remind], ['approvals', messages[locale].approvals.reminders]] as const) {
+      expect(block.match(/<link>(.*)<\/link>/)![1], url).toBe(messages[locale].practiceReminders.title); // the name of the page
+    }
+    expect(messages[locale].practiceHome.aging).toMatch(locale === 'en' ? /Each invoice has its own due date/ : /لكل فاتورة تاريخ استحقاقها/);
+  });
+
   it.each(['en', 'ar'] as const)('reports show the plan’s own reports for the practice month (%s)', async (locale) => {
     const out = await mount(<ReportsPage />, locale);
     const p = messages[locale].practiceHome;
@@ -185,6 +196,9 @@ describe('the three pages of the practice company', () => {
     await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(owed.labels[locale]))!.click());
     await settle();
     expect(host.textContent).toContain(messages[locale].practiceHome.aging);
+    const link = host.querySelector<HTMLAnchorElement>('a[href^="/reminders"]')!;
+    expect(link.textContent).toBe(messages[locale].practiceReminders.title);
+    expect(link.className).toContain('inlineLink'); // our link colour, also in the dark theme
   });
 
   it('a report that cannot be read again names no other period, because there is none', async () => {
@@ -326,6 +340,7 @@ describe('when there are no figures', () => {
   });
   it.each(pageList)('%s: a busy service is asked again by itself, then its words and Try again are shown', async (_, page) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0); // each wait is its gap, without the spread
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);

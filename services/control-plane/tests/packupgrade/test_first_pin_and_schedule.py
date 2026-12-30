@@ -23,7 +23,7 @@ class Market:
 
     def company(self, tenant, cohort="general"):
         out = self.r.reg.set_row("req:row-" + tenant, tenant_id=tenant, country="SA", site_class="production",
-                                 cohort=cohort, schedule_ref="upgrade:any" if cohort == "canary" else None, actor=SVC)
+                                 cohort=cohort, schedule_ref="upgrade:any" if cohort == "canary" else None, actor=FOUNDER if cohort == "canary" else SVC)
         assert out["status"] == "written"
 
     def pin_first(self, tenant, rid="req:first-1"):

@@ -72,3 +72,16 @@ test('the current nav icon and its start-edge indicator (primary on the 14% tint
 test('the dimmed upcoming build-stage mark (primary at 70% on the page band) is on the contrast list at 3:1', () => {
   assert.ok(PAIRS_ALL.some((p) => p.id === 'stage-upcoming-mark/band' && p.min === 3));
 });
+
+test('muted text of the component requests is on the contrast list, also on the hover and selected tint (WEB-029)', () => {
+  for (const on of ['surface', 'background', 'hover', 'selected']) assert.ok(PAIRS_ALL.some((p) => p.id === `request-muted/${on}` && p.min === 4.5), on);
+  // The tints come from the tokens, in both themes, as a colour and its share.
+  for (const mode of ['light', 'dark']) {
+    for (const state of ['state-hover', 'state-selected']) {
+      const [colour, share] = themes[mode][state];
+      assert.match(colour, /^#[0-9a-f]{6}$/, `${mode} ${state}`);
+      assert.ok(share > 0 && share < 1, `${mode} ${state}`);
+    }
+  }
+  assert.deepEqual(readThemes(':root { --state-hover: rgba(18,21,27,0.06); } :root[data-theme="dark"] {}').light['state-hover'], ['#12151b', 0.06]);
+});

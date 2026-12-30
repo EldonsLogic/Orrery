@@ -29,8 +29,10 @@ from change_engine.adapter.mapping import (
     ADAPTER_DOCTYPE_MODULE,
     BLUEPRINT_TO_FRAPPE_FIELDTYPE,
     ENGINE_NAME_PREFIX,
+    CONTRACT_CHILD_LISTS,
     _sanitize_custom_fieldname,
     is_contract_mapped_entity,
+    mapped_child_list,
     engine_role_name,
     engine_state_name,
     entity_to_doctype,
@@ -174,11 +176,14 @@ def without_unbuilt(bp: dict) -> dict:
     adapter creates them: credit_note, sales_quote, stock_transfer) and a report with no entity (stock_on_hand: its metric
     is not bound to an engine report). Adapted in memory like the attachment type above, until the adapter builds child
     tables on its own types and a stock report binding exists: such relations are dropped and such a report is removed with every
-    reference to it. Relations on mapped built-in types stay (still open in BPL-033)."""
+    reference to it. On a mapped built-in type only the list the mapping names stays (Q-968 point 2, `mapped_child_list`);
+    price_list's `lines` (to price_list_item, which the mapping gives no parent) is dropped."""
     bp = copy.deepcopy(bp)
     for ent in bp["entities"]:
         if not is_contract_mapped_entity(ent["id"]):
             ent.pop("relations", None)
+        elif isinstance(ent.get("relations"), list):
+            ent["relations"] = [r for r in ent["relations"] if mapped_child_list(ent["id"], r)]
     gone = {r["id"] for r in bp["reports"] if not r.get("entity")}
     bp["reports"] = [r for r in bp["reports"] if r["id"] not in gone]
 
@@ -199,9 +204,10 @@ def without_unbuilt(bp: dict) -> dict:
 
 # The raw fixture's steps the plan refuses as unsupported_value_type, in plan order (BPL-033, Eldon's change 3 on #917):
 # purchase_invoice for its attachment field, credit_note, sales_quote and stock_transfer for their inline child tables on
-# an own type, stock_on_hand for its missing entity. The offline twin is in test_bpl_033_nothing_ignored.
-RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/purchase_invoice", "/entities/sales_quote",
-                       "/entities/stock_transfer", "/reports/stock_on_hand"]
+# an own type, price_list for a list the mapping does not name (Q-968 point 2), stock_on_hand for its missing entity. The
+# offline twin is in test_bpl_033_nothing_ignored.
+RAW_FIXTURE_REFUSED = ["/entities/credit_note", "/entities/price_list", "/entities/purchase_invoice",
+                       "/entities/sales_quote", "/entities/stock_transfer", "/reports/stock_on_hand"]
 
 
 def apply_ready(bp: dict) -> dict:
@@ -547,6 +553,50 @@ def next_revision(bp: dict) -> dict:
     bp = copy.deepcopy(bp)
     bp["meta"]["revision"] += 1
     return bp
+
+
+# BPL-033 (Q-968): the six engine document types that hold their line list, written out from the engine (not derived with
+# the adapter's mapper): {engine type: (engine field, line type)}. test_05 reads each on the bench and compares it with
+# `CONTRACT_CHILD_LISTS`.
+ENGINE_LINE_LISTS = {"Sales Order": ("items", "Sales Order Item"), "Delivery Note": ("items", "Delivery Note Item"),
+                     "Sales Invoice": ("items", "Sales Invoice Item"), "Purchase Order": ("items", "Purchase Order Item"),
+                     "Purchase Receipt": ("items", "Purchase Receipt Item"),
+                     "Purchase Invoice": ("items", "Purchase Invoice Item")}
+# BPL-033: a single reference added later by `relation.add` to a mapped type (price_list, the engine's Price List).
+HELD_REFERENCE = {"id": "bench_owner_ref", "target": "customer", "cardinality": "one", "kind": "reference",
+                  "labels": {"en": "Owner (bench)", "ar": "المالك"}}
+
+
+def held_reference_removal(base_art: dict, bp: dict, digits: tuple[str, str] = ("c", "d")) -> tuple[dict, dict]:
+    """Two sealed artifacts on the site at ``base_art``'s target (``bp`` applied): (v2) ``relation.add`` of
+    ``HELD_REFERENCE`` on price_list, inverse its ``relation.quarantine``; (v3) the ``entity.quarantine`` of price_list
+    carrying that reference, with the compiler's phases, as it emits a type's removal (test_bpl_033_mapped_relations),
+    inverse the ``entity.add`` of the same definition. Built by hand: ``relation.add`` needs a type whose record holds a
+    relations list, and the fixture's other entities link to each such mapped type, so the compiler refuses to remove
+    one. Used on the bench (test_22) and offline (test_bpl_033_mapped_relations)."""
+    v1 = base_art["blueprint"]["target"]
+    v2, v3 = ({"hash": "sha256:" + d * 64, "revision": v1["revision"] + n} for n, d in ((1, digits[0]), (2, digits[1])))
+    ref = copy.deepcopy(HELD_REFERENCE)
+    held = copy.deepcopy(next(e for e in bp["entities"] if e["id"] == "price_list"))
+    held["relations"] = [*held["relations"], copy.deepcopy(ref)]
+    rel_ptr, ent_ptr = "/entities/price_list/relations/" + ref["id"], "/entities/price_list"
+    parents = [{"kind": "entity", "id": "price_list"}]
+
+    def step(kind: str, phase: int, pointer: str, subject: dict, definition: dict, impact: str, ddl: str) -> dict:
+        return {"seq": 1, "phase": phase, "kind": kind, "pointer": pointer, "impact": impact, "ddlImpact": ddl,
+                "reversible": True, "params": {"definition": definition}, "sourceOps": [pointer], "subject": subject}
+
+    rel_subject = {"kind": "relation", "id": ref["id"], "parents": parents}
+    ent_subject = {"kind": "entity", "id": "price_list", "parents": []}
+    add_back = one_step_artifact(base_art, "inverse", v2, v1, step("relation.quarantine", 15, rel_ptr, rel_subject, ref,
+                                                                   "destructive", "none"), "quarantined")
+    art_b = one_step_artifact(base_art, "forward", v1, v2, step("relation.add", 5, rel_ptr, rel_subject, ref, "data_shape",
+                                                                "additive"), "exists", add_back)
+    put_back = one_step_artifact(base_art, "inverse", v3, v2, step("entity.add", 4, ent_ptr, ent_subject, held,
+                                                                   "data_shape", "additive"), "exists")
+    art_c = one_step_artifact(base_art, "forward", v2, v3, step("entity.quarantine", 16, ent_ptr, ent_subject, held,
+                                                                "destructive", "none"), "quarantined", put_back)
+    return art_b, art_c
 
 
 # Engine rows that show what an apply left (BPL-027 test_09 to test_12), keyed so that a row saved again with the same
@@ -1060,10 +1110,20 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         """BPL-031 (was BPL-027 finding 2): every Blueprint entity is on the engine under the document type the
         mapping contract names (an entity without a mapping is an adapter-owned custom type), every Blueprint field
         is a native or custom field on it, and the adapter made no custom twin of a built-in type. Expected values
-        come from contracts/examples/engine-mapping-*.json, not from the adapter's mapper. Fails only on a gap."""
+        come from contracts/examples/engine-mapping-*.json, not from the adapter's mapper. Fails only on a gap.
+        BPL-033 (Q-968): each of the six document types whose list the mapping names holds it on the engine as a Table
+        field `items` of the named line type (``ENGINE_LINE_LISTS``, written out), as `CONTRACT_CHILD_LISTS` says."""
         self.need("applied")
         with site_db() as f:
             self.assertEqual(entity_gaps(f, self.expected), {"missing": [], "duplicates": []})
+            # BPL-033 (Q-968): each of the six document types holds its line list as a Table of the named line type.
+            lists = {}
+            for doctype, (field, _) in ENGINE_LINE_LISTS.items():
+                df = f.get_meta(doctype).get_field(field)
+                lists[doctype] = (field, getattr(df, "fieldtype", None), getattr(df, "options", None))
+        self.assertEqual(lists, {dt: (fld, "Table", line) for dt, (fld, line) in ENGINE_LINE_LISTS.items()})
+        self.assertEqual({entity_to_doctype(p): (fld, entity_to_doctype(c)) for (p, _), (c, fld) in CONTRACT_CHILD_LISTS.items()},
+                         ENGINE_LINE_LISTS)
 
     def test_06_readback_role_permissions(self) -> None:
         """BPL-032 (was BPL-027 finding 3): every grant the ADR-0051 table derives from the Blueprint is a rule on the
@@ -1344,10 +1404,16 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
                 v4["reports"].append({**copy.deepcopy(next(r for r in v4["reports"] if r["id"] == "receivables_aging")), "id": rid})
                 fwd = compile_revision(v4, self.bp)
                 self.assertEqual([(s["kind"], s["pointer"]) for s in fwd["steps"]], [("report.upsert", f"/reports/{rid}")])
-                out = self._run(fwd, f"idemp_bpl027_c245_hand_report_{rid}", self.FWD_APPROVALS)
-                self.assertEqual((out["status"], out["site"]["state"]), ("compensated", "ready"), out)
+                # BPL-033 slice B: refused at plan now (it was refused at the write, then compensated)
+                plan = self.plan(fwd)
+                blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
+                self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "protected_subject")]), plan)
+                res = self.call("apply", {"idempotencyKey": f"idemp_bpl027_c245_hand_report_{rid}", "artifact": fwd,
+                                          "planToken": plan["planToken"], "approvals": self.FWD_APPROVALS})
+                self.assertTrue(res["ok"], res)
+                out = res["result"]
+                self.assertEqual((out["status"], out["site"]["state"]), ("rejected", "ready"), out)
                 self.assertEqual((out["error"]["code"], out["error"].get("details")), ("plan_rejected", {"stepSeq": 1, "reasonCode": "protected_subject"}), out)
-                self.assertEqual(out["exportHash"], self.state["applied"]["exportHash"])
                 self.assertEqual(engine_rows(), before, "a refused report changed the engine")
                 with site_db() as f:
                     self.assertEqual(f.get_doc("Report", rid).as_dict(), held)
@@ -2120,7 +2186,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
         record holds a relations list for) to supplier is one Link field on the engine's Price List whose target is
         "Supplier" (the engine's own name, written out, not derived with the adapter's mapper), in the type's meta and as
         a database column. The rollback hides it (not mandatory, column and data kept: the soft quarantine) and the site
-        is back at v1."""
+        is back at v1. BPL-033 (Q-968): then a live removal and rollback of a mapped type holding a reference
+        (`_a_type_holding_a_reference_is_removed_and_rolled_back`); in this test because the live test count is pinned."""
         self.need("applied")
         v1 = self.art["blueprint"]["target"]
         v2 = {"hash": "sha256:" + "a" * 64, "revision": v1["revision"] + 1}
@@ -2153,25 +2220,86 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             self.assertEqual(held(f), ([("Link", "Supplier")], "Link", "Supplier", 1, 0, True))
         self.assertEqual(self.call("site_status", {})["result"]["applied"], {"artifactId": self.art["artifactId"],
                                                                               "revision": v1})
+        self._a_type_holding_a_reference_is_removed_and_rolled_back()
+
+    def _a_type_holding_a_reference_is_removed_and_rolled_back(self) -> None:
+        """BPL-033 (Q-968): price_list gets a single reference by `relation.add` (a Link on Price List), a stored value
+        is put in that column, then price_list is removed (`entity.quarantine` carrying the reference) and the removal
+        rolled back. After each run the Link's Custom Field row, its column and the stored value are as before, and the
+        Link stays visible. Then the reference's own change is rolled back (the site at v1). The offline twin is
+        test_bpl_033_mapped_relations (`test_the_bench_removal_...`)."""
+        art_b, art_c = held_reference_removal(self.art, self.bp)
+        column = _sanitize_custom_fieldname(HELD_REFERENCE["id"])
+        out_b = self._run(art_b, "idemp_bpl033_held_ref_add")
+        self.assertEqual(out_b["status"], "applied", out_b)
+        with site_db() as f:
+            names = f.get_all("Price List", pluck="name", order_by="name asc", limit=1)
+            self.assertTrue(names, "the site holds no price list")
+            f.db.sql(f"UPDATE `tabPrice List` SET `{column}` = %s WHERE name = %s", ("BPL033-CUSTOMER", names[0]))
+            f.db.commit()
+
+        def state() -> tuple:
+            with site_db() as f:
+                f.clear_cache(doctype="Price List")
+                rows = f.get_all("Custom Field", filters={"dt": "Price List", "fieldname": column}, fields=["*"])
+                df = f.get_meta("Price List").get_field(column)
+                return ([sorted((k, str(v)) for k, v in r.items()) for r in rows], getattr(df, "fieldtype", None),
+                        getattr(df, "options", None), int(getattr(df, "hidden", 0) or 0), column_on_engine(f, "Price List", column),
+                        f.db.get_value("Price List", names[0], column))
+
+        before = state()
+        self.assertEqual(before[1:], ("Link", "Customer", 0, True, "BPL033-CUSTOMER"))
+        try:
+            out_c = self._run(art_c, "idemp_bpl033_held_ref_remove")
+            self.assertEqual((out_c["status"], out_c["site"]["state"]), ("applied", "ready"), out_c)
+            self.assertEqual(state(), before)
+            back = self.call("rollback", {"idempotencyKey": "idemp_bpl033_held_ref_remove_back", "forwardArtifact": art_c,
+                                          "reason": "owner_request", "approvals": self.BACK_APPROVALS})
+            self.assertTrue(back["ok"], back)
+            self.assertEqual((back["result"]["status"], back["result"]["exportHash"]), ("applied", out_b["exportHash"]), back)
+            self.assertEqual(state(), before)
+        finally:
+            with site_db() as f:
+                f.db.sql(f"UPDATE `tabPrice List` SET `{column}` = NULL WHERE name = %s", (names[0],))
+                f.db.commit()
+        self._rollback(art_b, "idemp_bpl033_held_ref_add_back")
 
     def test_23_the_report_door_and_the_engine_on_two_names_that_differ_only_by_an_accent(self) -> None:
-        """ADR-0161's open question (UNVERIFIED until this test): the engine's report names are compared by the database
-        collation, which folds accents as well as letter case, while `report_named_by_adapter` folds only case and outer
-        spaces. Pinned as it is today, nothing fixed here:
-        1. the door's own report `bpl033a_cafe`, asked as `bpl033a_caf\u00e9`: the engine finds the stored report; the
-           door refuses (`report_not_ours`, the stored name is not the asked one) and writes nothing;
-        2. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (the door asks with the stored
-           name, ADR-0161 Low 6) and left as it was;
-        3. GAP for slice D: once a person deleted `my_orders`, `my_ord\u00e9rs` is not seen as the plan's report and the
-           door makes it (APPLIED), where ADR-0161 refuses a deleted plan report "for a new name too"; `MY_ORDERS ` (case
-           and spaces) is refused. `my_orders` is put back at the end."""
+        """BPL-033 (ADR-0161 "Not covered", accents; was pinned as a known gap until this slice): the engine's store says
+        two report names are one by its report name column's collation, read here from information_schema
+        (`utf8mb4_unicode_ci` on the pinned database), which folds accents, width and hidden characters as well as
+        letter case. Our refusing compare (`same_report_names`) asks the store, so it is never narrower, and no wider
+        than the fold we had (letter case and outer spaces):
+        1. on a set of pairs (accents, sharp s, ligature, full width, digits, Arabic vowel marks and letter forms, a
+           sign outside the basic plane), `same_report_names` gives exactly the store's answer, joined with letter case
+           and outer spaces folded: one where the store says one, two where it says two (Arabic letter forms included);
+        2. the door's own report `bpl033a_cafe`, asked as `bpl033a_caf\u00e9`: the engine finds the stored report; the
+           door refuses (`report_not_ours`, its answer names both spellings) and writes nothing;
+        3. the plan's `my_orders`, asked as `my_ord\u00e9rs`: refused `report_plan_only` (naming both), left as it was;
+        4. once a person deleted `my_orders`, every spelling the store counts as `my_orders` (accent, case and trailing
+           space, full width, a zero-width space, a combining accent) is refused `report_plan_only` and makes nothing.
+        `my_orders` is put back at the end."""
+        from change_engine.guarded_apply.report_engine import REPORT_NAME_COLLATION_SQL, same_report_names
+
         self.need("applied")
         cafe, accented = "bpl033a_cafe", "bpl033a_caf\u00e9"
+        twins = ["my_ord\u00e9rs", "MY_ORDERS ", "\uff4d\uff59_orders", "my\u200b_orders", "my_orde\u0301rs"]
+        pairs = [("cafe", "caf\u00e9"), ("strasse", "stra\u00dfe"), ("fi", "\ufb01"), ("abc", "\uff41\uff42\uff43"),
+                 ("report1", "report\u0661"), ("ab", "a\u200bb"), ("\u0643\u062a\u0628", "\u0643\u064e\u062a\u064e\u0628\u064e"),
+                 ("\u0627\u062d\u0645\u062f", "\u0623\u062d\u0645\u062f"), ("\u0639\u0644\u064a", "\u0639\u0644\u0649"),
+                 ("\u0645\u062f\u0631\u0633\u0629", "\u0645\u062f\u0631\u0633\u0647"), ("x\U0001f4ca", "x\U0001f4c8"),
+                 ("r\u06de", "r"), ("strase", "stra\u00dfe"), ("a  b", "a b")]
         with site_db() as f:
+            self.assertEqual(f.db.sql(REPORT_NAME_COLLATION_SQL), (("utf8mb4", "utf8mb4_unicode_ci"),))
+            side = "CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci"
+            for a, b in pairs + [("my_orders", t) for t in twins]:
+                store = f.db.sql(f"SELECT {side} = {side}", (a, b))[0][0] == 1
+                self.assertEqual(same_report_names(a, [b], f.db.sql) == {b},
+                                 store or a.strip().casefold() == b.strip().casefold(), f"not the store's answer: {a!r} {b!r}")
+            self.assertTrue(all(f.db.sql(f"SELECT {side} = {side}", ("my_orders", t))[0][0] == 1 for t in twins))
             plan_report = f.get_doc("Report", "my_orders").as_dict()
             self.assertEqual((f.db.exists("Report", accented), f.db.exists("Report", "my_ord\u00e9rs")), (None, "my_orders"))
         doctype = plan_report["ref_doctype"]
-        made = None
         try:
             first = self._direct_apply(["Accounts User"], rid=cafe)
             self.assertEqual(first["status"], "APPLIED", first)
@@ -2180,25 +2308,31 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             v1, rows = self._direct_row(cafe), engine_rows()
             twin = self._direct_apply(["Accounts Manager"], rid=accented)
             self.assertEqual((twin["status"], twin.get("reason_code")), ("REJECTED", "report_not_ours"), twin)
+            self.assertIn(f'"{cafe}"', twin["reason"])
+            self.assertIn(f'"{accented}"', twin["reason"])
             self.assertEqual((self._direct_row(cafe), engine_rows()), (v1, rows))
 
             plan_twin = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
             self.assertEqual((plan_twin["status"], plan_twin.get("reason_code")), ("REJECTED", "report_plan_only"), plan_twin)
+            self.assertIn('"my_orders"', plan_twin["reason"])
+            self.assertIn('"my_ord\u00e9rs"', plan_twin["reason"])
             with site_db() as f:
                 self.assertEqual(f.get_doc("Report", "my_orders").as_dict(), plan_report)
 
             with site_db() as f:  # a person deletes the plan's report
                 f.delete_doc("Report", "my_orders", force=True, ignore_permissions=True)
                 f.db.commit()
-            folded = self._direct_apply(["Accounts User"], rid="MY_ORDERS ", doctype=doctype)
-            self.assertEqual((folded["status"], folded.get("reason_code")), ("REJECTED", "report_plan_only"), folded)
-            made = self._direct_apply(["Accounts User"], rid="my_ord\u00e9rs", doctype=doctype)
-            self.assertEqual(made["status"], "APPLIED", made)  # GAP (slice D): should be report_plan_only
-            with site_db() as f:
-                self.assertEqual(f.db.exists("Report", "my_orders"), "my_ord\u00e9rs")
+            rows = engine_rows()
+            for spelling in twins:
+                with self.subTest(spelling=spelling):
+                    out = self._direct_apply(["Accounts User"], rid=spelling, doctype=doctype)
+                    self.assertEqual((out["status"], out.get("reason_code")), ("REJECTED", "report_plan_only"), out)
+                    with site_db() as f:
+                        self.assertIsNone(f.db.exists("Report", "my_orders"))
+                    self.assertEqual(engine_rows(), rows)
         finally:
             with site_db() as f:
-                for rid in (cafe, "my_ord\u00e9rs"):
+                for rid in [cafe, *twins]:
                     name = f.db.exists("Report", rid)
                     if name and name != "my_orders":
                         f.delete_doc("Report", name, force=True, ignore_permissions=True)
@@ -2212,6 +2346,64 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             self.assertEqual((back.ref_doctype, json.loads(back.json), sorted(r.role for r in back.roles), int(back.disabled)),
                              (doctype, json.loads(plan_report["json"]), sorted(r["role"] for r in plan_report["roles"]),
                               int(plan_report["disabled"])))
+
+    def test_24_a_plan_never_writes_over_a_person_s_change_of_our_report_and_our_disable_is_stamped(self) -> None:
+        """BPL-033 slice B (Q-960 option 1) on the real engine: a person adds a reader to our report; the next plan of it
+        is blocked (`protected_subject`), the engine rows unchanged. Once the person takes
+        the change back, a plan that removes the report applies (`report.disable`, which now writes its own deployment
+        row), and its rollback (the report put back) is not read as a person's change: the real engine row after the
+        switch-off equals the stamp. The engine rows end as they began."""
+        self.need("applied")
+        before, rid = engine_rows(), self.REPORT
+        v3 = next_revision(self.bp)
+        next(r for r in v3["reports"] if r["id"] == rid)["visibleToRoles"].remove("auditor")
+        update = compile_revision(v3, self.bp)
+        with site_db() as f:  # a person adds a reader by hand
+            rep = f.get_doc("Report", rid)
+            rep.append("roles", {"role": "Sales User"})
+            rep.save(ignore_permissions=True)
+            f.db.commit()
+        held = engine_rows()
+        try:
+            plan = self.plan(update)
+            self.assertEqual([s["kind"] for s in update["steps"]], ["report.upsert"])
+            blocked = [(s["seq"], s.get("reasonCode")) for s in plan["steps"] if s["disposition"] == "blocked"]
+            self.assertEqual((plan["verdict"], blocked), ("rejected", [(1, "protected_subject")]), plan)
+            self.assertEqual(engine_rows(), held, "the person's reader was written over")
+        finally:
+            with site_db() as f:  # the person takes the change back
+                rep = f.get_doc("Report", rid)
+                rep.set("roles", [r for r in rep.roles if r.role != "Sales User"])
+                rep.save(ignore_permissions=True)
+                f.db.commit()
+        removal = next_revision(self.bp)
+        removal["reports"] = [r for r in removal["reports"] if r["id"] != rid]
+        for role in removal["roles"]:  # the roles' home views name it too (BP-REF-001)
+            home = role.get("homeView")
+            if isinstance(home, dict) and isinstance(home.get("reports"), list):
+                home["reports"] = [x for x in home["reports"] if x != rid]
+        fwd = compile_revision(removal, self.bp)
+        # the roles whose home view named it are upserted too; the report's only step is the disable
+        self.assertEqual([s["kind"] for s in fwd["steps"] if s["kind"].startswith("report.")], ["report.disable"])
+        stamps = self._report_deployments(rid)
+
+        from change_engine.adapter.frappe_backend import _FieldDeploymentAdapter
+
+        def failed_update(dep, name, disabled=1):  # #1115 M1: the one UPDATE raises before it reaches the engine
+            raise RuntimeError("lock wait timeout")
+
+        with mock.patch.object(_FieldDeploymentAdapter, "set_report_disabled", failed_update):
+            out = self._run(fwd, "idemp_bpl033b_bench_disable_fails", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], out["site"]["state"], self._report_row()[3]), ("compensated", "ready", 0), out)
+        failed = [s for d, s in self._report_deployments(rid).items() if d not in stamps]
+        self.assertEqual(failed, ["FAILED_CLEAN"], "nothing was written, yet a hold was left")
+        stamps = self._report_deployments(rid)
+        out = self._run(fwd, "idemp_bpl033b_bench_disable", self.FWD_APPROVALS)
+        self.assertEqual((out["status"], self._report_row()[3]), ("applied", 1), out)
+        new = {d: s for d, s in self._report_deployments(rid).items() if d not in stamps}
+        self.assertEqual(list(new.values()), ["APPLIED"], "the disable wrote no deployment row")
+        self._rollback(fwd, "idemp_bpl033b_bench_disable_back")
+        self.assertEqual(engine_rows(), before)
 
 
 if __name__ == "__main__":

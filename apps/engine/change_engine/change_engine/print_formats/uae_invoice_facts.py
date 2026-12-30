@@ -1,7 +1,8 @@
 """The facts of a UAE tax invoice on the Sales Invoice itself (CMP-046 slice 2, ADR-0142).
 
-Six fields state what Art. 59 needs and the engine does not hold; a seventh, hidden, records which
-answers code suggested. This module:
+Six fields state what Art. 59 needs and the engine does not hold, and a seventh whether the sale is
+under the profit margin scheme (ADR-0142 point 7); a hidden field records which answers code
+suggested. This module:
 
 * defines them, and installs them on every site (``install_fields``, from a patch that runs once per
   site at install or migration; run it again with ``run-patch --force`` after a failure);
@@ -9,7 +10,7 @@ answers code suggested. This module:
   acts only on a draft save, never on the save that posts). A default is given only where the
   system knows the answer; every answer in doubt stays blank and must be given by a person. Only
   answers that code suggested are renewed; an answer a person gave or cleared is kept, and all
-  five are asked again when the customer changes or the invoice is an amendment. Who answered is
+  six are asked again when the customer changes or the invoice is an amendment. Who answered is
   worked out by the server on every save from the stored invoice, never taken from the save;
 * checks them when the invoice is posted (``check_before_posting``, a ``before_submit`` hook). At
   posting nothing is filled: a blank or contradicting answer refuses posting, in the label
@@ -18,8 +19,10 @@ answers code suggested. This module:
   taxed invoice while the VAT account file is not reviewed; once the pinned file is signed, also a
   taxed invoice whose rate cannot be used (``rate_refusals``, ADR-0142 point 3, ADR-0148). Once the
   rate pin says signed, a UAE credit or debit note gets the same VAT account, VAT row and rate checks,
-  read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice); the facts
-  of a note (Art. 60) are not asked, and the print still refuses every note.
+  read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice), and is then
+  compared line by line with its original (``uae_note_compare``, ADR-0179, Proposed); the facts of a
+  note (Art. 60) are not asked, and the print still refuses every note. When every check passed, the
+  parties are copied onto the invoice for the page (``uae_party_facts``, ADR-0142 point 8).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -36,6 +39,8 @@ from ..i18n.hijri import HijriDateError, canonical_date
 from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
+from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
+from . import uae_party_facts as party_facts
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -45,17 +50,26 @@ FLAG_FIELDS = {
     "raised_by_buyer": "custom_uae_raised_by_buyer",
     "agent_supply": "custom_uae_agent_supply",
     "implementing_state_supply": "custom_uae_implementing_state_supply",
+    # ADR-0142 point 7: Executive Regulation Art. 29(7) asks for an invoice without the VAT amount, which
+    # this layout always prints, so ``Yes`` is refused (``PROFIT_MARGIN_UNSUPPORTED``). The wording that
+    # article asks for is still a question for the UAE tax lawyer (ADR-0142 "Still to answer"). Last, so
+    # a record of who answered stored before it keeps its five letters in place (``_sources``).
+    "profit_margin_scheme": "custom_uae_profit_margin_scheme",
 }
+PROFIT_MARGIN_UNSUPPORTED = "uae_profit_margin_scheme_unsupported"
 ANSWER_FIELDS = (BUYER_REGISTERED_FIELD, *FLAG_FIELDS.values())
 ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # Hidden: one letter per answer, in ANSWER_FIELDS order. "c" code suggested the stored value,
-# "p" a person gave or cleared it, "-" nobody answered. Anything else reads as all "-". Read only
+# "p" a person gave or cleared it, "-" nobody answered. A record of one letter fewer was stored before
+# the profit margin answer and reads with "-" for it; anything else reads as all "-". Read only
 # from the stored invoice: the engine (15.131.0) keeps a value a client sends for a read-only field
 # (it resets only fields on a permission level the user lacks), so the value a save carries is
 # never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
-INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
+# Hidden, read only: the parties copied at posting (ADR-0142 point 8, ``uae_party_facts``).
+PARTY_FACTS_FIELD = party_facts.PARTY_FACTS_FIELD
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD, PARTY_FACTS_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
@@ -87,6 +101,8 @@ def field_definitions() -> list[dict[str, Any]]:
             row["fieldtype"] = "Date"
         elif field == SOURCE_FIELD:
             row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        elif field == PARTY_FACTS_FIELD:
+            row.update({"fieldtype": "Long Text", "read_only": 1, "hidden": 1})
         else:
             row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
         if field in HELP_KEYS:
@@ -115,7 +131,14 @@ def install_fields(fm: Any) -> None:
         held = meta.get_field(row["fieldname"])
         if held is None:
             raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} is missing after install")
-        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only"):
+        # create_custom_fields(update=True) writes print_hide and reqd from the row but leaves a property
+        # the row does not name as it was: the ones that change who may set or see an answer, or fill it,
+        # are checked too (#1160 review Low b). A difference on the field itself is corrected there; a
+        # Customize Form change is stored as a Property Setter, which this call never removes, so the
+        # migration stops until that Property Setter is removed.
+        for key in ("fieldtype", "options", "no_copy", "allow_on_submit", "hidden", "read_only", "print_hide",
+                    "reqd", "permlevel", "fetch_from", "depends_on", "read_only_depends_on", "set_only_once",
+                    "ignore_user_permissions"):
             if (getattr(held, key, None) or 0) != (row.get(key) or 0):
                 raise InvoiceFactsError(f"Sales Invoice.{row['fieldname']} has a different {key}")
         if getattr(held, "default", None) is not None:  # "" too: see field_definitions
@@ -168,7 +191,7 @@ def registered_default(tax_id: Any, billing_in_uae: bool) -> str:
 
 
 def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool) -> dict[str, str]:
-    """The four special cases (ADR-0142 point 1). Every answer in doubt stays blank.
+    """The five special cases (ADR-0142 points 1 and 7). Every answer in doubt stays blank.
 
     * Reverse charge: ``No`` only when the buyer is answered not registered and both the billing
       and the delivery address are in the UAE. Between two UAE registrants it is ordinary trade for
@@ -176,6 +199,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
     * Implementing State: ``No`` only when both addresses are in the UAE (Art. 27(3), Art. 66).
     * Raised by the buyer, agent: ``No``; a Sales Invoice is the supplier's own, and the engine has
       no agent record for a sale.
+    * Profit margin scheme: ``No`` (point 7); a sale under it is the user's to state.
     """
     domestic = billing_in_uae and delivery_in_uae
     return {
@@ -183,6 +207,7 @@ def flag_defaults(buyer_answer: str, billing_in_uae: bool, delivery_in_uae: bool
         FLAG_FIELDS["raised_by_buyer"]: "No",
         FLAG_FIELDS["agent_supply"]: "No",
         FLAG_FIELDS["implementing_state_supply"]: "No" if domestic else "",
+        FLAG_FIELDS["profit_margin_scheme"]: "No",
     }
 
 
@@ -208,6 +233,8 @@ def _set(doc: Any, field: str, value: str) -> None:
 def _sources(doc: Any) -> dict[str, str]:
     """The record of the stored invoice ``doc`` (the before-copy), never of the save itself."""
     raw = _raw(doc, SOURCE_FIELD)
+    if len(raw) == len(ANSWER_FIELDS) - 1:  # stored before the profit margin answer (ADR-0142 point 7)
+        raw += _NOBODY
     if len(raw) != len(ANSWER_FIELDS) or set(raw) - {_CODE, _PERSON, _NOBODY}:
         raw = _NOBODY * len(ANSWER_FIELDS)
     return dict(zip(ANSWER_FIELDS, raw))
@@ -219,13 +246,15 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
     before = _before(doc)
     # The stored record only; a new invoice has none, and the value the save carries is ignored.
     source = _sources(before) if before is not None else dict.fromkeys(ANSWER_FIELDS, _NOBODY)
-    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all five again.
+    # A new customer, or an amendment (the engine's Amend button copies the answers): ask all six again.
     restart = ((before is not None and _raw(before, "customer") != _raw(doc, "customer"))
                or (before is None and bool(_get_attr_or_key(doc, "amended_from"))))
     tax_id = _get_attr_or_key(doc, "tax_id")
     billing = _address_in_uae(fm, _get_attr_or_key(doc, "customer_address"))
     delivery = _address_in_uae(fm, _get_attr_or_key(doc, "shipping_address_name"))
     for field in ANSWER_FIELDS:  # the buyer's answer first: the reverse-charge default rests on it
+        if not _has_field(doc, field):
+            continue  # not installed yet (its patch has not run): never read or set; its letter stays as stored
         current = _raw(doc, field)
         if restart:
             current, source[field] = "", _NOBODY
@@ -256,8 +285,9 @@ def _before(doc: Any) -> Any:
 
 
 def _keep_stored_source(doc: Any) -> None:
-    """Every save that skips the defaults stores the record it found, never the one it carries."""
-    if _has_fields(doc):
+    """Every save that skips the defaults stores the record it found, never the one it carries; also
+    while another field is not installed yet (#1160 review M1)."""
+    if _has_field(doc, SOURCE_FIELD):
         before = _before(doc)
         _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
 
@@ -297,20 +327,31 @@ def print_blockers(doc: Any) -> list[str]:
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting); and, in the
-    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
-    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
+    posted but its UAE print would be refused for good (the fields lock after posting). In the same
+    message, the supplier and buyer details and the rounding setting that posting refuses
+    (``party_facts.print_refusals``; the partner's answer of 2026-12-29 on #1161 review M1), under
+    their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
+    ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
+    try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
+        parties: list[str] | None = party_facts.print_refusals(fm, doc)
+    except Exception:  # never stops a save; posting checks again
+        parties = None
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
-    head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
-    warn(fm, head + rate_codes)  # one message per save
+    # The list of what stops posting comes last, under its own heading; beside it the print blockers do
+    # not say that the invoice can be posted.
+    lead = "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print"
+    head = [lead, *(codes or [])] if codes or codes is None else []
+    stops = ["uae_invoice_will_not_post", *parties] if parties else []
+    failed = ["uae_invoice_checks_not_run"] if parties is None else []
+    warn(fm, head + rate_codes + failed + stops)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -329,13 +370,19 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus in (0, 1) and _has_field(doc, PARTY_FACTS_FIELD):
+        party_facts.clear(doc)  # any company: only the posting check writes the copy (ADR-0142 point 8)
     # The Company is read with the system's rights on purpose: an unreadable one would read as not
     # in the UAE, and the checks would then be skipped (fail open).
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
         _keep_stored_source(doc)
         return
-    if not _has_fields(doc):
-        return  # refused at posting
+    if not _has_field(doc, SOURCE_FIELD):
+        # No column for the record of who answered (the first patch not run, or failed half way): a
+        # suggestion would later read as a person's answer, so nothing is filled. Refused at posting.
+        return
+    # Also while an answer field is not installed yet (a later patch not run): the installed answers
+    # are handled as always and the record keeps who gave them (#1160 review M1); posting is refused.
     _apply_defaults(fm, doc, fill=docstatus == 0)
     if docstatus == 0:
         _warn_if_late(fm, doc)
@@ -343,10 +390,12 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
 
 
 def _has_fields(doc: Any) -> bool:
+    return all(_has_field(doc, field) for field in INSTALLED_FIELDS)
+
+
+def _has_field(doc: Any, field: str) -> bool:
     meta = getattr(doc, "meta", None)
-    if meta is None:
-        return isinstance(doc, dict) and all(field in doc for field in INSTALLED_FIELDS)
-    return all(meta.has_field(field) for field in INSTALLED_FIELDS)
+    return isinstance(doc, dict) and field in doc if meta is None else bool(meta.has_field(field))
 
 
 def _as_date(value: Any) -> date | None:
@@ -365,7 +414,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
     when unknown. Only a customer abroad (a stated country other than ``AE``) may be
     answered ``No`` with a VAT number on file; the page does not print that number as a TRN. A
     missing billing address, or one without a country, is not abroad: posting is refused and the
-    message asks for the address (ADR-0142 point 1)."""
+    message asks for the address (ADR-0142 point 1). A sale stated as under the profit margin scheme
+    is refused (point 7), here too: the stricter reading, as the fields lock after posting."""
     if not _has_fields(doc):
         return ["uae_invoice_facts_not_installed"]
     codes = []
@@ -389,6 +439,8 @@ def posting_refusals(doc: Any, billing_country: str = "") -> list[str]:
         codes.append("uae_buyer_country_needed")
     if missing_special_cases(doc):
         codes.append("uae_special_cases_missing")
+    if _answer(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
     return codes
 
 
@@ -552,12 +604,14 @@ def _on_supply_day(doc: Any, day: date) -> Any:
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``before_submit`` hook: refuse posting with every reason. Nothing is filled here. A note:
+    """``before_submit`` hook: refuse posting with every reason; the party details and the rounding
+    setting only once the rest passes (``copy_at_posting``). Nothing is filled here. A note:
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
-    that date cannot be found. OPEN (ADR on notes at posting): the note's VAT is judged on the rate
-    file only, never against its original's VAT, so a note with no VAT row or at 0 % posts."""
+    that date cannot be found; when those pass, its lines against its original's (VAT rate and
+    amount, currency, and for a credit note what is left of the original; ``compare_refusals``,
+    ADR-0179)."""
     fm = frappe_module or _frappe()
     note = _is_note(doc)
     if (note and not pinned_signed()) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
@@ -569,19 +623,24 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
             return
         view = _on_supply_day(doc, day)
         rate_codes, typed = _rate_refusals(view, fm)
-        if rate_codes:
-            _refuse(fm, view, rate_codes, typed)
+        codes, accounts = (rate_codes, []) if rate_codes else compare_refusals(fm, doc, day)
+        _refuse(fm, view, codes, typed, accounts)
         return
     codes = posting_refusals(doc, _address_country(fm, _get_attr_or_key(doc, "customer_address")))
     rate_codes, typed = _rate_refusals(doc, fm)  # one read per row: the codes and the names
     codes += rate_codes
     if codes:
         _refuse(fm, doc, codes, typed)
+    # Last, once nothing else refuses: the parties, read with the posting user's own rights (ADR-0142
+    # point 8), refused with every reason the page would refuse them for (the partner's answer of 2026-12-29).
+    party_facts.copy_at_posting(fm, doc, lambda refused: _refuse(fm, doc, refused, ([], [], [])))
     _warn_if_late(fm, doc)
 
 
-def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows]) -> None:
-    """Throw every reason in the catalogue's English words, with the names each one needs."""
+def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
+            accounts: list[str] | None = None) -> None:
+    """Throw every reason in the catalogue's English words, with the names each one needs
+    (``accounts``: the note's own accounts named by ``compare_refusals``, quoted and escaped)."""
     if codes:
         from .document_labels import DOCUMENT_LABELS
 
@@ -594,6 +653,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows])
             elif code in NUMBERED and (number := named_number(doc)):
                 # The account to look for: the number in force on the date of supply.
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
+            elif code == CHARGE_EXCEEDS and accounts:
+                text += " " + ", ".join(accounts)
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
@@ -601,7 +662,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows])
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "SOURCE_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

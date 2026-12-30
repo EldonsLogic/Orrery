@@ -75,7 +75,7 @@ describe('LiveUpdates transport flag', () => {
     expect(url).toBe('/v1/agent/updates');
     expect(init.credentials).toBe('same-origin');
     expect((init.headers as Record<string, string>)['accept-language']).toBe('ar');
-    expect(JSON.parse(init.body as string)).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+    expect(JSON.parse(init.body as string)).toEqual({ surfaces: ['board', 'inbox', 'hr', 'agents'] });
   });
   it('with the flag on and no session, opens nothing', () => {
     vi.stubEnv('NEXT_PUBLIC_LIVE_UPDATES', '1');
@@ -90,7 +90,7 @@ describe('LiveUpdates', () => {
   it('opens one stream for all surfaces, shows items, and closes it on unmount', () => {
     const feed = createFakeFeed();
     mount(feed);
-    expect(feed.requests).toEqual<UpdatesRequest[]>([{ surfaces: ['board', 'inbox', 'hr'] }]);
+    expect(feed.requests).toEqual<UpdatesRequest[]>([{ surfaces: ['board', 'inbox', 'hr', 'agents'] }]);
     act(() => {
       feed.emit(started());
       feed.emit(note('n1', 'c1.a', { params: { name: '<img src=x onerror=alert(1)>' } }));
@@ -113,7 +113,7 @@ describe('LiveUpdates', () => {
     });
     expect(feed.requests).toHaveLength(1);
     act(() => vi.advanceTimersByTime(RESUME_MS));
-    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'], cursor: 'c1.a' });
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr', 'agents'], cursor: 'c1.a' });
   });
 
   it('opens nothing without a signed-in session', () => {
@@ -137,7 +137,7 @@ describe('LiveUpdates', () => {
     });
     expect(feed.closed).toBeGreaterThan(closedBefore);
     expect(host!.textContent).not.toContain('Tenant A item');
-    expect(feed.requests.at(-1)).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+    expect(feed.requests.at(-1)).toEqual({ surfaces: ['board', 'inbox', 'hr', 'agents'] });
     act(() => feed.emit(note('n2', 'c1.b', { params: { name: 'Late tenant A frame' } })));
     expect(host!.textContent).not.toContain('Late tenant A frame'); // the new stream has not started
   });
@@ -209,7 +209,7 @@ describe('LiveUpdates reset on a change of who is looking', () => {
     });
     expect(host!.textContent).not.toContain('First reader item');
     expect(feed.requests).toHaveLength(2);
-    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'] });
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr', 'agents'] });
   });
 });
 
@@ -229,7 +229,7 @@ describe('LiveUpdates reopen after a failure', () => {
     fail(feed);
     expect(host!.textContent).not.toContain(t.error);
     act(() => vi.advanceTimersByTime(RESUME_MS));
-    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr'], cursor: 'c1.a' });
+    expect(feed.requests[1]).toEqual({ surfaces: ['board', 'inbox', 'hr', 'agents'], cursor: 'c1.a' });
   });
 
   it('backs off, and warns only after several failures in a row, keeping the warning while it retries', () => {

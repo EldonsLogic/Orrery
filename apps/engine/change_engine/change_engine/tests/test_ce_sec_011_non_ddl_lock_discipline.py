@@ -309,7 +309,7 @@ class TestB1StableReasonCodesNoExceptionText(unittest.TestCase):
                                          user_roles=ADMIN)
         rp = execute_report_deployment(db=db, deployment_id="dep_rp", site_id="default", doctype="Sales Order",
                                        report_def={"report_name": "R", "columns": "SECRET-columns"},
-                                       user_roles=["Sales Manager"])
+                                       user_roles=["Operations Director"])
         for out, code in ((wf, "invalid_workflow_payload"), (rp, "invalid_report_payload")):
             with self.subTest(code=code):
                 self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", code), out)
@@ -503,7 +503,7 @@ class TestD1CustomSiteMapTenantResolvesToItsTenantId(unittest.TestCase):
              dict(doctype="Item", fieldname="note", property_name="label", value="X"), ADMIN),
             ("dep_wf", endpoints.apply_workflow_change, dict(doctype="Sales Order", workflow_def=wf_def), ADMIN),
             ("dep_rp", endpoints.apply_report_change, dict(doctype="Sales Order", report_def=rp_def),
-             ["Sales Manager"]),
+             ["Operations Director"]),
         )
         for dep, call, kw, roles in cases:
             with self.subTest(dep=dep):
@@ -682,7 +682,7 @@ class TestR2ValidatorsNeverEchoValidatorText(unittest.TestCase):
         bench.module.make_property_setter = lambda *a, **k: None
         adapter = bench.new_adapter()
         out = endpoints.apply_report_change(
-            doctype="Sales Order", deployment_id="dep_rp", adapter=adapter, user_roles=["Sales Manager"],
+            doctype="Sales Order", deployment_id="dep_rp", adapter=adapter, user_roles=["Operations Director"],
             report_def={"report_name": "R", "ref_doctype": "Sales Order",
                         "columns": [{"fieldname": "name", "label": "ID"}],
                         "chart": {"chart_type": "SECRET", "x_field": "a", "y_fields": ["b"]}})
@@ -900,7 +900,7 @@ class TestR4SiteResolverIsValidatedAndGuarded(unittest.TestCase):
                 endpoints.apply_workflow_change(doctype="Sales Order", deployment_id="d2", workflow_def=wf_def,
                                                 adapter=adapter, user_roles=ADMIN),
                 endpoints.apply_report_change(doctype="Sales Order", deployment_id="d3", report_def=rp_def,
-                                              adapter=adapter, user_roles=["Sales Manager"]),
+                                              adapter=adapter, user_roles=["Operations Director"]),
                 endpoints.apply_configuration_change(doctype="Item", deployment_id="d4",
                                                      field_def={**FIELD, "fieldname": "custom_xyz"},
                                                      adapter=adapter, user_roles=ADMIN),

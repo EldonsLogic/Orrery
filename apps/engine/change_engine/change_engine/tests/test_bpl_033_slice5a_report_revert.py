@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply import report_engine
 from change_engine.guarded_apply.report_engine import ReportChangedSinceCheck, execute_report_deployment, report_fingerprint
+from change_engine.tests.test_bpl_033_direct_reports import report_name_store
 from change_engine.guarded_apply.rollback_engine import _revert_hold, execute_rollback
 
 ADMIN = ["System Manager"]
@@ -54,7 +55,13 @@ class FakeReportEngine:
         self.locked_reads: list[str] = []
         self.gone: set[tuple[str, str]] = set()  # (record type, name) deleted on the engine (#979 M1 and its class)
         self.custom_roles: dict[str, dict] = {}  # Custom Role name -> {"report", "roles"} (#979 M4)
-        self.db = types.SimpleNamespace(exists=self._exists)
+        self.row_locks: list[str] = []  # slice D2: the row lock comes first (`get_value(..., for_update=True)`)
+        self.db = types.SimpleNamespace(exists=self._exists, get_value=self._get_value)
+
+    def _get_value(self, doctype, name, fieldname, for_update=False):
+        if for_update:
+            self.row_locks.append(name)
+        return name if doctype == "Report" and fieldname == "name" and name in self.rows else None
 
     def _exists(self, doctype, name):
         if doctype == "Report":
@@ -209,7 +216,7 @@ class TestApplyReportPutsBackAnOlderRow(_EngineWithOurUpdate):
     def test_expected_writes_under_a_row_lock_when_the_row_is_the_one_checked(self) -> None:
         checked = report_fingerprint(self.adapter.get_report_state(NAME))
         self.adapter.apply_report(NAME, self.previous, expected=checked)
-        self.assertEqual(self.engine.locked_reads, [NAME])
+        self.assertEqual((self.engine.row_locks, self.engine.locked_reads), ([NAME], [NAME]))
         self.assertEqual(self.engine.roles(NAME), ["Accounts Manager", "Accounts User", "Auditor"])
 
     def test_expected_refuses_a_custom_role_added_since_the_check(self) -> None:
@@ -362,7 +369,7 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
 
     def test_two_updates_in_a_row_go_back_newest_first_and_the_older_one_first_is_refused(self) -> None:
         self.deploy("dep_rep_v3", self.V3)
-        self.assert_refused_and_left("dep_rep_v2", "report_changed", self.V3)
+        self.assert_refused_and_left("dep_rep_v2", "report_newer_deployment", self.V3)  # slice D: named first
         self.assertEqual(execute_rollback("dep_rep_v3", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
         self.assertEqual(self.roles(), sorted(self.V2))
         self.assertEqual(execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)["status"], "ROLLED_BACK")
@@ -419,7 +426,7 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
         self.deploy("dep_rep_v3", self.V3)
         self.deploy("dep_rep_v2b", self.V2)
         self.assert_refused_and_left("dep_rep_v2", "report_newer_deployment", sorted(self.V2))
-        self.assert_refused_and_left("dep_rep_v3", "report_changed", sorted(self.V2))
+        self.assert_refused_and_left("dep_rep_v3", "report_newer_deployment", sorted(self.V2))  # slice D: named first
         for dep, roles in (("dep_rep_v2b", self.V3), ("dep_rep_v3", self.V2), ("dep_rep_v2", self.V1)):
             out = execute_rollback(dep, caller_roles=ADMIN, db=self.adapter)
             self.assertEqual((out["status"], out["disposition"]), ("ROLLED_BACK", "PREVIOUS_REPORT_RESTORED"), out)
@@ -476,9 +483,11 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
                 self.assertEqual(self.adapter.audit_journal["dep_rep_v2"]["status"], "APPLIED")
                 self.assertEqual(self.roles(), sorted(self.V2))
 
-    def test_a_person_saving_between_the_check_and_the_row_lock_leaves_the_deployment_held_and_their_report(self) -> None:
-        # #979 L1: the change lands after the check, so the hold is already committed; the locked write refuses it.
+    def test_a_person_saving_between_the_check_and_the_row_lock_keeps_their_report_and_the_deployment_applied(self) -> None:
+        # #979 L1: the change lands after the check, so the hold is already committed; the locked write refuses it
+        # before writing. Slice D2 (#979 M1): nothing was written, so the hold is given back and the type is not held.
         real = self.adapter.persist_guarded_outcome
+        applied = dict(self.adapter.audit_journal["dep_rep_v2"]["outcome"])
 
         def hold_then_person_saves(dep_id, record):
             real(dep_id, record)
@@ -487,12 +496,16 @@ class TestTheRevertPutsBackOurUpdate(_InMemoryReports):
 
         self.adapter.persist_guarded_outcome = hold_then_person_saves
         out = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
-        self.assertEqual((out["disposition"], out["reason_code"]), ("REVERT_HELD", "revert_failed"), out)
+        self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                         ("FAILED_CLEAN", "REVERT_FAILED_CLEAN", "report_changed"), out)
         self.assertEqual(self.roles(), sorted([*self.V2, "Sales User"]), "the person's report is kept")
-        held = self.adapter.audit_journal["dep_rep_v2"]
-        self.assertEqual((held["status"], held["outcome"]["written_report"]), ("RECOVERY_REQUIRED", self.d1["written_report"]))
+        row = self.adapter.audit_journal["dep_rep_v2"]
+        given_back = dict(row["outcome"])
+        self.assertEqual(given_back.pop("failed_revert")["code"], "report_changed")  # #1127 Low 3: the one durable line
+        self.assertEqual((row["status"], given_back), ("APPLIED", applied))
+        self.adapter.persist_guarded_outcome = real
         again = execute_rollback("dep_rep_v2", caller_roles=ADMIN, db=self.adapter)
-        self.assertEqual(again["disposition"], "DEPLOYMENT_ON_HOLD", again)
+        self.assertEqual((again["status"], again["reason_code"]), ("REJECTED", "report_changed"), again)
 
     def test_the_in_memory_write_refuses_a_row_that_is_not_the_one_checked(self) -> None:
         checked = report_fingerprint(self.adapter.get_report_state(NAME))
@@ -555,25 +568,27 @@ class TestLiveLookups(unittest.TestCase):
         sent = []
 
         def sql(query, params=()):
+            answer = report_name_store(query, params)  # BPL-033: the store's report name compare
+            if answer is not None:
+                return answer
             sent.append((" ".join(query.split()), params))
             return own if query.lstrip().startswith("SELECT created_at") else rows
 
         return sql, sent
 
     def test_later_deployments_name_this_report_and_come_after_this_one(self) -> None:
-        sql, sent = self._sql([(T0,)], [("dep_a", json.dumps({"status": "APPLIED", "report_name": NAME})),
-                                        ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}))])
+        sql, sent = self._sql([(T0,)], [("dep_a", json.dumps({"status": "APPLIED", "report_name": NAME}), "APPLIED"),
+                                        ("dep_b", json.dumps({"status": "APPLIED", "report_name": "other"}), "APPLIED")])
         self.assertEqual(self.adapter(sql).later_report_deployments("site_a", NAME, "dep_x"), ["dep_a"])
-        query, params = sent[-1]
-        self.assertIn("status = 'APPLIED' AND deployment_id <> %s AND created_at >= %s", query)
+        query, params = sent[-1]  # the statuses it reads: test_bpl_033_direct_reports.TestDStatusListsOnSqlite
         self.assertNotIn("doctype", query)
         self.assertEqual(params, ("site_a", "dep_x", T0))
 
     def test_a_missing_time_or_an_unreadable_outcome_raises(self) -> None:
         from change_engine.guarded_apply.schema_reconciler import DurableEvidenceError
 
-        for own, rows in (([], []), ([(None,)], []), ([(T0,)], [("dep_a", "not json")]), ([(T0,)], [("dep_a", None)]),
-                          ([(T0,)], [("dep_a",)])):
+        for own, rows in (([], []), ([(None,)], []), ([(T0,)], [("dep_a", "not json", "APPLIED")]),
+                          ([(T0,)], [("dep_a", None, "APPLIED")]), ([(T0,)], [("dep_a", "{}")])):
             with self.subTest(own=own, rows=rows), self.assertRaises(DurableEvidenceError):
                 self.adapter(self._sql(own, rows)[0]).later_report_deployments("site_a", NAME, "dep_x")
 

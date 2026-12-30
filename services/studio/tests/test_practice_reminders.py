@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 
+from studio_testlib import REPO
 from test_practice import digest_of, release
 from test_practice_figures import figures
 from test_practice_records import PLANS, changed, company_records, sample_month
@@ -63,6 +64,24 @@ def test_the_language_is_the_customers_and_else_the_companys():
     for c in month["customers"]:
         c["language"] = {"CUST-001": "en", "CUST-002": "<b>"}.get(c["id"], "ar")
     assert {(d["customer"], d["lang"]) for d in reminders(plan, month, ids)["drafts"]} >= {("CUST-001", "en"), ("CUST-002", "ar")}
+
+
+AR, EN = "النور للتجارة", "Al Noor Trading"
+
+
+@pytest.mark.parametrize("given,signed,first", [
+    ({"en": EN, "ar": AR}, {"en": EN, "ar": AR}, "ar"), ({"en": AR, "ar": EN}, {"en": EN, "ar": AR}, "ar"),   # typed the other way round
+    ({"en": EN, "ar": EN}, {"en": EN, "ar": EN}, "en"), ({"en": AR, "ar": AR}, {"en": AR, "ar": AR}, "ar"),   # one name: the letter that comes first is in its language
+    ({"en": "360", "ar": "360"}, {"en": "360", "ar": "360"}, "ar")])
+def test_the_signature_is_the_companys_name_in_the_language_of_the_letter(given, signed, first):
+    plan = json.loads(json.dumps(SHORT[7]))
+    plan["company"]["legalName"] = given
+    month = sample_month(plan)
+    drafts = reminders(plan, month, approved(plan, month, "sales_invoice"))["drafts"]
+    assert drafts and {d["lang"] for d in drafts} == {first}
+    for d in drafts:
+        assert {lang: d["text"][lang].split("\n")[-1] for lang in ("en", "ar")} == signed
+        assert [d["text"][lang].split("\n")[-2] for lang in ("en", "ar")] == ["Thank you,", "مع الشكر،"]
 
 
 def test_a_payment_that_waits_is_named_beside_the_draft():
@@ -253,3 +272,21 @@ def test_a_look_ahead_crosses_the_end_of_a_month_and_of_a_year(plus):
     assert reminders(plan, month, ids, day(last, 90))["on"] == day(last, 90)
     with pytest.raises(PracticeError):
         reminders(plan, month, ids, day(last, 91))
+
+
+def fixture():
+    plan, month = SHORT[7], sample_month(SHORT[7])
+    invoices, usual = approved(plan, month, "sales_invoice"), PLANS["ae, registered"]
+    late = sample_month(usual)
+    none_late = reminders(usual, late, approved(usual, late))
+    return {"drafts": reminders(plan, month, invoices), "none_entered": reminders(plan, month, []), "none_late": none_late,
+            "look_ahead": reminders(usual, late, approved(usual, late), none_late["ahead"])}
+
+
+def fixture_text() -> str:
+    """To write web/app/src/components/practice/ReminderCard.fixture.json again."""
+    return json.dumps(fixture(), ensure_ascii=False, indent=1) + "\n"
+
+
+def test_the_fixture_of_the_web_tests_is_real_output():
+    assert json.loads((REPO / "web/app/src/components/practice/ReminderCard.fixture.json").read_text(encoding="utf-8")) == json.loads(json.dumps(fixture()))

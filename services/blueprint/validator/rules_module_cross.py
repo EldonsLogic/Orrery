@@ -41,7 +41,7 @@ def rule_module_cross(bp: dict, ctx: ValidationContext | None, rep: Report) -> N
     ents = {e["id"]: (i, e) for i, e in items(bp.get("entities")) if sid(e.get("id"))}
     roles = {r["id"]: r for _, r in items(bp.get("roles")) if sid(r.get("id"))}
     reg = _Registry(bp, ctx)
-    schema = load_schema(ctx)
+    schema = load_schema(ctx, bp)
     shared = as_dict(schema.get("x-module-shared-concepts"))
     for key in MODULE_KEYS:
         if key not in modules:

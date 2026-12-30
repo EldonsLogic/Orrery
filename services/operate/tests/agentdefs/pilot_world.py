@@ -102,7 +102,7 @@ class World:
             enabled=True, is_practice=self.practice.get, roles_of=lambda t, u: self.roles[(t, u)],
             tool_defs=lambda t: TOOLS, service_of=self.service, grants=self.grants, flags=self.flags, usage=self.usage,
             inbox=self.inbox, time_zone_of=self.zones.get, clock=lambda: self.t, emit=self.events.append,
-            market_for=lambda t: "SA", person_class=lambda t, u: "C3") | ports
+            market_for=lambda t: "SA", person_class=lambda t, u: "C3", admins_of=lambda t: ("u_admin",)) | ports
         self.host = self.another_host()
 
     def another_host(self, **ports):

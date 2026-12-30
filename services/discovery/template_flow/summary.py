@@ -23,14 +23,15 @@ def load_registry(path: Path | None = None) -> list[dict]:
 
 
 def for_draft(spec: dict, bp: dict) -> dict:
-    """The rules of one field for the company of this draft. A country that has no such number, or that we cannot read: a stored
-    one is still shown, and none can be typed."""
+    """The rules of one field for the company of this draft. A country that has no such number (null in the table), or that
+    we cannot read: a stored one is still shown, and none can be typed. It can be removed only where the country has none."""
     if "lengthByCountry" not in spec:
         return spec
     company = bp.get("company")
     country = company.get("country") if isinstance(company, dict) else None
-    length = spec["lengthByCountry"].get(country) if isinstance(country, str) else None
-    return {**spec, "length": length} if length else {**spec, "create": False, "editable": False}
+    known = isinstance(country, str) and country in spec["lengthByCountry"]
+    length = spec["lengthByCountry"][country] if known else None
+    return {**spec, "length": length} if length else {**spec, "create": False, "editable": False, "removable": known}
 
 
 def load_questions(path: Path | None = None) -> list[dict]:
@@ -55,7 +56,7 @@ def _item(bp: dict, spec: dict, segs: tuple[str, ...]) -> dict:
     value = copy.deepcopy(pathing.get(bp, segs))
     it = {"key": spec["key"], "labelKey": "tpl.field." + spec["key"], "pointer": "/" + "/".join(segs),
           "kind": spec["kind"], "value": value, "subject": _subject(ancestors), "editable": spec.get("editable", True),
-          "untrustedText": spec["kind"] == "text"}
+          "removable": spec.get("removable", False), "untrustedText": spec["kind"] == "text"}
     if spec["kind"] == "enum":
         it["options"] = [{"value": v, "labelKey": "tpl.option." + v} for v in spec["values"]]
     if spec["kind"] in ("text", "digits"):
@@ -79,8 +80,8 @@ def build_summary(bp: dict, registry: list[dict], questions: list[dict], *, draf
             if not any(i["key"] == spec["key"] for i in sections[spec["section"]]):
                 sections[spec["section"]].append({
                     "key": spec["key"], "labelKey": "tpl.field." + spec["key"], "pointer": "/" + "/".join(segs),
-                    "kind": spec["kind"], "value": None, "subject": None, "editable": True, "untrustedText": False,
-                    "constraints": {"length": spec["length"]}})
+                    "kind": spec["kind"], "value": None, "subject": None, "editable": True, "removable": False,
+                    "untrustedText": False, "constraints": {"length": spec["length"]}})
     meta = bp.get("meta", {})
     return {
         "schema": "template_flow.summary/1",

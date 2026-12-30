@@ -98,7 +98,6 @@ const PAGES: Array<[string, () => ReactNode]> = [['home', () => <HomeView />], [
 
 beforeEach(() => {
   pages.group = 'practice';
-  pages.extra = [];
   pages.missing = [];
   pages.samples = [];
   vi.stubEnv('NEXT_PUBLIC_DEMO_ONLINE', '1');
@@ -209,12 +208,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('home leads to the other pages, and to notifications only when the build has that page', async () => {
-    pages.missing = ['/notifications/'];
+    pages.missing = ['/notifications/', '/ask/'];
     await mount(<HomeView />, locale);
-    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/']));
-    expect(links()).not.toContain('/notifications/');
+    expect(links()).toEqual(expect.arrayContaining(['/approvals/', '/records/', '/reminders/']));
+    for (const page of pages.missing) expect(links()).not.toContain(page);
     pages.missing = [];
-    pages.extra = ['/ask/'];
     await mount(<HomeView />, locale);
     expect(links().filter((l) => l === '/notifications/')).toHaveLength(1);
     expect(host.textContent).toContain(p.go.notifications);
@@ -399,10 +397,11 @@ describe.each(['en', 'ar'] as const)('the new parts (%s)', (locale) => {
   });
 
   it('the departments lead to their lists, and to reminders only when the build has that page', async () => {
+    pages.missing = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect(links()).toEqual(expect.arrayContaining(['/records/?type=customer', '/records/?type=sales_invoice']));
     expect(links()).not.toContain('/reminders/');
-    pages.extra = ['/reminders/'];
+    pages.missing = [];
     await mount(dept('sales'), locale);
     expect(links()).toContain('/reminders/');
     await mount(dept('purchasing'), locale);
@@ -561,9 +560,25 @@ describe.each(['en', 'ar'] as const)('what the newer figures say (%s)', (locale)
   );
 
   it('the link to the reminders carries the name of that page', async () => {
-    pages.extra = ['/reminders/'];
     await mount(dept('sales'), locale);
     expect([...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'))!.textContent).toBe(say.reminders);
+  });
+
+  it('the report of what customers owe leads to the reminders, with its tables and without, and no other report does', async () => {
+    const way = () => [...host.querySelectorAll('a')].find((a) => a.getAttribute('href')!.startsWith('/reminders'));
+    for (const from of [data.before, data.after, data.late]) {
+      serve(from);
+      await mount(<ReportsPage />, locale);
+      await report('receivables_aging', from, locale);
+      expect(way()!.textContent).toBe(messages[locale].practiceReminders.title);
+      expect(way()!.className).toContain('inlineLink');
+      await report('payables_aging', from, locale);
+      expect(way()).toBeUndefined();
+    }
+    pages.missing = ['/reminders/'];
+    await mount(<ReportsPage />, locale);
+    await report('receivables_aging', data.late, locale);
+    expect(way()).toBeUndefined();
   });
 
   it('"Go to" leads only to pages of the practice company', async () => {
@@ -775,6 +790,7 @@ describe.each(['en', 'ar'] as const)('one value that cannot be read breaks its o
     expect(failed()).toBe(1);
     expect(tile.textContent).toContain(p.partFailed);
     expect(tile.textContent).toContain(p.kpis.receivablesVat);
+    expect(tile.textContent).not.toMatch(/NaN|overdue|متأخرة/); // and no number of late invoices is named
     expect(tile.querySelector('bdi')!.textContent).toMatch(/^[\d,]+\.\d\d$/); // the amount itself stays
     expect(await axeClean()).toEqual([]);
     for (const page of [<ReportsPage key="r" />, dept('sales')]) {

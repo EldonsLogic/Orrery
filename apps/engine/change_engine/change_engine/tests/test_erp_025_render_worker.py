@@ -1,19 +1,24 @@
 """ERP-025 slice 7c: the PDF worker (ADR-0145 3.2), its locked-down child and its parent.
 
 The filter tests start `erp_025_render_child.py` exactly as the parent starts the real child (`render_worker.start`)
-and probe the real, unpatched `lock_down` from inside it: every refused call, the 32-bit and x32 paths, the limits,
-the environment, the working folder and the open descriptors. They need Linux on x86-64 (the only processor the
-filter supports) and nothing else, so they run offline and, through the CE-SEC-005 list, on the engine image. The
-parent tests use the same script as a broken child. The real render runs only where WeasyPrint is installed.
+and probe the real, unpatched `lock_down` from inside it: every refused call, every way to change a file of the same
+user, the parent's and a sibling's environment and memory (Yama's ptrace rule lifted for this process, so only the
+lock can refuse), signals and limits on other processes, the 32-bit and x32 paths, the limits, the environment, the
+working folder and the open descriptors; Landlock is also probed alone. They need Linux on x86-64 with Landlock and
+nothing else, so they run offline and, through the CE-SEC-005 list, on the engine image; they fail, not skip, where
+Landlock is missing. The parent tests use the same script as a broken child. The real render runs only where
+WeasyPrint is installed.
 """
 from __future__ import annotations
 
 import ast
+import ctypes
 import errno
 import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -59,21 +64,65 @@ def gone(pid: int) -> bool:
         return True
 
 
+def make_folder() -> str:
+    """A folder of this user with a file `victim` (b"hello", mode 0o640) and an empty folder `folder`."""
+    folder = tempfile.mkdtemp(prefix="erp025-render-")
+    victim = os.path.join(folder, "victim")
+    pathlib.Path(victim).write_bytes(b"hello")
+    os.chmod(victim, 0o640)
+    os.mkdir(os.path.join(folder, "folder"))
+    return folder
+
+
+def folder_state(folder: str):
+    victim = os.stat(os.path.join(folder, "victim"))
+    return sorted(os.listdir(folder)), pathlib.Path(folder, "victim").read_bytes(), oct(victim.st_mode), \
+        victim.st_mtime_ns
+
+
+PR_SET_PTRACER, PR_SET_PTRACER_ANY = 0x59616D61, ctypes.c_ulong(-1)
+WRITES = ("open_write", "open_read_write", "open_create", "open_truncate", "open_tmpfile", "openat_write",
+          "openat_truncate", "openat_create", "file_write", "os_rename", "os_unlink", "os_rmdir", "os_mkdir",
+          "os_symlink", "os_link", "mkfifo", "os_chmod", "os_fchmod", "os_chown", "os_fchown", "os_utime",
+          "truncate_path", "os_setxattr", "os_removexattr", "set_inode_flags", "ioctl_setversion")
+# The same families by call number, with empty arguments: refused before the kernel reads them.
+CALLS_FILE = ("creat", "openat2", "open_by_handle_at", "truncate", "ftruncate", "fallocate", "rename", "renameat",
+              "renameat2", "link", "linkat", "symlink", "symlinkat", "unlink", "unlinkat", "mkdir", "mkdirat", "rmdir",
+              "mknod", "mknodat", "chmod", "fchmod", "fchmodat", "fchmodat2", "chown", "fchown", "lchown", "fchownat",
+              "utime", "utimes", "futimesat", "utimensat", "file_setattr", "setxattr", "lsetxattr", "fsetxattr",
+              "removexattr", "lremovexattr", "fremovexattr", "setxattrat", "removexattrat")
+OTHERS = ("parent_environ", "parent_mem", "parent_maps", "sibling_environ", "sibling_mem", "sibling_maps")
+
+
 @unittest.skipUnless(X86_64, "the filter runs on Linux x86-64 only")
 class FilterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.folder = tempfile.mkdtemp(prefix="erp025-render-")
-        code, out, _, cls.status_fd = run_child(f"probe {cls.folder}")
-        assert code == 0, (code, out[-500:])
-        cls.found = json.loads(out)
+        """One probe child and one Landlock-only child, each against its own folder, with a sibling process of
+        the same user running and Yama's ptrace rule lifted for this process (so only the lock can refuse)."""
+        cls.folder, cls.landlock_folder = make_folder(), make_folder()
+        cls.before = folder_state(cls.folder)
+        cls.sibling = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0)
+        try:
+            code, out, _, _ = run_child("unlocked_mem")
+            cls.unlocked = json.loads(out)
+            code, out, _, cls.status_fd = run_child(f"probe {cls.folder} {cls.sibling.pid}")
+            assert code == 0, (code, out[-500:])
+            cls.found = json.loads(out)
+            code, out, _, _ = run_child(f"landlock_only {cls.landlock_folder} {cls.sibling.pid}")
+            assert code == 0, (code, out[-500:])
+            cls.landlock = json.loads(out)
+        finally:
+            libc.prctl(PR_SET_PTRACER, 0, 0, 0, 0)
 
     @classmethod
     def tearDownClass(cls):
-        written = os.path.join(cls.folder, "written")
-        if os.path.exists(written):
-            os.remove(written)
-        os.rmdir(cls.folder)
+        cls.sibling.kill()
+        cls.sibling.wait()
+        for folder in (cls.folder, cls.landlock_folder):
+            shutil.rmtree(folder)
 
     def test_every_way_to_open_or_use_a_socket_is_refused(self):
         for name in ("socket", "socketpair", "connect", "bind", "listen", "accept", "accept4", "io_uring_setup",
@@ -88,14 +137,68 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(self.found["clone3"], errno.ENOSYS)  # the C library falls back to clone
         self.assertEqual(self.found["thread"], "started")  # clone with CLONE_THREAD still works
 
-    def test_no_reach_into_another_process(self):
-        for name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
+    def test_vfork_is_refused(self):
+        code, out, _, _ = run_child("vfork")
+        self.assertEqual((code, json.loads(out)), (0, {"vfork": REFUSED}))
+
+    def test_no_namespace_mount_or_kernel_object_calls(self):
+        """The review's Medium 4: refused by this filter (131), not only by the container's default one."""
+        for name in ("unshare", "setns", "mount", "umount2", "pivot_root", "chroot", "open_tree", "move_mount",
+                     "fsopen", "fsconfig", "fsmount", "fspick", "mount_setattr", "open_tree_attr", "bpf",
+                     "userfaultfd", "perf_event_open", "keyctl", "add_key", "request_key"):
             with self.subTest(call=name):
                 self.assertEqual(self.found[name], REFUSED)
 
-    def test_no_file_is_written(self):
-        self.assertEqual(self.found["file_write"], errno.EFBIG)
-        self.assertEqual(os.path.getsize(os.path.join(self.folder, "written")), 0)
+    def test_no_reach_into_another_process(self):
+        for name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd", "kill", "tkill", "tgkill",
+                     "rt_sigqueueinfo", "rt_tgsigqueueinfo", "pidfd_send_signal", "setpriority",
+                     "sched_setaffinity", "sched_setscheduler", "sched_setparam", "sched_setattr", "ioprio_set",
+                     "kill_parent", "prlimit_parent", "drop_parent_death_signal", "fcntl_setown", "fcntl_setown_ex",
+                     "fcntl_setsig", "fcntl_setlease"):
+            with self.subTest(call=name):
+                self.assertEqual(self.found[name], REFUSED)
+        self.assertEqual((self.found["prlimit_own"], self.found["fcntl_async"], self.found["ioctl_fionread"]),
+                         (0, 0, 0))
+        self.assertIsNone(self.sibling.poll())  # no signal reached it (F_SETOWN with F_SETSIG would kill it)
+
+    def test_no_shared_memory_semaphore_or_message_queue(self):
+        """Objects that would outlive the group kill (and System V memory that is not under the address-space cap)."""
+        for name in ("shmget", "shmat", "shmctl", "semget", "semop", "semctl", "semtimedop", "msgget", "msgsnd",
+                     "msgrcv", "msgctl", "mq_open", "mq_unlink", "mq_timedsend", "mq_timedreceive", "mq_notify",
+                     "mq_getsetattr"):
+            with self.subTest(call=name):
+                self.assertEqual(self.found[name], REFUSED)
+
+    def test_no_read_of_another_process_environment_or_memory(self):
+        """The review's Mediums 2 and 3: the parent's and a sibling's environment (the internal token), maps and
+        memory, with Yama's rule lifted for the parent. The control shows that without the lock the memory opens."""
+        self.assertEqual(self.unlocked, {"parent_mem": 0})
+        for name in OTHERS:
+            with self.subTest(what=name):
+                self.assertEqual(self.found[name], errno.EACCES)
+                self.assertEqual(self.landlock[name], errno.EACCES)  # the Landlock domain is what refuses
+
+    def test_no_file_is_changed_made_or_removed(self):
+        """The review's High 1: every way the review used, and the rest of each family, on this user's files."""
+        for name in WRITES + CALLS_FILE:
+            with self.subTest(call=name):
+                self.assertEqual(self.found[name], REFUSED)
+        self.assertEqual(self.found["map_write"], errno.EACCES)  # a shared writable map needs a writable descriptor
+        for name in ("open_read", "openat_read", "list_folder", "list_root"):
+            with self.subTest(read=name):
+                self.assertEqual(self.found[name], 0)
+        self.assertEqual(folder_state(self.folder), self.before)
+
+    def test_landlock_alone_refuses_writes(self):
+        """Landlock is a second wall: without the seccomp filter it still refuses every write it covers."""
+        for name in ("open_write", "open_read_write", "open_create", "openat_write", "openat_create", "file_write",
+                     "os_rename", "os_unlink", "os_rmdir", "os_mkdir", "os_symlink", "os_link", "mkfifo"):
+            with self.subTest(call=name):
+                self.assertEqual(self.landlock[name], errno.EACCES)
+
+    def test_the_filter_binds_a_thread_that_runs_when_it_loads(self):
+        code, out, _, _ = run_child("seccomp_other_thread")
+        self.assertEqual((code, json.loads(out)), (0, {"socket": REFUSED}))
 
     def test_limits_order_environment_and_descriptors(self):
         self.assertEqual(self.found["limits"], {
@@ -105,6 +208,8 @@ class FilterTests(unittest.TestCase):
         self.assertLessEqual(set(self.found["env"]), {"LC_CTYPE"})  # Python's own locale coercion at most
         self.assertEqual(self.found["cwd"], "/")
         self.assertEqual(self.found["fds"], [0, 1, 2, self.status_fd])
+        self.assertEqual(self.found["parent_death_signal"], signal.SIGKILL)
+        self.assertTrue(0 < self.found["alarm_left"] <= 20, self.found["alarm_left"])
 
     def test_32_bit_and_x32_calls_kill_the_child(self):
         for mode in ("int80", "x32"):
@@ -112,13 +217,63 @@ class FilterTests(unittest.TestCase):
                 code, out, _, _ = run_child(mode)
                 self.assertEqual((code, out), (-signal.SIGSYS, b""))
 
-    def test_another_processor_or_a_filter_that_does_not_load_renders_nothing(self):
+    def test_no_render_without_every_lock(self):
+        """Another processor, a filter or Landlock that does not load, a second thread, or a parent that is not the
+        one that started it: nothing is rendered."""
         with mock.patch.object(w, "_CHILD", CHILD):
             self.assertEqual(w.render_pdf("stub_ok\n"), (b"%PDF-1.7 stub", 1))  # the same stub renders here
-            for mode in ("foreign", "no_filter"):
+            for mode in ("foreign", "no_filter", "no_landlock", "no_landlock_restrict", "thread"):
                 with self.subTest(mode=mode), self.assertRaises(w.RenderRefused) as caught:
                     w.render_pdf(mode + "\n")
                 self.assertEqual(caught.exception.code, "document_pdf_unavailable")
+            wrong = os.getpid() + 1  # any number but this process's own
+            with mock.patch.object(w.os, "getpid", return_value=wrong), self.assertRaises(w.RenderRefused) as caught:
+                w.render_pdf("stub_ok\n")
+            self.assertEqual(caught.exception.code, "document_pdf_unavailable")
+
+    def test_the_child_ends_when_its_parent_dies(self):
+        """A parent that is killed mid-render (no group kill runs): the parent-death signal ends the child."""
+        script = ("import importlib.util, os, sys\n"
+                  "spec = importlib.util.spec_from_file_location('rw', sys.argv[1])\n"
+                  "w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)\n"
+                  "r, s = os.pipe()\n"
+                  "proc = w.start(sys.argv[2], s)\n"
+                  "os.close(s)\n"
+                  "proc.stdin.write(b'sleep_locked\\n'); proc.stdin.flush()\n"
+                  "print(proc.pid, os.read(r, 16).decode(), flush=True)\n"
+                  "os._exit(0)\n")
+        done = subprocess.run([sys.executable, "-c", script, str(PKG / "print_formats" / "render_worker.py"), CHILD],
+                              capture_output=True, text=True, timeout=30)
+        pid, said = done.stdout.split()
+        pid = int(pid)
+        try:
+            self.assertEqual(said, "locked")
+            deadline = time.monotonic() + 5
+            while not gone(pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(gone(pid))
+        finally:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def test_the_child_ends_at_its_own_wall_limit(self):
+        with mock.patch.object(w, "_CHILD", CHILD), mock.patch.object(w, "WALL_SECONDS", 10), \
+                mock.patch.object(w, "start", side_effect=w.start) as started, \
+                self.assertRaises(w.RenderRefused) as caught:
+            begun = time.monotonic()
+            w.render_pdf("alarm\n")
+        self.assertLess(time.monotonic() - begun, 5)  # the child's 1 s alarm, not the parent's 10 s
+        self.assertEqual(caught.exception.code, "document_render_limit")
+        self.assertEqual(started.call_count, 1)
+
+    def test_a_native_abort_still_ends_the_child(self):
+        with mock.patch.object(w, "_CHILD", CHILD), self.assertRaises(w.RenderRefused) as caught:
+            begun = time.monotonic()
+            w.render_pdf("abort\n")
+        self.assertLess(time.monotonic() - begun, 5)
+        self.assertEqual(caught.exception.code, "document_pdf_failed")
 
     def test_memory_over_the_address_space_is_the_render_limit(self):
         with mock.patch.object(w, "_CHILD", CHILD), self.assertRaises(w.RenderRefused) as caught:
@@ -128,7 +283,7 @@ class FilterTests(unittest.TestCase):
     def test_another_processor_is_refused_before_anything_is_set(self):
         with mock.patch.object(w.os, "uname", return_value=os.uname_result(("Linux", "h", "r", "v", "aarch64"))), \
                 mock.patch.object(w.ctypes, "CDLL") as libc, self.assertRaises(OSError):
-            w.lock_down()
+            w.lock_down(os.getppid())
         libc.assert_not_called()
 
 
@@ -224,7 +379,7 @@ class ParentTests(unittest.TestCase):
         with mock.patch.object(w.subprocess, "Popen") as popen:
             w.start("/x/child.py", 7)
         args, kwargs = popen.call_args
-        self.assertEqual(args[0], [sys.executable, "-I", "-B", "/x/child.py", "7"])
+        self.assertEqual(args[0], [sys.executable, "-I", "-B", "/x/child.py", "7", str(os.getpid())])
         self.assertEqual({k: kwargs[k] for k in ("env", "cwd", "close_fds", "pass_fds", "start_new_session")},
                          {"env": {}, "cwd": "/", "close_fds": True, "pass_fds": (7,), "start_new_session": True})
 

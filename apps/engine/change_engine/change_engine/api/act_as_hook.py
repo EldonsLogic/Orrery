@@ -277,6 +277,9 @@ def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
         raise DocumentReadRefused("document_request_invalid", "the request is not in its form")
     if data["kind"] != "payment_receipt":  # until 7c's account mapping is merged (section 4)
         raise DocumentReadRefused("document_kind_unsupported", "this kind of document cannot print yet")
+    # The slot is taken before the read, and the read has no time limit of its own: the 40 s lease covers the read,
+    # the 20 s render and the kill only while the read is short, as a receipt's is. Part 2 bounds the statement
+    # read (the cheap count first, ADR-0145 3.1) before statements reach this line.
     lease = store.acquire(site)  # a store fault is `other`
     if lease is None:
         raise DocumentReadRefused("document_render_limit", "no render slot is free")

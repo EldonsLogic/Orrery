@@ -1,23 +1,43 @@
 """ERP-025 slice 7c: the PDF is made in a spawned, locked-down child process (ADR-0145 3.2).
 
-Parent (`render_pdf`, in the web worker): starts `sys.executable -I -B <this file> <status fd>` by exec, never fork,
-with an empty environment, cwd `/`, a new session and process group, and no file descriptor but its three pipes and
-the status pipe. It writes the HTML and reads the PDF under one wall limit, reads at most `MAX_PDF_BYTES` + 1 bytes,
-then kills the child's whole process group before it reaps the child, in every path.
+Parent (`render_pdf`, in the web worker): starts `sys.executable -I -B <this file> <status fd> <parent pid>` by exec,
+never fork, with an empty environment, cwd `/`, a new session and process group, and no file descriptor but its
+three pipes and the status pipe. It writes the HTML and reads the PDF under one wall limit, reads at most
+`MAX_PDF_BYTES` + 1 bytes, then kills the child's whole process group before it reaps the child, in every path.
 
 Child (this file run as a script; it imports nothing of the app package, only the standard library and WeasyPrint):
-`lock_down` first sets no_new_privs, then the limits (no core file, no file writes, address space, CPU, few files),
-then loads a seccomp filter through ctypes, and only then imports WeasyPrint and reads the HTML. The filter runs on
-x86-64 only; on any other processor, or if the filter does not load, the child refuses and nothing is rendered.
-The filter kills the process on a foreign architecture field (the 32-bit `int 0x80` path) and on the x32 call range,
-and refuses, with `REFUSED_ERRNO`, every way to open or use a socket (socket, socketpair, connect, bind, listen,
-accept, accept4, io_uring), new programs (execve, execveat), a new process (fork, vfork, clone without
-CLONE_THREAD; clone3 answers ENOSYS so the C library falls back to clone), leaving the process group (setsid,
-setpgid) and reaching into another process (ptrace, process_vm_readv, process_vm_writev, pidfd_getfd).
+`lock_down` runs while the child has one thread and, in this order, sets no_new_privs; the limits (no core file, a
+zero file size, address space, CPU, few files); its own wall alarm; a kill when its parent dies (and checks that the
+parent is still the one that started it); a Landlock domain; and a seccomp filter through ctypes. Only then does it
+import WeasyPrint and read the HTML. If any step fails, on any processor but x86-64, or on a kernel without Landlock,
+the child refuses and nothing is rendered: it never runs unlocked.
+
+- No file is changed, made or removed. Landlock handles every write right of its first version with no rule (no
+  file opened for writing, made, linked or removed anywhere); the filter refuses every open or openat that asks to
+  write, create or truncate, and creat, openat2, open_by_handle_at, truncate, ftruncate, fallocate, and every call
+  that renames, links, removes or makes a name, or changes a mode, an owner, a time or an extended attribute; ioctl
+  is allowed only for five terminal and descriptor requests (no inode flag, version or verity change), and fcntl
+  may not take a lease. A shared writable map needs a descriptor opened for writing, which the child cannot get;
+  its only writable descriptors are the pipes.
+- No other process is reached. Landlock refuses ptrace-type access to every process outside the domain whatever
+  the kernel's ptrace setting: the parent's and the other web workers' /proc environment (the internal token),
+  memory and maps. The filter refuses ptrace, process_vm_readv/writev, pidfd_getfd, every call that sends a signal
+  (kill, tkill, tgkill, rt_sigqueueinfo, rt_tgsigqueueinfo, pidfd_send_signal, and fcntl's F_SETOWN, F_SETOWN_EX
+  and F_SETSIG, which make the kernel signal a chosen process), prlimit64 on another process, the priority and
+  scheduling calls (setpriority, sched_setaffinity, sched_setscheduler, sched_setparam, sched_setattr, ioprio_set),
+  and System V shared memory, semaphores and message queues and POSIX message queues (objects that outlive the
+  group kill).
+- No network, program, process, namespace or mount: socket calls and io_uring, execve and execveat, fork, vfork and
+  clone without CLONE_THREAD (clone3 answers ENOSYS so the C library falls back to clone), setsid and setpgid,
+  unshare, setns, the old and new mount calls, chroot, bpf, userfaultfd, perf_event_open and the key calls. It kills
+  the process on a foreign architecture field (the 32-bit `int 0x80` path) and on the x32 call range. This filter
+  adds to the container runtime's own default seccomp profile, which must stay on (a hosting condition).
 WeasyPrint and fontconfig need none of these: they read font files and write only to the pipes. With no HOME,
 fontconfig finds no cache it may write and rescans the fonts (about 1.4 s, measured); its messages go nowhere.
-Not covered: the child runs as the web worker's user and can read the files that user can read; the data-only URL
-fetcher is what keeps the page from asking for them.
+Not covered: the child runs as the web worker's user and can read every file that user can read (the site
+configuration with the database password included); the data-only URL fetcher is what keeps the page from asking for
+them. A compromised child could block its alarm signal; the parent's group kill and the parent-death kill (which the
+filter keeps it from clearing) still end it.
 """
 from __future__ import annotations
 
@@ -45,13 +65,40 @@ _STATUS = re.compile(r"pages:([1-9][0-9]{0,5})|code:(" + "|".join(CODES) + r")")
 
 _AUDIT_ARCH_X86_64 = 0xC000003E
 _X32_BIT = 0x40000000
-_CLONE, _CLONE3, _CLONE_THREAD = 56, 435, 0x00010000
+# x86-64 call numbers, from the kernel's asm/unistd_64.h (7.0).
 _REFUSED = (41, 53, 42, 49, 50, 43, 288,  # socket socketpair connect bind listen accept accept4
             425, 426, 427,  # io_uring_setup io_uring_enter io_uring_register
             59, 322, 57, 58, 112, 109,  # execve execveat fork vfork setsid setpgid
-            101, 310, 311, 438)  # ptrace process_vm_readv process_vm_writev pidfd_getfd
+            101, 310, 311, 438,  # ptrace process_vm_readv process_vm_writev pidfd_getfd
+            85, 437, 304, 76, 77, 285,  # creat openat2 open_by_handle_at truncate ftruncate fallocate
+            82, 264, 316, 86, 265, 88, 266,  # rename renameat renameat2 link linkat symlink symlinkat
+            87, 263, 83, 258, 84, 133, 259,  # unlink unlinkat mkdir mkdirat rmdir mknod mknodat
+            90, 91, 268, 452, 92, 93, 94, 260,  # chmod fchmod fchmodat fchmodat2 chown fchown lchown fchownat
+            132, 235, 261, 280, 469,  # utime utimes futimesat utimensat file_setattr
+            188, 189, 190, 197, 198, 199, 463, 466,  # setxattr lsetxattr fsetxattr removexattr lremovexattr
+            #                                          fremovexattr setxattrat removexattrat
+            272, 308, 165, 166, 155, 161,  # unshare setns mount umount2 pivot_root chroot
+            428, 429, 430, 431, 432, 433, 442, 467,  # open_tree move_mount fsopen fsconfig fsmount fspick
+            #                                          mount_setattr open_tree_attr
+            321, 323, 298, 250, 248, 249,  # bpf userfaultfd perf_event_open keyctl add_key request_key
+            62, 200, 234, 129, 297, 424,  # kill tkill tgkill rt_sigqueueinfo rt_tgsigqueueinfo pidfd_send_signal
+            141, 203, 144, 142, 314, 251,  # setpriority sched_setaffinity sched_setscheduler sched_setparam
+            #                                sched_setattr ioprio_set
+            29, 30, 31, 64, 65, 66, 220, 68, 69, 70, 71,  # shmget shmat shmctl semget semop semctl semtimedop
+            #                                               msgget msgsnd msgrcv msgctl
+            240, 241, 242, 243, 244, 245)  # mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr
+_CLONE, _CLONE3, _CLONE_THREAD = 56, 435, 0x00010000
+_OPEN, _OPENAT, _PRLIMIT64, _PRCTL, _IOCTL, _FCNTL = 2, 257, 302, 157, 16, 72
+# O_WRONLY O_RDWR O_CREAT O_TRUNC __O_TMPFILE (not os.O_TMPFILE: it holds O_DIRECTORY too)
+_WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o20000000
+_PR_SET_PDEATHSIG = 1
+_IOCTL_ALLOWED = (0x5401, 0x5451, 0x5450, 0x5421, 0x541B)  # TCGETS FIOCLEX FIONCLEX FIONBIO FIONREAD: no other
+_FCNTL_REFUSED = (8, 15, 10, 1024)  # F_SETOWN F_SETOWN_EX F_SETSIG (a signal to any process) F_SETLEASE
+# Landlock ABI 1: write a file, remove a file or folder, make a file, folder, link, device, socket or pipe.
+_LANDLOCK_WRITES = 0x2 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000
 _LD, _JEQ, _JGE, _JSET, _RET = 0x20, 0x15, 0x35, 0x45, 0x06
 _KILL, _ALLOW, _ERRNO = 0x80000000, 0x7FFF0000, 0x00050000
+_REFUSE = _ERRNO | REFUSED_ERRNO
 
 
 class RenderRefused(ValueError):
@@ -62,22 +109,39 @@ class RenderRefused(ValueError):
         self.code = code
 
 
+def _on_argument(nr: int, arg: int, op: int, values: tuple[int, ...], matched: int, other: int) -> list:
+    """For call `nr`: load argument `arg` (low word); `matched` if any test holds, else `other`. Ends in a return
+    on both branches: the call number is no longer loaded after this block."""
+    tests = [(op, len(values) - i, 0, value) for i, value in enumerate(values)]
+    body = [(_LD, 0, 0, 16 + 8 * arg)] + tests + [(_RET, 0, 0, other), (_RET, 0, 0, matched)]
+    return [(_JEQ, 0, len(body), nr)] + body
+
+
 def _filter() -> list[tuple[int, int, int, int]]:
     prog = [(_LD, 0, 0, 4), (_JEQ, 1, 0, _AUDIT_ARCH_X86_64), (_RET, 0, 0, _KILL),  # architecture field
             (_LD, 0, 0, 0), (_JGE, 0, 1, _X32_BIT), (_RET, 0, 0, _KILL)]  # call number; x32 range
     for nr in _REFUSED:
-        prog += [(_JEQ, 0, 1, nr), (_RET, 0, 0, _ERRNO | REFUSED_ERRNO)]
-    prog += [(_JEQ, 0, 1, _CLONE3), (_RET, 0, 0, _ERRNO | 38),  # ENOSYS
-             (_JEQ, 0, 4, _CLONE), (_LD, 0, 0, 16), (_JSET, 0, 1, _CLONE_THREAD),  # clone: flags, low word
-             (_RET, 0, 0, _ALLOW), (_RET, 0, 0, _ERRNO | REFUSED_ERRNO), (_RET, 0, 0, _ALLOW)]
-    return prog
+        prog += [(_JEQ, 0, 1, nr), (_RET, 0, 0, _REFUSE)]
+    prog += [(_JEQ, 0, 1, _CLONE3), (_RET, 0, 0, _ERRNO | 38)]  # ENOSYS: the C library falls back to clone
+    prog += _on_argument(_CLONE, 0, _JSET, (_CLONE_THREAD,), _ALLOW, _REFUSE)  # a thread, not a process
+    prog += _on_argument(_OPEN, 1, _JSET, (_WRITE_FLAGS,), _REFUSE, _ALLOW)  # open to read only
+    prog += _on_argument(_OPENAT, 2, _JSET, (_WRITE_FLAGS,), _REFUSE, _ALLOW)
+    prog += _on_argument(_PRLIMIT64, 0, _JEQ, (0,), _ALLOW, _REFUSE)  # its own limits only (pid 0)
+    prog += _on_argument(_PRCTL, 0, _JEQ, (_PR_SET_PDEATHSIG,), _REFUSE, _ALLOW)  # the parent-death kill stays
+    prog += _on_argument(_IOCTL, 1, _JEQ, _IOCTL_ALLOWED, _ALLOW, _REFUSE)  # an allow-list: no inode or tty change
+    prog += _on_argument(_FCNTL, 1, _JEQ, _FCNTL_REFUSED, _REFUSE, _ALLOW)
+    return prog + [(_RET, 0, 0, _ALLOW)]
 
 
-def lock_down() -> None:
-    """no_new_privs, limits, then the seccomp filter, in this order; raises if any step fails."""
+def lock_down(parent: int) -> None:
+    """One thread only; no_new_privs, limits, the end with the parent, Landlock, then the seccomp filter, in this
+    order; raises if any step fails (the child then renders nothing)."""
     if os.uname().machine != "x86_64":
         raise OSError("the render filter supports x86-64 only")
+    if os.listdir("/proc/self/task") != [str(os.getpid())]:  # Landlock binds only the calling thread
+        raise OSError("the child has more than one thread")
     libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         raise OSError(ctypes.get_errno(), "no_new_privs")
     for limit, value in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0), (resource.RLIMIT_NOFILE, OPEN_FILES),
@@ -85,13 +149,41 @@ def lock_down() -> None:
         resource.setrlimit(limit, (value, value))
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))  # SIGXCPU first, then SIGKILL
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a file write fails instead of killing the child
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(WALL_SECONDS)  # the child's own wall limit, also when the parent is gone
+    # The kill comes when the thread that started the child ends; that request thread waits for the child.
+    if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "parent death signal")
+    if os.getppid() != parent:  # the parent ended before the signal was set
+        raise OSError("the parent is gone")
+    _landlock(libc)
+    _seccomp(libc)
+
+
+def _landlock(libc) -> None:
+    """A Landlock domain with every ABI 1 write right handled and no rule: no file may be written, made or
+    removed anywhere, and the kernel refuses this process any ptrace-type access to a process outside the domain
+    (its parent's /proc environ and memory, the other web workers'). A kernel without Landlock raises."""
+    attr = ctypes.c_uint64(_LANDLOCK_WRITES)
+    ruleset = libc.syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)  # landlock_create_ruleset
+    if ruleset < 0:
+        raise OSError(ctypes.get_errno(), "landlock")
+    try:
+        if libc.syscall(446, ruleset, 0) != 0:  # landlock_restrict_self
+            raise OSError(ctypes.get_errno(), "landlock")
+    finally:
+        os.close(ruleset)
+
+
+def _seccomp(libc) -> None:
+    """Load `_filter()`; with the TSYNC flag it binds every thread, or the call fails and nothing is loaded."""
 
     class Prog(ctypes.Structure):
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
 
     code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *ins) for ins in _filter()))
     prog = Prog(len(_filter()), ctypes.addressof(code))
-    # seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog): every thread, or nothing
+    # seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog)
     if libc.syscall(317, 1, 1, ctypes.byref(prog)) != 0:
         raise OSError(ctypes.get_errno(), "seccomp")
 
@@ -119,10 +211,10 @@ def render_here(document_html: str) -> tuple[bytes, int | None]:
     return pdf, (pages[0] if pages else None)
 
 
-def _child(status_fd: int) -> int:
+def _child(status_fd: int, parent: int) -> int:
     try:
-        lock_down()
-    except Exception:  # another processor, or the filter did not load: nothing is read or rendered
+        lock_down(parent)
+    except Exception:  # another processor, a lock that did not load, or the parent gone: nothing is read
         os.write(status_fd, b"code:document_pdf_unavailable")
         return 0
     try:
@@ -186,10 +278,11 @@ def _exchange(proc: subprocess.Popen, data: bytes, status_r: int, deadline: floa
 
 
 def start(script: str, status_w: int) -> subprocess.Popen:
-    """Exec (never fork) `script` in a new session: empty environment, cwd `/`, only its pipes and `status_w`."""
-    return subprocess.Popen([sys.executable, "-I", "-B", script, str(status_w)], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, cwd="/", close_fds=True,
-                            pass_fds=(status_w,), start_new_session=True)
+    """Exec (never fork) `script` in a new session: empty environment, cwd `/`, only its pipes and `status_w`; the
+    last argument is this process's id, so the child can tell that its parent-death signal was set in time."""
+    return subprocess.Popen([sys.executable, "-I", "-B", script, str(status_w), str(os.getpid())],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, cwd="/",
+                            close_fds=True, pass_fds=(status_w,), start_new_session=True)
 
 
 def render_pdf(document_html: str) -> tuple[bytes, int]:
@@ -218,7 +311,8 @@ def render_pdf(document_html: str) -> tuple[bytes, int]:
         os.close(status_r)
     if stopped == "too_long":
         raise RenderRefused("document_pdf_too_long")
-    if stopped == "limit" or proc.returncode in (-signal.SIGXCPU, -signal.SIGKILL):  # wall, CPU soft or hard
+    if stopped == "limit" or proc.returncode in (-signal.SIGXCPU, -signal.SIGKILL, -signal.SIGALRM):
+        # the parent's wall limit; the CPU limit (soft, then hard); the child's own wall limit
         raise RenderRefused("document_render_limit")
     found = _STATUS.fullmatch(status.decode("ascii", "replace"))
     if proc.returncode != 0 or not found:
@@ -231,4 +325,4 @@ def render_pdf(document_html: str) -> tuple[bytes, int]:
 
 
 if __name__ == "__main__":
-    sys.exit(_child(int(sys.argv[1])))
+    sys.exit(_child(int(sys.argv[1]), int(sys.argv[2])))

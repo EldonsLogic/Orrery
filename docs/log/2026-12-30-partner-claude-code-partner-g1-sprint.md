@@ -196,6 +196,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:17Z PLT-028, SEC-024: #1180, #1189, #1190 (parts of the audit storage) and #1196 (the role store moves to the partner's lane) are named to Eldon's side for reading, each at its head with eight green checks.
 - 21:18Z WEB-061: Eldon's side pushed fix round 1 of #1197 (c93cd6e9). Fix-check (round 2 of 2, RULES 42) started with Claude Sonnet 5.5, the round-1 reader.
 - 21:20Z Handover from coordinator 416 to 417. Running: the fixes of #1191 and #1199 (Claude Opus 5.5), the fix-checks of #1194 with #1195 and of #1197 (Claude Sonnet 5.5). #1153 and #1184 wait only for Eldon's own yes.
+- 21:16Z ERP-025: the fix-checks (round 2 of 2, RULES 42, Claude Sonnet 5.5) of #1194 at 95a69c19 (review 6566576519) and #1195 at f0ca047b (review 6566576992) are PASS and posted. One Low stays open on purpose until the route is switched on: contract line 14 says the 404, the code answers `statement_account_not_receivable` for an account of another company. Card 25 (advance payments) sent to Eldon: #950 8234926084.
+- 21:18Z WEB-061: the fix-check of Eldon's #1197 at c93cd6e9 is PASS for the page side with two Lows (review 6566595004). ADR-0189 (Proposed) needs the yes of both founders; the partner is asked with a card.
+- 21:19Z CMP-046: fix round 1 of #1199 pushed at ef205a07 (Claude Opus 5.5) and answered (8235005779). Measured on a real bench: a full credit note for an invoice posted before the change is 0.35 too high (rounded down) or 0.35 too low (rounded up). The card to both founders named one direction only: corrected in 8235016156 with a third option (list such invoices at the update). Fix-check started: Claude Sonnet 5.5, round 2 of 2.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

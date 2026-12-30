@@ -7,6 +7,7 @@ from typing import Any, Optional, Protocol
 from .catalog import Catalog, Question, ValueRejected, instantiate_module, validate_values
 from .extract import (MAX_DOC_TEXT, MAX_OWNER_TEXT, answers_too, clean_untrusted, detect_language, grounded,
                       is_unknown, parse_deterministic)
+from .limits import LIMITS
 from .session import MAX_QUOTE, Session
 
 MIN_CONFIDENCE = 0.6
@@ -202,11 +203,13 @@ class Interviewer:
 
     def use_defaults(self, s: Session) -> None:
         """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
-        the plan needs, or that did not fit the country, is asked for first: only at its own question does this reply leave it open too."""
+        the plan needs, or that did not fit the country, is asked for first, and so is a limit that the owner typed an amount for
+        (`amount_typed`): only at its own question does this reply settle it too."""
         ask = (s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries
                and (self.number_needed(s) or self.number_again(s)))
+        typed = [x for x in s.unread if x != s.current and s.retries.get(x, 0) <= self.max_retries]  # asked for first, in the same way
         for q in self.catalog.questions:
-            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
+            if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER) and q.id not in typed:
                 self._use_default(s, q, [])
                 if q.id not in s.answers:
                     s.retries[q.id] = self.max_retries + 1
@@ -309,6 +312,7 @@ class Interviewer:
             return False
         s.answers[q.id] = {"values": values, "source": source, "status": status, **({"doc": doc} if doc else {}),
                            **_said(quote, around)}
+        s.unread = [x for x in s.unread if x != q.id]
         self._asked_anew(s, q.id)
         return True
 
@@ -335,7 +339,16 @@ class Interviewer:
             raise InterviewError("nothing proposed for that question")
         del s.answers[qid]
         self._asked_anew(s, qid)
+        self.amount_typed(s, qid)
         self._advance(s)
+
+    def amount_typed(self, s: Session, *qids: str) -> None:
+        """The owner typed an amount for these limits that is not kept. Unless another one of theirs stands, the question is asked, also in
+        place of a usual setting, but for one in a finished plan: that stays as it is until a yes."""
+        for qid in qids:
+            if qid in LIMITS and (qid not in s.answers or s.answers[qid]["status"] == "default" and s.state != "complete"):
+                self.ask_again(s, qid)
+                s.unread = [x for x in LIMITS if x in (*s.unread, qid)]
 
     @staticmethod
     def ask_again(s: Session, *qids: str) -> None:

@@ -272,3 +272,20 @@ def test_a_word_that_may_be_the_register_still_refuses(chat, text):
         reply = say(srv, text.format(number), locale="ar")
         assert not {CR, NUMBER} & set(s.answers) and not s.pending and number not in reply, (text, reply)
     assert sends_no_number(calls)
+
+
+HIDDEN = ("\u200b", "\u200c", "\u200d", "\u00ad", "\u2060", "\u200b\u200c", "\u200f")
+
+
+@pytest.mark.parametrize("name", ["phone{}number", "IBAN{}number", "card{}number", "my{}phone number", "credit{}card number", "order{}number is", "CR{}number"])
+def test_a_character_that_nobody_sees_joins_no_two_words(chat, name):
+    srv, calls = chat
+    for sign in HIDDEN:
+        s = asked(srv, NUMBER)
+        reply = say(srv, f"{name.format(sign)} {VAT}")
+        assert not {CR, NUMBER} & set(s.answers) and not s.pending and VAT not in reply, (name, sign, reply)
+        for text in (f"VAT{sign} number: {VAT}", f"رقمنا الضر{sign}يبي هو {VAT}", f"{sign}{VAT}{sign}", f"TRN {VAT[:4]}{sign}{VAT[4:]}"):
+            s = asked(srv, NUMBER)
+            say(srv, text)
+            assert s.answers[NUMBER]["values"] == {"vat_number": VAT} and s.answers[NUMBER]["status"] == "proposed", text
+    assert sends_no_number(calls)

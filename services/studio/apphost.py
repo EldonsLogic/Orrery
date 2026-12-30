@@ -384,6 +384,7 @@ class DiscoveryRuntime:
             self.interviewer.resolve_contradiction(session, qid, False)
         given = [q for q in MONEY if q in session.answers and currency.another(session.answers[q], own, session.answers[q]["values"][q])]
         self.interviewer.ask_again(session, *given)
+        self.interviewer.amount_typed(session, *given)
         if given:
             self.interviewer.advance(session)
         return [words["other_currency"].format(currency=own)] if changed or given else []

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .catalog import Catalog, ValueRejected, validate_values
+from .limits import LIMITS
 
 STATES = ("asking", "complete")
 STATUSES = ("confirmed", "proposed", "default")
@@ -44,6 +45,7 @@ class Session:
     turns: int = 0
     port_calls: int = 0
     said: dict = field(default_factory=dict)      # qid -> {"quote", "around"?} behind a pending value
+    unread: list = field(default_factory=list)    # limits the owner typed an amount for that is not kept: asked for before a usual one counts (`limits`)
     misfit: str = ""                              # a VAT number of the owner is not kept: it did not fit their country, or was for the one before. One of `MISFITS`
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
@@ -54,7 +56,7 @@ class Session:
         return copy.deepcopy({"id": self.id, "language": self.language, "state": self.state,
                               "current": self.current, "answers": self.answers, "pending": self.pending, "said": self.said,
                               "flags": self.flags, "retries": self.retries, "turns": self.turns,
-                              "port_calls": self.port_calls, "misfit": self.misfit})
+                              "port_calls": self.port_calls, "misfit": self.misfit, "unread": self.unread})
 
     @classmethod
     def from_dict(cls, d: Any, catalog: Catalog) -> "Session":
@@ -98,9 +100,10 @@ class Session:
                 raise SessionInvalid("negative counters")
             if d.get("misfit", "") not in MISFITS:
                 raise SessionInvalid("bad misfit")
+            unread = [x for x in LIMITS if x in (d.get("unread") or [])]
         except (ValueRejected, TypeError, ValueError, AttributeError) as e:
             raise SessionInvalid(str(e)) from e
-        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said,
+        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said, unread,
                    d.get("misfit", ""))
 
 

@@ -13,6 +13,7 @@ from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_u
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
 from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.limits import LIMITS
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -288,7 +289,7 @@ class Talk:
         a number was left out."""
         waiting = self.open(s)
         only = q is not None and q.id == VAT_NUMBER and not waiting and bool(vat_number_in(text, True)[0]) and not more_than_number(text)
-        r = tell(self.iv, s, text, self.port, rest=not only)
+        r = tell(self.iv, s, text, self.port, rest=not only, limits_too=True)
         for qid in [x for x in r.understood if _unsendable({**s.answers[x], "around": None}) or _not_typed(s.answers[x]["values"], text)]:
             self.iv.reject(s, qid)
             r.understood.remove(qid)
@@ -300,14 +301,16 @@ class Talk:
         kept = [words["kept"].format(question=q.text[lang], value=_value(q, s.answers[q.id]["values"], lang, _currency(s)))
                 for q in map(self.iv.catalog.get, r.kept)]
         self.unheard = r.failed
+        which = [words["which_limit"]] if r.unplaced else []
         if r.failed:
-            lines = [words["ai_down"], *([words["flagged"]] if r.suspicious else []), *kept]
+            read = (r.limits or which) and _short(text)  # by code: not a longer message that nobody reads
+            lines = [*([] if read else [words["ai_down"]]), *([words["flagged"]] if r.suspicious else []), *which, *kept]
             # a number that code read is waiting for a yes: then the message is not also an answer
-            if q and not waiting and not self.open(s) and not r.suspicious and _short(text):  # and it is not called a longer one
+            if q and not waiting and not self.open(s) and not r.suspicious and _short(text) and (not which or q.id in LIMITS):  # and it is not called a longer one
                 lines = kept + self.by_code(s, text, words)
             return lines + ([words["say_no"]] if self.open(s) else [])
         lines = [words[k] for k, on in (("flagged", r.suspicious), ("outside", r.other_requests),
-                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
+                                        ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + which + kept
         if lines or r.understood or r.changed:
             return lines
         if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take

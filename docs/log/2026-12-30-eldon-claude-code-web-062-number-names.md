@@ -44,6 +44,16 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 - Suites: `services/studio/tests` 8,216 passed; `services/discovery` (five folders) 3,852 passed, 5 expected failures.
 - Open: without an AI the reply to such a refused number is "I did not understand", and the question is left open; with the AI it asks for the number on its own. That was so for «سجل» before this round, and the words are in `talk.py`.
 
+## Third round: a changed approval amount, and hidden characters
+- **Why 90,000 became 50,000.** The limit was read by the AI alone. When the AI passed over it, was down or over its cap, "usual settings" put 50,000 there and the chat did not say so. A plain `90000` in a message that also speaks of VAT was never sent to the AI at all, so no AI could read it.
+- **Now code reads the limits too** (`services/discovery/interview/limits.py`): sales orders, purchases and discounts, in English and Arabic, in digits, "90k", «٩٠ ألف» and words. What the AI read stands; code adds what it missed. All of it waits for a yes.
+- **An amount that code cannot place is asked for** ("The approval limit is 90,000", two amounts, "don't need approval", 90.000). The chat says so once (`which_limit`, English and Arabic), and "usual settings" asks that question before it fills it. The same holds after the owner's "no" to the list.
+- **A correction** ("no, make it 90,000", "90,000" while the list waits) changes the one limit that was given; with two limits the chat asks which.
+- **Hidden characters:** "phone<ZWSP>number 300012345600003" and the same for IBAN, card, ID, order, account and CR are no longer listed as a VAT number.
+- Files: `limits.py` (new), `free_text.py`, `agent.py`, `session.py` (`unread`), `services/studio/talk.py`, `apphost.py`, `apphost_labels.json`, `README.md`; tests `test_apphost_limits.py` (new), `test_apphost_number_names.py`, and five older tests that expected an amount the AI missed to stay out of the list (`test_apphost_number_marks.py`, `test_apphost_free_text.py`, `test_online.py`).
+- Checks: new tests first, 93 of 105 red on the code before this round; 30 parts taken out one at a time, each red. `services/studio/tests` 8,321 passed (one timing test in `test_worker.py` failed twice while the Mac was overloaded, then the file passed alone, 20 of 20); `services/discovery` (five folders) 3,853 passed, 5 expected failures. Old and new code over 72,678 replies: nothing different is sent to the AI, nothing is stored without a yes, no VAT number is newly listed.
+- Not covered: approval amounts for expenses, payments and invoices, which the interview has no question for; without an AI a sentence about another question is still answered with "I could not read that answer".
+
 ## Limits
 - In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
 - A sentence such as "our CR number is 1010123456" is still asked for on its own.

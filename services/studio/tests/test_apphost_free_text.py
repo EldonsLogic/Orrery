@@ -216,7 +216,7 @@ def test_a_long_number_in_a_sentence_is_left_out_and_the_owner_is_told_how_to_gi
     say(host, "hello")
     reply = say(host, text)
     assert "I left out a long number" in reply and "write it like 75,000" in reply and "2 branches" in reply
-    assert "5551234" not in json.dumps(ai.calls) and list(session(host).answers) == ["q_branches"]
+    assert "5551234" not in json.dumps(ai.calls) and list(session(host).answers) == ["q_branches", "q_sales_order_threshold"]  # code read the limit
     assert "تركت رقمًا طويلًا" in say(host, "رقمنا 123456", locale="ar") and len(ai.calls) == 2
 
 

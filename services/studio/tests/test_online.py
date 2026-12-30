@@ -440,7 +440,8 @@ def test_at_a_spending_limit_the_provider_is_not_called_and_the_interview_goes_o
     b = Browser(make(p, limits)).sign_in()
     b.say("hello")
     reply = b.say(STORY)
-    assert p.calls == [] and "one question at a time" in reply and "1/35" in reply
+    assert p.calls == [] and "one question at a time" in reply and "75,000" in reply  # code read the limit: it waits for a yes
+    assert "1/35" in b.say("yes")
 
 
 def test_a_failed_call_stays_charged_unless_the_provider_was_never_reached(make):
@@ -685,7 +686,7 @@ def test_a_normal_call_is_charged_what_it_cost(make):
 def test_without_an_ai_the_interview_still_works(make):
     b = Browser(make()).sign_in()
     b.say("hello")
-    assert "1/35" in b.say(STORY)
+    assert "75,000" in b.say(STORY) and "1/35" in b.say("yes")
     assert "you said: “Al Noor Trading”" in b.say("Al Noor Trading") and "2/35" in b.say("yes")
 
 

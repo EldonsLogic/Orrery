@@ -198,12 +198,19 @@ def _classify(entity: str, entry: Entry, kind: str) -> tuple[int, str | None]:
     return 1, None
 
 
+# The keys the Blueprint schema allows on a role and on a grant; any other key (a second `scopes` list) is odd input.
+_ROLE_KEYS = frozenset({"id", "labels", "function", "scope", "permissions", "homeView", "canUseChatActions", "isAdmin",
+                        "provenance"})
+_GRANT_KEYS = frozenset({"entity", "actions", "hiddenFields", "readOnlyFields"})
+
+
 def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
     """Verdicts, sorted by entity, for one role of the applied configuration (sections `locations`, `entities`, `roles`).
 
     "No place limit" is not a right to a type: an applied id such as `company`, `employee` or `payment_entry` gets it
-    here, while the adapter's `_grant_doctype` refuses it. Whoever writes rules from a verdict runs `_grant_doctype`
-    first."""
+    here, while the adapter's `_grant_doctype` refuses it unless the adapter made that type. Whoever writes rules from a
+    verdict runs `_grant_doctype` first; the member sync slice (S2) must run it for every role a member holds before it
+    writes."""
     if not isinstance(config, dict) or not isinstance(role_id, str):
         raise ScopeRefusal("config_unreadable")
     locations = _by_id(_list_of_dicts(config.get("locations", [])))
@@ -212,19 +219,23 @@ def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
     role = _by_id(_list_of_dicts(config.get("roles"))).get(role_id)
     if role is None:
         raise ScopeRefusal("role_unknown")
+    if not set(role) <= _ROLE_KEYS:
+        raise ScopeRefusal("config_unreadable")
     scope = role.get("scope")
     stype = scope.get("type") if isinstance(scope, dict) else None
     if stype == "assigned_records":
         raise ScopeRefusal("unsupported_value_type")  # D-3: no engine mechanism
     if not isinstance(stype, str) or stype not in ("company", "own_records", *PLACE_KINDS):
         raise ScopeRefusal("scope_unknown_kind")
-    if not set(scope) <= {"type", "values"}:  # a stray key (`value`) is odd input, never ignored
+    if not set(scope) <= {"type", "values"}:  # a stray key (`value`, `warehouses`) is odd input, never ignored
         raise ScopeRefusal("config_unreadable")
+    if stype in ("company", "own_records") and "values" in scope:  # the gateway's shape, stricter: `null` refuses too
+        raise ScopeRefusal("scope_values_unexpected")
     applied = _by_id(_list_of_dicts(config.get("entities", [])))
     grants: dict[str, tuple[str, list[str]]] = {}
     for p in _list_of_dicts(role.get("permissions")):
         entity, actions = p.get("entity"), p.get("actions")
-        if not isinstance(entity, str) or not entity or not isinstance(actions, list) \
+        if not set(p) <= _GRANT_KEYS or not isinstance(entity, str) or not entity or not isinstance(actions, list) \
                 or not all(isinstance(a, str) for a in actions):
             raise ScopeRefusal("config_unreadable")
         if not is_valid_entity_id(entity):  # the id grammar: `sales order`, `customer ` or `Customer` never alias a type
@@ -236,10 +247,10 @@ def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
         doctype = PLACE_LINKS[entity].doctype if entity in PLACE_LINKS else entity_to_doctype(entity)
         if entity in grants or doctype in {d for d, _ in grants.values()}:  # by engine type, as `_role_grants` does
             raise ScopeRefusal("definition_conflict")
+        if "read" not in actions:
+            raise ScopeRefusal("action_needs_read")  # action table: every action needs read, for every scope (#412)
         grants[entity] = (doctype, actions)
     if stype in ("company", "own_records"):
-        if "values" in scope and scope["values"] != []:  # also "", 0, False or {}: a company role names no places
-            raise ScopeRefusal("scope_values_unexpected")
         return tuple(Verdict(role_id, e, grants[e][0], stype) for e in sorted(grants))
     values = scope.get("values")
     if not isinstance(values, list) or not values:
@@ -254,8 +265,6 @@ def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
     out = []
     for entity in sorted(grants):
         doctype, actions = grants[entity]
-        if "read" not in actions:
-            raise ScopeRefusal("action_needs_read")  # action table: every action needs read; class 2 cuts to read
         entry = PLACE_LINKS.get(entity)
         if entry is None:  # an applied entity nobody reviewed: withheld, the role's other grants stay (item 4, 7)
             out.append(Verdict(role_id, entity, doctype, stype, 3, (), "entity_not_reviewed"))

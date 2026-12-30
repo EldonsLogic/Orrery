@@ -11,6 +11,7 @@ on:
       - "infra/dev/docker/**"
       - "components/**"
       - "scripts/provision_tenant_site.py"
+      - "services/discovery/prevalidate/**"  # ERP-013: the opening import reads it (it also starts the job above)
       - ".github/workflows/real-bench.yml"
   schedule:
     - cron: "30 2 * * 1"  # weekly full real-bench run, Monday UTC (CE-SEC-005)
@@ -36,3 +37,18 @@ jobs:
           python-version: "3.12"
       - name: Stand up pinned bench; run CE-SEC-005 integration tests and the ERP-014/ERP-015 live valuation layers
         run: python3 infra/dev/docker/run_real_bench_ci.py
+
+  # ERP-013: the opening import's bench classes (importer/README.md, switch-on points 4 and 5) on a stack and site of
+  # their own; the runner fails on a missing bench, a skip or fewer tests than it expects.
+  erp-013-opening-import-bench:
+    runs-on: ubuntu-latest  # amd64, which the engine image needs (it is amd64 only)
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Stand up a pinned bench; run the ERP-013 opening import bench classes
+        run: python3 infra/dev/docker/run_erp_013_bench.py

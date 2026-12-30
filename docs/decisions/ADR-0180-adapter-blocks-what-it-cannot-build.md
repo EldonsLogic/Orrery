@@ -55,7 +55,7 @@ pointed to `item`, while the golden-path mapping names `sales_order.lines` to `s
   adapter answers its listed settings `applied`, as Q-961 lets the code stay.
 
 ## Open for a founder
-Q-968 does not answer these; nobody has said yes to them.
+Q-968 does not answer these. Eldon has answered neither. The partner has answered line 1 only (below); line 2 has no yes.
 1. The lock on older sites. A site built before this rule with a list the mapping does not name (the trading template's
    `price_list.lines`), or with a single reference written inside a built-in record's definition (which the engine
    never held), can neither remove that record type nor roll back the revision that built it. Both are refused before
@@ -64,6 +64,9 @@ Q-968 does not answer these; nobody has said yes to them.
    reference): building again from the same Blueprint is refused. That includes the unchanged trading template, which
    still carries `price_list.lines`; measured on the simulated engine (plan of a sandbox build for Saudi Arabia), the
    template was refused before this rule too, at five other steps, and this rule makes `price_list` a sixth.
+   The partner, 2026-12-29: "A for all" to a list of cards (issue 950, comment 8198821413). A for this line was: the
+   lock on older test sites is accepted as it is, and the way out is a new site from a Blueprint without that list.
+   Eldon's side is open.
 2. Lines that go further than Q-968's words:
    - what counts as a list (kind `child_table` or `many_to_many`, or cardinality `many`);
    - "rather than apply part of it and answer applied" in section 5.4. As first written it clashed with Q-961 option 1

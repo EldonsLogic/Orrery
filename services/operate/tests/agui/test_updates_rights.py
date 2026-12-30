@@ -21,8 +21,8 @@ from test_outbox_feed import emit
 from test_updates import KEY, UpdatesConfig, cfg_for, collect, notes, updates
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "services/control-plane"))
-from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, Person, Realm, RealmConfig,  # noqa: E402
-                      RoleInfo, TenantState, TestOnlyHmacSha256Signer)
+from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, MembershipStatus,  # noqa: E402
+                      Person, Realm, RealmConfig, RoleInfo, TenantState, TestOnlyHmacSha256Signer)
 
 T0 = 1_900_000_000
 
@@ -444,7 +444,7 @@ def test_a_role_taken_away_while_an_item_is_decided_shows_nothing_of_it(world):
 
 def test_a_membership_that_is_suspended_ends_the_stream(world):
     res = world.stream(world.sign_in("u_3", "hr"))
-    world.identity.suspend_membership("u_3", "t_acme")
+    world.identity.repo.bump_membership_session("u_3", "t_acme", status=MembershipStatus.SUSPENDED)
     evs, _ = collect(res)
     assert notes(evs) == [] and evs[-1]["code"] == "permission_denied"
 

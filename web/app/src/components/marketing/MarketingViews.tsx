@@ -9,7 +9,7 @@ import { Alert, Badge, Card, Table } from '../../ui';
 import { StatusBadge } from '../records/StatusBadge';
 import { dayText } from '../../reports/format';
 import {
-  campaigns, consentState, contactNames, coversMarketing, fieldLabels, marketing,
+  consentState, coversMarketing, fieldLabels, marketing, sampleFor,
   type Campaign, type ConsentRecord, type Segment,
 } from './fixture';
 // The same page, tab and field styles as the CRM screens.
@@ -36,7 +36,7 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{title}</h1>
-      <Alert tone="warning">{t(message)}</Alert>
+      <Alert tone="warning"><span hidden data-page-state={message === 'notFound' ? 'not-found' : 'error'} />{t(message)}</Alert>
     </div>
   );
 }
@@ -45,7 +45,7 @@ function Blocked({ title, message }: { title: string; message: 'denied' | 'notFo
 export function SectionTabs({ current, record }: { current: Section; record?: boolean }) {
   const { t } = useText();
   return (
-    <nav aria-label={t('nav.label')} className={styles.tabs}>
+    <nav aria-label={t('nav.label')} className={`${styles.tabs} ${own.sections}`}>
       {sections.map(([id, href]) => (
         <Link key={id} href={href} className={styles.tab} aria-current={id === current ? (record ? 'true' : 'page') : undefined}>
           {t(`nav.${id}`)}
@@ -72,7 +72,7 @@ function Channels({ campaign }: { campaign: Campaign }) {
   const { t } = useText();
   const on = (['messaging', 'email'] as const).filter((c) => campaign[c]);
   if (on.length === 0) return <span className={styles.muted}>{t('campaigns.noChannel')}</span>;
-  return <>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</>;
+  return <span className={own.marks}>{on.map((c) => <Badge key={c}>{t(`channelKind.${c}`)}</Badge>)}</span>;
 }
 
 export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readonly Campaign[] }) {
@@ -82,6 +82,7 @@ export function CampaignList({ allowed, rows }: { allowed: boolean; rows: readon
     <Frame section="campaigns" title={t('campaigns.title')} subtitle={t('sampleNotice')}>
       <Alert tone="info">{t('campaigns.approvalNotice')}</Alert>
       <Table
+        className={styles.fit}
         caption={t('campaigns.title')}
         captionHidden
         columns={[
@@ -102,7 +103,7 @@ function Section({ id, title, items }: { id: string; title: string; items: Reado
   return (
     <Card as="section" aria-labelledby={id}>
       <h2 id={id} className={styles.heading}>{title}</h2>
-      <dl className={styles.fields}>
+      <dl className={own.facts}>
         {items.map(([key, value]) => (
           <div key={key} className={styles.field}>
             <dt className={styles.muted}>{t(`fields.${key}`)}</dt>
@@ -116,7 +117,7 @@ function Section({ id, title, items }: { id: string; title: string; items: Reado
 
 export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }) {
   const { t, locale, named } = useText();
-  const campaign = campaigns.find((c) => c.id === id);
+  const campaign = sampleFor(locale).campaigns.find((c) => c.id === id);
   if (!allowed || !campaign) return <Blocked title={t('campaigns.record')} message={allowed ? 'notFound' : 'denied'} />;
   const { messaging, email } = campaign;
   const template = marketing.emailTemplates.find((x) => x.id === email?.templateId);
@@ -200,6 +201,7 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
   const { t, locale } = useText();
   if (!allowed) return <Blocked title={t('consent.title')} message="denied" />;
   const { current, earlier } = consentState(records);
+  const { contactNames } = sampleFor(locale);
   const countries = new Intl.DisplayNames([locale], { type: 'region' });
   const two = (first: ReactNode, second: string) => (
     <>

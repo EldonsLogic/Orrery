@@ -1,6 +1,5 @@
 """OPR-013 (ADR-0064 item 10, ADR-0173, both Proposed): what the scheduler does for the process around it. A company whose
 switch or grant gives no answer waits once in a tick, and an agent that keeps ending its process is told."""
-import signal
 import threading
 
 import pytest
@@ -142,12 +141,12 @@ def test_a_run_that_was_lost_with_its_worker_counts_too(world):
         assert alerts == ([] if n < 2 else [("runs_interrupted", "t_acme", sch.id)])
 
 
-def test_a_ctrl_c_during_the_last_look_of_a_failed_run_counts_too(world):
+def test_a_ctrl_c_during_the_last_look_of_a_failed_run_counts_too(world, ctrl_c):
     s, clock, ks, _, _, _, _ = world
     sch = s.create(OWNER, **ROOM)
 
     def agent(ctx):
-        ks.engaged = lambda *a: signal.raise_signal(signal.SIGINT)
+        ks.engaged = lambda *a: ctrl_c()
         raise RuntimeError("its own failure")
     clock.t = 1000
     with pytest.raises(KeyboardInterrupt):

@@ -16,12 +16,13 @@ from decimal import Decimal
 from unittest import mock
 import unittest
 
-from change_engine.print_formats import render_frappe_sales_invoice_html
+from change_engine.tests.test_cmp_046_uae_tax_invoice import render_frappe_sales_invoice_html  # posts first
 from change_engine.print_formats.bilingual_tax_invoice import _line_vat_rate_and_source, sales_invoice_to_zatca_dict
 from change_engine.print_formats import uae_invoice_facts as facts
 from change_engine.print_formats import uae_invoice_routing as routing
 from change_engine.print_formats import uae_vat_account as account
 from change_engine.print_formats import uae_vat_rates as rates
+from change_engine.print_formats.uae_party_facts import party_copy
 from change_engine.print_formats.document_labels import DOCUMENT_LABELS, UNREVIEWED_ARABIC_LABELS
 from change_engine.tests.test_cmp_046_uae_tax_invoice import (
     _ENV_PATCH,
@@ -226,6 +227,7 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
         # check answers first, with the same code since L1 on #1027 (bilingual_tax_invoice.py); the
         # router itself, called directly, uses it too.
         doc = _posted(items=[_item(item_tax_rate='{"VAT": five}')])
+        doc.custom_uae_party_facts = party_copy(_Site(), doc)  # as posting copies it (ADR-0142 point 8)
         invoice, _ = sales_invoice_to_zatca_dict(doc, frappe_module=_Site())
         with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
             routing.render_uae_sales_invoice_html(doc, invoice, frappe_module=_Site())
@@ -254,9 +256,13 @@ class TestThePrintComparesThePostedRate(unittest.TestCase):
 
 
 class _Engine:
+    session = mock.Mock(user="Administrator")  # posting copies the parties as this user (ADR-0142 point 8)
+
     def __init__(self):
         self.db = mock.Mock(get_value=lambda doctype, name, field: "United Arab Emirates",
-                            exists=lambda doctype, name: True, get_all=_Site().db.get_all)
+                            exists=lambda doctype, name: True, get_all=_Site().db.get_all,
+                            get_single_value=_Site().db.get_single_value)  # tax rounding per row off
+        self.get_doc = _Site().get_doc
         self.messages = []
 
     @staticmethod

@@ -219,7 +219,7 @@ def row(w, sid, **kw):
 
 @pytest.mark.parametrize("lost, want", [
     (lambda w, sid: w.idn.staff_roles.table.pop(sid), "IDN-071"), (lambda w, sid: row(w, sid, active=False), "IDN-009"),
-    (lambda w, sid: w.repo.bump_staff_session(sid), "IDN-009"), (lambda w, sid: w.clock.advance(4000), "IDN-004")],
+    (lambda w, sid: w.repo.bump_staff_session(sid, None), "IDN-009"), (lambda w, sid: w.clock.advance(4000), "IDN-004")],
     ids=["role", "account", "sessions", "token"])
 @pytest.mark.parametrize("name", STEPS)
 def test_a_right_lost_while_identity_answered_changes_nothing(s, name, lost, want):
@@ -265,7 +265,7 @@ def test_a_request_that_ran_out_while_identity_answered_is_not_applied(s):
 
 # --- the person who asked must still count (review of #1002, M1) ----------------------------------------------
 GONE = [lambda w: w.idn.staff_roles.table.pop("s-admin"), lambda w: row(w, "s-admin", active=False),
-        lambda w: w.repo.bump_staff_session("s-admin"), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
+        lambda w: w.repo.bump_staff_session("s-admin", None), lambda w: row(w, "s-admin", kind=PrincipalKind.SERVICE)]
 
 
 @pytest.mark.parametrize("what", ["link", "founder"])

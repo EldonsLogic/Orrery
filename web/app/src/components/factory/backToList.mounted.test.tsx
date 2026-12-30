@@ -203,8 +203,19 @@ describe.each(['en', 'ar'] as const)('component requests with nothing to show (%
     expect(has()).toEqual([false, false, false]);
     act(() => root!.unmount());
     await show(async () => ({ ok: true, minTenants: 2, requests: [] }));
-    expect(text()).toContain(m.list.empty);
+    expect(text()).toContain(m.list.none);
+    expect(text()).not.toContain(m.list.empty);
+    expect(document.querySelector('select')).toBeNull(); // nothing to filter
     expect(has()).toEqual([false, false, false]);
+  });
+  it('blames the filter only when the filter hides the requests', async () => {
+    const one = (await fixturePort.list() as { requests: ReadonlyArray<{ status: string }> }).requests.filter((r) => r.status === 'approved').slice(0, 1);
+    await show(async () => ({ ok: true, minTenants: 2, requests: one as never }));
+    const filter = document.querySelector('select')!;
+    await act(async () => { filter.value = 'rejected'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(rows()).toHaveLength(0);
+    expect(text()).toContain(m.list.empty);
+    expect(text()).not.toContain(m.list.none);
   });
   it('keeps the page title without access and while the view is not recorded', async () => {
     for (const [who, audited, said] of [[{ ...claims, roles: ['support'] }, true, m.noAccess.title], [claims, false, messages[l].console.viewAudit.failedTitle]] as const) {

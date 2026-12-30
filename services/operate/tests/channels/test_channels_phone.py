@@ -1,7 +1,9 @@
 """Opt-in and proof of a phone (OPR-015, design sections 5 and 9): whose it is, what they agreed to, and how it ends."""
+import dataclasses
 import hashlib
 import logging
 import re
+import secrets
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -634,7 +636,9 @@ def world():
     try:
         from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, MembershipStatus, Person, Realm,
                               RealmConfig, RoleInfo, StaffIdentity, TenantState, TestOnlyHmacSha256Signer)
-        from identity.policy import resolve_roles
+        from identity import bindings
+        from identity.mfa import InMemoryFactorRepository, MfaService, stepup
+        from identity.policy import COMPANY_SCOPE, resolve_roles
         from identity.tokens import check_live
     finally:
         sys.path.remove(str(here))
@@ -643,7 +647,8 @@ def world():
         names = ("sales",)
 
         def roles_for(self, tenant_id, person_id):
-            return tuple(RoleInfo(name, functions=frozenset({name})) for name in self.names)
+            names = ("owner",) if person_id == "boss" else self.names
+            return tuple(RoleInfo(name, functions=frozenset({name}), scope_type=COMPANY_SCOPE) for name in names)
 
         def permissions_for(self, tenant_id, person_id):
             return frozenset()
@@ -653,23 +658,60 @@ def world():
     cfg = [RealmConfig(realm, f"https://{realm.value}.example.test", realm.value, TestOnlyHmacSha256Signer(k * 32, "k"))
            for realm, k in ((Realm.CUSTOMER, b"c"), (Realm.STAFF, b"s"))]
     idn = IdentityService(repo=repo, customer=cfg[0], staff=cfg[1], roles=Roles(), audit=AuditLog(),
-                          clock=lambda: int(r.now[0]))
+                          clock=lambda: int(r.now[0]),
+                          staff_roles=SimpleNamespace(staff_roles_for=lambda _: frozenset({"platform_admin"})))
+    factors = InMemoryFactorRepository()
+    mfa = MfaService(idn=idn, factors=factors, box=XorBox(), passwords=None, notices=lambda n: None,
+                     sources=SimpleNamespace(allow=lambda *a: True))
+    idn.step_up_redeemer = mfa.redeem_step_up
     for t in ("t1", "t2"):
         repo.put_tenant(TenantState(t))
     repo.put_person(Person("u1", "One", mfa_enrolled=True))
     repo.put_membership(Membership("u1", "t1"))
-    repo.put_staff(StaffIdentity("s1", "Staff", mfa_enrolled=True))
+    repo.put_person(Person("boss", "Owner", mfa_enrolled=True))
+    repo.put_membership(Membership("boss", "t1"))
+    for sid in ("s1", "s2"):
+        repo.put_staff(StaffIdentity(sid, "Staff", mfa_enrolled=True))
     people = IdentityPeople(idn, check_live, resolve_roles)
     r.people = r.svc._people = r.phones._people = BoundedPeople(people)
 
-    def sign_in(tenant="t1", mfa=True, ago=0):
-        token = idn.issue_customer_token("u1", tenant, mfa_satisfied=mfa, auth_time=int(r.now[0]) - ago).access_token
+    def sign_in(tenant="t1", mfa=True, ago=0, who="u1"):
+        token = idn.issue_customer_token(who, tenant, mfa_satisfied=mfa, auth_time=int(r.now[0]) - ago).access_token
         return idn.verify_customer_token(token, tenant)
+
+    def staff(sid="s1"):
+        return idn.verify_staff_human_token(
+            idn.issue_staff_token(sid, mfa_satisfied=True, auth_time=int(r.now[0])).access_token)
+
+    def ticket(claims, action, target, digest):
+        """As `MfaService.step_up_for` stores it after a code; the service redeems it for real."""
+        t = secrets.token_hex(32)
+        factors.put_step_up(stepup.ticket_hash(t), stepup.StepUpGrant(
+            claims.realm.value, claims.subject, claims.tenant, claims.session_id, action, target, digest,
+            int(r.now[0]) + 60))
+        return t
+
+    def by_owner(act):
+        """`remove_membership`, `suspend_membership` or `revoke_sessions` of u1 in t1, by the owner of the company."""
+        action, reason = {"remove_membership": (bindings.MEMBER_REMOVE, ()),
+                          "suspend_membership": (bindings.MEMBER_SUSPEND, ()),
+                          "revoke_sessions": (bindings.SESSION_REVOKE, ("admin",))}[act]
+        c = sign_in(who="boss")
+        getattr(idn, act)(c, "u1", "t1", *reason, ticket(c, action, "u1", bindings.member_act_digest(
+            action, "t1", "u1", *reason)))
+
+    def by_two_staff(suspend):
+        """Suspend t1, or lift that: one admin asks, another one approves."""
+        c, ask = staff("s1"), idn.request_tenant_suspension if suspend else idn.request_tenant_lift
+        cid = ask(c, "t1", ticket(c, bindings.TENANT_REQUEST, "t1", bindings.tenant_request_digest("t1", suspend)))
+        c = staff("s2")
+        idn.approve_tenant_change(c, cid, ticket(c, bindings.TENANT_APPROVE, cid, bindings.tenant_change_digest(
+            repo.get_tenant_change(cid))))
 
     def join():
         repo.put_membership(Membership("u1", "t1", session_version=idn.next_session_version("u1", "t1")))
 
-    r.roles = idn.roles
+    r.roles, r.staff, r.by_owner, r.by_two_staff = idn.roles, staff, by_owner, by_two_staff
     r.idn, r.repo, r.sign_in, r.join, r.Status, r.Membership = idn, repo, sign_in, join, MembershipStatus, Membership
     return r
 
@@ -684,7 +726,7 @@ def test_a_leaver_loses_the_link_at_once_and_does_not_get_it_back_by_joining_aga
     r, claims = world, world.sign_in()
     link(r, claims)
     assert r.send(event_id="e-1").status == "sent"
-    r.idn.remove_membership("u1", "t1")
+    r.by_owner("remove_membership")
     assert r.send(event_id="e-2").reason == "no_binding"
     refused("signed_out", r.phones.offer, claims, "en")
     r.join()
@@ -694,15 +736,33 @@ def test_a_leaver_loses_the_link_at_once_and_does_not_get_it_back_by_joining_aga
     assert r.send(event_id="e-4").status == "sent"
 
 
-@pytest.mark.parametrize("end", ["suspend_membership", "suspend_tenant", "end_person_sessions", "disable"])
+ENDS = {
+    "suspend_membership": lambda r: r.by_owner("suspend_membership"),
+    "revoke_sessions": lambda r: r.by_owner("revoke_sessions"),
+    "suspend_tenant": lambda r: r.by_two_staff(True),
+    "suspend_tenant and lift": lambda r: (r.by_two_staff(True), r.by_two_staff(False)),
+    "end_own_sessions": lambda r: r.idn.end_own_sessions(r.sign_in()),
+    "disable": lambda r: r.repo.put_person(dataclasses.replace(r.repo.get_person("u1"), active=False)),
+}
+
+
+@pytest.mark.parametrize("end", ENDS)
 def test_whatever_ends_every_session_of_a_person_ends_their_link(world, end):
     r = world
     link(r, r.sign_in())
-    if end == "disable":
-        r.repo.put_person(__import__("dataclasses").replace(r.repo.get_person("u1"), active=False))
-    else:
-        getattr(r.idn, end)(*{"suspend_membership": ("u1", "t1"), "suspend_tenant": ("t1",)}.get(end, ("u1",)))
-    assert r.send().reason == "no_binding"
+    assert r.send(event_id="e-1").status == "sent"
+    ENDS[end](r)
+    assert r.send(event_id="e-2").reason == "no_binding"
+
+
+def test_a_removal_that_identity_refuses_leaves_the_link(world):
+    r = world
+    link(r, r.sign_in())
+    for caller, code in ((r.sign_in(), "IDN-080"), (r.sign_in(who="boss"), "IDN-065")):  # no right; no ticket
+        with pytest.raises(Exception) as e:
+            r.idn.remove_membership(caller, "u1", "t1")
+        assert e.value.code == code
+    assert r.send().status == "sent"
 
 
 @pytest.mark.parametrize("odd", [None, {"sales": 1}, "sales", [SimpleNamespace(name="sales")], iter(())])
@@ -716,9 +776,8 @@ def test_a_directory_whose_answer_is_no_list_of_roles_sends_nothing(world, odd):
 def test_a_withdrawal_needs_a_verified_session_and_asks_the_directory_nothing(world):
     r, claims = world, world.sign_in()
     link(r, claims)
-    staff = r.idn.verify_staff_human_token(
-        r.idn.issue_staff_token("s1", mfa_satisfied=True, auth_time=int(r.now[0])).access_token)
-    r.idn.end_person_sessions("u1")
+    staff = r.staff()
+    r.idn.end_own_sessions(claims)
     for question in ("get_membership", "get_person", "get_tenant"):
         setattr(r.repo, question, lambda *a: 1 / 0)
     r.idn.roles = None
@@ -740,18 +799,18 @@ def test_the_number_of_a_leaver_goes_to_the_person_who_has_the_phone_now(world):
     r.phones.send_code(there, o.opt_in_id, A, "en")
     refused("phone_taken", r.phones.confirm, there, o.opt_in_id, r.code())  # still a member of the first company
     assert r.bindings.get("t1", "u1", "whatsapp").address == A
-    r.idn.remove_membership("u1", "t1")
+    r.by_owner("remove_membership")
     r.phones.confirm(there, o.opt_in_id, r.code())
     assert r.bindings.get("t2", "u1", "whatsapp").address == A and r.bindings.get("t1", "u1", "whatsapp") is None
     assert r.rows() == ["linked", "confirm_taken", "membership_ended", "linked"]
 
 
-@pytest.mark.parametrize("still", ["end_person_sessions", "suspend_membership"])
+@pytest.mark.parametrize("still", ["end_own_sessions", "suspend_membership"])
 def test_a_holder_who_is_still_a_member_keeps_the_number_until_they_unlink_it(world, still):
     r = world
     r.repo.put_membership(r.Membership("u1", "t2"))
     link(r, r.sign_in())
-    getattr(r.idn, still)(*(("u1",) if still == "end_person_sessions" else ("u1", "t1")))
+    ENDS[still](r)
     o, claims = r.phones.offer(r.sign_in("t2"), "en"), r.sign_in("t2")
     r.phones.send_code(claims, o.opt_in_id, A, "en")
     refused("phone_taken", r.phones.confirm, claims, o.opt_in_id, r.code())
@@ -766,7 +825,7 @@ def test_the_right_code_on_the_last_try_still_counts_when_the_holder_has_left(wo
     r = world
     r.repo.put_membership(r.Membership("u1", "t2"))
     link(r, r.sign_in())
-    r.idn.remove_membership("u1", "t1")
+    r.by_owner("remove_membership")
     there = r.sign_in("t2")
     o = r.phones.offer(there, "en")
     r.phones.send_code(there, o.opt_in_id, A, "en")

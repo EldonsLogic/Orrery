@@ -54,8 +54,8 @@ def tool_rows(blueprint: dict, *, approved_digest: str) -> dict:
         usable += assistant != "never"
         found.setdefault(t["entity"], []).append({
             "label": _label(t), "level": level, "assistant": assistant, "conditional": t["approval"]["conditional"],
-            # A yes the plan asks for and the runtime does not read yet (OPR-004): at R1 it would run without it.
-            "notAsked": assistant == "asks" and level == 1,
+            # No step asks for that yes and then runs the action (OPR-004): the call service refuses every such call of the assistant.
+            "notAsked": assistant == "asks",
             "roles": sorted(place[r] for r in t["requires"]["roles"]), "approvers": sorted(place[r] for r in t["approval"]["approver_roles"]),
             "moves": [{"label": m["labels"], "person": not m["agent_creatable"]} for m in moves] if len(moves) > 1 else []})
     types = [(e["id"], e["labels"]) for e in plan["entities"]] + [(None, COMPANY)]

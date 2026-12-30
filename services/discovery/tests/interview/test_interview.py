@@ -348,6 +348,35 @@ def test_document_contradicting_confirmed_answer(catalog):
     assert s.answers["q_country"]["values"] == {"country": "sa"} and s.pending["q_country"] == {"country": "ae"}
 
 
+@pytest.mark.parametrize("country,registered,asked", [("sa", True, True), ("sa", False, False), ("ae", True, False), ("eg", True, False)])
+def test_the_usual_settings_leave_open_only_a_vat_number_that_the_plan_needs(catalog, country, registered, asked):
+    iv = Interviewer(catalog)
+    s = iv.start("s1")
+    for qid, values in (("q_company_name", {"name_en": "Co", "name_ar": "Co"}), ("q_country", {"country": country}), ("q_vat_registered", {"vat_registered": registered})):
+        iv.propose(s, catalog.get(qid), values, "said")
+        iv.confirm(s, qid)
+    iv.use_defaults(s)
+    assert s.current == ("q_vat_number" if asked else None) and iv.number_needed(s) is asked
+    iv.use_defaults(s)  # said at the question itself: it stays open, and the plan is made without the number
+    assert s.state == "complete" and "q_vat_number" not in s.answers and iv.draft_input(s)["ready"]
+
+
+@pytest.mark.parametrize("left_open", [True, False])
+def test_a_no_to_what_was_understood_opens_only_a_question_that_was_open(catalog, left_open):
+    """A question that the owner left open stays so: their finished plan does not change by it."""
+    iv, q = Interviewer(catalog), catalog.get("q_size_band")
+    s = iv.start("s1")
+    for qid, values in (("q_company_name", {"name_en": "Co", "name_ar": "Co"}), ("q_country", {"country": "ae"})):
+        iv.propose(s, catalog.get(qid), values, "said")
+        iv.confirm(s, qid)
+    iv.use_defaults(s)
+    if not left_open:
+        iv.ask_again(s, q.id)
+    iv.propose(s, q, {"size_band": "10-24"}, "said")
+    iv.reject(s, q.id)
+    assert (s.state, s.current) == (("complete", None) if left_open else ("asking", q.id))
+
+
 def test_cross_check_vat_number_without_registration(catalog):
     iv = Interviewer(catalog, FakePort(lambda r: {"values": {"vat_number": "300000000000003"}}))
     s = iv.start("cc")

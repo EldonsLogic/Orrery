@@ -312,6 +312,12 @@ _TOTAL_LABELS = ("total_taxable_amount", "total_vat_amount", "grand_total")
 class _Spec:
     regions: tuple[str, ...]
     labels: dict[str, tuple[str, ...]]
+    # CMP-046 card 32 (``plain_invoice_ae``): phrases that must appear nowhere on the page, the title
+    # included (case and spacing ignored); catalogue labels that no header cell, total or party detail
+    # may carry (descriptions and names may hold the same words); the exact Arabic and English title.
+    forbidden: tuple[str, ...] = ()
+    forbidden_labels: tuple[str, ...] = ()
+    title: tuple[str, str] | None = None
 
 
 def _tax_spec(zatca: bool, qr: bool, standard: bool = False) -> _Spec:
@@ -350,6 +356,22 @@ DOCUMENT_KINDS: dict[str, _Spec] = {
             "lines": _ar(*_LINE_LABELS),
             "totals": _ar(*_TOTAL_LABELS),
         },
+    ),
+    # CMP-046 card 32: the plain invoice of a UAE company without a TRN, for an invoice without VAT.
+    # It is not a tax invoice: no such words, no tax number line, no VAT column, rate or total.
+    "plain_invoice_ae": _Spec(
+        ("header", "seller", "buyer", "lines", "totals", "footer"),
+        {
+            "header": _ar("plain_invoice_title", "invoice_number", "issue_date", "currency"),
+            "seller": _ar("seller", "address"),
+            "buyer": _ar("customer", "address"),
+            "lines": _ar("item_code", "description", "quantity", "unit_price", "discount", "line_amount"),
+            "totals": _ar("grand_total"),
+        },
+        forbidden=("Tax Invoice", ALL_LABELS["uae_tax_invoice_title"][0]),
+        forbidden_labels=("vat_rate", "vat_category", "total_vat_amount", "total_taxable_amount", "trn",
+                          "vat_number"),
+        title=ALL_LABELS["plain_invoice_title"],
     ),
     "quote": _Spec(
         ("header", "seller", "buyer", "lines", "totals", "terms", "footer"),
@@ -594,6 +616,7 @@ def _verify(document_html: str, kind: str, spec: _Spec) -> list[str]:
             if label not in text:
                 problems.append(f"region '{region}' lacks the mandatory Arabic label '{label}'")
 
+    _check_words(nodes, spec, problems)
     markers = [n.attrs["data-document-kind"] for n in nodes if "data-document-kind" in n.attrs]
     if markers != [kind]:
         problems.append("document kind marker does not match the expected kind")
@@ -618,6 +641,49 @@ def _verify(document_html: str, kind: str, spec: _Spec) -> list[str]:
         if any(n.tag == "img" for n in qr.walk()):
             problems.append("nothing may overlap the QR clear zone")
     return problems
+
+
+def forbidden_words_problem(phrase: str) -> str:
+    """The problem a forbidden phrase on the page gives (CMP-046 card 32)."""
+    return f"forbidden words '{phrase}' on the page"
+
+
+def only_forbidden_words(problems: list[str]) -> bool:
+    """True when every problem is a forbidden phrase (``forbidden_words_problem``), so a refusal can say so
+    in its own words (PR 1186 review Low 4)."""
+    return bool(problems) and all(
+        any(problem == forbidden_words_problem(phrase) for spec in DOCUMENT_KINDS.values() for phrase in spec.forbidden)
+        for problem in problems)
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _check_words(nodes: list[_Node], spec: _Spec, problems: list[str]) -> None:
+    """The forbidden phrases, labels and the exact title of a kind that names them (CMP-046 card 32)."""
+    page = _flat(" ".join("".join(n.text) for n in nodes))
+    for phrase in spec.forbidden:
+        if _flat(phrase) in page:
+            problems.append(forbidden_words_problem(phrase))
+    labels = [_flat(text) for key in spec.forbidden_labels for text in ALL_LABELS[key]]
+    for node in nodes:
+        classes = node.attrs.get("class", "").split()
+        if node.tag == "th":
+            text = _flat(node.content())
+            if any(label in text for label in labels):
+                problems.append("a header cell or total carries a forbidden label")
+        elif node.tag == "span" and node.parent is not None \
+                and "detail-row" in node.parent.attrs.get("class", "").split():
+            text = _flat(node.content())
+            if any(text.startswith(label + ":") for label in labels):
+                problems.append("a party detail carries a forbidden label")
+        if spec.title is not None and {"doc-title-ar", "doc-title-en"} & set(classes):
+            if node.content().strip() != spec.title["doc-title-en" in classes]:
+                problems.append("the document title is not the kind's title")
+    if spec.title is not None and sum(
+            1 for n in nodes if {"doc-title-ar", "doc-title-en"} & set(n.attrs.get("class", "").split())) != 2:
+        problems.append("the document title is not the kind's title")
 
 
 def assert_locked_layout(document_html: str, kind: str) -> None:

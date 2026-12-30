@@ -136,10 +136,12 @@ def test_the_owner_approves_exactly_the_planned_price_and_the_page_says_it(host)
         assert all(before_vat in part["tax"]["labels"][lang] for part in quote["totals"].values())
 
 
-@pytest.mark.parametrize("country,vat", [("sa", False), ("ae", False), ("eg", False), ("qa", False), ("sa", True), ("ae", True), ("eg", True)])
-def test_the_planned_price_is_the_same_and_before_vat_in_every_country(country, vat):
+@pytest.mark.parametrize("country,vat,number", [("sa", False, ""), ("ae", False, ""), ("eg", False, ""), ("qa", False, ""), ("sa", True, ""), ("ae", True, ""), ("eg", True, ""),
+                                                ("sa", True, "300000000000003")])
+def test_the_planned_price_is_the_same_and_before_vat_in_every_country(country, vat, number):
     """The sealed quote said "No VAT applies", "not complete" and "price by hand" for six reports; nobody had decided or shown that."""
-    bp = apphost.instantiate(apphost.TEMPLATE, {"name_en": "A", "name_ar": "ب", "country": country, "vat_registered": vat}, now="2026-12-23T00:00:00Z")
+    bp = apphost.instantiate(apphost.TEMPLATE, {"name_en": "A", "name_ar": "ب", "country": country, "vat_registered": vat,
+                                                **({"vat_number": number} if number else {})}, now="2026-12-23T00:00:00Z")
     quote = Approvals(bp, DemoIdentity(apphost.TENANT, apphost.SUBJECT)).flow._quotes.load(None, None)
     totals = {k: quote["totals"][k]["total"]["minor"] for k in ("recurring", "one_off")}
     assert quote["currency"] == "AED" and totals == {"recurring": BOOK["currencies"]["AED"]["base_platform_monthly"], "one_off": 0}

@@ -120,28 +120,33 @@ def _vouchers(company):
             ("Sales Invoice", "Purchase Invoice", "Stock Reconciliation", "Journal Entry")}
 
 
+def bench_setup(cls):
+    """The site setup every ERP-013 bench class needs (idempotent): the owner user, a first company, the defaults."""
+    os.environ["CHANGE_ENGINE_ENV"] = "test"
+    TENANT["id"] = cls._site_tenant_id("t_erp013sb")
+    if not frappe.db.exists("User", USER):
+        user = frappe.get_doc({"doctype": "User", "email": USER, "first_name": "ERP013", "send_welcome_email": 0,
+                               "user_type": "System User"})
+        user.insert(ignore_permissions=True)
+        user.add_roles(*ROLES)
+    _company("ERP013 Live Trading", "E13A")  # on a fresh site this runs setup, which makes the groups
+    # Masters without a group take the site's defaults; the adapter refuses when there is none (field named).
+    for doctype, field, value in (("Selling Settings", "customer_group", _erp037._leaf("Customer Group")),
+                                  ("Selling Settings", "territory", _erp037._leaf("Territory")),
+                                  ("Buying Settings", "supplier_group", _erp037._leaf("Supplier Group")),
+                                  ("Stock Settings", "item_group", _erp037._leaf("Item Group")),
+                                  ("Stock Settings", "stock_uom", "Nos")):
+        if not frappe.db.get_single_value(doctype, field):
+            frappe.db.set_single_value(doctype, field, value)
+    frappe.db.commit()
+
+
 class TestErp013LiveBench(_sec005.RealBenchTestCase):
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        os.environ["CHANGE_ENGINE_ENV"] = "test"
-        TENANT["id"] = cls._site_tenant_id("t_erp013sb")
-        if not frappe.db.exists("User", USER):
-            user = frappe.get_doc({"doctype": "User", "email": USER, "first_name": "ERP013", "send_welcome_email": 0,
-                                   "user_type": "System User"})
-            user.insert(ignore_permissions=True)
-            user.add_roles(*ROLES)
-        _company("ERP013 Live Trading", "E13A")  # on a fresh site this runs setup, which makes the groups
-        # Masters without a group take the site's defaults; the adapter refuses when there is none (field named).
-        for doctype, field, value in (("Selling Settings", "customer_group", _erp037._leaf("Customer Group")),
-                                      ("Selling Settings", "territory", _erp037._leaf("Territory")),
-                                      ("Buying Settings", "supplier_group", _erp037._leaf("Supplier Group")),
-                                      ("Stock Settings", "item_group", _erp037._leaf("Item Group")),
-                                      ("Stock Settings", "stock_uom", "Nos")):
-            if not frappe.db.get_single_value(doctype, field):
-                frappe.db.set_single_value(doctype, field, value)
-        frappe.db.commit()
+        bench_setup(cls)
 
     def test_01_one_opening_posts_and_the_ledger_equals_the_trial_balance(self):
         company = "ERP013 Live Trading"

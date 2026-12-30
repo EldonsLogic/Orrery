@@ -104,7 +104,7 @@ export function DocumentSamples({ data = documents }: { data?: Documents | null 
           </div>
         </>
       ) : (
-        <Alert tone="warning" title={t('unreadable')} />
+        <Alert tone="warning" title={t('unreadable')}><span hidden data-page-state="error" /></Alert>
       )}
     </div>
   );

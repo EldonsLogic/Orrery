@@ -12,8 +12,9 @@ from typing import Any, Iterator
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from . import accepted
 from .report import Report, ValidationContext, ptr
-from .versions import schema_of
+from .versions import VersionRefused, schema_of
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 MAX_SCHEMA_ERRORS = 100
@@ -77,13 +78,23 @@ def _message(e: Any) -> str:
     return e.message
 
 
+def _its_own(blueprint: dict, schema: dict) -> bool:
+    """`schema` is the contract's schema of the version this plan names: no other version's, and no file put in its place."""
+    try:
+        return schema is schema_of(blueprint)
+    except VersionRefused:
+        return False
+
+
 def run_schema(blueprint: Any, schema: dict, report: Report) -> None:
     """Add BP-SCHEMA-001 errors. `version` and `x-validator-rules` are unknown keywords and are ignored."""
     if not isinstance(blueprint, dict):
         report.error("BP-SCHEMA-001", "", "Blueprint must be a JSON object")
         return
     validator = Draft202012Validator(schema, format_checker=_formats)
-    errs = sorted(validator.iter_errors(blueprint), key=lambda e: [str(p) for p in e.absolute_path])
+    # only what the plan's own contract accepted is ever remembered, and the memory answers for nothing else
+    found = accepted.errors(accepted.BLUEPRINT, blueprint, validator.iter_errors) if _its_own(blueprint, schema) else validator.iter_errors(blueprint)
+    errs = sorted(found, key=lambda e: [str(p) for p in e.absolute_path])
     for e in errs[:MAX_SCHEMA_ERRORS]:
         msg = _message(e)
         msg = msg if len(msg) <= 160 else msg[:157] + "..."

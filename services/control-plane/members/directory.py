@@ -87,7 +87,7 @@ class MemberDirectory:
 
     def change_role(self, claims) -> None:
         """Refuses for everybody. A role is written by one service only, which does not exist (ADR-0060 items 6 and
-        15): the role store of SEC-024 (ADR-0087, Proposed). In front of it belong the two-person approval of
+        15): the role store of SEC-024 (ADR-0087, not built). In front of it belong the two-person approval of
         ADR-0060 item 6 and the step-up, last-owner and log rules of ADR-0118 (`check_role_grant` and
         `check_role_removal`, SEC-026); behind it the sync of ERP-008."""
         with self._logged("member.role_change") as who:

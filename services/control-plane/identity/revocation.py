@@ -201,8 +201,8 @@ class Revocation:
         such owner who can sign in stays. The person's sessions in this tenant end. The role store is written after
         this, so the same write notes the role on their row (`owner_roles_ending`): from now on it makes them no
         owner who stays, for anyone, until it is given again; another such role of theirs still does. An owner role
-        for a part of the company never did, so it is neither noted nor cleared. What the note cannot cover is in
-        ADR-0118 ("Before anything writes roles")."""
+        for a part of the company never did, so it is neither noted nor cleared. The orders of acts that the note
+        does not cover are in ADR-0118 ("The last owner")."""
         with self._role_change(ROLE_REMOVE, caller, person_id, role):
             def check():
                 self._may_act_on(caller, person_id, tenant_id)

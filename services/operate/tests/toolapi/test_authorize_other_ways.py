@@ -484,10 +484,37 @@ def test_no_figure_adds_totals_that_a_narrower_role_keeps_from_this_person(bp, t
 
 @pytest.mark.parametrize("case,want", [
     ({"documents": ("credit_note",)}, {"sales.order_count"}),  # this one counts invoices, and those are shown whole
-    ({"documents": ()}, SALES), ({"scope": "company"}, SALES)])
+    ({"documents": ()}, SALES), ({"scope": "company"}, SALES), ({"documents": (), "says": False}, set())])
 def test_a_narrower_role_closes_only_the_figures_that_count_such_a_record(bp, make_deps, world, case, want):  # noqa: F811
-    priced_by_the_item(bp, **case)
+    """What is paid on an invoice is typed here. `says` False: as in the sample, the plan does not say what it is made of, so
+    it may tell the cost and is kept from the clerk, and every figure that counts invoices with it."""
+    if case.get("says", True):
+        del next(f for f in entity(bp, "sales_invoice")["fields"] if f["id"] == "paid_amount")["readOnly"]
+    priced_by_the_item(bp, **{k: v for k, v in case.items() if k != "says"})
     assert every_way(bp, ("accountant", "clerk"), make_deps, world) == all_give(want)
+
+
+@pytest.mark.parametrize("hides", [False, True])
+def test_a_figure_over_rows_that_no_tool_reads_opens_only_when_the_plan_hides_nothing(bp, hides):
+    """The accountant may read the lines of an invoice as a record. No tool gives them, so nothing says what they are made of."""
+    priced_by_the_item(bp, documents=(), hides=hides)
+    role(bp, "accountant")["permissions"].append({"entity": "sales_invoice_line", "actions": ["read"]})
+    got = {e for _, e in with_rights(Principal("t-a", "u1", frozenset({"accountant"})), bp)[0].reads}
+    assert "sales_invoice" in got and ("sales_invoice_line" in got) is not hides
+
+
+@pytest.mark.parametrize("read_by", ["another role too", "that role alone"])
+@pytest.mark.parametrize("keeps", [True, False])
+def test_a_role_without_the_chat_opens_no_figure_over_what_is_kept_back(bp, read_by, keeps):
+    """The accountant works on the screens only, so no tool reads an invoice for this person. The clerk's role still keeps the
+    cost of an item from them, and the invoices are made of it. The chat side by side with the screens."""
+    priced_by_the_item(bp, scope="own_records" if keeps else "company")
+    role(bp, "accountant")["canUseChatActions"] = False
+    for r in bp["roles"] if read_by == "that role alone" else ():
+        r["permissions"] = [p for p in r["permissions"] if r["id"] == "accountant" or p["entity"] != "sales_invoice"]
+    both = Principal("t-a", "u1", frozenset({"accountant", "clerk"}))
+    got = {e for _, e in with_rights(both, bp, chat=False)[0].reads}
+    assert ("sales_invoice" in got) is not keeps and "customer" in got
 
 
 @pytest.mark.parametrize("supplier,want", [(False, SALES), (True, set())])
@@ -518,6 +545,18 @@ def test_an_item_that_cannot_be_read_refuses_every_way(bp, make_deps, world):  #
         with pytest.raises(FieldError):
             with_rights(both, bp, chat=chat)
     assert every_way(bp, both.role_ids, make_deps, world) == all_give(set())
+
+
+def test_a_field_of_a_type_that_cannot_be_read_may_be_anything(bp):
+    """On another record than the item: it closes the figures over that record for whom something is kept back, and no other."""
+    priced_by_the_item(bp, documents=())
+    del next(f for f in entity(bp, "sales_invoice")["fields"] if f["id"] == "paid_amount")["readOnly"]
+    for riddle, want in ((False, True), (True, False)):
+        if riddle:
+            next(f for f in entity(bp, "sales_invoice")["fields"] if f["id"] == "notes")["type"] = "riddle"
+        for held, opened in (({"accountant"}, True), ({"accountant", "clerk"}, want)):
+            got = {e for _, e in with_rights(Principal("t-a", "u1", frozenset(held)), bp)[0].reads}
+            assert ("sales_invoice" in got) is opened and "credit_note" in got, (riddle, held)
 
 
 def test_nobody_has_a_right_to_a_figure_while_the_tool_calls_keep_a_value_back(mini):

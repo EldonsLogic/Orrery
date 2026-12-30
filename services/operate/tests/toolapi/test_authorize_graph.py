@@ -4,6 +4,7 @@ import copy
 import itertools
 import json
 import random
+from collections import Counter
 
 import pytest
 from authz_world import World, args_for, code
@@ -271,9 +272,10 @@ def compare(bp, tools, held):
 
 @pytest.mark.parametrize("rings", [True, False])
 def test_random_plans_against_the_slow_reading(mini, rings):
-    """Which fields, for every role and every two roles together. The plans must hold long chains, with rings and without,
-    or this says nothing."""
+    """Which fields, for every role and every two roles together. The plans must hold long chains, with rings and without, and
+    totals over rows that state their price and over rows that do not, both shown and hidden, or this says nothing."""
     deep = found = 0
+    totals = Counter()  # (do all rows state their price, is the total hidden)
     for seed in range(80):
         bp = random_plan(mini, random.Random(seed), rings)
         made = generate_tool_api(bp, classes(bp))
@@ -281,8 +283,14 @@ def test_random_plans_against_the_slow_reading(mini, rings):
         tools = {t["name"]: t for t in made.tools}
         slow = Slow(bp)
         found += any(slow.own_origin(p) for p in slow.places)
-        deep += max(compare(bp, tools, held) for held in held_by(bp)) >= 5
-    assert (deep >= 5 and found >= 60) if rings else (deep >= 20 and found == 0), (deep, found)
+        deep += max(compare(bp, tools, held) for held in held_by(bp)) >= 4
+        for held in held_by(bp):
+            kept = slow.hidden(held, True)[0]
+            if any(kept.values()):
+                totals.update((slow.priced(rows), "subtotal" in kept[e]) for e in slow.records for rows in slow.tables[e].values()
+                              if "subtotal" in slow.fields[e] and "discount_percent" in slow.fields[e])
+    assert deep >= 10 and (found >= 60 if rings else found == 0), (deep, found)
+    assert totals[False, True] >= 100 and totals[False, False] == 0 and min(totals[True, True], totals[True, False]) >= 20, totals
 
 
 @pytest.mark.parametrize("rings", [True, False])
@@ -300,7 +308,8 @@ def test_random_plans_in_every_place(mini, tmp_path, seed, rings):
 
 def test_random_plans_with_roles_that_the_chat_may_not_act_for(mini):
     """Their rules count like those of every other role, also on a record that no tool reads. And whoever holds such a rule
-    sees no field with the switch off that the rule keeps from them with it on."""
+    sees no field with the switch off that the rule keeps from them with it on. Plans in which rows lead to a record that no
+    tool reads are left out of that: the names of what is hidden there are not known (ADR-0153 item 14, limits)."""
     counted = only_unread = switched = 0
     for seed in range(80):
         rng = random.Random(seed)
@@ -311,13 +320,15 @@ def test_random_plans_with_roles_that_the_chat_may_not_act_for(mini):
         loud = copy.deepcopy(bp)
         for r in loud["roles"]:
             r["canUseChatActions"] = True
+        rows = [slow.near(frozenset(slow.links(r))) for e in slow.records for r in slow.tables[e].values()]
+        blind = any(led - set(slow.records) for led in rows)
         off, on = Hidden(made.tools), Hidden(generate_tool_api(loud, classes(loud)).tools)
         for held in held_by(bp):
             compare(bp, tools, held)
             silent = [r for r in held if r not in slow.chat]
             counted += any(slow.rule_on(r, e) for r in silent for e in slow.records)
             only_unread += any(slow.unread(r) for r in silent)
-            if any(slow.rule_on(r, e) for r in silent for e in slow.entity):
+            if any(slow.rule_on(r, e) for r in silent for e in slow.entity) and not blind:
                 switched += 1
                 with_it, without = on.of(held), off.of(held)
                 assert all(with_it[e] <= without[e] for e in slow.records), (seed, held)

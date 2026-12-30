@@ -126,9 +126,10 @@ def test_a_value_read_through_a_link_follows_the_linked_record(bp, tmp_path):
 
 @pytest.mark.parametrize("ruled", [True, False])
 def test_a_value_read_through_a_link_to_a_record_the_person_may_not_read(bp, tmp_path, ruled):
-    """The plan hides a field of the customer from others, and gives this role no customer at all. Without rows, which would
-    bring in the item too."""
+    """The plan hides a field of the customer from others, and gives this role no customer at all. Without rows, which state no
+    price, and without a cost of the item, which a narrow scope would not get: something would be hidden from the keeper."""
     entity(bp, "stock_transfer")["relations"] = []
+    entity(bp, "item")["fields"] = [f for f in entity(bp, "item")["fields"] if ruled or f["id"] != "cost_price"]
     add(bp, "stock_transfer", "credit_left", made=["customer"])
     entity(bp, "stock_transfer")["fields"].append(
         {"id": "customer", "type": "link", "target": "customer", "labels": {"ar": "عميل", "en": "Customer"}})
@@ -181,7 +182,8 @@ def test_the_tax_rate_of_an_item_stays_in_the_rows_made_of_it(mini, tmp_path):
 # ---- a plan that hides nothing, and a set that does not say -------------------------------------------------------------
 @pytest.mark.parametrize("name", PLANS)
 def test_a_plan_without_hidden_fields_shows_what_it_showed(tmp_path, name):
-    """Every role, every record: all of it, but for what the company pays, which a narrow scope never got of an item."""
+    """Every role, every record: all of it, but for what the company pays, which a narrow scope never got of an item, and the
+    amounts that the plan does not explain, with what it leaves unsaid beside them: nobody can say they do not tell it."""
     from test_authorize_table import fill, spread
     bp, registry = plan(name)
     for r in bp["roles"]:
@@ -190,6 +192,7 @@ def test_a_plan_without_hidden_fields_shows_what_it_showed(tmp_path, name):
     for e in bp["entities"]:
         for f in e.get("fields") or []:
             f.pop("visibleToRoles", None)
+    unsaid = {"sales_invoice": {"paid_amount", "outstanding_amount", "zatca_status", "zatca_uuid"}}
     w, shown = World(bp, tmp_path, registry), 0
     for r in bp["roles"]:
         user = f"u-{r['id']}"
@@ -201,7 +204,8 @@ def test_a_plan_without_hidden_fields_shows_what_it_showed(tmp_path, name):
                 continue
             w.data.put(e["id"], "IN", owner=user, assignees=(user,), places=inside[:1])
             w.data.result = {**fill(get["output_schema"]), "id": "IN", "version": 1}
-            gone = paid(get["output_schema"]["properties"]) if e["id"] == "item" and r["scope"]["type"] != "company" else set()
+            gone = set() if r["scope"]["type"] == "company" else paid(get["output_schema"]["properties"]) if e["id"] == "item" \
+                else unsaid.get(e["id"], set()) if any(f["id"] == "cost_price" for f in entity(bp, "item")["fields"]) else set()
             assert names(seen(w, user, f"{e['id']}.get", "IN")) == {
                 n for n in names(w.data.result) if n.partition(".")[0] not in gone}, (r["id"], e["id"])
             shown += 1

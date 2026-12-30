@@ -1,11 +1,12 @@
 """OPR-004 (ADR-0153 items 11 and 14): the rows of a document are an entity of their own that links to the item, as in the
 sample plan since engine adapter contract 0.4.2. What is hidden on the item does not come back through such rows. Every way is
 asked: get, list, order, filter, export, chat, search, the live feed, reports and figures. Made-up data."""
+import copy
 import json
 
 import pytest
 from authz_world import World, args_for, code
-from hidden_reference import classes, field, made_of
+from hidden_reference import classes, field, made_of, table
 from test_authorize_fields import PRICE, entity, role, why
 from test_authorize_graph import everywhere
 from test_authorize_made_of import SUMS, TOTALS
@@ -28,6 +29,11 @@ def sold(mini, item=(), line=(), hides=True):
     for p in (p for r in mini["roles"] for p in r["permissions"] if not hides):
         p.pop("hiddenFields", None)
     return with_report(mini, COUNT)
+
+
+def link(fid, to, many=False):
+    """A link that is a relation, as a plan may write it, to one record or to a list of them."""
+    return {"id": fid, "target": to, "cardinality": "many" if many else "one", "kind": "reference", "labels": {"ar": "رابط", "en": fid}}
 
 
 def ask(bp, folder, kept):
@@ -59,18 +65,153 @@ def test_the_sample_shows_an_id_and_a_quantity_and_no_price(mini, tmp_path):
 
 
 # ---- a total over the rows ----------------------------------------------------------------------------------------------
-UNSAID = {"no amount": [], "a price and no amount": [field("unit_price")], "an unexplained amount": [made_of("line_total", None)],
-          "an amount made of a number": [made_of("line_total", ["quantity"])]}
+PRICED = [field("unit_price"), made_of("line_total", ["unit_price", "quantity"])]
+UNSAID = {  # rows that do not state their own price times a quantity, and which of their fields nobody can explain either
+    "no amount": ([], set()),
+    "a price and no amount": ([field("unit_price")], set()),
+    "an unexplained amount": ([made_of("line_total", None)], {"line_total"}),
+    "an amount made of a number": ([made_of("line_total", ["quantity"])], {"line_total"}),
+    "the tax on a deposit": ([field("deposit"), made_of("deposit_vat", ["deposit"])], set()),
+    "a discount": ([field("discount_amount"), made_of("net_discount", ["discount_amount", "quantity"])], set()),
+    "a fee read from a record": ([field("surcharge", "link", target="customer"), made_of("handling_fee", ["surcharge", "quantity"])],
+                                 {"handling_fee"}),
+    "a price without a quantity": ([field("unit_price"), made_of("price_vat", ["unit_price"])], set()),
+    "a price of long ago": ([field("old_price"), made_of("saving", ["old_price", "quantity"])], set()),
+    "an amount made of itself": ([field("unit_price"), made_of("line_total", ["line_total", "quantity", "unit_price"])], {"line_total"}),
+    "an amount with a riddle in it": ([*PRICED[:1], made_of("extra", None), made_of("line_total", ["extra", "quantity", "unit_price"])],
+                                      {"extra", "line_total"}),
+    "a price that is a text": ([field("unit_price", "string"), field("deposit"),
+                                made_of("line_total", ["deposit", "quantity", "unit_price"])], set()),
+    "a text that names the price": ([field("unit_price"), made_of("line_note", ["quantity", "unit_price"], "string")], set())}
 
 
 @pytest.mark.parametrize("rows", UNSAID)
-def test_a_total_tells_the_price_of_the_item_that_the_rows_link_to(mini, tmp_path, rows):
-    """With one line the subtotal is the selling price, which the plan hides from the keeper. The rows do not say what a line
-    comes to, so the amount can only come from the item. The sales rep may see that price. The accountant may not read items,
-    holds no rule, and gets the whole order from the plan."""
-    dark = {"lines.line_total"} if rows == "an unexplained amount" else set()  # `*`: hidden from whom anything is hidden
-    ask(sold(mini, line=UNSAID[rows]), tmp_path, {
-        "owner": set(), "accountant": set(), "sales_rep": dark | (TOTALS if dark else set()), "warehouse_keeper": dark | TOTALS})
+def test_a_total_over_rows_without_a_price_is_hidden_from_whom_anything_is_hidden(mini, tmp_path, rows):
+    """With one line the subtotal is the selling price, which the plan hides from the keeper; from the sales rep it hides a
+    customer's limit. The rows do not state their price, so nobody can say what the total tells. The accountant may not read
+    items, holds no rule, and gets the whole order from the plan (open for the founders, Q-1007)."""
+    fields, dark = UNSAID[rows]
+    kept = {f"lines.{f}" for f in dark} | TOTALS
+    ask(sold(mini, line=fields), tmp_path, {"owner": set(), "accountant": set(), "sales_rep": kept, "warehouse_keeper": kept})
+
+
+@pytest.mark.parametrize("rows", UNSAID)
+def test_nobody_loses_a_total_over_such_rows_who_has_nothing_hidden(mini, tmp_path, rows):
+    ask(sold(mini, line=UNSAID[rows][0], hides=False), tmp_path, dict.fromkeys(EVERYBODY, set()))
+
+
+@pytest.mark.parametrize("rows", UNSAID)
+def test_what_the_company_pays_does_not_come_back_through_such_rows(mini, tmp_path, rows):
+    """Item 11 alone: the plan hides nothing, and a narrower scope than the company gets no buying price."""
+    fields, dark = UNSAID[rows]
+    kept = {f"lines.{f}" for f in dark} | TOTALS
+    ask(sold(mini, item=[field("buying_price")], line=fields, hides=False), tmp_path, {
+        "owner": set(), "accountant": set(), "sales_rep": kept, "warehouse_keeper": kept})
+
+
+# ---- a link through a link ----------------------------------------------------------------------------------------------
+def packed(bp, line=(), pack=(), rows=False):
+    """A line names a pack, and the pack (`rows`: each of its rows) the item. All who read orders may read packs."""
+    row, item = entity(bp, "sales_order_line"), field("item", "link", target="item")
+    row["fields"] = [field("pack", "link", target="pack"), *(f for f in row["fields"] if f["id"] != "item"), *line]
+    like = {**copy.deepcopy(entity(bp, "customer")), "components": []}
+    bp["entities"].append({**like, "id": "pack", "fields": [field("pack_name", "string"), *pack, *([] if rows else [item])]})
+    if rows:
+        bp["entities"].append({**like, "id": "pack_part", "kind": "child", "fields": [item]})
+        entity(bp, "pack")["relations"] = [table("parts", "pack_part")]
+    for who in EVERYBODY:
+        role(bp, who)["permissions"].append({"entity": "pack", "actions": ["read"]})
+    return bp
+
+
+@pytest.mark.parametrize("rows", [False, True])
+def test_a_link_through_a_link_tells_nothing(mini, tmp_path, rows):
+    """The price is two links away: in the totals, in an amount that names the pack, and under its own name in the line. The
+    accountant may not read items, so what is read through the pack is kept from them as well."""
+    line = {"lines.line_total"} | TOTALS
+    bp = packed(mini, [field("selling_price"), made_of("line_total", ["pack", "quantity"])], rows=rows)
+    ask(sold(bp), tmp_path, {
+        "owner": set(), "accountant": line, "sales_rep": line, "warehouse_keeper": {"lines.selling_price"} | line})
+
+
+def test_a_link_through_a_link_and_no_amount(mini, tmp_path):
+    ask(sold(packed(mini)), tmp_path, {"owner": set(), "accountant": set(), "sales_rep": TOTALS, "warehouse_keeper": TOTALS})
+
+
+def test_a_link_through_a_link_does_not_tell_what_the_company_pays(mini, tmp_path):
+    kept = {"lines.buying_price"} | TOTALS
+    ask(sold(packed(mini, [field("buying_price")]), item=[field("buying_price")], hides=False), tmp_path, {
+        "owner": set(), "accountant": set(), "sales_rep": kept, "warehouse_keeper": kept})
+
+
+def test_a_price_two_links_away_in_the_rows_of_a_record(mini, tmp_path):
+    """The hidden field stands in the rows of the linked record (a price list) and under the same name in the line."""
+    bp = packed(mini, [field("rate")], rows=True)
+    entity(bp, "pack_part")["fields"].append(field("rate"))
+    role(bp, "warehouse_keeper")["permissions"].append({"entity": "pack_part", "actions": ["read"], "hiddenFields": ["rate"]})
+    ask(sold(bp), tmp_path, {"owner": set(), "accountant": set(), "sales_rep": TOTALS, "warehouse_keeper": {"lines.rate"} | TOTALS})
+
+
+def test_an_item_that_no_tool_reads_still_keeps_what_the_company_pays(mini, tmp_path):
+    """Nobody reads items here, so the plan's tools do not say what an item holds; that something is kept back is known."""
+    for r in mini["roles"]:
+        r["permissions"] = [p for p in r["permissions"] if p["entity"] != "item"]
+    ask(sold(mini, item=[field("buying_price")], hides=False), tmp_path, {
+        "owner": set(), "accountant": set(), "sales_rep": TOTALS, "warehouse_keeper": TOTALS})
+
+
+# ---- what counts as proof -----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("more", ["nothing", "words", "gifts", "a day"])
+def test_a_total_over_two_tables_needs_a_price_in_each(mini, tmp_path, more):
+    """A table of words and days holds no amount. One with an item and a quantity does, whatever the lines say. A day is no
+    amount: rows without a price do not hide it."""
+    like = {**copy.deepcopy(entity(mini, "customer")), "components": [], "kind": "child", "id": "extra"}
+    fields = {"words": [field("note", "string"), field("on", "date")], "gifts": [field("gift", "link", target="item"), field("quantity", "decimal")]}
+    if more in fields:
+        mini["entities"].append({**like, "fields": fields[more]})
+        entity(mini, "sales_order")["relations"].append(table("extras", "extra"))
+    if more == "a day":
+        entity(mini, "sales_order")["fields"] += [field("ordered_on", "date"), made_of("due_on", ["ordered_on"], "date")]
+    kept = TOTALS if more in ("gifts", "a day") else set()
+    ask(sold(mini, line=[] if more == "a day" else PRICED), tmp_path, {
+        "owner": set(), "accountant": set(), "sales_rep": kept, "warehouse_keeper": kept})
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_day_read_from_a_record_follows_that_record_alone(mini, tmp_path, back):
+    """`back`: the customer names the last order, and so leads on to its items. The keeper may read customers and has a price hidden elsewhere: the day is shown and a text is not, which may hold any
+    amount. The sales rep has something hidden on the customer itself. The accountant may not read the items it leads to."""
+    entity(mini, "sales_order")["fields"] += [made_of("due_on", ["customer"], "date"), made_of("terms", ["customer"], "string")]
+    entity(mini, "customer")["fields"] += [field("last_order", "link", target="sales_order")] if back else []
+    role(mini, "warehouse_keeper")["permissions"].append({"entity": "customer", "actions": ["read"]})
+    ask(sold(mini, line=PRICED), tmp_path, {
+        "owner": set(), "accountant": {"terms"} if back else set(), "sales_rep": {"due_on", "terms"}, "warehouse_keeper": {"terms"}})
+
+
+def test_lines_that_repeat_a_name_of_other_lines_are_no_ring(mini, tmp_path):
+    """The lines of an order name the invoice, and those of the invoice the order; both have a `line_total` of their own price."""
+    like = {**copy.deepcopy(entity(mini, "customer")), "components": [], "kind": "child", "id": "billed_part"}
+    mini["entities"].append({**like, "fields": [field("quantity", "decimal"), *PRICED, field("of_order", "link", target="sales_order")]})
+    entity(mini, "sales_invoice")["relations"] = [table("lines", "billed_part")]
+    ask(sold(mini, line=[*PRICED, field("billed_on", "link", target="sales_invoice")]), tmp_path, dict.fromkeys(EVERYBODY, set()))
+
+
+def test_a_plan_without_items_keeps_nothing_back_for_their_cost(mini, tmp_path):
+    """No tool reads items and nothing leads to one: a narrow scope alone hides no unexplained total."""
+    for r in mini["roles"]:
+        r["permissions"] = [p for p in r["permissions"] if p["entity"] != "item"]
+    entity(mini, "sales_order_line")["fields"][:] = [field("goods", "string"), field("quantity", "decimal")]
+    ask(sold(mini, hides=False), tmp_path, dict.fromkeys(EVERYBODY, set()))
+
+
+def test_money_made_of_no_money_is_not_explained(mini, tmp_path):
+    """A fee on a record without rows, counted from a percentage alone: of what?"""
+    entity(mini, "customer")["fields"] += [field("share", "percent"), made_of("fee", ["share"]), made_of("points", ["share"], "decimal")]
+    mini["reports"] = []
+    w = World(mini, tmp_path, classes(mini))
+    tools = {t["name"]: t for t in w.tools}
+    assert everywhere(w, tools, ("sales_rep",), "customer", {"credit_limit", "fee"})
+    assert everywhere(w, tools, ("owner",), "customer", set())
 
 
 def test_rows_that_say_what_a_line_comes_to_are_believed(mini, tmp_path):
@@ -83,21 +224,24 @@ def test_rows_that_say_what_a_line_comes_to_are_believed(mini, tmp_path):
 
 
 def test_an_amount_that_names_the_link_follows_the_item(mini, tmp_path):
+    """Nor does the sales rep get it, from whom the plan hides something else: a link does not say how far the code reads on."""
     line = {"lines.line_total"} | TOTALS
     ask(sold(mini, line=[made_of("line_total", ["item", "quantity"])]), tmp_path, {
-        "owner": set(), "accountant": line, "sales_rep": set(), "warehouse_keeper": line})
+        "owner": set(), "accountant": line, "sales_rep": line, "warehouse_keeper": line})
 
 
-def test_what_the_company_pays_for_the_item_stays_out_of_the_total(mini, tmp_path):
-    """Item 11: the plan hides nothing, and a narrower scope than the company gets no buying price."""
-    ask(sold(mini, item=[field("buying_price")], hides=False), tmp_path, {
-        "owner": set(), "accountant": set(), "sales_rep": TOTALS, "warehouse_keeper": TOTALS})
+def test_an_amount_that_names_a_list_of_links_follows_the_items(mini, tmp_path):
+    line = {"lines.line_total", "lines.selling_price"} | TOTALS
+    row = entity(mini, "sales_order_line")
+    row.update(fields=[f for f in row["fields"] if f["id"] != "item"], relations=[link("goods", "item", many=True)])
+    ask(sold(mini, line=[field("selling_price"), made_of("line_total", ["goods", "quantity"])]), tmp_path, {
+        "owner": set(), "accountant": line - {"lines.selling_price"}, "sales_rep": line - {"lines.selling_price"}, "warehouse_keeper": line})
 
 
 # ---- a value of the item under its own name in the rows -----------------------------------------------------------------
 def test_a_row_repeats_nothing_that_is_hidden_on_the_item(mini, tmp_path):
     ask(sold(mini, line=[field("selling_price")]), tmp_path, {
-        "owner": set(), "accountant": set(), "sales_rep": set(), "warehouse_keeper": {"lines.selling_price"} | TOTALS})
+        "owner": set(), "accountant": set(), "sales_rep": TOTALS, "warehouse_keeper": {"lines.selling_price"} | TOTALS})
 
 
 def test_a_row_repeats_nothing_of_what_the_company_pays(mini, tmp_path):
@@ -127,8 +271,8 @@ def test_a_rule_on_a_child_that_no_role_has_a_right_to_counts(mini, tmp_path, ho
     else:
         role(mini, "accountant")["permissions"].append({"entity": "sales_order_line", "actions": ["read"], how: ["quantity"]})
     less = {"lines.quantity"} | TOTALS
-    narrow = less if how == "visibleToRoles" else set()
-    ask(sold(mini), tmp_path, {"owner": set(), "accountant": less, "sales_rep": narrow, "warehouse_keeper": narrow | TOTALS})
+    narrow = less if how == "visibleToRoles" else TOTALS
+    ask(sold(mini), tmp_path, {"owner": set(), "accountant": less, "sales_rep": narrow, "warehouse_keeper": narrow})
 
 
 def test_rows_that_link_to_a_record_that_no_tool_reads(mini, tmp_path):
@@ -182,8 +326,9 @@ def test_a_place_in_a_row_is_judged_like_one_on_the_document(mini, tmp_path):
 
 # ---- rings through such rows --------------------------------------------------------------------------------------------
 def test_a_ring_through_the_link_in_a_row_is_marked(mini, tmp_path):
-    """The item holds what its last order came to, and that order is counted from the item."""
-    sold(mini, item=[field("last_order", "link", target="sales_order"), made_of("last_value", ["last_order"])])
-    ask(mini, tmp_path, {"owner": set(), "warehouse_keeper": TOTALS})
+    """The item holds what its last order came to, and the lines of that order are counted from the item."""
+    sold(mini, item=[field("last_order", "link", target="sales_order"), made_of("last_value", ["last_order"])],
+         line=[made_of("line_total", ["item", "quantity"])])
+    ask(mini, tmp_path, {"owner": set(), "warehouse_keeper": {"lines.line_total"} | TOTALS})
     get = next(t for t in generate_tool_api(mini).tools if t["name"] == "sales_order.get")["output_schema"]["properties"]
     assert "*" in get["subtotal"]["x-made-of"]

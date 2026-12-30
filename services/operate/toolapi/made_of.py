@@ -6,11 +6,14 @@ The generator writes `x-made-of` on every field of a record and of its rows (`so
 else, so a new total is marked without anybody thinking of it:
 - `[]`: somebody types it, or the platform sets it (id, version, state);
 - names: the fields of the same record or row in `computed.inputs`. A link among them stands for the linked record. A
-  record with rows has its tables among them always: the plan's inputs cannot name what is summed over the rows. Rows that
-  do not say what a line comes to (`says_amounts`) bring in the records they link to: the price stands there;
+  record with rows has its tables among them always: the plan's inputs cannot name what is summed over the rows;
 - `*`: code makes it and the plan does not say of what (`readOnly` alone, no inputs, a number that names no source a number
   can come from, such as what a customer owes, known by the customer's code, or a value that leads back to itself).
-A field without a mark counts as `*`."""
+A field without a mark counts as `*`.
+
+What code makes is hidden from whoever has anything hidden, unless the plan proves where it comes from (`_unproven`): every
+source is a field beside it, an amount of money has money among them, and the rows of a table count as proof only when they
+state their own price (`states_price`). A link proves nothing: code can read on from the linked record, wherever it leads."""
 from __future__ import annotations
 
 from .classify import tokens
@@ -29,7 +32,11 @@ _KEPT = frozenset({"id", "version", "selling_price"})
 _NOT_PRICED = frozenset({"vat_rate", "reorder_level", "total_stock"})
 _PAID = frozenset({"cost", "costs", "buy", "buying", "purchase", "purchasing", "valuation", "landed", "margin", "markup",
                    "price", "prices", "supplier", "suppliers", "vendor", "vendors"})
+# How a row states its own price: by exactly these names, both typed by a person (contracts/tool-api.md, `x-made-of`).
+PRICES = frozenset({"price", "unit_price", "cost", "unit_cost", "rate", "unit_rate"})
+QUANTITIES = frozenset({"quantity", "qty"})
 _ANY = ("", UNKNOWN)  # stands for: the plan hides some field from this person
+_SOME = ("", "")  # the same, or what the company pays for an item is kept from this person
 
 
 def sources(field: dict, entity: dict, tables) -> list:
@@ -60,23 +67,34 @@ def link_of(schema: dict) -> str | None:
     return schema.get("x-entity-ref") or (schema.get("items") or {}).get("x-entity-ref")
 
 
-def says_amounts(row: dict) -> bool:
-    """Do rows with these fields say what a line comes to: money that code makes, in any number of steps, of money somebody
-    types or of a link beside it? If not, a total over them takes its amounts from somewhere else."""
-    def marks(s: dict) -> list:
-        return s["x-made-of"] if isinstance(s.get("x-made-of"), list) else [UNKNOWN]
+def _marks(s: dict) -> list:
+    return s["x-made-of"] if isinstance(s.get("x-made-of"), list) else [UNKNOWN]
 
-    def money(s: dict) -> bool:
-        return "currency" in (s.get("properties") or ())
-    seen, todo = set(), [m for s in row.values() if money(s) for m in marks(s)]
-    while todo:
-        name = todo.pop()
-        if name in row and name not in seen:
-            seen.add(name)
-            if link_of(row[name]) or money(row[name]) and not marks(row[name]):
-                return True
-            todo += marks(row[name])
-    return False
+
+def _money(s: dict) -> bool:
+    return "currency" in (s.get("properties") or ())
+
+
+def _plain(s: dict) -> bool:
+    """Text, choices, dates and yes or no. Money, other numbers, links, files (all with a pattern or no text) and rows are not."""
+    return s.get("type") == "boolean" or s.get("type") == "string" and "pattern" not in s
+
+
+def _day(s: dict) -> bool:
+    return s.get("format") in ("date", "date-time")
+
+
+def states_price(row: dict) -> bool:
+    """Do rows with these fields prove what a line comes to: money that code makes of a price and a quantity that a person
+    types in the row (`PRICES`, `QUANTITIES`), in any number of steps? What names anything unknown, or itself, proves nothing."""
+    typed = {n: {n} for n, s in row.items() if _marks(s) == []}  # name -> the typed fields it is made of
+    more = True
+    while more:
+        more = {n: set().union(*(typed[m] for m in _marks(s))) for n, s in row.items()
+                if n not in typed and set(_marks(s)) <= set(typed)}
+        typed.update(more)
+    return any(_money(row[n]) and of & QUANTITIES and any(_money(row[p]) for p in of & PRICES)
+               for n, of in typed.items())
 
 
 def record_of(tool: dict) -> dict:
@@ -98,18 +116,18 @@ def rules(tool: dict, held, rule: str = "hidden_by_role") -> set:
 
 
 def paid(fields: dict) -> set:
-    """Fields of a shared record that could tell what the company pays, or whom. Plain are text, choices, dates and yes or
-    no; money, other numbers, links, files (all with a pattern or no text at all) and rows are not."""
+    """Fields of a shared record that could tell what the company pays, or whom: all that are not plain, and by name."""
     def plain(f: str, s: dict) -> bool:
-        return s.get("type") == "boolean" or s.get("type") == "string" and ("pattern" not in s or f in _NOT_PRICED)
+        return _plain(s) or f in _NOT_PRICED and s.get("type") == "string"
     return {f for f, s in fields.items() if f not in _KEPT and (not plain(f, s) or set(tokens(f)) & _PAID)}
 
 
 class Hidden:
     """The plan as one graph. A node is a field, `(record, "total")` or `(record, "lines.price")`, and beside the fields
     `(record, "")`: something in this record is hidden; `(record, ".")`: a link to it tells something hidden;
-    `(record, "lines.")`: something in these rows is hidden. `feeds` leads from a node to all that is hidden with it, so
-    one walk from what the rules hide finds everything, in any number of steps and through rings."""
+    `(record, "lines.")`: something in these rows is hidden. `feeds` leads from a node to all that is made of it, `alike` to
+    the fields of rows that repeat it by name, `unsaid` to what may be made of anything. One walk from what the rules hide
+    finds everything, in any number of steps and through rings."""
 
     def __init__(self, tools, tool: dict | None = None):
         """`tools`: all definitions of the plan. `tool`: the one definition a caller knows, for a record that has no `get`
@@ -123,7 +141,7 @@ class Hidden:
         if tool is not None:
             self.records.setdefault(tool["entity"], tool)
         self.fields = {e: record_of(t) for e, t in self.records.items()}
-        self.feeds, self.unsaid, self.rows, self.marked = {}, {}, [], {}
+        self.feeds, self.unsaid, self.alike, self.rows, self.marked, self.leads = {}, {_ANY: [_SOME]}, {}, [], {}, {}
         for entity, fields in self.fields.items():
             self.feeds.setdefault((entity, ""), []).append((entity, "."))
             self._add(entity, "", entity, fields)
@@ -132,10 +150,30 @@ class Hidden:
                     self._add(entity, f"{name}.", s.get("x-rows-of"), rows_of(s))
                     self.rows.append((entity, f"{name}.", s.get("x-rows-of"), rows_of(s)))
 
+    def _links(self, entity: str) -> set:
+        """The records that this one leads to by a link of its own or of its rows."""
+        if entity not in self.leads:
+            fields = list(self.fields.get(entity, {}).values())
+            rows = [s for f in fields for s in (rows_of(f) or {}).values()]
+            self.leads[entity] = {*map(link_of, fields + rows)} - {None}
+        return self.leads[entity]
+
+    def reach(self, starts) -> set:
+        """These records and all that links lead to from them, in any number of steps."""
+        seen, todo = set(), [e for e in starts if isinstance(e, str)]
+        while todo:
+            entity = todo.pop()
+            if entity not in seen:
+                seen.add(entity)
+                todo += self._links(entity)
+        return seen
+
     def _add(self, entity: str, at: str, made_of, fields: dict) -> None:
         def feed(source, node) -> None:
             self.feeds.setdefault(source, []).append(node)
 
+        near = [(of, f, f.rpartition(".")[2]) for of in (self.reach({made_of, *map(link_of, fields.values())}) if at else ())
+                for f in self._names(of)]
         for name, s in fields.items():
             me = (entity, at + name)
             feed(me, (entity, ""))
@@ -143,37 +181,51 @@ class Hidden:
                 if not isinstance(made_of, str) or not made_of:  # rows of nobody knows what
                     self._unsaid(entity, me)
                 feed(me, (entity, at))
-                for of in {made_of, *map(link_of, fields.values())}:
-                    if name in self.fields.get(of, ()):  # hidden there, hidden in rows made of it or linked to it
-                        feed((of, name), me)
+                for of, there, last in near:  # hidden there, hidden in rows made of it or that lead to it
+                    if last == name and (of, there) != me:
+                        self.alike.setdefault((of, there), []).append(me)
             if rows_of(s) is not None:
                 continue
-            marks = s.get("x-made-of")
-            self.marked[me] = marks = marks if isinstance(marks, list) else [UNKNOWN]
+            self.marked[me] = marks = _marks(s)
             known = made_of in SHARED and name in _NOT_PRICED
             for source in marks:
-                if source not in fields:  # `*`, or a name that is not there
-                    if not known:
-                        self._unsaid(entity, me)
-                elif rows_of(fields[source]) is None:
+                if source in fields and rows_of(fields[source]) is None:
                     feed((entity, at + source), me)
                     to = link_of(fields[source])
-                    if to is not None:
-                        feed((to, "."), me)
-                    if to is not None and to not in self.fields:  # no tool reads it: what it holds is not known here
-                        self._unsaid(entity, me)
-                elif not known:
+                    for of in () if to is None else {to} if _day(s) else self.reach({to}):  # a day holds no amount to read on for
+                        feed((of, "."), me)
+                elif source in fields and not known:
                     feed((entity, source), me)
                     feed((entity, f"{source}."), me)
-                    rows = rows_of(fields[source])
-                    whole = s.get("format") in ("date", "date-time") or says_amounts(rows)  # a day holds no amount
-                    for to in set() if whole else {*map(link_of, rows.values())} - {None}:
-                        feed((to, ""), me)  # the plan cannot name this link, so what this person has hidden there decides
-                        if to not in self.fields:
-                            self._unsaid(entity, me)
+            if self._unproven(s, fields, known):
+                self.unsaid.setdefault(_SOME, []).append(me)
+            elif not known and any(m not in fields for m in marks):
+                self._unsaid(entity, me)
+
+    def _names(self, entity: str) -> list:
+        """The fields of this record and of its rows (`lines.rate`)."""
+        return [n for f, s in self.fields.get(entity, {}).items() for n in [f, *(f"{f}.{r}" for r in rows_of(s) or ())]]
+
+    @staticmethod
+    def _unproven(s: dict, fields: dict, known: bool) -> bool:
+        """May this value tell an amount that the plan does not show the origin of? Then it is hidden from whoever has anything
+        hidden. A day holds no amount. `known`: one of the item's own numbers (`_NOT_PRICED`)."""
+        marks = _marks(s)
+        beside = [fields[m] for m in marks if m in fields]
+        if not marks or _day(s):
+            return False
+        if any(map(link_of, beside)):
+            return True
+        if known:
+            return False
+        rows = [r for r in map(rows_of, beside) if r is not None and not all(map(_plain, r.values()))]  # plain rows hold no amount
+        if not all(map(states_price, rows)):
+            return True
+        return not _plain(s) and (len(beside) < len(marks) or _money(s) and not rows and not any(map(_money, beside)))
 
     def _unsaid(self, entity: str, me: tuple) -> None:
-        """May be made of anything: hidden when the plan hides any field, or when anything in the same record is hidden."""
+        """A text, a choice or a day that the plan says nothing of: hidden when the plan hides any field, or when anything in
+        the same record is hidden."""
         self.unsaid.setdefault(_ANY, []).append(me)
         self.unsaid.setdefault((entity, ""), []).append(me)
 
@@ -209,7 +261,9 @@ class Hidden:
         gone = self._spread(start, set(), plan_hides=True)
         more = [(e, f) for e in narrow for f in paid(self.fields.get(e, {}))]
         more += [(e, at + f) for e, at, made_of, fields in self.rows if made_of in narrow for f in paid(fields)]
-        # what the company pays is kept back by us, not by the plan: it does not hide what the plan leaves unsaid elsewhere
+        # a shared record that something leads to and no tool reads: what of it is kept back is not known here, only that it is
+        more += [_SOME for e in narrow if e not in self.fields and any(e in self._links(x) for x in self.fields)]
+        # what the company pays is kept back by us, not by the plan: it hides every amount without a proof, and no text or day
         self._spread(more, gone, plan_hides=False)
         out = {e: set() for e in self.records}
         for e, name in gone:
@@ -225,9 +279,10 @@ class Hidden:
             if node not in gone:
                 gone.add(node)
                 todo += self.feeds.get(node, ())
+                todo += self.alike.get(node, ())
                 todo += self.unsaid.get(node, ())
-                if plan_hides and node[1] and not node[1].endswith("."):
-                    todo.append(_ANY)
+                if node[1] and not node[1].endswith(".") and node != _ANY:
+                    todo.append(_ANY if plan_hides else _SOME)
         return gone
 
     def rings(self) -> list:

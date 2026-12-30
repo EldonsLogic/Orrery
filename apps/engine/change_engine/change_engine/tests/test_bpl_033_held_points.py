@@ -90,6 +90,12 @@ class TestPoint1OneEngineFieldForTwoIds(_Built):
         self.assertEqual(self.blocked([full_step(1, "location.upsert", "/locations/wh_b",
                                                  {"id": "wh_b", "kind": "warehouse", "labels": {"en": "b"}}, 3)]), [])
         self.assertEqual(self.blocked([role_up(1, MGR)]), [])
+        # fix round 1 (L2 of review 6552261300): a step that names one of the pair the site holds still plans
+        label = full_step(1, "field.set_property", "/entities/customer/fields/secret_", {}, 6, parent="customer")
+        label["params"] = {"property": "/labels", "before": SECRET_["labels"], "after": {"en": "secret two"}}
+        back = {**label, "params": {"property": "/labels", "before": {"en": "secret two"}, "after": SECRET_["labels"]}}
+        inv = artifact([back], kind="inverse", base=revision(self.revision + 1), target=self.revision)
+        self.assertEqual([s["disposition"] for s in self.plan([label], inverse=inv)["steps"]], ["ok"])
 
     def test_role_and_state_names_stay_one_to_one(self) -> None:
         """A role or a workflow state is named on the engine by its id with the `bp-` prefix, so two ids never meet in one

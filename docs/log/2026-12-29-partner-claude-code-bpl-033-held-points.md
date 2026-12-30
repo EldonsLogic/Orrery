@@ -43,7 +43,7 @@ a record read. Simulated engine only; the bench case is written and has not run.
   rollback with such a leftover reports `applied` and leaves the added element live (as before; for the founders).
 - Not built, named: a first-time `field.add` of a ruled field is readable (empty) between the add and the role step; a
   forward applied before point 2 rolls back held on the engine only; an inverse that narrows passes; site settings are not judged in the inverse check; four inner checks of the
-  inverse walk have no test of their own (the result file names them).
+  inverse walk have no test of their own (fix round 1 of #1171 pins each; see its log).
 
 ## Tokens or cost
 Unknown.

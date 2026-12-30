@@ -414,6 +414,58 @@ def _prune_empty(doc: dict[str, Any]) -> None:
             del doc[key]
 
 
+class _RestoreConflict(Exception):
+    """H1 of Eldon's review of #1171 (GHSA-j384-g223-wfjp): a retained element that is put back (contract 5.6 restore
+    rule, `definition_conflict`). Raised by `_exec` before any write, so a plan refuses it and an execute that reached
+    it wrote nothing."""
+
+    code, details, side_effect_free = "plan_rejected", {"reasonCode": "definition_conflict"}, True
+
+
+_PART_LISTS = ("components", "locations", "entities", "roles", "workflows", "approvals", "reports")
+
+
+class _Part:
+    """One element of a site record (`ChangeEngineAdapter._part`): all that `_exec` without storage and `_wider` read of
+    it, and the engine's active workflow of each type of a workflow group (`_flow_slots`)."""
+
+    def __init__(self, config: dict[str, Any], retained: dict[str, Any], slots: dict[str, frozenset[Any]]):
+        self.config, self.retained, self._flow_slots_held = config, retained, slots
+
+
+def _flow_view(defn: dict[str, Any]) -> tuple[Any, dict[str, tuple[int, Any]]] | None:
+    """M1 (b) of review 6552261300 on #1171: what `FrappeBackend._deploy_workflow` writes of a workflow that decides who
+    may edit, submit, cancel or move a document: the first state (where a new document starts: the `initial` one, else
+    the first listed) and, per state, its `doc_status` (a `final` state submits, 1, unless it is named as a rejection and
+    a move from a state that is not final reaches it; every other state is a draft, 0) and its edit role (the first role
+    of the first move out of it; None for `System Manager`, which no Blueprint role is). None when a part cannot be read
+    the way the engine reads it: counted wider. A copy of that code (frappe_backend.py is another file of this lane);
+    `test_bpl_033_held_points_fix1.py` compares the two on the simulated engine's rows."""
+    from change_engine.guarded_apply.workflow_engine import TERMINAL_REJECT_STATE_NAMES
+
+    states, moves = defn.get("states") or [], defn.get("transitions") or []
+    if not (isinstance(states, list) and isinstance(moves, list)):
+        return None
+    if not all(isinstance(s, dict) and isinstance(s.get("id"), str) for s in states) or \
+            len({s["id"] for s in states}) != len(states):
+        return None
+    if not all(isinstance(t, dict) and all(isinstance(t.get(k), str) for k in ("id", "from", "to"))
+               and isinstance(t.get("allowedRoles"), list) and t["allowedRoles"]
+               and all(isinstance(r, str) for r in t["allowedRoles"]) for t in moves):
+        return None
+    ordered = sorted(states, key=lambda s: 0 if s.get("kind") == "initial" else 1)
+    kinds = {s["id"]: s.get("kind", "normal") for s in ordered}
+    out: dict[str, tuple[int, Any]] = {}
+    for s in ordered:
+        sid = s["id"]
+        status = 0
+        if s.get("kind", "normal") == "final":
+            came = any(t["to"] == sid and kinds.get(t["from"]) != "final" for t in moves)
+            status = 0 if sid.strip().lower() in TERMINAL_REJECT_STATE_NAMES and came else 1
+        out[sid] = (status, next((t["allowedRoles"][0] for t in moves if t["from"] == sid), None))
+    return (ordered[0]["id"] if ordered else None), out
+
+
 class ChangeEngineAdapter:
     """Real engine adapter backed by change_engine guarded_apply, an AdapterStore, and optional FrappeRuntimeBackend.
 
@@ -1349,11 +1401,13 @@ class ChangeEngineAdapter:
             if reason:
                 entry["reasonCode"] = reason
             steps.append(entry)
+        whole_refused = False
         if self.frappe_backend is not None and forward:
             self._refuse_aliases(site, artifact["steps"], steps, trial)
             self._refuse_column_aliases(site, artifact["steps"], steps, trial)
+            self._refuse_flow_pairs(site, artifact["steps"], steps, trial)
             self._refuse_unenforced(site, artifact["steps"], steps, trial)
-            self._refuse_loose_inverse(site, artifact, steps)
+            whole_refused = self._refuse_loose_inverse(site, artifact, steps)
         if unrollable and not unrollable_marked and steps and steps[0]["disposition"] in ("ok", "gated"):
             # no forward option step of that list to name: block the first step, so the forward never plans (fail closed)
             steps[0] = {**steps[0], "disposition": "blocked", "reasonCode": "definition_conflict"}
@@ -1370,7 +1424,7 @@ class ChangeEngineAdapter:
         kinds = {s["disposition"] for s in steps}
         verdict = (
             "rejected"
-            if kinds & {"blocked", "unsupported"}
+            if kinds & {"blocked", "unsupported"} or whole_refused
             else "needs_gate_approval"
             if "gated" in kinds
             else "auto_approved"
@@ -1544,7 +1598,7 @@ class ChangeEngineAdapter:
             if any(x not in held or y not in held for x in named[index] for y in by_type[entity_to_doctype(x)] - {x}):
                 steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
 
-    def _refuse_loose_inverse(self, site: SiteRecord, artifact: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+    def _refuse_loose_inverse(self, site: SiteRecord, artifact: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
         """Held point 2 of BPL-033: the stored inverse travels in the artifact and may be made or changed by hand; a
         rollback and a compensation run it without the forward refusals. So, on a forward run, it is judged here on
         copies of the record, before any write, when every step plans: what it leaves (a rollback: every inverse step in
@@ -1553,72 +1607,340 @@ class ChangeEngineAdapter:
         access the record before the forward did not (`_wider`), except what the forward itself gave at that point. A
         forward with such an inverse does not plan (`definition_conflict`, on the step whose undo widens, else the
         first). The artifact id is the hash of the whole artifact, inverse included, so a rollback runs only the inverse
-        judged here (contract 9.1). Where it ends, see `_ends_wider`."""
-        inverse = artifact.get("inverse")
-        if not (isinstance(inverse, dict) and isinstance(inverse.get("steps"), list) and inverse["steps"]):
-            return
-        if any(s["disposition"] not in ("ok", "gated") for s in steps):
-            return
-        bad = self._inverse_widens(site, artifact["steps"], inverse)
-        if bad is not None:
-            steps[bad] = {**steps[bad], "disposition": "blocked", "reasonCode": "definition_conflict"}
+        judged here (contract 9.1). Where it ends, see `_ends_wider`; how it is counted, see `_inverse_widens`.
 
-    def _inverse_widens(self, site: SiteRecord, fwd_steps: list[dict[str, Any]], inverse: dict[str, Any]) -> int | None:
-        """Index of the forward step to refuse, or None (also when the forward cannot run on a copy: the step checks
-        judge it). An inverse step that cannot run on the copy gives nothing (the run would stop there)."""
-        states, trial = [], copy.deepcopy(site)
-        try:
-            for step in fwd_steps:
-                self._exec(trial, step, persist_storage=False)
-                states.append(copy.deepcopy(trial))
-        except Exception:  # noqa: BLE001 - judged by the step checks, not here
-            return None
-        if not states:
-            return None
-        stop = copy.deepcopy(states[-1])
-        for step in inverse["steps"]:  # the rollback (its plan judges each step first, so one that cannot run stops it)
-            try:
-                self._exec(stop, step, persist_storage=False)
-            except Exception:  # noqa: BLE001
-                break
-            if self._wider(site, stop) & self._wider(states[-1], stop):
-                return 0
+        H2 of Eldon's review of #1171: an inverse with no steps is judged too (a rollback that runs nothing leaves what the
+        forward widened), and so is a forward with no stored inverse on a site that holds anything (no rollback, contract
+        5.7 `no_inverse`; its compensation undoes each step its own way, 5.6.2). True when the plan has no step to refuse
+        (an empty forward whose inverse would widen): the caller rejects the whole plan."""
+        inverse = artifact.get("inverse")
+        if any(s["disposition"] not in ("ok", "gated") for s in steps):
+            return False
+        if isinstance(inverse, dict) and inverse:
+            bad = self._inverse_widens(site, artifact["steps"], inverse) if isinstance(inverse.get("steps"), list) else 0
+        elif self._held(site):
+            bad = self._inverse_widens(site, artifact["steps"], None)
         else:
-            if self._ends_wider(site, states[-1], stop):
+            return False
+        if bad is None:
+            return False
+        if steps:
+            steps[bad] = {**steps[bad], "disposition": "blocked", "reasonCode": "definition_conflict"}
+            return False
+        return True
+
+    # Fix round 1 of #1171: the section a step's pointer must name, by the kind's first word (`_split`).
+    _PART_SECTIONS = {"component": "components", "location": "locations", "entity": "entities", "field": "entities",
+                      "relation": "entities", "option": "entities", "binding": "entities", "role": "roles",
+                      "workflow": "workflows", "approval": "approvals", "report": "reports"}
+    _ADDS = (".add", ".upsert", ".enable")
+    _FLOW_SLOT = "/workflows/@"  # `_wider` names the one workflow the engine keeps active on a type as this + the type
+
+    @staticmethod
+    def _step_readable(step: Any) -> bool:
+        """L1 of review 6552261300 on #1171: a step the check can read at all (kind and pointer names, params an object)."""
+        return (isinstance(step, dict) and isinstance(step.get("kind"), str) and isinstance(step.get("pointer"), str)
+                and isinstance(step.get("params"), dict))
+
+    def _inverse_widens(self, site: SiteRecord, fwd_steps: list[dict[str, Any]], inverse: dict[str, Any] | None) -> int | None:
+        """Index of the forward step to refuse, or None. An inverse step that cannot run on the copy gives nothing (the
+        run would stop there). A step the check cannot read or place (L1 of review 6552261300 on #1171: a list where a
+        name belongs, a pointer outside the section its kind names) is refused here, at plan, never left to a retry.
+
+        M2 of the same review: the judgement is that of walking whole copies of the record (the rollback, then the
+        compensation stopped after each step k, with every state on the way judged by `_wider`; the test file of fix round 1
+        keeps that walk and compares the two on random plans), but counted element by element. A step reads and changes
+        one element of the record only (`_split`: a location, role, report, approval or component by its id, a setting by
+        its document, a field or relation, an entity whose own definition or field list a step names, the workflows that
+        share an engine type), and `_wider` judges each element on its own. So each element runs on a copy of itself
+        alone (`_part`), each state of it is judged once and saved, and every walk reads what is saved, with the
+        conditions that span elements (`_ends_wider`, `_stops_wider`, a state that was wider before the walk touched it)
+        kept as counts. The copies and judgements grow with the number of steps, times the steps that touch one element.
+
+        With no stored inverse (None) there is no rollback (`no_inverse`) and each compensation undo is the step's own
+        (`_undo_for` without a counterpart). A rollback step refused by `_RestoreConflict` stops the rollback like any step
+        that cannot run: the rollback's own plan refuses it before any write."""
+        inv = inverse["steps"] if inverse is not None else []
+        if not all(self._step_readable(s) for s in [*fwd_steps, *inv]):
+            return 0
+        split = self._split(site, [*fwd_steps, *inv])
+        if split is None:
+            return 0
+        fkeys = [self._part_key(s, split) for s in fwd_steps]
+        ikeys = [self._part_key(s, split) for s in inv]
+        held = self._held(site)
+        at_site: dict[Any, _Part] = {}
+
+        def site_part(key: Any) -> _Part:
+            if key not in at_site:
+                at_site[key] = self._part(site, key, split)
+            return at_site[key]
+
+        def flags(key: Any, at: _Part, now: _Part) -> tuple[bool, bool, bool, bool]:
+            """(wider than the site and than `at` in one place, wider than the site where the site held it, wider than
+            the site, wider than `at`), for one element."""
+            ws = {p for p in self._wider(site_part(key), now) if self._judged_part(p, split) == key}
+            wa = {p for p in self._wider(at, now) if self._judged_part(p, split) == key}
+            return bool(ws & wa), bool(ws & held), bool(ws), bool(wa)
+
+        selfw: dict[Any, set[str]] = {}  # what the site gives beyond itself (a role with two grants on one entity)
+        for p in self._wider(site, site):
+            selfw.setdefault(self._judged_part(p, split), set()).add(p)
+
+        def site_flags(key: Any) -> tuple[bool, bool, bool, bool]:
+            ws = selfw.get(key, set())
+            return bool(ws), bool(ws & held), bool(ws), bool(ws)
+
+        chain: dict[Any, list[_Part]] = {}  # per element, the site's copy, then one copy after each of its forward steps
+        local: list[tuple[Any, int]] = []  # per forward step: its element, and its number among that element's steps
+        for step, key in zip(fwd_steps, fkeys):
+            states = chain.setdefault(key, [site_part(key)])
+            nxt = copy.deepcopy(states[-1])
+            try:
+                self._sim(nxt, step)
+            except Exception:  # noqa: BLE001 - not reached at plan (its trial ran these steps); refused if it is
                 return 0
-        for last, state in enumerate(states):  # a compensation of a run stopped after step `last`
-            at_stop, used = copy.deepcopy(state), set()
-            for index in range(last, -1, -1):
+            states.append(nxt)
+            local.append((key, len(states) - 1))
+        ends = {key: states[-1] for key, states in chain.items()}
+        universe = set(chain) | set(selfw)
+
+        def at_end(key: Any) -> _Part:
+            return ends[key] if key in ends else site_part(key)
+
+        start = {key: flags(key, ends[key], ends[key]) for key in chain}
+
+        def first(key: Any) -> tuple[bool, bool, bool, bool]:
+            return start[key] if key in start else site_flags(key)
+
+        # the rollback (its plan judges each step first, so one that cannot run stops it)
+        count = [sum(first(key)[i] for key in universe) for i in range(4)]
+        now: dict[Any, _Part] = {}
+        cur: dict[Any, tuple[bool, bool, bool, bool]] = {}
+        ran_all = inverse is not None
+        for step, key in zip(inv, ikeys):
+            if key not in now:
+                now[key] = copy.deepcopy(at_end(key))
+            try:
+                self._sim(now[key], step)
+            except Exception:  # noqa: BLE001 - a step the record cannot run (`_RestoreConflict` included): the
+                # rollback's own plan refuses it, nothing runs
+                ran_all = False
+                break
+            new, old = flags(key, at_end(key), now[key]), cur.get(key) or first(key)
+            cur[key] = new
+            count = [c + n - o for c, n, o in zip(count, new, old)]
+            if count[0]:
+                return 0
+        if ran_all and (count[1] or count[2] and count[3]):
+            return 0
+
+        # the compensations
+        fwd_by: dict[Any, list[dict[str, Any]]] = {}
+        inv_by: dict[Any, list[dict[str, Any]]] = {}
+        for step, key in zip(fwd_steps, fkeys):
+            fwd_by.setdefault(key, []).append(step)
+        for step, key in zip(inv, ikeys):
+            inv_by.setdefault(key, []).append(step)  # `_undo_for` matches a step's own pointer: its own element
+        walks: dict[tuple[Any, int], tuple[list[str], list[tuple[bool, bool, bool, bool]]]] = {}
+
+        def walk(key: Any, j: int) -> tuple[list[str], list[tuple[bool, bool, bool, bool]]]:
+            """The element's own compensation once its first j steps ran: per undo `ok`, `refuse` or `stop`, and the
+            flags of each state from the stop on (judged against that stop)."""
+            if (key, j) in walks:
+                return walks[(key, j)]
+            at = chain[key][j]
+            state, used = copy.deepcopy(at), set()
+            counterpart = {"steps": inv_by.get(key, [])} if inverse is not None else None
+            outs, pos = [], [flags(key, at, at)]
+            for t in range(j, 0, -1):
                 try:
-                    undo = self._undo_for({"step": fwd_steps[index], "before": _MISSING}, inverse, used)
-                except RuntimeError:  # no inverse step: the compensation stops there, recovery_required, as before;
-                    if self._stops_wider(site, at_stop, state):  # it may leave the forward's state, nothing wider
-                        return index
+                    undo = self._undo_for({"step": fwd_by[key][t - 1], "before": _MISSING}, counterpart, used)
+                except RuntimeError:  # no inverse step: the compensation stops there, recovery_required, as before
+                    outs.append("stop")
                     break
-                held = state.retained.get(undo["pointer"]) if undo["kind"].endswith((".add", ".upsert", ".enable")) else None
-                if held is not None:
-                    undo = {**undo, "params": {**(undo.get("params") or {}), "definition": copy.deepcopy(held["definition"])}}
+                put_aside = state.retained.get(undo["pointer"]) if undo["kind"].endswith(self._ADDS) else None
+                if put_aside is not None:
+                    undo = {**undo, "params": {**undo["params"], "definition": copy.deepcopy(put_aside["definition"])}}
                 try:
-                    self._exec(state, undo, persist_storage=False)
+                    self._sim(state, undo)
                 except Exception:  # noqa: BLE001 - not judged first: the engine may hold the undo already
-                    if undo["kind"].endswith((".add", ".upsert", ".enable", ".set_property")):
-                        return index  # one that can give: refused
-                    if self._stops_wider(site, at_stop, state):  # a removal that cannot run stops it there too
+                    # one that can give is refused; a removal that cannot run stops it there (or a report outside the
+                    # record, the legacy report's own undo)
+                    outs.append("refuse" if undo["kind"].endswith((*self._ADDS, ".set_property")) else "stop")
+                    break
+                pos.append(flags(key, at, state))
+                outs.append("refuse" if pos[-1][0] else "ok")
+                if pos[-1][0]:
+                    break
+            walks[(key, j)] = (outs, pos)
+            return outs, pos
+
+        step_no: dict[Any, int] = {}
+
+        def stop_flags(key: Any) -> tuple[bool, bool, bool, bool]:
+            j = step_no.get(key, 0)
+            return walk(key, j)[1][0] if j else site_flags(key)
+
+        def end_flags(key: Any) -> tuple[bool, ...]:
+            j = step_no.get(key, 0)
+            if not j:
+                return site_flags(key)
+            outs, pos = walk(key, j)
+            # an element whose own walk ends early ends every walk that reaches it earlier: never read then
+            return pos[-1] if len(outs) == j and outs[-1] == "ok" else (False, False, False, False)
+
+        at_stop = [sum(stop_flags(key)[i] for key in universe) for i in range(4)]
+        at_end_all = [sum(end_flags(key)[i] for key in universe) for i in range(4)]
+        for last, (key_l, number) in enumerate(local):
+            old_s, old_e = stop_flags(key_l), end_flags(key_l)
+            step_no[key_l] = number
+            at_stop = [c + n - o for c, n, o in zip(at_stop, stop_flags(key_l), old_s)]
+            at_end_all = [c + n - o for c, n, o in zip(at_end_all, end_flags(key_l), old_e)]
+            undone: dict[Any, int] = {}
+            still = at_stop[0]  # elements wider than the site and than the stop in one place, not yet touched
+            for index in range(last, -1, -1):
+                key, t = local[index]
+                outs, pos = walk(key, step_no[key])
+                out = outs[step_no[key] - t]
+                if out == "ok":
+                    if key not in undone:
+                        still -= stop_flags(key)[0]
+                    undone[key] = step_no[key] - t + 1
+                    if still:
                         return index
-                    break  # (a report outside the record, the legacy report's own undo)
-                if self._wider(site, state) & self._wider(at_stop, state):
+                    continue
+                if out == "refuse":
                     return index
+                # a stop: it may leave the forward's state, nothing wider than it while anything is wider than before
+                wider_site, wider_stop = at_stop[2], at_stop[3]
+                for k, done in undone.items():
+                    o, n = walk(k, step_no[k])[1][0], walk(k, step_no[k])[1][done]
+                    wider_site, wider_stop = wider_site + n[2] - o[2], wider_stop + n[3] - o[3]
+                if wider_site and wider_stop:
+                    return index
+                break
             else:
-                if self._ends_wider(site, at_stop, state):
+                if at_end_all[1] or at_end_all[2] and at_end_all[3]:
                     return last
         return None
+
+    def _split(self, site: SiteRecord, all_steps: list[dict[str, Any]]) -> tuple[set[str], Callable[[Any], Any]] | None:
+        """For `_part_key`: the entities kept whole (a step names the entity itself or a list of it, or the site holds
+        two of an id in it), and the workflow groups (ids and engine types linked by every definition the site or a step
+        holds; a group shares the engine's active workflow per type). None, refused, for a step the check cannot place:
+        a kind it does not know, a pointer outside the section its kind names, a setting under a section's name."""
+        cfg = site.config
+        if not isinstance(cfg.get("settings"), dict) or any(not isinstance(cfg.get(s), list) for s in _PART_LISTS):
+            return None
+        coarse: set[str] = set()
+        parent: dict[Any, Any] = {}
+
+        def find(x: Any) -> Any:
+            parent.setdefault(x, x)
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def link(wid: str, defn: Any) -> None:
+            find(("w", wid))
+            if isinstance(defn, dict):
+                parent[find(("w", wid))] = find(("t", self._flow_type(defn)))
+
+        seen: set[str] = set()
+        for e in cfg["entities"]:
+            key = _element_key(None, e)
+            if key is None:
+                continue
+            if key in seen:
+                coarse.add(key)
+            seen.add(key)
+            for part in ("fields", "relations"):
+                ids = [_element_key(part, x) for x in e.get(part)] if isinstance(e.get(part), list) else None
+                if part in e and (ids is None or len(ids) != len(set(ids))):
+                    coarse.add(key)
+        for e in cfg["workflows"]:
+            if _element_key(None, e) is not None:
+                link(_element_key(None, e), e)
+        for ptr, kept in site.retained.items():
+            sg = _segs(ptr) if isinstance(ptr, str) else []
+            if len(sg) >= 2 and sg[0] == "entities" and (len(sg) < 4 or sg[2] not in ("fields", "relations")):
+                coarse.add(sg[1])
+            if len(sg) == 2 and sg[0] == "workflows" and isinstance(kept, dict):
+                link(sg[1], kept.get("definition"))
+        for step in all_steps:
+            kind, sg = step["kind"], _segs(step["pointer"])
+            if kind not in STEP_KINDS:
+                return None
+            if kind == "settings.set":
+                if not sg or sg[0] in _PART_LISTS:
+                    return None
+                continue
+            if len(sg) < 2 or sg[0] != self._PART_SECTIONS.get(kind.split(".")[0]):
+                return None
+            if sg[0] == "entities" and (len(sg) < 4 or sg[2] not in ("fields", "relations")):
+                coarse.add(sg[1])
+            if sg[0] == "workflows":
+                if len(sg) != 2 or kind not in ("workflow.upsert", "workflow.disable"):
+                    return None
+                link(sg[1], step["params"].get("definition"))
+        return coarse, find
+
+    def _part_key(self, step: dict[str, Any], split: tuple[set[str], Callable[[Any], Any]]) -> Any:
+        sg = _segs(step["pointer"])
+        return ("settings", sg[0]) if step["kind"] == "settings.set" else self._pointer_part(sg, split)
+
+    @staticmethod
+    def _pointer_part(sg: list[str], split: tuple[set[str], Callable[[Any], Any]]) -> Any:
+        coarse, find = split
+        if sg[0] == "workflows":
+            return "workflows", find(("w", sg[1]))
+        if sg[0] != "entities" or sg[1] in coarse:
+            return sg[0], sg[1]
+        if len(sg) >= 4 and sg[2] in ("fields", "relations"):
+            return "entities", sg[1], sg[2], sg[3]
+        return "entities", sg[1], ""  # the rest of a split entity: no step names it
+
+    def _judged_part(self, pointer: str, split: tuple[set[str], Callable[[Any], Any]]) -> Any:
+        """The element of a pointer `_wider` names (a workflow type's slot belongs to that type's group)."""
+        if pointer.startswith(self._FLOW_SLOT):
+            return "workflows", split[1](("t", pointer[len(self._FLOW_SLOT):]))
+        return self._pointer_part(_segs(pointer), split)
+
+    def _part(self, site: SiteRecord, key: Any, split: tuple[set[str], Callable[[Any], Any]]) -> _Part:
+        """A copy of one element of the site (`_split`): its entries, in order, the put-aside entries under it and, for a
+        workflow group, the engine's active workflow of each of its types."""
+        cfg: dict[str, Any] = {"settings": {}, **{s: [] for s in _PART_LISTS}}
+        slots: dict[str, frozenset[Any]] = {}
+        if key[0] == "settings":
+            if key[1] in site.config["settings"]:
+                cfg["settings"][key[1]] = copy.deepcopy(site.config["settings"][key[1]])
+            return _Part(cfg, {}, slots)
+        section = key[0]
+        for e in site.config[section]:
+            name = _element_key(None, e)
+            if name is None or self._pointer_part([section, name], split)[:2] != key[:2]:
+                continue
+            if len(key) == 4:  # one field or relation of an entity split by field
+                part = key[2]
+                e = {k: (v if k not in ("fields", "relations") else
+                         [x for x in v if _element_key(k, x) == key[3]] if k == part else [])
+                     for k, v in e.items()}
+            cfg[section].append(copy.deepcopy(e))
+        if section == "workflows":
+            slots = {d: ids for d, ids in self._flow_slots(site).items() if split[1](("t", d)) == key[1]}
+        retained = {p: copy.deepcopy(h) for p, h in site.retained.items()
+                    if isinstance(p, str) and len(_segs(p)) >= 2 and _segs(p)[0] == section
+                    and self._pointer_part(_segs(p), split) == key}
+        return _Part(cfg, retained, slots)
 
     def _ends_wider(self, site: SiteRecord, stopped: SiteRecord, end: SiteRecord) -> bool:
         """Where a whole undo ends (a rollback, or a compensation that undid every step): nothing that was there before
         the forward may be left wider, and what the forward only added may stay (a missing or wrong inverse step,
         contract 5.6) only if nothing is then wider than the state the undo started from."""
         left = self._wider(site, end)
-        return bool(left & set(self._live(site)) or (left and self._wider(stopped, end)))
+        return bool(left & self._held(site) or (left and self._wider(stopped, end)))
 
     def _stops_wider(self, site: SiteRecord, stopped: SiteRecord, end: SiteRecord) -> bool:
         """Where a compensation stops early (`recovery_required`): it may leave the forward's own state, but, while
@@ -1626,51 +1948,101 @@ class ChangeEngineAdapter:
         return bool(self._wider(site, end) and self._wider(stopped, end))
 
     @staticmethod
-    def _live(rec: SiteRecord) -> dict[str, dict[str, Any]]:
+    def _live(rec: Any) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
         for section in ("locations", "entities", "roles", "workflows", "approvals", "reports"):
-            for e in rec.config.get(section) or []:
+            items = rec.config.get(section)
+            for e in items if isinstance(items, list) else []:
                 if isinstance(e, dict) and isinstance(e.get("id"), str):
                     out[f"/{section}/{e['id']}"] = e
                     for part in ("fields", "relations") if section == "entities" else ():
-                        out |= {f"/entities/{e['id']}/{part}/{x['id']}": x for x in e.get(part) or []
-                                if isinstance(x, dict) and isinstance(x.get("id"), str)}
+                        xs = e.get(part)
+                        out |= {f"/entities/{e['id']}/{part}/{x['id']}": x for x in xs if isinstance(x, dict)
+                                and isinstance(x.get("id"), str)} if isinstance(xs, list) else {}
         return out
 
-    def _wider(self, base: SiteRecord, left: SiteRecord) -> set[str]:
+    def _held(self, site: Any) -> set[str]:
+        """What the record before the forward holds: its live elements, and each type the engine keeps a workflow on."""
+        return set(self._live(site)) | {self._FLOW_SLOT + d for d, ids in self._flow_slots(site).items() if None not in ids}
+
+    @staticmethod
+    def _flow_type(defn: dict[str, Any]) -> str:
+        """The engine type a workflow definition deploys on, named as `_deploy_workflow` names it."""
+        return entity_to_doctype(str(defn.get("entity") or "sales_order"))
+
+    @classmethod
+    def _flow_slots(cls, rec: Any) -> dict[str, frozenset[Any]]:
+        """M1 (a) of review 6552261300 on #1171: per engine type, the ids of the workflows that may be the one active
+        there (None: maybe none). The record alone: each live workflow on its type (two live on one type: either). After
+        `_sim`, what it saved beside the copy."""
+        kept = getattr(rec, "_flow_slots_held", None)
+        if kept is not None:
+            return kept
+        out: dict[str, frozenset[Any]] = {}
+        for ptr, node in cls._live(rec).items():
+            if ptr.startswith("/workflows/"):
+                kind = cls._flow_type(node)
+                out[kind] = out.get(kind, frozenset()) | {ptr[len("/workflows/"):]}
+        return out
+
+    def _sim(self, rec: Any, step: dict[str, Any]) -> None:
+        """`_exec` on a copy (no engine, no storage), with the engine's one active workflow per type kept beside it:
+        `_deploy_workflow` switches off the workflow active on the type it deploys to (`execute_workflow_deployment`,
+        step 7) and takes it off the type it left, and `workflow.disable` switches its own off and no other on."""
+        slots = dict(self._flow_slots(rec))
+        self._exec(rec, step, persist_storage=False)
+        if step["kind"] in ("workflow.upsert", "workflow.disable"):
+            wid = _segs(step["pointer"])[-1]
+            slots = {d: (ids - {wid}) | {None} if wid in ids else ids for d, ids in slots.items()}
+            node = self._live(rec).get("/workflows/" + wid) if step["kind"] == "workflow.upsert" else None
+            if node is not None:
+                slots[self._flow_type(node)] = frozenset({wid})
+        rec._flow_slots_held = slots
+
+    def _wider(self, base: Any, left: Any) -> set[str]:
         """Held point 2: the pointers where `left` gives access `base` does not: an element live in `left` and not in
         `base` (a restore, or a new one); a role whose scope reaches further, with a grant or an action `base` did not
         give, a hidden or read-only field `base` held that it drops, or any other change but its labels; a field whose
         `visibleToRoles` names a role `base` did not, or is gone, or that is no longer read-only; a workflow with a move
-        or a role on a move `base` did not allow, or a state that no longer locks editing; a report with more readers or
-        columns, or any other change but its labels; an approval changed; a workflow or an approval `base` held and
-        `left` does not (a guard gone; one that comes is none). A narrower one is no widening. Anything that
-        cannot be read so counts as wider (fail closed)."""
+        or a role on a move `base` did not allow, or a state that no longer locks editing, or that the engine would write
+        otherwise (`_flow_view`: the first state, a state's `doc_status` or its edit role, a state gone); a report with
+        more readers or columns, or any other change but its labels; an approval changed; a workflow or an approval
+        `base` held and `left` does not (a guard gone; one that comes is none); an engine type whose active workflow is
+        gone or replaced by another (`_flow_slots`, the pointer `_FLOW_SLOT` + type). A narrower one is no widening.
+        Anything that cannot be read so (a list or another value where a name belongs) counts as wider (fail closed),
+        by type checks, never by catching an error (L1 of review 6552261300)."""
         from change_engine.adapter.frappe_backend import _REACH
 
+        def names(v: Any) -> set[str] | None:
+            return set(v) if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
+
         def reach(r: dict[str, Any]) -> int:
-            return _REACH.get(r["scope"].get("type") if isinstance(r.get("scope"), dict) else None, 0)
+            kind = r["scope"].get("type") if isinstance(r.get("scope"), dict) else None
+            return _REACH.get(kind, 0) if isinstance(kind, str) else 0
 
         def role_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:
+            if isinstance(a.get("scope"), dict) and not isinstance(a["scope"].get("type", ""), str):
+                return True  # a scope that is not named: unreadable
             if any(a.get(k) != b.get(k) for k in set(a) | set(b) if k not in ("labels", "permissions", "scope")):
                 return True
             if reach(a) > reach(b) or (reach(a) == reach(b) > 0 and a.get("scope") != b.get("scope")):
                 return True
             if not (isinstance(a.get("permissions"), list) and isinstance(b.get("permissions"), list)):
                 return a.get("permissions") != b.get("permissions")
-            given = {p.get("entity"): p for p in b["permissions"] if isinstance(p, dict)}
+            given = {p["entity"]: p for p in b["permissions"] if isinstance(p, dict) and isinstance(p.get("entity"), str)}
             for p in a["permissions"]:
-                q = given.get(p.get("entity")) if isinstance(p, dict) else None
+                q = given.get(p["entity"]) if isinstance(p, dict) and isinstance(p.get("entity"), str) else None
                 if q is None:
                     return True
-                lists = {k: [set(x.get(k)) if isinstance(x.get(k), list) else None for x in (p, q)]
-                         for k in ("actions", "hiddenFields", "readOnlyFields")}
+                lists = {k: [names(x.get(k)) for x in (p, q)] for k in ("actions", "hiddenFields", "readOnlyFields")}
                 if any(k not in lists and p.get(k) != q.get(k) for k in set(p) | set(q)) or None in lists["actions"] \
                         or not lists["actions"][0] <= lists["actions"][1]:
                     return True
                 for k in ("hiddenFields", "readOnlyFields"):
-                    mine, theirs = (x if x is not None else set() for x in lists[k])
-                    if not theirs <= mine:
+                    mine, theirs = lists[k]
+                    if (mine is None and p.get(k) is not None) or (theirs is None and q.get(k) is not None):
+                        return True  # a hide that is not a list of names: the engine withholds or refuses it
+                    if not (theirs or set()) <= (mine or set()):
                         return True
             return False
 
@@ -1689,24 +2061,32 @@ class ChangeEngineAdapter:
         def flow_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:  # a move, or a role on one, `b` did not allow
             if a.get("entity") != b.get("entity"):
                 return True
-            moves = {t.get("id"): t for t in b.get("transitions") or [] if isinstance(t, dict)}
-            locks = {st.get("id") for st in b.get("states") or [] if isinstance(st, dict) and st.get("locksEditing") is True}
-            if any(isinstance(st, dict) and st.get("id") in locks and st.get("locksEditing") is not True
-                   for st in a.get("states") or []):
+            vb, va = _flow_view(b), _flow_view(a)
+            if va is None or vb is None or va[0] != vb[0]:
+                return True
+            for sid, (status, editor) in vb[1].items():  # M1 (b): `doc_status` and the edit role, as the engine writes them
+                was = va[1].get(sid)
+                if was is None or was[0] != status or (was[1] is not None and was[1] != editor):
+                    return True
+            moves = {t["id"]: t for t in b.get("transitions") or []}
+            locks = {st["id"] for st in b.get("states") or [] if st.get("locksEditing") is True}
+            if any(st["id"] in locks and st.get("locksEditing") is not True for st in a.get("states") or []):
                 return True
             for t in a.get("transitions") or []:
-                was = moves.get(t.get("id")) if isinstance(t, dict) else None
+                was = moves.get(t["id"])
                 if was is None or any(t.get(k) != was.get(k) for k in set(t) | set(was)
                                       if k not in ("actionLabels", "allowedRoles")) \
-                        or not (isinstance(t.get("allowedRoles"), list) and t["allowedRoles"]
-                                and subset(t["allowedRoles"], was.get("allowedRoles") or [None])):
+                        or not subset(t["allowedRoles"], was.get("allowedRoles") or [None]):
                     return True
             return False
 
         def report_wider(b: dict[str, Any], a: dict[str, Any]) -> bool:  # more readers or more columns than `b`
+            mine, theirs = a.get("metrics") or [], b.get("metrics") or []
+            if not isinstance(mine, list):
+                return True
             return any(a.get(k) != b.get(k) for k in set(a) | set(b) if k not in ("labels", "visibleToRoles", "metrics")) \
                 or not subset(a.get("visibleToRoles"), b.get("visibleToRoles")) \
-                or not {str(m) for m in a.get("metrics") or []} <= {str(m) for m in b.get("metrics") or []}
+                or not {str(m) for m in mine} <= {str(m) for m in (theirs if isinstance(theirs, list) else [])}
 
         held, now, out = self._live(base), self._live(left), set()
         out |= {p for p in held if p not in now and p.split("/")[1] in ("workflows", "approvals")}  # a guard gone
@@ -1724,7 +2104,40 @@ class ChangeEngineAdapter:
                 out.add(ptr)
             elif section == "approvals" and any(node.get(k) != was.get(k) for k in set(node) | set(was) if k != "labels"):
                 out.add(ptr)
+        none = frozenset({None})
+        b_slots, a_slots = self._flow_slots(base), self._flow_slots(left)
+        for kind in b_slots.keys() | a_slots.keys():  # M1 (a): the one workflow the engine keeps active on a type
+            was, got = b_slots.get(kind) or none, a_slots.get(kind) or none
+            if (None in got and None not in was) or (was - none and any(w is not None and w not in was for w in got)):
+                out.add(self._FLOW_SLOT + kind)
         return out
+
+    def _refuse_flow_pairs(self, site: SiteRecord, art_steps: list[dict[str, Any]], steps: list[dict[str, Any]],
+                           trial: SiteRecord | None) -> None:
+        """M1 (a) of review 6552261300 on #1171: the engine keeps one active workflow per type (`_deploy_workflow` switches
+        off the one active there before), while the record keeps every workflow it holds. A plan that ends with two live
+        workflows on one engine type is refused at plan (`definition_conflict`, on each step that upserts one of them):
+        the record would name a guard the engine has switched off. A pair the site already holds is not refused here (an
+        older site is never stuck on it; `_flow_slots` then counts either one as maybe active)."""
+        if trial is None:
+            return
+
+        def by_type(rec: SiteRecord) -> dict[str, set[str]]:
+            out: dict[str, set[str]] = {}
+            for ptr, node in self._live(rec).items():
+                if ptr.startswith("/workflows/"):
+                    out.setdefault(self._flow_type(node), set()).add(ptr[len("/workflows/"):])
+            return out
+
+        before = by_type(site)
+        for kind, ids in by_type(trial).items():
+            if len(ids) < 2 or ids <= before.get(kind, set()):
+                continue
+            for index, step in enumerate(art_steps):
+                sg = _segs(step["pointer"]) if isinstance(step.get("pointer"), str) else []
+                if step.get("kind") == "workflow.upsert" and len(sg) == 2 and sg[1] in ids \
+                        and steps[index]["disposition"] in ("ok", "gated"):
+                    steps[index] = {**steps[index], "disposition": "blocked", "reasonCode": "definition_conflict"}
 
     @staticmethod
     def _column_members(rec: SiteRecord | None) -> set[tuple[str, str, str]]:
@@ -2293,6 +2706,11 @@ class ChangeEngineAdapter:
     ) -> None:
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         segs = _segs(pointer)
+        kept = site.retained.get(pointer) if kind.endswith((".add", ".upsert", ".enable")) else None
+        if kept is not None and kept["definition"] != params.get("definition"):
+            # H1 of Eldon's review of #1171 (GHSA-j384-g223-wfjp): a retained element that is put back (contract 5.6
+            # restore rule), before any write; the plan's trial runs this code.
+            raise _RestoreConflict()
         if persist_storage and self.frappe_backend is not None:
             # Execute the engine backend BEFORE mutating site.config/site.retained so a failed
             # step never mutates or aliases in-memory state. Partial engine effects are handled
@@ -2603,7 +3021,9 @@ class ChangeEngineAdapter:
             reject(exc.code)
         result = self._evaluate(site, artifact, forward=operation == "apply")
         if result["verdict"] == "rejected":
-            bad = next(s for s in result["steps"] if s["disposition"] in ("blocked", "unsupported"))
+            bad = next((s for s in result["steps"] if s["disposition"] in ("blocked", "unsupported")), None)
+            if bad is None:  # H2 of Eldon's review of #1171: an empty forward whose inverse would widen
+                reject("plan_rejected", {"reasonCode": "definition_conflict"})
             if bad.get("reasonCode") == "unsupported_step_kind" and operation == "apply":
                 reject("unsupported_step_kind", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})
             reject("plan_rejected", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})

@@ -500,6 +500,10 @@ rule, R a role that reads its type, H a field with no rule.
 | `field.set_property /visibleToRoles` | refused at plan: this backend does not write it |
 | `field.add` F_ (or a reference of id F) beside F on one type, live or put aside | refused at plan, `definition_conflict` (held point 1) |
 | any step, with a stored inverse that would leave R wider than before (a rollback or a compensation) | the forward is refused at plan, `definition_conflict` (held point 2) |
+| an inverse with no steps after a forward that widens R; a forward with no steps whose inverse widens R | refused at plan / the plan is rejected (H2 of Eldon's review of #1171) |
+| a retained element that is put back (H1 of Eldon's review of #1171, GHSA-j384-g223-wfjp) | refused before any write, `definition_conflict` (contract 5.6 restore rule) |
+| a second workflow live on a type that holds one, in the plan's end state or in an inverse | refused at plan, `definition_conflict` (M1 of review 6552261300) |
+| a workflow replaced by one of another id on the same type in one plan (the compiler's swap: upsert, then disable) | refused at plan: replace it in two plans. The engine switches the old one off when the new one is written, and a compensation could not switch it back (M1 (a)) |
 
 **What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
 - Closed on the engine (round 2 of the fix of Medium 1 of #1128): a rollback and a compensation are not judged at plan,
@@ -513,16 +517,31 @@ rule, R a role that reads its type, H a field with no rule.
   grant, action or flag it did not have, or a hidden or read-only field dropped; a field rule that names more roles or is
   gone; a workflow with a move or a role on a move it did not allow, or a state that no longer locks editing; a
   report with more readers or columns; an approval changed; a workflow or approval gone counts as a guard gone, a new one
-  as no widening; site settings are not judged). Where a whole undo ends (a rollback, or a compensation that undid every
+  as no widening). A workflow is judged on what the engine writes of it (`_flow_view`: the first state, each state's
+  `doc_status` and its edit role, a state gone), and on the one workflow the engine keeps active on a type
+  (`_deploy_workflow` switches off the one active there before): a type left with none, or with another one, is wider
+  (fix round 1 of #1171, M1). Site settings are not judged, and that includes the compliance settings: an inverse may
+  set the compliance country, VAT registration or e-invoicing under a rollback approval alone (Low 3 of Eldon's review
+  of #1171; a rollback of settings stays the founders' call). An inverse with no steps is judged as a rollback that runs
+  nothing, and a forward with no steps whose inverse would widen is rejected whole (H2 of that review); only a first
+  build may carry no inverse, and on a site that holds anything a missing one is judged as a compensation. The check
+  runs element by element (M2): each element's states are copied and judged only for the steps that name it: a step
+  runs three times on a copy (forward, rollback, its compensation) with about eight judgements, counted in the tests;
+  on the simulated engine 500 steps take about 0.4 s (before: about 111 s), and a seeded comparison with the full walk
+  on whole copies of the record keeps the two equal. Where a whole undo ends (a rollback, or a compensation that undid every
   step), nothing that was there before the forward may be left wider, and what the forward only added may be left (a
   missing or wrong inverse step; contract 5.6) only if nothing is then wider than the state the undo started from
   (`_ends_wider`). Where a compensation stops early (no undo step, or a removal that cannot run), it may leave the
   forward's own state but nothing wider than it (`_stops_wider`). A leftover within these limits is not refused: a
   compensation ends `recovery_required`, while a rollback reports `applied` and leaves the added element live (as before
-  this check). Else the forward does not plan (`definition_conflict`). The artifact id
+  this check; that element can be a role with every right, such as an admin role: Low 4 of Eldon's review, a question
+  for the founders). Else the forward does not plan (`definition_conflict`). The artifact id
   is the hash of the whole artifact, inverse included, so a rollback runs only the inverse judged at its apply. Not
   covered: a forward applied before this check (its rollback is held on the engine only, as above); an inverse that
   narrows passes (a narrower record is no widening, and the compensation's own record check still fails it closed).
+- Closed (H1 of Eldon's review of #1171, GHSA-j384-g223-wfjp): a retained element that is put back. After every step
+  the record and the engine hold one definition of an element: the contract 5.6 restore rule (`definition_conflict`)
+  holds before any write (`_exec`), for every kind, at the plan of a forward and of a rollback.
 - Closed (N4 of #1118): a quarantined field with a rule keeps its column on the engine, so every role written to the
   engine (forward, readiness, rollback, compensation) is given the hide of each such field on its type that its rule does
   not list it for (`_engine_role_step`), also once the Blueprint drops the hide with the field (the validator asks it to,
@@ -610,7 +629,9 @@ rule, R a role that reads its type, H a field with no rule.
   engine stores in one field (`secret` and `secret_` are one `custom_secret`; a field and a relation of one id; a field
   and the contract's native field it maps to) are refused at plan (`definition_conflict`, `_refuse_column_aliases`), on
   the same terms as the types below: live or put aside on the site, in the artifact's end state, or named by its steps;
-  a pair the site already holds both of is not refused. Roles, workflow states, reports and workflows need no such check:
+  a pair the site already holds both of is not refused, except inside an entity put aside: its fields are not counted
+  as held, so an older site whose type holds such a pair cannot restore that entity (`definition_conflict`; fails
+  closed, Low 1 of Eldon's review of #1171). Roles, workflow states, reports and workflows need no such check:
   each is named on the engine by its own id (a role or a state with the `bp-` prefix), so two ids never share a name.
 - Closed (N1 of #1118): two Blueprint ids that the engine names as one type (`widget` and `widget_`) are refused at plan
   (`definition_conflict`), on any step that names one of them (pointer, a grant, a report's or workflow's entity, a

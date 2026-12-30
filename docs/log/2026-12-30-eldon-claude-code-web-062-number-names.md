@@ -54,6 +54,12 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 - Checks: new tests first, 93 of 105 red on the code before this round; 30 parts taken out one at a time, each red. `services/studio/tests` 8,321 passed (one timing test in `test_worker.py` failed twice while the Mac was overloaded, then the file passed alone, 20 of 20); `services/discovery` (five folders) 3,853 passed, 5 expected failures. Old and new code over 72,678 replies: nothing different is sent to the AI, nothing is stored without a yes, no VAT number is newly listed.
 - Not covered: approval amounts for expenses, payments and invoices, which the interview has no question for; without an AI a sentence about another question is still answered with "I could not read that answer".
 
+## Joined with main
+- #1174 is merged, so `main` (e17404da6) was merged into this branch. No conflicts; in these two services `main` had changed two studio test files only.
+- On the joined tree: `services/studio/tests` 8,322 passed (`test_worker.py` too, 20 of 20); `services/discovery` (five folders) 3,853 passed, 5 expected failures. Docs, hygiene, secrets, plan, trail, lanes and contracts: OK.
+- The steps in the pull request to view the change were walked through the chat's code, with a stand-in AI and without one: 90,000 is in the plan at the end.
+- The installed demo does not change by the merge of this branch; it needs a new build.
+
 ## Limits
 - In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
 - A sentence such as "our CR number is 1010123456" is still asked for on its own.
@@ -63,4 +69,4 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 Unknown.
 
 ## Next step
-WEB-062 stays open. The branch is pushed once #1174 is merged; then a read and a security review by a model other than Claude Opus 5.6.
+WEB-062 stays open. The pull request needs a line-by-line read (Tier 3) and a security review by a model other than Claude Opus 5.6. Only a real AI can show which rule it picks when it reads an amount itself.

@@ -165,6 +165,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 19:30Z ERP-025: the card on the cap for long statement PDFs asked on PR #950 for Eldon (8232228532); the partner has the same card.
 - 19:31Z PLT-028: #1180 pushed at 411165cb (the missed overwrite under heavy load closed, commit c2700a65; joined with #1178). Gateway tests on the join: 1,319, none red. Check by Claude Sonnet 5.5 and reply posted (8232252638, 8232253222).
 - 19:33Z PLT-028: the join of #1189, #1190 and #1191 and the partner's answers in the rows given to Claude Opus 5.5 (c412-stack); a short join read of #1178 and #1180 given to Claude Sonnet 5.5.
+- 19:31Z CMP-046: the full read of #1193 by Claude Sonnet 5.5 is written: no Blocker, High or Medium, five Lows and two Nits; not posted yet.
+- 19:33Z coordinator 412 handed over to 413 (automatic start 279 of 325). Running: the join of #1189 to #1191 (Claude Opus 5.5), the read of #1194 and #1195 and the short join read of #1178 and #1180 (both Claude Sonnet 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

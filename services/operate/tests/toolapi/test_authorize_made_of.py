@@ -179,6 +179,24 @@ def test_the_tax_rate_of_an_item_stays_in_the_rows_made_of_it(mini, tmp_path):
     assert seen(w, "keeper", "sales_order.get", "SO")["lines"] == [{"item_name": "Pen", "vat_rate": "15"}]
 
 
+@pytest.mark.parametrize("name", ["vat_rate", "reorder_level", "total_stock"])
+def test_a_number_of_another_record_with_the_name_of_an_items_number_is_hidden(mini, tmp_path, name):
+    """ADR-0153 item 11 speaks of the item's own three numbers. On an order, or in rows that are made of another record, the
+    plan does not say where such a number comes from, whatever it is called."""
+    for of in ("sales_order", "sales_order_line"):
+        add(mini, of, name, "decimal", made=None)
+    w = World(mini, tmp_path)
+    w.member("keeper", "warehouse_keeper")
+    w.member("boss", "owner")
+    w.data.put("sales_order", "SO", places=("main_warehouse",), order_date="2030-01-15", lines=[{"quantity": "2", name: "9"}], **{name: "9"})
+    for tool in ("sales_order.get", "sales_order.list"):
+        got, whole = seen(w, "keeper", tool, "SO"), seen(w, "boss", tool, "SO")
+        assert name not in got and got["order_date"] == "2030-01-15" and got["lines"] == [{"quantity": "2"}]
+        assert whole[name] == "9" and whole["lines"] == [{"quantity": "2", name: "9"}]
+    r = w.call("keeper", "sales_order.list", {"order_by": {"field": name}})
+    assert code(r) == "invalid_arguments" and r["error"]["details"] == {"fields": ["/order_by/field"]}
+
+
 # ---- a plan that hides nothing, and a set that does not say -------------------------------------------------------------
 @pytest.mark.parametrize("name", PLANS)
 def test_a_plan_without_hidden_fields_shows_what_it_showed(tmp_path, name):

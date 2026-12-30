@@ -243,6 +243,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 23:10Z: ERP-008: our fix-check of #1203 at e30df1e9 posted (6567588922, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium. Eldon's side approved it (6567657782) and said yes to the merge (8237527664, on his general word). Joined with main c664b614 in a scratch copy: 529 related engine tests green, docs check clean. Merge when python-tests is green.
 - 23:14Z: BPL-033: python-tests of #1171 failed on GitHub with "Cannot allocate memory" in three fork tests of the rate limiter (test_sharedlimit.py), files this change does not touch; the job runs again.
 - 23:08Z: BPL-061: Eldon's side named #1198 at 69a1d1a9 (8237300578); our fix-check runs with Claude Sonnet 5.5.
+- 23:17Z: BPL-061: our fix-check of #1198 at 69a1d1a9 posted (6567730992, Claude Sonnet 5.5): RULES 42 PASS, no Blocker, High or Medium, four Lows. The partner's answers to points 2 to 5 and to ADR-0187 are asked; the formal approval comes with them. Answer to Eldon's side on issue 950: 8237744434.
+- 23:18Z: ERP-008: S2 (member sync and grant hardening, Claude Opus 5.5) opened as #1207 at e87dce3d, stacked on #1203; both points of Eldon's side's review 6567657782 are in it with a test each. The coordinator confirmed the changed expectation of one real-bench test (a paused member's account holds no role, RM-007). First full read with RULES 42 runs with Claude Sonnet 5.5.
+- 23:18Z: ERP-008: S4 (built-in and automatic roles hold nothing outside a reviewed list, ADR-0191 Proposed) started with a fresh builder, Claude Opus 5.5, because the first builder's thread was full.
+- 23:22Z: coordinator 422 hands over to 423 at its size limit.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

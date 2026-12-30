@@ -424,7 +424,9 @@ def expected_grants(f, bp: dict) -> dict:
             if "read" not in acts or withheld:
                 continue
             masked = bool(p.get("hiddenFields") or p.get("readOnlyFields"))
-            flags = {"read"} | {"export"} & acts | {"delete"} & acts
+            flags = {"read"} | {"delete"} & acts
+            if not masked and scope == "company":  # ERP-008 S2, ADR-0039 items 23 and 24: export only here
+                flags |= {"export"} & acts
             if not masked:
                 flags |= {"create"} & acts | ({"write"} if "update" in acts else set())
             if int(getattr(meta, "is_submittable", 0) or 0) and "write" in flags and "submit" in acts:
@@ -2128,7 +2130,8 @@ class TestBpl027FixtureRealAdapter(unittest.TestCase):
             with site_db() as f:
                 for email, enabled, role in ((rep, 1, "sales_rep"), (aud, 1, "auditor"), (off, 0, "sales_rep")):
                     user = f.get_doc("User", email)
-                    self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (enabled, [engine_role_name(role)]))
+                    held = [engine_role_name(role)] if enabled else []  # ERP-008 S2, RM-007: a disabled user holds no role
+                    self.assertEqual((int(user.enabled), [r.role for r in user.roles]), (enabled, held))
                     self.assertFalse(f.db.sql("select name from `__Auth` where doctype = 'User' and name = %s", (email,)))
                     self.assertNotIn("Synthetic Rep Name", json.dumps(user.as_dict(), default=str))
                 group = f.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]

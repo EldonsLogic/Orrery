@@ -38,6 +38,7 @@ from change_engine.adapter.mapping import (
     is_valid_entity_id,
     plan_statements_for_step,
 )
+from change_engine.adapter.role_scopes import ScopeRefusal, plan_member
 from change_engine.adapter.storage import SQLiteAdapterStore, SiteRecord, TenantMismatch
 from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_store_allowed, is_production
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
@@ -2971,6 +2972,33 @@ class ChangeEngineAdapter:
                 unknown = sorted({r for m in inp["members"] for r in m["roleIds"] if r not in active_roles})
                 if unknown:
                     raise AdapterError("unknown_role", {"fields": ["/members/roleIds"]})
+                # ERP-008 S2 (RM-015, DENY-34; ADR-0039 items 4 and 14): every role set an active member is given is
+                # planned before anything is written; different scopes on one shared type, empty place values or any
+                # other planner refusal refuse the whole call, so no member is half written and no right widens. A
+                # member left with no role, or paused, is never judged: a removal is never blocked. The contract has no
+                # `scope_conflict` code yet (Eldon's follow-up), so the planner's code goes in `reasonCode`.
+                # Planned from the STORED roles (`site.config`), never from the step the engine was given: that step can
+                # carry the engine-only key `_quarantinedHides`, which the planner refuses (review 6567657782 on #1203).
+                # Place values are held to the id grammar here, as the gateway holds them (the planner checks only that
+                # each names an applied place).
+                for held_role in site.config["roles"]:
+                    vals = (held_role.get("scope") or {}).get("values") if isinstance(held_role.get("scope"), dict) else None
+                    if any(held_role["id"] in m["roleIds"] for m in inp["members"] if m["status"] == "active") \
+                            and isinstance(vals, list) and not all(is_valid_entity_id(v) for v in vals):
+                        raise AdapterError("invalid_request", {"fields": ["/members/roleIds"], "reasonCode": "config_unreadable"})
+                for role_set in sorted({tuple(sorted(m["roleIds"])) for m in inp["members"]
+                                        if m["status"] == "active" and m["roleIds"]}):
+                    try:
+                        plan_member(site.config, list(role_set))
+                    except ScopeRefusal as exc:
+                        raise AdapterError("invalid_request", {"fields": ["/members/roleIds"], "reasonCode": exc.code})
+                # ERP-008 S2 (review 6567356399): "no place limit" is no right to a type. Every entity a held role grants
+                # passes the engine allowlist (`_grant_doctype`) before anything is written; a refusal changes nobody.
+                held = sorted({r for m in inp["members"] if m["status"] == "active" for r in m["roleIds"]})
+                if held and self.frappe_backend is not None:
+                    by_id = {r["id"]: r for r in site.config["roles"]}
+                    self.frappe_backend.check_role_grants(tenant, {r: [p.get("entity") for p in by_id[r].get("permissions") or []
+                                                                       if isinstance(p, dict)] for r in held})
 
                 members = self.store.get_members(tenant)
                 created = updated = disabled = unchanged = 0

@@ -195,16 +195,20 @@ RULE_FLAGS = ("read", "write", "create", "delete", "submit", "cancel", "amend", 
               "print", "email", "set_user_permissions")
 
 
-def rule_flags(actions: Any, *, masked: bool, submittable: bool) -> dict[str, int]:
+def rule_flags(actions: Any, *, masked: bool, submittable: bool, scope: Any) -> dict[str, int]:
     """Level-0 rule flags for one Blueprint grant; empty when the grant gives nothing (fail closed, never widened).
 
     read needs to be granted, else nothing is. create and write are withheld when the grant masks fields (RM-018,
-    until the bench denied cases pass). The engine's own dependencies are honoured by dropping, never adding:
+    until the bench denied cases pass). export only on an unmasked grant of a `company` scope (ADR-0039 items 23 and
+    24: off on masked, own-records and every other scope until DENY-22 and DENY-64 pass); report and print are never
+    set here (item 2, until DENY-21 to DENY-23 pass). The engine's own dependencies are honoured by dropping, never adding:
     submit needs a submittable type and write, cancel needs submit, amend needs create and cancel."""
     acts = {a for a in actions if isinstance(a, str)} if isinstance(actions, list) else set()
     if "read" not in acts:
         return {}
-    on = {"read"} | (acts & {"delete", "export"})
+    on = {"read"} | (acts & {"delete"})
+    if not masked and scope == "company":
+        on |= acts & {"export"}
     if not masked:
         on |= acts & {"create"}
         if "update" in acts:

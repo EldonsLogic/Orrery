@@ -625,7 +625,7 @@ def test_the_runbook_asks_googles_address_on_port_53(comes_back, names):
 def test_the_try_keeps_the_proofs_that_only_it_can_give():
     """Without one of them it would still say ALL PASSED."""
     steps = read("try_on_linux.sh")
-    for name, wants in {"own_page": ["""[ "$(grep -ci '^strict-transport-security: max-age=31536000' "$WORK/own-headers")" = 1 ]"""],
+    for name, wants in {"own_page": [""" \\\n    && [ "$(grep -ci '^strict-transport-security: max-age=31536000' "$WORK/own-headers")" = 1 ]"""],
                         "together": ["[ $((SECONDS - start)) -ge 3 ] || said=1", "systemctl start demo-watch || said=1; wait $other || said=1", "return $said"],
                         "google_folder": ["""[ "$(cat "$WORK/look-1")" = "ended with 1" ] && [ "$(cat "$WORK/look-2")" = "$folder/try.log"$'\\n'"ended with 0" ]"""]}.items():
         assert len(re.findall(rf'^proof ".+" {name}$', steps, re.M)) == 1, name
@@ -778,6 +778,21 @@ def test_the_runbook_asks_for_a_green_try_and_names_the_limit_of_the_count():
     assert "The whole try is green at exactly that commit" in before and "`try_on_linux.sh`" in before and 'echo "ALL PASSED"' in read("try_on_linux.sh") and "`ALL PASSED` both times" in before
     assert "each of the two starts the new month's count at zero, and up to another 200,000 MB can leave each time" in text
     assert "DNS only" in text and "`dig +short demo.seshna.com A`" in text
+
+
+def test_the_runbook_names_one_end_day_and_a_key_that_outlives_it():
+    """Both founders: open until the end of May 2027 (#950, 2026-12-27)."""
+    text = read("RUNBOOK.md")
+    assert set(re.findall(r"host/install\.sh DEMO_HOSTNAME (\S+) ", text) + re.findall(r'"end_day": "([^"]+)"', text)) == {"2027-06-01"}
+    assert "the first one on which the demo is closed (UTC): 1 June 2027" in text and "**Expiration:** 7 June 2027" in text
+
+
+def test_the_runbook_says_what_the_try_on_github_runs_and_what_it_has_shown():
+    text = read("RUNBOOK.md")
+    start = text[text.index("**To start it at one named commit,**"):text.index("**What limits the cost.**")]
+    assert all(x in start for x in ("the merge of that branch into the branch that #1084 goes to", "starts nothing while the two have a conflict", "--json mergeable", "--is-ancestor"))
+    shown = re.search(r"^\*\*All of this was green .*actions/runs/51978336441.*$", text, re.M)[0]
+    assert all(x in shown for x in ("`demo-firewall replace`", "limit of 40 requests", "two runs of the watch")) and "Not tried on Debian" not in text
 
 
 def test_no_command_of_the_runbook_works_in_another_project_or_waits_for_an_answer():

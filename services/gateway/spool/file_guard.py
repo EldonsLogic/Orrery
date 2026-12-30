@@ -40,6 +40,7 @@ import urllib.parse
 
 from .constants import FILE_NAMES, LATE_FILE_NAME
 from .errors import MainFileUnseen
+from .release import note_whole
 
 SIDES = ("-wal", "-shm", "-journal")
 ABSENT = "absent"
@@ -95,11 +96,12 @@ def is_tombstone(suffix: str) -> bool:
 
 def marker_whole(content: dict, base: str, late: str | None) -> bool:
     """The parts of a `.destroying` (and of what it becomes) besides its ids: an approval and each digested file's
-    digest, by name (the main file and its `-wal`, and the late pair at `late`), each 64 hex or `absent`."""
+    digest, by name (the main file and its `-wal`, and the late pair at `late`), each 64 hex or `absent`; and the
+    founders' release, absent or as `release.note` writes it (Q-1028)."""
     parts = content.get("parts")
     names = [base, base + "-wal"] + ([] if late is None else [late, late + "-wal"])
     return isinstance(content.get("approval"), str) and isinstance(parts, dict) and list(parts) == names \
-        and all(isinstance(p, str) and (p == ABSENT or re.fullmatch("[0-9a-f]{64}", p) is not None)
+        and note_whole(content.get("release")) and all(isinstance(p, str) and (p == ABSENT or re.fullmatch("[0-9a-f]{64}", p) is not None)
                 for p in parts.values())
 
 

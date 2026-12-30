@@ -115,7 +115,7 @@ Use the Mac's own Terminal app when a step says Terminal, not the terminal panel
 
 **A4. The AI key.** Open https://platform.claude.com/settings/workspaces > **Create workspace**, name `Seshna demo`. Then https://platform.claude.com/spending/spend-limits > under **Workspace limits** choose it > **Set limit** > 50 USD a month. Then https://platform.claude.com/keys/api-keys > **Create key**:
 - **Scope:** this one workspace. A key for the whole organisation does not work here.
-- **Expiration:** 17 May 2027, one week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
+- **Expiration:** 7 June 2027, about a week after the end day. A preset of 30 days could switch the AI off in the middle of the event, and it cannot be changed later (https://platform.claude.com/docs/en/manage-claude/api-keys).
 - Keep the page open until A6, then close it.
 
 **A5. The alert.** The alarms go to a Slack channel that both founders read (Eldon's answer in chat, 2026-12-25). Make the channel, both of you in it, with notifications on the phone. Then its address: https://api.slack.com/apps > **Create New App** > **Incoming Webhooks** > switch on > **Add New Webhook to Workspace** > choose that channel > copy the address. It is a secret (https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
@@ -315,10 +315,10 @@ gcloud compute ssh demo-vm --zone="$ZONE" --tunnel-through-iap --quiet
 On the server:
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 IMAGE_WITH_SHA256_FROM_B6
 ```
 
-The day is the first one on which the demo is closed (UTC): 10 May 2027, Eldon's answer in chat on 2026-12-25. It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
+The day is the first one on which the demo is closed (UTC): 1 June 2027, so the demo stays open until the end of May (#950, 2026-12-27). It takes a few minutes and must end with `NEXT: the certificate`. `STOP:` says what is wrong, and nothing was started. It formats the data disk only when nothing at all is found on it.
 
 **B8. The certificate and the front door [the front door: tried; the certificate: first time]**
 
@@ -326,7 +326,7 @@ Needs the record of A3. Until here the server answers nobody, except Let's Encry
 
 ```bash
 sudo certbot certonly --webroot -w /var/www/html -d DEMO_HOSTNAME --agree-tos -m hello@seshna.com --no-eff-email --deploy-hook "systemctl reload nginx"
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 IMAGE_WITH_SHA256_FROM_B6
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 IMAGE_WITH_SHA256_FROM_B6
 sudo certbot renew --dry-run
 ```
 
@@ -348,7 +348,7 @@ Wait up to two minutes for the line with `"event": "started"`, then press Ctrl a
 Every line needs its tick. On the server after `sudo -i`, unless it says otherwise. **Never run `docker inspect demo` without `--format`, and never show `/run/demo/env`: both print the secrets.**
 
 **C1. The start.** `journalctl -u demo -o cat | grep -E '"(rehearsed|started)"' | tail -2`
-Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and `"end_day": "2027-05-10"`.
+Must show `"ok": true`, `"ai": true`, `"ai_stand_in": false`, `"alert": true`, `"ip_header": "X-Forwarded-For"` and `"end_day": "2027-06-01"`.
 
 **C2. The right image, without root, on the lasting disk.**
 
@@ -550,7 +550,7 @@ sudo cp -p /usr/local/sbin/demo-firewall /etc/demo/demo-firewall.before
 ```
 
 ```bash
-sudo sh host/install.sh DEMO_HOSTNAME 2027-05-10 NEW_IMAGE_WITH_SHA256 &&
+sudo sh host/install.sh DEMO_HOSTNAME 2027-06-01 NEW_IMAGE_WITH_SHA256 &&
 sudo demo-firewall replace && sudo systemctl restart demo
 ```
 
@@ -575,7 +575,10 @@ Then C1, and find the reason before the next try. A new number for connections (
 
 After an update that worked: C1, C2 and one walk through the pages.
 
-**Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on the draft #1084, until the word on the rule for base images (#950). **To start it at one named commit,** merge that commit into the branch of #1084, `web-062-demo-host-try`, and push the branch: `Demo host try` then runs among the checks of #1084. Before the push, `git diff --stat --diff-filter=a NAMED_COMMIT HEAD` must print nothing there: that branch only adds files of its own.
+**Before a changed file of this folder goes to the server,** let `try_on_linux.sh` run on GitHub. It does not start by itself: its workflow stands only on #1084, which is closed. **To start it at one named commit,** open #1084 again as a draft, merge that commit into its branch, `web-062-demo-host-try`, and push the branch: `Demo host try` then runs among the checks of #1084. GitHub does not run the pushed commit itself. It runs the merge of that branch into the branch that #1084 goes to, and it starts nothing while the two have a conflict. So three things must hold before the push:
+- `git diff --stat --diff-filter=a NAMED_COMMIT HEAD` prints nothing there: that branch only adds files of its own.
+- `git merge-base --is-ancestor origin/web-062-demo-host NAMED_COMMIT && echo complete` prints `complete`: the merge brings in nothing else.
+- After the push `gh pr view 1084 --json mergeable` says `MERGEABLE`. The log of the run then names the pushed commit behind `HEAD is now at`.
 
 **What limits the cost.** The budget of P3 only writes mails. These do limit it:
 - **The server** is one machine with two disks and one address at a fixed price an hour. Nothing here grows by itself.
@@ -704,6 +707,6 @@ Each of the three shows the project and what is in it, and deletes only after yo
 
 **Tried on a Debian 13 machine on GitHub**, for the first time with a read-only container and behind a real front door, with stand-ins for the AI, for Google and for the phone, and with a certificate made up for the run: `install.sh` on an empty server and twice more; the front door and one judge's whole visit; wrong and invented addresses; a crowd of 3,000 requests, 4,800 silent connections, 3,000 requests at once over HTTP/2, and 70,000 requests for a connection from forged addresses; what the container can reach, also after a restart of Docker, of the firewall and of the machine; where it can write; the service and the front door killed; a second copy on the same disk; the warning at 80 %; the caps on one address and on the month; the watch on a full system disk and when it goes wrong itself; what ten judges in one office need in a whole day; "Stop now" with a new passcode; the search for secrets, addresses and words in logs and command lines.
 
-**Not tried on Debian yet:** `demo-firewall replace`, the way back to the old rules (part D), the front door's own page for a request that it does not take (too large, too long, broken, http on the port for https), its limit of 40 requests that send something, its word to browsers to come over https only, two runs of the watch at once, and the look into the folder of Google's program, there with a file of our own. All of it came after the last run. `try_on_linux.sh` holds a proof for each, so its next run shows them; it comes before these files go to the server (part D).
+**All of this was green in one run on 2026-12-26,** with the files of this folder as they were at `eef7302d` ([run 51978336441](https://github.com/EldonsLogic/Orrery/actions/runs/51978336441)), and with it: `demo-firewall replace`, the way back to the old rules (part D), the front door's own page for a request that it does not take (too large, broken, http on the port for https), its limit of 40 requests that send something, its word to browsers to come over https only, two runs of the watch at once, and the look into the folder of Google's program, there with a file of our own.
 
 **Only the real server can show:** that Google's commands in part B do what is written here; the rights of the two helpers; the build at Google; the real certificate and its renewal; that Google counts traffic as the server does; whether the machine is fast enough for ten judges (C4); the real AI key; the messages in the channel (C7); the uptime mail; the backups and how long the recycle bin keeps them (C9); a night with updates.

@@ -241,7 +241,6 @@
         { "ref": "sales.order_count", "display": "kpi" },
         { "ref": "sales.revenue_by_customer", "display": "bar", "groupBy": ["customer"] }
       ],
-      "filters": [{ "field": "order_date", "type": "date_range" }],
       "visibleToRoles": ["owner"],
       "provenance": { "source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false }
     },

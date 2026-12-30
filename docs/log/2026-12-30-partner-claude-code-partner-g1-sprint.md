@@ -145,6 +145,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 18:25Z Eldon's side on SEC-024 (8230464496): if the partner agrees to a second list of owners and admins, identity decides about the last owner; three more orders to test. Waits for card 17.
 - 18:52Z the read of #1011 at 6862d6b5 ended (Claude Sonnet 5.5, effort high): PASS, no Blocker, High or Medium, three Lows; posted as a comment review. The formal approval waits for the partner's own yes on the accountant and the order totals (card 14; Eldon's is 8230125099).
 - 18:50Z the partner asked for the open cards and a report of the last 24 hours; all 21 cards were shown in thread 409, no answer yet. Coordinator 409 hands over to 410 at the context limit (automatic start 276 of 325); two builders go on (ERP-025, CMP-046).
+- 18:57Z coordinator 410 takes over from 409 (automatic start 276 of 325; Claude Opus 5.6, extra high effort; advisor Opus 5.5). No new founder answer since 18:50Z; 21 cards open. Two builders go on (ERP-025, CMP-046, both Claude Opus 5.5); the brief for the first security read of the ERP-025 change is written (reader Claude Sonnet 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

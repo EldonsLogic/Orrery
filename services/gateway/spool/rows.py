@@ -167,24 +167,39 @@ def fit_texts(record: dict[str, Any], encode: Callable[[dict[str, Any]], Any], e
 
     #1178 N1: a text is replaced only when that makes the record smaller (its JSON value is longer than the
     placeholder's) or it cannot be written (not UTF-8, TX12). A text of a later group (path R: the caller's identity)
-    goes only when it is the cause, our reading (P): its JSON value is longer than every value of the record that is
-    not text (`role_ids`, a number); else the error is raised and the record only counted."""
+    is tried only once the first group has none left, longest first, and kept only if the record then fits; else every
+    text of that group is put back and the error raised, so the record is only counted (fix-check of #1178, Low 1: a
+    long `memberRef` beside a role list that fits alone is written with the placeholder again)."""
     replaced = False
     while True:
         try:
             encode(record)
             return replaced
-        except errors:
-            other = max((_json_size(v) for v in record.values() if not isinstance(v, str)), default=0)
-            for i, group in enumerate(groups):
-                texts = {n: _json_size(record[n]) for n in group if isinstance(record.get(n), str)}
-                texts = {n: size for n, size in texts.items() if size > _PLACEHOLDER_SIZE and (not i or size > other)}
-                if texts:
-                    record[max(texts, key=texts.__getitem__)] = MALFORMED_PLACEHOLDER
-                    replaced = True
-                    break
-            else:
-                raise
+        except errors as exc:
+            name = _longest_text(record, groups[0])
+            if name is None:
+                first_error = exc
+                break
+            record[name] = MALFORMED_PLACEHOLDER
+            replaced = True
+    for group in groups[1:]:
+        kept: dict[str, Any] = {}
+        while (name := _longest_text(record, group)) is not None:
+            kept[name], record[name] = record[name], MALFORMED_PLACEHOLDER
+            try:
+                encode(record)
+                return True
+            except errors:
+                pass
+        record.update(kept)
+    raise first_error
+
+
+def _longest_text(record: dict[str, Any], group: tuple[str, ...]) -> str | None:
+    """The text of `group` with the longest JSON value, if replacing it makes the record smaller."""
+    texts = {n: _json_size(record[n]) for n in group if isinstance(record.get(n), str)}
+    texts = {n: size for n, size in texts.items() if size > _PLACEHOLDER_SIZE}
+    return max(texts, key=texts.__getitem__) if texts else None
 
 
 def _json_size(value: Any) -> float:

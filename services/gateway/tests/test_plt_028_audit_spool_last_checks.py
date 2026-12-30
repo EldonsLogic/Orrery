@@ -282,6 +282,15 @@ class OverwriteInPlaceTests(e.Case):
         self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
         self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
 
+    def test_when_both_files_fail_the_main_file_names_the_reason(self) -> None:
+        """#1180 fix-check, nit B: both changed past the allowance: the main file is named first."""
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        self.later(self.db, LATER)
+        self.later(self.db + "-wal", LATER)
+        self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
+
     def test_no_memory_for_the_epoch_read_stays_corrupt(self) -> None:
         """Review finding 4: SQLITE_NOMEM comes as a `MemoryError`; the epoch read that meets one leaves `corrupt` with
         its marker, in a write and in `close()`, and the lock is let go."""

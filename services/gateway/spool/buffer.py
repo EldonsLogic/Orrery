@@ -39,20 +39,19 @@ class BufferWrites:
         failure on any route. The response does not wait for the flush, and a crash loses the record (D4).
 
         True: buffered. False: over a limit, or the file cannot append or is stopping; the record exists only as a
-        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`. A sign-in
-        goes through `record_signin` instead (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the
-        instance is not ready and refuses everything (4.8). Raises `RecordRefused` for fields that are not
-        acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11). A body over
-        4,096 bytes is never raised (Q-914 (b)), and pages `ordinary_record_too_large` at most once a minute. Its route
-        texts, the longest first, then (P) an identity text that is the cause (`rows.fit_texts`), become the #825 M2
-        placeholder until it fits (#1178 L1, N1): such a record then meets the limits as any other; written, it returns
-        True and is counted `body_too_large`; over a limit it is counted under that limit only. What no placeholder can
-        fix (`role_ids`, a huge number) is counted `body_too_large` before the limits. Over a limit or unfitted, it
-        returns False, so a `tenant` caller serves the request and a `preauth` caller answers 429 as for any refusal of
-        path R (4.1; (P)). A sign-in too large gets exactly the answer a normal sign-in gets at that moment (#1178 A):
-        refused when that one is, else served, counted and paged (Q-914 (b)). All are judged after the state, the id
-        and the stopping check, so a failed `tenant` file still raises `SpoolNotServing` and an id in use still raises
-        `RecordRefused`.
+        count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`. A sign-in goes
+        through `record_signin` instead (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the instance is
+        not ready and refuses everything (4.8). Raises `RecordRefused` for fields that are not acceptable, an `audit_id`
+        in use, or a security refusal, which only TX12 may record (3, A11). A body over 4,096 bytes is never raised
+        (Q-914 (b)), and pages `ordinary_record_too_large` at most once a minute. Its route texts, the longest first,
+        then (P) identity texts, kept only if it then fits (`rows.fit_texts`), become the #825 M2 placeholder until it
+        fits (#1178 L1, N1): such a record then meets the limits as any other; written, it returns True and is counted
+        `body_too_large`; over a limit it is counted under that limit only. What no placeholder can fix (`role_ids`, a
+        huge number) is counted `body_too_large` before the limits. Over a limit or unfitted, it returns False, so a
+        `tenant` caller serves the request and a `preauth` caller answers 429 as for any refusal of path R (4.1; (P)). A
+        sign-in too large gets exactly the answer a normal sign-in gets at that moment (#1178 A): refused when that one
+        is, else served, counted and paged (Q-914 (b)). All are judged after the state, the id and the stopping check,
+        so a failed `tenant` file still raises `SpoolNotServing` and an id in use still raises `RecordRefused`.
 
         Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
         never reaches a tenant's aggregate (5.2 step 5).

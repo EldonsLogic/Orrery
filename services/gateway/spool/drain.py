@@ -556,8 +556,8 @@ def _items(stream: str, instance_id: str, records: list[tuple], open_rows: list[
             rec.append(_item("record", key, _route(stream, audit_class, tenant_id), audit_id, tenant_id, raw[0],
                              raw[7], chain=raw[6]))
             by_id[(audit_id, phase)] = raw
-            if phase in ("outcome", "reconcile"):
-                outcomes.add(audit_id)
+            if phase in ("outcome", "reconcile"):  # looser than `rows.CLOSES_WRITE_SQL`; it differs only for a TX12
+                outcomes.add(audit_id)  # record under an open write's id, which the check that its id is unused stops
             elif phase == "intent" and audit_class == "write_through":
                 intents[raw[0]] = (audit_id, tenant_id, raw[7])
         else:

@@ -10,7 +10,7 @@ The last code slice of PLT-028, part A2: Q-910 (a). A security refusal found aft
 
 ## Files touched
 - services/gateway/spool/rows.py: the class of the record that closes a write, and the rule for which records close a write (a `write_through` outcome that is not a read's, or a `security` outcome that carries `status`, which only TX2 writes).
-- services/gateway/spool/spool.py: TX2 (and TX10, through the same body) writes such an outcome as `security`; its unit moves from `write_through` to `security`.
+- services/gateway/spool/spool.py: TX2 (and TX10, through the same body) writes such an outcome as `security`; its unit stays on the company's own write share (corrected in fix round 1 of #1190, review 6563220337: the first version moved it to `security`, so one company could fill the room for every company's security refusals).
 - services/gateway/spool/reconcile.py: recovery step 7 counts it as the write's end; a TX12 record never.
 - services/gateway/spool/prune.py: pruning it needs its receipt, as for the write's other rows.
 - services/gateway/spool/late_start.py, drain.py: the late file accepts it, and the drain sends a late one to the platform stream.

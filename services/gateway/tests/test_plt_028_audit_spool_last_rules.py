@@ -29,6 +29,7 @@ FIELDS = base.INTENT_FIELDS
 REAL_MEASURE = admission._measure  # the base case patches it in `setUp`
 REFUSED = {"status": 403, "error_code": "caller_mismatch"}  # found after TX1 used the id (section 3, Q-910)
 CROSS = "cross_tenant_refused"
+committed = slice2b6c.committed
 
 
 class Case(slice2b3.Case):
@@ -136,6 +137,11 @@ class LivePagesTests(slice2b6c.Case):
         for through in range(constants.READ_BATCH_RECORDS, head + constants.READ_BATCH_RECORDS,
                              constants.READ_BATCH_RECORDS):
             s.apply_ack("tenant", min(through, head), head, 1, [])
+        (pages,), (free,), (page_size,) = (s._conn.execute(f"PRAGMA {name}").fetchone()
+                                           for name in ("page_count", "freelist_count", "page_size"))
+        wal = os.stat(s.path + "-wal").st_size  # the deletes are in the -wal until it is truncated
+        self.assertGreater(wal, 0)
+        self.assertEqual(REAL_MEASURE(s.path, s._conn)[0], (pages - free) * page_size + wal)  # Low 5: it counts too
         s.truncate_wal()
         main = os.stat(s.path).st_size
         pruned = REAL_MEASURE(s.path, s._conn)[0]
@@ -183,10 +189,59 @@ class SecurityOutcomeTests(slice2b6c.Case):
             ("intent", "write_through", "t1", "write_through"), ("outcome", "security", "t1", "security"),
             ("outcome", "security", "t1", "security"), ("outcome", "write_through", "t1", "write_through")])
         self.assertEqual(self.body(4)["error_code"], "caller_mismatch")
-        units = {("t1", "write_through"): 4, ("t1", "security"): 2}
+        units = {("t1", "write_through"): 6}  # fix round 1, High 1: the outcome's unit stays on the write share
         self.assertEqual(self.usage(), {**units, **{("*", c): u for (_, c), u in units.items()}})
         self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, self.usage())
         self.assertEqual(s.refusal_counts(), {})
+
+    def test_a_code_in_reason_alone_makes_it_security(self) -> None:
+        """Low 3: `reason` is read as well as `error_code`."""
+        s = self.start()
+        s.write_intent("w1", "t1", FIELDS)
+        self.assertEqual(s.write_outcome("w1", {"status": 403, "reason": "caller_mismatch"}), 2)
+        self.assertEqual(self.row(2), ("outcome", "security", "t1", "security"))
+
+    def test_one_company_cannot_take_the_security_reserve_of_another(self) -> None:
+        """High 1: closing more writes with a security code than R_s holds leaves R_s untouched, so another company's
+        security refusal is still recorded; the closing outcomes are never refused."""
+        s = self.start()
+        with mock.patch.dict(constants.SECURITY_RESERVE_UNITS, {"tenant": 3}):
+            for n in range(5):
+                s.write_intent(f"w{n}", "t1", FIELDS)
+                self.assertEqual(s.write_outcome(f"w{n}", REFUSED), 2 * n + 2)
+            sent: list = []
+            self.assertIs(s.record_security_refusal("x1", "t2", "caller_mismatch", {"token_id": "tok"},
+                                                    sent.append), True)
+        self.assertEqual(sent, ["caller_mismatch"])
+        self.assertEqual(s.refusal_counts(), {})
+        units = {("t1", "write_through"): 10, ("t2", "security"): 1}
+        self.assertEqual(self.usage(), {**units, ("*", "write_through"): 10, ("*", "security"): 1})
+        self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, self.usage())
+
+    def test_the_recount_and_pruning_give_the_unit_back_where_it_was_taken(self) -> None:
+        """High 1: a TX12 record, a closing `security` outcome and a plain write: the table, the mirror and the recount
+        at start agree, and pruning in steps frees each unit in its own class down to nothing."""
+        s = self.forwarding()
+        s.write_security_refusal("x1", "t1", "caller_mismatch", {"token_id": "tok"})
+        s.write_intent("w1", "t1", FIELDS)
+        s.write_outcome("w1", REFUSED)
+        s.write_intent("w2", "t1", FIELDS)
+        s.write_outcome("w2", {"status": 200})
+        units = {("t1", "write_through"): 4, ("t1", "security"): 1}
+        self.assertEqual(self.usage(), {**units, ("*", "write_through"): 4, ("*", "security"): 1})
+        self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, self.usage())
+        self.assertEqual(s.units_per_tenant(), self.usage())
+        s.close()
+        s = self.forwarding()
+        self.assertNotIn("usage_mismatch_rewritten", [e for e, _ in s.pages])
+        self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, self.usage())
+        self.assertEqual(s.apply_ack("tenant", 1, 5, 1, []), 1)  # the TX12 record: no receipt needed
+        self.assertEqual(self.usage(), {("t1", "write_through"): 4, ("*", "write_through"): 4})
+        self.assertEqual(s.apply_ack("tenant", 3, 5, 1, committed(2, 3)), 2)
+        self.assertEqual(self.usage(), {("t1", "write_through"): 2, ("*", "write_through"): 2})
+        self.assertEqual(s.apply_ack("tenant", 5, 5, 1, committed(4, 5)), 2)
+        self.assertEqual(self.usage(), {})
+        self.assertEqual({k: v for k, v in s._ledger.units.items() if v}, {})
 
     def test_restart_with_the_store_holding_it_open_passes(self) -> None:
         """Recovery recounts the same usage, and step 7 takes the security outcome as the write's end."""

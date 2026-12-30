@@ -92,7 +92,7 @@ BAND_UNITS = {"tenant": CAPACITY_UNITS["tenant"] // 100, "preauth": 256}  # B = 
 ROTATION_SLOT_UNITS = 16  # P: the last band units, for key rotation only
 AGGREGATE_BAND_UNITS = {stream: band - ROTATION_SLOT_UNITS for stream, band in BAND_UNITS.items()}  # G: 639, 240
 AGGREGATE_CAP = {"tenant": 8, "preauth": 64}  # A: unforwarded aggregates per tenant (or the platform)
-SECURITY_RESERVE_UNITS = {"tenant": 1024, "preauth": 512}  # R_s, used only by path S (TX12)
+SECURITY_RESERVE_UNITS = {"tenant": 1024, "preauth": 512}  # R_s, used only by path S (TX12), never by TX2 (Q-910)
 TENANT_SHARE_UNITS = CAPACITY_UNITS["tenant"] // 5  # S_w = 13,107
 WRITE_HEADROOM_UNITS = 4096  # H_w: never used by path T
 INTENT_COST_UNITS = RECORD_UNITS + OPEN_ROW_UNITS  # W costs 3
@@ -157,7 +157,8 @@ WAL_TRUNCATE_RETRIES, WAL_TRUNCATE_RETRY_SECONDS = 10, 1.0
 WAL_TRUNCATE_BUSY_TIMEOUT_MS = 0  # (P), Q-926 (5): not the 5 s of section 1, for which every write would wait
 FAIL_REASON_MAX_BYTES = 256  # (P), not in the spec: the reason that `fail_closed` puts in the marker and the page
 # Section 6.3 (provisional, D1: SEC-008 owns the receipt shape): the statuses of a receipt. Only `committed` is implied
-# by a missing receipt, and only for a row that is not `write_through`.
+# by a missing receipt, and only for a row that is neither `write_through` nor a write's own `security` outcome (one
+# that carries `status`, Q-910 (a)).
 RECEIPT_STATUSES = frozenset({"committed", "rejected", "conflict"})
 RECEIPT_COMMITTED = "committed"
 
@@ -190,6 +191,9 @@ UNKNOWN_AFTER_RESTART = "unknown_after_restart"
 MISSING_AT_RECONCILE = "missing_at_reconcile"  # TX11
 # Provisional (D1): a TX3 body says that it is a read, so that step 7 never takes it for the outcome of a write.
 READ_OUTCOME_FIELD = "read_only"
+# Q-910 (a): in a canonical body these bytes are the key `status` itself (inside a string value each quote has a
+# backslash before it). TX2 always writes it; TX12 never can (its fields are an allow list without it).
+WRITE_STATUS_BYTES = b'"status":'
 # Widest `seq` (SQLite INTEGER maximum), for the size checks of TX1 and path R.
 RECOVERY_SEQ_BOUND = 2**63 - 1
 

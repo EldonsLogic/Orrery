@@ -94,7 +94,7 @@
         "data_class": { "$ref": "#/$defs/data_class" },
         "source": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.:/ -]+$" },
         "parents": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
-        "transform": { "enum": ["ocr", "parse", "normalise", "summarise", "translate", "model_output", "memory_read", "redact", "placeholder"], "description": "redact (from 0.4.0): output of the deterministic redaction step; the only transform that may carry pd_none after PD. parents must hold the source item. placeholder (from 0.7.0, ADR-0160 Proposed): highly sensitive values are swapped for placeholders such as [[ID_1]]; names stay, so the item is still personal data and carries pd." },
+        "transform": { "enum": ["ocr", "parse", "normalise", "summarise", "translate", "model_output", "memory_read", "redact", "placeholder"], "description": "redact (from 0.4.0): output of the deterministic redaction step; the only transform that may carry pd_none after PD. parents must hold the source item. placeholder (from 0.7.0, ADR-0160 Proposed): highly sensitive values are swapped for placeholders such as [[ID_1]]; names stay, so the item is still personal data and carries pd. source ends with placeholder:highly_sensitive.v1, the only step id of 0.7.0." },
         "flags": { "type": "array", "maxItems": 16, "uniqueItems": true, "description": "Reserved: pd (personal data), pd_none (caller asserts none). Neither means unreadable, which counts as PD.", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" } },
         "content_hash": { "$ref": "#/$defs/hash" }
       },
@@ -105,7 +105,7 @@
           "then": { "required": ["transform"], "properties": { "transform": { "const": "redact" } } } },
         { "if": { "properties": { "transform": { "const": "redact" } }, "required": ["transform"] }, "then": { "required": ["parents", "flags"], "properties": { "parents": { "minItems": 1 }, "flags": { "contains": { "const": "pd_none" }, "not": { "contains": { "const": "pd" } } } } } },
         { "if": { "properties": { "transform": { "const": "placeholder" } }, "required": ["transform"] },
-          "then": { "required": ["parents", "flags", "source"], "properties": { "parents": { "minItems": 1 }, "source": { "pattern": "(^| )placeholder:[a-z0-9_.]{1,64}$" },
+          "then": { "required": ["parents", "flags", "source"], "properties": { "parents": { "minItems": 1 }, "source": { "pattern": "(^| )placeholder:highly_sensitive\\.v1$(?!\\n)" },
             "flags": { "contains": { "const": "pd" } } } } }
       ]
     },

@@ -38,7 +38,11 @@ def test_the_transform_is_valid_only_under_0_7_0_and_older_requests_stay_valid()
 @pytest.mark.parametrize("change", [
     {"flags": None}, {"flags": []}, {"flags": ["pd_none"]}, {"flags": ["pd", "pd_none"]}, {"flags": ["late"]},
     {"parents": None}, {"parents": []}, {"source": None}, {"source": "tool:employee.get audit:aud_1"},
-    {"source": "placeholder:highly_sensitive.v1 tool:employee.get"}, {"source": "xplaceholder:highly_sensitive.v1"}])
+    {"source": "placeholder:highly_sensitive.v1 tool:employee.get"}, {"source": "xplaceholder:highly_sensitive.v1"},
+    # 0.7.0 knows one step id, spelled exactly: another step, version, dot, case or ending is refused
+    {"source": "placeholder:none"}, {"source": "placeholder:highly_sensitive.v2"}, {"source": "placeholder:highly_sensitive.v10"},
+    {"source": "placeholder:highly_sensitive_v1"}, {"source": "placeholder:Highly_sensitive.v1"},
+    {"source": "placeholder:highly_sensitive.v1\n"}, {"source": "placeholder:highly_sensitive.v1 placeholder:none"}])
 def test_a_placeholder_item_is_personal_data_with_a_parent_and_the_step_in_its_source(i, change):
     assert ok(changed(i, flags=["late", "pd"]))
     assert not ok(changed(i, **change))

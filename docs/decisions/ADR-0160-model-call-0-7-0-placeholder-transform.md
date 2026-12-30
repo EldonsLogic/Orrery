@@ -11,7 +11,7 @@ Two things were left open there: how the model-call contract names such an item,
 
 ## Decision
 1. **New transform.** Contract version 0.7.0 of `model-call` adds `transform: "placeholder"` to conversation items. It is valid only under `contract_version` `0.7.0`. Requests with `0.3.0` and `0.4.0` stay valid as they are. (0.5.0 to 0.6.1 changed no schema; ADR-0122 still calls this version 0.5.0.)
-2. **The item stays personal data.** It must carry `pd` and must not carry `pd_none`. `parents` names the item before the swap, `source` ends with `placeholder:highly_sensitive.v1` (for a user item too), and `data_class` and `trust` do not change. ADR-0088 stays true: only `redact` clears PD.
+2. **The item stays personal data.** It must carry `pd` and must not carry `pd_none`. `parents` names the item before the swap, `source` ends with `placeholder:highly_sensitive.v1` (for a user item too), and `data_class` and `trust` do not change. The schema refuses every other step id; a new one needs a new contract version. ADR-0088 stays true: only `redact` clears PD.
 3. **All or nothing.** When one conversation item of a call is a `placeholder` item, every conversation item of that call is a `placeholder` or a `redact` item. Otherwise a text that skipped the step could hold `[[ID_1]]`, the model could repeat it, and the restore would put a real value there. The label `redact` alone is not enough: in such a call every `redact` item must pass the check of the redaction step, otherwise the call is refused. A real output of that step cannot hold a placeholder. The schema states the rule for the labels and refuses a square bracket in the text of such a `redact` item; the rest is for the gateway's own check (see Consequences).
 4. **Refused until both founders accept this record.** Every request with `contract_version` `0.7.0` is refused (`invalid_request`, `schema`), under every market policy. The gateway of today does this already, because it supports 0.3.0 and 0.4.0 only. Operate's stand-in for tests (`services/operate/runtime/model_call_fake.py`) does the same. After a yes the item still counts as PD.
 
@@ -45,7 +45,7 @@ Only Operate can enforce this second half; the gateway cannot check it. The swap
 - **Partner, after a yes (PLT-043):** support for `0.7.0`, the policy entry for Egypt, and the checks of option A. The number and IBAN rules must come from one reviewed source, as with `redact`; Operate supplies a check that loads on its own.
 - **Rules the gateway's own check must hold (same row).** `services/gateway/redact_check.py` is a hand-written part of the schema, so a change of the schema does not reach it:
   - all or nothing: beside a `placeholder` item only `placeholder` and `redact` items;
-  - a `placeholder` item only under `0.7.0`, with `pd`, without `pd_none`, with a parent, and with `placeholder:<step id>` at the end of `source`;
+  - a `placeholder` item only under `0.7.0`, with `pd`, without `pd_none`, with a parent, and with exactly `placeholder:highly_sensitive.v1` at the end of `source`;
   - `redact` allowed under `0.7.0` too (today 0.4.0 only), and in a call with a `placeholder` item every `redact` item must pass its check, otherwise the call is refused.
 - **Eldon, after that (OPR-045):** the wiring under the rules of ADR-0122. The Egypt market gate in `services/operate/privacy/market.py` stays closed until then.
 - **Limits to know:**

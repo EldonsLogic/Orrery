@@ -768,5 +768,73 @@ class TestFieldsAndInstall(unittest.TestCase):
         self.assertNotIn("validate", hooks.doc_events["Delivery Note"])
 
 
+
+class _Currencies:
+    """A site's Currency records, only the smallest fraction (ADR-0188); ``sticks=False`` loses every write."""
+
+    def __init__(self, fractions, sticks=True):
+        self.fractions, self.sticks, self.cleared = dict(fractions), sticks, []
+        self.db = self
+        self.local = SimpleNamespace(site="t-cmp046.localhost")
+
+    def exists(self, doctype, name):
+        return doctype == "Currency" and name in self.fractions
+
+    def get_value(self, doctype, name, field):
+        assert (doctype, field) == ("Currency", "smallest_currency_fraction_value")
+        return self.fractions[name]
+
+    def set_value(self, doctype, name, field, value):
+        if self.sticks:
+            self.fractions[name] = value
+
+    def clear_cache(self, doctype=None):
+        self.cleared.append(doctype)
+
+
+class TestExactTotals(unittest.TestCase):
+    """ADR-0188: each currency our pages print gets its own smallest fraction where it has none, at install and once at
+    migration, so a total is not rounded to whole units; a fraction already set is kept."""
+
+    def test_each_currency_gets_its_own_minor_unit_only_where_none_is_set(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        self.assertEqual(exact.wanted_fractions(), {"SAR": "0.01", "AED": "0.01", "EGP": "0.01", "QAR": "0.01",
+                                                    "KWD": "0.001", "BHD": "0.001", "OMR": "0.001", "USD": "0.01",
+                                                    "EUR": "0.01"})
+        site = _Currencies({"AED": None, "SAR": 0, "EGP": "0", "QAR": 0.0, "KWD": None, "BHD": 0, "OMR": "",
+                            "USD": 0.01, "EUR": "0.05", "CHF": 0.05, "JOD": None})  # as shipped; no EUR 0.05 ships
+        changed = exact.apply_exact_totals(site)
+        self.assertEqual(changed, {"AED": "0.01", "SAR": "0.01", "EGP": "0.01", "QAR": "0.01", "KWD": "0.001",
+                                   "BHD": "0.001", "OMR": "0.001"})
+        self.assertEqual((site.fractions["USD"], site.fractions["EUR"], site.fractions["CHF"], site.fractions["JOD"]),
+                         (0.01, "0.05", 0.05, None))  # set already, or a currency our pages do not print
+        self.assertEqual(site.cleared, ["Currency"])
+        self.assertEqual(exact.apply_exact_totals(site), {})  # safe to run again
+        from change_engine.print_formats import document_reconciliation
+
+        with mock.patch.dict(document_reconciliation.CURRENCY_PLACES, {"JPY": 0}):  # no minor unit: left alone
+            self.assertNotIn("JPY", exact.wanted_fractions())
+
+    def test_a_fraction_that_does_not_stick_stops_the_install_and_names_the_repair(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        with self.assertRaises(LookupError):
+            exact.apply_exact_totals(_Currencies({"AED": None}, sticks=False))
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": None}, sticks=False)}):
+            with self.assertRaises(RuntimeError) as caught:
+                exact.execute()
+        for part in ("t-cmp046.localhost", "LookupError", f"run-patch --force {exact.PATCH}", "whole units"):
+            self.assertIn(part, str(caught.exception))
+
+    def test_install_and_migration_run_it(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        self.assertIn(f"{exact.PATCH}.execute", hooks.after_install)
+        self.assertIn(exact.PATCH, hooks.never_skip_patches)
+        lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(lines.index(exact.PATCH), lines.index("[post_model_sync]"))
+
+
 if __name__ == "__main__":
     unittest.main()

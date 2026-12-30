@@ -32,10 +32,10 @@ An attempt is **open** while its prepared entry has neither a confirm nor an abo
 ### 1. The log and the attempt id
 1.1 The log is append-only and in the company's country. ADR-0087:185 also allows "a KMS-signed counter" in its place. A counter has no entry to abort, so this record takes the log.
 
-1.2 **Attempt id.** The writer draws a new random id (at least 128 bits) for every try, a second try at the same step included. The id stands in two places: in the prepared entry, beside the numbers of ADR-0087:185, and in the audit record that the step writes in the same transaction as the change (ADR-0087:162, 199). The store holds the attempt when its audit chain has that record. This one test serves every kind of step: a role change, a closing (`bump_epoch`), a reopening (`set_serving`), a deletion.
+1.2 **Attempt id.** The writer draws a new random id (at least 128 bits) for every try, a second try at the same step included. The id stands in two places: in the prepared entry, beside the numbers of ADR-0087:185, and in the audit record that the step writes in the same transaction as the change (ADR-0087:162, 199). The store holds the attempt when its audit chain has that record. This one test serves every kind of step: a role change, a closing (`bump_epoch`), a reopening (`set_serving`), a deletion. A step that writes no entry has no attempt id and saves none.
 
-1.3 **What counts.** The log keeps one order, the same for every reader, and a read sees every entry accepted before it. Every entry is signed with the store's anchor key. Every reader applies these rules, and where the host can refuse such an entry itself, it does:
-- Every prepared entry also names the attempt before it: the newest prepared entry that counted for that company when the writer looked, or none for its first. Of several that name the same one, the first counts. Each later one **came too late** and counts as not written. So the entries that count form one chain for each company.
+1.3 **What counts.** The log keeps one order, the same for every reader, and a read sees every entry accepted before it. Every entry is signed with the store's anchor key. Every reader applies these rules. A host may refuse such an entry itself only if it checks the signature first; otherwise it takes every entry, so that a forged one never holds the place of a real one:
+- Every prepared entry also names the attempt before it: the newest prepared entry that counted for that company when the writer looked, or none for its first. Of several that name the same one, the first counts. Each later one **came too late** and counts as not written. So the entries that count form one chain for each company. An entry still counts when the one it names is missing or no longer verifies, because the writer names only an entry that counted. The region-wide pin-set entries (ADR-0087:35, 185) form a chain of their own; one left open counts as not accepted and is never aborted.
 - Of several closing entries (confirm or abort) for one attempt, the first stands and the others change nothing. One of the other kind raises an alert.
 - A closing entry may arrive before the prepared entry it names. The attempt is then closed from the moment its prepared entry arrives.
 - An entry whose signature does not verify counts as not written.
@@ -86,7 +86,7 @@ There can be more than one. Closing the company is itself a write with an entry,
 | 2 | The writer builds the record again and it is the same, except its id | nothing changed since the founders looked |
 | 3 | The company is `unreconciled` (the one exception is 3.9) | the way back always ends in `set_serving` with all its checks |
 | 4 | The store holds none of the listed attempts | a change that was committed is confirmed, not aborted |
-| 5 | Apart from the listed attempts the store and the log agree, compared attempt by attempt and version by version over the whole life of the company (section 5) | a confirmed change that is lost is never hidden by an abort, nor by the closing that came after it; that company stays closed under Q-661 |
+| 5 | Apart from the listed attempts the store and the log agree, compared attempt by attempt and version by version over the whole life of the company (section 5) | a confirmed step that is lost is never hidden by an abort, nor by the closing that came after it; that company stays closed under Q-661 |
 | 6 | The audit export has no accepted record of a listed attempt | the export follows the confirm (1.5), so such a record shows that a confirm is missing from the log, which is Q-661 |
 | 7 | The audit chain, the writer-signed set and every member's signed row set verify (ADR-0087 sections 6 and 7) | on edited rows nobody can say what the store holds |
 | 8 | No tombstone in the store or the log | a deletion is finished, not aborted (2.6) |
@@ -97,7 +97,7 @@ There can be more than one. Closing the company is itself a write with an entry,
 1. Take both locks and run the checks.
 2. Write the staff-access line of each signing founder (ADR-0087 section 8) and the audit record `abort_ordered`, in a transaction of their own, and export the audit record. It holds both founders' staff references, the record hash and the listed attempt ids.
 3. Append one abort entry for each listed attempt to the log. Each names the attempt id and the record hash.
-4. Write the outcome record, export it, and release the locks. The outcome is `done` when the log shows every listed attempt closed. Otherwise it is `unknown`, and names those that are closed.
+4. Write the outcome record, export it, and release the locks. The outcome is `done` when the log shows an abort standing for every listed attempt. Otherwise, also when a late confirm came first, it is `unknown`, and names those that are aborted.
 
 This is the pattern [ADR-0092](ADR-0092-audit-chain-format-tenant-scope-head-anchor.md) (Proposed) sets for staff and break-glass actions in 4.4 and 6.6: the order is on record outside the store before the act, and every order ends in exactly one outcome. Once that record is accepted, its entries on the platform's own chain are written too.
 
@@ -110,14 +110,14 @@ This is the pattern [ADR-0092](ADR-0092-audit-chain-format-tenant-scope-head-anc
 ### 4. After a crash
 The two tables at the end go through every crash point and every late message. The rules behind them:
 - The writer never finishes an ordered abort by itself after a restart. It reads the log under the locks, writes the missing outcome (3.6), and waits for new signatures if an attempt is still open.
-- An abort entry of that order can still land after the outcome. It counts: both founders signed it, and its attempt was never saved. The outcome says only what was closed when it was written, so the two agree.
+- An abort entry of that order can still land after the outcome. It counts: both founders signed it, and its attempt was never saved. The outcome says only what was aborted when it was written, so the two agree.
 - An order or an outcome that a failover lost from the store is read from the export. `set_serving` is refused while an order has no exported outcome.
 
 ### 5. What the head check and the drift check see
 The rule is ADR-0087:185: the store matches when its head equals the newest confirmed entry and nothing is open, or when it is exactly one entry ahead and that entry is the prepared one, which is then confirmed. "Any other difference is `unreconciled`." Aborted entries and entries that came too late are skipped.
 
 The abort (check 5) and `set_serving` compare more than the head, because a closing repeats the version and `historyHead` of the store it closes, right or wrong. **The store and the log agree** when all three are true:
-- the store holds every confirmed attempt, apart from a closing or a reopening that a failover lost;
+- the store holds every confirmed attempt, apart from a lost closing or reopening, whatever lost it;
 - every attempt the store holds has an entry that counts and is not aborted, with the numbers and `historyHead` of the store's history;
 - every version in the history belongs to one of these attempts.
 
@@ -127,13 +127,13 @@ The abort (check 5) and `set_serving` compare more than the head, because a clos
 | The locks are not free: a write is under way | no verdict; the drift run does not finish and is tried again (ADR-0087 section 6) | |
 | An open attempt that the store holds, and no other difference | the writer confirms it (2.2), then a match | |
 | An open attempt that the store does not hold | a mismatch | the founders' abort (section 3), then `set_serving`; a deletion is finished (2.6) |
-| The store lacks a confirmed closing or reopening | a mismatch: closed at a higher epoch, which takes its place. No role change is involved | `set_serving` |
-| The store lacks any other confirmed attempt | a mismatch; no abort helps (check 5) | Q-661; a deletion is finished (2.6) |
+| The store lacks a confirmed closing or reopening | a mismatch: closed at a higher epoch, so the lost step decides nothing any more | `set_serving` |
+| The store lacks any other confirmed attempt, a step with no new version included (a sync confirmation, for example) | a mismatch; no abort helps (check 5) | Q-661; a deletion is finished (2.6) |
 | The store holds an attempt or a version that has no entry, an entry that differs, or an aborted one, or it holds two open ones (for example after the log lost its newest entries, or after a restore to an aborted moment) | a mismatch; it is never confirmed afterwards | Q-661 |
 | An entry that does not verify | a mismatch and a security event | the log credential is replaced, then `set_serving` with a record that names each such entry |
 
 - A mismatch closes the company: `bump_epoch` on a `serving` company, an audit record and a security event on one that is already closed (ADR-0087 section 6).
-- `set_serving` also matches the founders' aborts with their orders. Every such abort entry must name an attempt that an exported order lists, and every attempt that an outcome names as closed must be closed in the log. Anything else is a gap, and a gap refuses `set_serving` (ADR-0087:187).
+- `set_serving` also matches the founders' aborts with their orders. Every such abort entry must name an attempt that an exported order lists, and every attempt that an outcome names as aborted must be aborted in the log. Anything else is a gap, and a gap refuses `set_serving` (ADR-0087:187).
 - The drift check never confirms and never aborts.
 
 ### 6. Which record decides what
@@ -143,10 +143,10 @@ The abort (check 5) and `set_serving` compare more than the head, because a clos
 |---|---|---|
 | When an attempt is open, confirmed, aborted or too late, and who may close it | this record | every entry it adds that is prepared before a commit, of whatever kind, has an attempt id and names the attempt before it; the step's audit record has the id |
 | Whether store and log match: against the newest **confirmed** entry | ADR-0087:185, as section 5 lists it | a closing that is saved while an older attempt is still open is confirmed like any other |
-| Which steps without a new version write an entry, and their step counter | ADR-0185 | a number whose entry was aborted is skipped. Each such step that is cut off between prepare and commit closes the company until both founders have signed twice; that cost is named there |
-| What the host's log refuses | 1.3; for its counters ADR-0185 | the log takes the entry of `bump_epoch` while another attempt is open; otherwise the company could not be closed |
+| Which steps without a new version write an entry, and their step counter | ADR-0185 | a number whose entry was aborted is skipped. Each such step that is cut off between prepare and commit closes the company until both founders have signed twice, and one that a failover loses is row 23 at the end; both costs are named there |
+| What the host's log refuses | 1.3; for its counters ADR-0185 | the log takes the entry of `bump_epoch` while another attempt is open; otherwise the company could not be closed. It refuses by number only an entry whose signature it has checked; otherwise a forged entry takes the next number and shuts out every real one |
 | What closing a company for an open attempt does to the signed set | ADR-0087:195, as for any head mismatch: the set is verified and signed again | this is no mismatch of the signed set. Otherwise check 7 refuses the abort, and every crash waits for Q-661 |
-| A confirmed closing or reopening that a failover lost | this record: `set_serving` | if every lost step waits for Q-661 there, that stricter rule holds: rows 12 and 18 at the end then wait for Q-661 too, and that cost is named there for both founders |
+| A confirmed closing or reopening that the store lost | this record: `set_serving` | if every lost step waits for Q-661 there, that stricter rule holds: rows 12 and 18 at the end then wait for Q-661 too, and that cost is named there for both founders |
 | A step that commits while the log is down (the timed `deny_pending` step) | ADR-0185 | |
 | The drift check's identity, grants and journal, and the drift counter. An entry published after the commit was never prepared, so there is nothing to abort | ADR-0185 | the drift check may read the attempt ids of the audit records; these records have their own rule in its list of tables (their hash chain) |
 | The form of the staff-access lines | ADR-0185, under ADR-0087 section 8 | the abort is one staff action for each company: `started` comes before the order in 3.6, `done` after the outcome. A missing `done` never reopens or repeats an abort: the log says what was closed |
@@ -154,9 +154,9 @@ The abort (check 5) and `set_serving` compare more than the head, because a clos
 If the two ever differ on one case, the answer that closes the company holds until both founders decide. ADR-0087 stands above both.
 
 ### 7. Question for both founders
-A role change is being saved, and at that moment the line between our program and the database drops. No answer comes. The program is still running. It connects again, looks, and the change is not there. May the program cross the change out by itself?
+A role change, or any other step except a deletion (the closing or reopening of a company, for example), is being saved, and at that moment the line between our program and the database drops. No answer comes. The program is still running. It connects again, looks, and the change is not there. May the program cross the change out by itself?
 - **(a) Yes, when it can prove it (recommended).** It must be the same running program, on the same database as before, with nobody else able to write for that company, and with nothing else different. Two limits: never for a company's very first Owner, and only at a hosting provider where our restore drill has shown that the program notices a switch to the spare database, for every kind of switch we can try. In every other case the company closes and both founders sign.
-  **Cost:** a drill shows the cases we tried. If a provider switched in a way we did not try and the program missed it, the program could cross out a change that had been saved, and in force for a moment, on the old database. The person who asked is told that the change did not go through. The company gets no notice that it may have been in force, as it does when both founders cross a change out. That providers show every switch is UNVERIFIED.
+  **Cost:** a drill shows the cases we tried. If a provider switched in a way we did not try and the program missed it, the program could cross out a change that had been saved, and in force for a moment, on the old database. The person who asked is told that the change did not go through. When both founders cross a change out, the company gets a notice that it may have been in force. Here it gets none. That providers show every switch is UNVERIFIED.
 - **(b) No, both founders sign every time.** One case fewer in the program.
   **Cost:** each short break in the line at that moment can close the whole company, so that nobody there can work, until both founders have signed twice.
 
@@ -180,17 +180,17 @@ Until it is answered, (b) holds.
 
 ### 9. What the conformance test must show
 The test stand-in of the store and the real store pass the same tests.
-- **Every row of both tables at the end,** by stopping the writer or by holding the message back, and every row of the table in section 5. Each closed company is then taken through its way out until it is served again, or until its deletion is finished.
+- **Every row of both tables at the end,** by stopping the writer or by holding the message back, and every row of the table in section 5. Each closed company is then taken through its way out until it is served again, or until its deletion is finished; in row 23 it stays closed.
 - **Late messages.** The second table is run for a role change, a closing, a reopening and a deletion, with the same number taken by both writers. A message of one writer never closes the other writer's attempt. A tombstone that lands after an undo changes nothing.
 - **Held is held.** A saved change stays held when any later step, the timed `deny_pending` step included, commits before its confirm. It is then confirmed, and an abort of it is refused.
-- **A closing hides nothing.** A store that lost a confirmed change, or a log that lost an entry, is still refused by check 5 and by `set_serving` after one closing and after two.
+- **A closing hides nothing.** A store that lost a confirmed step, with a new version or without one, or a log that lost an entry, is still refused by check 5 and by `set_serving` after one closing and after two.
 - **Locks.** While one writer works within its limit, however slowly, the other and the drift check close nothing. A writer that passes the limit loses the locks, and its transaction cannot commit afterwards. A transaction that is still running, `bootstrap_owner` included, keeps an abort waiting.
 - **Checks.** Each check of 3.5 refuses on its own. For the signatures: one founder; two keys of one founder; a staff or identity signature; another purpose word, `set_serving` and `correction` included; older than one hour; ahead of database time; another company; an earlier epoch; a record used before.
 - **Nothing else moves.** After an accepted abort the version, the epoch, the history and every role are as before, the company is still closed, and `set_serving` is accepted if nothing else differs. The next write takes a number above the aborted one.
-- **The log.** Each rule of 1.3. A log that lost only its newest confirm: the attempt is confirmed again. One that lost only its newest abort: the company is closed until both founders have signed a new one. A company whose entries were signed with several anchor keys, one after the other, passes.
+- **The log.** Each rule of 1.3, also with a forged entry sent before the real one to a host that refuses by itself, and with an entry that names one that no longer verifies. A log that lost only its newest confirm: the attempt is confirmed again. One that lost only its newest abort: the company is closed until both founders have signed a new one. A company whose entries were signed with several anchor keys, one after the other, passes.
 - **The live writer.** It aborts its own attempt that was not saved, and the company stays open. It aborts nothing after its own restart, or for another process.
 - **The question.** With (a): no answer but the commit landed, never aborted, confirmed; database identity changed or unreadable, never aborted; first Owner, never aborted by the writer. With (b): never aborted by the writer.
-- **Audit.** Each abort has its order and exactly one outcome, both exported; `set_serving` is refused until then. No audit record of a change is exported before its confirm. If a staff-access line or the order cannot be written or exported, nothing is written to the log.
+- **Audit.** Each abort has its order and exactly one outcome, both exported, and one that a late confirm beat is not recorded as `done`; `set_serving` is refused until then. No audit record of a change is exported before its confirm. If a staff-access line or the order cannot be written or exported, nothing is written to the log.
 
 ## Alternatives rejected
 - **Tell attempts apart by epoch, version or a step counter.** Two writers can take the same number when a message is late, and a counter moves on.
@@ -203,7 +203,7 @@ The test stand-in of the store and the real store pass the same tests.
 - **Delete the open entry.** The log is append-only, and the gap would hide what happened.
 
 ## Consequences
-- Easier: ADR-0087 "Open before the build" item (3) has a design. A crash in the middle of a write no longer closes a company for ever.
+- Easier: ADR-0087 "Open before the build" item (3) has a design. A crash in the middle of a write no longer closes a company for ever; a failover that loses a confirmed step still can (row 23).
 - Harder: such a crash still closes the company until both founders have signed twice. After an outage that is one abort for each company with a write in progress, on top of the `set_serving` that ADR-0087 already asks for. Every step that writes an entry takes one lock more and reads the end of the company's log first.
 - No new key and no new credential. Every entry is signed with the store's anchor key and written with the log's writer credential (proposed rows `S35` and `S36`, #1179), both held by `assignment-write` only.
 - Needs, outside this record, before the build part:
@@ -221,11 +221,11 @@ None in whole. It fills the open step of ADR-0087:185. Accepting this record als
 |---|---|---|
 | The sink is a log; the KMS-signed counter is no longer an option (1.1) | stricter | a host that offers only a counter cannot be used |
 | The entry of :185 and the audit record of :199 carry an attempt id, and an entry names the one before it (1.2, 1.3) | an addition | two more fields, and one more read of the log in each step |
-| The abort and `set_serving` compare every confirmed attempt and every version, also behind a closing (section 5) | stricter | a longer check at each reopening; the whole log and every old public key are kept as long as the company exists (1.6) |
+| The abort and `set_serving` compare every confirmed attempt and every version, also behind a closing (section 5) | stricter | a longer check at each reopening; the whole log and every old public key are kept as long as the company exists (1.6). **A small lost step can shut a company (row 23):** if a failover loses a confirmed step with no new version, such as a sync confirmation, nobody in that company can work until Q-661 is decided, and that has no date. It takes an unplanned switch to a spare database that lacks the last writes; whether a host can do that is UNVERIFIED (:208). Each role change is followed by at least one such step, so this is at least as likely as losing a role change. The head comparison of :185 would pass it; the comparison with the audit export (:187) refuses it once the record is exported. It gets no way out here, because it looks the same as an older state put back by hand (:195) |
 | Every step that writes an entry takes the write lock before the row lock that :158 takes "first", for a limited time (2.1) | an addition | a database without such a lock cannot be used. If the log is down longer than the limit right after a prepare, another writer can close the company before the first one's own abort arrives; both founders then sign |
 | An entry that came too late counts as not written, a tombstone that lands after an undo included (1.3) | a reading, looser than "only an entry with neither commit nor abort fences" (:185) and "a tombstone in either the store or the sink" (:165) | that such a change was never saved rests on the writer reading back before every commit. Without it, one slow message closes a company, or deletes one whose deletion was undone |
 | "Exactly one entry behind", and "ahead", are counted without open attempts that the store does not hold (2.2, 3.2) | a reading, looser than the words | two founders can cross out several unsaved changes with one signing each, and must look at each one. Without it, a second crash while a company is being closed shuts it for good |
-| A confirmed closing or reopening, or an abort's audit record, that a failover lost is no lost change (sections 4 and 5) | a reading, looser than "any difference" | the log and the export keep a step the store does not have; no role change is involved. Without it, that company waits for Q-661 |
+| A confirmed closing or reopening, or an abort's audit record, that the store lost is no lost change, whatever lost it (sections 4 and 5) | a reading, looser than "any difference" | the log and the export keep a step the store does not have, and do not say what lost it. The company is closed at a higher epoch by then, so the step decides nothing any more. Without it, that company waits for Q-661 |
 | An entry that does not verify counts as not written, and `set_serving` may pass once its signed record names it (section 5) | a reading, looser than "any difference" | both founders may reopen a company over a log line that the system cannot check, and vouch that it is false. Without it, one false line shuts a company for good |
 | A reopening repeats the store's version (:195 lists `set_serving` apart from the steps that allocate one; no line gives it one) | a reading | none known: its attempt id tells it apart. With a new version, a finished reopening that a failover lost would wait for Q-661 |
 | The audit record is exported after the confirm (1.5) | a new order inside the same step | a change that a failover loses before its confirm leaves only its prepared entry outside the store. ADR-0092 (Proposed) 4.4 wants a role change exported before the act; whichever of the two is accepted second settles that |
@@ -234,13 +234,13 @@ None in whole. It fills the open step of ADR-0087:185. Accepting this record als
 ## Every crash point, every late message and the way out
 **Who can do what.** The running writer aborts its own attempt that was not saved. Any writer confirms what the store holds, and otherwise closes the company. The drift check calls the writer. Two founders together abort, and then reopen. One founder alone, or staff, can do none of this.
 
-"Next look" is 2.4: at a restart, the next writer step or the next drift run. "Closed" means `unreconciled`: every read is denied. "Abort + reopen" means both founders sign `abort_entry`, then both sign `set_serving`. After an unclean failover every company is closed and needs `set_serving` anyway (ADR-0087:185).
+"Next look" is 2.4: at a restart, the next writer step or the next drift run. "Closed" means `unreconciled`: every read is denied. "Abort + reopen" means both founders sign `abort_entry`, then both sign `set_serving`. After an unclean failover every company is closed and needs `set_serving` anyway (ADR-0087:185). A restore to an earlier moment counts as a failover here.
 
 A crash before the prepare (for an abort: before `abort_ordered`) leaves nothing in the log. The company stays as it was, and the same step is asked for again. Row 8 is the one case with more to say. Rows 5 to 7 hold for every step except a deletion (2.6).
 
 | # | The writer dies | Left behind | Company | Way out |
 |---|---|---|---|---|
-| | **Changing** (every step with a new version: a role, a recovery step, a correction, the start or undo of a deletion) | | | |
+| | **Changing** (every step with a new version: a role, a recovery step, a correction, the start or undo of a deletion; and every other step that writes an entry, such as a sync confirmation, section 6) | | | |
 | 1 | after prepare, before commit | open, not held | last confirmed roles until the next look, then closed | abort + reopen |
 | 2 | after commit, before confirm, also when another step such as the timed `deny_pending` step commits next | open, held | open, with the change | the next step or startup confirms; no signature |
 | 3 | as 2, then a failover loses the commit | open, not held | closed | abort + reopen |
@@ -255,8 +255,8 @@ A crash before the prepare (for an abort: before `abort_ordered`) leaves nothing
 | 11 | as 10, then a failover loses the commit | open, not held | closed again at a higher epoch | abort + reopen |
 | 12 | after confirm, then a failover loses the commit | confirmed, not held | closed again at a higher epoch | `set_serving` |
 | | **Aborting** (`abort_entry`) | | | |
-| 13 | after `abort_ordered`, before the last abort entry | some attempts closed, or none | closed | the writer records `unknown`; both sign a new record for what is still open, then reopen |
-| 14 | as 13, and an abort entry lands after the outcome | that attempt closed | closed | nothing to repair: the order lists it. A new record only for what is still open; if nothing is, `set_serving` |
+| 13 | after `abort_ordered`, before the last abort entry | some attempts aborted, or none | closed | the writer records `unknown`; both sign a new record for what is still open, then reopen |
+| 14 | as 13, and an abort entry lands after the outcome | that attempt aborted | closed | nothing to repair: the order lists it. A new record only for what is still open; if nothing is, `set_serving` |
 | 15 | after the last abort entry | aborted | closed | the writer records `done` from the log if that is missing; `set_serving` |
 | | **Reopening** (`set_serving`) | | | |
 | 16 | after prepare, before commit, or committed and lost before the confirm | open, not held | closed | abort + reopen |
@@ -268,6 +268,8 @@ A crash before the prepare (for an abort: before `abort_ordered`) leaves nothing
 | | **First Owner** (`bootstrap_owner`) | | | |
 | 21 | after prepare, before commit, or committed and lost before the confirm | open, no company in the store | not open yet | both founders sign `abort_entry` (3.9); then the provisioning service calls `bootstrap_owner` again; no `set_serving` |
 | 22 | after commit, before confirm | open, held | not open until the first sync and the Owner's enrolment | the next step confirms; no signature |
+| | **Any step above except a closing, a reopening or a deletion** | | | |
+| 23 | after confirm, then a failover loses the commit | confirmed, not held | closed | none until Q-661 is decided |
 
 **Late messages.** Writer A gets no answer, or loses its connection. Writer B goes on with the same company: the same step again, another one, or a step of the two founders. A's message then lands:
 
@@ -276,8 +278,8 @@ A crash before the prepare (for an abort: before `abort_ordered`) leaves nothing
 | the prepare of a change A never saved | open, not held: B closes the company; abort + reopen (only reopen if A's own abort arrives too; a tombstone: finish the deletion) | it has the place, and B's entry came too late: B does not commit and looks again, as on the left | it came too late and changes nothing |
 | an abort of A's attempt, A's own or one that both founders ordered | the attempt is closed; B goes on | closes A's attempt and nothing else | the same |
 | the confirm of a change A saved | confirmed; B goes on | B has confirmed it already; nothing changes | the same |
-| the confirm of a change that a failover lost | a confirmed change that the store lacks: Q-661 (a closing or reopening: `set_serving`) | the same; if the founders' abort is there already, it changes nothing and A's caller is told so | the same |
+| the confirm of a step that a failover lost, a sync confirmation included | row 23: no way out until Q-661 is decided (a closing or reopening: `set_serving`) | the same; if the founders' abort is there already, it changes nothing and A's caller is told so | the same |
 
 If the writer dies again on a way out, the row of that step applies; for a first Owner `bootstrap_owner` takes the place of `set_serving`. Each restart of the writer on a closed company with a difference can move the epoch (ADR-0087:186); both founders then sign again.
 
-Every row of the first table ends open with the store and the log in agreement, closed with a named way out, or deleted. ADR-0087:187 keeps these denied until [Q-661](../open-questions.md) is decided, and this record gives them no way out: a **confirmed change** that the store lost, a log that lost entries, and rows edited by hand.
+Every row of the first table except row 23 ends open with the store and the log in agreement, closed with a named way out, or deleted. ADR-0087:187 keeps these denied until [Q-661](../open-questions.md) is decided, and this record gives them no way out: a **confirmed step** that the store lost, with a new version or without one (row 23), a log that lost entries, and rows edited by hand.

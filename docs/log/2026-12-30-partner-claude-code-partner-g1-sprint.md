@@ -84,6 +84,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:53Z Fix-checks by Claude Sonnet 5.5 (effort high), all RULES 42 PASS and posted: #1178 at 5672e01e (6554114039, two new Lows), #1179 at ff779381 (6554114438, wording Lows), #1182 at 6dfb6bb6 (6554114844, two Lows for the next slice).
 - 02:00Z PLT-028 #1178: fix round 2 of 2 started (Claude Opus 5.5): the stricter side of points A and C of 8206294982, point B marked as open, the small point N1. CMP-046: the page builder also closes the two Lows of #1182.
 - 02:00Z The texts of #1178, #1179, #1180 and #1182 on GitHub were one fix round old (our publishing helper skipped a text that replaces the whole description); brought up to date, no head moved, helper corrected.
+- 02:05Z PLT-028 #1180: fix-check at afa6d692 PASS (Claude Sonnet 5.5, 6554211835, one Low in an old test for the last slice), named to Eldon's side (8206974156). SEC-024 #1179: named (8206842487), approved by Eldon's side at ff779381 at 02:10Z (five Lows); the card for Eldon's own yes is on the pull request. Their recommendation differs on one of the five key questions (upgrades of the store as planned changes, not as emergencies).
+- 02:10Z BPL-033 #1171: fix round 2 of 2 finished (Claude Opus 5.5), pushed; the fix-check starts. One slow case of the undo check stays open for the founders.
+- 02:15Z Coordinator 400 hands over to 401 at the soft limit (automatic start 267 of 325); five children keep running: the fix-check of #1171, fix round 2 of #1178, fix round 1 of #1183 and #1184, the plain invoice page (CMP-046).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -1,12 +1,6 @@
--- WEB-061: limits for the last two audit columns that had none, and the one refusal a person must hear of. Run after
--- 0002_pay_checkouts.sql, the same way.
+-- WEB-061: the one refusal a person must hear of. Run after 0002_pay_checkouts.sql, the same way.
 BEGIN;
 SET LOCAL ROLE gateway_public_owner;
-
--- The rows cannot be deleted, and a direct login could send a value of any length.
-ALTER TABLE gateway_public.audit
-  ADD CONSTRAINT audit_tenant_id_check CHECK (tenant_id ~ '^[A-Za-z0-9_]{1,64}$'),
-  ADD CONSTRAINT audit_nonce_hash_check CHECK (octet_length(nonce_hash) = 32);
 
 CREATE INDEX audit_of_unissued_number ON gateway_public.audit (request_id) WHERE reason = 'not_issued';
 

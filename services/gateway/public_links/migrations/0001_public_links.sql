@@ -5,7 +5,8 @@
 -- a right on any table: gateway_public_runtime (the public pages' calls) and gateway_public_issuer (the company side:
 -- makes and withdraws links, publishes texts, reads its own records). The public side cannot make or withdraw a link.
 -- The company comes only from the stored link: no public function takes one. Every function writes its audit row in the
--- transaction of its effect, so no row means no effect. Every call on a ref locks the link first, then the document.
+-- transaction of its effect, so no row means no effect; only the company side's two reads (acceptances_of and
+-- opted_out_at) write none. Every call on a ref locks the link first, then the document.
 -- Time is this database's clock, read after that lock. The checkouts of pay links come with a later migration.
 --
 -- Logins, one of each per region database, with passwords from the secret store. The store refuses a pages login that
@@ -13,9 +14,12 @@
 --   CREATE ROLE <pages login> LOGIN PASSWORD '...' IN ROLE gateway_public_runtime;
 --   CREATE ROLE <company login> LOGIN PASSWORD '...' IN ROLE gateway_public_issuer;
 --   GRANT CONNECT ON DATABASE <database> TO <pages login>, <company login>;
+-- This run closes the database to every login that is not named so (CONNECT is taken from PUBLIC). The roles are shared
+-- by all databases of a server, so one and the same owner migrates every region on it.
 -- A failed run changes nothing, and neither does a second one: it stops at the schema that exists.
 -- To take it out again, as the same owner. This deletes every record, so export audit, acceptance, opt_out and
--- document_revision first:
+-- document_revision first. How one contact or one company is removed is in ADR-0190.
+--   GRANT <pages login>, <company login>, gateway_public_runtime, gateway_public_issuer TO CURRENT_USER;
 --   DROP SCHEMA gateway_public CASCADE;
 --   DROP OWNED BY <pages login>, <company login>, gateway_public_owner, gateway_public_runtime, gateway_public_issuer;
 --   GRANT CONNECT ON DATABASE <database> TO PUBLIC;  -- only if it was open to every login before
@@ -124,20 +128,22 @@ CREATE INDEX seen_request_age ON gateway_public.seen_request (seen_at);
 CREATE TABLE gateway_public.audit (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  action text NOT NULL,
-  status text NOT NULL,  -- what was answered
-  reason text,           -- why; kept here and never answered
+  -- These rows cannot be deleted, so nothing of any length or in free words gets in. A new word comes with the
+  -- migration that uses it.
+  action text NOT NULL CHECK (action IN ('claim', 'unsubscribe', 'accept-document', 'accept', 'storefront', 'other',
+    'issue-link', 'revoke-link', 'publish-document', 'set-storefront')),
+  status text NOT NULL CHECK (status IN ('ok', 'used', 'unknown', 'stale', 'refused')),  -- what was answered
+  reason text CHECK (reason IN ('no_link', 'other_kind', 'revoked', 'expired', 'not_issued', 'no_document', 'replayed',
+    'bad_request')),  -- why; kept here and never answered
   request_id text,       -- a signed call of the public pages, with the key that signed it
   key_id text,
-  actor text CHECK (actor <> ''),  -- or a verified person or service of the company side
-  tenant_id text,
+  actor text CHECK (length(actor) BETWEEN 1 AND 200),  -- or a verified person or service of the company side
+  tenant_id text CHECK (tenant_id ~ '^[A-Za-z0-9_]{1,64}$'),
   ref text CHECK (ref ~ '^[A-Za-z0-9_-]{8,64}$'),
-  nonce_hash bytea,
+  nonce_hash bytea CHECK (octet_length(nonce_hash) = 32),
   subject text CHECK (subject ~ '^[A-Za-z0-9_-]{1,64}$'),  -- the document or shop address, where no link names it
-  version text,  -- of a published text
+  version text CHECK (length(version) <= 128),  -- of a published text
   live boolean,  -- a shop address: put up or taken down
-  -- These rows cannot be deleted, so nothing of any length gets in.
-  CHECK (greatest(length(action), length(reason)) <= 64 AND length(actor) <= 200),
   CHECK (num_nonnulls(request_id, actor) = 1 AND num_nonnulls(request_id, key_id) IN (0, 2))
 );
 CREATE INDEX audit_of_tenant ON gateway_public.audit (tenant_id, id);
@@ -218,8 +224,8 @@ BEGIN
   RETURN false;
 END $$;
 
--- The caller refused the request itself, for example for its shape. `p_action` and `p_reason` are the caller's own
--- words, never text from the request.
+-- The caller refused the request itself, for example for its shape. The table takes only the words on its lists, so no
+-- text from a request gets in; `other` is for an operation that does not exist.
 CREATE FUNCTION gateway_public.note_refusal(p_region text, p_request_id text, p_action text, p_reason text, p_ref text)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -333,18 +339,20 @@ BEGIN
   PERFORM gateway_public.note_actor(p_actor, 'issue-link', 'ok', p_tenant, ref);
 END $$;
 
--- False: this company has no such link. It waits for a call that holds the link; later ones are refused.
+-- False: this company has no such link, or it is an unsubscribe link. That one cannot be withdrawn: the visitor would
+-- see "done" and no opt-out would be stored. It waits for a call that holds the link; later ones are refused.
 CREATE FUNCTION gateway_public.revoke_link(p_region text, p_actor text, p_tenant text, p_ref text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-DECLARE v_found boolean;
+DECLARE v_kind text; v_status text;
 BEGIN
   PERFORM gateway_public.check_region(p_region);
-  UPDATE gateway_public.link l SET revoked_at = coalesce(l.revoked_at, clock_timestamp())
-    WHERE l.ref = p_ref AND l.tenant_id = p_tenant;
-  v_found := FOUND;
-  PERFORM gateway_public.note_actor(p_actor, 'revoke-link', CASE WHEN v_found THEN 'ok' ELSE 'unknown' END, p_tenant,
-                                    p_ref);
-  RETURN v_found;
+  SELECT l.kind INTO v_kind FROM gateway_public.link l WHERE l.ref = p_ref AND l.tenant_id = p_tenant;
+  v_status := CASE WHEN NOT FOUND THEN 'unknown' WHEN v_kind = 'unsubscribe' THEN 'refused' ELSE 'ok' END;
+  IF v_status = 'ok' THEN
+    UPDATE gateway_public.link l SET revoked_at = coalesce(l.revoked_at, clock_timestamp()) WHERE l.ref = p_ref;
+  END IF;
+  PERFORM gateway_public.note_actor(p_actor, 'revoke-link', v_status, p_tenant, p_ref);
+  RETURN v_status = 'ok';
 END $$;
 
 -- A version that exists is refused, also with the same title: a changed text is a new version. Anything the page would

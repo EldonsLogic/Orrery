@@ -153,6 +153,10 @@ class PgCase(unittest.TestCase):
     def document(self, tenant="t_a", document="DOC-1", version="rev-1", title="Synthetic terms") -> None:
         DB.issuer("publish_document", "u_1", tenant, document, version, title)
 
+    def withdraw(self, ref) -> None:
+        """As the owner of the tables, for a link of any kind; the company side cannot withdraw an unsubscribe link."""
+        DB.admin("UPDATE gateway_public.link SET revoked_at = now() WHERE ref = $1", ref)
+
     def each_kind(self, tenant="t_a") -> dict[str, str]:
         self.document(tenant)
         return {operation: self.link(tenant, kind, TARGET[kind])
@@ -268,10 +272,20 @@ class TwoCompanyTests(PgCase):
 
     def test_a_company_withdraws_only_its_own_link(self):
         a, b = self.each_kind("t_a"), self.each_kind("t_b")
-        self.assertIs(DB.issuer("revoke_link", "u_1", "t_b", a["unsubscribe"])[0][0], False)
-        self.assertEqual(self.status("unsubscribe", a["unsubscribe"]), "ok")
-        self.assertIs(DB.issuer("revoke_link", "u_1", "t_a", a["unsubscribe"])[0][0], True)
-        self.assertEqual([self.status("unsubscribe", r["unsubscribe"]) for r in (a, b)], ["unknown", "ok"])
+        self.assertIs(DB.issuer("revoke_link", "u_1", "t_b", a["accept"])[0][0], False)
+        self.assertEqual(self.status("accept", a["accept"]), "ok")
+        self.assertIs(DB.issuer("revoke_link", "u_1", "t_a", a["accept"])[0][0], True)
+        self.assertEqual([self.status("accept", r["accept"]) for r in (a, b)], ["unknown", "ok"])
+
+    def test_an_unsubscribe_link_cannot_be_withdrawn_by_the_company(self):
+        ref = self.each_kind()["unsubscribe"]
+        for tenant, status in (("t_a", "refused"), ("t_b", "unknown")):  # another company learns nothing of the link
+            self.assertIs(DB.issuer("revoke_link", "u_1", tenant, ref)[0][0], False)
+            row = DB.admin(LAST_AUDIT)[0]
+            self.assertEqual((row["action"], row["status"], row["actor"], row["tenant_id"], row["ref"]),
+                             ("revoke-link", status, "u_1", tenant, ref))
+        self.assertEqual(self.status("unsubscribe", ref), "ok")
+        self.assertIsNotNone(DB.issuer("opted_out_at", "t_a", "CON-1")[0][0])
 
     def test_a_shop_address_belongs_to_one_company_also_after_it_is_taken_down(self):
         def put(tenant, live):
@@ -464,19 +478,27 @@ class AuditTests(PgCase):
     def test_nothing_of_a_wrong_shape_or_length_gets_into_a_row(self):
         for call in (lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "r" * 100_000),
                      lambda: self.store.note_refusal(self.claimed(), "accept", "bad_request", "ref with a space"),
-                     lambda: self.store.note_refusal(self.claimed(), "a" * 65, "bad_request"),
-                     lambda: self.store.note_refusal(self.claimed(), "accept", "b" * 65),
+                     lambda: self.store.note_refusal(self.claimed(), "a synthetic name and number", "bad_request"),
+                     lambda: self.store.note_refusal(self.claimed(), "accept", "a synthetic name and number"),
                      lambda: self.show("r" * 65), lambda: self.shop("s" * 65), lambda: self.shop("a shop")):
             with self.assertRaises(PublicLinksUnavailable):
                 call()
-        for actor, tenant, ref in (("u_1", "t_a", "r" * 65), ("u" * 201, "t_a", "ref_never_made"),
-                                   ("u_1", "t" * 65, "ref_never_made"), ("u_1", "t a", "ref_never_made")):
-            with self.assertRaisesRegex(Exception, "audit"):
+        for column, actor, tenant, ref in (
+                ("ref", "u_1", "t_a", "r" * 65), ("actor", "u" * 201, "t_a", "ref_never_made"),
+                ("actor", "", "t_a", "ref_never_made"), ("tenant_id", "u_1", "t" * 65, "ref_never_made"),
+                ("tenant_id", "u_1", "a company", "ref_never_made")):
+            with self.subTest(column=column), self.assertRaisesRegex(Exception, f"audit_{column}_check"):
                 DB.issuer("revoke_link", actor, tenant, ref)
-        for size in (0, 31, 33, 100_000):  # the store sends a SHA-256; only a direct login can send anything else
+        for size in (0, 31, 33, 100_000):  # the store sends a SHA-256; only the login itself can send anything else
             with self.subTest(size=size), self.assertRaisesRegex(Exception, "audit_nonce_hash_check"):
                 DB.admin("SELECT gateway_public.unsubscribe('r1', $1, 'ref_never_made', $2)", self.claimed(), bytes(size),
                          role="runtime")
+        with self.assertRaisesRegex(Exception, "seen_request_key_id_check"):  # also when the id was seen before
+            DB.admin("SELECT gateway_public.claim_request('r1', $1, $2)", self.claimed(), "k" * 17, role="runtime")
+        for column, status, version in (("status", "a synthetic name", None), ("version", "ok", "v" * 129)):
+            with self.subTest(column=column), self.assertRaisesRegex(Exception, f"audit_{column}_check"):
+                DB.admin("INSERT INTO gateway_public.audit (action, actor, status, version) VALUES ('accept', 'u_1', "
+                         "$1, $2)", status, version)
         self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.audit"), 0)
 
 
@@ -487,7 +509,7 @@ class RefusalTests(PgCase):
         for operation, wrong in other.items():
             kind = operation.removesuffix("-document")
             revoked, expired = self.link("t_a", kind, TARGET[kind]), self.link("t_a", kind, TARGET[kind])
-            DB.issuer("revoke_link", "u_1", "t_a", revoked)
+            self.withdraw(revoked)
             DB.admin("UPDATE gateway_public.link SET created_at = now() - interval '2 h', expires_at = now() - "
                      "interval '1 h' WHERE ref = $1", expired)
             empty = {} if kind != "accept" else {"no_document": self.link("t_a", kind, "DOC-9")}
@@ -506,7 +528,7 @@ class RefusalTests(PgCase):
         refs = self.each_kind()
         for operation in ("unsubscribe", "accept"):
             self.assertEqual(self.status(operation, refs[operation]), "ok")
-            DB.issuer("revoke_link", "u_1", "t_a", refs[operation])
+            self.withdraw(refs[operation])
             self.assertEqual([self.status(operation, refs[operation], n) for n in (None, N2)], ["unknown"] * 2)
 
     def test_the_callers_own_refusal_is_written_with_the_company_of_the_link(self):

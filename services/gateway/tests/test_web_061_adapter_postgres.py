@@ -95,7 +95,7 @@ class NumberAlertTests(AdapterCase):
         for operation in ("pay-start", "unsubscribe", "accept"):
             ref, kind = sent[operation]["ref"], operation.removesuffix("-start")
             revoked, expired = self.link("t_a", kind, TARGET[kind]), self.link("t_a", kind, TARGET[kind])
-            pg.DB.issuer("revoke_link", "u_1", "t_a", revoked)
+            self.withdraw(revoked)
             pg.DB.admin("UPDATE gateway_public.link SET created_at = now() - interval '2 h', expires_at = now() - "
                         "interval '1 h' WHERE ref = $1", expired)
             for name, bad in (("not_issued", ref), ("no_link", "ref_never_made"), ("revoked", revoked),

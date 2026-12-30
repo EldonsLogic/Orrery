@@ -17,6 +17,16 @@ CREATE TABLE gateway_public.pay_session (
   FOREIGN KEY (ref, tenant_id, invoice_id) REFERENCES gateway_public.link (ref, tenant_id, target_id)
 );
 
+-- The words of pay links in the audit, next to the ones of 0001.
+ALTER TABLE gateway_public.audit
+  DROP CONSTRAINT audit_action_check, DROP CONSTRAINT audit_status_check, DROP CONSTRAINT audit_reason_check,
+  ADD CONSTRAINT audit_action_check CHECK (action IN ('claim', 'unsubscribe', 'accept-document', 'accept', 'storefront',
+    'other', 'issue-link', 'revoke-link', 'publish-document', 'set-storefront', 'pay-start')),
+  ADD CONSTRAINT audit_status_check CHECK (status IN ('ok', 'used', 'unknown', 'stale', 'refused', 'begun', 'pending',
+    'expired', 'mismatch')),
+  ADD CONSTRAINT audit_reason_check CHECK (reason IN ('no_link', 'other_kind', 'revoked', 'expired', 'not_issued',
+    'no_document', 'replayed', 'bad_request', 'payments_unavailable', 'payments_bad_answer', 'payments_other_answer'));
+
 -- Before the payments service is asked. The same key until its checkout has expired, so a repeat gets the same one. The
 -- company and invoice go to the gateway, which needs them to ask; the page never gets them.
 CREATE FUNCTION gateway_public.pay_begin(p_region text, p_request_id text, p_ref text, p_nonce_hash bytea,

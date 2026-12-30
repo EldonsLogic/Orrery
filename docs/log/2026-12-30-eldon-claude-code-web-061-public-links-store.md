@@ -30,6 +30,14 @@ The read of 8481747c for Eldon asked for two Mediums and seven Lows; the partner
 - ADR-0190's open question: Eldon, by button, 2026-12-30, "Yes, name the link (Recommended)" (#950 comment 8235490963). The partner's answer is owed.
 - Checked on a throwaway PostgreSQL 17.12 on the Mac: 32 tests pass; 23 guards broken one at a time, each turned a test red.
 
+## Fix round 2 (2026-12-31, writer W34, Claude Opus 5.6)
+The partner's side read 8c9f67f4 (#1202, 2026-12-30 22:34Z): one Medium, thirteen Lows. The last read for Eldon had two Lows; both are covered here. The migration has still run nowhere, so it is corrected in place.
+- Medium 1: the audit table takes only a company id of the right shape, a hash of 32 bytes, a version of at most 128 characters, and the actions, answers and reasons on its fixed lists. `note_refusal` has no words of its own any more.
+- Low 3: the company side can no longer withdraw an unsubscribe link, because the visitor would see "done" and no opt-out would be stored. The refusal is in the audit. The port still answers `unknown` for a link that the owner of the tables has withdrawn, as the conformance suite asks.
+- Low 5: the removal steps have the grant that an owner without superuser rights needs, and say that one owner migrates every region of a server.
+- Written down in ADR-0190: what a document id stands for (one deal), how one contact or one company is removed and that no end date is set (1, 8), that a start is marked and not followed (2), that the login check covers this schema only (4), `CONNECT` (6), no text or hash kept until WEB-058 (7), the two reads without an audit row (9), who separates companies on the company side (10), one opt-out for every kind of message (12), and the slips in points 6 and (a) (13).
+- Checked on throwaway PostgreSQL 17.12 servers on the Mac: 33 tests pass; 10 guards broken one at a time, each turned a test red; the removal steps of the migration and of ADR-0190 ran as written, as an owner who is not a superuser, and left the other company untouched.
+
 ## Tokens or cost
 Unknown.
 

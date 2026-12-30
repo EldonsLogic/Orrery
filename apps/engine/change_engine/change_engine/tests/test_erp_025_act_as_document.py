@@ -228,6 +228,24 @@ class RefusalTests(DocumentCase):
         self.assertEqual([entry["outcome"] for entry in self.logs], ["document_not_available"])
         self.assertEqual(store.calls, [("acquire", base.SITE), ("release", "lease-1")])
 
+    def test_a_lock_that_did_not_load_is_other_and_the_log_names_the_step(self):
+        """#1183 L5: the answer stays `other`; the one log line's outcome names the step, a word of a closed list."""
+        for exc, logged in ((DocumentReadRefused("document_pdf_unavailable", "x", "landlock"),
+                             "document_pdf_unavailable:landlock"),
+                            (DocumentReadRefused("document_pdf_unavailable", "x", "no_library"),
+                             "document_pdf_unavailable:no_library"),
+                            (DocumentReadRefused("document_pdf_unavailable", "x"), "document_pdf_unavailable")):
+            if logged == "document_pdf_unavailable":
+                exc.lock = "/etc/passwd"  # set past the reader's own check: the hook checks again
+            for fail_release in (False, True):
+                with self.subTest(logged=logged, fail_release=fail_release):
+                    self.store(Store(fail_release=fail_release))
+                    self.logs.clear()
+                    with mock.patch.object(reader, "render_document_pdf_pages", side_effect=exc):
+                        self.assertEqual(self.code(self.answer()), "other")
+                    self.assertEqual(self.logs, [{"method": act_as.METHOD, "outcome": logged,
+                                                  "audit_id": "aud_01KDQ0V3C70R00000000000001"}])
+
     def test_reader_refusals_pass_listed_codes_and_log_the_original(self):
         cases = [(DocumentReadRefused("document_not_available", "x"), "document_not_available", "document_not_available"),
                  (DocumentReadRefused("document_amount_inexact", "x"), "other", "document_amount_inexact"),

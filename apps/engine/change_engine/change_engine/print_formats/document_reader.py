@@ -108,11 +108,13 @@ _PDF_FIXED_ROWS = 6
 
 
 class DocumentReadRefused(ValueError):
-    """The document cannot be read or printed for this user; ``code`` is stable."""
+    """The document cannot be read or printed for this user; ``code`` is stable. ``lock`` is the render worker's word
+    of ``render_worker.UNAVAILABLE`` for ``document_pdf_unavailable`` (for the engine's log only), else None."""
 
-    def __init__(self, code: str, reason: str) -> None:
+    def __init__(self, code: str, reason: str, lock: str | None = None) -> None:
         super().__init__(f"{code}: {reason}")
         self.code = code
+        self.lock = lock if code == "document_pdf_unavailable" and lock in render_worker.UNAVAILABLE else None
 
 
 def _hidden() -> DocumentReadRefused:
@@ -449,7 +451,7 @@ def _pdf(document_html: str) -> tuple[bytes, Any]:
     try:
         return render_worker.render_pdf(document_html)
     except render_worker.RenderRefused as exc:
-        raise DocumentReadRefused(exc.code, "the PDF could not be made") from None
+        raise DocumentReadRefused(exc.code, "the PDF could not be made", exc.reason) from None
 
 
 def render_document_pdf(document_html: str) -> bytes:

@@ -33,17 +33,22 @@ the child refuses and nothing is rendered: it never runs unlocked.
   unshare, setns, the old and new mount calls, chroot, bpf, userfaultfd, perf_event_open and the key calls. It kills
   the process on a foreign architecture field (the 32-bit `int 0x80` path) and on the x32 call range. This filter
   adds to the container runtime's own default seccomp profile, which must stay on (a hosting condition).
-- Its own wall alarm cannot be cleared or moved: alarm, setitimer, timer_settime and timer_delete are refused.
+- Its own wall alarm cannot be cleared or moved: alarm and setitimer are refused. timer_settime and timer_delete are
+  refused too; they act on POSIX timers, not on that alarm, and a render uses none.
 WeasyPrint and fontconfig need none of these: they read font files and write only to the pipes. With no HOME,
 fontconfig finds no cache it may write and rescans the fonts (about 1.4 s, measured); its messages go nowhere.
-Not covered: the child runs as the web worker's user and can read every file that user can read (the site
-configuration with the database password included); the data-only URL fetcher is what keeps the page from asking for
-them. A taken-over child can still block its alarm signal (the signal mask lives in its memory, which the filter
-cannot read), so ignoring or catching it is not refused either, and it can ignore SIGXCPU at 20 s of CPU; what ends
-it then is the kernel's kill at 21 s of CPU, the parent's 20 s wall limit with its kill of the whole group, and the
-kill when the parent dies (which the filter keeps it from clearing). It may start threads (a render needs them:
-with new threads refused, no page renders) up to the container's process limit, and their memory counts in its one
-768 MB address space; hosting sets that limit.
+Not covered: the child runs as the engine's user and can read every file that user can read. One server serves several
+companies, so that is every company's files and site configuration (their database passwords and the keys that sign
+"act as a user"), not only those of the company printing; the data-only URL fetcher is what keeps the page from asking
+for them. A taken-over child can still block its alarm signal (the kernel keeps the mask, but the new mask is passed
+by pointer to rt_sigprocmask, which a filter cannot read), so ignoring or catching it is not refused either, and it can
+ignore SIGXCPU at 20 s of CPU; what ends it then is the kernel's kill at 21 s of CPU, the parent's 20 s wall limit
+with its kill of the whole group, and the kill when the parent dies (which the filter keeps it from clearing). It may
+start threads (a render needs them: with new threads refused, no page renders) up to the container's process limit,
+and their memory counts in its one 768 MB address space; hosting sets that limit. Every condition the host must meet
+is listed in one place: docs/runbooks/customer-document-pdf-hosting.md.
+When a lock step fails, the child says which one, as a word of `UNAVAILABLE` on the status pipe; the parent passes
+it on as the refusal's `reason` (no path, no message, no customer data), for the engine's log line.
 """
 from __future__ import annotations
 
@@ -67,7 +72,12 @@ _CHILD = os.path.abspath(__file__)  # the script the parent starts (tests point 
 REFUSED_ERRNO = 131  # ENOTRECOVERABLE: not what the container's own filter answers, so a test can tell them apart
 # The child's refusal codes; the parent accepts no other (all are `other` at the route except the render limit).
 CODES = ("document_render_limit", "document_pdf_fetch_refused", "document_pdf_failed", "document_pdf_unavailable")
-_STATUS = re.compile(r"pages:([1-9][0-9]{0,5})|code:(" + "|".join(CODES) + r")")
+# Why the child could not render (`document_pdf_unavailable` only): the lock step that failed, or no PDF library. A
+# closed list, set by the code at each step, never taken from an exception's text.
+UNAVAILABLE = ("processor", "threads", "no_new_privs", "limits", "alarm", "parent_death", "parent_gone", "landlock",
+               "seccomp", "no_library")
+_STATUS = re.compile(r"pages:([1-9][0-9]{0,5})|code:(" + "|".join(c for c in CODES if c != "document_pdf_unavailable")
+                     + r")|code:document_pdf_unavailable:(" + "|".join(UNAVAILABLE) + r")")
 
 _AUDIT_ARCH_X86_64 = 0xC000003E
 _X32_BIT = 0x40000000
@@ -94,7 +104,8 @@ _REFUSED = (41, 53, 42, 49, 50, 43, 288,  # socket socketpair connect bind liste
             #                                               msgget msgsnd msgrcv msgctl
             240, 241, 242, 243, 244, 245,  # mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr
             73,  # flock (an exclusive lock needs only a read descriptor)
-            37, 38, 223, 226)  # alarm setitimer timer_settime timer_delete: its own alarm stays set
+            37, 38,  # alarm setitimer: its own alarm stays set
+            223, 226)  # timer_settime timer_delete: POSIX timers, not that alarm; a render uses none
 _CLONE, _CLONE3, _CLONE_THREAD = 56, 435, 0x00010000
 _OPEN, _OPENAT, _PRLIMIT64, _PRCTL, _IOCTL, _FCNTL = 2, 257, 302, 157, 16, 72
 # O_WRONLY O_RDWR O_CREAT O_TRUNC __O_TMPFILE (not os.O_TMPFILE: it holds O_DIRECTORY too)
@@ -112,11 +123,13 @@ _REFUSE = _ERRNO | REFUSED_ERRNO
 
 
 class RenderRefused(ValueError):
-    """No PDF; ``code`` is one of ``CODES`` or ``document_pdf_too_long``."""
+    """No PDF; ``code`` is one of ``CODES`` or ``document_pdf_too_long``; ``reason`` is a word of ``UNAVAILABLE`` for
+    ``document_pdf_unavailable``, else None."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, reason: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.reason = reason if code == "document_pdf_unavailable" and reason in UNAVAILABLE else None
 
 
 def _on_argument(nr: int, arg: int, op: int, values: tuple[int, ...], matched: int, other: int) -> list:
@@ -143,31 +156,51 @@ def _filter() -> list[tuple[int, int, int, int]]:
     return prog + [(_RET, 0, 0, _ALLOW)]
 
 
+class LockFailed(OSError):
+    """A lock step failed; ``step`` is a word of ``UNAVAILABLE``."""
+
+    def __init__(self, step: str) -> None:
+        super().__init__(step)
+        self.step = step
+
+
 def lock_down(parent: int) -> None:
     """One thread only; no_new_privs, limits, the end with the parent, Landlock, then the seccomp filter, in this
-    order; raises if any step fails (the child then renders nothing)."""
-    if os.uname().machine != "x86_64":
-        raise OSError("the render filter supports x86-64 only")
-    if os.listdir("/proc/self/task") != [str(os.getpid())]:  # Landlock binds only the calling thread
-        raise OSError("the child has more than one thread")
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.syscall.restype = ctypes.c_long
-    if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
-        raise OSError(ctypes.get_errno(), "no_new_privs")
-    for limit, value in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0), (resource.RLIMIT_NOFILE, OPEN_FILES),
-                         (resource.RLIMIT_AS, ADDRESS_SPACE)):
-        resource.setrlimit(limit, (value, value))
-    resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))  # SIGXCPU first, then SIGKILL
-    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a file write fails instead of killing the child
-    signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(WALL_SECONDS)  # its own wall limit, also when the parent is gone; the filter keeps it set
-    # The kill comes when the thread that started the child ends; that request thread waits for the child.
-    if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
-        raise OSError(ctypes.get_errno(), "parent death signal")
-    if os.getppid() != parent:  # the parent ended before the signal was set
-        raise OSError("the parent is gone")
-    _landlock(libc)
-    _seccomp(libc)
+    order; raises `LockFailed` naming the step if any step fails (the child then renders nothing)."""
+    step = "processor"
+    try:
+        if os.uname().machine != "x86_64":
+            raise OSError("the render filter supports x86-64 only")
+        step = "threads"
+        if os.listdir("/proc/self/task") != [str(os.getpid())]:  # Landlock binds only the calling thread
+            raise OSError("the child has more than one thread")
+        step = "no_new_privs"
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.restype = ctypes.c_long
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            raise OSError(ctypes.get_errno(), "no_new_privs")
+        step = "limits"
+        for limit, value in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0),
+                             (resource.RLIMIT_NOFILE, OPEN_FILES), (resource.RLIMIT_AS, ADDRESS_SPACE)):
+            resource.setrlimit(limit, (value, value))
+        resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))  # SIGXCPU first, then SIGKILL
+        step = "alarm"
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a file write fails instead of killing the child
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(WALL_SECONDS)  # its own wall limit, also when the parent is gone; the filter keeps it set
+        step = "parent_death"
+        # The kill comes when the thread that started the child ends; that request thread waits for the child.
+        if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "parent death signal")
+        step = "parent_gone"
+        if os.getppid() != parent:  # the parent ended before the signal was set
+            raise OSError("the parent is gone")
+        step = "landlock"
+        _landlock(libc)
+        step = "seccomp"
+        _seccomp(libc)
+    except Exception:
+        raise LockFailed(step) from None
 
 
 def _landlock(libc) -> None:
@@ -204,7 +237,7 @@ def render_here(document_html: str) -> tuple[bytes, int | None]:
         import weasyprint  # type: ignore[import-not-found]
         from weasyprint.urls import FatalURLFetchingError, URLFetcher  # type: ignore[import-not-found]
     except ImportError:
-        raise RenderRefused("document_pdf_unavailable") from None
+        raise RenderRefused("document_pdf_unavailable", "no_library") from None
     fetcher = URLFetcher(allowed_protocols={"data"}, allow_redirects=False, fail_on_errors=True)
     pages: list[int] = []
 
@@ -224,8 +257,8 @@ def render_here(document_html: str) -> tuple[bytes, int | None]:
 def _child(status_fd: int, parent: int) -> int:
     try:
         lock_down(parent)
-    except Exception:  # another processor, a lock that did not load, or the parent gone: nothing is read
-        os.write(status_fd, b"code:document_pdf_unavailable")
+    except LockFailed as exc:  # another processor, a lock that did not load, or the parent gone: nothing is read
+        os.write(status_fd, b"code:document_pdf_unavailable:" + exc.step.encode("ascii"))
         return 0
     try:
         html = sys.stdin.buffer.read().decode("utf-8")
@@ -233,7 +266,7 @@ def _child(status_fd: int, parent: int) -> int:
         if type(pages) is not int or pages < 1:
             raise RenderRefused("document_pdf_failed")
     except RenderRefused as exc:
-        status = "code:" + exc.code
+        status = "code:" + exc.code + (":" + exc.reason if exc.reason else "")
     except MemoryError:
         status = "code:document_render_limit"
     except Exception:
@@ -329,6 +362,8 @@ def render_pdf(document_html: str) -> tuple[bytes, int]:
         raise RenderRefused("document_pdf_failed")
     if found.group(2):
         raise RenderRefused(found.group(2))
+    if found.group(3):
+        raise RenderRefused("document_pdf_unavailable", found.group(3))
     if not out.startswith(b"%PDF-"):
         raise RenderRefused("document_pdf_failed")
     return bytes(out), int(found.group(1))

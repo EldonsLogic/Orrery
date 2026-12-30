@@ -10,6 +10,7 @@ from .constants import (
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
     PLATFORM_ONLY_PATHS, READ_OUTCOME_FIELD, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES,
     SECURITY_REFUSALS, TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    WRITE_STATUS_BYTES,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -154,9 +155,10 @@ def closing_class(outcome: Mapping[str, Any]) -> str:
 # Q-910 (a): which `outcome` and `reconcile` rows close a write. A `write_through` one that is not a read's (TX3), and
 # a `security` one that carries `status`, which TX2 always writes and TX12 never can (its fields are an allow list
 # without it). In a canonical body these bytes are the field itself: inside a string value each quote has a backslash.
+# Such a `security` row's unit is in `write_through` (`recovery.unit_class`, fix round 1).
 CLOSES_WRITE_SQL = ("((audit_class = 'write_through' AND instr(body, ?) = 0) "
                     "OR (audit_class = 'security' AND instr(body, ?) > 0))")
-CLOSES_WRITE_ARGS = (f'"{READ_OUTCOME_FIELD}":true'.encode(), b'"status":')
+CLOSES_WRITE_ARGS = (f'"{READ_OUTCOME_FIELD}":true'.encode(), WRITE_STATUS_BYTES)
 
 
 def names_security_refusal(outcome: Any) -> bool:

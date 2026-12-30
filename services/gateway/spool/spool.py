@@ -815,7 +815,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     ) -> int:
         """Shared by TX2 and TX6: verify the open row, append the outcome, delete the row, usage -1. `ts`: when a
         retried TX2 first began (4.2); else now. Q-910 (a): an outcome that names a security refusal is a `security`
-        record; its unit moves from `write_through` to `security`, and no admission S is taken (path O)."""
+        record; no admission S is taken (path O) and its unit stays in `write_through`, where the intent reserved it
+        (fix round 1: never in R_s, `recovery.unit_class`)."""
         row = conn.execute(
             "SELECT audit_id, seq, tenant_id, key_id, chain, intent_body, reserved_units, row_mac "
             "FROM open_intents WHERE audit_id = ?",
@@ -853,14 +854,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._insert_record(conn, seq, "outcome", audit_id, row["tenant_id"], key_id, chain, body, audit_class)
         conn.execute("DELETE FROM open_intents WHERE audit_id = ?", (audit_id,))
         self._set_head(conn, seq, chain)
-        moves = {"write_through": -OPEN_ROW_UNITS}
-        moves[audit_class] = moves.get(audit_class, 0) + RECORD_UNITS
-        for name, delta in moves.items():
-            self._usage_add(conn, row["tenant_id"], name, delta)
+        self._usage_add(conn, row["tenant_id"], "write_through", RECORD_UNITS - OPEN_ROW_UNITS)
 
         def settle() -> None:
-            for name, delta in moves.items():
-                self._ledger.add_units(row["tenant_id"], name, delta)
+            self._ledger.add_units(row["tenant_id"], "write_through", RECORD_UNITS - OPEN_ROW_UNITS)
             self._ledger.in_flight.pop(audit_id, None)  # 5.4: in flight until the outcome commits
             self._intents.pop(audit_id, None)
 

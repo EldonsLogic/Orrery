@@ -18,14 +18,24 @@ The partner said yes on 2026-12-30 19:02Z (https://github.com/EldonsLogic/Orrery
 - `web/public/src/sharedstore.mjs`: `linkSecrets` exported, so a gateway secret that is also a link key is refused.
 - `web/public/api/index.mjs`, `src/preview.test.mjs`: the gateway port when all three variables are set; the preview adapter and its gate are unchanged.
 - `web/public/README.md`: "Gateway wire rules (WEB-061)".
+- `docs/decisions/ADR-0189-signed-calls-from-the-public-pages-to-the-gateway.md`, `INDEX.md`, `docs/open-questions.md` (Q-844): fix round 1.
 - `docs/PLAN.md`: WEB-061 `todo` to `doing` (the task-trail check asks for it).
 
 ## Decisions
-- No ADR. Within the plan's design the wire rules add two things: an answer repeats the request id, so it cannot be taken for the answer to another call; and the gateway refuses a request id it has already seen.
+- First round: no ADR (corrected in fix round 1: ADR-0189). Within the plan's design the wire rules add two things: an answer repeats the request id, so it cannot be taken for the answer to another call; and the gateway refuses a request id it has already seen.
 - A deploy that names the preview adapter never gets the gateway port, so a refused opt-in stays a 503.
+
+## Fix round 1
+Two reads of head ff1a22c9 (Claude Sonnet 5.6 for Eldon; Claude Sonnet 5.5 for the partner, review of 2026-12-30 20:11Z), the same two Mediums in both. Author of the fixes: Claude Opus 5.6.
+- Medium 1, no decision record: [ADR-0189](../decisions/ADR-0189-signed-calls-from-the-public-pages-to-the-gateway.md), Proposed. It claims no founder's answer and leaves one question open: whether the gateway may take the page's word for the link.
+- Medium 2, silent faults: every fault logs one line with a reason code, the operation and the request id; an unknown unsubscribe and a refused payment address have their own event. Tests hold the whole line to a fixed form.
+- Lows fixed: repeated fields and bytes that are not UTF-8 are refused; a title with control or direction-turning characters is refused; the key id is part of the signed text (new vectors); a bare IP address or localhost is refused as the gateway address; link keys that cannot be read mean no port; the receiver's rules are complete in the README (formats, order of checks, 180 seconds, unsigned answers, the alert for an unknown unsubscribe); tests for the default time limit, its upper bound, the dropped body and a really closed port.
+- Left: the key runbook (PR C has it; the README and the ADR hold the steps until then). A preview opt-in next to gateway variables writes no event of its own; a refused opt-in already logs one.
+- Q-844: Eldon's answer by button, option (a), is in the row. No open PR edits it.
+- Checked: 152 tests pass; 23 guards taken out one by one, each turned a test red; the unchanged conformance suite passes 14 of 14 through this client against a throwaway stand-in, which says nothing about the real gateway.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-WEB-061 PR B (store, tenants, replay, audit in `services/gateway/public_links/`), then PR C (request handler, conformance run, row to `done`). Open: a gateway fault answers 503 without a log event on the page side.
+WEB-061 PR B (store, tenants, replay, audit in `services/gateway/public_links/`), then PR C (request handler, conformance run, row to `done`).

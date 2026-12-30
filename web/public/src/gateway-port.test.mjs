@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { ReadableStream } from 'node:stream/web';
 import test, { after, before, beforeEach } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { createGatewayPort, gatewayPortFromEnv, signature } from './gateway-port.mjs';
@@ -27,6 +28,7 @@ let url;
 let server;
 let seen; // verified requests: { path, id, fields }
 let seenIds;
+let events; // what the page side logged
 let reply; // (res, { id, op, fields }) => void, for a verified request
 const send = (res, body, { status = 200, type = 'application/json', headers = {} } = {}) => { res.writeHead(status, { 'content-type': type, ...headers }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const okFor = (op) => Object.values(OPS).find((o) => o.path === op).ok;
@@ -39,7 +41,7 @@ before(async () => {
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
     const h = (n) => req.headers[`x-seshna-${n}`] ?? '';
-    const signed = ['seshna-public-port-v1', req.method, req.url, h('time'), h('request-id'), createHash('sha256').update(body).digest('hex')].join('\n');
+    const signed = ['seshna-public-port-v1', h('key-id'), req.method, req.url, h('time'), h('request-id'), createHash('sha256').update(body).digest('hex')].join('\n');
     const good = h('key-id') === 'g1' && h('signature') === `v1=${createHmac('sha256', SECRET).update(signed).digest('base64url')}`
       && Math.abs(Date.now() / 1000 - Number(h('time'))) <= 60 && !seenIds.has(h('request-id'));
     if (!good) { send(res, { error: 'unauthorized' }, { status: 401 }); return; }
@@ -52,8 +54,9 @@ before(async () => {
   url = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => { server.closeAllConnections(); server.close(); });
-beforeEach(() => { seen = []; seenIds = new Set(); reply = answer({}); });
-const mk = (over = {}) => createGatewayPort({ url, keyId: 'g1', secret: SECRET, allowLoopback: true, ...over });
+beforeEach(() => { events = []; seen = []; seenIds = new Set(); reply = answer({}); });
+const logger = { error: (...a) => events.push(a.join(' ')) };
+const mk = (over = {}) => createGatewayPort({ url, logger, keyId: 'g1', secret: SECRET, allowLoopback: true, ...over });
 const everyOpThrows = async (port, pattern, why) => { for (const [name, op] of Object.entries(OPS)) await assert.rejects(op.run(port), pattern, `${name}: ${why}`); };
 
 test('each operation sends its signed fields and maps the answer to the port contract', async () => {
@@ -103,11 +106,17 @@ test('any changed part of a signed request is refused', async () => {
     (r) => { r.body = r.body.replace('0001', '0002'); },
     (r) => { r.u = r.u.replace(/[a-z-]+$/, 'other'); },
     (r) => { r.method = 'PUT'; },
+    (r) => { r.headers['x-seshna-key-id'] = 'g2'; },
     (r) => { r.headers['x-seshna-time'] = String(Number(r.headers['x-seshna-time']) + 1); },
     (r) => { r.headers['x-seshna-request-id'] = 'A'.repeat(22); },
     (r) => { delete r.headers['x-seshna-signature']; },
   ]) await assert.rejects(change(edit).unsubscribe(REF, NONCE), /refused/);
   assert.equal(seen.length, 0);
+});
+
+test('the key id is part of what is signed: the same secret under another key id gives another signature', () => {
+  const parts = { method: 'POST', path: '/p', time: '1', requestId: 'r', body: '{}' };
+  assert.notEqual(signature(SECRET, { ...parts, keyId: 'g1' }), signature(SECRET, { ...parts, keyId: 'g2' }));
 });
 
 test('error statuses and answers that are not JSON throw, whatever their body says', async () => {
@@ -126,6 +135,7 @@ test('error statuses and answers that are not JSON throw, whatever their body sa
 test('an extra, missing or malformed field, or the answer to another request, throws', async () => {
   reply = answer({ note: 'x' });
   await everyOpThrows(mk(), /bad answer/, 'extra field');
+  for (const note of [1, null, {}]) { reply = answer({ note }); await everyOpThrows(mk(), /bad answer/, `extra field ${note}`); }
   reply = answer({ request_id: 'A'.repeat(22) });
   await everyOpThrows(mk(), /bad answer/, 'other request id');
   reply = (res, { op }) => send(res, { status: 'ok', ...okFor(op) });
@@ -134,6 +144,22 @@ test('an extra, missing or malformed field, or the answer to another request, th
   await everyOpThrows(mk(), /bad answer/, 'ok fields on another status');
   reply = (res, { id, op }) => send(res, JSON.stringify({ request_id: id, status: 'ok', ...okFor(op) }).replace(/}$/, ',"__proto__":{"x":1}}'));
   await everyOpThrows(mk(), /bad answer/, '__proto__ field');
+  for (const twice of [',"status":"ok"}', ',"stat\\u0075s":"ok"}', ',"request_id":"x","request_id":"ID"}']) {
+    reply = (res, { id, op }) => send(res, JSON.stringify({ request_id: id, status: 'ok', ...okFor(op) }).replace(/}$/, twice.replace('ID', id)));
+    await everyOpThrows(mk(), /bad answer/, `a repeated field ${twice}`);
+  }
+  reply = (res, { id }) => send(res, ` { "request_id" : "${id}" ,\n "status":"ok", "title": "a \\"b\\" \\u0634 \\\\", "version":"rev-1" } `);
+  assert.deepEqual(await OPS.acceptDocument.run(mk()), { title: 'a "b" ش \\', version: 'rev-1' }, 'spacing and escapes are ordinary JSON');
+  for (const [first, last] of [['version', 'title'], ['title', 'version']]) {
+    reply = (res, { id }) => send(res, Buffer.concat([Buffer.from(`{"request_id":"${id}","status":"ok","${first}":"rev-1","${last}":"a`), Buffer.from([0xff]), Buffer.from('b"}')]));
+    await assert.rejects(OPS.acceptDocument.run(mk()), /bad answer/, `${last} with bytes that are not UTF-8`);
+  }
+  for (const c of ['\u0000', '\n', '\u007f', '\u0085', '\u202e', '\u202a', '\ud800', '\ufffd']) {
+    reply = answer({ title: `Terms ${c} x` });
+    await assert.rejects(OPS.acceptDocument.run(mk()), /bad answer/, `title with ${c.charCodeAt(0).toString(16)}`);
+  }
+  reply = answer({ title: 'شروط\u200f (Terms) 🙂' });
+  assert.equal((await OPS.acceptDocument.run(mk())).title, 'شروط\u200f (Terms) 🙂', 'direction marks and emoji are fine');
   for (const [name, bad] of [
     ['payStart', { redirect_url: undefined }], ['payStart', { redirect_url: 'http://pay.example.test/' }], ['payStart', { redirect_url: `https://${'a'.repeat(2048)}` }],
     ['acceptDocument', { title: '' }], ['acceptDocument', { title: 7 }], ['acceptDocument', { title: 't'.repeat(301) }], ['acceptDocument', { version: '' }], ['acceptDocument', { version: 'v\n1' }], ['acceptDocument', { version: undefined }],
@@ -153,6 +179,31 @@ test('an answer over the size cap throws: declared, chunked or compressed', asyn
   ]) { reply = r; await everyOpThrows(mk(), /unreadable answer/, 'too large'); }
 });
 
+/** A loopback address that really refuses the connection (fetch itself refuses a few well-known ports, such as 1). */
+async function closedPort() {
+  const s = createServer();
+  await new Promise((done) => { s.listen(0, '127.0.0.1', done); });
+  const { port } = s.address();
+  await new Promise((done) => { s.close(done); });
+  return `http://127.0.0.1:${port}`;
+}
+
+test('the time limit is 5 seconds unless set, and never above 30', async (t) => {
+  const limits = [];
+  t.mock.method(globalThis.AbortSignal, 'timeout', (ms) => { limits.push(ms); return new globalThis.AbortController().signal; });
+  await mk().unsubscribe(REF, NONCE);
+  await mk({ timeoutMs: 30_000 }).unsubscribe(REF, NONCE);
+  assert.deepEqual(limits, [5000, 30_000]);
+  assert.throws(() => mk({ timeoutMs: 30_001 }), /bad timeout/);
+});
+
+test('the body of a refusal is dropped unread, so its connection is freed', async () => {
+  let dropped = 0;
+  const body = () => new ReadableStream({ cancel() { dropped++; } });
+  for (const init of [{ status: 500 }, { status: 200, headers: { 'content-type': 'text/html' } }]) await assert.rejects(mk({ fetch: async () => new Response(body(), init) }).unsubscribe(REF, NONCE), /refused/);
+  assert.equal(dropped, 2);
+});
+
 test('no answer in time throws: silent, stalled in the middle, cut off, or nobody listening', async () => {
   const port = mk({ timeoutMs: 80 });
   const start = Date.now();
@@ -163,7 +214,7 @@ test('no answer in time throws: silent, stalled in the middle, cut off, or nobod
   assert.ok(Date.now() - start < 10_000, 'ten calls end at the limit that was set, not at a longer one');
   reply = (res) => { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '500' }); res.write('{"status":"ok"', () => res.destroy()); };
   await everyOpThrows(mk(), /unreadable answer/, 'cut off');
-  await everyOpThrows(mk({ url: 'http://127.0.0.1:1' }), /no answer/, 'closed port');
+  await everyOpThrows(mk({ url: await closedPort() }), /no answer/, 'closed port');
 });
 
 test('a redirect is never followed', async () => {
@@ -178,11 +229,60 @@ test('a redirect is never followed', async () => {
 
 test('error texts carry no secret, ref, nonce or address', async () => {
   reply = (res) => send(res, { error: `${SECRET} ${REF}` }, { status: 500 });
-  for (const port of [mk(), mk({ url: 'http://127.0.0.1:1' })]) {
+  for (const port of [mk(), mk({ url: await closedPort() })]) {
     const e = await port.payStart(REF, NONCE).catch((x) => x);
     assert.equal(e.cause, undefined);
     for (const s of [SECRET, REF, NONCE, '127.0.0.1']) assert.ok(!`${e.message}${e.stack}`.includes(s), s);
   }
+});
+
+// One line per fault: event, reason, operation, request id. Nothing else, so nothing a visitor or the gateway sent can reach a log.
+const LINE = /^public_pages_gateway_fault reason=([a-z0-9_]+) operation=([a-z-]+) request_id=([A-Za-z0-9_-]{22}|none)$/;
+test('every fault leaves one event with its reason and the request id the gateway saw, and no value', async () => {
+  const faults = [
+    ['status_401', () => {}, { secret: 'x'.repeat(43) }],
+    ['status_503', (res) => send(res, { error: `${REF} ${NONCE}` }, { status: 503 })],
+    ['not_json', (res) => send(res, `${REF}`, { type: 'text/html' })],
+    ['bad_answer', answer({ note: REF })],
+    ['unreadable_answer', (res) => send(res, 'x'.repeat(9000))],
+    ['timeout', () => {}, { timeoutMs: 80 }],
+    ['timeout', (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); }, { timeoutMs: 80 }],
+    ['no_answer', (res) => { res.writeHead(307, { location: `${url}/x` }); res.end(); }],
+    ['no_answer', () => {}, { url: await closedPort() }],
+  ];
+  for (const [reason, r, over = {}] of faults) {
+    for (const op of Object.values(OPS)) {
+      events = []; seen = []; reply = r;
+      await assert.rejects(op.run(mk(over)));
+      assert.equal(events.length, 1, reason);
+      const [, why, operation, id] = LINE.exec(events[0]) ?? assert.fail(events[0]);
+      assert.deepEqual([why, operation], [reason, op.path]);
+      assert.notEqual(id, 'none');
+      if (seen.length) assert.equal(id, seen[0].id, 'the id the gateway saw');
+    }
+  }
+  events = [];
+  await assert.rejects(mk().payStart('short', NONCE));
+  assert.deepEqual(events, ['public_pages_gateway_fault reason=bad_argument operation=pay-start request_id=none']);
+});
+
+test('an unsubscribe the gateway does not know is logged, because the page shows done; other answers log nothing', async () => {
+  for (const op of Object.values(OPS)) await op.run(mk());
+  reply = status('used');
+  await OPS.unsubscribe.run(mk());
+  reply = status('unknown');
+  for (const name of ['payStart', 'acceptDocument', 'accept', 'storefront']) await OPS[name].run(mk());
+  assert.deepEqual(events, []);
+  assert.deepEqual(await OPS.unsubscribe.run(mk()), { status: 'unknown' });
+  assert.deepEqual(events, [`public_pages_unsubscribe_unknown request_id=${seen.at(-1).id}`]);
+});
+
+test('a log that fails changes nothing', async () => {
+  const port = mk({ logger: { error() { throw new Error('log down'); } } });
+  reply = status('unknown');
+  assert.deepEqual(await OPS.unsubscribe.run(port), { status: 'unknown' });
+  reply = status('error');
+  await everyOpThrows(port, /bad answer/, 'log down');
 });
 
 test('arguments outside the contract never leave the process', async () => {
@@ -205,9 +305,9 @@ test('the client is refused at creation without an https origin, a key id and a 
 });
 
 test('signature test vectors (computed outside this client) match', () => {
-  const { secret, vectors } = JSON.parse(readFileSync(new URL('./gateway-port.vectors.json', import.meta.url), 'utf8'));
+  const { key_id: keyId, secret, vectors } = JSON.parse(readFileSync(new URL('./gateway-port.vectors.json', import.meta.url), 'utf8'));
   assert.equal(vectors.length, 3);
-  for (const v of vectors) assert.equal(signature(secret, { method: v.method, path: v.path, time: v.time, requestId: v.request_id, body: v.body }), v.signature, v.path);
+  for (const v of vectors) assert.equal(signature(secret, { method: v.method, path: v.path, time: v.time, requestId: v.request_id, body: v.body, keyId }), v.signature, v.path);
 });
 
 const linkKeys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: { active: 'a2', secrets: { a1: 'a'.repeat(43), a2: 'b'.repeat(43) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(43) } } };
@@ -224,10 +324,16 @@ test('the port exists only when url, key id and secret are all set and good; oth
   assert.equal(logged.length, 0, 'none set is the normal state before go-live');
   for (const over of [
     ...Object.keys(ENV).flatMap((k) => [{ [k]: undefined }, { [k]: '' }, { [k]: ' ' }]),
-    { PUBLIC_GATEWAY_URL: 'http://127.0.0.1:1' }, { PUBLIC_GATEWAY_SECRET: 'short' },
+    ...['http://127.0.0.1:1', 'https://127.0.0.1', 'https://10.0.0.1', 'https://169.254.169.254', 'https://2130706433', 'https://[::1]', 'https://localhost', 'https://localhost.', 'https://a.localhost:8443'].map((u) => ({ PUBLIC_GATEWAY_URL: u })), { PUBLIC_GATEWAY_SECRET: 'short' },
     { PUBLIC_GATEWAY_SECRET: 'a'.repeat(43) }, { PUBLIC_RATE_LIMIT_KEY_SECRET: SECRET }, { PUBLIC_RATE_LIMIT_STORE_TOKEN: ` ${SECRET}` },
   ]) {
     assert.equal(from({ ...ENV, ...over }), null, JSON.stringify(over));
+    assert.deepEqual(logged, [['public_pages_gateway_port_misconfigured']]);
+  }
+  assert.ok(from({ ...ENV, PUBLIC_GATEWAY_URL: 'https://gateway.example.test:8443' }), 'a port is allowed');
+  for (const none of [null, undefined, {}, [], { pay: {} }]) { // link keys that cannot be read: reuse cannot be ruled out
+    logged.length = 0;
+    assert.equal(gatewayPortFromEnv(ENV, logger, none), null);
     assert.deepEqual(logged, [['public_pages_gateway_port_misconfigured']]);
   }
   for (const v of ['synthetic', '']) assert.equal(from({ ...ENV, PUBLIC_PREVIEW_ADAPTER: v }), null, 'never next to a preview opt-in');
@@ -235,7 +341,7 @@ test('the port exists only when url, key id and secret are all set and good; oth
 });
 
 test('through the page: the key id of the link reaches accept, and any gateway fault is a 503 that shows nothing of it', async () => {
-  const h = createHandler({ keys: linkKeys, port: mk(), payHosts: ['pay.example.test'] });
+  const h = createHandler({ keys: linkKeys, port: mk(), payHosts: ['pay.example.test'], logger });
   const old = { ...linkKeys, accept: { ...linkKeys.accept, active: 'a1' } }; // a link signed before the rotation to a2
   const token = signToken(old, { purpose: 'accept', ref: REF, ttlSeconds: 3600 });
   const v = verifyToken(linkKeys, token, 'accept');
@@ -247,6 +353,10 @@ test('through the page: the key id of the link reaches accept, and any gateway f
   assert.equal(seen[0].fields.link_kid, 'a1');
   const link = (purpose) => `/${purpose}/${signToken(linkKeys, { purpose, ref: REF, ttlSeconds: 3600 })}`;
   assert.equal((await post(link('pay'))).status, 303);
+  reply = answer({ redirect_url: 'https://other.example.test/c/1' });
+  events = [];
+  assert.equal((await post(link('pay'))).status, 503);
+  assert.deepEqual(events, ['public_pages_pay_redirect_refused'], 'a payment address off the list is visible in the log');
   for (const fault of [(res) => send(res, { error: 'store down' }, { status: 503 }), status('error'), answer({ extra: 1 })]) {
     reply = fault;
     for (const r of [await accept(), await post(link('pay')), await post(link('unsubscribe')), await h(new Request(`https://public.test/accept/${token}`)), await h(new Request('https://public.test/store/demo-shop'))]) {

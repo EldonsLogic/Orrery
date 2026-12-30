@@ -93,6 +93,8 @@ CASES = [
     ("BP-REF-001", set_(["entities", 2, "fields", 4, "computed", "inputs"], ["ghost"]), {}, "errors"),
     ("BP-REF-001", set_(["integrations", 0, "mappings", 0, "target"], "customer.ghost"), {}, "errors"),
     ("BP-REF-001", set_(["reports", 0, "metrics", 2, "groupBy"], ["ghost"]), {}, "errors"),
+    ("BP-REF-001", set_(["reports", 0, "filters"], [{"field": "customer", "type": "select"}, {"field": "ghost", "type": "select"}]), {}, "errors"),
+    ("BP-REF-001", set_(["reports", 1, "filters"], [{"field": "credit_limit", "type": "number_range"}]), {}, "errors"),  # a field of another entity
     ("BP-REF-001", set_(["entities", 0, "components", 0, "component"], "core.unlisted"), {}, "errors"),
     ("BP-REF-002", lambda bp: None, {"metrics": None, "connectors": None}, "warnings"),
     ("BP-REF-003", set_(["reports", 0, "metrics", 0, "ref"], "sales.unknown"), {}, "errors"),
@@ -141,6 +143,14 @@ def test_rule_fires(code, mutate, ctx_kw, bucket):
     assert code in {i.code for i in getattr(rep, bucket)}, [str(i) for i in rep.errors + rep.warnings]
     if bucket == "warnings":
         assert not [e for e in rep.errors if e.code == code]
+
+
+@pytest.mark.parametrize("field,at", [("customer", None), ("order_date", None), ("ghost", "/reports/0/filters/1/field")])
+def test_a_report_filter_names_a_field_of_the_entity_of_its_report(field, at):
+    bp = load_example()
+    bp["reports"][0]["filters"] = [{"field": "customer", "type": "select"}, {"field": field, "type": "select"}]
+    wrong = [e for e in validate(bp, full_ctx()).errors if e.path.startswith("/reports")]
+    assert [e.path for e in wrong] == ([at] if at else []) and all(f"filter field '{field}'" in str(e) for e in wrong)
 
 
 def test_white_label_allowed_with_entitlement():

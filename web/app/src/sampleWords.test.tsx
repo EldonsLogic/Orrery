@@ -134,6 +134,7 @@ describe('W11: the words of the made-up records', () => {
     const said = factory.sampleFor('ar').flatMap((r) => r.draft?.manifest.description ?? []);
     expect(said.length).toBeGreaterThan(5);
     expect(said.filter((text) => /^(من|ما|ماذا|متى|أين|أي|كم|هل|كيف|لماذا)\s/.test(text))).toEqual([]);
+    expect(said).toContain('قائمة بمن استعار كل أداة ومنذ أي يوم.');  // for each tool the person, as in English
   });
 });
 

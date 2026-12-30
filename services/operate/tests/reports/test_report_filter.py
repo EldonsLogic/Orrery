@@ -2,6 +2,7 @@
 asked for in the chat, checked against the live setup, never dropped in silence and named wherever the figures are shown."""
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -406,12 +407,16 @@ def test_the_branch_is_asked_again_when_the_report_is_saved():
 
 
 # ---- as a tool of the chat ---------------------------------------------------------------------------------------------
-def _tool(reports, locations=PLACES):
+def _report_tool(reports, locations=PLACES):
     bp = json.loads((ROOT / "contracts/examples/blueprint-trading-minimal.json").read_text(encoding="utf-8"))
     bp["reports"], bp["locations"] = copy.deepcopy(reports), copy.deepcopy(locations)
     res = generate_tool_api(bp, metrics=default_registry())
     assert res.ok and check_tool_api(res.definition_set()) == []
-    return next(t for t in res.tools if t["name"] == "report.run")["input_schema"]["properties"]["filters"]
+    return next(t for t in res.tools if t["name"] == "report.run")
+
+
+def _tool(reports, locations=PLACES):
+    return _report_tool(reports, locations)["input_schema"]["properties"]["filters"]
 
 
 @pytest.mark.parametrize("reports", [[PLAIN], [SAVED], [PLAIN, SAVED, OPEN]])
@@ -425,6 +430,16 @@ def test_the_tool_offers_no_filter_where_none_is_possible():
     assert _tool([OPEN])["properties"] == {} and _tool([PLAIN], PLACES[2:])["properties"] == {}
     rows = {**PLAIN, "entity": "sales_invoice"}  # a report that lists records: its figures and a branch are not one thing
     assert "branch" not in _tool([rows])["properties"]
+
+
+@pytest.mark.parametrize("reports,locations", [([PLAIN], PLACES), ([PLAIN, OPEN], PLACES), ([OPEN], PLACES), ([PLAIN], PLACES[2:]),
+                                               ([{**PLAIN, "entity": "sales_invoice"}], PLACES)])
+def test_the_description_names_only_arguments_that_the_tool_takes(reports, locations):
+    t = _report_tool(reports, locations)
+    takes = t["input_schema"]["properties"]
+    named = set(re.findall(r"`([a-z_.]+)`", t["description"])) - set(t["output_schema"]["properties"])
+    assert {"period", "as_of"} <= named <= {*takes, *(f"filters.{x}" for x in takes["filters"]["properties"])}
+    assert ("filters.branch" in named) is ("branch" in takes["filters"]["properties"]) is not ("No report here can be limited to one branch" in t["description"])
 
 
 def test_through_the_chat_a_filtered_figure_arrives_with_its_branch():

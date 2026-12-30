@@ -268,7 +268,9 @@ class Talk:
             return self.without_number(s, q, text, words)
         if not waiting and q and q.id in REGISTRATION and unfit_number(q, text, self.iv.country(s), named=q.id == VAT_NUMBER and names_vat_number(text)):
             asked = s.retries.get(q.id, 0) <= self.iv.max_retries  # not in a finished plan; a needed VAT number says itself how to go on
-            unfit = [words["number_unfit"].format(digits=instantiate_module().number_digits(q.keys[0], self.iv.country(s))),
+            digits = instantiate_module().number_digits(q.keys[0], self.iv.country(s))
+            other = sum(c.isdigit() for c in text) == digits  # as long as ours: a phone number behind its name, or two numbers
+            unfit = [words["number_bare" if other else "number_unfit"].format(digits=digits),
                      *([words["number_go_on"].format(reply=words["no_number_reply"])] if asked and not (q.id == VAT_NUMBER and self.iv.number_needed(s)) else [])]
             if not more_than_number(text):
                 self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes

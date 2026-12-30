@@ -113,15 +113,25 @@ class Interviewer:
         """The country the owner gave, or None: it decides how long a VAT number is."""
         return self._val(s, "q_country", "country")
 
+    @staticmethod
+    def registered(s: Session) -> bool:
+        """Yes to VAT registration: the owner's own, or the one that stands because they gave a VAT number (`_use_default`)."""
+        a = s.answers.get("q_vat_registered")
+        return bool(a) and a["status"] != "proposed" and a["values"]["vat_registered"] is True
+
+    def number_again(self, s: Session) -> bool:
+        """The owner's VAT number did not fit their country (`_cross_checks`), and the plan still has a place for the right one."""
+        return bool(s.misfit) and VAT_NUMBER not in s.answers and not self._no_vat(s)
+
     def number_needed(self, s: Session) -> bool:
         """The company is registered for VAT, its country's e-invoicing needs the VAT number, and there is none yet."""
-        return (VAT_NUMBER not in s.answers and self._val(s, "q_vat_registered", "vat_registered") is True
+        return (VAT_NUMBER not in s.answers and self.registered(s)
                 and instantiate_module().number_first(self._val(s, "q_country", "country")))
 
     def takes_number(self, s: Session) -> bool:
         """A registration number still has a place: the question for one is to come, or the plan lacks the VAT number."""
         to_come = {q for q in ("q_cr_number", VAT_NUMBER) if q not in s.answers and s.retries.get(q, 0) <= self.max_retries}
-        vat = VAT_NUMBER not in s.answers and not self._no_vat(s) and (VAT_NUMBER in to_come or self._val(s, "q_vat_registered", "vat_registered") is True)
+        vat = VAT_NUMBER not in s.answers and not self._no_vat(s) and (VAT_NUMBER in to_come or self.registered(s))
         return vat or "q_cr_number" in to_come
 
     # ------------------------------------------------------------------ owner turn
@@ -184,16 +194,17 @@ class Interviewer:
             s.retries[q.id] = s.retries.get(q.id, 0) + 1 if q.required else self.max_retries + 1
             return
         key, usual = q.keys[0], q.default
-        if q.id == "q_vat_registered" and self._val(s, "q_vat_number", "vat_number") is not None:
-            usual = True  # a company that has a VAT number is registered
+        if q.id == "q_vat_registered" and (self._val(s, "q_vat_number", "vat_number") is not None or s.misfit):
+            usual = True  # a company that has a VAT number is registered, also when the one it gave has to be asked for again
         if len(q.keys) == 1 and q.id not in s.answers:
             s.answers[q.id] = {"values": {key: usual}, "source": "template", "status": "default"}
             accepted.append(q.id)
 
     def use_defaults(self, s: Session) -> None:
         """The owner takes the usual setting for every open optional question; one with no usual setting stays open. A VAT number that
-        the plan needs is asked for first: only at its own question does this reply leave it open too."""
-        ask = s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries and self.number_needed(s)
+        the plan needs, or that did not fit the country, is asked for first: only at its own question does this reply leave it open too."""
+        ask = (s.current != VAT_NUMBER and s.retries.get(VAT_NUMBER, 0) <= self.max_retries
+               and (self.number_needed(s) or self.number_again(s)))
         for q in self.catalog.questions:
             if q.id not in s.answers and not q.required and not (ask and q.id == VAT_NUMBER):
                 self._use_default(s, q, [])
@@ -341,6 +352,7 @@ class Interviewer:
             s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country
                 self.ask_again(s, *(x for x in ("q_vat_registered", "q_vat_number") if s.answers.get(x, {}).get("status") != "proposed"))
+                s.misfit = ""
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:
@@ -353,9 +365,10 @@ class Interviewer:
         number, country, rules_of = self._val(s, VAT_NUMBER, "vat_number"), self.country(s), instantiate_module()
         if number and country and rules_of.vat_applies(country) and not rules_of.number_fits("vat_number", number, country):
             self.ask_again(s, VAT_NUMBER)  # it came before the country, and a plan there needs one of another length
+            s.misfit = "new"
         rules = [
             ("vat_number given but the company is not VAT registered", self._val(s, "q_vat_registered", "vat_registered") is False
-             and self._val(s, "q_vat_number", "vat_number") is not None, "q_vat_number"),
+             and (self._val(s, "q_vat_number", "vat_number") is not None or bool(s.misfit)), "q_vat_number"),
             ("sales approver is the accountant but there is no finance department",
              self._val(s, "q_sales_approver") == "accountant" and self._val(s, "q_finance_department") is False,
              "q_sales_approver"),

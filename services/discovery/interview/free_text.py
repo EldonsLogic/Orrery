@@ -43,10 +43,16 @@ _NAMES = re.compile(
     r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.?r)\b"
     r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
     r"|تجاري(?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
+_END = " .،,;؛:!?؟"  # "1010123456." is still the number on its own
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
 _LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
-_ITS_NAME = {"q_cr_number": "CRN?", "q_vat_number": "VAT|TAX|TIN|TRN"}  # with only this in front a number is still on its own: "TRN 123456789"
+# With only its own name in front a number is still on its own: "TRN 123456789", "C.R.: 1010-123-456". Behind a name the parts of one number are
+# those that people write (threes; for the commercial registration four and six): "TRN 2026 12345" is a year and another number, and
+# "CR 0501234567" is a phone number.
+_SPLIT = r"[ ./_\-\u2010-\u2015]"
+_ITS_NAME = {"q_cr_number": r"c\.?r\.?(?:n\.?)?", "q_vat_number": r"v\.?a\.?t\.?|tax|t\.?[ir]\.?n\.?"}
+_ITS_DIGITS = {"q_cr_number": rf"(?!0)\d+|(?!0|19|20[0-4])\d{{4}}{_SPLIT}\d{{3}}{_SPLIT}?\d{{3}}", "q_vat_number": rf"\d+|\d{{3}}(?:{_SPLIT}\d{{3}})+"}
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
                                 r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
@@ -255,7 +261,7 @@ def without_marks(text: str) -> str:
 
 def _code_alone(text: str) -> tuple:
     """(the code as typed, the code to store) when the whole message is one code of five digits or more. Else both are empty."""
-    code = text.strip().rstrip(" .،,;؛:!?؟")  # "1010123456." is still the number on its own
+    code = text.strip().rstrip(_END)
     plain = code.translate(_ASCII_DIGITS)
     if _DIGITS_AND_MARKS.fullmatch(plain):
         plain = re.sub(r"\D", "", plain)
@@ -269,9 +275,10 @@ def number_alone(text: str) -> str:
 
 def _number_for(q: Question, text: str) -> tuple:
     """`_code_alone` for the registration number that `q` asks for: only its digits are stored when its own name stands in front."""
-    code, plain = _code_alone(text)
-    named = re.fullmatch(rf"(?:{_ITS_NAME[q.id]})[ \-]?({_DIGITS_AND_MARKS.pattern})", plain, re.IGNORECASE)
-    return code, re.sub(r"\D", "", named[1]) if named else plain
+    code = text.strip().rstrip(_END)
+    named = re.fullmatch(rf"(?:{_ITS_NAME[q.id]}) ?[:\-]? ?({_ITS_DIGITS[q.id]})", code.translate(_ASCII_DIGITS), re.IGNORECASE)
+    digits = re.sub(r"\D", "", named[1]) if named else ""
+    return (code, digits) if len(digits) >= 5 else _code_alone(text)
 
 
 def unfit_number(q: Question, text: str, country: Optional[str], named: bool = False) -> bool:
@@ -310,7 +317,8 @@ def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None)
 def _registration_facts(asked: Optional[str], catalog, text: str, country: Optional[str]) -> list:
     """Company registration and VAT numbers are read here, and the model is not asked for them: the VAT number in a sentence
     (`vat_number_in`), or a number of 5 to 15 digits sent on its own while its question is on the screen (`asked`). One written
-    with only digits, spaces, dots, dashes, slashes and underscores is stored as digits; one with letters stays as typed."""
+    with only digits, spaces, dots, dashes, slashes and underscores is stored as digits, and so is one behind its own name; one with other
+    letters stays as typed. Once the country is known, a number with letters beside it must fit it."""
     q = catalog.get(asked) if asked else None
     code, plain = _code_alone(text)
     typed, number = vat_number_in(text, asked == REGISTRATION[1], country)
@@ -318,6 +326,8 @@ def _registration_facts(asked: Optional[str], catalog, text: str, country: Optio
         return [{"qid": "q_vat_number", "values": {"vat_number": number}, "quote": typed}]
     if q and q.id in REGISTRATION:
         code, plain = _number_for(q, text)
+        if country and any(map(str.isalpha, code)) and not instantiate_module().number_fits(q.keys[0], plain, country):
+            return []  # behind a name it must be exactly the number of that country: not a phone number, and none in Qatar, whose length we do not know
     # over 15 digits (the longest VAT number) it is two numbers, and joining them would make a wrong one
     if q and q.id in REGISTRATION and code and sum(c.isdigit() for c in plain) <= 15:
         return [{"qid": q.id, "values": {q.keys[0]: plain}, "quote": code}]

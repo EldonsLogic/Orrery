@@ -185,15 +185,35 @@ def test_a_number_that_fits_and_one_in_qatar_stay_without_a_word(host, country, 
     assert not s.misfit and W["en"]["number_ask_again"] not in reply
 
 
-def test_another_country_starts_anew(host):  # noqa: F811
+@BOTH
+@pytest.mark.parametrize("country,fits", [("sa", VAT), ("ae", VAT)])
+def test_after_a_corrected_country_the_company_stays_registered_and_is_asked_once_more(host, country, fits, locale):  # noqa: F811
+    """The number did not fit Egypt. The owner then corrects the country."""
     s = number_first(host, VAT)
+    s.answers["q_sector"] = {"values": {"q_sector": "trading_distribution"}, "source": "owner", "status": "confirmed"}
+    s.answers["q_country"] = {"values": {"country": "eg"}, "source": "owner", "status": "proposed"}
+    assert misfit(host, "eg", locale) in say(host, YES[locale], locale=locale)
+    s.pending["q_country"] = {"country": country}
+    say(host, YES[locale], locale=locale)
+    reply = say(host, W[locale]["usual_reply"], locale=locale)
+    assert NUMBER[locale] in reply and s.current == "q_vat_number" and W[locale]["vat_open"] not in reply
+    assert W[locale]["vat_assumed"].format(reply=W[locale]["unregistered_reply"]) in reply
+    done = say(host, W[locale]["no_number_reply"], locale=locale)
+    assert W[locale]["done"] in done and W[locale]["vat_open"] not in done and company(host) == (True, None)
+    say(host, fits, locale=locale)
+    say(host, YES[locale], locale=locale)
+    assert company(host) == (True, fits)
+
+
+def test_after_a_corrected_country_the_owners_own_no_is_asked_anew(host):  # noqa: F811
+    """They said "not registered" beside that number, about the old country. No Yes is taken from the number then."""
+    s = number_first(host, VAT)
+    s.answers["q_vat_registered"] = {"values": {"vat_registered": False}, "source": "owner", "status": "confirmed"}
     s.answers["q_country"] = {"values": {"country": "eg"}, "source": "owner", "status": "proposed"}
     say(host, "yes")
     s.pending["q_country"] = {"country": "sa"}
-    say(host, "yes")
-    assert not s.misfit
-    rest(host)
-    assert company(host) == (False, None)
+    assert W["en"]["vat_again"] in say(host, "yes") and not s.misfit
+    assert any(REGISTERED["en"] in r for r in rest(host)) and company(host) == (False, None)
 
 
 def test_the_marker_is_kept_with_the_session(host):  # noqa: F811

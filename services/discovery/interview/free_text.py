@@ -34,6 +34,7 @@ _DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 
 # open a phone number.
 _JOIN = r"(?:[^\S\r\n]|[./_\-\u2010-\u2015]){0,3}"
 _RUN = re.compile(rf"(?<![^\W_])(?<!\+)(?<!\+ )(?:(?-i:SA){_JOIN})?(?P<digits>\d(?:{_JOIN}\d)*)(?![^\W_])")
+_S_T = r"س(?: ?[./\-] ?| )ت"  # "س.ت", short for the commercial registration
 # Which number it is: the words of the VAT number, and those of the other numbers that may have as many digits (phone, bank account, card, ID,
 # device, order, invoice, licence).
 _NAMES = re.compile(
@@ -42,21 +43,23 @@ _NAMES = re.compile(
     r"|\b(?:(?:tele)?phones?|mobiles?|cell|tel|whats ?app|fax|call|iban|account|bank|swift|cards?|visa|master ?card|amex|id|identity|iqama|passport"
     r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.?r)\b"
     r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
-    r"|تجاري(?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
+    rf"|(?<![^\W\d_]){_S_T}(?![^\W\d_])"
+    r"|تجار[يى](?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
 _END = " .،,;؛:!?؟"  # "1010123456." is still the number on its own
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
 _LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
-# With only its own name in front a number is still on its own: "TRN 123456789", "C.R.: 1010-123-456". Behind a name the parts of one number are
-# those that people write (threes; for the commercial registration four and six): "TRN 2026 12345" is a year and another number, and
-# "CR 0501234567" is a phone number.
+# With only its own name in front a number is still on its own: "TRN 123456789", "C.R.: 1010-123-456", «الرقم الضريبي: 123456789». Behind a
+# name the parts of one number are those that people write (threes; for the commercial registration four and six): "TRN 2026 12345" is a year
+# and another number, and "CR 0501234567" is a phone number.
 _SPLIT = r"[ ./_\-\u2010-\u2015]"
-_ITS_NAME = {"q_cr_number": r"c\.?r\.?(?:n\.?)?", "q_vat_number": r"v\.?a\.?t\.?|tax|t\.?[ir]\.?n\.?"}
+_ITS_NAME = {"q_cr_number": rf"c\.?r\.?(?:n\.?)?|(?:(?:ال)?رقم )?(?:(?:ال)?سجل (?:ال)?تجار[يى]|{_S_T}\.?)",
+             "q_vat_number": r"v\.?a\.?t\.?|tax|t\.?[ir]\.?n\.?|(?:ال)?رقم (?:(?:ال)?تسجيل )?(?:ال)?ضريب[يى]"}
 _ITS_DIGITS = {"q_cr_number": rf"(?!0)\d+|(?!0|19|20[0-4])\d{{4}}{_SPLIT}\d{{3}}{_SPLIT}?\d{{3}}", "q_vat_number": rf"\d+|\d{{3}}(?:{_SPLIT}\d{{3}})+"}
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
                                 r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
-                                r"|(?<![^\W\d_])[وبل]?س(?: ?[./\-] ?| )ت(?![^\W\d_])")  # the last is "س.ت"
+                                rf"|(?<![^\W\d_])[وبل]?{_S_T}(?![^\W\d_])")
 _HIDDEN = re.compile(r"\[pd:\w+\]")              # what stands where something was taken out
 _HIDDEN_NUMBER = re.compile(r"\[pd:(?!email)\w+\]")
 _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount
@@ -281,12 +284,22 @@ def _number_for(q: Question, text: str) -> tuple:
     return (code, digits) if len(digits) >= 5 else _code_alone(text)
 
 
+def named_number(text: str, *qids: str) -> bool:
+    """The whole message is one number of five digits or more, whatever its length and parts, behind the name of a registration number (`qids`:
+    of one of these)."""
+    names = "|".join(_ITS_NAME[x] for x in qids or REGISTRATION)
+    found = re.fullmatch(rf"(?:{names}) ?[:\-]? ?({_DIGITS_AND_MARKS.pattern})", text.strip().rstrip(_END).translate(_ASCII_DIGITS), re.IGNORECASE)
+    return found is not None and sum(map(str.isdigit, found[1])) >= 5
+
+
 def unfit_number(q: Question, text: str, country: Optional[str], named: bool = False) -> bool:
     """The number given for `q`, a registration number, is one that a plan of this country cannot hold (`instantiate.number_digits`). It is
-    the whole message, or (`named`) stands in words that name it. Where the length is not known, the plan decides."""
+    the whole message, alone or behind its name, or (`named`) stands in words that name it. Where the length is not known, the plan decides."""
     if instantiate_module().number_digits(q.keys[0], country) is None or q.id == REGISTRATION[1] and vat_number_in(text, True, country)[1]:
         return False
     alone = _number_for(q, text)[1]
+    if not alone and named_number(text, q.id):
+        return True  # behind its name, and not written as such a number is ("CR: 0501234567", "trn: 2026 12345")
     codes = [alone] if alone else [number_alone(m[0]) for m in _SPLIT_CODE.finditer(text) if not m["amount"]] if named else []
     return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
 
@@ -378,7 +391,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True) -> TellResult
     sent = "[pd:number]" if alone else hide_registration(getattr(port, "mask", str)(heard), about)
     out.hidden = alone or len(_HIDDEN_NUMBER.findall(sent)) > len(_HIDDEN_NUMBER.findall(heard))
     facts = [(f, text) for f in own]
-    if rest and _norm(without_marks(sent)):  # something besides the numbers
+    if rest and _norm(without_marks(sent)) and not named_number(text):  # something besides the numbers and the name of one
         reply = iv.call_port(s, port, {
             "task": "extract_message", "language": s.language, "source": "owner", "untrusted_text": sent,
             "asked": asked, "questions": [{**iv._qview(q), "text": q.text["en"]} for q in iv.catalog.questions

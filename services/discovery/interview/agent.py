@@ -351,8 +351,9 @@ class Interviewer:
         if keep_new:
             s.answers[qid] = {"values": new, "source": "owner", "status": "confirmed", **(words or {})}
             if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country
+                if self._val(s, "q_vat_registered", "vat_registered") is False:
+                    s.misfit = ""  # their own No stood beside that number; else it still says that the company is registered somewhere
                 self.ask_again(s, *(x for x in ("q_vat_registered", "q_vat_number") if s.answers.get(x, {}).get("status") != "proposed"))
-                s.misfit = ""
             self._cross_checks(s)
 
     def _val(self, s: Session, qid: str, key: Optional[str] = None) -> Any:

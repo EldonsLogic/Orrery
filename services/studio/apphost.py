@@ -43,7 +43,7 @@ from interview.catalog import instantiate_module, without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, NO, YES, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number, vat_number_in  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, unfit_number, vat_number_in  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -334,7 +334,7 @@ class DiscoveryRuntime:
         alone = number_alone(text) if asked is None else ""
         if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text, self.interviewer.country(session)):
             return False
-        return bool(alone) or names_vat_number(text) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
+        return bool(alone) or names_vat_number(text) or named_number(text, VAT_NUMBER) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
 
     def _says_more(self, text: str) -> bool:
         """The message names the number, gives none and says something else too: it is read like any other message."""

@@ -12,7 +12,7 @@ from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
-from interview.free_text import REGISTRATION, hide_registration, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -144,7 +144,10 @@ _ABOUT_NUMBER = frozenset(_plain_words(
 
 
 def more_than_number(text: str) -> bool:
-    """The message says something besides the VAT number, its name and what people say about it alone."""
+    """The message says something besides the VAT number, its name and what people say about it alone. One number behind the name of
+    a registration number, "C.R.: 123456789", says nothing more."""
+    if named_number(text):
+        return False
     if typed := vat_number_in(text, True)[0]:
         text = _VAT_BESIDE.sub(" ", text.replace(typed, " "))
     rest = _NUMBER_NAMED.sub(" ", _plain_words(without_marks(hide_registration(text, VAT_NUMBER))))

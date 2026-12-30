@@ -17,7 +17,7 @@ W = apphost.LABELS
 STORE = "no, we are a store in Riyadh registered for VAT"
 FACTORY = "no, we are a factory in Jeddah, VAT registered"
 NUMBER = {"en": "What is your VAT registration number", "ar": "ما الرقم الضريبي"}
-REGISTERED = {"en": "Is your company registered for VAT?", "ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟"}
+REGISTERED = {"en": "Is your company registered for VAT?", "ar": "هل شركتك مسجلة في ضريبة القيمة المضافة؟"}
 FILING = "Do you file VAT returns monthly or quarterly?"
 IDK = {"en": "I don't know", "ar": "لا أعرف"}
 

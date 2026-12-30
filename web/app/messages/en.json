@@ -2623,6 +2623,9 @@
           "zatca_phase2": "E-invoicing in Saudi Arabia: the part that sends e-invoices is not in our library yet.",
           "uae_e_invoicing": "E-invoicing in the UAE: the part that sends e-invoices is not in our library yet.",
           "eg_e_invoice": "E-invoicing in Egypt: the part that sends e-invoices is not in our library yet."
+        },
+        "report": {
+          "vat_summary": "VAT summary report: the part that works out its figures is not in our library yet."
         }
       },
       "partly": "Our library has only a part of this yet: {name}.",
@@ -2646,6 +2649,9 @@
           "zatca_phase2": "sending e-invoices in Saudi Arabia",
           "uae_e_invoicing": "sending e-invoices in the UAE",
           "eg_e_invoice": "sending e-invoices in Egypt"
+        },
+        "report": {
+          "vat_summary": "the VAT summary report"
         }
       },
       "kind": {

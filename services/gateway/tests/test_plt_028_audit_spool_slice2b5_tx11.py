@@ -371,7 +371,8 @@ def _child(directory: str, point: str) -> None:
 
 class CrashTests(step7.Case):
     def test_sigkill_around_the_marker(self) -> None:
-        """Each start decides again. Without its marker, write-through is served until step 7 runs (9, N8)."""
+        """GLB-T66, around the marker of step 7 (kills at the marker points, not a numbered point of 7.1).
+        Each start decides again. Without its marker, write-through is served until step 7 runs (9, N8)."""
         for point, before, after in (("step7.before_marker", False, False), ("step7.after_marker", False, True),
                                      (f"{REASON}.before_delete", True, True), (f"{REASON}.after_delete", True, False)):
             with self.subTest(point=point):
@@ -396,7 +397,7 @@ class CrashTests(step7.Case):
                 s.close()
 
     def test_sigkill_around_tx11(self) -> None:
-        """DP11: before COMMIT both ids stay missing; after it both records are kept and the next step 7 counts them."""
+        """GLB-T66, DP11: before COMMIT both ids stay missing; after it both records are kept and the next step 7 counts them."""
         for point, kept in (("tx11.before_commit", 0), ("tx11.after_commit", 2)):
             with self.subTest(point=point):
                 self.clear()

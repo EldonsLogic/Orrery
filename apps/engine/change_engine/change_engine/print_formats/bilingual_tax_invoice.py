@@ -2015,6 +2015,7 @@ def invoice_parties(
     customer_doc: Any = None,
     customer_address_doc: Any = None,
     primary_address: bool = True,
+    seller_tax_id_from_record: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The seller and the buyer of ``doc`` as the print shows them, read from the records it links to.
 
@@ -2023,6 +2024,9 @@ def invoice_parties(
     parties (CMP-046, ADR-0142 point 8, ``uae_party_facts``) with ``primary_address=False``: without a
     ``customer_address`` on the invoice the customer's primary address is then neither read nor
     returned, so the copy never holds an address the invoice does not name (party facts review, Low 2).
+    It also passes ``seller_tax_id_from_record=True``: the seller's TRN is then the Company record's
+    ``tax_id`` only, never the invoice's own ``company_tax_id`` (the High of the PR 1182 review). Every other caller
+    (the Saudi and neutral prints) keeps the invoice's own field first, as before.
     """
     user = _reading_user(fm) if fm is not None else ""
 
@@ -2046,7 +2050,7 @@ def invoice_parties(
 
     seller_country = _country_to_iso(_get_attr_or_key(company_doc, "country"))
     seller_vat = str(
-        _get_attr_or_key(doc, "company_tax_id")
+        (None if seller_tax_id_from_record else _get_attr_or_key(doc, "company_tax_id"))
         or _get_attr_or_key(company_doc, "tax_id")
         or ""
     ).strip()

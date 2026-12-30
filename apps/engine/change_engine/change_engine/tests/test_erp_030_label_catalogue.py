@@ -67,8 +67,8 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:5fbe68aaf06f82c5c1d0dcd805a35fb5579a348dc212f30b353d4378c589ecdf",
-                        "sha256:5fcd8af3a95fdaed520b50e6771f0bbcb56d624d91e3071f34d6a159a96d531f"),
+    "DOCUMENT_LABELS": ("sha256:af1b75b82fc89357dcd961328823384723f7592d59709e82d1f2308ddf21bbb6",
+                        "sha256:fea45e27231366a6f9afccc8dee0b88a926b27cc613d4e195a2869e342fb5262"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
@@ -76,8 +76,9 @@ LABEL_HASHES = {
 # notes slice, and the twelve of its line comparison (ADR-0179), and the two of the profit margin answer
 # (ADR-0142 point 7), and the eight of the parties copied at posting (point 8), and the two of a company
 # without a TRN (card 32, ADR-0183), less the refusal of its plain invoice, and the four of the plain
-# invoice page: 167 labels).
-DOCUMENT_KEYS_HASH = "sha256:78b1056d0abf41c5cfea7b7c9a08643af02594ff975778174dde258655c7800b"
+# invoice page, and the twelve of #1182 fix round 2 (the company TRN that is not the record's, and the
+# first VAT mark found): 179 labels).
+DOCUMENT_KEYS_HASH = "sha256:b1255837ca97c390ab5745e617752425b2f967b7f8e0bf2db2d35e0f5afc1e69"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()

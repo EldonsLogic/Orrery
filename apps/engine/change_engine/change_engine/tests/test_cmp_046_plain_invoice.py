@@ -45,7 +45,10 @@ SPREAD = {"net_total": 180.0, "grand_total": 180.0, "discount_amount": 20.0, "ap
 
 
 def _no_vat(**changes) -> SimpleNamespace:
-    return _posted(**{"taxes": [], "total_taxes_and_charges": 0.0, "grand_total": 200.0, **changes})
+    # A company without a TRN: a draft save fills the invoice's own field from its record, so it is blank
+    # (posting refuses another one, ``uae_supplier_trn_not_current``).
+    return _posted(**{"taxes": [], "total_taxes_and_charges": 0.0, "grand_total": 200.0, "company_tax_id": "",
+                      **changes})
 
 
 def _copy_without_trn(doc: SimpleNamespace) -> SimpleNamespace:
@@ -241,6 +244,53 @@ class TestThePlainPage(_Case):
                     print_page(_no_vat(), frappe_module=_Site(trn=""))
             with mock.patch.object(routing, "_load_ae_pack", return_value=pack(plain)):  # a tax invoice: not
                 self.assertEqual(self._codes(_posted(), _Site()), ("uae_tax_invoice_not_released",))
+
+
+class TestTheCopyChoosesThePageNotTheFieldOrTheRecord(_Case):
+    """Joined with #1182 fix round 2: posting copies the Company record's TRN and refuses an invoice whose own
+    ``company_tax_id`` differs. At print the copy alone chooses the page (ADR-0183 point 6), so neither the
+    invoice's own field nor the record as it is later moves an invoice from one page to the other."""
+
+    TRN = "100000000000003"  # the synthetic site's Company TRN (``_Site``)
+
+    def test_posted_without_a_trn_it_stays_plain_after_the_company_registers(self):
+        # Imported here: those modules need the engine's test dependencies (``guarded_apply``).
+        from change_engine.print_formats import uae_invoice_facts as facts
+        from change_engine.tests.test_cmp_046_invoice_facts import _Invoice
+        from change_engine.tests.test_cmp_046_party_facts import _NoTrn
+
+        here = {"docstatus": 0, "company": "Gulf LLC", "company_address": "Dubai office",
+                "customer_address": "Dubai office"}  # the posting fakes' company, without a TRN
+        doc = _Invoice(**{**vars(_no_vat()), **here})
+        facts.check_before_posting(doc, frappe_module=_NoTrn())  # posts: nothing refused
+        doc.docstatus = 1
+        page = print_page(doc, frappe_module=_Site())  # the company's record holds a TRN since
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        self.assertNotIn(self.TRN, page)
+
+    def test_posted_with_a_trn_it_never_prints_plain_after_the_company_loses_it(self):
+        doc = _posted()  # VAT, and the field and the copy hold the record's TRN at posting
+        setattr(doc, parties.PARTY_FACTS_FIELD, parties.party_copy(_Site(), doc))
+        page = print_page(doc, frappe_module=_Site(trn=""))  # the record has no TRN since
+        self.assertEqual(layout.verify_locked_layout(page, "tax_invoice_ae"), [])
+        self.assertIn(self.TRN, page)
+        without_vat = _no_vat(company_tax_id=self.TRN)
+        setattr(without_vat, parties.PARTY_FACTS_FIELD, parties.party_copy(_Site(), without_vat))
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:  # the tax invoice's reasons
+            print_page(without_vat, frappe_module=_Site(trn=""))
+        self.assertFalse(set(caught.exception.codes) & set(NEW_LABELS))
+
+    def test_the_invoices_own_field_never_chooses_the_page(self):
+        # An invoice posted before #1182 fix round 2 could hold a field that is not its copy's TRN.
+        stale = _copy_without_trn(_no_vat(company_tax_id=self.TRN))
+        page = print_page(stale, frappe_module=_Site())
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        self.assertNotIn(self.TRN, page)
+        blank = _posted(company_tax_id="")
+        setattr(blank, parties.PARTY_FACTS_FIELD, parties.party_copy(_Site(), blank))
+        page = print_page(blank, frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, "tax_invoice_ae"), [])
+        self.assertIn(self.TRN, page)
 
 
 class TestTheRendererRefusesVatByItself(unittest.TestCase):

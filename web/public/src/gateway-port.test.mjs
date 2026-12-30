@@ -347,7 +347,7 @@ test('the port exists only when url, key id and secret are all set and good; oth
 test('through the page: the key id of the link reaches accept, and any gateway fault is a 503 that shows nothing of it', async () => {
   const h = createHandler({ keys: linkKeys, port: mk(), payHosts: ['pay.example.test'], logger });
   const old = { ...linkKeys, accept: { ...linkKeys.accept, active: 'a1' } }; // a link signed before the rotation to a2
-  const token = signToken(old, { purpose: 'accept', ref: REF, ttlSeconds: 3600 });
+  const token = signToken(old, { purpose: 'accept', ref: REF, nonce: 'nonceAAAAAA1', ttlSeconds: 3600 });
   const v = verifyToken(linkKeys, token, 'accept');
   assert.equal(v.kid, 'a1');
   const c = signConfirmation(linkKeys, { ref: REF, nonce: v.nonce, rev: 'rev-1' });
@@ -355,7 +355,7 @@ test('through the page: the key id of the link reaches accept, and any gateway f
   const accept = () => post(`/accept/${token}`, `v=rev-1&c=${c}`);
   assert.equal((await accept()).status, 200);
   assert.equal(seen[0].fields.link_kid, 'a1');
-  const link = (purpose) => `/${purpose}/${signToken(linkKeys, { purpose, ref: REF, ttlSeconds: 3600 })}`;
+  const link = (purpose) => `/${purpose}/${signToken(linkKeys, { purpose, ref: REF, nonce: 'nonceAAAAAA1', ttlSeconds: 3600 })}`;
   assert.equal((await post(link('pay'))).status, 303);
   reply = answer({ redirect_url: 'https://other.example.test/c/1' });
   events = [];

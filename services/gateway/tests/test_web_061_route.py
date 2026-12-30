@@ -7,9 +7,15 @@ import io
 import json
 import logging
 from pathlib import Path
+import re
+import select
+import socket
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_web_061_adapter import GOOD, LINK, REF, RID, FakePayments, FakeStore  # noqa: E402
@@ -18,6 +24,7 @@ from gateway.public_links.route import signature  # noqa: E402
 
 NOW = 1893456000
 SECRET, OLD = "synthetic-secret-of-the-route-tests-AAAAAAAA", "synthetic-secret-of-the-route-tests-BBBBBBBB"
+RUNBOOK = Path(__file__).resolve().parents[3] / "docs/runbooks/public-gateway-keys.md"
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "web/public/src/gateway-port.vectors.json").read_text("utf-8"))
 
 
@@ -168,6 +175,129 @@ class ShapeTests(RouteCase):
         self.assertEqual(self.store.calls[1][2:4], ("other", "bad_request"))
 
 
+class Drip:
+    """A body that comes one byte at a time, and the clock moves on by `pause` with each read."""
+
+    def __init__(self, raw: bytes, pause: float, clock: list[float]) -> None:
+        self.raw, self.pause, self.clock, self.read_bytes = io.BytesIO(raw), pause, clock, 0
+
+    def read(self, size: int) -> bytes:
+        got = self.raw.read(size)
+        self.clock[0] += self.pause * len(got)
+        self.read_bytes += len(got)
+        return got
+
+
+class CallerNobodyKnowsTests(RouteCase):
+    """What a caller without the secret can make the route do."""
+
+    def drip(self, environ, pause=0.0) -> Drip:
+        clock = [0.0]
+        stream = Drip(environ["wsgi.input"].read(), pause, clock)
+        environ["wsgi.input"] = stream
+        self.route = PublicLinksRoute(self.route._links, self.route._keys, clock=lambda: NOW, ticks=lambda: clock[0])
+        return stream
+
+    def test_no_byte_of_the_body_is_read_before_the_key_id_and_the_time_fit(self):
+        for environ, reason in ((request(HTTP_X_SESHNA_KEY_ID=None), "bad_header"), (request(HTTP_X_SESHNA_SIGNATURE=None),
+                                "bad_header"), (request(key_id="test-9"), "unknown_key"), (request(at=NOW - 61), "bad_time")):
+            with self.subTest(reason=reason):
+                stream = self.drip(environ)
+                self.refused(environ, 401, reason)
+                self.assertEqual(stream.read_bytes, 0)
+
+    def test_a_body_that_trickles_in_is_given_up_after_five_seconds_in_all(self):
+        environ = request()
+        size = int(environ["CONTENT_LENGTH"])
+        stream = self.drip(environ, pause=4.9 / size)
+        self.assertEqual(self.send(environ)[0], 200)
+        environ = request()
+        stream = self.drip(environ, pause=1.0)
+        self.refused(environ, 408, "slow", called=True)
+        self.assertEqual((stream.read_bytes, self.store.names().count("claim_request")), (6, 1))  # the good call before
+
+    def test_a_slow_caller_over_a_real_connection_is_let_go(self):
+        class Quiet(WSGIRequestHandler):
+            def log_message(self, *args) -> None:
+                pass
+        self.enterContext(mock.patch("gateway.public_links.route.READ_S", 0.3))
+        self.enterContext(mock.patch.object(logging.getLogger("gateway.public_links"), "disabled", True))
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        server = make_server("127.0.0.1", 0, self.route, handler_class=Quiet)
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        self.addCleanup(lambda: (thread.join(10), server.server_close()))
+        environ = request()
+        raw = environ["wsgi.input"].read()
+        head = "".join(f"{name[5:].replace('_', '-')}: {value}\r\n" for name, value in environ.items() if name.startswith("HTTP_"))
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as caller:
+            caller.sendall((f"POST {environ['PATH_INFO']} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                            f"Content-Length: {len(raw)}\r\n{head}\r\n").encode())
+            began = time.monotonic()
+            for byte in raw[:-1]:
+                try:
+                    caller.sendall(bytes([byte]))
+                except OSError:
+                    break
+                if select.select([caller], [], [], 0.05)[0]:
+                    break
+            self.assertIn(b" 408 ", caller.recv(100))
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(self.store.calls, [])
+
+    def test_unsigned_calls_write_sixty_lines_a_minute_and_then_how_many_there_were(self):
+        clock = [0.0]
+        self.route = PublicLinksRoute(self.route._links, self.route._keys, clock=lambda: NOW, ticks=lambda: clock[0])
+        lines = []
+        for _ in range(100):
+            self.assertEqual(self.send(request(secret="x" * 43))[0], 401)
+            lines += self.lines
+        self.assertEqual(len(lines), 61)
+        self.assertIn("unsigned calls are not written one by one for the rest of this minute", lines[-1])
+        self.make(FakeStore(unsubscribe=KeyError("x")))  # a fault of a signed call is always written
+        route = PublicLinksRoute(self.route._links, self.route._keys, clock=lambda: NOW, ticks=lambda: clock[0])
+        self.route = route
+        for _ in range(70):
+            self.send(request(secret="x" * 43))
+        self.send(request())
+        self.assertEqual([line for line in self.lines if "status=503" in line], self.lines)
+        self.assertEqual(len(self.lines), 1)
+        clock[0] = 60.0
+        self.send(request(secret="x" * 43))
+        self.assertEqual(len(self.lines), 2)
+        self.assertIn("unsigned calls not written in the last minute: 10", self.lines[0])
+        self.assertIn("reason=bad_signature", self.lines[1])
+
+
+class RunbookTests(RouteCase):
+    """The steps of docs/runbooks/public-gateway-keys.md, walked with the key sets that stand in them."""
+
+    def test_every_step_keeps_the_pages_working_and_a_leaked_key_never_gets_in_again(self):
+        text = RUNBOOK.read_text("utf-8")
+        secrets = {n: f"synthetic-runbook-secret-{n}-".ljust(43, "A") for n in "123"}
+        sets = {}
+        for heading, steps in re.findall(r"^## Steps: ([^\n]+)\n(.*?)(?=^## )", text, re.DOTALL | re.MULTILINE):
+            for number, step in re.findall(r"^(\d+)\. ([^\n]+)", steps, re.MULTILINE):
+                for found in re.findall(r"`(\{[^`]*\})`", step):
+                    sets[heading, int(number)] = re.sub(r"<secret (\d)>", lambda m: secrets[m[1]], found)
+        self.assertEqual(list(sets), [("first setup", 1), ("routine change", 1), ("routine change", 4), ("after a leak", 1)])
+
+        def takes(step, number) -> int:
+            """The status of a page that signs with this key, at an instance started with the set of this step."""
+            self.make(keys=GatewayKeys(sets[step], environment="prod"))
+            return self.send(request(key_id=f"prod-{number}", secret=secrets[number]))[0]
+        first, both, new, leak = sets
+        self.assertEqual(takes(first, "1"), 200)
+        # Routine change: old and new instances run side by side until each has started again, and so do old and new pages.
+        self.assertEqual([takes(first, "1"), takes(both, "1"), takes(both, "2"), takes(new, "2")], [200] * 4)
+        self.assertEqual(takes(new, "1"), 401)
+        # Leak: key 2 is the one in use. The set of the one step that is done starts, without it and with the next one.
+        self.assertEqual([takes(leak, "2"), takes(leak, "3")], [401, 200])
+        with self.assertRaises(ValueError):  # what taking the only key out leaves
+            GatewayKeys("{}", environment="prod")
+
+
 class AnswerTests(RouteCase):
     def test_an_answer_is_the_request_id_the_status_and_the_fields_of_its_operation(self):
         got = {}
@@ -215,7 +345,9 @@ class KeyTests(unittest.TestCase):
                 "empty": "", "no object": "[]", "no key": "{}", "short": {"test-1": "x" * 42}, "a space": {"test-1": SECRET + " "},
                 "not text": {"test-1": 5}, "the secret of two ids": {"test-1": SECRET, "test-2": SECRET},
                 "another environment": {"test-1": SECRET, "prod-1": OLD}, "no environment": {"1": SECRET},
-                "only the environment": {"test-": SECRET}, "long id": {"test-567890123456": SECRET},
+                "only the environment": {"test-": SECRET}, "a region": {"test-eu-1": SECRET}, "a word": {"test-abc": SECRET},
+                "a number and more": {"test-1x": SECRET}, "a line break": {"test-1\n": SECRET}, "zero": {"test-0": SECRET},
+                "a zero in front": {"test-01": SECRET}, "other digits": {"test-\u0661": SECRET}, "long id": {"test-567890123456": SECRET},
                 "an id twice": f'{{"test-1": "{SECRET}", "test-1": "{OLD}"}}', "deep": "[" * 100000}.items():
             with self.subTest(name), self.assertRaises(ValueError) as caught:
                 GatewayKeys(text if isinstance(text, str) else json.dumps(text), environment="test")

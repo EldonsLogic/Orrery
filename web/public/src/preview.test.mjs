@@ -1,6 +1,7 @@
 // WEB-059: the synthetic preview adapter. It switches on only for a preview deploy that opts in (every other state fails
 // closed) and it only ever touches synthetic refs.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import test from 'node:test';
@@ -14,7 +15,7 @@ const keys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: {
 const ON = { VERCEL_ENV: 'preview', VERCEL_TARGET_ENV: 'preview', PUBLIC_PREVIEW_ADAPTER: 'synthetic' };
 const HOSTS = ['pay.example.test'];
 const quiet = { error() {} };
-const link = (purpose, ref = SYNTHETIC_REFS[purpose]) => `/${purpose}/${signToken(keys, { purpose, ref, ttlSeconds: 600 })}`;
+const link = (purpose, ref = SYNTHETIC_REFS[purpose]) => `/${purpose}/${signToken(keys, { purpose, ref, nonce: randomBytes(9).toString('base64url'), ttlSeconds: 600 })}`;
 const call = (h, path, init) => h(new Request(`https://public.test${path}`, init));
 const POST = { method: 'POST' };
 const handlerWith = (over = {}) => createHandler({ keys, port: previewPortFromEnv(ON, HOSTS, quiet), payHosts: HOSTS, logger: quiet, ...over });

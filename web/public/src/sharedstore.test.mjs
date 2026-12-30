@@ -168,7 +168,7 @@ const port = {
   async accept() { return { status: 'ok' }; },
   async storefront() { return { slug: 'demo-shop' }; },
 };
-const tok = (purpose) => signToken(keys, { purpose, ref: 'ref_synth_0001', ttlSeconds: 3600, now });
+const tok = (purpose) => signToken(keys, { purpose, ref: 'ref_synth_0001', nonce: 'nonceAAAAAA1', ttlSeconds: 3600, now });
 const req = (h, path, method = 'GET') => h(new Request(`https://public.test${path}`, { method }));
 const downStores = {
   throws: { hit: async () => { throw new Error('down'); }, get: async () => { throw new Error('down'); } },

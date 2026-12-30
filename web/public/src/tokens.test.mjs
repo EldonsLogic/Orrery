@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { PURPOSES, signConfirmation, signToken, verifyConfirmation, verifyToken } from './tokens.mjs';
 
 const K1 = 'a'.repeat(43);
@@ -12,7 +12,8 @@ const ring = (pay) => ({ pay, accept: { active: 'a1', secrets: { a1: A1 } }, uns
 const keys = ring({ active: 'k1', secrets: { k1: K1 } });
 const T0 = Date.UTC(2030, 0, 1);
 const clock = (ms) => () => ms;
-const mk = (o = {}) => signToken(keys, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 3600, now: clock(T0), ...o });
+const num = () => randomBytes(9).toString('base64url'); // stands for the number that issue_link gives
+const mk = (o = {}) => signToken(keys, { nonce: num(), purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 3600, now: clock(T0), ...o });
 
 test('valid token round trips and is purpose bound', () => {
   const tok = mk();
@@ -60,22 +61,18 @@ test('key rotation: old kid still verifies, unknown kid does not', () => {
   const rotated = ring({ active: 'k2', secrets: { k1: K1, k2: K2 } });
   assert.equal(verifyToken(rotated, old, 'pay', clock(T0)).ok, true);
   assert.equal(verifyToken(ring({ active: 'k2', secrets: { k2: K2 } }), old, 'pay', clock(T0)).ok, false);
-  const fresh = signToken(rotated, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60, now: clock(T0) });
+  const fresh = signToken(rotated, { nonce: num(), purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60, now: clock(T0) });
   assert.match(fresh, /^v1\.k2\.pay\./);
 });
 
 test('missing or short keys throw (deployment error, not "invalid link")', () => {
   assert.throws(() => verifyToken(null, 'x', 'pay'));
   assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: 'short' } }), 'x', 'pay'));
-  assert.throws(() => signToken(ring({ active: 'k1', secrets: {} }), { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
-});
-
-test('each token is unique (nonce) so the backend can enforce single use', () => {
-  assert.notEqual(mk(), mk());
+  assert.throws(() => signToken(ring({ active: 'k1', secrets: {} }), { nonce: num(), purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
 });
 
 test('unsubscribe links outlive 90 days (a year-old opt-out link still verifies); pay and accept stay at 14 days', () => {
-  const u = signToken(keys, { purpose: 'unsubscribe', ref: 'inv_synth_0001', ttlSeconds: 3 * 365 * 24 * 3600, now: clock(T0) });
+  const u = signToken(keys, { nonce: num(), purpose: 'unsubscribe', ref: 'inv_synth_0001', ttlSeconds: 3 * 365 * 24 * 3600, now: clock(T0) });
   assert.equal(verifyToken(keys, u, 'unsubscribe', clock(T0 + 400 * 24 * 3600 * 1000)).ok, true);
   assert.equal(PURPOSES.pay.maxTtlSeconds, 14 * 24 * 3600);
   assert.equal(PURPOSES.accept.maxTtlSeconds, 14 * 24 * 3600);
@@ -83,7 +80,7 @@ test('unsubscribe links outlive 90 days (a year-old opt-out link still verifies)
 
 test('purposes must be registered: prototype names are refused when signing and verifying', () => {
   for (const purpose of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
-    assert.throws(() => signToken(keys, { purpose, ref: 'inv_synth_0001', ttlSeconds: 60 }), /unknown purpose/);
+    assert.throws(() => signToken(keys, { nonce: num(), purpose, ref: 'inv_synth_0001', ttlSeconds: 60 }), /unknown purpose/);
     assert.equal(verifyToken(keys, mk(), purpose).ok, false);
   }
 });
@@ -128,7 +125,7 @@ test('confirmation revision: control characters and over-long ids are refused, o
 });
 
 // WEB-056 acceptance: per-purpose key sets.
-const mkU = (k = keys, o = {}) => signToken(k, { purpose: 'unsubscribe', ref: 'sub_synth_0001', ttlSeconds: 5 * 365 * 24 * 3600, now: clock(T0), ...o });
+const mkU = (k = keys, o = {}) => signToken(k, { nonce: num(), purpose: 'unsubscribe', ref: 'sub_synth_0001', ttlSeconds: 5 * 365 * 24 * 3600, now: clock(T0), ...o });
 const forge = (secret, kid, purpose) => {
   const payload = Buffer.from(JSON.stringify({ r: 'sub_synth_0001', i: T0 / 1000, e: T0 / 1000 + 3600, n: 'AAAAAAAAAAAA' })).toString('base64url');
   const signed = `v1.${kid}.${purpose}.${payload}`;
@@ -138,7 +135,7 @@ const forge = (secret, kid, purpose) => {
 test('WEB-056: each purpose signs with its own key set', () => {
   assert.match(mk(), /^v1\.k1\.pay\./);
   assert.match(mkU(), /^v1\.u1\.unsubscribe\./);
-  assert.match(signToken(keys, { purpose: 'accept', ref: 'inv_synth_0001', ttlSeconds: 60, now: clock(T0) }), /^v1\.a1\.accept\./);
+  assert.match(signToken(keys, { nonce: num(), purpose: 'accept', ref: 'inv_synth_0001', ttlSeconds: 60, now: clock(T0) }), /^v1\.a1\.accept\./);
 });
 
 test('WEB-056: a pay key rotation (old pay key removed) leaves old unsubscribe links valid', () => {
@@ -179,7 +176,7 @@ test('WEB-056: a missing purpose set or a secret shared between purposes fails c
   assert.throws(() => verifyToken({ pay: keys.pay, accept: keys.accept }, mk(), 'pay'), /unsubscribe/);
   assert.throws(() => verifyToken({ active: 'k1', secrets: { k1: K1 } }, mk(), 'pay')); // the old single-set format is refused
   assert.throws(() => verifyToken({ ...keys, unsubscribe: { active: 'u1', secrets: { u1: U1, old: K1 } } }, mk(), 'pay'), /more than one purpose/);
-  assert.throws(() => signToken({ ...keys, accept: { active: 'a1', secrets: { a1: A1, x: 'short' } } }, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
+  assert.throws(() => signToken({ ...keys, accept: { active: 'a1', secrets: { a1: A1, x: 'short' } } }, { nonce: num(), purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
 });
 
 test('WEB-056: the active kid must be a string naming a key of its own set', () => {
@@ -219,6 +216,6 @@ test('signToken takes the link number the gateway made, and refuses one of anoth
     const t = mk({ purpose, nonce });
     assert.equal(verifyToken(keys, t, purpose, clock(T0)).nonce, nonce);
   }
-  assert.notEqual(verifyToken(keys, mk(), 'pay', clock(T0)).nonce, verifyToken(keys, mk(), 'pay', clock(T0)).nonce); // none given: a new one each time
-  for (const bad of [null, '', 'short', `${nonce}x`, `${nonce}\n`, 'nonce AAAAA1', 5, [nonce]]) assert.throws(() => mk({ nonce: bad }), /bad nonce/);
+  assert.throws(() => signToken(keys, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 3600 }), /bad nonce/); // a signer that forgets it fails at once
+  for (const bad of [undefined, null, '', 'short', `${nonce}x`, `${nonce}\n`, 'nonce AAAAA1', 5, [nonce]]) assert.throws(() => mk({ nonce: bad }), /bad nonce/);
 });

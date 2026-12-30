@@ -9,7 +9,7 @@ const { GATEWAY_URL, GATEWAY_KEY_ID, GATEWAY_SECRET, SYNTHETIC_SIDE_URL } = proc
 
 /** Any value a seed or a question gives back; a fault throws, so the check fails. */
 async function side(name, ...args) {
-  const res = await fetch(SYNTHETIC_SIDE_URL, { method: 'POST', body: JSON.stringify([name, args]) });
+  const res = await globalThis.fetch(SYNTHETIC_SIDE_URL, { method: 'POST', body: JSON.stringify([name, args]) });
   if (res.status !== 200) throw new Error(`synthetic side: ${name} answered ${res.status}`);
   return res.json();
 }

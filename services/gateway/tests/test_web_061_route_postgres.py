@@ -26,7 +26,7 @@ from test_web_061_postgres import N1, N2, setUpModule, tearDownModule  # noqa: E
 from gateway.public_links import GatewayKeys, PublicLinks, PublicLinksRoute  # noqa: E402
 from gateway.public_links.route import signature  # noqa: E402
 
-SUITE = Path(__file__).resolve().parents[3] / "web/public/src/gateway-conformance.mjs"
+PAGES = Path(__file__).resolve().parents[3] / "web/public/src"
 SECRET = "synthetic-secret-of-the-route-tests-AAAAAAAA"
 
 
@@ -47,6 +47,17 @@ class RouteCase(AdapterCase):
     def route(self, alert=None) -> PublicLinksRoute:
         links = PublicLinks(self.store, self.payments, alert=alert or (lambda *a: self.alerts.append(a)), budget_s=60)
         return PublicLinksRoute(links, GatewayKeys(json.dumps({"test-1": SECRET}), environment="test"))
+
+    def node(self, script, **env) -> subprocess.CompletedProcess:
+        """A script of web/public over the route."""
+        node = shutil.which("node")
+        if node is None:
+            if os.environ.get("REQUIRE_PG_TESTS") == "1":
+                self.fail("REQUIRE_PG_TESTS=1, but node is not installed")
+            self.skipTest("node is not installed")
+        return subprocess.run([node, str(PAGES / script)], capture_output=True, text=True, timeout=120, env={
+            "PATH": os.environ["PATH"], "GATEWAY_URL": f"http://127.0.0.1:{self.route_port}", "GATEWAY_KEY_ID": "test-1",
+            "GATEWAY_SECRET": SECRET, **env})
 
     def serve(self, app) -> int:
         server = make_server("127.0.0.1", 0, app, Server, Quiet)
@@ -130,6 +141,38 @@ class CompanyTests(RouteCase):
         self.assertEqual(len(self.payments.asked), 1)
 
 
+class JourneyTests(RouteCase):
+    """From `issue_link` to the record in one piece: signed as a real link is, opened and pressed on the page's own handler."""
+
+    def journey(self, *links) -> list[dict]:
+        got = self.node("gateway-journey.mjs", LINKS=json.dumps(links))
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        return json.loads(got.stdout)
+
+    def test_a_link_of_each_kind_from_the_store_to_its_effect(self):
+        sent = self.fields("t_a")
+        links = [{"purpose": kind, "ref": sent[op]["ref"], "nonce": sent[op]["nonce"]}
+                 for kind, op in (("pay", "pay-start"), ("unsubscribe",) * 2, ("accept",) * 2)]
+        pay, opt_out, accept = self.journey(*links)
+        self.assertEqual((pay["opened"], pay["pressed"]), (200, 303))
+        self.assertTrue(pay["location"].startswith("https://pay.example.test/t_a/"), pay)
+        self.assertEqual((opt_out["opened"], opt_out["pressed"]), (200, 200))
+        self.assertIsNotNone(pg.DB.issuer("opted_out_at", "t_a", "CON-1")[0][0])
+        self.assertEqual((accept["opened"], accept["terms"], accept["pressed"]), (200, True, 200))
+        rows = pg.DB.issuer("acceptances_of", "t_a", "DOC-1")
+        self.assertEqual([(r["ref"], r["version"], r["link_kid"], r["starts"]) for r in rows],
+                         [(links[2]["ref"], "rev-1", "a1", True)])
+        self.assertEqual([r["pressed"] for r in self.journey(*links)], [303, 200, 409])  # once more: nothing new
+        self.assertEqual(len(pg.DB.issuer("acceptances_of", "t_a", "DOC-1")), 1)
+        self.assertEqual(self.alerts, [])
+
+    def test_a_signed_link_with_a_number_of_the_signers_own_does_nothing_and_a_person_hears(self):
+        ref = self.fields("t_a")["unsubscribe"]["ref"]
+        self.assertEqual(self.journey({"purpose": "unsubscribe", "ref": ref, "nonce": N1})[0]["pressed"], 200)
+        self.assertIsNone(pg.DB.issuer("opted_out_at", "t_a", "CON-1")[0][0])
+        self.assertEqual(self.alerts, [("public_links_number_not_issued", ref), ("public_links_unsubscribe_unknown", ref)])
+
+
 class SyntheticSide:
     """What the seeds and questions of the conformance suite mean in the store: one company, `t_a`. Links are written
     with the suite's own refs and its two numbers, because `issue_link` makes its own."""
@@ -196,15 +239,9 @@ def sha256(nonce: str) -> bytes:
 
 class ConformanceTests(RouteCase):
     def suite(self, route_port=None) -> subprocess.CompletedProcess:
-        node = shutil.which("node")
-        if node is None:
-            if os.environ.get("REQUIRE_PG_TESTS") == "1":
-                self.fail("REQUIRE_PG_TESTS=1, but node is not installed")
-            self.skipTest("node is not installed")
         side = self.serve(SyntheticSide(self))
-        return subprocess.run([node, str(SUITE)], capture_output=True, text=True, timeout=120, env={
-            "PATH": os.environ["PATH"], "GATEWAY_URL": f"http://127.0.0.1:{route_port or self.route_port}",
-            "GATEWAY_KEY_ID": "test-1", "GATEWAY_SECRET": SECRET, "SYNTHETIC_SIDE_URL": f"http://127.0.0.1:{side}"})
+        return self.node("gateway-conformance.mjs", GATEWAY_URL=f"http://127.0.0.1:{route_port or self.route_port}",
+                         SYNTHETIC_SIDE_URL=f"http://127.0.0.1:{side}")
 
     def fails(self, *checks, route_port=None) -> None:
         got = self.suite(route_port)

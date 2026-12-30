@@ -4,7 +4,7 @@
 // Single use and the tenant lookup belong to the backend port (see handler.mjs); this module fails closed.
 // Keys are per purpose (WEB-056); rotation and leak steps are in docs/runbooks/public-link-keys.md.
 import { Buffer } from 'node:buffer';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const PURPOSES = Object.freeze({
   pay: { maxTtlSeconds: 14 * 24 * 3600 },
@@ -54,8 +54,8 @@ const setFor = (keys, purpose) => keys[purpose];
 const mac = (secret, signed) => createHmac('sha256', secret).update(signed).digest();
 
 /** `ref` and `nonce` of a real link are the two that the gateway's `issue_link` gave: the gateway refuses a number it never issued (ADR-0189).
- * Without a nonce it makes one, which only the synthetic preview adapter and tests take. */
-export function signToken(keys, { purpose, ref, ttlSeconds, nonce = b64(randomBytes(9)), now = () => Date.now() }) {
+ * Without a nonce this throws, so a signer that forgets it fails at once and not when a customer opens the link. */
+export function signToken(keys, { purpose, ref, ttlSeconds, nonce, now = () => Date.now() }) {
   assertKeys(keys);
   if (typeof purpose !== 'string' || !Object.hasOwn(PURPOSES, purpose)) throw new Error('unknown purpose'); // not constructor, __proto__, toString
   const rule = PURPOSES[purpose];

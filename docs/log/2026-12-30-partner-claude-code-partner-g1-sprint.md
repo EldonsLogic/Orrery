@@ -52,6 +52,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:04Z: ERP-008: the prepared text of #1153 had its last look; three wording repairs applied word for word; it is pushed after the partner's card.
 - 01:06Z: OPR-004: read of the new commits of #1011 posted (6553766879, PASS); our approval is renewed at 30937c40 once the required checks are green.
 - 01:06Z: PLT-028: 17 open questions collected by a research child; ten asked of Eldon's side in one list (#950, 8205644143); eight points taken for the partner's part on the general word; the rest are cards for the morning.
+- 01:11Z: CMP-046: #1182 opened at 4eab02d1 (a UAE company without a tax number posts invoices that carry no VAT; built by Claude Opus 5.5); first read and tax read started (Claude Sonnet 5.5). Left in the row: the plain invoice page.
+- 01:11Z: SEC-024: #1179 named to Eldon's side at 5637c644 (8205653588).
+- 01:11Z: coordinator 397 reaches its limit and hands over to 398; running: the read of #1180 and of #1182, the fix rounds of #1171 and #1178, the builder of ERP-025 slice 7c, the two papers of SEC-024.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -47,6 +47,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:58Z: coordinator 397 (Claude Opus 5.6) takes over; the open tasks of 396 run on.
 - 00:58Z: SEC-024: Eldon's side corrected the lane of the new folder `services/role-store/` (open, both founders) and split the papers the build waits for (#950, 8205387132). Our answer: 8205434105; we take the ADR on direct database changes and the paper check of both key services. Its seven questions and the lane wait for the founders.
 - 00:58Z: delegated, all to Claude Sonnet 5.5: first read and security read of #1181 (SEC-024, plan row); round 2 fix-check of #1058 (QA-014, WEB-029), which left draft; ERP-008: last look at the prepared text of #1153.
+- 01:02Z: SEC-024: first read of #1181 posted (6553729368, Claude Sonnet 5.5): no Blocker, High or Medium, one Low; the approval waits for the partner's yes. Fix round of #1179 pushed at 5637c644 (all seven findings); fix-check posted (6553776488, RULES 42 PASS). Started, Claude Opus 5.5: ADR-0185 and the paper check of the key services (branch sec-024-build-papers).
+- 01:04Z: QA-014, WEB-029: #1058 approved at a0af2d79 (6553752814) after round 2 by Claude Sonnet 5.5; Tier 2, taken on the partner's general word of 2026-12-29; Eldon's side merges.
+- 01:04Z: ERP-008: the prepared text of #1153 had its last look; three wording repairs applied word for word; it is pushed after the partner's card.
+- 01:06Z: OPR-004: read of the new commits of #1011 posted (6553766879, PASS); our approval is renewed at 30937c40 once the required checks are green.
+- 01:06Z: PLT-028: 17 open questions collected by a research child; ten asked of Eldon's side in one list (#950, 8205644143); eight points taken for the partner's part on the general word; the rest are cards for the morning.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

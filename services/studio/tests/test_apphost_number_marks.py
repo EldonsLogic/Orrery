@@ -96,7 +96,7 @@ def test_while_the_ai_is_down_the_question_comes_back_too(talking, lang):
     s = at(talking, DISCOUNT)
     for _ in range(5):
         reply = say(talking, "7,5", locale=lang)
-        assert apphost.LABELS[lang]["ai_down"] in reply and FORM[lang].format(number="7,5") in reply
+        assert apphost.LABELS[lang]["retry"] in reply and FORM[lang].format(number="7,5") in reply
         assert s.current == DISCOUNT and DISCOUNT not in s.answers
 
 
@@ -169,7 +169,7 @@ def test_an_amount_that_was_not_read_comes_back_with_how_to_write_it(plain, talk
         s = at(srv, LIMIT)
         reply = say(srv, typed, locale=lang)
         hidden = srv is talking and typed == "0551234567"  # it may be a phone number: the chat says how to write an amount
-        assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["hidden_number"] if hidden else ALONE[lang]) in reply
+        assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["number_not_asked"] if hidden else ALONE[lang]) in reply
         assert s.current == LIMIT and LIMIT not in s.answers
 
 

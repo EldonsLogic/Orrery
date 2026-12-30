@@ -24,7 +24,7 @@ from migrate import Registry  # noqa: E402
 T0 = 1_900_000_000
 TENANT = "t_acme"
 OTHER = "t_other"
-OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}))
+OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}), scope_type="company")
 FIXTURE = CP.parent / "blueprint" / "fixtures" / "trading-distribution.blueprint.json"
 
 

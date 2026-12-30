@@ -673,7 +673,7 @@ def _child_main(directory: str, point: str) -> None:
 
 class RotationCrashTests(Case):
     def test_sigkill_at_dp7(self) -> None:
-        """7.1 DP7: before COMMIT the old key stays active; after COMMIT the new key is active and verifies."""
+        """GLB-T66, 7.1 DP7: before COMMIT the old key stays active; after COMMIT the new key is active and verifies."""
         for point, active in (("tx7.before_commit", "k1"), ("tx7.after_commit", "k2")):
             proc = subprocess.run([sys.executable, __file__, "--child", self.dir, point], timeout=60,
                                   capture_output=True)

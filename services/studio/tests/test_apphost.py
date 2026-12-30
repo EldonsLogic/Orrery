@@ -230,7 +230,7 @@ def test_no_price_lists_with_quotes_is_explained_in_one_sentence_and_the_plan_ca
     questions = {q.id: q.text[locale] for q in host.deps.runtime.interviewer.catalog.questions}
     say(host, "hello", locale=locale)
     say(host, "Sample Trading Co. / شركة اختبار للتجارة", locale=locale)
-    say(host, "wholesale", locale=locale)
+    say(host, "جملة" if locale == "ar" else "wholesale", locale=locale)
     last = say(host, "Saudi Arabia", locale=locale)
     for _ in range(150):
         if draft(host)[1]["status"] == "draft":

@@ -6,8 +6,9 @@ the offline suite cannot: the engine's own permission checks for restricted user
 not found, not allowed and wrong company), the real General Ledger report and the reader's ledger sum
 against the engine's own ``get_balance_on`` (imported here only: tests may, ADR-0080 point 2),
 real field types (floats, dates) through the exact conversion, and the WeasyPrint PDF in the image:
-A4, Arabic text in the file, fonts embedded, no URL fetched, the customer's name and a page number
-on later pages, and the closing rows never alone on the last page.
+A4, Arabic text in the file, fonts embedded, no URL fetched, no engine word in the text, the decoded
+streams or the properties, the customer's name and a page number on later pages, and the closing rows
+never alone on the last page.
 
 The immutable ledger is turned on here and read back, as tenant provisioning does for every site
 (ERP-022), and its old value is put back at the end (Eldon's review of #939, item 51): in CI an
@@ -55,6 +56,27 @@ STOCK_USER = "stock.erp025@example.invalid"
 # Eldon's item 43: an accounts user of company 1 limited to another customer.
 LIMITED_USER = "limited.erp025@example.invalid"
 HIDDEN = ("document_not_available", "document_not_available: the document is not available")
+ENGINE_WORDS = ("frappe", "erpnext", "weasyprint")  # ADR-0016: none may be in a customer's PDF
+
+
+def _engine_words(pdf: bytes) -> list[str]:
+    """The engine words found anywhere in the PDF (ADR-0145 tests, the #1177 review's Low): the raw file, each
+    page's extracted text, the properties (title, author, creator, producer and the rest), every object and every
+    decoded stream (page content, fonts and their name tables, XMP metadata), in ASCII and in UTF-16BE, any case.
+    A stream that cannot be decoded raises, so the test fails instead of skipping it."""
+    from pypdf import PdfReader
+    from pypdf.generic import StreamObject
+
+    reader = PdfReader(io.BytesIO(pdf), strict=True)
+    blobs = [pdf] + [page.extract_text().encode("utf-8") for page in reader.pages]
+    blobs += [f"{key} {value}".encode("utf-8") for key, value in (reader.metadata or {}).items()]
+    for number in range(1, int(reader.trailer["/Size"])):
+        obj = reader.get_object(number)
+        if isinstance(obj, StreamObject):
+            blobs.append(obj.get_data())
+        blobs.append(repr(obj).encode("utf-8"))
+    return [word for word in ENGINE_WORDS
+            if any(form in blob.lower() for blob in blobs for form in (word.encode(), word.encode("utf-16-be")))]
 
 
 def _user(email: str, role: str, company: str) -> None:
@@ -250,9 +272,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             font = descendant[0].get_object() if descendant else ref.get_object()
             descriptor = font["/FontDescriptor"].get_object()
             self.assertTrue(any(k in descriptor for k in ("/FontFile", "/FontFile2", "/FontFile3")))
-        raw = render_document_pdf(doc).lower()
-        for marker in (b"frappe", b"erpnext", b"weasyprint"):  # no producer name in the file
-            self.assertNotIn(marker, raw)
+        self.assertEqual(_engine_words(render_document_pdf(doc)), [])  # text, streams and properties
 
     def test_07_pdf_fetches_no_file_and_no_url(self) -> None:
         page = "<html><body><img src='{}'/><p>x</p></body></html>"
@@ -277,7 +297,9 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
                 data.update(_stmt._close(f"{1000 + 10 * count}.00", "0.00"))
                 with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"}):
                     html = render_customer_statement_html(data)
-                pages = [p.extract_text() for p in PdfReader(io.BytesIO(render_document_pdf(html))).pages]
+                pdf = render_document_pdf(html)
+                self.assertEqual(_engine_words(pdf), [])
+                pages = [p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages]
                 self.assertGreater(len(pages), 1)
                 for number, text in enumerate(pages, start=1):
                     self.assertRegex(text, rf"\b{number}\s*/\s*{len(pages)}\b")
@@ -385,6 +407,30 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
         last = doc[doc.index('<tr class="grand-row last-line">'):]
         self.assertIn("700.00", last)
         self.assertIn("Amount you owe", last)
+
+    def test_12_an_engine_word_in_a_compressed_stream_or_a_property_is_found(self) -> None:
+        """The check of test_06 is not a raw byte search: a word planted in a Flate stream, or in a UTF-16 title,
+        is not in the raw bytes and is still found."""
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import DecodedStreamObject, NameObject
+
+        doc = self._as(ACCOUNTS_USER, "payment_receipt", {"name": self._payment})
+        clean = render_document_pdf(doc)
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 9 Tf (Frappe) Tj ET")
+        title = "\u0625\u064a\u0635\u0627\u0644 ERPNext"  # Arabic first: the title is written in UTF-16BE
+        for word in ("frappe", "erpnext"):
+            with self.subTest(word=word):
+                writer = PdfWriter(clone_from=PdfReader(io.BytesIO(clean)))
+                if word == "frappe":
+                    writer._root_object[NameObject("/Planted")] = writer._add_object(stream.flate_encode())
+                else:
+                    writer.add_metadata({"/Title": title})
+                out = io.BytesIO()
+                writer.write(out)
+                planted = out.getvalue()
+                self.assertNotIn(word.encode(), planted.lower())  # a raw byte search misses it
+                self.assertEqual(_engine_words(planted), [word])
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ from change_engine.print_formats.document_labels import DOCUMENT_LABELS
 REG, SUPPLY, SOURCE = facts.BUYER_REGISTERED_FIELD, facts.SUPPLY_DATE_FIELD, facts.SOURCE_FIELD
 RC, RBB, AGENT, IS = (facts.FLAG_FIELDS[k] for k in (
     "reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply"))
+PM = "custom_uae_profit_margin_scheme"  # ADR-0142 point 7; a literal, so the test is red without the field
 TRN = "100000000000003"
 
 
@@ -45,14 +46,26 @@ class _Engine:
                                                                      "Riyadh office": "Saudi Arabia",
                                                                      "No country office": None}).items()})
         self.db = SimpleNamespace(get_value=lambda doctype, name, field: self.rows.get((doctype, name)),
-                                  exists=lambda doctype, name: (doctype, name) in self.rows)
+                                  exists=lambda doctype, name: (doctype, name) in self.rows,
+                                  get_single_value=lambda doctype, field: 0)  # tax rounding per row off
         self.unreadable = set()
         self.messages = []
 
-    def has_permission(self, doctype, ptype="read", doc=None):
-        if (doctype, doc) not in self.rows:
+    session = SimpleNamespace(user="Administrator")
+
+    def has_permission(self, doctype, ptype="read", doc=None, throw=False):
+        name = doc if isinstance(doc, str) else getattr(doc, "name", None)  # a name, or a loaded record
+        if doctype != "Customer" and (doctype, name) not in self.rows:
             raise LookupError("the engine loads the record and fails on a missing one")
-        return ptype == "read" and doc not in self.unreadable
+        return ptype == "read" and name not in self.unreadable
+
+    def get_doc(self, doctype, name):
+        """The records the posting check copies the parties from (ADR-0142 point 8); any customer exists.
+        Every company has a valid TRN: a draft whose UAE page would refuse it is warned (#1161 review M1)."""
+        if doctype != "Customer" and (doctype, name) not in self.rows:
+            raise LookupError(name)
+        return SimpleNamespace(name=name, company_name=name, address_line1=f"{name} street",
+                               country=self.rows.get((doctype, name)), tax_id=TRN if doctype == "Company" else None)
 
     @staticmethod
     def throw(message):
@@ -73,7 +86,9 @@ class _Meta:
 class _Invoice(SimpleNamespace):
     def __init__(self, before=None, installed=facts.INSTALLED_FIELDS, **values):
         base = {"doctype": "Sales Invoice", "docstatus": 0, "company": "Gulf LLC", "customer": "CUST-1",
-                "tax_id": TRN, "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "tax_id": TRN, "company_tax_id": TRN,  # as the engine fills it from the Company on a draft save
+                "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "company_address": "Dubai office",
                 "posting_date": "2026-12-20", "is_return": 0, "is_debit_note": 0, "amended_from": None,
                 **{f: None for f in facts.INSTALLED_FIELDS}}
         super().__init__(**{**base, **values})
@@ -87,8 +102,13 @@ def _answers(doc):
     return {f: getattr(doc, f) for f in facts.ANSWER_FIELDS}
 
 
+def _stored(doc):
+    """The values of an invoice, as the before-copy of its next save."""
+    return {k: v for k, v in vars(doc).items() if not k.startswith("_") and k != "meta"}
+
+
 # Every fact answered by a person, as at posting.
-ANSWERED = {SUPPLY: "2026-12-20", REG: "Yes", RC: "No", RBB: "No", AGENT: "No", IS: "No"}
+ANSWERED = {SUPPLY: "2026-12-20", REG: "Yes", RC: "No", RBB: "No", AGENT: "No", IS: "No", PM: "No"}
 LATE = DOCUMENT_LABELS["uae_invoice_late_after_supply"][1]
 
 
@@ -110,8 +130,8 @@ class TestDefaults(unittest.TestCase):
     def test_a_uae_customer_with_a_trn_is_registered_and_reverse_charge_is_asked(self):
         doc = self._fill(_Invoice())
         # Between two UAE registrants reverse charge is ordinary trade for named goods (Art. 48(3)).
-        self.assertEqual(_answers(doc), {REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No"})
-        self.assertEqual(doc.custom_uae_answer_source, "c-ccc")
+        self.assertEqual(_answers(doc), {REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"})
+        self.assertEqual(doc.custom_uae_answer_source, "c-cccc")
         self.assertIsNone(doc.custom_uae_supply_date, "the supply date has no default")
 
     def test_registered_is_never_defaulted_to_no_and_needs_a_uae_billing_address(self):
@@ -138,14 +158,14 @@ class TestDefaults(unittest.TestCase):
 
     def test_an_answer_the_user_gave_is_kept_in_any_spelling(self):
         doc = self._fill(_Invoice(**{REG: "No", RC: "Yes", IS: "yes", AGENT: "1", RBB: "نعم", SUPPLY: "2026-12-01"}))
-        self.assertEqual(_answers(doc), {REG: "No", RC: "Yes", IS: "yes", AGENT: "1", RBB: "نعم"})
-        self.assertEqual(doc.custom_uae_answer_source, "ppppp")
+        self.assertEqual(_answers(doc), {REG: "No", RC: "Yes", IS: "yes", AGENT: "1", RBB: "نعم", PM: "No"})
+        self.assertEqual(doc.custom_uae_answer_source, "pppppc")
         self.assertEqual(doc.custom_uae_supply_date, "2026-12-01")
 
     def test_a_suggestion_is_renewed_on_every_save_and_may_become_blank(self):
         first = self._fill(_Invoice())
         doc = self._fill(self._saved(first, tax_id=None, shipping_address_name="Paris office"))
-        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: ""})
+        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: "", PM: "No"})
         # The address record itself changed country: the suggestion follows; nobody's answer is taken.
         self.engine.rows[("Address", "Dubai office")] = "France"
         doc = self._fill(self._saved(first))
@@ -155,7 +175,7 @@ class TestDefaults(unittest.TestCase):
         first = self._fill(_Invoice())
         doc = self._fill(self._saved(first, **{IS: "Yes", AGENT: ""}))
         self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_agent_supply), ("Yes", ""))
-        self.assertEqual(doc.custom_uae_answer_source, "c-cpp")
+        self.assertEqual(doc.custom_uae_answer_source, "c-cppc")
         doc = self._fill(self._saved(doc, tax_id=None, shipping_address_name="Paris office"))
         self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_agent_supply), ("Yes", ""),
                          "a cleared answer stays blank and is asked at posting")
@@ -169,17 +189,17 @@ class TestDefaults(unittest.TestCase):
     def test_a_new_customer_or_an_amendment_asks_all_five_again(self):
         first = self._fill(_Invoice(**{REG: "Yes", RC: "No", IS: "Yes"}))
         doc = self._fill(self._saved(first, customer="CUST-2", tax_id=None))
-        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: "No"})
-        amended = self._fill(_Invoice(amended_from="SINV-1", **{**ANSWERED, SOURCE: "ppppp"}))
-        self.assertEqual(_answers(amended), {REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No"})
+        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"})
+        amended = self._fill(_Invoice(amended_from="SINV-1", **{**ANSWERED, SOURCE: "pppppp"}))
+        self.assertEqual(_answers(amended), {REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "No"})
         self.assertEqual(amended.custom_uae_supply_date, "2026-12-20", "the supply date is the user's to correct")
 
     def test_the_save_that_posts_clears_a_suggestion_whose_facts_changed_and_fills_nothing(self):
         first = self._fill(_Invoice())
         doc = self._fill(self._saved(first, docstatus=1, tax_id=None, shipping_address_name="Paris office"))
-        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: ""})
+        self.assertEqual(_answers(doc), {REG: "", RC: "", RBB: "No", AGENT: "No", IS: "", PM: "No"})
         kept = self._fill(self._saved(first, docstatus=1, **{RC: "No"}))
-        self.assertEqual(_answers(kept), {REG: "Yes", RC: "No", RBB: "No", AGENT: "No", IS: "No"})
+        self.assertEqual(_answers(kept), {REG: "Yes", RC: "No", RBB: "No", AGENT: "No", IS: "No", PM: "No"})
         renamed = self._fill(self._saved(first, docstatus=1, customer="CUST-2"))
         self.assertEqual(set(_answers(renamed).values()), {""}, "a new customer at posting: all asked again")
         self.assertEqual(self.engine.messages, [])
@@ -195,7 +215,7 @@ class TestDefaults(unittest.TestCase):
         # ADR-0142 point 8 (D20): read with the saving user's own rights, never the system's.
         self.engine.unreadable.add("Dubai office")
         doc = self._fill(_Invoice(**{REG: "No"}, tax_id=None))
-        self.assertEqual(_answers(doc), {REG: "No", RC: "", RBB: "No", AGENT: "No", IS: ""})
+        self.assertEqual(_answers(doc), {REG: "No", RC: "", RBB: "No", AGENT: "No", IS: "", PM: "No"})
         self.assertEqual(self._fill(_Invoice()).custom_uae_buyer_vat_registered, "")
         self.engine.unreadable.clear()
         self.assertEqual(self._fill(_Invoice()).custom_uae_buyer_vat_registered, "Yes")
@@ -203,33 +223,33 @@ class TestDefaults(unittest.TestCase):
     def test_a_record_of_who_answered_sent_by_the_client_is_ignored(self):
         # ADR-0142 D9: the engine keeps a value a client sends for a read-only field, so the hook never reads it.
         first = self._fill(_Invoice())
-        self.assertEqual(first.custom_uae_answer_source, "c-ccc")
+        self.assertEqual(first.custom_uae_answer_source, "c-cccc")
         # A forged "a person answered" over code's suggestions: they are still renewed when the facts change.
-        doc = self._fill(self._saved(first, shipping_address_name="Paris office", **{SOURCE: "ppppp"}))
-        self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_answer_source), ("", "c-cc-"))
+        doc = self._fill(self._saved(first, shipping_address_name="Paris office", **{SOURCE: "pppppp"}))
+        self.assertEqual((doc.custom_uae_implementing_state_supply, doc.custom_uae_answer_source), ("", "c-cc-c"))
         # A forged "code suggested" over a person's answers: they are kept, never replaced by a suggestion.
         person = self._fill(self._saved(first, **{REG: "No", IS: "Yes"}))
-        self.assertEqual(person.custom_uae_answer_source, "pcccp")
-        doc = self._fill(self._saved(person, **{SOURCE: "ccccc"}))
+        self.assertEqual(person.custom_uae_answer_source, "pcccpc")
+        doc = self._fill(self._saved(person, **{SOURCE: "cccccc"}))
         self.assertEqual((doc.custom_uae_buyer_vat_registered, doc.custom_uae_implementing_state_supply), ("No", "Yes"))
-        self.assertEqual(doc.custom_uae_answer_source, "pcccp")
+        self.assertEqual(doc.custom_uae_answer_source, "pcccpc")
         # The save that posts: a forged "a person answered" does not keep a suggestion whose facts changed.
-        posted = self._fill(self._saved(first, docstatus=1, shipping_address_name="Paris office", **{SOURCE: "ppppp"}))
+        posted = self._fill(self._saved(first, docstatus=1, shipping_address_name="Paris office", **{SOURCE: "pppppp"}))
         self.assertEqual(posted.custom_uae_implementing_state_supply, "", "cleared, so posting refuses it")
 
     def test_a_new_invoice_with_answers_is_judged_against_code_s_own_suggestion(self):
         # No stored record: a value equal to code's suggestion is code's; any other is a person's, whatever is sent.
-        doc = self._fill(_Invoice(**{REG: "Yes", RBB: "Yes", IS: "No", SOURCE: "ccccc"}))
-        self.assertEqual(doc.custom_uae_answer_source, "c-pcc")
-        self.assertEqual(self._fill(_Invoice(**{SOURCE: "ppppp"})).custom_uae_answer_source, "c-ccc")
+        doc = self._fill(_Invoice(**{REG: "Yes", RBB: "Yes", IS: "No", SOURCE: "cccccc"}))
+        self.assertEqual(doc.custom_uae_answer_source, "c-pccc")
+        self.assertEqual(self._fill(_Invoice(**{SOURCE: "pppppp"})).custom_uae_answer_source, "c-cccc")
 
     def test_a_save_that_skips_the_defaults_stores_the_record_it_found(self):
         first = self._fill(_Invoice())
         for changes in ({"company": "Riyadh Co"}, {"is_return": 1}, {"docstatus": 2}):
             with self.subTest(changes=changes):
-                doc = self._fill(self._saved(first, **{**changes, SOURCE: "ppppp"}))
-                self.assertEqual(doc.custom_uae_answer_source, "c-ccc")
-        self.assertEqual(self._fill(_Invoice(company="Riyadh Co", **{SOURCE: "ppppp"})).custom_uae_answer_source, "")
+                doc = self._fill(self._saved(first, **{**changes, SOURCE: "pppppp"}))
+                self.assertEqual(doc.custom_uae_answer_source, "c-cccc")
+        self.assertEqual(self._fill(_Invoice(company="Riyadh Co", **{SOURCE: "pppppp"})).custom_uae_answer_source, "")
 
     def test_an_advance_or_several_deliveries_warn_the_draft_and_never_refuse(self):
         # Eldon's wish (ADR-0142): such an invoice posts and its UAE print is refused for good.
@@ -364,7 +384,13 @@ class TestPosting(unittest.TestCase):
             with self.subTest(address=address):
                 self.assertEqual(self._refusal(_Invoice(customer_address=address, **{**ANSWERED, REG: "No"})),
                                  DOCUMENT_LABELS["uae_buyer_country_needed"][1])
-                self._post(_Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None}))
+                doc = _Invoice(customer_address=address, **{**ANSWERED, REG: "No", "tax_id": None})
+                if address in ("gone", "Paris office"):  # its parties cannot be copied (ADR-0142 point 8)
+                    self.assertEqual(self._refusal(doc), DOCUMENT_LABELS["uae_party_facts_not_readable"][1])
+                elif not address:  # the UAE page would refuse it for good (the partner's answer of 2026-12-29)
+                    self.assertEqual(self._refusal(doc), DOCUMENT_LABELS["uae_buyer_details_missing"][1])
+                else:
+                    self._post(doc)
 
     def test_every_reason_is_given_at_once(self):
         message = self._refusal(_Invoice(tax_id=None, **{REG: "Yes"}))
@@ -386,11 +412,180 @@ class TestPosting(unittest.TestCase):
             self._post(doc)
 
 
+class TestProfitMarginScheme(unittest.TestCase):
+    """ADR-0142 point 7: a further Yes / No answer, default ``No``; ``Yes`` is refused (Executive Regulation
+    Art. 29(7) asks for an invoice without the VAT amount; its wording is still a question for the lawyer)."""
+
+    def setUp(self):
+        self.engine = _Engine()
+
+    def _fill(self, doc):
+        facts.fill_defaults(doc, frappe_module=self.engine)
+        return doc
+
+    def _refusal(self, doc):
+        with self.assertRaises(_Refused) as caught:
+            facts.check_before_posting(doc, frappe_module=self.engine)
+        return str(caught.exception)
+
+    def test_it_is_the_last_special_case_and_code_suggests_no_on_a_draft_only(self):
+        self.assertEqual(facts.ANSWER_FIELDS[-1], PM)
+        self.assertIn(PM, facts.FLAG_FIELDS.values())
+        self.assertEqual(self._fill(_Invoice()).custom_uae_profit_margin_scheme, "No")
+        for doc in (_Invoice(docstatus=1), _Invoice(company="Riyadh Co"), _Invoice(is_return=1)):
+            with self.subTest(doc=(doc.docstatus, doc.company, doc.is_return)):
+                self.assertIsNone(self._fill(doc).custom_uae_profit_margin_scheme, "nothing filled")
+
+    def test_a_person_s_yes_or_blank_is_kept_and_a_new_customer_asks_again(self):
+        first = self._fill(_Invoice())
+        for value in ("Yes", ""):
+            with self.subTest(value=value):
+                doc = self._fill(TestDefaults._saved(None, first, **{PM: value}))
+                self.assertEqual((doc.custom_uae_profit_margin_scheme, doc.custom_uae_answer_source[-1]), (value, "p"))
+        person = self._fill(TestDefaults._saved(None, first, **{PM: "Yes"}))
+        renewed = self._fill(TestDefaults._saved(None, person, customer="CUST-2"))
+        self.assertEqual((renewed.custom_uae_profit_margin_scheme, renewed.custom_uae_answer_source[-1]), ("No", "c"))
+
+    def test_a_record_stored_before_this_answer_keeps_who_gave_the_other_five(self):
+        # A draft saved before the patch: five letters, the new column blank. Code's suggestions are still
+        # renewed, a cleared answer stays cleared, and only the new answer is suggested.
+        stored = _Invoice(**{REG: "Yes", RC: "", RBB: "No", AGENT: "", IS: "No", PM: None, SOURCE: "c-cpc"})
+        values = {k: v for k, v in vars(stored).items() if not k.startswith("_") and k != "meta"}
+        doc = self._fill(_Invoice(before=stored, **{**values, "shipping_address_name": "Paris office"}))
+        self.assertEqual(_answers(doc), {REG: "Yes", RC: "", RBB: "No", AGENT: "", IS: "", PM: "No"})
+        self.assertEqual(doc.custom_uae_answer_source, "c-cp-c")
+        for broken in ("c-c", "c-cpcxx", "c-cpz"):
+            with self.subTest(broken=broken):
+                old = _Invoice(**{**values, SOURCE: broken})
+                again = self._fill(_Invoice(before=old, **{**values, SOURCE: broken}))
+                # Read as nobody's: the cleared agent answer is filled again (what the five-letter rule prevents above).
+                self.assertEqual(again.custom_uae_answer_source, "p-pcpc")
+
+    def test_a_five_letter_record_reads_the_sixth_answer_as_nobody_s_never_code_s(self):
+        # #1160 review Low c: a sixth answer stored beside a five-letter record (written while the old code
+        # still ran on a worker) is a person's; read as code's, the person's Yes would become code's No.
+        stored = {**_stored(_Invoice()), REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: "Yes",
+                  SOURCE: "c-ccc"}
+        doc = self._fill(_Invoice(before=_Invoice(**stored), **stored))
+        self.assertEqual((doc.custom_uae_profit_margin_scheme, doc.custom_uae_answer_source), ("Yes", "c-cccp"))
+
+    def test_posting_refuses_a_blank_and_a_yes(self):
+        self.assertEqual(self._refusal(_Invoice(docstatus=1, **{**ANSWERED, PM: None})),
+                         f"{DOCUMENT_LABELS['uae_special_cases_missing'][1]} "
+                         f"({DOCUMENT_LABELS['uae_field_profit_margin_scheme'][1]})")
+        for value in ("Yes", "yes", "نعم"):
+            with self.subTest(value=value):
+                expected = ("uae_profit_margin_scheme_unsupported" if value == "Yes" else "uae_special_cases_missing")
+                self.assertIn(DOCUMENT_LABELS[expected][1], self._refusal(_Invoice(**{**ANSWERED, PM: value})))
+        facts.check_before_posting(_Invoice(**ANSWERED), frappe_module=self.engine)
+        self.assertEqual(facts.posting_refusals(_Invoice(**{**ANSWERED, PM: "Yes"})),
+                         ["uae_profit_margin_scheme_unsupported"])
+
+    def test_the_words_name_the_scheme_in_both_languages_and_wait_for_the_native_review(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        for key in ("uae_field_profit_margin_scheme", "uae_profit_margin_scheme_unsupported"):
+            with self.subTest(key=key):
+                self.assertIs(group[key]["reviewed"], False)
+                self.assertTrue(group[key]["ar"].strip() and group[key]["en"].strip())
+        self.assertIn("profit margin", group["uae_special_cases_missing"]["en"])
+        self.assertIn("هامش الربح", group["uae_special_cases_missing"]["ar"])
+
+    def test_its_own_patch_adds_it_to_sites_that_already_ran_the_first_one(self):
+        from change_engine.patches import cmp_046_uae_profit_margin as second
+
+        self.assertEqual(second.PATCH, "change_engine.patches.cmp_046_uae_profit_margin")
+        self.assertIn(second.PATCH, hooks.never_skip_patches)
+        lines = (CATALOGUE_PATH.parents[1] / "patches.txt").read_text(encoding="utf-8").splitlines()
+        self.assertGreater(lines.index(second.PATCH), lines.index(patch_module.PATCH))
+        # A fresh install runs the first patch, which installs every field; the second is then marked done.
+        self.assertIn(PM, [row["fieldname"] for row in facts.field_definitions()])
+        engine = TestFieldsAndInstall._engine_with_meta(None, {})
+        with mock.patch.dict(sys.modules, {"frappe": engine, **TestFieldsAndInstall._custom_field_module(
+                None, mock.Mock())}):
+            with self.assertRaises(RuntimeError) as caught:
+                second.execute()
+        self.assertIn(f"run-patch --force {second.PATCH}", str(caught.exception))
+
+
+# The code is on the site, the second patch has not run: every field but the profit margin answer.
+WINDOW = tuple(f for f in facts.INSTALLED_FIELDS if f != PM)
+
+
+class TestHalfInstalled(unittest.TestCase):
+    """#1160 review M1: while a field is not installed yet, a draft keeps who gave each installed answer, and a
+    record of who answered that a client sends is never stored, whatever the save."""
+
+    # A UAE draft saved by the code before this answer: five letters, the sixth column not there.
+    OLD = {**_stored(_Invoice()), REG: "Yes", RC: "", RBB: "No", AGENT: "No", IS: "No", PM: None, SOURCE: "c-ccc"}
+
+    def setUp(self):
+        self.engine = _Engine()
+
+    def _save(self, stored, installed=facts.INSTALLED_FIELDS, **changes):
+        """Save the invoice whose stored values are ``stored`` again, with ``changes``, on a site holding
+        ``installed``; return what the site then holds: a field without a column keeps nothing."""
+        doc = _Invoice(before=_Invoice(installed=installed, **stored), installed=installed, **{**stored, **changes})
+        facts.fill_defaults(doc, frappe_module=self.engine)
+        return {k: None if k in facts.INSTALLED_FIELDS and k not in installed else v for k, v in _stored(doc).items()}
+
+    def test_a_person_s_answer_given_before_the_patch_is_kept_after_it(self):
+        # A person's Yes given before the patch keeps the person's letter, so the patch never turns it into No.
+        for field in (AGENT, RBB):
+            with self.subTest(field=field):
+                window = self._save(self.OLD, WINDOW, **{field: "Yes"})
+                self.assertEqual((window[field], window[SOURCE][facts.ANSWER_FIELDS.index(field)], window[SOURCE][-1]),
+                                 ("Yes", "p", "-"))
+                after = self._save(window)
+                self.assertEqual((after[field], after[PM], after[SOURCE][-1]), ("Yes", "No", "c"))
+
+    def test_a_record_a_client_sends_before_the_patch_is_never_stored(self):
+        # A sent "a person answered" over code's suggestions is not stored; they are still renewed after the patch.
+        window = self._save(self.OLD, WINDOW, **{SOURCE: "ppppp"})
+        self.assertEqual(window[SOURCE], "c-ccc-")
+        after = self._save(window, shipping_address_name="Paris office")
+        self.assertEqual((after[IS], after[SOURCE]), ("", "c-cc-c"))
+        # A sent "code suggested" over a person's Yes is not stored; the Yes stays the person's.
+        person = {**self.OLD, AGENT: "Yes", SOURCE: "c-cpc"}
+        window = self._save(person, WINDOW, **{SOURCE: "ccccc"})
+        self.assertEqual((window[AGENT], window[SOURCE]), ("Yes", "c-cpc-"))
+        self.assertEqual((self._save(window)[AGENT], self._save(window)[SOURCE]), ("Yes", "c-cpcc"))
+        # A save that skips the defaults stores the record it found, here too.
+        for changes in ({"company": "Riyadh Co"}, {"is_return": 1}, {"docstatus": 2}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self._save(self.OLD, WINDOW, **{**changes, SOURCE: "ppppp"})[SOURCE], "c-ccc")
+
+    def test_a_record_of_the_wrong_length_reads_as_nobody_s_before_and_after_the_patch(self):
+        # Every filled answer is kept as a person's (ADR-0142 point 1); the record is rewritten with six letters.
+        for broken in ("c-cc", "c-cccc-c", "c-czc"):
+            with self.subTest(broken=broken):
+                window = self._save({**self.OLD, SOURCE: broken}, WINDOW, **{SOURCE: broken})
+                self.assertEqual(window[SOURCE], "p-ppp-")
+                after = self._save(window)
+                self.assertEqual((after[PM], after[SOURCE]), ("No", "p-pppc"))
+
+    def test_an_answer_sent_for_the_field_not_installed_is_not_read(self):
+        window = self._save(self.OLD, WINDOW, **{PM: "Yes"})
+        self.assertEqual((window[PM], window[SOURCE]), (None, "c-ccc-"))
+        self.assertEqual(self._save(window)[PM], "No")
+
+    def test_without_the_record_s_column_nothing_is_filled_and_posting_is_refused_in_every_state(self):
+        fresh = _stored(_Invoice())
+        for installed in ((), facts.ALL_FIELDS, facts.ALL_FIELDS[:3]):
+            with self.subTest(installed=len(installed)):
+                self.assertEqual({self._save(fresh, installed)[f] for f in facts.ANSWER_FIELDS}, {None})
+        refused = DOCUMENT_LABELS["uae_invoice_facts_not_installed"][1]
+        for installed in ((), facts.ALL_FIELDS, WINDOW):
+            with self.subTest(installed=len(installed)), self.assertRaises(_Refused) as caught:
+                facts.check_before_posting(_Invoice(installed=installed, docstatus=1, **ANSWERED),
+                                           frappe_module=self.engine)
+            self.assertEqual(str(caught.exception), refused)
+
+
 class TestFieldsAndInstall(unittest.TestCase):
     def test_six_answers_and_a_hidden_source_locked_after_posting_and_not_copied(self):
         rows = {row["fieldname"]: row for row in facts.field_definitions()}
         self.assertEqual(tuple(rows), facts.INSTALLED_FIELDS)
-        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE))
+        self.assertEqual(facts.INSTALLED_FIELDS, (*facts.ALL_FIELDS, SOURCE, facts.PARTY_FACTS_FIELD))
         self.assertEqual(rows[SUPPLY]["fieldtype"], "Date")
         self.assertEqual(rows[SUPPLY]["description"], DOCUMENT_LABELS["uae_field_supply_date_help"][1])
         self.assertEqual(rows[REG]["description"], DOCUMENT_LABELS["uae_field_buyer_vat_registered_help"][1])
@@ -467,7 +662,12 @@ class TestFieldsAndInstall(unittest.TestCase):
     def test_install_refuses_a_missing_or_different_field(self):
         for broken in ({RC: {"options": "\nNo\nYes"}}, {SUPPLY: {"allow_on_submit": 1}},
                        {REG: {"fieldtype": "Check"}}, {AGENT: {"no_copy": 0}}, {RBB: {"default": ""}},
-                       {IS: {"default": "No"}}, {SOURCE: {"hidden": 0}}):
+                       {IS: {"default": "No"}}, {SOURCE: {"hidden": 0}},
+                       # #1160 review Low b: kept by create_custom_fields(update=True), so checked after it.
+                       {PM: {"permlevel": 1}}, {SOURCE: {"fetch_from": "customer.tax_id"}},
+                       {REG: {"depends_on": "eval:0"}},
+                       {RC: {"read_only_depends_on": "eval:1"}}, {SUPPLY: {"set_only_once": 1}},
+                       {AGENT: {"ignore_user_permissions": 1}}, {IS: {"print_hide": 0}}, {PM: {"reqd": 1}}):
             with self.subTest(broken=broken), mock.patch.dict(sys.modules, self._custom_field_module(mock.Mock())):
                 with self.assertRaises(facts.InvoiceFactsError):
                     facts.install_fields(self._engine_with_meta(self._held(**broken)))

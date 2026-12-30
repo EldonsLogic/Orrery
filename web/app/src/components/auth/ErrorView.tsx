@@ -10,6 +10,8 @@ export function ErrorView({ kind, onRetry }: { kind: 'notFound' | 'generic' | 'g
   const t = useTranslations('errors');
   return (
     <AuthShell title={t(`${kind}.title`)}>
+      {/* What the browser pass (QA-014) reads, so that this screen never counts as the page it stands in for. */}
+      <span hidden data-page-state={kind === 'notFound' ? 'not-found' : 'error'} />
       <p className={styles.intro}>{t(`${kind}.body`)}</p>
       <Stack gap={1} direction="row" wrap>
         {onRetry ? <Button onClick={onRetry}>{t('retry')}</Button> : null}

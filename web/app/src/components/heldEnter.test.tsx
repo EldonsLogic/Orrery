@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // WEB-062: a key that is held down repeats, and each repeat presses whatever has the focus. So no press may both open a question
-// and answer it: after "Approve", "Publish" or "Save" the focus is never on the button that goes ahead.
+// and answer it: after "Approve", "Publish", "Save" or "Start again" the focus is never on the button that goes ahead.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
+import { DemoNotice } from '../demo/DemoArea';
 import { actionState } from '../factory/model';
 import { fixtureRequests } from '../factory/fixture';
 import { fixtureDrafts } from '../packpublish/fixture';
@@ -81,5 +82,13 @@ describe('a held Enter opens a question and does not answer it', () => {
     await hold(t.console.packs.publish);
     expect(act_).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="confirm"]')).not.toBeNull();
+  });
+  it.each(['restart', 'signOut'] as const)('%s in the online demo', async (what) => {
+    const fetched = vi.fn(async () => new Response('{}'));
+    vi.stubGlobal('fetch', fetched);
+    await mount(<DemoNotice />);
+    await hold(t.demo[what].open);
+    expect(fetched).not.toHaveBeenCalledWith(expect.stringMatching(/restart|sign-out/), expect.anything());
+    expect(document.activeElement!.textContent).not.toBe(t.demo[what].yes);
   });
 });

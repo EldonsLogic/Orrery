@@ -8,6 +8,7 @@ export default function AppError({ reset }: { error: Error & { digest?: string }
   const t = useTranslations('shell.state.error');
   return (
     <Alert tone="danger" title={t('title')}>
+      <span hidden data-page-state="error" />
       <p>{t('body')}</p>
       <Button onClick={reset}>{t('retry')}</Button>
     </Alert>

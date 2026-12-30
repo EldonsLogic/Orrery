@@ -10,7 +10,7 @@ import { MegaPanel, type StepLabels } from './MegaPanel';
 
 export interface HeaderLabels {
   nav: string; logo: string; openMenu: string; closeMenu: string; bookDemo: string; signIn: string;
-  pricing: string; switchTo: string; switchLabel: string; themeToLight: string; themeToDark: string;
+  pricing: string; switchTo: string; themeToLight: string; themeToDark: string;
 }
 export interface HeaderProps {
   locale: 'ar' | 'en';
@@ -33,6 +33,7 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
   const openedBy = useRef<OpenedBy>('click');
   const timer = useRef<number | undefined>(undefined);
   const root = useRef<HTMLElement | null>(null);
+  const burger = useRef<HTMLButtonElement | null>(null);
 
   const close = useCallback((refocus = false) => {
     window.clearTimeout(timer.current);
@@ -53,7 +54,11 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (open) close(true);
-      else if (drawer) setDrawer(false);
+      else if (drawer) {
+        // Focus may be on a link inside the drawer that is about to be hidden.
+        setDrawer(false);
+        burger.current?.focus();
+      }
     };
     const onDown = (e: PointerEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(null);
@@ -117,10 +122,11 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
           <img className="s-logo-dark" src="/brand/lockup-dark.svg" alt="" width="843" height="360" />
         </Link>
         <div className="s-bar-mobile" onClick={onNavClick}>
-          <LocaleSwitch locale={locale} label={labels.switchTo} ariaLabel={labels.switchLabel} />
+          <LocaleSwitch locale={locale} label={labels.switchTo} />
           <Link className="s-btn s-btn-primary" href={hrefs.demo}>{labels.bookDemo}</Link>
         </div>
         <button
+          ref={burger}
           type="button"
           className="s-burger"
           aria-expanded={drawer}
@@ -165,7 +171,7 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
           </nav>
           <div className="s-actions">
             <ThemeToggle toLight={labels.themeToLight} toDark={labels.themeToDark} />
-            <LocaleSwitch locale={locale} label={labels.switchTo} ariaLabel={labels.switchLabel} />
+            <LocaleSwitch locale={locale} label={labels.switchTo} />
             <a className="s-signin" href={hrefs.signIn}>{labels.signIn}</a>
             <Link className="s-btn s-btn-primary" href={hrefs.demo}>{labels.bookDemo}</Link>
           </div>

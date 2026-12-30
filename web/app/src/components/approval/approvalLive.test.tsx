@@ -135,6 +135,58 @@ describe('owner approval screen: item ids and valid-until', () => {
       act(() => root?.unmount()); host?.remove();
     }
   });
+  describe('the parts of the plan', () => {
+    const base = fixtureReview.sections.find((s) => s.id === 'summary') as SummarySection;
+    const items = ['compliance.zatca_sa', 'core.customer', 'reports.vat_summary', 'core.unheard_of'].map((id) => ({
+      ...base.items[0], kind: 'component', kindKey: 'oa.kind.component', id, labels: { en: '', ar: '', cut: false }, details: undefined,
+    }));
+    const plan = (samples?: ReadonlyArray<string>) =>
+      ({ ...fixtureReview, ...(samples ? { samples } : {}), sections: fixtureReview.sections.map((s) => (s.id === 'summary' ? { ...base, items } : s)) }) as unknown as ReviewModel;
+    const words = {
+      en: { invoicing: 'E-invoicing for Saudi Arabia', customers: 'Customers', vat: 'Report: VAT summary' },
+      ar: { invoicing: 'الفوترة الإلكترونية في السعودية', customers: 'العملاء', vat: 'تقرير: ملخص ضريبة القيمة المضافة' },
+    } as const;
+    const rows = (view: ReviewModel, l: 'en' | 'ar') => {
+      mount(view, { decide: async () => ({ ok: true }) }, l);
+      return [...host!.querySelectorAll('li')].map((li) => li.textContent!).filter((s) => items.some((i) => s.includes(i.id)) || Object.values(words[l]).some((w) => s.startsWith(w)));
+    };
+    it.each([
+      ['en', '(sample)'],
+      ['ar', '(تجريبي)'],
+    ] as const)('marks each one that is only a sample, and no other (%s)', (l, mark) => {
+      const w = words[l];
+      const id = `${messages[l].ownerApproval.ui.itemId}: core.unheard_of`;
+      expect(rows(plan(['compliance.zatca_sa', 'core.customer', 'core.unheard_of']), l)).toEqual([`${w.invoicing} ${mark}`, `${w.customers} ${mark}`, w.vat, ` ${id} ${mark}`]);
+      expect([...host!.querySelectorAll('bdi')].some((b) => b.textContent!.includes(mark))).toBe(false); // it stands outside the name
+    });
+    it('marks a part only, not another line of the plan with the same id', () => {
+      const view = plan(['core.customer']);
+      const twin = { ...items[1]!, kind: 'entity', kindKey: 'oa.kind.entity', labels: { en: 'The other line', ar: 'السطر الآخر', cut: false } };
+      const sections = view.sections.map((s) => (s.id === 'summary' ? { ...s, items: [...items, twin] } : s));
+      mount({ ...view, sections } as unknown as ReviewModel, { decide: async () => ({ ok: true }) }, 'en');
+      const lines = [...host!.querySelectorAll('li')].map((li) => li.textContent!);
+      expect(lines).toContain(`${words.en.customers} (sample)`);
+      expect(lines.filter((x) => x.startsWith('The other line')).join()).toMatch(/^The other line(?!.*\(sample\))/);
+    });
+    it.each(['en', 'ar'] as const)('marks none where nobody says that a part is a sample, as in the product (%s)', (l) => {
+      const w = words[l];
+      expect(rows(plan(), l).slice(0, 3)).toEqual([w.invoicing, w.customers, w.vat]);
+      expect(host!.textContent).not.toMatch(/\(sample\)|\(تجريبي\)/);
+    });
+    it.each([
+      ['en', '(sample)'],
+      ['ar', '(تجريبي)'],
+    ] as const)('marks it where the page lists what is not covered too (%s)', (l, mark) => {
+      const gap = (ref: string) => ({ kindKey: 'oa.gap.kind.component', status: 'partial', statusKey: 'oa.gap.status.partial', ref });
+      const view = plan(['core.customer']);
+      const sections = view.sections.map((s) => (s.id === 'gaps' ? { ...s, items: [gap('core.customer'), gap('core.supplier')] } : s));
+      mount({ ...view, sections } as ReviewModel, { decide: async () => ({ ok: true }) }, l);
+      const module = messages[l].ownerApproval.module.core;
+      const seen = [...host!.querySelectorAll('li')].map((li) => li.textContent!.replace(/[\u2068\u2069]/g, ''));
+      expect(seen.filter((s) => s.endsWith(`: ${module.customer} ${mark}`))).toHaveLength(1);
+      expect(seen.filter((s) => s.endsWith(`: ${module.supplier}`))).toHaveLength(1);
+    });
+  });
   it('shows the validity as a localized date, time and stated timezone', () => {
     const iso = (fixtureReview.sections.find((s) => s.id === 'cost') as { validUntil: string }).validUntil;
     for (const l of ['ar', 'en'] as const) {

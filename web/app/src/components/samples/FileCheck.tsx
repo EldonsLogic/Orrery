@@ -64,7 +64,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
     { key: 'date', header: t('date'), render: (r) => <bdi dir="ltr">{r.date}</bdi> },
     { key: 'party', header: t('party'), render: (r) => <bdi>{r.party}</bdi> },
     { key: 'qty', header: t('amount'), numeric: true, render: (r) => <bdi dir="ltr">{`${r.qty} × ${r.unit_price}`}</bdi> },
-    { key: 'total', header: t('total'), numeric: true, render: (r) => <bdi dir="ltr">{`${r.total} ${r.currency}`}</bdi> },
+    { key: 'total', header: t('total'), numeric: true, render: (r) => <bdi dir="ltr">{`${r.currency} ${r.total}`}</bdi> },
   ];
 
   return (
@@ -106,7 +106,7 @@ export function FileCheck({ data = files }: { data?: Files | null }) {
           </p>
         </>
       ) : (
-        <Alert tone="warning" title={t('unreadable')} />
+        <Alert tone="warning" title={t('unreadable')}><span hidden data-page-state="error" /></Alert>
       )}
     </div>
   );

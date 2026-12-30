@@ -1,0 +1,355 @@
+"""CMP-046, card 32: a UAE company without a TRN prints an invoice that carries no VAT as a plain invoice,
+locked as ``plain_invoice_ae``: no "Tax Invoice", no tax number line, no VAT column, rate or VAT total.
+The copy made at posting decides. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+import json
+import os
+import re
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from change_engine.print_formats import document_layout as layout
+from change_engine.print_formats import uae_invoice_routing as routing
+from change_engine.print_formats import uae_party_facts as parties
+from change_engine.print_formats.branded_documents import render_branded_uae_plain_invoice_html
+from change_engine.print_formats.document_labels import ALL_LABELS, DOCUMENT_LABELS, UnreviewedArabicLabelError
+from change_engine.i18n.document_label_catalogue import CATALOGUE_PATH
+from change_engine.tests.test_cmp_046_uae_tax_invoice import _ENV_PATCH, _Site, _item, _pack, _posted
+from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
+from change_engine.tests.test_cmp_046_vat_rate_print import render_frappe_sales_invoice_html as print_page
+
+KIND = "plain_invoice_ae"
+BUYER_TRN = "100000000000099"  # on the posted invoice (``tax_id``): never printed on this page
+FORBIDDEN_LABELS = ("vat_rate", "vat_category", "total_vat_amount", "total_taxable_amount", "trn",
+                    "vat_number")
+NEW_LABELS = ("plain_invoice_title", "uae_plain_invoice_not_released", "uae_plain_invoice_content_unsupported",
+              "uae_plain_invoice_details_disagree")
+
+
+def setUpModule():
+    _ENV_PATCH.start()
+
+
+def tearDownModule():
+    _ENV_PATCH.stop()
+
+
+# A document discount on the net total, spread onto the line by the engine (as in the UAE tax invoice tests).
+SPREAD = {"net_total": 180.0, "grand_total": 180.0, "discount_amount": 20.0, "apply_discount_on": "Net Total",
+          "items": [_item(net_amount=180.0, distributed_discount_amount=20.0)]}
+
+
+def _no_vat(**changes) -> SimpleNamespace:
+    return _posted(**{"taxes": [], "total_taxes_and_charges": 0.0, "grand_total": 200.0, **changes})
+
+
+def _copy_without_trn(doc: SimpleNamespace) -> SimpleNamespace:
+    """The copy posting makes for a company without a TRN (``uae_party_facts``)."""
+    setattr(doc, parties.PARTY_FACTS_FIELD, parties.party_copy(_Site(trn=""), doc))
+    return doc
+
+
+def _plain_payload(**changes) -> dict:
+    line = {"item_code": "ITEM-1", "description": "Office chair", "quantity": "2", "unit_price": "100.00",
+            "discount": "0.00", "vat_rate": "0.00", "vat_category": "", "line_net_amount": "200.00"}
+    party = {"name": "Synthetic Trading LLC", "vat_number": None,
+             "address": {"street": "Street 1", "city": "Dubai", "country_code": "AE"}}
+    data = {"invoice_id": "SYNTH-AE-1", "issue_date": "2026-12-10", "currency": "AED",
+            "transaction_type": "invoice", "seller": party, "buyer": {**party, "name": "Sample Buyer LLC"},
+            "lines": [line],
+            "totals": {"total_taxable_amount": "200.00", "total_vat_amount": "0.00", "grand_total": "200.00"}}
+    data.update(changes)
+    return data
+
+
+class _Case(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        use_signed_vat_copy(self)
+
+    def _codes(self, doc, site=None):
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            print_page(doc, frappe_module=site or _Site(trn=""))
+        return caught.exception.codes
+
+
+class TestThePlainPage(_Case):
+    def test_an_invoice_without_vat_prints_as_a_locked_plain_invoice_in_both_languages(self):
+        page = print_page(_no_vat(), frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        self.assertIn(f'data-document-kind="{KIND}"', page)
+        for ar, en in (ALL_LABELS["plain_invoice_title"], ALL_LABELS["grand_total"], ALL_LABELS["seller"]):
+            self.assertIn(ar, page)
+            self.assertIn(en, page)
+        self.assertIn("200.00 AED", page)
+        self.assertIn('<html lang="ar" dir="rtl">', page)
+
+    def test_nothing_on_the_page_says_tax_invoice_tax_number_or_vat(self):
+        page = print_page(_no_vat(), frappe_module=_Site(trn=""))
+        self.assertNotIn("%", page.partition("</style>")[2])  # no rate; the stylesheet has widths
+        for words in ("Tax Invoice", "فاتورة ضريبية", BUYER_TRN):
+            self.assertNotIn(words, page)
+        for key in FORBIDDEN_LABELS:
+            for words in ALL_LABELS[key]:
+                with self.subTest(key=key, words=words):
+                    self.assertNotIn(words, page)
+
+    def test_the_copy_made_at_posting_decides_not_the_live_company(self):
+        doc = _copy_without_trn(_no_vat())
+        page = print_page(doc, frappe_module=_Site())  # the company has a TRN since
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        self.assertNotIn("100000000000003", page)
+
+    def test_an_invoice_that_carries_vat_never_gets_this_page(self):
+        # Imported here: that module needs the engine's test dependencies (``guarded_apply``), the page does not.
+        from change_engine.tests.test_cmp_046_party_facts import CARRIES_VAT
+
+        for name, changes in CARRIES_VAT.items():
+            if "items" in changes:
+                changes = {"items": [_item(**vars(item)) for item in changes["items"]]}
+            doc = _no_vat(**changes)
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError) as caught:  # an unreadable amount: the converter refuses
+                    print_page(_copy_without_trn(doc), frappe_module=_Site(trn=""))
+                codes = getattr(caught.exception, "codes", ())
+                self.assertFalse(set(codes) & set(NEW_LABELS))
+
+    def test_notes_stay_refused(self):
+        self.assertEqual(self._codes(_no_vat(is_return=1, return_against="SYNTH-AE-0")),
+                         ("uae_tax_note_unsupported",))
+
+    def test_what_the_plain_page_cannot_show_is_refused_not_dropped(self):
+        cases = {"uae_plain_invoice_content_unsupported": (
+                     {"terms": "<p>Pay in 30 days</p>"}, {"custom_amendment_reason": "Corrected"},
+                     {"items": [_item(discount_amount=5.0)]}),
+                 "uae_buyer_details_missing": ({"customer_address": None},),
+                 "uae_rounded_total_unsupported": ({"rounding_adjustment": 0.5},),
+                 "uae_advance_allocated_unsupported": ({"advances": [SimpleNamespace(allocated_amount=50.0)]},),
+                 "uae_several_deliveries_unsupported": (
+                     {"items": [_item(delivery_note="DN-1"), _item(delivery_note="DN-2")]},)}
+        for code, changes in cases.items():
+            for change in changes:
+                with self.subTest(code=code, change=change):
+                    self.assertIn(code, self._codes(_no_vat(**change)))
+
+    def test_the_supplier_in_the_copy_is_checked(self):
+        for code, address in (("uae_supplier_details_missing", {"street": "", "city": "", "district": ""}),
+                              ("uae_supplier_address_not_in_uae", {"country_code": "QA"})):
+            doc = _copy_without_trn(_no_vat())
+            copy = json.loads(getattr(doc, parties.PARTY_FACTS_FIELD))
+            copy["seller"]["address"].update(address)
+            setattr(doc, parties.PARTY_FACTS_FIELD, json.dumps(copy))
+            with self.subTest(code=code):
+                self.assertIn(code, self._codes(doc))
+
+    def _discounted(self, basis, **changes):
+        return _no_vat(**{**SPREAD, "apply_discount_on": basis, **changes})
+
+    @staticmethod
+    def _numbers(page):
+        rows = re.findall(r'<th class="tot-en">([^<]+)</th>', page)
+        totals = re.findall(r'<td class="tot-val"><bdi dir="ltr">([0-9.]+) AED</bdi></td>', page)
+        cells = re.findall(r'<td class="num-col"><bdi dir="ltr">([0-9.]+)</bdi></td>', page)
+        lines = [tuple(map(Decimal, cells[i:i + 5])) for i in range(0, len(cells), 5)]  # no, qty, price, disc, amt
+        return list(zip(rows, totals)), lines
+
+    def test_an_invoice_discount_on_the_grand_total_posts_and_prints_and_adds_up(self):
+        # Imported here: those modules need the engine's test dependencies (``guarded_apply``).
+        from change_engine.print_formats import uae_invoice_facts as facts
+        from change_engine.tests.test_cmp_046_invoice_facts import _Invoice
+        from change_engine.tests.test_cmp_046_party_facts import _NoTrn
+
+        here = {"docstatus": 0, "company": "Gulf LLC", "company_address": "Dubai office",
+                "customer_address": "Dubai office"}  # the posting fakes' company, without a TRN
+        doc = _Invoice(**{**vars(self._discounted("Grand Total")), **here})
+        facts.check_before_posting(doc, frappe_module=_NoTrn())  # posts: nothing refused
+        self.assertFalse(json.loads(getattr(doc, parties.PARTY_FACTS_FIELD))["seller"]["vat_number"])
+        doc.docstatus = 1
+        page = print_page(doc, frappe_module=_Site(trn=""))  # the same document, from the copy posting wrote
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        totals, lines = self._numbers(page)
+        included = ALL_LABELS["invoice_discount_included"][1]
+        self.assertEqual(totals, [(included, "20.00"), ("Grand Total", "180.00")])
+        before = sum(quantity * price for _, quantity, price, _, _ in lines)
+        self.assertEqual(before - Decimal("20.00"), Decimal("180.00"))  # the lines less the discount: the total
+        self.assertEqual(sum(amount for *_, amount in lines), Decimal("180.00"))
+
+    def test_both_bases_print_the_same_page_also_with_an_uneven_spread(self):
+        # Three lines of 100.00 and a discount of 10.00, spread as the engine does without a tax row (erpnext
+        # 15.129.2 taxes_and_totals.py, apply_discount_amount: 96.67, 96.66 after its rounding step, 96.67).
+        items = [_item(item_code=f"ITEM-{n}", qty=1.0, net_amount=net, distributed_discount_amount=share)
+                 for n, (net, share) in enumerate(((96.67, 3.33), (96.66, 3.34), (96.67, 3.33)), start=1)]
+        uneven = {"net_total": 290.0, "grand_total": 290.0, "discount_amount": 10.0, "items": items}
+        cases = {"one line": {}, "three lines": uneven}
+        for name, changes in cases.items():
+            with self.subTest(name):
+                pages = [print_page(self._discounted(basis, **changes), frappe_module=_Site(trn=""))
+                         for basis in ("Net Total", "Grand Total")]
+                self.assertEqual(pages[0], pages[1])
+                totals, lines = self._numbers(pages[1])
+                before = sum(quantity * price for _, quantity, price, _, _ in lines)
+                self.assertEqual(before - Decimal(totals[0][1]), Decimal(totals[1][1]))
+                self.assertEqual(sum(discount for *_, discount, _ in lines), Decimal(totals[0][1]))
+
+    def test_the_tax_invoice_still_refuses_a_discount_on_the_grand_total(self):
+        spread = {"net_total": 180.0, "total_taxes_and_charges": 9.0, "grand_total": 189.0, "discount_amount": 21.0,
+                  "apply_discount_on": "Grand Total", "items": [_item(net_amount=180.0, distributed_discount_amount=20.0)]}
+        self.assertIn("uae_discount_after_vat_unsupported", self._codes(_posted(**spread), _Site()))
+
+    def test_a_discount_that_does_not_add_up_is_refused(self):
+        cases = {"the lines do not carry it": {**SPREAD, "apply_discount_on": "Grand Total", "items": [_item()]},
+                 "the total does not take it off": {**SPREAD, "apply_discount_on": "Grand Total",
+                                                    "grand_total": 200.0, "net_total": 200.0},
+                 "a cash discount": {**SPREAD, "apply_discount_on": "Grand Total",
+                                     "is_cash_or_non_trade_discount": 1}}
+        for name, changes in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self._codes(_no_vat(**changes)), ("uae_plain_invoice_details_disagree",))
+        totals = {"total_taxable_amount": "180.00", "total_vat_amount": "0.00", "grand_total": "180.00",
+                  "discount_amount": "20.00", "apply_discount_on": "Grand Total"}
+        with self.assertRaises(ValueError):  # the line carries none of it, so it is not the engine's spread
+            render_branded_uae_plain_invoice_html(_plain_payload(totals=totals))
+        # One unit short: ``check_amounts`` allows it on a grand-total basis (for a VAT share); the plain page
+        # does not, as on a net-total basis.
+        line = {**_plain_payload()["lines"][0], "line_net_amount": "180.01", "distributed_discount_amount": "19.99"}
+        for basis in ("Grand Total", "Net Total"):
+            with self.subTest(basis), self.assertRaises(ValueError):
+                render_branded_uae_plain_invoice_html(_plain_payload(lines=[line], totals={
+                    **totals, "total_taxable_amount": "180.01", "grand_total": "180.01", "apply_discount_on": basis}))
+
+    def test_outside_dev_and_test_it_waits_for_its_own_release(self):
+        def pack(*templates):
+            return {**_pack(), "status": "certified", "printFormats": {"templates": [
+                {"kind": kind, "templateRef": ref, "componentId": "x"} for kind, ref in templates]}}
+
+        tax = ("tax_invoice", routing.TEMPLATE_REF)
+        plain = ("plain_invoice", routing.PLAIN_TEMPLATE_REF)
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "production"}):
+            for name, shipped in (("the shipped pack", _pack()), ("the tax invoice released", pack(tax))):
+                with self.subTest(name), mock.patch.object(routing, "_load_ae_pack", return_value=shipped):
+                    self.assertEqual(self._codes(_no_vat()), ("uae_plain_invoice_not_released",))
+            for name, released in (("the plain page alone", pack(plain)), ("both", pack(tax, plain))):
+                with self.subTest(name), mock.patch.object(routing, "_load_ae_pack", return_value=released), \
+                        self.assertRaises(UnreviewedArabicLabelError):  # its Arabic is not reviewed yet
+                    print_page(_no_vat(), frappe_module=_Site(trn=""))
+            with mock.patch.object(routing, "_load_ae_pack", return_value=pack(plain)):  # a tax invoice: not
+                self.assertEqual(self._codes(_posted(), _Site()), ("uae_tax_invoice_not_released",))
+
+
+class TestTheRendererRefusesVatByItself(unittest.TestCase):
+    """Defence in depth: the page refuses VAT in any form, whatever its caller checked."""
+
+    def test_vat_in_any_form_is_refused(self):
+        line = _plain_payload()["lines"][0]
+        cases = {
+            "a VAT total": {"totals": {"total_taxable_amount": "200.00", "total_vat_amount": "10.00",
+                                       "grand_total": "210.00"}},
+            "a VAT total with a minus sign": {"totals": {"total_taxable_amount": "200.00",
+                                                         "total_vat_amount": "-0.00", "grand_total": "200.00"}},
+            "a line rate": {"lines": [{**line, "vat_rate": "0.05"}]},
+            "a line category": {"lines": [{**line, "vat_category": "Z"}]},
+            "an exemption reason": {"lines": [{**line, "exemption_reason_code": "VATEX-AE-1"}]},
+            "a supplier TRN": {"seller": {**_plain_payload()["seller"], "vat_number": "100000000000003"}},
+            "a note": {"transaction_type": "credit_note"},
+            "reverse charge": {"reverse_charge": True},
+            "another currency": {"currency": "USD"},
+            "a supplier without a name": {"seller": {**_plain_payload()["seller"], "name": " "}},
+            "a customer without an address": {"buyer": {**_plain_payload()["buyer"], "address": {"country_code": "AE"}}},
+            "no customer": {"buyer": None},
+            "a line without a description": {"lines": [{**line, "description": " "}]},
+            **{f"{key} given": {key: "x"} for key in ("preceding_invoice_reference", "amendment_reason", "notes",
+                                                     "terms", "qr_code_tlv")},
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                render_branded_uae_plain_invoice_html(_plain_payload(**change))
+
+    def test_a_discount_the_lines_do_not_carry_prints_its_own_row(self):
+        page = render_branded_uae_plain_invoice_html(_plain_payload(totals={
+            "total_taxable_amount": "180.00", "total_vat_amount": "0.00", "grand_total": "180.00",
+            "discount_amount": "20.00", "apply_discount_on": "Net Total"}))
+        rows = re.findall(r'<th class="tot-en">([^<]+)</th>', page)
+        totals = re.findall(r'<td class="tot-val"><bdi dir="ltr">([0-9.]+) AED</bdi></td>', page)
+        self.assertEqual(list(zip(rows, totals)), [("Discount", "20.00"), ("Grand Total", "180.00")])
+        self.assertIn("<bdi dir=\"ltr\">200.00</bdi></td></tr>", page)  # the line: 200 - 20 = 180
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+
+    def test_a_buyer_trn_is_left_off_on_purpose(self):
+        buyer = {**_plain_payload()["buyer"], "vat_number": BUYER_TRN, "vat_registered": True}
+        page = render_branded_uae_plain_invoice_html(_plain_payload(buyer=buyer))
+        self.assertNotIn(BUYER_TRN, page)
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+
+
+class TestTheVerifier(unittest.TestCase):
+    """Each guard of the locked kind turns a doctored page red."""
+
+    def setUp(self):
+        self.page = render_branded_uae_plain_invoice_html(_plain_payload())
+
+    def _problems(self, old, new):
+        self.assertIn(old, self.page)
+        return layout.verify_locked_layout(self.page.replace(old, new, 1), KIND)
+
+    def test_tax_invoice_anywhere_is_refused(self):
+        for words in ("Tax  invoice", "فاتورة ضريبية"):
+            with self.subTest(words=words):
+                self.assertTrue(self._problems("Office chair", words))
+                self.assertTrue(self._problems("<title>", f"<title>{words} "))
+
+    def test_a_vat_or_tax_number_label_is_refused(self):
+        en_amount = ALL_LABELS["line_amount"][1]
+        for key in ("vat_rate", "total_vat_amount", "total_taxable_amount"):
+            with self.subTest(key=key):
+                self.assertTrue(self._problems(f'<div class="th-en">{en_amount}</div>',
+                                               f'<div class="th-en">{ALL_LABELS[key][1]}</div>'))
+        address_en = ALL_LABELS["address"][1]
+        for key in ("trn", "vat_number"):
+            with self.subTest(key=key):
+                self.assertTrue(self._problems(f'<span class="bi-en">{address_en}:',
+                                               f'<span class="bi-en">{ALL_LABELS[key][1]}:'))
+
+    def test_the_title_must_be_exactly_invoice(self):
+        ar, en = ALL_LABELS["plain_invoice_title"]
+        self.assertTrue(self._problems(f'<span class="doc-title-en">{en}</span>',
+                                       f'<span class="doc-title-en">{en} Number</span>'))
+        self.assertTrue(self._problems(f'<span class="doc-title-ar">{ar}</span>',
+                                       '<span class="doc-title-ar">رقم الفاتورة</span>'))
+        self.assertTrue(self._problems('<div class="doc-title-row">', '<div class="doc-title-row">'
+                                       f'<span class="doc-title-en">{en}</span>'))  # a second title
+        self.assertTrue(self._problems(f'<span class="doc-title-en">{en}</span>', ""))  # none in English
+
+    def test_words_in_a_description_or_a_name_are_not_labels(self):
+        page = render_branded_uae_plain_invoice_html(_plain_payload(lines=[{
+            **_plain_payload()["lines"][0], "description": "VAT % training by TRN Consulting"}]))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+
+    def test_the_old_kinds_have_no_forbidden_words_or_title(self):
+        for kind, spec in layout.DOCUMENT_KINDS.items():
+            if kind != KIND:
+                self.assertEqual((spec.forbidden, spec.title), ((), None))
+
+
+class TestTheNewWords(unittest.TestCase):
+    def test_both_languages_unreviewed_and_never_tax_invoice_or_the_engine(self):
+        group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]
+        for key in NEW_LABELS:
+            self.assertFalse(group[key]["reviewed"])
+            ar, en = DOCUMENT_LABELS[key]
+            self.assertTrue(ar.strip() and en.strip())
+            self.assertRegex(ar, "[\u0600-\u06ff]")
+            for text in (ar, en):
+                self.assertNotIn("Tax Invoice", text)
+                self.assertNotIn("فاتورة ضريبية", text)
+                self.assertNotRegex(text.lower(), "frappe|erpnext")
+
+
+if __name__ == "__main__":
+    unittest.main()

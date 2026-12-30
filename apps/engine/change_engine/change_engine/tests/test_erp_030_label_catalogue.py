@@ -31,6 +31,8 @@ from change_engine.print_formats import document_labels as dl
 from change_engine.print_formats import document_tokens as dt
 from change_engine.print_formats import render_tax_invoice_html
 from change_engine.print_formats.delivery_note import render_branded_delivery_note_html
+from change_engine.print_formats.branded_documents import render_branded_uae_plain_invoice_html
+from change_engine.tests import test_cmp_046_plain_invoice as t46p
 from change_engine.tests import test_cmp_046_uae_tax_invoice as t46
 from change_engine.tests import test_erp_007_bilingual_tax_invoice as t7
 from change_engine.tests import test_erp_016_branded_templates as t16
@@ -65,16 +67,17 @@ LABEL_HASHES = {
                     "sha256:02e9bae701a7c49c548cdbc7cb0690535560168aef4f1a0411b11f9530a769d6"),
     "_VAT_CATEGORY_LABELS": ("sha256:8f1c57224b8e0fee524c4c94ce078e24e195b1db27cdf7576715dbd816251fd3",
                              "sha256:aa6b1e57a9e4bd99b7a6c96ec88a1b877b7653fe98838cab69911576d2ca37ac"),
-    "DOCUMENT_LABELS": ("sha256:03c0fc9e7f2fadf7017537ac30ac3f131fb32146beacdd78ba7740768cac3bfb",
-                        "sha256:010170c3228c602ee5ee938d2430378dc19f7c23fe521bdb8c7678b51a5b062e"),
+    "DOCUMENT_LABELS": ("sha256:5fbe68aaf06f82c5c1d0dcd805a35fb5579a348dc212f30b353d4378c589ecdf",
+                        "sha256:5fcd8af3a95fdaed520b50e6771f0bbcb56d624d91e3071f34d6a159a96d531f"),
 }
 # Hash of the sorted keys of the "documents" group (the 66 labels of 2f956559, the 8 receipt
 # labels and the 21 statement labels of ERP-025, the CMP-046 labels, the queued invoice email
 # labels of ERP-025, and its slice 8d mail_ready_print and mail_no_way_out, the four note labels of the CMP-046
 # notes slice, and the twelve of its line comparison (ADR-0179), and the two of the profit margin answer
 # (ADR-0142 point 7), and the eight of the parties copied at posting (point 8), and the two of a company
-# without a TRN (card 32, ADR-0183): 164 labels).
-DOCUMENT_KEYS_HASH = "sha256:d64116ce88c8d65663b7a907706bb98b1c511ca1d0cc905ff1d3eeb62ca23ce6"
+# without a TRN (card 32, ADR-0183), less the refusal of its plain invoice, and the four of the plain
+# invoice page: 167 labels).
+DOCUMENT_KEYS_HASH = "sha256:78b1056d0abf41c5cfea7b7c9a08643af02594ff975778174dde258655c7800b"
 # "documents" keys a native reader has approved (ADR-0033). Approving one: its flag in the
 # catalogue goes to true and its key is named here, in the same PR. Empty, as on main.
 NATIVE_APPROVED: frozenset[str] = frozenset()
@@ -111,6 +114,7 @@ RENDERS = {
     "erp025_delivery_note": lambda: render_branded_delivery_note_html(
         t16._delivery_note_data_with_units()),
     "cmp046_uae": lambda: t46._render(t46._uae_invoice()),
+    "cmp046_uae_plain": lambda: render_branded_uae_plain_invoice_html(t46p._plain_payload()),
 }
 RENDER_HASHES = {
     "erp007_zatca_standard": "sha256:790f44c4037e7a7eeac11a880ff7e590a9018c3762132704b1779823e1504f46",
@@ -125,6 +129,7 @@ RENDER_HASHES = {
     "erp016_po": "sha256:e849bda31c60653e09b0a970f161ee3ae773178f60ab2f4c8b6a8744d915bcc2",
     "erp025_delivery_note": "sha256:4d2661e804d1eb62fba8efa680fd0a5dd76f24136e83cc1ebf01d1f33b618d7a",
     "cmp046_uae": "sha256:9eac9746c7b5bdb498e2f526778c21e7148bac94f6250a57b9ef4dcd88a57854",
+    "cmp046_uae_plain": "sha256:4e254d423a6b12fb0c9e5917662865d89bc1564f10f9d3ece5afdd87d72560bc",
 }
 
 

@@ -515,7 +515,6 @@ class _NoTrn(_Engine):
 
 
 NEEDS_TRN = facts.SUPPLIER_TRN_NEEDED
-PLAIN = facts.PLAIN_INVOICE_UNSUPPORTED
 # What makes an invoice carry VAT for a company without a TRN (card 32, the partner's A of 2026-12-29),
 # read strictly: any tax or charge row, a total of taxes and charges, any rate key on a line (0 and N/A
 # too), a zero-rated or exempt mark or a stated VAT category on a line, reverse charge, raised by the
@@ -591,17 +590,13 @@ class TestACompanyWithoutTrn(unittest.TestCase):
             self._post(_Invoice(**ANSWERED, customer_address=None))
         self.assertEqual(str(caught.exception), _words("uae_buyer_details_missing"))
 
-    def test_the_draft_is_told_it_posts_but_will_not_print(self):
+    def test_the_draft_is_not_told_it_will_not_print_it_prints_as_a_plain_invoice(self):
         engine = _NoTrn()
         facts.fill_defaults(_Invoice(), frappe_module=engine)
-        self.assertEqual(engine.messages, [_words(HEAD, PLAIN)])
+        self.assertEqual(engine.messages, [])
         engine = _NoTrn()
         facts.fill_defaults(_Invoice(total_taxes_and_charges=5), frappe_module=engine)
         self.assertEqual(engine.messages, [_words(STOPS, NEEDS_TRN)])
-
-    def test_a_draft_that_carries_vat_reads_no_record_for_the_plain_question(self):  # #1182 review Nit 5
-        with mock.patch.object(parties, "copied_parties", side_effect=AssertionError("read")):
-            self.assertFalse(parties.plain_sale(_NoTrn(), _Invoice(total_taxes_and_charges=5)))
 
     def test_a_trn_hidden_from_the_poster_is_not_read_as_no_trn(self):
         class _HiddenTrn(_Engine):  # a person whose field levels hide the company's TRN, which holds one
@@ -623,15 +618,15 @@ class TestACompanyWithoutTrn(unittest.TestCase):
         self.assertEqual(str(caught.exception), _words(parties.NOT_READABLE))
         self.assertIsNone(getattr(doc, F))
 
-    def test_the_tax_invoice_page_refuses_it_with_its_own_reason(self):
+    def test_it_prints_as_a_plain_invoice_not_a_tax_invoice(self):  # the page: test_cmp_046_plain_invoice
         patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
         patcher.start()
         self.addCleanup(patcher.stop)
         use_signed_vat_copy(self)
         doc = _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0)
-        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
-            print_tests.render_frappe_sales_invoice_html(doc, frappe_module=_Site(trn=""))
-        self.assertEqual(caught.exception.codes, (PLAIN,))
+        page = print_tests.render_frappe_sales_invoice_html(doc, frappe_module=_Site(trn=""))
+        self.assertIn('data-document-kind="plain_invoice_ae"', page)
+        self.assertNotIn("Tax Invoice", page)
         self.assertFalse(json.loads(getattr(doc, F))["seller"]["vat_number"])
 
 
@@ -640,11 +635,12 @@ class TestTheNewWords(unittest.TestCase):
 
     WAY_OUT = {"uae_buyer_trn_missing": (("سجل العميل", "واحفظها", "لتأخذ الرقم", "«لا»"),
                                          ("customer's record", "save it", "takes the TRN", "answer No")),
-               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف", "أجب «لا»", "للسياح", "سجل الصنف",
+               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف", "أجب «لا»", "مبلغ ضريبة مسترد للسياح", "سجل الصنف",
+                            "ثم احفظ المسودة", "ثم أزل العلامة من البند",
                             "«لا» صحيحة"),
                            ("company's record", "save it", "not registered", "remove", "raised by the buyer",
-                            "tourists", "change the item's record", "Answer No to a question only where No is true")),
-               PLAIN: (("غير مسجلة",), ("not registered", "cannot print yet"))}
+                            "tourists", "change the item's record", "then save the draft",
+                            "then untick the mark on the line", "Answer No to a question only where No is true"))}
 
     def test_each_names_the_way_out_and_never_the_engine(self):
         group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]

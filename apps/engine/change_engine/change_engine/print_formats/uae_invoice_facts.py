@@ -327,11 +327,10 @@ def print_blockers(doc: Any) -> list[str]:
 
 # Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
 # carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
-# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; the plain invoice it
-# needs is not built yet (``PLAIN_INVOICE_UNSUPPORTED``). To be confirmed by a UAE tax adviser before the
-# first real customer (UNVERIFIED reading).
+# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; it prints as a plain
+# invoice (``uae_invoice_routing``, kind ``plain_invoice_ae``). To be confirmed by a UAE tax adviser before
+# the first real customer (UNVERIFIED reading).
 SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
-PLAIN_INVOICE_UNSUPPORTED = "uae_plain_invoice_unsupported"
 
 
 # Card 32: these answered ``Yes`` state a VAT treatment, so they carry VAT for a company without a TRN
@@ -385,11 +384,6 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         parties: list[str] | None = party_facts.print_refusals(fm, doc)
     except Exception:  # never stops a save; posting checks again
         parties = None
-    try:  # card 32: it posts, and the UAE tax invoice page does not print it
-        if codes is not None and party_facts.plain_sale(fm, doc):
-            codes = [*codes, PLAIN_INVOICE_UNSUPPORTED]
-    except Exception:  # never stops a save; the print refuses
-        pass
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
@@ -711,7 +705,7 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "PLAIN_INVOICE_UNSUPPORTED", "SUPPLIER_TRN_NEEDED",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",
            "carries_vat", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
            "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",

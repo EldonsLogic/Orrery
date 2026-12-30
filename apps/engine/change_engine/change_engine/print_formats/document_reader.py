@@ -38,10 +38,11 @@ Rules, each tested in ``test_erp_025_document_reader``:
 - Branding is neutral (``branding=None``): no per-company branding source exists in the engine
   yet, so nothing here can print another company's. The renderers' text rule
   (``document_text.clean_text``) applies to every record string; nothing is marked safe for HTML.
-- The PDF comes from WeasyPrint, already in the engine image: no script, A4 from the page rule,
-  and a fetcher that allows ``data:`` URLs only and stops the render on any other URL (no file,
-  no network). It does not need the Chromium in the image. Its producer name is left out of the
-  file, and a page longer than ``PDF_MAX_STATEMENT_ENTRIES`` entries is refused.
+- The PDF comes from WeasyPrint, already in the engine image, run in a spawned, locked-down child
+  process (``render_worker``, ADR-0145 3.2; never in the web worker): no script, A4 from the page
+  rule, and a fetcher that allows ``data:`` URLs only and stops the render on any other URL (no
+  file, no network). It does not need the Chromium in the image. Its producer name is left out of
+  the file, and a page longer than ``PDF_MAX_STATEMENT_ENTRIES`` entries is refused.
 
 Refusal reasons never repeat request values and never name engine document types or reports.
 
@@ -54,8 +55,9 @@ review of #939, item 4):
 (3) One audit entry for each document given out and for each refusal.
 (4) A limit per person and company, a time limit, few PDFs at the same time, and fewer entries for
     a PDF than for the page: ``render_document_pdf`` refuses more than
-    ``PDF_MAX_STATEMENT_ENTRIES`` (1,000) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
-    the review measured at 75 seconds and 1 GB as a PDF.
+    ``PDF_MAX_STATEMENT_ENTRIES`` (500) entries; the page keeps ``MAX_ENTRIES`` (5,000), which
+    the review measured at 75 seconds and 1 GB as a PDF. The time, CPU and memory limits are the
+    render worker's (ERP-025 slice 7c).
 (5) An error without a known ``code`` gives the same general answer.
 (6) The PDF function only gets pages made by this file, and nothing is cached.
 (7) The tax invoice is not a kind of this reader yet. Since ERP-025 slice 8 its adapter
@@ -83,6 +85,7 @@ from .customer_statement import (
 )
 from .document_reconciliation import CURRENCY_PLACES
 from .document_text import DocumentTextError, clean_text
+from . import render_worker
 from .payment_receipt import render_branded_payment_receipt_html
 
 KINDS = ("payment_receipt", "customer_statement")
@@ -94,11 +97,11 @@ _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_p
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
 _RECEIPT_AMOUNTS = ("paid_amount", "received_amount", "total_taxes_and_charges",
                     "difference_amount")
-# A PDF holds at most this many statement entries. Measured by the review of #939 (WeasyPrint
-# 70.0, one host, not the engine image): 1,000 entries took 17 s and 264 MB, 5,000 took 75 s and
-# 1.0 GB. 1,000 keeps one PDF under about 20 s and 300 MB; the HTML keeps the renderer's
-# MAX_ENTRIES. A time-limited worker is slice 7's.
-PDF_MAX_STATEMENT_ENTRIES = 1000
+# A PDF holds at most this many statement entries (P, ADR-0145 3.1); the HTML keeps the renderer's
+# MAX_ENTRIES. Measured on the engine image in slice 7c: 500 entries with short numbers took 10 s,
+# but 500 entries with 140-character document numbers need 31 s of CPU and hit the worker's 20 s
+# limit. Statements do not reach the PDF yet; the cap is settled before they do (7c part 2).
+PDF_MAX_STATEMENT_ENTRIES = 500
 # Rows of a statement's lines table that are not entries: the name row and the headings, opening,
 # total, closing and last line (one more, "no entries", only when there is none).
 _PDF_FIXED_ROWS = 6
@@ -438,37 +441,15 @@ def _line_rows(document_html: str) -> int:
     return document_html.count("<tr", start, document_html.find("</table>", start))
 
 
-def _drop_producer(document: Any, pdf: Any) -> None:
-    """The PDF's metadata keeps the page title only: no producer name or version."""
-    pdf.info.pop("Producer", None)
-
-
 def _pdf(document_html: str) -> tuple[bytes, Any]:
-    """The PDF and its page count as the PDF library laid it out (None if its finisher did not run)."""
+    """The PDF and its page count from the render worker's child process."""
     if not isinstance(document_html, str) or _line_rows(document_html) > \
             PDF_MAX_STATEMENT_ENTRIES + _PDF_FIXED_ROWS:
         raise DocumentReadRefused("document_pdf_too_long", "the document is too long for a PDF")
     try:
-        import weasyprint  # type: ignore[import-not-found]
-        from weasyprint.urls import FatalURLFetchingError, URLFetcher  # type: ignore[import-not-found]
-    except ImportError:
-        raise DocumentReadRefused("document_pdf_unavailable", "PDF output is not installed") from None
-    fetcher = URLFetcher(allowed_protocols={"data"}, allow_redirects=False, fail_on_errors=True)
-    pages: list[Any] = []
-
-    def finish(document: Any, pdf: Any) -> None:
-        _drop_producer(document, pdf)
-        pages.append(len(getattr(document, "pages", None) or ()))
-
-    try:
-        pdf = weasyprint.HTML(string=document_html, base_url=None, url_fetcher=fetcher).write_pdf(
-            finisher=finish)
-    except FatalURLFetchingError:  # a BaseException in WeasyPrint: turned into a refusal here
-        raise DocumentReadRefused("document_pdf_fetch_refused",
-                                  "the page asks for a file or URL") from None
-    if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
-        raise DocumentReadRefused("document_pdf_failed", "the PDF output is not a PDF")
-    return pdf, (pages[0] if pages else None)
+        return render_worker.render_pdf(document_html)
+    except render_worker.RenderRefused as exc:
+        raise DocumentReadRefused(exc.code, "the PDF could not be made") from None
 
 
 def render_document_pdf(document_html: str) -> bytes:

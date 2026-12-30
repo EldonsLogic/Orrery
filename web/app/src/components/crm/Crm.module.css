@@ -8,6 +8,7 @@
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
   border-block-end: var(--hairline);
 }

@@ -36,7 +36,7 @@
 .h-pipe-math dd { margin: 0; font-variant-numeric: tabular-nums; }
 .h-pipe-math div:last-child { margin-block-start: 3px; padding-block-start: 4px; border-block-start: 1px solid var(--h-line); font-weight: 600; }
 .h-pipe-approve { display: inline-flex; align-items: center; gap: var(--h-sp-1); padding: 8px 14px; border-radius: 8px; background: var(--h-brand); color: var(--h-on); font-size: 0.78rem; font-weight: 500; }
-.h-pipe-step.done .h-pipe-approve { background: color-mix(in srgb, var(--h-ok) 16%, var(--h-surface)); color: var(--h-ok); }
+.h-pipe-step.done .h-pipe-approve { background: color-mix(in srgb, var(--h-ok) 16%, var(--h-surface)); color: color-mix(in srgb, var(--h-ok) 80%, var(--color-text)); }
 .h-pipe-log { display: inline-flex; align-items: center; gap: 6px; font-size: 0.68rem; line-height: 1.5; color: var(--h-muted); }
 .h-pipe-step.done .h-pipe-log { color: var(--h-ok); }
 

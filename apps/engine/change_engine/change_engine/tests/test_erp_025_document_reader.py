@@ -17,6 +17,7 @@ from decimal import Decimal
 from unittest import mock
 
 from change_engine.print_formats import document_reader as reader
+from change_engine.print_formats import render_worker
 from change_engine.print_formats.customer_statement import StatementRefused
 from change_engine.print_formats.document_reader import DocumentReadRefused
 from change_engine.print_formats.payment_receipt import PaymentReceiptRefused
@@ -764,6 +765,19 @@ class _Fatal(BaseException):
 
 
 class TestPdfFetchesNothing(unittest.TestCase):
+    def setUp(self):
+        # The WeasyPrint call runs in the worker's child (ERP-025 slice 7c); these tests run that same call in this
+        # process, so the mocked library below is the one it sees. test_erp_025_render_worker covers the child.
+        p = mock.patch.object(render_worker, "render_pdf", render_worker.render_here)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_every_worker_refusal_becomes_the_readers_refusal_with_its_code(self):
+        for code in render_worker.CODES + ("document_pdf_too_long",):
+            with self.subTest(code=code), mock.patch.object(render_worker, "render_pdf",
+                                                            side_effect=render_worker.RenderRefused(code)):
+                self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")), code)
+
     def test_without_the_pdf_library_the_pdf_is_refused(self):
         with mock.patch.dict("sys.modules", {"weasyprint": None}):
             self.assertEqual(_code(self, lambda: reader.render_document_pdf("<html></html>")),
@@ -814,7 +828,7 @@ class TestPdfFetchesNothing(unittest.TestCase):
         self.assertEqual(seen, {"Title": "x"})
 
     def test_a_statement_longer_than_the_pdf_cap_is_refused_before_rendering(self):
-        # Review medium 4: 1,000 entries print as a PDF, 1,001 do not; the HTML keeps 5,000.
+        # Review medium 4, cap lowered to 500 in slice 7c (ADR-0145 3.1): 500 print as a PDF, 501 do not.
         from change_engine.tests import test_erp_025_customer_statement as stmt
 
         started = []
@@ -828,8 +842,8 @@ class TestPdfFetchesNothing(unittest.TestCase):
 
         weasy = type("W", (), {"HTML": HTML})
         urls = type("U", (), {"URLFetcher": lambda **kw: object(), "FatalURLFetchingError": _Fatal})
-        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 1000)
-        for count, ok in ((0, True), (1000, True), (1001, False)):
+        self.assertEqual(reader.PDF_MAX_STATEMENT_ENTRIES, 500)
+        for count, ok in ((0, True), (500, True), (501, False)):
             with self.subTest(count=count):
                 data = stmt._statement()
                 data["entries"] = [stmt._entry("2026-11-03", "Sales Invoice", "Sales Invoice",

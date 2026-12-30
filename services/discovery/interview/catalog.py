@@ -85,10 +85,45 @@ def _clean_text(v: Any, key: str) -> str:
     v = v.strip()
     if not v or len(v) > MAX_TEXT or re.search(r"[{}]|[\x00-\x08\x0b-\x1f\x7f]", v):
         raise ValueRejected(f"{key}: empty, too long, or contains braces or control characters")
-    v = " ".join(strip_controls(v)[0].split())  # whoever sent it, no invisible mark is stored
+    v = " ".join(strip_marks(v).split())  # whoever sent it, no invisible mark is stored
     if not v:
         raise ValueRejected(f"{key}: empty")
     return v
+
+
+def strip_marks(text: str) -> str:
+    """`text` without control and invisible characters. A line break that `strip_controls` deletes stays one, so no two lines are joined."""
+    return strip_controls(re.sub("[\x0b\x0c\x85]", "\n", text))[0]
+
+
+def _digit(n: int) -> str:
+    """The digit `n` as it is typed in Latin, Arabic, Persian or full-width form."""
+    return "[" + "".join(chr(zero + n) for zero in (0x30, 0x660, 0x6F0, 0xFF10)) + "]"
+
+
+# An Emirates ID: 784, the year of birth and eight more digits. It has as many digits as a VAT number, but it belongs to a person. In one
+# piece, or with spaces, dots, dashes, slashes or underscores between its digits, 784 is enough. Any other signs, and longer gaps, may also
+# stand between amounts, so there the year has to begin with 19 or 20. What still reads like an ID is taken out, also when it is a list, or
+# starts inside an amount (12,784; 20,000; ...). The match is a look ahead, so each 784 is tried, also one that an earlier match runs over.
+# \0 stands for what `strip_marks` deleted between two digits.
+_BETWEEN = r"[\s\0./_\-\u2010-\u2015]{0,3}"
+_ANY = r"[\W_\u0640]*"  # \u0640 is the Arabic line that joins letters
+_PERSONAL = re.compile(rf"(?<!\d)(?=((?:{_BETWEEN.join(map(_digit, (7, 8, 4)))}(?:{_BETWEEN}\d){{12}}"
+                       rf"|{_ANY.join(map(_digit, (7, 8, 4)))}{_ANY}(?:{_digit(1)}{_ANY}{_digit(9)}|{_digit(2)}{_ANY}{_digit(0)})(?:{_ANY}\d){{10}})(?!\d)))")
+
+
+def without_personal(text: str, mark: str = "…") -> str:
+    """`text` with `mark` in place of each Emirates ID, or of several that share digits; the very same text when it holds none. Any
+    characters that Unicode counts neither as letters nor as numbers may stand between its digits, and any line break or invisible
+    character between it and another digit keeps the two apart. Not found: one in words, with letters between its digits, with a digit too
+    many or too few (so also two in one piece), split over two messages, or in the digits of another script than `_digit` knows."""
+    clean = "".join(strip_marks(part) or "\0" for part in re.split(r"(?<=\d)(?=\D)|(?<=\D)(?=\d)", text))
+    out, at = [], 0
+    for m in _PERSONAL.finditer(clean):
+        if m.start() >= at:
+            out += [clean[at:m.start()], mark]
+        at = m.end(1)
+    return "".join([*out, clean[at:]]).replace("\0", "") if out else text
 
 
 def validate_values(q: Question, values: Any) -> dict:
@@ -106,6 +141,8 @@ def validate_values(q: Question, values: Any) -> dict:
                     raise ValueRejected("currency: three letters")
             elif q.id in ("q_cr_number", "q_vat_number") and not SIMPLE_CODE.match(v):
                 raise ValueRejected(f"{k}: not a registration number")
+            elif q.id in ("q_cr_number", "q_vat_number") and without_personal(v) != v:
+                raise ValueRejected(f"{k}: a personal number")
         elif q.type == "boolean":
             if not isinstance(v, bool):
                 raise ValueRejected(f"{k}: true or false required")

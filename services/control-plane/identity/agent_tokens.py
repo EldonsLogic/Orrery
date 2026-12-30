@@ -189,13 +189,14 @@ def issue_run_token(identity, cfg: AgentRunConfig, grants, runs, *, caller_token
     detail = (f"agent={_d(agent_id)} run={_d(run_id)} grant={_d(grant_id)} "
               f"gver={grant_version if _is_int(grant_version) else '-'} "
               f"obo={_d(on_behalf_of)} thread={_d(thread_id)} exp={exp}")
-    with identity.decision("agent_run.issue", Realm.STAFF, None,
-                           tenant if _is_str(tenant) else None, detail) as ctx:
+    with identity.decision("agent_run.issue", Realm.STAFF, None, None, detail) as ctx:
         caller = identity.verify_service_token(caller_token)
         ctx["subject"] = caller.subject
         if (caller.kind is not PrincipalKind.SERVICE or not cfg.runtime_staff_id
                 or caller.subject != cfg.runtime_staff_id):
             raise IdentityError("IDN-070", "not_agent_runtime")
+        if _is_str(tenant):
+            ctx["tenant"] = tenant  # only the runtime's ids go into a company's log
         version = read_running(runs, identity.now, now, tenant, run_id,
                                runtime_id=caller.subject, agent_id=agent_id, grant_id=grant_id,
                                grant_version=grant_version, on_behalf_of=on_behalf_of,

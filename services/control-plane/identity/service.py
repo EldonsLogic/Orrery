@@ -7,64 +7,52 @@ One exception: the repeated check of an open stream that says yes is counted by
 the caller, who hands in the number (`record_repeated`, ADR-0097 item 11)."""
 
 import hashlib
-import json
 import re
 import secrets
 import threading
 from contextlib import contextmanager
 
 from .audit import ALLOW, DENY, AuditLog
+from .bindings import digest
 from .errors import IdentityError
 from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
                      PrincipalKind, Realm, RefreshRecord, StaffChange, StaffChangeStatus,
                      TenantStatus, TokenPair, VerifiedWorkload)
-from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
+from .policy import RoleInfo, is_company_owner, mfa_required, resolve_roles, role_requires_mfa
 from .repository import AUDITED, Repository
-from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
-
-# a closed tenant has no way back; suspending it would make it liftable (#673 review F1)
-CLOSED_TENANT = frozenset({TenantStatus.DELETED, TenantStatus.EXPORTED})
+from .revocation import RESTRICTED_STAFF_ROLE, Revocation
+from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode, own_tenant
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
-REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
 SERVICE_ROLES = frozenset({"evidence_reader", "hold_issuer"})  # Q-490: all a service may hold
 STAFF_CHANGE_TTL = 24 * 3600  # a pending staff change expires after a day
 STAFF_CHANGE_LEASE = 60  # an `applying` claim older than this may be reclaimed (PLT-048)
 STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
-RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
 MFA_FOR_ALL_ACTION = "tenant.mfa_for_all"  # the step-up action an MFA-for-all ticket is bound to
 STAFF_REQUEST_ACTION = "staff.change.request"  # target: `staff_a` of the change
 STAFF_APPROVE_ACTION = "staff.change.approve"  # target: the change id
 
 
-def _digest(*shown) -> str:
-    """What a step-up ticket is bound to: SHA-256 (hex) over the compact UTF-8 JSON array of
-    `shown` (separators `,` and `:`, raw UTF-8). The client mints the ticket with it from what
-    the person sees; the service computes it again from its own rows."""
-    raw = json.dumps(shown, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
 def tenant_mfa_digest(tenant_id, enabled) -> str:
     """The setting the owner agrees to: `["tenant.mfa_for_all/v1", tenant_id, enabled]`."""
-    return _digest("tenant.mfa_for_all/v1", tenant_id, enabled)
+    return digest("tenant.mfa_for_all/v1", tenant_id, enabled)
 
 
 def staff_request_digest(action, staff_a, staff_b, flag) -> str:
     """The change a staff member asks for: `["staff.change.request/v1", action, staff_a, staff_b,
     flag]`; `staff_b` is `""` and `flag` the new value for a founder change, `flag` is false for a link."""
-    return _digest("staff.change.request/v1", action, staff_a, staff_b, flag)
+    return digest("staff.change.request/v1", action, staff_a, staff_b, flag)
 
 
 def staff_change_digest(change) -> str:
     """The request the approver is shown: `["staff.change.approve/v1", change_id, action, staff_a,
     staff_b, flag, requested_by, requested_at, expires_at, requester_session]` (times and the session
     version are integers)."""
-    return _digest("staff.change.approve/v1", change.change_id, change.action, change.staff_a, change.staff_b,
-                   change.flag, change.requested_by, change.requested_at, change.expires_at,
-                   change.requester_session)
+    return digest("staff.change.approve/v1", change.change_id, change.action, change.staff_a, change.staff_b,
+                  change.flag, change.requested_by, change.requested_at, change.expires_at,
+                  change.requester_session)
 
 
 def secret_hash(secret: str) -> str:
@@ -75,7 +63,7 @@ def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-class IdentityService:
+class IdentityService(Revocation):
     def __init__(self, *, repo: Repository, customer: RealmConfig, staff: RealmConfig,
                  roles, audit: AuditLog, clock: Clock, refresh_ttl: int = DEFAULT_REFRESH_TTL,
                  staff_roles=None, workload_issuers=frozenset(), notifier=None):
@@ -111,14 +99,16 @@ class IdentityService:
 
     @contextmanager
     def decision(self, action, realm: Realm, subject, tenant, detail: str = ""):
-        """Audit allow on success, deny with the reason code on any failure."""
-        ctx = {}  # a caller may set "subject" once a token has been verified
+        """Audit allow on success, deny with the reason code on any failure. `tenant` is the company whose log gets
+        the record: from the sealed claims (`own_tenant`) or a stored row, or named without any text of the caller's."""
+        ctx = {}  # a caller may set "subject", "tenant" and "detail" once they have been verified
         try:
             yield ctx
         except Exception as err:
             if ctx.get("no_deny"):
                 raise  # the caller wrote its own non-deny record (unknown outcome, ADR-0110)
-            subject = ctx.get("subject", subject)
+            subject, tenant, detail = (ctx.get(k, v) for k, v in (
+                ("subject", subject), ("tenant", tenant), ("detail", detail)))
             code = err.code if isinstance(err, IdentityError) else "ERROR"
             why = err.reason if isinstance(err, IdentityError) else ""
             # first, because the audit cuts a long detail at its end
@@ -129,7 +119,8 @@ class IdentityService:
         if ctx.get("recorded"):
             return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
-                          realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
+                          realm=realm.value, subject=ctx.get("subject", subject),
+                          tenant=ctx.get("tenant", tenant), detail=ctx.get("detail", detail))
 
     def active_membership(self, person_id, tenant_id) -> Membership:
         person = self.repo.get_person(person_id)
@@ -143,14 +134,19 @@ class IdentityService:
             raise IdentityError("IDN-009")
         return m
 
-    def caller_roles(self, caller: AccessClaims, tenant_id: str) -> tuple:
-        """Roles of a verified customer caller in that tenant, from the resolver."""
+    def _live_member(self, caller: AccessClaims, tenant_id: str) -> Membership:
+        """The active membership behind a verified customer caller's live session."""
         check_live(caller, self.now())  # sealed, inside nbf/exp (Q-152)
         if caller.realm is not Realm.CUSTOMER or caller.tenant != tenant_id:
             raise IdentityError("IDN-006")
         m = self.active_membership(caller.subject, tenant_id)
         if m.session_version != caller.session_version:
             raise IdentityError("IDN-009")
+        return m
+
+    def caller_roles(self, caller: AccessClaims, tenant_id: str) -> tuple:
+        """Roles of a verified customer caller in that tenant, from the resolver."""
+        self._live_member(caller, tenant_id)
         return resolve_roles(self.roles, tenant_id, caller.subject)
 
     # -- customer tokens ------------------------------------------------
@@ -272,65 +268,11 @@ class IdentityService:
             return self._mint(m, rec.mfa_satisfied, rec.auth_time, rec.family_id, now,
                               rec.session_id)
 
-    # -- revocation (internal control-plane calls; callers authorise first) --
+    # -- session versions (who may take access away: revocation.py, ADR-0118) --------
     def _bump(self, m: Membership, **fields) -> bool:
         """Field-only bump on the current row (SEC-026, ADR-0047 N2): a stale read
         never undoes a concurrent suspension. False if the row is gone."""
         return self.repo.bump_membership_session(m.person_id, m.tenant_id, **fields)
-
-    def _bump_all(self, memberships) -> None:
-        """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
-        row never spares the others. A row gone meanwhile has no session left."""
-        busy = False
-        for m in memberships:
-            try:
-                self._bump(m)
-            except IdentityError as err:
-                if err.code != "IDN-075":
-                    raise
-                busy = True
-        if busy:
-            raise IdentityError("IDN-075")
-
-    def revoke_sessions(self, person_id, tenant_id, reason: str) -> None:
-        with self.decision("session.revoke", Realm.CUSTOMER, person_id, tenant_id, reason):
-            if reason not in REVOKE_REASONS:
-                raise IdentityError("IDN-034")
-            m = self.repo.get_membership(person_id, tenant_id)
-            if m is None or not self._bump(m):
-                raise IdentityError("IDN-009")
-
-    def end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
-        """Every session of the person in every tenant ends: refresh families are
-        tombstoned and each membership's session version is bumped (SEC-005: a
-        factor was added or removed, so earlier sessions no longer match)."""
-        with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
-            members = self.repo.memberships_for_person(person_id)
-            for m in members:
-                for family_id in self.repo.families_for(person_id, m.tenant_id):
-                    self.repo.revoke_family(family_id)
-            self._bump_all(members)
-
-    def suspend_membership(self, person_id, tenant_id) -> None:
-        with self.decision("membership.suspend", Realm.CUSTOMER, person_id, tenant_id):
-            m = self.repo.get_membership(person_id, tenant_id)
-            if m is None or not self._bump(m, status=MembershipStatus.SUSPENDED):
-                raise IdentityError("IDN-009")
-
-    def remove_membership(self, person_id, tenant_id) -> None:
-        """Keeps the session high-water mark so a re-admission starts above every
-        old token, and tombstones every refresh family of the membership. IDN-075
-        means not removed (the row stayed busy): the refresh families are already
-        revoked, access tokens live until expiry; retry the removal."""
-        with self.decision("membership.remove", Realm.CUSTOMER, person_id, tenant_id):
-            if self.repo.get_membership(person_id, tenant_id) is None:
-                raise IdentityError("IDN-009")
-            for family_id in self.repo.families_for(person_id, tenant_id):
-                self.repo.revoke_family(family_id)
-            # delete only the row whose version was recorded, so a bump that lands
-            # in between is counted in the high-water mark (#651 review)
-            if not self.repo.remove_membership_recording_version(person_id, tenant_id):
-                raise IdentityError("IDN-009")
 
     def next_session_version(self, person_id, tenant_id) -> int:
         """Session version for a new membership: above any version used before."""
@@ -339,25 +281,14 @@ class IdentityService:
             raise IdentityError("IDN-051")
         return hw + 1
 
-    def suspend_tenant(self, tenant_id) -> None:
-        """ADR-0007 consequences: suspension blocks issuance and bumps every session.
-        A missing, deleted or exported tenant is refused (IDN-011) and left as it is:
-        suspended is a state a tenant can come back from, closed ones are not.
-        IDN-075 (the row stayed busy) means the tenant is NOT suspended and no
-        session was ended: retry the suspension at once."""
-        with self.decision("tenant.suspend", Realm.CUSTOMER, None, tenant_id):
-            # field-only write on the current row (SEC-026, ADR-0047 N2)
-            if not self.repo.set_tenant_fields(tenant_id, refuse_from=CLOSED_TENANT,
-                                               status=TenantStatus.SUSPENDED):
-                raise IdentityError("IDN-011")
-            self._bump_all(self.repo.memberships_for_tenant(tenant_id))
-
     # -- MFA on role grant and tenant-wide MFA ----------------------------
     def check_role_grant(self, person_id, tenant_id, role: RoleInfo) -> None:
         """Call before the tenant assigns `role`. An MFA-mandatory role needs an
         enrolled person; the membership is flagged and sessions are bumped so
         tokens issued without MFA stop working at once."""
-        with self.decision("role.grant", Realm.CUSTOMER, person_id, tenant_id):
+        with self.decision("role.grant", Realm.CUSTOMER, person_id, None) as ctx:
+            if self.repo.get_membership(person_id, tenant_id) is not None:
+                ctx["tenant"] = tenant_id  # a member there, so no made-up text goes into its log
             if not isinstance(role, RoleInfo):
                 raise IdentityError("IDN-012")
             m = self.active_membership(person_id, tenant_id)
@@ -369,21 +300,24 @@ class IdentityService:
 
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool,
                                step_up_ticket=None) -> None:
-        """Owner only. `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
+        """Only an owner of the whole company, because it ends every session.
+        `step_up_ticket` comes from `MfaService.step_up_for(caller, code,
         MFA_FOR_ALL_ACTION, tenant_id, tenant_mfa_digest(tenant_id, enabled))` and is
         spent once, after the role check (SEC-026, ADR-0047 F2): a missing, reused,
-        expired or otherwise bound ticket is IDN-065 and changes nothing."""
+        expired or otherwise bound ticket is IDN-065 and changes nothing. The role is asked for again
+        after it, and the store asks inside the write whether the caller is still signed in."""
+        def check():
+            if not is_company_owner(self.caller_roles(caller, tenant_id)):
+                raise IdentityError("IDN-015")
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
-                           getattr(caller, "subject", None), tenant_id):
+                           getattr(caller, "subject", None), own_tenant(caller)):
             if not isinstance(enabled, bool):
                 raise IdentityError("IDN-034")
             if getattr(caller, "kind", None) is not PrincipalKind.HUMAN:
                 raise IdentityError("IDN-070")  # defence in depth: never trust the redeemer alone
-            if not is_owner(self.caller_roles(caller, tenant_id)):
-                raise IdentityError("IDN-015")
-            self._spend(caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
-                        tenant_mfa_digest(tenant_id, enabled))
-            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+            self._pay(check, caller, step_up_ticket, MFA_FOR_ALL_ACTION, tenant_id,
+                      tenant_mfa_digest(tenant_id, enabled))
+            if not self.repo.set_tenant_fields(tenant_id, caller, mfa_for_all=enabled):
                 raise IdentityError("IDN-011")
             if enabled:
                 self._bump_all(self.repo.memberships_for_tenant(tenant_id))
@@ -489,12 +423,6 @@ class IdentityService:
         service. A human token is refused (IDN-070)."""
         return self._verify_staff_any(token, PrincipalKind.SERVICE)
 
-    def revoke_staff_sessions(self, staff_id) -> None:
-        with self.decision("session.revoke", Realm.STAFF, staff_id, None):
-            # one field on the current row: a concurrent staff change cannot undo it
-            if not self.repo.bump_staff_session(staff_id):
-                raise IdentityError("IDN-010")
-
     # -- verified kind, staff links, founder, channel lookup (PLT-034) ---------
     def require_human(self, claims: AccessClaims) -> AccessClaims:
         """For a human decision (Q-431, Q-450): live claims whose verified kind is
@@ -504,20 +432,25 @@ class IdentityService:
             raise IdentityError("IDN-070")
         return claims
 
+    def _live_staff(self, caller: AccessClaims):
+        """The active account behind a live staff human's session."""
+        self.require_human(caller)
+        if caller.realm is not Realm.STAFF:
+            raise IdentityError("IDN-006")
+        me = self.repo.get_staff(caller.subject)
+        if (me is None or not me.active or me.session_version != caller.session_version
+                or me.kind is not PrincipalKind.HUMAN):
+            raise IdentityError("IDN-009")
+        return me
+
     def _restricted_caller(self, caller: AccessClaims, *, founder_ok: bool = False):
         """A live staff human with MFA and the `platform_admin` role (or, when `founder_ok`,
         an active founder). Refused when no staff role store is configured (fail closed,
         Q-450). The act itself is paid with a single-use ticket (`_spend`); a fresh sign-in
         pays for nothing."""
-        self.require_human(caller)
-        if caller.realm is not Realm.STAFF:
-            raise IdentityError("IDN-006")
+        me = self._live_staff(caller)
         if caller.mfa_satisfied is not True:
             raise IdentityError("IDN-013")
-        me = self.repo.get_staff(caller.subject)
-        if (me is None or not me.active or me.session_version != caller.session_version
-                or me.kind is not PrincipalKind.HUMAN):
-            raise IdentityError("IDN-009")
         if founder_ok and me.founder is True:
             return me
         if RESTRICTED_STAFF_ROLE not in self.staff_roles_of(caller.subject):

@@ -31,7 +31,7 @@ export function ProjectsScreen({ t, locale, data, views }: ProjectsScreenProps) 
           <h1 className={styles.heading}>{t('title')}</h1>
         </header>
         {/* No view allowed is a permission matter; an allowed view of a kind not drawn here is not. */}
-        <Alert tone="warning">{t(views.length ? 'noViews' : 'denied')}</Alert>
+        <Alert tone="warning"><span hidden data-page-state="error" />{t(views.length ? 'noViews' : 'denied')}</Alert>
       </div>
     );
   }

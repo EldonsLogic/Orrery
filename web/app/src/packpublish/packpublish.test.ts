@@ -62,7 +62,7 @@ describe('fake port', () => {
 const ENGINE = new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i'); // the engine stays invisible (ADR-0016)
 
 describe('messages', () => {
-  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-030', 'PP-031', 'PP-016', 'PP-017', 'PP-024', 'PP-025', 'PP-032', 'PP-041', 'step_up_failed', 'step_up_locked', 'other'];
+  const codes = ['PP-001', 'PP-010', 'PP-011', 'PP-012', 'PP-013', 'PP-014', 'PP-015', 'PP-020', 'PP-021', 'PP-022', 'PP-023', 'PP-026', 'PP-030', 'PP-031', 'PP-016', 'PP-017', 'PP-024', 'PP-025', 'PP-032', 'PP-041', 'step_up_failed', 'step_up_locked', 'other'];
   it.each(['en', 'ar'] as const)('has a plain sentence for every error code in %s, with no code or engine name', (l) => {
     const e = messages[l].console.packs.errors as Record<string, string>;
     for (const c of codes) {
@@ -74,6 +74,32 @@ describe('messages', () => {
   });
 });
 
+
+// CMP-047: what the person at the desk reads after a refusal of the server
+import { createHttpPort } from './httpPort';
+
+describe.each(['en', 'ar'] as const)('the sentence for a refused act in %s', (l) => {
+  const errors = messages[l].console.packs.errors as Record<string, string>;
+  const read = async (kind: 'sign' | 'publish', refusal: { status: number; body: unknown }) => {
+    const answers = [{ status: 200, body: { ticket: 'a'.repeat(64) } }, refusal];
+    const fetch = (async () => {
+      const a = answers.shift()!;
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    }) as unknown as typeof globalThis.fetch;
+    const out = await performAction(createHttpPort({ fetch }), fixtureDrafts[0], kind === 'sign' ? { kind, role: 'founder' } : { kind }, '123456');
+    return out.kind === 'error' ? errors[outcomeMessageKey(out.code, errors)] : out.kind;
+  };
+  it.each(['sign', 'publish'] as const)('is the one of its own code, never "not known" (%s)', async (kind) => {
+    for (const code of ['PP-023', 'PP-026']) {
+      const text = await read(kind, { status: 409, body: { code } });
+      expect(text, code).toBe(errors[code]);
+      expect([errors['PP-041'], errors.other, undefined]).not.toContain(text);
+    }
+  });
+  it.each(['sign', 'publish'] as const)('says "not known" for an answer the client does not know (%s)', async (kind) => {
+    for (const body of [{ code: 'PP-999' }, { code: 7 }, {}, null]) expect(await read(kind, { status: 409, body })).toBe(errors['PP-041']);
+  });
+});
 
 // partner review of PR 504: running the confirm action (items 3, 6, 9)
 import { performAction, outcomeMessageKey } from './model';
@@ -166,7 +192,7 @@ describe('confirm click (item 3)', () => {
     const errors = messages[l].console.packs.errors as Record<string, string>;
     expect(errors[outcomeMessageKey('unavailable', errors)]).toBe(errors.unavailable);
   });
-  it.each(['PP-016', 'PP-020', 'PP-021', 'PP-024', 'PP-025', 'PP-041'])('%s means the list is old or the outcome is not known: it is read again', async (code) => {
+  it.each(['PP-016', 'PP-020', 'PP-021', 'PP-023', 'PP-024', 'PP-025', 'PP-026', 'PP-041'])('%s means the list is old or the outcome is not known: it is read again', async (code) => {
     const h = confirmHarness({ ...okPort(), publish: async () => ({ ok: false, code }) });
     await h.run();
     expect(h.state.outcome).toEqual({ kind: 'error', code });

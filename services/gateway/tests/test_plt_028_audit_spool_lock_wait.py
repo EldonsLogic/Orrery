@@ -180,9 +180,9 @@ class LockWaitTests(e.Case):
         self.assert_found(s)
 
     def test_no_memory_for_the_version_read_at_close_lets_the_lock_go(self) -> None:
-        """SQLITE_NOMEM comes as a `MemoryError` (review finding 4 of round 1): the first or the second read of
-        `PRAGMA data_version` that meets one leaves the checkpoint uncompared, and `close()` returns and lets the lock
-        go, so the next start serves."""
+        """SQLITE_NOMEM comes as a `MemoryError` (review finding 4 of round 1): the read before or after the checkpoint
+        that meets one is paged and not compared, and `close()` returns and lets the lock go, so the next start serves.
+        The gap left in #1180: the version compared is the one carried from the last write, so `close()` reads twice."""
         for failing in (1, 2):
             with self.subTest(failing=failing):
                 self.clear()
@@ -200,7 +200,8 @@ class LockWaitTests(e.Case):
 
                 s._conn = NoMemory(real, "", BUSY)
                 s.close()
-                self.assertEqual((s.state, len(reads)), ("closed", failing))
+                self.assertEqual((s.state, len(reads)), ("closed", 2))
+                self.assertIn(("main_file_unseen", "tenant: close: the data version: MemoryError"), s.pages)
                 self.assertEqual(self.start().state, "serving")
 
     def test_a_take_over_while_begin_waits_still_fences(self) -> None:
@@ -228,15 +229,35 @@ class LockWaitTests(e.Case):
         return mock.patch.object(s, "_main_file_now", look)
 
     def test_a_commit_while_the_checkpoint_at_close_waits(self) -> None:
-        """`close()`: the outside commit lands after the look, the checkpoint takes it in. Before: a clean close, the
+        """`close()`: the outside commit lands once the checkpoint runs, which takes it in. Before: a clean close, the
         next start served it."""
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        real = s._conn
+
+        class AtTheCheckpoint(_FailingConn):
+            def execute(inner, sql, *args):
+                if sql.startswith("PRAGMA wal_checkpoint"):
+                    self.outside()
+                return real.execute(sql, *args)
+
+        s._conn = AtTheCheckpoint(real, "", BUSY)
+        s.close()
+        self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
+        self.assertIn(("main_file_lost", "tenant: wal rewritten: another connection committed while the checkpoint "
+                                         "waited"), s.pages)
+        self.assertEqual(self.start().reason, "corrupt_marker_present")
+
+    def test_a_commit_after_the_look_before_close_keeps_the_wal(self) -> None:
+        """The gap left in #1180: an outside commit after the look at `close()` (and so since the last write) is found
+        before the checkpoint, so that checkpoint does not run and the -wal stays as found."""
         s = self.start()
         s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
         with self.at_the_checkpoint(s, self.outside, nth=1):
             s.close()
         self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
-        self.assertIn(("main_file_lost", "tenant: wal rewritten: another connection committed while the checkpoint "
-                                         "waited"), s.pages)
+        self.assertIn(("main_file_lost", "tenant: wal rewritten; the -wal is left as it is"), s.pages)
+        self.assertGreater(os.path.getsize(self.db + "-wal"), 0)
         self.assertEqual(self.start().reason, "corrupt_marker_present")
 
     def test_a_commit_while_the_truncation_waits(self) -> None:

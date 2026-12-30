@@ -28,13 +28,16 @@ const linkButton = (variant: 'primary' | 'secondary') => cx(button.root, button[
 function Cards({ model }: { model: ListModel }) {
   const by = (kind: string) => model.columns.find((c) => c.kind === kind);
   const status = by('status');
-  const subtitle = model.columns.find((c) => c.id.endsWith('_name') && c.id !== 'driver_name') ?? by('link') ?? by('text');
+  const named = model.columns.find((c) => c.id.endsWith('_name') && c.id !== 'driver_name');
+  const links = model.columns.filter((c) => c.kind === 'link');
   const date = by('date');
   const amount = model.columns.find((c) => c.id === 'total_amount') ?? [...model.columns].reverse().find((c) => c.kind === 'money');
   const cell = (row: ListRow, id?: string) => (id ? row.cells.find((c) => c.columnId === id) : undefined);
   return (
     <ul className={styles.cards} data-layout="cards">
       {model.rows.map((row) => {
+        // A record names one side of several: a payment to a supplier has no customer.
+        const subtitle = named ?? links.find((c) => cell(row, c.id)?.text) ?? links[0] ?? by('text');
         const body = (
           <>
             <span className={styles.cardTop}>
@@ -88,7 +91,7 @@ export function RecordList({ data, entityId, caller, initialQuery, arrange = (c)
   const [query, setQuery] = useState<ListQuery>({ ...defaultQuery, pageSize: LIST_PAGE_SIZE, ...initialQuery });
   const all = buildListModel(data, entityId, caller, locale, query);
   const model = all && { ...all, columns: arrange(all.columns) };
-  if (!model) return <p role="alert">{t('noAccess')}</p>; // deny by default: no list tool for this caller
+  if (!model) return <p role="alert"><span hidden data-page-state="error" />{t('noAccess')}</p>; // deny by default: no list tool for this caller
   const set = (patch: Partial<ListQuery>) => setQuery({ ...model.query, ...patch });
   const sortBy = (field: string) =>
     set({ sort: { field, direction: model.query.sort?.field === field && model.query.sort.direction === 'asc' ? 'desc' : 'asc' }, page: 1 });

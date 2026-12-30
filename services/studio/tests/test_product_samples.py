@@ -126,11 +126,14 @@ def documents() -> dict:
         from components.compliance.zatca_sa.phase1 import decode_phase1_tlv
         from doctemplates.print_gate import print_invoice
 
+        # The footer that names the platform is turned off in the samples: its words are the product's to set (ERP-030).
+        plain = {"branding": {"show_powered_by": False}, "entitlements": {"branding.removePoweredBy": True}}
+
         def saudi() -> dict:
             html = print_invoice(
                 {**_invoice("SA"), "issue_time": "10:00:00", "timezone": "Asia/Riyadh", "invoice_type": "standard",
                  "invoice_type_source": "stated", "transaction_type": "tax_invoice"},
-                _pack, lambda inv: render_branded_tax_invoice_html(inv, mode="zatca_sa"))
+                _pack, lambda inv: render_branded_tax_invoice_html(inv, mode="zatca_sa", **plain))
             tags = decode_phase1_tlv(re.search(r'data-zatca-tlv="([^"]+)"', html).group(1))
             return {"html": html, "qr": dict(zip(("seller", "vatNumber", "time", "total", "vat"), (tags[n] for n in range(1, 6))))}
 
@@ -142,10 +145,10 @@ def documents() -> dict:
                 {**inv, "supply_date": inv["issue_date"], "invoice_type": "standard", "invoice_type_source": "stated",
                  "transaction_type": "invoice", "reverse_charge": False, "raised_by_buyer": False, "agent_supply": False,
                  "implementing_state_supply": False},
-                _pack, lambda inv: render_branded_uae_tax_invoice_html(inv, vat_number_pattern=pattern))}
+                _pack, lambda inv: render_branded_uae_tax_invoice_html(inv, vat_number_pattern=pattern, **plain))}
 
         def receipt() -> dict:
-            return {"qr": None, "html": render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24))}
+            return {"qr": None, "html": render_branded_payment_receipt_html(_receipt(), site_today=date(2026, 12, 24), **plain)}
 
         every = {"saudi": saudi, "uae": uae, "receipt": receipt}
         return {kind: every[kind]() for kind in SHOWN}
@@ -438,6 +441,12 @@ def test_the_documents_carry_the_dataset_amounts_and_only_the_saudi_one_has_a_qr
     assert "172.50 SAR" in documents_["saudi"]["html"]
     assert documents_["saudi"]["qr"]["total"] == "172.50" and documents_["saudi"]["qr"]["vat"] == "22.50"
     assert documents_["receipt"]["qr"] is None and "data-zatca-tlv" not in documents_["receipt"]["html"]
+
+
+def test_no_sample_document_names_a_platform():
+    """An owner reads these as their own company's papers."""
+    text = (SAMPLES / "documents.json").read_text(encoding="utf-8")
+    assert not re.search(r"Powered by|مدعوم من", text)
 
 
 def test_a_sample_invoice_goes_through_the_print_gate(monkeypatch):

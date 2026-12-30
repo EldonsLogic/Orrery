@@ -601,7 +601,8 @@ def _child(directory: str, point: str, down: str) -> None:
 
 class CrashTests(Case):
     def test_sigkill_in_step_5(self) -> None:
-        """At start and in the deferred step: nothing is appended by it, and the next start decides again. Without the
+        """GLB-T66, a kill in step 5 (not a numbered point of 7.1).
+        At start and in the deferred step: nothing is appended by it, and the next start decides again. Without the
         marker that start serves write-through again only if the store is down (9, N8)."""
         for down in ("up", "down"):
             for point, marker in (("step5.before_commit", False), ("step5.after_commit", False),

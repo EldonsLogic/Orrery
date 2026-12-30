@@ -12,4 +12,10 @@ describe('marketing sheet (WEB-029)', () => {
     expect(css).toMatch(/table:has\(\.second\) td \{[^}]*min-inline-size: 0;/);
     expect(css).toMatch(/table:has\(\.second\) time \{\s*white-space: nowrap;/);
   });
+
+  it('keeps room between two channels, under a section title of the record, and the four tabs on one line of a phone', () => {
+    expect(css).toMatch(/\.marks \{[^}]*flex-wrap: wrap;[^}]*gap: var\(--space-1\);/);
+    expect(css).toMatch(/\.facts \{[^}]*auto-fill[^}]*margin-block: var\(--space-2\) 0;/);
+    expect(css).toMatch(/@media screen and \(width < 37\.5rem\) \{\s*nav\.sections \{\s*column-gap: 0;/);
+  });
 });

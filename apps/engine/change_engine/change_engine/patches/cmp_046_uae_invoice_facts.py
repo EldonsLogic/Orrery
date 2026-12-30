@@ -18,6 +18,11 @@ PATCH = "change_engine.patches.cmp_046_uae_invoice_facts"
 def execute():
     """Safe to run again (``run-patch --force``). A failure stops the install or the migration, naming
     the repair."""
+    run(PATCH)
+
+
+def run(patch: str) -> None:
+    """Install every field (``install_fields``); on failure name ``patch`` in the repair."""
     import frappe
 
     try:
@@ -28,5 +33,5 @@ def execute():
         raise RuntimeError(
             f"CMP-046: the UAE tax invoice fields could not be installed on {site}. "
             f"Cause: {type(cause).__name__}: {cause}. Correct the cause, then run "
-            f"'bench --site {site} run-patch --force {PATCH}' and 'bench --site {site} migrate'."
+            f"'bench --site {site} run-patch --force {patch}' and 'bench --site {site} migrate'."
         ) from exc

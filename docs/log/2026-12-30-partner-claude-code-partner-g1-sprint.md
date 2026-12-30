@@ -221,6 +221,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:12Z #1191 is named to Eldon's side (8236075490), all eight required checks green. #1198: fix-check of 4da661264 by Claude Sonnet 5.5 runs. #1192: fix-check of 262725728 by Claude Haiku 5.5 runs.
 - 22:15Z ERP-008 S1 (scope planner, builder Claude Opus 5.5) is finished: pure code without a caller, 544 lines, ADR-0039 to Accepted with both founders' words; its pull request opens now, first read by Claude Sonnet 5.5 (RULES 42).
 - 22:15Z Asked of the partner: the six open points of the permission rulebook and the eight points of the role store that Eldon's side took on Eldon's general word (8235789904).
+- 22:13Z ERP-008 S1 is pull request #1203 (9802283c5); a first read by Claude Sonnet 5.5 runs. The builder (Claude Opus 5.5) goes on with S2, member sync and grant hardening.
+- 22:13Z Checks posted: #1199 at 0d01fb138 by Claude Sonnet 5.5, PASS (6567099996); #1198 at 4da661264 by Claude Sonnet 5.5, PASS, no Medium open (6567081096); #1192 at 262725728 by Claude Haiku 5.5, PASS (6567102393). Approvals wait for the partner's answers.
+- 22:14Z Asked of the partner: the module switch rules of #1198 and their four open points; and, for the exact totals, that an old quote of 105.00 may be billed as 105.35.
+- 22:20Z Handover from coordinator 419 to 420. Running: ERP-008 S2 (Claude Opus 5.5), the reads of #1203 and #1201 (Claude Sonnet 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

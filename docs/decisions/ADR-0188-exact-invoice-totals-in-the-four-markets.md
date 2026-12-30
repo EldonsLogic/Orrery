@@ -8,6 +8,8 @@ Founders' answers to rows 1a, 1b and 1c of the question https://github.com/Eldon
 - Eldon, 2026-12-30, by button: "Exact totals, all four (Recommended)" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231768566). The option said: "UAE, Saudi Arabia, Egypt and Qatar; UAE tax invoices we could not print are then refused at posting; cash customers without small coins need a small write-off."
 - Eldon, 2026-12-30, by button, to "A UAE company with no tax number sells with a discount taken off the grand total. May its plain invoice print (#1186)?": "Yes, print it (Recommended)" (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8230117834).
 
+Asked of both founders on 2026-12-30, not answered (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8234330179): card 1, how far exact totals reach (the three extras marked (P) below, and the effect on a return, point 2); card 2, the discount off the grand total for a company without a TRN (Consequences). Nothing marked (P) is decided.
+
 Plan ID: CMP-046.
 
 ## Context
@@ -21,46 +23,49 @@ Read in the engine's source at the pinned versions (frappe 15.131.0, erpnext 15.
 
 So a new company in any of our four markets bills AED 105.35 as 105.00 unless the person ticks the invoice's switch that turns the rounded total off. The UAE invoice pages refuse to print such a total (`uae_rounded_total_unsupported`, ADR-0142), and posting did not stop it.
 
-Eldon's side read: "set the smallest fraction (0.01) for every currency a company may invoice in". Corrected in one point: 0.01 on a currency with three decimals would round a correct amount (KWD 1.234 gives 1.23, measured). Each currency gets its own minor unit instead.
+Eldon's side read: "set the smallest fraction (0.01) for every currency a company may invoice in". Corrected in one point: 0.01 on a currency with three decimals would round a correct amount (KWD 1.234 gives 1.23, measured). So the build gives each currency of its list its own minor unit; for the three-decimal currencies that is proposal (P) (c) below.
 
 ## Decision
-1. **Exact totals in the four markets (rows 1a and 1c).** When our app is installed on a company's site, and once on each existing site at its next migration, the smallest fraction is set on each currency of the list our pages print and check (`CURRENCY_PLACES`):
-   - 0.01 for the dirham, the Saudi riyal, the Egyptian pound, the Qatari riyal, the US dollar and the euro;
-   - 0.001 for the Kuwaiti dinar, the Bahraini dinar and the Omani rial.
+1. **Exact totals at company set-up in the four markets (rows 1a and 1c).** What the founders answered: when our app is installed on a company's site in the UAE, Saudi Arabia, Egypt or Qatar, the dirham, the Saudi riyal, the Egyptian pound and the Qatari riyal get the smallest fraction 0.01, so totals are no longer rounded to whole units. Sites are set up only in the four markets (the set-up script refuses any other country; the adapter knows only these four). The build sets the fraction on each currency of the list our pages print and check (`CURRENCY_PLACES`), and goes further than the answer in three ways, each a proposal:
+   - (a) (P), asked of both founders in comment 8234330179, not answered: it also runs once on each existing site at its next migration (point 2).
+   - (b) (P), asked of both founders in comment 8234330179, not answered: the setting is a currency record, so it holds for the whole site: quotations, orders and purchase documents follow it as invoices do.
+   - (c) (P), asked of both founders in comment 8234330179, not answered: the Kuwaiti dinar, the Bahraini dinar and the Omani rial get 0.001 (three decimals).
+   - The US dollar and the euro are on the list too and get 0.01 where none is set. The engine ships 0.01 for both (on a new site of ours, 2026-12-30, both had it already), so nothing changes there; no founder was asked about them by name.
    - Measured in the pinned image over every amount up to 2,000.00 and 300,000 random ones, both signs: with these fractions the rounded total equals the grand total at the currency's precision (2 or 3 places), so AED 105.35 stays 105.35 and nothing is rounded away.
-   - Not touched: a currency that already has a fraction (for example USD 0.01, or a fraction a person set), a currency not on the list (the Jordanian dinar among them), and a currency record that does not exist on the site.
-   - The setting is a currency record, so it holds for the whole site: quotations, orders and purchase documents follow it as invoices do. Sites are set up only in the four markets (the set-up script refuses any other country; the adapter knows only these four).
+   - Not touched: a currency that already has a fraction (for example USD 0.01, or a fraction a person set), a currency not on the list (see "Not decided here"), and a currency record that does not exist on the site. The codes skipped for a missing record are printed by the install or migration.
    - It runs once per site. A fraction a person blanks later, or a currency added to the list later, is not set again by itself; the posting refusal (point 4) still stops a rounded UAE invoice.
    - If the fraction cannot be set or does not read back, installing or migrating stops with the cause and the commands that repair it.
    - We compute nothing: the engine rounds as before, now to the minor unit.
-2. **Existing companies.** Posted documents keep their stored totals; nothing is recalculated or changed. A draft takes the exact total at its next save or posting, because the engine recalculates its totals then.
-3. **Cash customers without small coins need a small write-off** (Eldon's words in the option he chose). We build none here.
+2. **Existing companies ((P) (a), not answered).** Posted documents keep their stored totals; nothing is recalculated or changed. A draft takes the exact total at its next save or posting, because the engine recalculates its totals then, and nobody is told at that moment. So the migration prints, for the operator, how many open drafts per document type carry a rounding adjustment in a currency it changed: a count, no names (a document's name can carry a customer's name) and no amounts; it changes no draft.
+   - A return against an invoice posted before the change: measured on a real bench of our own, 2026-12-30. On the code before this record, with the dirham's fraction blank, a UAE company without a TRN posted AED 105.35 at a rounded total of 105.00 (adjustment -0.35) and AED 105.65 at 106.00 (+0.35). The migration then set 0.01. A full return of each, made with the engine's own return function, was accepted and posted at -105.35 and -105.65. The engine keeps a return's open amount on the return itself (`update_outstanding_for_self` on), so each original stays open at 105.00 and 106.00 and each return at -105.35 and -105.65. On the customer's account that leaves 0.35 in the customer's favour for the first (0.35 too much credit) and 0.35 still owed for the second. So such a return is off by the old rounding adjustment, in either direction. These returns were measured while the UAE VAT rate file is unsigned, when a note gets no posting check of ours; not measured with a signed file. Card 1 of comment 8234330179 names the first direction only ("would give back 0.35 too much"), and its option A is to write the effect in this record; it is not answered. Whether to leave it (the card says "no real customer yet") or to list such invoices at the migration for a person to settle is a further choice that the card does not offer, so it is not decided by an answer to the card. Nothing is built for it. On the same bench the migration printed "Sales Invoice 2" for the two open drafts with a rounding adjustment, and their stored totals were unchanged.
+3. **Cash customers without small coins need a small write-off** (Eldon's words in the option he chose). We build none here. What was checked, by reading: the engine offers a write-off on the invoice itself only for point of sale (`erpnext/accounts/doctype/sales_invoice/sales_invoice.py`, around line 1285, erpnext 15.129.2), and our adapter and importer have no write-off. Not checked: a deduction on the payment, or a journal entry, in the engine. Who builds the write-off, and where, needs a plan row; none is made here.
 4. **Refused at posting in the UAE (row 1b).** For a UAE company, posting a sales invoice that is not a note is refused, with the reason and the way out, when:
-   - its total is still rounded (`uae_rounded_total_not_postable`): every UAE company, because the tax invoice page and the plain invoice page both refuse it. The way out: switch off the rounding of the total on the invoice, save and post again. A rounding adjustment that cannot be read is refused too.
+   - its total is still rounded (`uae_rounded_total_not_postable`): every UAE company, because the tax invoice page and the plain invoice page both refuse it. The way out: switch off the rounding of the total on the invoice, save and post again. A rounding adjustment that cannot be read is refused too. Who switches it off: today no contract, service or screen of ours offers that switch (`disable_rounded_total`); only the opening importer sets it, on opening invoices. So outside the engine's own form, which customers do not see, the way out is not open yet. On a site with the fraction set the case should not arise; a fraction a person set coarser (for example 0.05) is kept and then refuses most UAE invoices, and the way out for that is to set the fraction back to 0.01.
    - its invoice discount is taken off the total after VAT (`uae_discount_after_vat_not_postable`), unless it is a plain sale of a company without a TRN ([ADR-0183](ADR-0183-uae-party-facts-as-built.md) point 7). The way out: take the discount off the total before VAT. If the company's record cannot be read, it is refused.
    - The tests are the pages' own: a rounding adjustment that is not 0, and a basis "Grand Total" (spaces trimmed) with a discount that is not 0.
    - The draft is warned of both under the heading of what will not post.
 5. **Not refused at posting.**
-   - A plain invoice of a company without a TRN with a discount off the grand total: it prints (Eldon, 8230117834).
+   - A plain invoice of a company without a TRN with a discount off the grand total: it prints (Eldon, 8230117834). The site rule of ADR-0135 still refuses saving it (Consequences).
    - A credit or debit note: not judged here. While the rate file is unsigned a UAE note gets no posting check, so a rounded note still posts today; once it is signed, the note's own checks (ADR-0179 point 8) refuse a rounded total.
    - On a plain invoice, a cash or non-trade discount: the plain page refuses it and the draft is warned, but it still posts, as before.
    - Every other reason the page can refuse a posted invoice that ADR-0183 point 1 lists as not caught, apart from these two.
    - Our check: of 72 invoice cases, every case now refused at posting was already refused by the page, and no print outcome changed.
 
 ## Alternatives rejected
-- 0.01 for every currency (Eldon's side's read): it rounds three-decimal amounts.
+- 0.01 for every currency (Eldon's side's read): it rounds three-decimal amounts. Whether those currencies are set at all is (P) (c), not answered.
 - Only the global switch for rounded totals: it is a default a person can untick per invoice, so the posting check would still stop every invoice that is not a whole unit.
 - Refuse a rounded total at posting without changing the setting: it would stop every UAE invoice that is not a whole dirham (8202565111).
 
 ## Consequences
-- A customer owes the exact total in the four markets.
+- A customer of a company set up in the four markets owes the exact total.
 - A person who rounds a UAE total by hand can no longer post it; the words say how.
 - Built under CMP-046 for the UAE refusal. Eldon's side proposed PLT-003 to hold the setting for all four markets (8231768566); that row is not changed here.
-- The site rule of ADR-0135 already refuses saving a sales invoice with a discount after VAT (except a return against an earlier invoice). So, by our reading of the code (not tried on a tenant site), the plain invoice of 8230117834 cannot be saved on a site that has that rule. This record does not change that, and it is left for the founders.
+- The site rule of ADR-0135 already refuses saving a sales invoice with a discount after VAT (except a return against an earlier invoice). So the plain invoice of 8230117834 cannot be saved on a site that has that rule: the first read of this record's pull request ran the stored rule on such an invoice and it was refused. This record does not change that. Whether to keep the older rule or let these companies discount the grand total is asked of both founders in comment 8234330179, card 2, not answered; nothing here decides it.
 - The plain-invoice page's code for a rounded total (`uae_plain_invoice_rounded_total_unsupported`) stays; the draft now names the refusal at posting in its place.
 
 ## Not decided here
-- Currencies not on the list (the Jordanian dinar and others): no fraction is set.
+- The three extras marked (P) in point 1, and what to do about returns against invoices posted before the change (point 2): asked in comment 8234330179, card 1, not answered.
+- Currencies not on the list: no fraction is set, so their totals still round to whole units (silently in Saudi Arabia, Egypt and Qatar; in the UAE posting refuses a rounded total). On a new site of ours (2026-12-30) these common currencies had no fraction: the pound sterling, the Indian and Pakistani rupees, the Turkish lira, the Lebanese pound, the Canadian and Australian dollars, the Jordanian dinar, the Philippine peso, the Bangladeshi taka, the Sri Lankan and Nepalese rupees, the Iraqi dinar, the Moroccan dirham, and the Sudanese and Syrian pounds. Of the common ones only CHF (0.05), CNY, EUR, USD and YER ship one. Our pages print only the nine currencies of `CURRENCY_PLACES`. The Jordanian dinar is left alone on purpose: its data says 100 fraction units but shows 3 places, and we do not guess.
 - A site whose precision for a currency is set apart from the currency's own (`currency_precision` in System Settings): the measurement holds for precisions 2 and 3 only.
 - The write-off for cash customers (point 3).
 - Whether posting should also refuse a cash or non-trade discount on a plain invoice (point 5).

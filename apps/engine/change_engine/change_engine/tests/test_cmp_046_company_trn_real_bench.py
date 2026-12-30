@@ -251,7 +251,7 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
         self.assertTrue(any(ROUNDED in message for message in _messages()), _messages())
         self.assertIn(ROUNDED, self._refused(self._reloaded(doc)))
 
-        self.assertEqual(exact.apply_exact_totals(frappe), {"AED": "0.01"})
+        self.assertEqual(exact.apply_exact_totals(frappe), ({"AED": "0.01"}, []))
         frappe.db.commit()
         frappe.db.value_cache.clear()
         again = self._reloaded(doc)

@@ -1,6 +1,6 @@
 """PLT-028: the answers to Q-913, Q-914, Q-915 and Q-917 (gateway-audit-spool.md 2.3, sections 1, 4.1, 5.1, 5.3, 6.7
 and 7.2). On recommendation, on both founders' general words of 2026-12-29 and 12-30; Q-916 is a finding only, and
-nothing of it is built here.
+nothing of it is built here. Q-917 (3) (b) turns a stop into a retry: the partner's own yes to it is on no record.
 
 Real files on disk, fake stores; clocks are patched, nothing sleeps.
 """
@@ -22,11 +22,12 @@ import test_plt_028_audit_spool_slice6 as s6  # noqa: E402
 from gateway.spool import (  # noqa: E402
     BodyTooLarge, RecordRefused, SpoolFile, SpoolFull, SpoolNotServing, StoreCheckpoint)
 from gateway.spool import admission, buffer, constants  # noqa: E402
-from gateway.spool.store import _shape_fault  # noqa: E402
+from gateway.spool.store import _shape_fault, _sound  # noqa: E402
 
 MIB, ZERO, OTHER, INSTANCE, at = 1024**2, b4.ZERO, b4.OTHER, base.INSTANCE, b4.at
 FIELDS, OK, ROUTE = base.INTENT_FIELDS, {"status": 200}, slice2a.ROUTE
 TOO_LARGE = "x" * 5_000
+UNFITTED = {"request_bytes": 10**4_200}  # #1178 L1: a number no placeholder can fix (a long route text is fitted)
 
 
 class BufferShareTests(b4.Case):
@@ -58,7 +59,7 @@ class RecordTooLargeTests(b4.Case):
 
     def too_large(self, s: SpoolFile, audit_id: str = "big", tenant: str = "t1"):
         fields = FIELDS if s.stream == "tenant" else ROUTE
-        return s.buffer_record(audit_id, tenant, {**fields, "route": TOO_LARGE}, OK)
+        return s.buffer_record(audit_id, tenant, {**fields, **UNFITTED}, OK)
 
     def test_served_counted_and_paged_once_a_minute(self) -> None:
         now = [100.0]
@@ -67,7 +68,8 @@ class RecordTooLargeTests(b4.Case):
                 self.assertIs(self.too_large(s, "big1"), False)  # `tenant`: served; `preauth`: 429 as 4.1 says, (P)
                 self.assertIs(self.too_large(s, "big2"), False)
                 self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 2})
-                told = f"{s.stream}: an ordinary record over 4,096 bytes was not recorded, only counted"
+                told = (f"{s.stream}: an ordinary record came out over 4,096 bytes: it was written with its longest "
+                        "texts as -malformed-, or only counted")
                 self.assertEqual([p for p in s.pages if p[0] == "ordinary_record_too_large"],
                                  [("ordinary_record_too_large", told)])
                 now[0] += constants.TOO_LARGE_PAGE_SECONDS
@@ -154,7 +156,8 @@ class CheckpointConformance:
         self.assertTrue(all(type(n) is int for n in (answer.wm_seq, answer.head_seq)))
         self.assertTrue(all(type(c) is bytes and len(c) == 32 for c in (answer.wm_chain, answer.head_chain)))
         self.assertLessEqual(answer.wm_seq, answer.head_seq)
-        self.assertIsNone(_shape_fault(answer, INSTANCE, "tenant"))
+        self.assertIsNone(_shape_fault(answer, INSTANCE, "tenant"))  # it can be read
+        self.assertTrue(_sound(answer))  # and its values are possible (#1178 C: `_shape_fault` judges types only)
         self.assertIsNone(store.checkpoint(INSTANCE, "preauth"))  # never another stream's
         self.assertIsNone(store.checkpoint("gw-test-2", "tenant"))  # nor another instance's
 
@@ -178,7 +181,8 @@ class FakeConformanceTests(CheckpointConformance, unittest.TestCase):
 
 
 class GarbledAnswerTests(b4.Case):
-    """Q-917 (3) (b): an answer out of the 6.7 shape counts as no answer; one naming another gateway still stops."""
+    """Q-917 (3) (b): an answer that cannot be read counts as no answer; one naming another gateway, or one that can be
+    read but holds impossible values (#1178 C), still stops."""
 
     def assert_waiting(self, s: SpoolFile) -> None:
         self.assertEqual((s.writes_ready, s.stop_reasons(), s.waiting_store, s.store_compared, s.may_forward),
@@ -201,11 +205,12 @@ class GarbledAnswerTests(b4.Case):
         self.retry(ends=True)
         self.assertEqual((s.store_compared, s.writes_ready, s.stop_reasons()), (True, True, ()))
 
-    def test_a_head_below_the_watermark_is_no_answer(self) -> None:
+    def test_a_head_below_the_watermark_stops(self) -> None:
+        """#1178 C: it can be read, so it is not a garbled answer: it stops write-through as on `main`."""
         c = self.file_of(3)
         fake = b4.FakeAuditStore()
         fake.answer = lambda: at(3, c[3], 2, c[2])
-        self.assert_waiting(self.start(store=fake))
+        self.assert_mismatch(self.start(store=fake), "store_checkpoint_malformed")
 
     def test_another_gateway_still_stops_whatever_else_it_holds(self) -> None:
         """Open in Q-917: a name of another instance or stream keeps stopping the file, as before."""

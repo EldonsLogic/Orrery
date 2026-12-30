@@ -40,10 +40,12 @@ class AuditStore(Protocol):
         """The checkpoint of this instance and stream, in the shape of 6.7 (Q-917 (1)): a `StoreCheckpoint` naming both
         as text, its two sequence numbers `int` in `0 <= wm_seq <= head_seq < 2**63`, its two chains `bytes` of 32.
         None only if the store answered that it has none, which it must answer until the first report of this instance
-        and stream reaches it (Q-917 (2)). Anything raised means no answer; so does an answer out of that shape (Q-917
-        (3) (b)), which also pages. One that names another instance or stream is a mismatch (open in Q-917). The start call is given up after 2 s but not cancelled, so it may still be
-        pending when the deferred thread calls: the adapter must be thread-safe and must bound both calls. The deferred
-        thread waits for as long as its call takes, and asks again only when it has returned."""
+        and stream reaches it (Q-917 (2)). Anything raised means no answer; so does an answer that cannot be read (Q-917
+        (3) (b)), which also pages. One that can be read but holds impossible values is a mismatch, as on `main`
+        (#1178 C), and so is one that names another instance or stream (open in Q-917). The start call is given up
+        after 2 s but not cancelled, so it may still be pending when the deferred thread calls: the adapter must be
+        thread-safe and must bound both calls. The deferred thread waits for as long as its call takes, and asks again
+        only when it has returned."""
 
     def list_open_intents(self, instance_id: str, audit_class: str) -> Sequence[StoreOpenIntent]:
         """Every open intent of this class and instance, of all its tenants, as a list or tuple taken at one checkpoint
@@ -64,9 +66,9 @@ def read_snapshot(conn: sqlite3.Connection, seqs: Iterable[int] | None = None) -
 
 
 class StoreComparison:
-    """Mixed into `SpoolFile`. No answer leaves the question open (A2), and so does one out of the 6.7 shape (Q-917 (3)
-    (b)): it is asked again and pages. Any other answer decides it, and one of another instance or stream is a
-    mismatch."""
+    """Mixed into `SpoolFile`. No answer leaves the question open (A2), and so does one that cannot be read (Q-917 (3)
+    (b)): it is asked again and pages. Any other answer decides it: one of another instance or stream, or one with
+    impossible values, is a mismatch (#1178 C)."""
 
     @property
     def waiting_store(self) -> bool:
@@ -146,10 +148,11 @@ class StoreComparison:
                     self._store_failure = type(exc).__name__
 
     def _unusable(self, answer: Any) -> bool:
-        """Q-917 (3) (b): an answer out of the 6.7 shape counts as no answer. It is asked again every 5 s, nothing is
+        """Q-917 (3) (b): an answer that cannot be read counts as no answer. It is asked again every 5 s, nothing is
         forwarded, acknowledged or pruned meanwhile (`may_forward` needs step 5 passed), the 60 s and 300 s pages name
         it, and `store_answer_unusable` pages at once, once per question. Not judged here: an answer that names
-        another instance or stream as text stops the file as before, whatever else it holds (open in Q-917)."""
+        another instance or stream as text stops the file as before, whatever else it holds (open in Q-917), and so
+        does one that can be read but holds impossible values (#1178 C, `_shape_fault`)."""
         why = _shape_fault(answer, self.instance_id, self.stream)
         if why is None:
             return False
@@ -241,10 +244,9 @@ class StoreComparison:
         """What the answer alone decides, before the file is read."""
         if answer is None:
             return None
-        names = (answer.instance_id, answer.stream) if isinstance(answer, StoreCheckpoint) else None
-        if names is not None and names != (self.instance_id, self.stream):
+        if _names_another(answer, self.instance_id, self.stream):
             return "store_answer_for_another_instance_or_stream"  # first: another gateway's, whatever else it holds
-        if not _sound(answer):  # `_unusable` has already kept such an answer from step 5 (Q-917 (3) (b))
+        if not _sound(answer):  # #1178 C: readable but out of range, as on `main` (`_unusable` kept the unreadable)
             return "store_answer_malformed"
         if self._created:  # section 1 (F9): this instance_id was used before, whatever the checkpoint says
             return "fresh_file_but_the_store_has_a_checkpoint"
@@ -268,18 +270,29 @@ def _sound(answer: Any) -> bool:
 
 
 def _shape_fault(answer: Any, instance_id: str, stream: str) -> str | None:
-    """The 6.7 shape (Q-917 (1)): None for "none", for a sound checkpoint, and for one whose names are text that is
-    not this instance and stream (a mismatch, judged by `_compare`); else why it is out of shape."""
+    """Q-917 (3) (b) covers an answer that cannot be read: not a `StoreCheckpoint`, or a field not of its 6.7 type
+    (names text, sequence numbers `int`, chains `bytes`); then why. None for "none", for one with a name that is text
+    and is not this instance or stream, whatever the rest holds (a mismatch, judged by `_compare`; #1178 L4), and for
+    one that can be read: its values (a head below its watermark, a number out of range, a chain not of 32 bytes) are
+    judged by `_compare`, which stops write-through on an impossible one as `main` did (#1178 C)."""
     if answer is None:
         return None
-    if not isinstance(answer, StoreCheckpoint) or not all(
-            isinstance(name, str) for name in (answer.instance_id, answer.stream)):
+    if not isinstance(answer, StoreCheckpoint):
         return "store_answer_malformed"
-    if (answer.instance_id, answer.stream) != (instance_id, stream):
+    if _names_another(answer, instance_id, stream):
         return None
-    if not _sound(answer) or answer.head_seq < answer.wm_seq:
+    if not all(isinstance(name, str) for name in (answer.instance_id, answer.stream)) \
+            or not all(type(seq) is int for seq in (answer.wm_seq, answer.head_seq)) \
+            or not all(isinstance(chain, bytes) for chain in (answer.wm_chain, answer.head_chain)):
         return "store_answer_malformed"
     return None
+
+
+def _names_another(answer: Any, instance_id: str, stream: str) -> bool:
+    """6.7, still open in Q-917: each name that is text is judged on its own, before the shape (#1178 L4)."""
+    return isinstance(answer, StoreCheckpoint) and any(
+        isinstance(name, str) and name != mine
+        for name, mine in ((answer.instance_id, instance_id), (answer.stream, stream)))
 
 
 def _wait(done: threading.Event, seconds: float) -> bool:

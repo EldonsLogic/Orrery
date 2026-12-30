@@ -180,7 +180,8 @@ class ComparisonTests(Case):
             (at(2, c[2], 6, OTHER), "store_head_beyond_local_head"),  # ahead, by one record
             (at(2, c[2], 5, OTHER), "head_chain_differs"),
             (at(2, c[2], 2, OTHER), "head_chain_differs_at_anchor"),
-        )  # a head below the watermark is out of the 6.7 shape, so no answer (Q-917 (3) (b)): `..._answers.py`
+            (at(3, c[3], 2, c[2]), "store_checkpoint_malformed"),  # #1178 C: readable, so a stop as on `main`
+        )
         for answer, why in cases:
             for deferred in (False, True):
                 with self.subTest(answer=answer, deferred=deferred):
@@ -271,13 +272,12 @@ class ComparisonTests(Case):
         self.assertTrue(self.spools[-2].writes_ready)
 
     def test_malformed_answer_never_passes_and_never_escapes(self) -> None:
-        """Q-917 (3) (b), on recommendation, on both founders' general words of 2026-12-29 and 12-30: no answer, asked
-        again, paged at once; never a pass."""
+        """Q-917 (3) (b), on recommendation (the partner's own yes to (3) (b) is on no record; Eldon's side: comment
+        8202827930): an answer that cannot be read is no answer, asked again, paged at once; never a pass."""
         c = self.file_of(1)
         good = at(0, ZERO, 1, c[1])
         for bad in ({}, False, 0, "x", (0, ZERO, 1, c[1]), *(dataclasses.replace(good, **change) for change in (
-                dict(wm_seq=False), dict(wm_seq=-1), dict(head_seq=2**63), dict(head_seq=1.0), dict(head_seq="1"),
-                dict(wm_chain=bytes(31)), dict(head_chain=c[1].hex()), dict(head_chain=c[1] + b"x")))):
+                dict(wm_seq=False), dict(head_seq=1.0), dict(head_seq="1"), dict(head_chain=c[1].hex())))):
             with self.subTest(bad=bad):
                 fake = FakeAuditStore()
                 fake.answer = lambda: bad
@@ -288,6 +288,19 @@ class ComparisonTests(Case):
                                  [("store_answer_unusable", "tenant: store_answer_malformed")])
                 self.assertFalse(os.path.exists(s.path + ".wt_stopped.store_mismatch"))
                 s.close()
+
+    def test_readable_but_impossible_answer_stops(self) -> None:
+        """#1178 C (Eldon's side, PR #950 comment 8206294982, point C): the types are right but the values are impossible, so
+        it stops as on `main`."""
+        c = self.file_of(1)
+        good = at(0, ZERO, 1, c[1])
+        for change in (dict(wm_seq=-1), dict(head_seq=2**63), dict(wm_chain=bytes(31)), dict(head_chain=c[1] + b"x")):
+            with self.subTest(change=change):
+                fake = FakeAuditStore()
+                fake.answer = lambda: dataclasses.replace(good, **change)
+                s = self.start(store=fake)
+                self.assert_mismatch(s, "store_answer_malformed")
+                self.reset(s)
 
 
 class StartTests(Case):

@@ -128,6 +128,9 @@ GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2
 FLUSH_BATCH_RECORDS = 256
+# #1178 L3 (P): one `tenant` tenant holds at most 204 places (Q-913 (a)) and can never reach 256, so three quarters
+# of its 204 also end the flusher's wait.
+FLUSH_TENANT_RECORDS = BUFFER_TENANT_RECORDS * 3 // 4
 FLUSH_RETRY_MIN_SECONDS, FLUSH_RETRY_MAX_SECONDS = 0.1, 5.0
 SHUTDOWN_FLUSH_SECONDS = 30.0
 # (P) #1114 N1: after the flusher's last operation the drain keeps at least 30 s less one 5 s `busy_timeout`, so one

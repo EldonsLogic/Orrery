@@ -26,17 +26,33 @@ class SignerVerifier(Protocol):
 
 class AuditStore(Protocol):
     def write(self, audit_id: str, entry: dict) -> None:
-        """Append one record. Raise on any failure: the caller then refuses the change (Q-656)."""
+        """Append one record. Raise on any failure: the caller then refuses the change (Q-656). A second write of the same
+        audit id is a retry of the same entry when only `at` differs: it adds no second record. With any other difference:
+        raise, and keep the first record. An entry `country_pack.sign_off` alone does not prove that its signer counts:
+        `PackStore.draft_binding` says who does."""
 
 
 class PackStore(Protocol):
     def latest_index(self, country: str) -> Optional[bytes]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
+    def draft_binding(self, statement_digest: str) -> Optional[dict]:
+        """What the first sign-off of this draft fixed, and whose sign-off counts: {"binding": {contentDigest, reviewRef,
+        evidenceRefs}, "signers": [signer id, ...]}. None only when nothing is fixed. Raise when that is not certain. The
+        workflow also keeps the references of the whole version here, under a digest of country, pack and version: the
+        binding is then {reviewRef, evidenceRefs} and has no signers."""
+    def bind_draft(self, statement_digest: str, binding: dict) -> dict:
+        """Atomic, one transaction per statement digest. No binding yet: store this one, without a signer. Any binding
+        there: change nothing. Always return what is stored now, as `draft_binding` does. A binding is written once: it
+        is never changed, replaced or deleted, also not after a withdrawal."""
+    def count_signer(self, statement_digest: str, binding: dict, signer_id: str) -> Optional[dict]:
+        """Atomic, in the same transaction scope. Add the signer once when the stored binding is this one, else change
+        nothing. Return what is stored now. The workflow calls it only after the audit entry `country_pack.sign_off` of
+        this signer is written: a signer in the store without that entry must not exist. It counts the person once per
+        draft, not each sign-off."""
     def get_record(self, publish_id: str) -> Optional[dict]:
         """The stored publish record, or None. Read only. Whoever sees a publish id in the index finds its record. The
         desk's list asks once per published draft; the real store (CMP-054) may want to answer many at once."""
-    def get_pin(self, tenant_id: str, country: str) -> Optional[dict]: ...
     def commit_publish(self, country: str, expected_seq: int, record: dict, index_bytes: bytes,
                        request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store record and index and the request."""
@@ -44,9 +60,6 @@ class PackStore(Protocol):
                       request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic: raise if the stored index is not at `expected_seq`; else store the change record, the index
         and the request."""
-    def commit_pin(self, tenant_id: str, country: str, expected_pin_seq: int, pin: dict,
-                   request_id: str, fingerprint: str, result: dict) -> None:
-        """Atomic compare-and-set on the pin sequence."""
 
 
 @dataclass(frozen=True)

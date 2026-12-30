@@ -116,13 +116,13 @@ def outside_writes(spools: list) -> type:
             cursor = super().execute(sql, *args)
             if not sql.lstrip().upper().startswith("SELECT"):
                 for s in spools:
-                    s._seen = None
+                    s._seen = s._version = None
             return cursor
 
         def executemany(self, sql, *args):
             cursor = super().executemany(sql, *args)
             for s in spools:
-                s._seen = None
+                s._seen = s._version = None
             return cursor
 
     return Outside
@@ -173,7 +173,7 @@ class SpoolTestCase(unittest.TestCase):
         the check of every write. The tests that do so check other guards, so each running writer records the files
         again, as after its own write."""
         for s in self.spools:
-            s._seen = None
+            s._seen = s._version = None
 
     def rows(self, sql: str, args=()) -> list[dict]:
         cur = self.raw().execute(sql, args)

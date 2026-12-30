@@ -17,16 +17,16 @@ export function useOnScreen(ref: RefObject<HTMLElement | null>, margin = '0px') 
   return on;
 }
 
-/** Advances a counter every `ms` while the visual is on screen and motion is allowed. */
-export function useLoop(ref: RefObject<HTMLElement | null>, ms: number, length: number) {
+/** Advances a counter every `ms` while the visual is on screen and motion is allowed; with `once` it stops at the last step. */
+export function useLoop(ref: RefObject<HTMLElement | null>, ms: number, length: number, once = false) {
   const { paused } = useHome();
   const on = useOnScreen(ref);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!on || paused || reducedMotion()) return;
-    const timer = window.setInterval(() => setTick((v) => (v + 1) % length), ms);
+    const timer = window.setInterval(() => setTick((v) => (once ? Math.min(v + 1, length - 1) : (v + 1) % length)), ms);
     return () => clearInterval(timer);
-  }, [on, paused, ms, length]);
+  }, [on, paused, ms, length, once]);
   return { tick, running: on && !paused };
 }
 

@@ -41,6 +41,7 @@ export function UsersScreen({ portFor, live = membersLive() ? httpMembers : unde
         <People key={tenantId} port={port} selfId={session.claims.personId} />
       ) : (
         <Alert tone="info" title={t('noAccess.title')}>
+          <span hidden data-page-state="error" />
           {t('noAccess.body')}
         </Alert>
       )}
@@ -68,11 +69,11 @@ function People({ port, selfId }: { port: UsersPort; selfId: string }) {
     return () => void (live = false);
   }, [port, attempt]);
 
-  if (members === 'loading') return <Alert tone="info">{t('loading')}</Alert>;
+  if (members === 'loading') return <Alert tone="info"><span hidden data-page-state="loading" />{t('loading')}</Alert>;
   if (members === 'failed') {
     return (
       <div className={styles.stack}>
-        <Alert tone="danger">{t('failed')}</Alert>
+        <Alert tone="danger"><span hidden data-page-state="error" />{t('failed')}</Alert>
         <div>
           <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
         </div>
@@ -131,7 +132,11 @@ function useWords() {
       guards
         .map((g) => {
           const money = entity(e)?.fields.find((f) => f.id === g.field)?.type === 'money';
-          return t(`guard.${g.op}`, { field: field(e, g.field), value: `${numberText(g.value, locale, bp.company.locale.numberSystem)}${money ? ` ${bp.company.locale.currency}` : ''}` });
+          const { currency, numberSystem } = bp.company.locale;
+          const figure = numberText(g.value, locale, numberSystem);
+          // The currency before the figure in English, after it in Arabic.
+          const value = !money ? figure : locale === 'ar' ? `${figure} ${currency}` : `${currency} ${figure}`;
+          return t(`guard.${g.op}`, { field: field(e, g.field), value });
         })
         .join(' '),
   };

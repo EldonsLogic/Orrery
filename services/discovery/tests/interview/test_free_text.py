@@ -675,6 +675,21 @@ def test_a_choice_is_read_from_whole_words_only(iv):
     assert _kept(iv, "We're a wholesaler in Cairo", ("q_country", "eg", "a wholesaler in Cairo")) == {"q_country": "eg"}
 
 
+def test_a_finished_interview_with_usual_settings_loads_again():
+    catalog = load_catalog()
+    iv = Interviewer(catalog, None)
+    s = iv.start("s", "en")
+    iv.use_defaults(s)
+    assert s.answers["q_vat_filing"]["values"] == {"q_vat_filing": "country_pack"}
+    row = json.loads(json.dumps(s.to_dict()))
+    assert Session.from_dict(row, catalog).to_dict() == s.to_dict()
+    for change in ({"status": "confirmed"}, {"source": "owner"}, {"values": {"q_vat_filing": "other"}}):
+        bad = json.loads(json.dumps(row))
+        bad["answers"]["q_vat_filing"].update(change)  # the marker stays refused as a typed answer
+        with pytest.raises(ValueError):
+            Session.from_dict(bad, catalog)
+
+
 @pytest.mark.parametrize("qid,text,plain", [
     ("q_country", "in Egypt", True), ("q_country", "KSA", True), ("q_country", "في مصر", True), ("q_country", "بالسعودية", True),
     ("q_country", "We are in the United Arab Emirates", True), ("q_sales_approver", "the general manager", True),

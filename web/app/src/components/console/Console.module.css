@@ -127,9 +127,8 @@
   gap: var(--space-0_5);
   padding-block: var(--space-1);
   padding-inline: max(var(--page-pad), var(--safe-inline));
-  overflow-x: auto;
+  flex-wrap: wrap;
   border-block-end: var(--hairline);
-  scrollbar-width: none;
 }
 
 .navLink {

@@ -7,6 +7,7 @@ import pytest
 from build_state.canon import content_digest
 from instantiate import DEFAULT_TEMPLATE, instantiate
 from interview import load_catalog
+from interview import apply_answers as module
 from interview.apply_answers import apply_answers, usual_settings
 from registry import Registry
 from validator import ValidationContext, validate
@@ -197,6 +198,30 @@ def test_yes_keeps_the_template_part_and_the_input_is_not_modified():
     assert out.blueprint == start and out.held == ()
     apply_answers(start, {"q_quotes": False, "q_po_threshold": 1})
     assert json.dumps(start) == before
+
+
+def test_an_answer_that_is_held_halfway_leaves_nothing_behind(monkeypatch):
+    def halfway(bp, value):
+        bp["entities"].clear()
+        bp["meta"]["changed"] = value
+        raise module._Held("halfway")
+    monkeypatch.setitem(module.SET, "q_po_threshold", halfway)
+    start = base()
+    out = apply_answers(start, {"q_po_threshold": 1, "q_quotes": True})
+    assert out.held == ("q_po_threshold",) and out.blueprint == start == base()
+
+
+def test_the_copy_for_one_answer_is_the_same_plan_and_shares_nothing_with_it():
+    start = base()
+    own = module._own(start)
+    assert own == start and json.dumps(own) == json.dumps(start) and content_digest(own) == content_digest(start)  # the order of the keys too
+
+    def parts(x):
+        yield id(x)
+        for y in x.values() if type(x) is dict else x:
+            if type(y) in (dict, list):
+                yield from parts(y)
+    assert not set(parts(own)) & set(parts(start))
 
 
 def test_an_unknown_question_is_held_not_ignored():

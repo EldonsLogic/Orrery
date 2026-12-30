@@ -212,6 +212,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         # README 20 (a): size and `st_mtime_ns` of the main file and the `-wal` after this writer's own last write;
         # None while an own write runs or after one whose end was not looked at: the next look records. Writer lock.
         self._seen: tuple[int, int, int, int] | None = None
+        # The gap left in #1180: `PRAGMA data_version` read once the last own write held SQLite's lock (or recorded
+        # with `_seen`); the next write compares it under its lock. None: the next one records, uncompared. Writer lock.
+        self._version: int | None = None
         self._set_back_paged_at: int | None = None  # README 20 (a): moves inside the allowance page once a minute
         self._main_file_paged = False  # under `_read_lock`
         self._main_file_unseen = False  # review L3, Eldon's D14: the last look could not `stat`; writer lock
@@ -576,6 +579,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self._check_main_file("tx0")
             self._seen = None  # README 20 (a): an own write; the look after it records the files again
             conn.execute("BEGIN IMMEDIATE")
+            self._version = self._data_version()  # the first TX compares with it; fails as TX0's other statements
             conn.execute("UPDATE owner SET epoch = epoch + 1, boot_id = ? WHERE one = 1", (uuid.uuid4().hex,))
             (epoch,) = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
             self._call_hook("tx0.before_commit")
@@ -873,8 +877,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     _encode = staticmethod(rows.encode)
 
     def _transaction(self, name: str, fn: Callable[[sqlite3.Connection], Any], *, allow: str = STATE_SERVING) -> Any:
-        """`BEGIN IMMEDIATE`, the look at the files again under the lock, then the epoch check, explicit `ROLLBACK` on
-        any exception (section 3)."""
+        """`BEGIN IMMEDIATE`, the look at the files again under the lock and the compare of `PRAGMA data_version`, then
+        the epoch check, explicit `ROLLBACK` on any exception (section 3)."""
         with self._writer_lock, self._ledger:
             if self.state != allow or self._conn is None:
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
@@ -890,6 +894,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 held = self._main_file_now()
                 if held is not None:
                     raise _FoundUnderLock(held)
+                # The gap left in #1180: an outside commit whose frames reached the -wal before a look recorded it
+                # changes only the -shm, so no `stat` sees it. `PRAGMA data_version` moves for every other connection's
+                # commit and not for this writer's own: compare it with the one read under the last own write's lock.
+                version = self._version_under_lock()
+                if self._version is not None and version != self._version:
+                    raise _FoundUnderLock("wal rewritten")
+                self._version = version
                 self._seen = None  # README 20 (a): an own write from here; the look after COMMIT records again
                 began = True
                 epoch = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
@@ -900,12 +911,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             except BaseException as exc:
                 self._rollback(conn)
                 if began:  # a spilled cache may have put frames in the -wal; a failed `BEGIN` or look wrote nothing,
-                    self._resee()  # so the record stays and the next look still compares (round 2 of #1180)
+                    self._resee(name)  # so the record stays and the next look still compares (round 2 of #1180)
                 if isinstance(exc, _FoundUnderLock):
                     self._stop_for(exc.how)
                     raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
                         f"{self.stream}: {name}: the file at the path is {exc.how}") from None
-                if not began and isinstance(exc, MainFileUnseen):  # the look under the lock: as the one before it
+                if not began and isinstance(exc, MainFileUnseen) and not conn.in_transaction:  # the look under the
+                    # lock: as the one before it; a ROLLBACK that did not take fails closed below (#1180 fix-check, Low)
                     self._unseen(exc, name)
                     raise
                 if isinstance(exc, EpochFenced):
@@ -971,13 +983,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _commit_failed(self, name: str, conn: sqlite3.Connection, exc: BaseException) -> None:
         """Raises for an error raised by COMMIT (F7, 7.2, 7.3). `commit_unknown`: whether it took is not known."""
         was_open = conn.in_transaction  # #1114 F3: "did not take" needs a transaction that our ROLLBACK then ended
-        self._resee()  # README 20 (a): what this failed COMMIT wrote is this writer's own (`late.py` looks again)
+        self._resee(name)  # README 20 (a): what this failed COMMIT wrote is this writer's own (`late.py` looks again)
         if is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
             self._fail_closed(f"{name}_commit_io_error")
             failed = SpoolFailedClosed(f"{name}: I/O error on COMMIT")
             failed.commit_unknown = True
             raise failed from exc
         self._rollback(conn)
+        self._take_version(name)  # SQLite may reset its cache in that rollback, which moves the number (#1180 gap)
         if is_corrupt(exc):
             failed = SpoolCorrupt(f"{name}: COMMIT {getattr(exc, 'sqlite_errorname', '')}")
             if was_open and not conn.in_transaction:
@@ -1127,8 +1140,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             if self._conn is not None:
                 try:
                     if self.state == STATE_SERVING:  # only a healthy file is checkpointed; others stay as found (M4)
-                        version = self._version_or_none()  # round 2 of #1180: before the look (`_checkpointed`)
+                        version = self._carried_version("close")  # (`_checkpointed`)
                         how = self._main_file_now()
+                        if how is None and version is not None:  # an outside commit since the last own write: the
+                            how = self._checkpointed(version, "close")  # checkpoint does not run, the -wal stays
                         main_file = None if how is None else how + self._wal_left()
                         if how is None:
                             self._seen = None  # README 20 (a): an own write; the look after it records
@@ -1137,7 +1152,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                             if how is not None:
                                 main_file = f"{how} during the checkpoint, so the -wal may be in a file without a name"
                             else:
-                                how = None if version is None else self._checkpointed(version)
+                                how = None if version is None else self._checkpointed(version, "close")
                                 if how is not None:
                                     main_file = f"{how}: another connection committed while the checkpoint waited"
                         if how is not None:
@@ -1220,13 +1235,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         above; checkpoints, including the automatic one inside COMMIT, run inside its own writes), so each own write
         clears `_seen` before it begins and the first look after it records them again; a look that finds a change
         leaves `_seen` as it was. A TX clears it only once its `BEGIN` holds SQLite's lock, after one more look there
-        (round 2 of #1180), and a checkpoint compares `PRAGMA data_version` around it (`_checkpointed`), so an outside
-        change that lands while either waits for that lock is found. Not found: another connection's commit between a
-        `COMMIT`, which lets SQLite's lock go, and the look right after it (with SQLite's automatic checkpoint inside
-        that span when one runs; not measured). (P) A file whose time went back at the same size (a backup tool that
-        puts times back, at its own precision) is recorded and paged `file_time_set_back`, not stopped: a false alarm
-        would stop a healthy instance. So is one whose time is at most `FILE_TIME_ROUNDING_NS` later at the same size
-        (review finding 1 of #1180: such a tool rounds through a float or to a microsecond, later about half the time);
+        (round 2 of #1180), so an outside change that lands while `BEGIN` waits for that lock is found. The gap left in
+        #1180: an outside commit whose frames reached the `-wal` before a look recorded them (a restore during this
+        writer's automatic checkpoint, its sync slow) changes only the `-shm` when it commits, which no `stat` sees. So
+        a TX also compares `PRAGMA data_version` under its lock with the one read under the last own write's lock
+        (`_version`, from TX0 on), and a checkpoint compares with that one (`_checkpointed`). Not found: another
+        connection's commit between a rollback, a failed `COMMIT` or a failed checkpoint of this writer and the
+        version read right after it (`_resee`), or before TX0 holds its lock. (P) A file whose time went back at the
+        same size (a backup tool that puts times back, at its own precision) is recorded and paged `file_time_set_back`,
+        not stopped: a false alarm would stop a healthy instance. So is one whose time is at most
+        `FILE_TIME_ROUNDING_NS` later at the same size (review finding 1 of #1180: such a tool rounds through a float
+        or to a microsecond, later about half the time);
         an outside write of the same size that lands inside that microsecond is paged, not stopped (spec 3). The reason
         names the first file that fails (main file, then `-wal`)."""
         try:
@@ -1257,10 +1276,13 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._seen = now
         return None
 
-    def _resee(self) -> None:
+    def _resee(self, name: str = "write") -> None:
         """README 20 (a): an own write that ended without the look after COMMIT (a rollback, a failed COMMIT, a failed
-        checkpoint) may still have changed both files: record them now. Never raises; what else a look would find is
-        found again by the next one."""
+        checkpoint) may still have changed both files: record them now, the version first (an outside commit's frames
+        come before its commit, so this order leaves the shorter span). SQLite may reset its cache after its own error,
+        which moves `PRAGMA data_version` (probed: a spill on a full disk), so it is taken again too. Never raises; what
+        else a look would find is found again by the next one."""
+        self._take_version(name)
         self._seen = None
         try:
             self._main_file_now()
@@ -1272,26 +1294,48 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         (not for this connection's own writes or checkpoints; probed on SQLite 3.45). A `sqlite3.Error` escapes."""
         return self._conn.execute("PRAGMA data_version").fetchone()[0]
 
-    def _version_or_none(self) -> int | None:
-        """`_data_version`, or None if it cannot be read (also SQLITE_NOMEM, a `MemoryError`): the look before the
-        checkpoint still runs, and that checkpoint is not compared (spec 3)."""
+    def _version_or_none(self, name: str) -> int | None:
+        """`_data_version`, or None if it cannot be read (also SQLITE_NOMEM, a `MemoryError`). That is paged as a look
+        that cannot `stat` (`main_file_unseen`, at most once a minute, not ready until a look passes), and what it would
+        have been compared with is not compared (spec 3)."""
         try:
             return self._data_version()
-        except (sqlite3.Error, MemoryError):
+        except (sqlite3.Error, MemoryError) as exc:
+            self._unseen(MainFileUnseen(f"the data version: {_classify(exc)}"), name)
             return None
 
-    def _checkpointed(self, version: int) -> str | None:
+    def _take_version(self, name: str) -> None:
+        """The version the next write compares under its lock; None (paged) if it cannot be read: that write records."""
+        self._version = self._version_or_none(name)
+
+    def _carried_version(self, name: str) -> int | None:
+        """For a checkpoint: the version of the last own write (an outside commit since then is found), else one now."""
+        return self._version if self._version is not None else self._version_or_none(name)
+
+    def _version_under_lock(self) -> int:
+        """Once `BEGIN` holds the lock. One that cannot be read refuses the write as a look under the lock that cannot
+        `stat` (`MainFileUnseen`; the version carried stays, so the next write still compares); a corrupt file is
+        corrupt."""
+        try:
+            return self._data_version()
+        except sqlite3.Error as exc:
+            if is_corrupt(exc):
+                raise
+            raise MainFileUnseen(f"the data version: {_classify(exc)}") from exc
+        except MemoryError as exc:
+            raise MainFileUnseen("the data version: MemoryError") from exc
+
+    def _checkpointed(self, version: int, name: str) -> str | None:
         """Round 2 of #1180, the Medium at `close()` and the truncation: a checkpoint takes its lock inside SQLite, so
         no look can run once it holds it, and it may wait for an outside writer first (a restore, a DELETE) whose
-        change it then takes in. `version` is read before the look that precedes the checkpoint; if it moved by the
-        time the checkpoint returned, another connection committed in between: `wal rewritten` (WAL mode: such a
-        commit writes the `-wal`). Called only after a checkpoint that raised nothing. A checkpoint that raised is not
-        compared: SQLite may empty its cache after its own error, which moves the number too, and a full disk must not
-        stop the file."""
-        try:
-            return None if self._data_version() == version else "wal rewritten"
-        except (sqlite3.Error, MemoryError):  # as review finding 4 of #1180: `close()` must still let the lock go
-            return None  # not to be read: not compared, as after a checkpoint that raised (spec 3)
+        change it then takes in. `version` is the one carried from the last own write (`_carried_version`, the gap left
+        in #1180); if it moved, another connection committed since then: `wal rewritten` (WAL mode: such a commit
+        writes the `-wal`). `close()` compares before its checkpoint too, so the `-wal` stays; both compare after a
+        checkpoint that raised nothing. A checkpoint that raised is not compared: SQLite may empty its cache after its
+        own error, which moves the number too, and a full disk must not stop the file; the version is taken again
+        (`_resee`). A version that cannot be read is paged and not compared (`_version_or_none`)."""
+        now = self._version_or_none(name)  # as review finding 4 of #1180: `close()` must still let the lock go
+        return None if now is None or now == version else "wal rewritten"
 
     def _page_set_back(self, now: tuple[int, int, int, int], seen: tuple[int, int, int, int]) -> None:
         """Naming which file and by how much its time went back, or went later inside the rounding allowance. A time

@@ -16,7 +16,9 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}\Z")
 SUBJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\Z")
 TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")  # what identity mints, bare
-SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")  # release versions only, no pre-release
+# release versions only, no pre-release; the digits 0 to 9 only, because `\d` also takes other digits and `int` reads them:
+# one version would have two spellings
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 
 
 def canonical(obj) -> bytes:

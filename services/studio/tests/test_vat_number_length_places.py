@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[3]
 OWN_LENGTH = re.compile(r"(?:\[0-9\]|\\d)\{(?:9|15)\}|vat_?number\W{1,6}(?:9|15)\b", re.I)
 KNOWN = {
     ("services/discovery/blueprintmap/engine.py", "[0-9]{15}"): "an import knows no country; another length goes to a person",
-    ("services/discovery/interview/free_text.py", r"\d{15}"): "inside a sentence nine digits can be a phone number; alone they are read",
+    ("services/studio/apphost.py", r"\d{15}"): "asks only whether a message is about the number; nine digits without a word for it can be a phone number",
+    ("services/discovery/interview/free_text.py", "VAT_NUMBER = 15"): "inside a sentence nine digits can be a phone number; alone they are read",
 }
 
 

@@ -125,14 +125,13 @@ AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # partner's "A" to "ordinary entries stop earlier" (2026-12-30, PR #950 comment 8231591221). (P) Our reading of it: the
 # last 16 MiB of `M_lo` stay for security refusals (S, X) and the counts (G, K); a failed sign-in is an ordinary record
 # and stops at 40 MiB too. The partner is asked again about exactly this (2026-12-30, open); Eldon's own word is open.
-# (P) TX9's floor is `M_lo`
-# plus both files' whole buffers flushed on one reading (2 x 9.5 MiB measured, spec 5.3) and 5 MiB of margin: 40 MiB,
-# under `M_hi`. (P) At `close()`, the listener stopped, the `preauth` file flushes down to `M_lo` as before: TX10 never
-# takes its records, so the new floor would lose them there.
+# (P) TX9's floor is `M_lo` plus both files' whole buffers flushed on one reading (2 x 9.5 MiB measured, spec 5.3) and
+# 5 MiB of margin: 40 MiB, under `M_hi`. (P) At `close()`, once the drain has tried the last counts, both files flush
+# down to `M_lo` (`CLOSE_FLUSH_FLOOR_KEY`), and the counts that came up meanwhile are tried once more (README 15).
 FLUSH_FLOOR_KEY = "TX9"
-PREAUTH_CLOSE_FLOOR_KEY = "TX9_preauth_close"
+CLOSE_FLUSH_FLOOR_KEY = "TX9_close"
 VOLUME_FLOOR_BYTES = ({path: 64 * 1024**2 for path in "WTR"} | {FLUSH_FLOOR_KEY: 40 * 1024**2}
-                      | dict.fromkeys(("G", "K", "S", "X", PREAUTH_CLOSE_FLOOR_KEY), 16 * 1024**2))
+                      | dict.fromkeys(("G", "K", "S", "X", CLOSE_FLUSH_FLOOR_KEY), 16 * 1024**2))
 GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2

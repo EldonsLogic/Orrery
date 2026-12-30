@@ -17,9 +17,9 @@ from . import rows
 from .admission import ordinary_refusal
 from .signin import SIGNIN_SERVED_OVER, SIGNIN_UNRECORDED
 from .constants import (
-    BODY_MAX_BYTES, FLUSH_BATCH_RECORDS, FLUSH_FLOOR_KEY, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS,
-    FLUSH_RETRY_MIN_SECONDS, FLUSH_TENANT_RECORDS, IDENTITY_FIELDS, KEY_ID_MAX_BYTES, MALFORMED_PLACEHOLDER,
-    PREAUTH_CLOSE_FLOOR_KEY, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SHUTDOWN_FLUSH_FLOOR_SECONDS,
+    BODY_MAX_BYTES, CLOSE_FLUSH_FLOOR_KEY, FLUSH_BATCH_RECORDS, FLUSH_FLOOR_KEY, FLUSH_INTERVAL_SECONDS,
+    FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, FLUSH_TENANT_RECORDS, IDENTITY_FIELDS, KEY_ID_MAX_BYTES,
+    MALFORMED_PLACEHOLDER, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SHUTDOWN_FLUSH_FLOOR_SECONDS,
     SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING, TOO_LARGE_PAGE_SECONDS,
 )
 from .errors import (AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing,
@@ -166,10 +166,11 @@ class BufferWrites:
 
         The batch is copied under the buffer mutex, which is free again during the inserts and the `COMMIT`, and leaves
         the buffer only after `COMMIT`; on any failure it stays where it was (5.4 L2). The 5.3 guard applies as a full
-        disk does (7.2), with TX9's own floor of 40 MiB (Q-915, the partner's "A" of 2026-12-30 to "ordinary entries
-        stop earlier"; (P) our reading: the 16 MiB of `M_lo` stay for security refusals and the counts, and a failed
-        sign-in is ordinary, so it stops at 40 MiB too; the partner is asked again, Eldon's word is open); once
-        `close()` has begun the `preauth` file keeps 16 MiB, as TX10 never takes its records. `guard_refusal` and its
+        disk does (7.2), with TX9's own floor of 40 MiB while the file serves (Q-915, the partner's "A" of 2026-12-30
+        to "ordinary entries stop earlier"; the floor and the close rule are ours, (P); our reading: the 16 MiB of
+        `M_lo` stay for security refusals and the counts, and a failed sign-in is ordinary, so it stops at 40 MiB too;
+        the partner and Eldon are both asked). Once `close()` has tried its first counts (`_close_flush`), both files
+        flush down to 16 MiB (`CLOSE_FLUSH_FLOOR_KEY`, README condition 15). `guard_refusal` and its
         pages keep following path R's 64 MiB (README condition 10), so path R never refuses on the guard unsignalled
         while TX9 still flushes. With nothing to flush, only the guard's reading is refreshed: path R never measures.
         """
@@ -181,7 +182,7 @@ class BufferWrites:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
             self._commit_carries = len(batch)  # #1114 F4: `_stop_writer` marks it if the file stops during COMMIT
             self.guard_refusal = self._guard.refusal(conn, "R")  # the signal follows path R (condition 10)
-            floor = PREAUTH_CLOSE_FLOOR_KEY if self._stopping and self.stream == "preauth" else FLUSH_FLOOR_KEY
+            floor = CLOSE_FLUSH_FLOOR_KEY if self._close_flush else FLUSH_FLOOR_KEY  # Q-915: only after the counts
             reason = self._guard.refusal(conn, floor)  # the same reading: measured at most once a second
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
@@ -294,14 +295,18 @@ class BufferWrites:
             return not self._stopping
 
     def _stop_flusher_and_drain(self) -> None:
-        """Graceful shutdown (4.1, 7.2): stop the thread, flush and retry the kept outcomes (4.2), then write the last
-        refusal counts. The 30 s start when `close()` sets `_stopping` (#1114 F1): the flusher's operation then running
+        """Graceful shutdown (4.1, 7.2): stop the thread, write the refusal counts, flush and retry the kept outcomes
+        (4.2), then write the counts left. Q-915 (P): the counts go first, while the 16 MiB `M_lo` keeps for them are
+        still free; only then does TX9 go down to 16 MiB (`CLOSE_FLUSH_FLOOR_KEY`), in both files; the second TX4 round
+        writes only what came up during the flush or was refused the first time (`refused - written`), so no count is
+        written twice. The 30 s start when `close()` sets `_stopping` (#1114 F1): the flusher's operation then running
         (a TX2, TX9, TX4 or TX10, or the marker retry) counts towards them, and its round starts nothing more (N1: no
         further TX2, TX9 or TX4, no TX10 after a flush; a running TX2 that stops the file still makes its own TX10
         attempt). After that operation the drain keeps at least 25 s (`SHUTDOWN_FLUSH_FLOOR_SECONDS`), so one slow
-        operation alone cannot use up its time; outcomes its own slow attempts do not reach are still paged lost. No
-        flush or retry starts after the deadline; one started before is not cut short. So this part ends by 30 s plus
-        one attempt after a join of up to 5 s, else by the join plus 25 s plus one attempt. Then one TX4 per tenant
+        operation alone cannot use up its time, and the same 25 s hold after the first counts (which have no deadline).
+        Outcomes its own slow attempts do not reach are still paged lost. No flush or retry starts after the deadline;
+        one started before is not cut short. So this part ends by 30 s plus one attempt after a join and the first
+        counts of up to 5 s, else by the join and the first counts plus 25 s plus one attempt. Then one TX4 per tenant
         with counts left (no deadline), TX10 and the checkpoint of `close()`: `close()` as a whole has no fixed
         bound."""
         with self._ledger.mutex:
@@ -310,7 +315,14 @@ class BufferWrites:
         deadline, delay = _monotonic() + SHUTDOWN_FLUSH_SECONDS, FLUSH_RETRY_MIN_SECONDS
         if self._flusher is not None:
             self._flusher.join()
-            deadline = max(deadline, _monotonic() + SHUTDOWN_FLUSH_FLOOR_SECONDS)  # #1114 N1: never less than 25 s
+        self._last_counts = True  # the flusher has stopped: from here the counts are written in full
+        if self.state == STATE_SERVING:  # Q-915: the counts first, while the room `M_lo` keeps for them is there
+            try:
+                self.write_aggregates()  # one TX4 per tenant with counts, each tried once
+            except Exception:  # noqa: BLE001 - the flush still runs, and the counts are tried again after it
+                pass
+        self._close_flush = True  # only now may TX9 go down to 16 MiB (`CLOSE_FLUSH_FLOOR_KEY`)
+        deadline = max(deadline, _monotonic() + SHUTDOWN_FLUSH_FLOOR_SECONDS)  # #1114 N1, Q-915: the flush keeps 25 s
         while (self._ledger.buffer or self.kept_outcomes()) and self.state == STATE_SERVING \
                 and _monotonic() < deadline:
             done = True
@@ -326,8 +338,7 @@ class BufferWrites:
             if not done:
                 _sleep(min(delay, max(0.0, deadline - _monotonic())))
                 delay = _next_delay(delay)
-        self._last_counts = True  # the flusher has stopped: from here the counts are written in full
-        try:
+        try:  # only what came up during the flush, or was refused above: `refused - written`, never twice
             self.write_aggregates()  # one TX4 per tenant with counts left, each tried once
         except Exception:  # noqa: BLE001 - `close()` goes on, and pages the counts that are left
             pass

@@ -1,14 +1,14 @@
 # Launch plan for the second market: Saudi Arabia (GTM-015)
 
-Status: draft
+Status: done for GTM-015: the market is chosen and the plan is written. Still open: the decisions in section 12 and the Saudi release (section 7).
 Owner: eldon
 Plan ID: GTM-015
-Market chosen: Saudi Arabia. Decision: 2026-12-30, by button, "Saudi Arabia (Recommended)" ([comment on #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8230134729)).
+Market chosen: Saudi Arabia. Decision: Eldon, 2026-12-30, by button, "Saudi Arabia (Recommended)" ([comment on #950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8230134729)).
 No founder has read this plan line by line.
 
 This plan names the second market after Egypt or Qatar, whichever of those two goes live first. It says who we sell to, with what offer, through whom, and what must be proven before the first sale. Steps follow the gates.
 
-**How to read the sources.** `[R7:9]` means source R7 in section 13, line 9, on `main` at commit `e1810fc3b`. `[O10]` is an official page, read on 2026-12-30. **ESTIMATE** is our own arithmetic. **UNVERIFIED** means no official or primary page backs it. **OUR TARGET** is a goal we set ourselves, with nothing measured yet. **PROPOSAL** is advice in this plan that no earlier record holds. This is not legal or tax advice, and no lawyer or accountant has reviewed it.
+**How to read the sources.** `[R7:9]` means source R7 in section 13, line 9, on `main` at commit `e1810fc3b`. `[O10]` is an official page; section 13 says when each was read. **ESTIMATE** is our own arithmetic. **UNVERIFIED** means no official or primary page backs it. **OUR TARGET** is a goal we set ourselves, with nothing measured yet. **PROPOSAL** is advice in this plan that no earlier record holds. This is not legal or tax advice, and no lawyer or accountant has reviewed it.
 
 **Words used.** A *gate* (G0 to G5) is a checkpoint that closes on recorded proof; the plan has no calendar. The *sold scope* is the list of countries we may sell in. A *release* is the recorded proof that opens one more country. An *ADR* is the written record of a founders' decision; it stays Proposed until they accept it. "This owner" is the owner of this file; "partner" is the other founder.
 
@@ -76,7 +76,7 @@ This plan names the second market after Egypt or Qatar, whichever of those two g
 **Their problem.** Every line is a hypothesis until Saudi owners in the niche confirm it (UNVERIFIED unless a source says otherwise):
 1. The business runs on spreadsheets, WhatsApp and an invoicing tool, so stock, credit and cash are known late.
 2. A proper system has meant a partner project. Published partner prices run from SAR 45,000 to SAR 150,000 for several modules. These are sellers' own pages [R10:107].
-3. E-invoicing is a daily duty: standard invoices are cleared by the authority before the customer sees them, and simplified ones are reported within 24 hours [R12:47].
+3. E-invoicing is a daily duty: standard invoices are cleared by the authority before the customer sees them, and simplified ones are reported within 24 hours of being generated, from the date the firm must connect [O11] [R12:47].
 4. The invoicing tool stops at invoices and accounts, while stock, approvals and staff live elsewhere [R11:214].
 
 **Who decides.** We expect the owner to decide and the outside accountant to shape the shortlist, or to block it [R10:92] UNVERIFIED.
@@ -203,7 +203,7 @@ Saudi work never takes a review slot or a tax and payroll session that an Egypt 
 | Lines of customer-specific code | 0 [R9:20] | not measured |
 | Arabic test pass rate | 85%, 90%, 93% at clients 1, 5, 10, OUR TARGET [R9:21] | not reported here |
 | Setup and custom work as a share of revenue | about 70%, 50%, then under 35% at clients 1, 5, 10, OUR TARGET [R9:22] | not measured |
-| Simplified invoices reported within 24 hours | every one, because the law asks it [R12:47] | not measured |
+| Simplified invoices reported within 24 hours | every one, because the authority's resolution asks it [O11] [R12:47] | not measured |
 
 How many of the 25 interviews come from Saudi Arabia is undecided. ADR-0076 says no interviews are planned [R4:42], while GTM-002, GTM-007 and the interview plan ask for them [R22:18-26]; this plan follows the rows. Money figures stay in the founders' private records [R31:22].
 
@@ -237,7 +237,7 @@ We do not start, or we stop, when any of these is true:
 | 1 | **ADR-0042 is still Proposed,** so CMP-004 is blocked, and CMP-007 and CMP-008 wait behind it. The partner signed on 2026-12-17; this owner's line-by-line read is pending [R33:5]. The record it rests on, ADR-0038, is accepted [R35:3] | this owner | Read it first, and write the reason into the CMP-004 row, which holds none |
 | 2 | **Which company sells in the Kingdom is open.** The working idea is a UAE company selling to Saudi firms with books hosted in the Kingdom [R7:19] | both founders, with counsel | Put question 3 of the counsel pack first [R25:68-72] |
 | 3 | **Where Saudi records may be kept is open** (Q-863), and the hosting choice for the Kingdom is only Proposed [R14:603] [R17:27] | both founders, with counsel | Keep books, backups and support access in the Kingdom until answered |
-| 4 | **The accountant's changes are not yet adopted by both founders** (Q-810, Q-817, Q-818) [R14:567] [R14:574-575]. On 2026-12-30 this owner [adopted 14 of 19](https://github.com/EldonsLogic/Orrery/issues/786#issuecomment-8230428999); five (F7, D11, F20, G5 and R1, with H7 and H8) wait for the portal test (LEG-026), and the partner's confirmation is pending. Both founders agree that review 1 governs where reviews 1 and 2 differ (Q-901, [this owner's answer](https://github.com/EldonsLogic/Orrery/issues/786#issuecomment-8230405782)); that does not cover review 3. Five rows wait: CMP-010 and CMP-065 to CMP-068 | both founders | The partner confirms the same 14 and 5; then decide Q-817 and Q-818. Check each cited law text before building the point |
+| 4 | **The accountant's changes are not yet adopted by both founders** (Q-810, Q-817, Q-818) [R14:567] [R14:574-575]. On 2026-12-30 this owner [adopted 14 of 19](https://github.com/EldonsLogic/Orrery/issues/786#issuecomment-8230428999); five (F7, D11, F20, G5 and R1) wait for the portal test (LEG-026), and the partner's confirmation is pending. H7 and H8 wait with them. They are outside the 19: the 19 are review 1's Change points, and it marks H7 and H8 [Disagree](../compliance/ksa-accountant-review-1.md). Both founders agree that review 1 governs where reviews 1 and 2 differ (Q-901, [this owner's answer](https://github.com/EldonsLogic/Orrery/issues/786#issuecomment-8230405782)); that does not cover review 3. Five rows wait: CMP-010 and CMP-065 to CMP-068 | both founders | The partner confirms the same 14 and 5; then decide Q-817 and Q-818. Check each cited law text before building the point |
 | 5 | **No Saudi lawyer is engaged, and no accountant has signed the code.** The row for engaging counsel is closed, and none was engaged [R12:6]. The portal test also needs a registered Saudi taxpayer (LEG-026) | both founders | Engage one of each for Saudi Arabia, and ask the accountant for a test taxpayer |
 
 ## 13. Sources
@@ -264,9 +264,10 @@ Repo files, at commit `e1810fc3b`:
 | R34 | [log of 2026-12-16 that blocked CMP-004](../log/2026-12-16-partner-claude-code-close-four-rows.md) |
 | R36 | [UAE country pack evidence](../../components/compliance/country_pack/packs/ae/0.1.0/evidence.json) |
 
-Official pages, read on 2026-12-30. The English texts are the authorities' own; the Arabic was not read.
+Official pages, read on 2026-12-30 unless a row says otherwise. The English texts are the authorities' own; the Arabic was not read.
 
 | Tag | Page |
 |---|---|
 | O1 | UAE Ministerial Decision 244 of 2025: https://mof.gov.ae/wp-content/uploads/2025/09/Ministerial-Decision-No.-244-of-2025-on-the-Implementation-of-the-Electronic-Invoicing-System.pdf |
 | O10 | Saudi tax authority, criteria for wave 25, 24 July 2026: https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx |
+| O11 | Saudi tax authority, E-invoicing Implementation Resolution (Governor's Decision 62738), clause Second, point 3(B), read on 2026-12-31; an unofficial translation, the Arabic governs: https://zatca.gov.sa/en/E-Invoicing/Introduction/LawsAndRegulations/Documents/E-invoicing%20Implementation%20Resolution_EN.pdf |

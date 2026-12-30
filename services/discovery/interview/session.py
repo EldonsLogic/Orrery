@@ -13,6 +13,7 @@ SOURCES = ("owner", "document", "template")
 FLAG_KINDS = ("contradiction", "uncertain", "injection_suspected", "extraction_rejected",
               "ungrounded", "cross_check", "budget", "outside_request")
 MAX_FLAGS = 200
+MISFITS = ("", "new", "told")  # "new": the owner has not heard it yet
 MAX_QUOTE = 300  # the owner's words kept beside an answer
 MAX_AROUND = 4000  # the rest of their sentence on each side: at most a whole message
 
@@ -43,6 +44,7 @@ class Session:
     turns: int = 0
     port_calls: int = 0
     said: dict = field(default_factory=dict)      # qid -> {"quote", "around"?} behind a pending value
+    misfit: str = ""                              # the owner's VAT number did not fit their country and is not kept: one of `MISFITS`
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
         if len(self.flags) < MAX_FLAGS:
@@ -52,7 +54,7 @@ class Session:
         return copy.deepcopy({"id": self.id, "language": self.language, "state": self.state,
                               "current": self.current, "answers": self.answers, "pending": self.pending, "said": self.said,
                               "flags": self.flags, "retries": self.retries, "turns": self.turns,
-                              "port_calls": self.port_calls})
+                              "port_calls": self.port_calls, "misfit": self.misfit})
 
     @classmethod
     def from_dict(cls, d: Any, catalog: Catalog) -> "Session":
@@ -94,9 +96,12 @@ class Session:
             turns, calls = int(d.get("turns", 0)), int(d.get("port_calls", 0))
             if turns < 0 or calls < 0:
                 raise SessionInvalid("negative counters")
+            if d.get("misfit", "") not in MISFITS:
+                raise SessionInvalid("bad misfit")
         except (ValueRejected, TypeError, ValueError, AttributeError) as e:
             raise SessionInvalid(str(e)) from e
-        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said)
+        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said,
+                   d.get("misfit", ""))
 
 
 class InMemoryStore:

@@ -248,7 +248,7 @@ describe('one line per report', () => {
     for (const r of plan.reports) {
       const mine = lines().filter((x) => x.includes(r.labels[l]));
       expect(mine, r.id).toHaveLength(1);
-      expect(mine[0]).toContain(`${m.gap.kind.report}: ${r.labels[l]}`);
+      expect(mine[0]).toContain(r.id === 'vat_summary' ? plain(m.gap.item.report.vat_summary) : `${m.gap.kind.report}: ${r.labels[l]}`);
       expect(mine[0]).toContain(m.gap.both);
     }
     expect(lines().filter((x) => x.includes(m.gap.both))).toHaveLength(reports.length); // no other line says so
@@ -305,6 +305,9 @@ describe('one line per report', () => {
       expect(lines().filter((x) => x.includes(m.gap.both))).toHaveLength(0);
       for (const at of ['#oa-gaps', '#oa-glance']) expect(text(at), at).toContain(counts(l, 2 + rest.length, 43 - others - 1 - own));
       expect(text('#oa-glance')).toContain(m.gap.short.einvoicing[mode]);
+      // the report says why it is not covered, as the other rows do, and the summary names it
+      expect(lines()).toContain(plain(`${m.gap.status.uncovered} ${m.gap.item.report.vat_summary}`));
+      expect(text('#oa-glance')).toContain(m.gap.short.report.vat_summary);
       act(() => root!.unmount());
       host.remove();
     }

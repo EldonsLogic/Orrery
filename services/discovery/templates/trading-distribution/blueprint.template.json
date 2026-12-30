@@ -78,7 +78,6 @@
       "labels": {"ar": "نظرة عامة على المبيعات", "en": "Sales overview"},
       "entity": "sales_order",
       "metrics": [{"ref": "sales.revenue", "display": "kpi"}, {"ref": "sales.order_count", "display": "kpi"}, {"ref": "sales.revenue_by_customer", "display": "bar", "groupBy": ["customer"]}, {"ref": "sales.revenue_by_branch", "display": "pie", "groupBy": ["branch"]}],
-      "filters": [{"field": "order_date", "type": "date_range"}, {"field": "branch", "type": "select"}, {"field": "customer", "type": "link"}],
       "visibleToRoles": ["owner", "general_manager", "branch_sales_manager", "auditor"],
       "schedule": {"frequency": "weekly", "deliverTo": ["owner", "general_manager"], "channel": "in_app"},
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
@@ -89,7 +88,6 @@
       "labels": {"ar": "أعمار الذمم المدينة", "en": "Receivables aging"},
       "entity": "sales_invoice",
       "metrics": [{"ref": "finance.receivables_aging", "display": "table", "groupBy": ["customer"]}],
-      "filters": [{"field": "invoice_date", "type": "date_range"}, {"field": "customer", "type": "link"}],
       "visibleToRoles": ["owner", "general_manager", "accountant", "auditor"],
       "schedule": {"frequency": "weekly", "deliverTo": ["accountant"], "channel": "email"},
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
@@ -100,7 +98,6 @@
       "labels": {"ar": "أعمار الذمم الدائنة", "en": "Payables aging"},
       "entity": "purchase_invoice",
       "metrics": [{"ref": "finance.payables_aging", "display": "table", "groupBy": ["supplier"]}],
-      "filters": [{"field": "invoice_date", "type": "date_range"}, {"field": "supplier", "type": "link"}],
       "visibleToRoles": ["owner", "general_manager", "accountant", "purchasing_officer", "auditor"],
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
     },
@@ -109,7 +106,6 @@
       "kind": "report",
       "labels": {"ar": "المخزون المتوفر حسب المستودع", "en": "Stock on hand by warehouse"},
       "metrics": [{"ref": "stock.on_hand_by_warehouse", "display": "table", "groupBy": ["warehouse"]}],
-      "filters": [{"field": "warehouse", "type": "select"}],
       "visibleToRoles": ["owner", "general_manager", "purchasing_officer", "warehouse_keeper", "auditor"],
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
     },
@@ -119,7 +115,6 @@
       "labels": {"ar": "ملخص ضريبة القيمة المضافة", "en": "VAT summary"},
       "entity": "sales_invoice",
       "metrics": [{"ref": "vat.output_vat", "display": "kpi"}, {"ref": "vat.input_vat", "display": "kpi"}, {"ref": "vat.net_payable", "display": "kpi"}],
-      "filters": [{"field": "invoice_date", "type": "date_range"}],
       "visibleToRoles": ["accountant"],
       "schedule": {"frequency": "monthly", "deliverTo": ["accountant"], "channel": "in_app"},
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
@@ -130,7 +125,6 @@
       "labels": {"ar": "طلباتي", "en": "My orders"},
       "entity": "sales_order",
       "metrics": [{"ref": "sales.order_list", "display": "table"}],
-      "filters": [{"field": "order_date", "type": "date_range"}, {"field": "customer", "type": "link"}],
       "visibleToRoles": ["sales_rep"],
       "provenance": {"source": "template", "ref": "trading_distribution@0.1.0", "humanEdited": false}
     }

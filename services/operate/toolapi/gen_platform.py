@@ -75,6 +75,9 @@ class PlatformTools:
             fprops = {k: (v[0] if len(v) == 1 else {"anyOf": sorted(v, key=lambda x: repr(sorted(x.items())))})
                       for k, v in sorted(fsch.items())}
             ids = sorted(visible)
+            by_branch = ("`filters.branch` limits it to one branch: the person's own words for it, unchanged. Never leave a named "
+                         "branch out; code finds it or asks back. " if "branch" in fprops else
+                         "No report here can be limited to one branch: when the person names one, say so and give no figure for it. ")
             self.add("report.run", "read", None, sorted({x for v in visible.values() for x in v}),
                      {"entity": None, "action": "report.run"}, P.PLATFORM_RISK["report.run"], dict(none), P.platform_approval("report.run"),
                      object_schema({"report_id": {"type": "string", "enum": ids}, "filters": object_schema(fprops, []),
@@ -87,8 +90,7 @@ class PlatformTools:
                      {"ar": "تشغيل تقرير", "en": "Run a report"},
                      "Run a saved report by id. `period` is one calendar month (YYYY-MM). `as_of` is a day (YYYY-MM-DD) for "
                      "balances; left out, the last day of that month, or today. If no month or day was named, ask which one. "
-                     "`filters.branch` limits it to one branch: the person's own words for it, unchanged. Never leave a named "
-                     "branch out; code finds it or asks back. Code computes every figure and shows it to the person. Say which "
+                     f"{by_branch}Code computes every figure and shows it to the person. Say which "
                      "time the figures cover and by which rule, as in `counting`.",
                      "report.run",
                      {"version": 2, "requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})

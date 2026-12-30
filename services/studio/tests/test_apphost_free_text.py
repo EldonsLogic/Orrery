@@ -898,7 +898,7 @@ def test_an_emirates_id_on_two_lines_never_leaves_this_machine(number):
     ("q_company_name", "We are Al Noor in Doha, commercial registration 123456, 2 branches"),
     ("q_company_name", "نحن النور في الدوحة، السجل التجاري ١٢٣٤٥٦ وعندنا فرعين"),
     ("q_cr_number", "It's 123456 and we have 2 branches"), ("q_company_name", "رقمنا في مصلحة الضرائب ١٢٣٤٥٦"),
-    ("q_company_name", "رقم التراخيص 123456"), ("q_company_name", "س.ت 123456"), ("q_company_name", "lic. no. 123456"),
+    ("q_company_name", "رقم التراخيص 123456"), ("q_company_name", "س.ت لدينا 123456"), ("q_company_name", "lic. no. 123456"),
     ("q_vat_registered", "Yes we are, the number is 123456"), ("q_vat_filing", "Quarterly, file 123456"),
     ("q_company_name", "Our number is 123456")])
 def test_a_short_registration_number_in_a_sentence_never_reaches_the_provider(asked, text):

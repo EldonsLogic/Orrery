@@ -224,7 +224,7 @@ const ARABIC: Record<string, string> = {
   'Keeps a list of equipment, as the asset register already does.': 'قائمة بالمعدات، كما في سجل الأصول الموجود.',
   'Keeps each booking of a room with its day and price.': 'كل حجز لقاعة مع يومه وسعره.',
   'Record and list bookings.': 'تسجيل الحجوزات وعرضها.',
-  'Keeps who borrowed which tool and from which day.': 'من استعار كل أداة ومن أي يوم.',
+  'Keeps who borrowed which tool and from which day.': 'قائمة بمن استعار كل أداة ومنذ أي يوم.',
   'Record and list loans.': 'تسجيل الإعارات وعرضها.',
   'Many owner-led firms keep such a list; nothing here is specific to one company.': 'شركات كثيرة يديرها أصحابها تحتفظ بقائمة كهذه، ولا شيء هنا يخص شركة واحدة.',
 };

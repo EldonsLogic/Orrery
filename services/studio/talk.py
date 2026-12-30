@@ -12,7 +12,7 @@ from interview.agent import SENTINELS, VAT_NUMBER
 from interview.extract import (MAX_OWNER_TEXT, _norm, answers_too, asks, clean_untrusted, is_unknown,
                                parse_deterministic, plain_choice, plain_yes_no, question_mark)
 from interview.catalog import instantiate_module
-from interview.free_text import REGISTRATION, hide_registration, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
+from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, read_by_code, tell, unfit_number, vat_number_in, without_marks
 from interview.session import MAX_QUOTE
 from quote.pricebook import MARKET_CURRENCY
 
@@ -144,7 +144,10 @@ _ABOUT_NUMBER = frozenset(_plain_words(
 
 
 def more_than_number(text: str) -> bool:
-    """The message says something besides the VAT number, its name and what people say about it alone."""
+    """The message says something besides the VAT number, its name and what people say about it alone. One number behind the name of
+    a registration number, "C.R.: 123456789", says nothing more."""
+    if named_number(text):
+        return False
     if typed := vat_number_in(text, True)[0]:
         text = _VAT_BESIDE.sub(" ", text.replace(typed, " "))
     rest = _NUMBER_NAMED.sub(" ", _plain_words(without_marks(hide_registration(text, VAT_NUMBER))))
@@ -211,6 +214,13 @@ def _turned(text: str) -> bool:
     return any(w in _TURNS or (w[0] in "وف" and w[1:] in _TURNS) for w in _norm(text).split())
 
 
+def about_chat(text: str) -> bool:
+    """For a message in which nothing was found: it is a question, a greeting or a bare yes without a figure, so mostly about the chat
+    itself ("how does this work?", "thank you", "okay")."""
+    from .sector import greeting  # it needs this module first
+    return (asks(text) or greeting(text) or plain_yes_no(text) is True) and not any(map(str.isdigit, text))
+
+
 class _Quotes:
     """The owner's words beside the lines of one list. A sentence stands there in full once, where it comes up first. After that a
     line quotes only the words that count for it, as the plan page marks them."""
@@ -261,7 +271,9 @@ class Talk:
             return self.without_number(s, q, text, words)
         if not waiting and q and q.id in REGISTRATION and unfit_number(q, text, self.iv.country(s), named=q.id == VAT_NUMBER and names_vat_number(text)):
             asked = s.retries.get(q.id, 0) <= self.iv.max_retries  # not in a finished plan; a needed VAT number says itself how to go on
-            unfit = [words["number_unfit"].format(digits=instantiate_module().number_digits(q.keys[0], self.iv.country(s))),
+            digits = instantiate_module().number_digits(q.keys[0], self.iv.country(s))
+            other = sum(c.isdigit() for c in text) == digits  # as long as ours: a phone number behind its name, or two numbers
+            unfit = [words["number_bare" if other else "number_unfit"].format(digits=digits),
                      *([words["number_go_on"].format(reply=words["no_number_reply"])] if asked and not (q.id == VAT_NUMBER and self.iv.number_needed(s)) else [])]
             if not more_than_number(text):
                 self.iv.begin_turn(s)  # it goes nowhere: neither to the AI nor into a list that waits for a yes
@@ -298,7 +310,7 @@ class Talk:
                                         ("hidden_number" if self.iv.takes_number(s) else "number_not_asked", r.hidden and hidden), ("left_out", r.dropped)) if on] + kept
         if lines or r.understood or r.changed:
             return lines
-        if q and not waiting and q.id in REGISTRATION:  # "our accountant keeps it": there is no usual setting to take
+        if q and not waiting and q.id in REGISTRATION and not about_chat(text):  # "our accountant keeps it": there is no usual setting to take
             s.retries[q.id] = s.retries.get(q.id, 0) + 1
             self.iv.advance(s)
         return [words["nothing" if not q or waiting or s.current == q.id else "skipped"]]

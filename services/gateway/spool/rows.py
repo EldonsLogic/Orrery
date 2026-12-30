@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .constants import (
     ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
-    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS, TENANT_ID_PATTERN,
-    UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS,
+    TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -155,6 +155,47 @@ def _bound_idempotency_key(out: dict[str, Any]) -> None:
     key = out.get("idempotency_key")
     if key is not None and not string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
         out["idempotency_key"] = MALFORMED_PLACEHOLDER
+
+
+def fit_texts(record: dict[str, Any], encode: Callable[[dict[str, Any]], Any], errors: tuple[type[Exception], ...],
+              groups: tuple[tuple[str, ...], ...] = (ROUTE_FIELDS,)) -> bool:
+    """TX12 and path R (#825 M2, #1178 L1): the requester shapes some route texts (`method`, for one). While `encode`
+    raises one of `errors`, the longest text of the first group that still has one becomes the placeholder: nothing is
+    cut short (1) and the record is still written. TX12 replaces route texts only; path R then the identity texts, so a
+    requester's long route text always goes before the caller's identity. Returns whether a text was replaced; raises
+    the last error when no text is left to replace. `record` is changed in place.
+
+    #1178 N1: a text is replaced only when that makes the record smaller (its JSON value is longer than the
+    placeholder's) or it cannot be written (not UTF-8, TX12). A text of a later group (path R: the caller's identity)
+    goes only when it is the cause, our reading (P): its JSON value is longer than every value of the record that is
+    not text (`role_ids`, a number); else the error is raised and the record only counted."""
+    replaced = False
+    while True:
+        try:
+            encode(record)
+            return replaced
+        except errors:
+            other = max((_json_size(v) for v in record.values() if not isinstance(v, str)), default=0)
+            for i, group in enumerate(groups):
+                texts = {n: _json_size(record[n]) for n in group if isinstance(record.get(n), str)}
+                texts = {n: size for n, size in texts.items() if size > _PLACEHOLDER_SIZE and (not i or size > other)}
+                if texts:
+                    record[max(texts, key=texts.__getitem__)] = MALFORMED_PLACEHOLDER
+                    replaced = True
+                    break
+            else:
+                raise
+
+
+def _json_size(value: Any) -> float:
+    """The bytes of a value in a record body; one that cannot be written counts as larger than any (a lone surrogate)."""
+    try:
+        return len(canonical_body([value])) - 2
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+_PLACEHOLDER_SIZE = _json_size(MALFORMED_PLACEHOLDER)
 
 
 def string_within(value: Any, cap: int) -> bool:

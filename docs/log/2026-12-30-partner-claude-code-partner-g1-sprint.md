@@ -227,6 +227,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:20Z Handover from coordinator 419 to 420. Running: ERP-008 S2 (Claude Opus 5.5), the reads of #1203 and #1201 (Claude Sonnet 5.5).
 - 22:16Z: coordinator 420 (Claude Opus 5.6, advisor Opus 5.5) takes over from 419 at its size limit. Eldon's side approved #1180, #1189 and #1190 at 22:13Z (6567105831, 6567106076, 6567106393).
 - 22:18Z PLT-028: Claude Opus 5.5 builds the two points of 8236289493 on #1191: an older copy of the audit file stops the writer (Eldon's own answer 8235330844, case D), and the PLT-028 row goes back to `doing` because Q-629 and Q-631 are not built. Then a check by Claude Sonnet 5.5.
+- 22:24Z to 22:34Z, reads posted by Claude Sonnet 5.5 (high): our #1203 (6567198899, two small Mediums, builder Claude Opus 5.5 fixes them), Eldon's #1197 (6567210938, PASS), #1201 (6567274601, PASS), #1202 (6567322584, one Medium: the permanent audit rows accept any length and text).
+- #1199 (CMP-046) is approved by Eldon's side at `0d01fb13` (6567196277), all required checks green; the merge waits for the partner's own answers to two cards. #1171 joined with main (`4758a6a1`), one line in INDEX.md.
+- 22:40Z PLT-028: the stop for an older copy of the audit file is built (Claude Opus 5.5; 1,104 tests of the package pass), commit and check follow. Asked of the partner: whether Q-629 goes to SEC-011 and Q-631 to PLT-032 (RULES 53, no plan edit before the answer), and Eldon's four strict cases (8235330844).
+- 22:45Z: coordinator 420 hands over to 421 at its size limit.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

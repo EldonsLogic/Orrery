@@ -20,6 +20,8 @@ from gateway.spool import EpochFenced, MainFileUnseen, SpoolCorrupt, SpoolFile, 
 from gateway.spool.constants import FILE_TIME_ROUNDING_NS  # noqa: E402
 from test_plt_028_audit_spool_checks import _FailingConn, _sqlite_error  # noqa: E402
 from test_plt_028_audit_spool_slice2a import FULL  # noqa: E402
+import test_plt_028_audit_spool_slice2b3 as b3  # noqa: E402
+from gateway.spool import admission, constants  # noqa: E402
 
 FIELDS, TS, OK = e.FIELDS, e.TS, e.OK
 LATER = 1_001  # the smallest later time at the same size that stops (spec 3: one microsecond, measured)
@@ -516,6 +518,74 @@ class OlderCopyTests(e.Case):
                                              f"({s.reason})"), s.pages)
         s.close()
         self.assertFalse(os.path.exists(self.db + ".corrupt"))
+
+class RefusedCountsPageTests(b3.Case):
+    """#1191 M1 (Q-915, Eldon's condition "every loss is paged"): a count the store refuses stays in memory, is tried
+    again each round, and pages `aggregates_failing` once a round (60 s) for every cause; `close()` pages what is left
+    as `refusal_counts_lost`, as before."""
+
+    flusher_ticks = b3.AggregateTests.flusher_ticks
+
+    def failing(self, s: SpoolFile, start: int) -> list[str]:
+        return [detail for event, detail in s.pages[start:] if event == "aggregates_failing"]
+
+    def test_below_16_mib_both_streams_page_each_round_and_keep_the_counts(self) -> None:
+        """Eldon's side's probe: 10 MiB free. `preauth` has a working platform stream, so no other page hides it."""
+        told = []
+        for s in (self.start(), self.preauth(platform_stream=lambda event, fields: told.append(event))):
+            with self.subTest(stream=s.stream):
+                s._ledger.refused[("t1", "R", "tenant_limit")] += 2
+                s._ledger.refused[("t2", "R", "tenant_limit")] += 1  # two owners in `tenant`: still one page a round
+                pages = len(s.pages)
+                with mock.patch.object(admission, "_measure", return_value=(0, 10 * b3.MIB)):
+                    self.flusher_ticks(s, 2, 60)
+                self.assertEqual(self.failing(s, pages), [f"{s.stream}: SpoolFull"] * 2)
+                self.assertEqual(s._ledger.refused - s._ledger.written, s._ledger.refused)  # all still to be written
+                self.assertEqual(self.aggregates(s.stream), [])
+                pages = len(s.pages)
+                self.flusher_ticks(s, 1, 60)  # the disk has room again: written once, no further page
+                self.assertEqual(self.failing(s, pages), [])
+                self.assertEqual(+(s._ledger.refused - s._ledger.written), {})
+                self.assertEqual(len(self.aggregates(s.stream)), 1 if s.stream == "preauth" else 2)
+        self.assertIn("preauth_counts", told)
+
+    def test_the_band_and_the_cap_page_with_a_healthy_disk(self) -> None:
+        s = self.start()
+        for i in range(constants.AGGREGATE_CAP["tenant"]):  # eight unforwarded aggregates of `t1`: the cap
+            s.write_aggregate("t1", TS, TS, {"R": {"over_share": i + 1}})
+        s._ledger.refused[("t1", "R", "tenant_limit")] += 1
+        pages = len(s.pages)
+        self.flusher_ticks(s, 1, 60)
+        self.assertEqual(self.failing(s, pages), ["tenant: AdmissionRefused"])
+        s._ledger.refused[("t2", "R", "tenant_limit")] += 1
+        with mock.patch.dict(admission.AGGREGATE_BAND_UNITS, {"tenant": 0}):  # the band is full
+            self.flusher_ticks(s, 1, 60)
+        self.assertEqual(self.failing(s, pages), ["tenant: AdmissionRefused"] * 2)
+        self.assertNotIn("guard_refusing", [e for e, _ in s.pages[pages:]])
+        left = s._ledger.refused - s._ledger.written  # the refused TX4 is itself counted (G) and waits too
+        self.assertEqual((left[("t1", "R", "tenant_limit")], left[("t2", "R", "tenant_limit")]), (1, 1))
+
+    def test_no_page_when_every_count_is_written(self) -> None:
+        s = self.start()
+        s._ledger.refused[("t1", "R", "tenant_limit")] += 1
+        pages = len(s.pages)
+        self.flusher_ticks(s, 2, 60)
+        self.assertEqual(self.failing(s, pages), [])
+        self.assertEqual(len(self.aggregates()), 1)
+
+    def test_close_pages_the_counts_left_as_before(self) -> None:
+        """The drain's two count rounds send no `aggregates_failing`; what the cap still refuses is
+        `refusal_counts_lost`."""
+        s = self.start()
+        for i in range(constants.AGGREGATE_CAP["tenant"]):
+            s.write_aggregate("t1", TS, TS, {"R": {"over_share": i + 1}})
+        s._ledger.refused[("t1", "R", "tenant_limit")] += 1
+        pages = len(s.pages)
+        s.close()
+        events = [e for e, _ in s.pages[pages:]]
+        self.assertNotIn("aggregates_failing", events)
+        self.assertIn("refusal_counts_lost", events)
+
 
 if __name__ == "__main__":
     unittest.main()

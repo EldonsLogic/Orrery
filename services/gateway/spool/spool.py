@@ -1259,8 +1259,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         set the time back, the cost Eldon was told. Which files went back, and by how much, is kept for `_stop_for`,
         which pages it as `file_time_set_back` after the stop. (P) A move of at most `FILE_TIME_ROUNDING_NS` either way
         at the same size (review finding 1 of #1180: a tool that puts times back rounds through a float or to a
-        microsecond) is paged at most once a minute and not stopped: an older copy cannot carry a time within a
-        microsecond of this writer's last own write, a tool that rounds can. So an outside write of the same size that
+        microsecond) is paged at most once a minute and not stopped: an older copy seldom carries a time within a
+        microsecond of this writer's last own write (two writes inside one tick of a coarse file clock can; spec 3
+        names that limit), a tool that rounds can. So an outside write of the same size that
         lands inside that microsecond is paged, not stopped (spec 3). The reason names the first file that fails (main
         file, then `-wal`)."""
         try:
@@ -1456,7 +1457,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
     def _stop_for(self, how: str) -> None:
         """A gone or cut file leaves `<name>.corrupt`, so the next start does not serve what is at the path then.
-        Coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm; Eldon's answer asked.
+        Coordinator's choice under the partner's overnight delegation (2026-12-24), the partner's to confirm; Eldon's
+        side's yes of 2026-12-24, on Eldon's general word, not his own reading (Q-927 (5)).
         Written only while the lock file at the path is the one this writer holds (round-1 review, trap (i)): else the
         file at the path may be a live writer's, and the marker would stop it (`_write_marker`). Card 2 (Q-927 (5),
         Eldon's item 54, built; the partner's yes 2026-12-30): a replaced main file stays `fenced` and leaves the

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from validator import semver
+from validator import accepted, semver
 from validator.schema_step import _formats  # same date / date-time checks the validator uses
 
 from . import issues as codes
@@ -37,7 +37,9 @@ def _canonical(m: dict) -> str:
 
 
 def _schema_issues(raw: RawManifest, schema_path: str) -> list[Issue]:
-    errs = sorted(_validator(schema_path).iter_errors(raw.data), key=lambda e: [str(p) for p in e.absolute_path])
+    check = _validator(schema_path).iter_errors
+    found = accepted.errors(accepted.PART, raw.data, check) if schema_path == str(SCHEMA_PATH) else check(raw.data)
+    errs = sorted(found, key=lambda e: [str(p) for p in e.absolute_path])
     out = []
     for e in errs[:MAX_SCHEMA_ERRORS]:
         where = "/" + "/".join(str(p) for p in e.absolute_path)

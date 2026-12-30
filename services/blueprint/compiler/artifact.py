@@ -9,7 +9,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from ._deps import CONTRACTS, canonical, manifest_digest
+from ._deps import CONTRACTS, accepted, canonical, manifest_digest
 from .result import Issue, ptr
 
 ARTIFACT_SCHEMA = "0.1.0"  # pre-binding (ADR-0106): sandbox artifacts for an adapter that does not list 0.3.0
@@ -93,7 +93,7 @@ def _secret_keys(value: Any, path: str) -> list[str]:
 def check(artifact: dict) -> list[Issue]:
     """Schema plus the x-validator-rules this side can check. Any issue refuses the compile (fail closed)."""
     issues = [Issue("CMP-ART-004", ptr(*e.absolute_path), f"artifact schema: {e.validator} failed")
-              for e in _validator().iter_errors(artifact)]
+              for e in accepted.errors(accepted.ARTIFACT, artifact, _validator().iter_errors)]
     size = len(canonical(artifact))
     for name, actual, allowed in (("bytes", size, MAX_BYTES), ("steps", len(artifact["steps"]), MAX_STEPS),
                                   ("postConditions", len(artifact["postConditions"]), MAX_POST_CONDITIONS),

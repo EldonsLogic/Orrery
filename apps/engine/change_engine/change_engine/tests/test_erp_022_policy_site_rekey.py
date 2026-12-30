@@ -761,7 +761,8 @@ class TestWhoseDatabase(_Base):
                 store_module.rekey_site_policies(from_site=from_site, actor="ops")
         self.assertEqual(self.db.writes(), [])
         self.assertEqual([r[0] for r in self.db.rows()], [from_site])
-        return str(caught.exception)
+        self._refused_message = str(caught.exception)
+        return self._refused_message
 
     def test_another_live_site_here_on_this_same_database_is_refused(self):
         """#1130 read F8, the reader's case: company A was renamed (no OLD folder) and its file names this database;
@@ -889,6 +890,98 @@ class TestWhoseDatabase(_Base):
         self.assertIn("first make sure this database belongs to this company", line)
         self.assertIn("case: another tenant's copy", line)
         self.assertLess(line.index("first make sure"), line.index("rekey_site_policies_command"))
+
+    # Review 6530812409 Low 1: two harmless layouts no longer refuse; everything that could be a site still does.
+    def _looked_at_as(self, folder, uid=None, unreadable=True):
+        """os.lstat as the bench user sees it: the settings file inside `folder` cannot be looked at (when `unreadable`),
+        and `folder` itself has owner `uid` (when given)."""
+        real_lstat = os.lstat
+        folder_path = os.path.join(self.sites_path, folder)
+
+        def lstat(path, *args, **kwargs):
+            path = os.fspath(path)
+            if unreadable and path == os.path.join(folder_path, "site_config.json"):
+                raise PermissionError("denied")
+            st = real_lstat(path, *args, **kwargs)
+            if uid is not None and path == folder_path:
+                fields = list(st[:10])
+                fields[4] = uid
+                st = os.stat_result(fields)
+            return st
+        return unittest.mock.patch.object(store_module.os, "lstat", side_effect=lstat)
+
+    def test_a_root_owned_lost_and_found_that_cannot_be_read_goes_on(self):
+        os.makedirs(os.path.join(self.sites_path, "lost+found"))
+        with self._looked_at_as("lost+found", uid=0):
+            self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_any_other_folder_that_cannot_be_looked_at_still_refuses(self):
+        cases = ("lost+found owned by another user", "lost+found a link to a folder", "another name owned by root",
+                 "lost+found readable and naming this database")
+        for case in cases:
+            with self.subTest(case):
+                self._fresh()
+                name = "x-hidden.localhost" if case.startswith("another name") else "lost+found"
+                path = os.path.join(self.sites_path, name)
+                if case == "lost+found a link to a folder":
+                    target = tempfile.mkdtemp(prefix="erp022-lf-")
+                    self.addCleanup(shutil.rmtree, target, True)
+                    os.symlink(target, path)
+                else:
+                    os.makedirs(path)
+                if case.endswith("naming this database"):
+                    _site_file(self.sites_path, name, json.dumps({"db_name": "db_new"}))
+                    with self._looked_at_as(name, uid=0, unreadable=False):
+                        message = self._refused()
+                    self.assertIn("'lost+found' is another site here", message)
+                    continue
+                with self._looked_at_as(name, uid=(os.getuid() or 1000) if "another user" in case else 0):
+                    message = self._refused()
+                self.assertIn(f"{name!r} in the sites folder is a site whose settings file cannot be read", message)
+
+    def test_a_link_to_this_sites_own_folder_is_no_other_site(self):
+        """A domain alias: compared by the resolved folder (device and inode), never by name."""
+        os.symlink(os.path.join(self.sites_path, NEW), os.path.join(self.sites_path, "www.new-alias.localhost"))
+        os.symlink(NEW, os.path.join(self.sites_path, "rel-alias.localhost"))  # a relative link resolves the same
+        self.assertEqual(self._rekey()["rekeyed"], ["DISCOUNT_BEFORE_VAT_SALES_INVOICE"])
+
+    def test_a_link_to_another_sites_folder_or_to_nothing_still_refuses(self):
+        for case in ("another site's folder", "nothing", "a copy of this site's folder"):
+            with self.subTest(case):
+                self._fresh()
+                link = os.path.join(self.sites_path, "e-alias.localhost")
+                if case == "another site's folder":  # kept outside, so only the link can name it
+                    other = tempfile.mkdtemp(prefix="erp022-other-")
+                    self.addCleanup(shutil.rmtree, other, True)
+                    _site_file(other, "a-live.localhost", json.dumps({"db_name": "db_new"}))
+                    os.symlink(os.path.join(other, "a-live.localhost"), link)
+                    expected = "is another site here"
+                elif case == "nothing":
+                    os.symlink(os.path.join(self.sites_path, "gone"), link)
+                    expected = "is a link to nothing"
+                else:  # same name of database, same text, another folder: told by the folder, not the content
+                    copy = tempfile.mkdtemp(prefix="erp022-copy-")
+                    self.addCleanup(shutil.rmtree, copy, True)
+                    shutil.copy(os.path.join(self.sites_path, NEW, "site_config.json"), copy)
+                    os.symlink(copy, link)
+                    expected = "is another site here"
+                self.assertIn(expected, self._refused())
+                self.assertIn("'e-alias.localhost'", self._refused_message)
+
+    def test_a_link_counts_as_an_alias_only_when_this_sites_own_folder_is_a_real_folder(self):
+        """With this site's folder itself a link, no other link is taken for an alias: both may point at a live
+        company's folder elsewhere."""
+        elsewhere = tempfile.mkdtemp(prefix="erp022-elsewhere-")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        shutil.move(os.path.join(self.sites_path, NEW), os.path.join(elsewhere, "company"))
+        os.symlink(os.path.join(elsewhere, "company"), os.path.join(self.sites_path, NEW))
+        os.symlink(os.path.join(elsewhere, "company"), os.path.join(self.sites_path, "a-live.localhost"))
+        self.assertIn("'a-live.localhost' is another site here", self._refused())
+
+    def test_an_old_site_id_that_links_to_this_sites_folder_still_refuses(self):
+        """Left as it was: requests under the old name may still read the old id's rows."""
+        os.symlink(os.path.join(self.sites_path, NEW), os.path.join(self.sites_path, OLD))
+        self.assertIn(f"{OLD!r} is still a site here", self._refused())
 
 
 if __name__ == "__main__":

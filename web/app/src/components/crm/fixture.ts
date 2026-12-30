@@ -1,6 +1,7 @@
 // WEB-031: synthetic CRM data shaped by the BPL-052 contract (contracts/blueprint-modules.md, module `crm`).
 // The module configuration mirrors contracts/examples/blueprint-modules-minimal.json (a test checks it).
 // Invented names, numbers and amounts; never real data. Amounts are decimal strings.
+import { reword } from '../../lib/reword';
 import { hiddenFields, type FieldSet } from '../../records/access';
 import type { ToolDef } from '../../records/types';
 
@@ -77,6 +78,38 @@ export const opportunities: readonly Opportunity[] = [
   { id: 'opp-5', title: 'Opening event catering', customer: 'Demo Stores', contact: 'Sample Planner', mobile: '+966 50 000 0205', value: '9000.00', stageId: 'won', activities: [] },
   { id: 'opp-6', title: 'Warehouse shelving', customer: 'Demo Logistics', contact: 'Sample Lead Hand', mobile: '+966 50 000 0206', value: '22000.00', stageId: 'lost', lostReasonId: 'price', activities: [] },
 ];
+
+/** The Arabic of the made-up names and notes above that are not Arabic already. */
+const ARABIC: Record<string, string> = {
+  'Sample Bakery Group': 'مجموعة مخابز المثال',
+  'Example Clinics': 'عيادات المثال',
+  'Demo Hotels Co': 'شركة الفنادق النموذجية',
+  'Example Foods': 'أغذية المثال',
+  'Sample Trading Co': 'الشركة النموذجية للتجارة',
+  'Demo Stores': 'المتاجر النموذجية',
+  'Demo Logistics': 'الشركة النموذجية للخدمات اللوجستية',
+  'Annual supply agreement': 'اتفاقية توريد سنوية',
+  'Cold room equipment': 'تجهيزات غرفة تبريد',
+  'Staff meal programme': 'وجبات الموظفين',
+  'Opening event catering': 'ضيافة حفل الافتتاح',
+  'Warehouse shelving': 'رفوف للمستودع',
+  'Sample Buyer': 'مسؤول مشتريات تجريبي',
+  'Sample Manager': 'مدير تجريبي',
+  'Sample Officer': 'موظف تجريبي',
+  'Sample Planner': 'منسّق تجريبي',
+  'Sample Lead Hand': 'مشرف تجريبي',
+  'Spring offer': 'عرض الربيع',
+  'Introduce the delivery service': 'التعريف بخدمة التوصيل',
+  'Send the product list': 'إرسال قائمة المنتجات',
+  'Visit the main branch': 'زيارة الفرع الرئيسي',
+  'Agree the delivery schedule': 'الاتفاق على مواعيد التسليم',
+  'Asked for payment in two parts': 'طلب السداد على دفعتين',
+  'Confirm the quotation arrived': 'التأكد من وصول عرض السعر',
+};
+const english = { leads, opportunities };
+const arabic = reword(english, ARABIC);
+/** The sample in the language of the page. */
+export const sampleFor = (locale: string): typeof english => (locale === 'ar' ? arabic : english);
 
 export const openStages = crm.stages.filter((s) => s.kind === 'open');
 export const inStage = (stageId: string, rows: readonly Opportunity[] = opportunities) => rows.filter((o) => o.stageId === stageId);

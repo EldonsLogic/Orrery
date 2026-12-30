@@ -4,8 +4,8 @@
 import { callerOf } from '../../lib/session';
 import { useSession } from '../shell/SessionProvider';
 import { Spinner } from '../../ui';
-import { useTranslations } from 'next-intl';
-import { hiddenFor, leads, maySee, opportunities } from './fixture';
+import { useLocale, useTranslations } from 'next-intl';
+import { hiddenFor, maySee, sampleFor } from './fixture';
 import { LeadList, LeadRecord, OpportunityRecord, Pipeline } from './CrmViews';
 
 export type CrmScreenProps = { view: 'pipeline' | 'leads' } | { view: 'lead' | 'opportunity'; id: string };
@@ -13,6 +13,7 @@ export type CrmScreenProps = { view: 'pipeline' | 'leads' } | { view: 'lead' | '
 export function CrmScreen(props: CrmScreenProps) {
   const { session } = useSession();
   const t = useTranslations('crm');
+  const { leads, opportunities } = sampleFor(useLocale());
   if (session.status !== 'ready') return <Spinner label={t('loading')} />;
   const { roleIds } = callerOf(session.claims);
   const allowed = maySee(roleIds);

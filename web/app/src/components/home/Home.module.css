@@ -17,6 +17,7 @@
 .hero {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
@@ -71,10 +72,12 @@
   font-size: var(--text-h1-fluid);
   line-height: var(--text-h1-line);
   font-weight: var(--text-h1-weight);
+  overflow-wrap: anywhere;
 }
 
 .ask {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1_5);
   max-inline-size: 48rem;
 }
@@ -229,6 +232,15 @@
 
   .tile {
     scroll-snap-align: start;
+  }
+}
+
+/* Under 20rem (the narrowest screen, or 400% zoom) there is no row: nothing has to be scrolled sideways (WCAG 1.4.10). */
+@container (max-width: 19.99rem) {
+  .tiles:not(.stacked) {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    overflow-x: visible;
   }
 }
 

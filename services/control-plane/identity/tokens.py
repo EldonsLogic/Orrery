@@ -132,6 +132,19 @@ def _registry():
 _register, _registered = _registry()
 
 
+def own_tenant(claims) -> Optional[str]:
+    """The company of claims that came from `decode`, also when they have expired; None for staff and for anything else.
+    The record of an act goes to this company: the one a call names is the caller's own text (Q-155)."""
+    return claims.tenant if _registered(claims) else None
+
+
+def log_place(claims, company: Optional[str]) -> Optional[str]:
+    """Whose log gets an act on a support visit to `company`: that company if one of our staff acts, so that it sees
+    every step of ours; the own company of a customer; None (the platform log) for claims `decode` did not make."""
+    staff = _registered(claims) and claims.realm is Realm.STAFF
+    return company if staff else own_tenant(claims)
+
+
 def check_live(claims, now: int) -> AccessClaims:
     """Verify-on-use: this exact object came from `decode`, unchanged, and is
     inside its time window."""

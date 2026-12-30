@@ -350,7 +350,7 @@ def test_token_carries_on_behalf_of_session_version():
 def test_suspend_then_restore_does_not_revive_token():
     w, grants = _world_svc()
     token, _ = _mint_svc(w, grants)
-    w.idn.suspend_membership("p-owner", "t-a")
+    w.repo.bump_membership_session("p-owner", "t-a", status=MembershipStatus.SUSPENDED)
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
     m = w.repo.get_membership("p-owner", "t-a")
     w.repo.put_membership(replace(m, status=MembershipStatus.ACTIVE))
@@ -360,7 +360,7 @@ def test_suspend_then_restore_does_not_revive_token():
 def test_remove_then_readd_does_not_revive_token():
     w, grants = _world_svc()
     token, _ = _mint_svc(w, grants)
-    w.idn.remove_membership("p-owner", "t-a")
+    w.repo.remove_membership_recording_version("p-owner", "t-a")
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
     w.repo.put_membership(Membership("p-owner", "t-a",
                                      session_version=w.idn.next_session_version("p-owner", "t-a")))
@@ -370,7 +370,7 @@ def test_remove_then_readd_does_not_revive_token():
 def test_tenant_suspend_then_reopen_does_not_revive_token():
     w, grants = _world_svc()
     token, _ = _mint_svc(w, grants)
-    w.idn.suspend_tenant("t-a")
+    w.suspend_tenant("t-a")
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-011"
     w.repo.put_tenant(TenantState("t-a"))
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
@@ -382,7 +382,7 @@ def test_revoked_sessions_end_token_and_block_remint_with_old_version():
     w, grants = _world_svc()
     old_sv = w.repo.get_membership("p-owner", "t-a").session_version
     token, _ = _mint_svc(w, grants)
-    w.idn.revoke_sessions("p-owner", "t-a", "logout")
+    w.idn.revoke_sessions(w.claims("p-owner"), "p-owner", "t-a", "logout")
     assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
     assert _code(lambda: _mint_svc(w, grants, sv=old_sv)) == "IDN-009"
 

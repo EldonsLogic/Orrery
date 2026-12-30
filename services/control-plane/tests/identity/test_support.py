@@ -43,7 +43,7 @@ def test_staff_self_approval_denied(w):
     w.repo.put_person(Person("p-s1", "s1", frozenset({Channel("email", "s1@example.test")}),
                              mfa_enrolled=True))
     w.repo.put_membership(w.repo.get_membership("p-owner", "t-a").__class__("p-s1", "t-a"))
-    w.resolver.roles[("t-a", "p-s1")] = (RoleInfo("owner", True, frozenset({"owner"})),)
+    w.resolver.roles[("t-a", "p-s1")] = (RoleInfo("owner", True, frozenset({"owner"}), "company"),)
     assert code(lambda: w.support.approve(w.claims("p-s1"), gid)) == "IDN-041"
 
 
@@ -55,8 +55,8 @@ def test_approver_must_be_owner_or_admin(w):
 
 def test_approver_of_other_tenant_denied(w):
     gid = request(w)
-    w.resolver.roles[("t-b", "p-acct")] = (RoleInfo("adm", True),)
-    assert code(lambda: w.support.approve(w.claims("p-acct", "t-b"), gid)) == "IDN-006"
+    w.resolver.roles[("t-b", "p-acct")] = (RoleInfo("adm", True, scope_type="company"),)
+    assert code(lambda: w.support.approve(w.claims("p-acct", "t-b"), gid)) == "IDN-042"
 
 
 def test_approval_needs_fresh_step_up(w):

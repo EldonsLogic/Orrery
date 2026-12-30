@@ -4,7 +4,7 @@
   align-items: center;
 }
 
-.select {
+select.select {
   appearance: none;
   padding-inline-end: calc(var(--space-1_5) + var(--icon-sm) + var(--space-0_5));
   text-overflow: ellipsis;

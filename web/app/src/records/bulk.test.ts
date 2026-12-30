@@ -159,11 +159,11 @@ describe('row validation', () => {
 
 describe('export model', () => {
   it('omits hidden fields and denies without a list tool', () => {
-    expect(buildExportModel(D, 'customer', rep, 'en', 'No.')!.headers).not.toContain('Credit limit');
-    const o = buildExportModel(D, 'customer', owner, 'en', 'No.')!;
+    expect(buildExportModel(D, 'customer', rep, 'en', 'No.', { yes: 'Yes', no: 'No' })!.headers).not.toContain('Credit limit');
+    const o = buildExportModel(D, 'customer', owner, 'en', 'No.', { yes: 'Yes', no: 'No' })!;
     expect(o.headers).toContain('Credit limit');
     expect(o.csv.split('\r\n')[1]).toContain('CUST-001');
-    expect(buildExportModel(D, 'customer', { roleIds: [] }, 'en', 'No.')).toBeNull();
+    expect(buildExportModel(D, 'customer', { roleIds: [] }, 'en', 'No.', { yes: 'Yes', no: 'No' })).toBeNull();
   });
 });
 

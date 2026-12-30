@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import unittest
 from unittest import mock
@@ -130,6 +131,32 @@ class FlushFloorTests(b4.Case):
         self.assertEqual((len(s._ledger.buffer), s.state), (1, "serving"))
         with self.reading(s, 16 * MIB):
             self.assertEqual(s.flush_batch(), 1)
+
+    def test_a_close_below_16_mib_retries_for_30_s_then_writes_the_records_late(self) -> None:
+        """A close while the TX9 floor refuses every flush: TX9 is tried again until the 30 s of 7.2 end (the test's
+        clock; nothing sleeps), then TX10 writes the records to the late file, which no floor guards; none is lost."""
+        s = self.start()
+        for audit_id in ("a1", "a2", "a3"):
+            self.assertIs(self.put(s, audit_id), True)
+        now, tries, flush = [5000.0], [], s.flush_batch
+
+        def tried():
+            tries.append(now[0])
+            return flush()
+
+        with self.reading(s, 16 * MIB - 1), mock.patch.object(buffer, "_monotonic", lambda: now[0]), \
+                mock.patch.object(buffer, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)), \
+                mock.patch.object(s, "flush_batch", tried):
+            s.close()
+        self.assertGreater(len(tries), 3)  # retried, the delay doubling up to 5 s
+        self.assertEqual((tries[0], max(tries) < 5030.0, now[0] >= 5030.0), (5000.0, True, True))
+        self.assertEqual(self.ids(), [])  # none reached the tenant file
+        late = sqlite3.connect(os.path.join(self.dir, constants.LATE_FILE_NAME))
+        self.addCleanup(late.close)
+        self.assertEqual(sorted(r[0] for r in late.execute("SELECT audit_id FROM late")), ["a1", "a2", "a3"])
+        events = [event for event, _ in s.pages]
+        self.assertIn("late_rows_written", events)
+        self.assertNotIn("buffered_records_lost", events)
 
 
 class CheckpointConformance:

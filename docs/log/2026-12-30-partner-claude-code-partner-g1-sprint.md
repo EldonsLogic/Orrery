@@ -231,6 +231,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - #1199 (CMP-046) is approved by Eldon's side at `0d01fb13` (6567196277), all required checks green; the merge waits for the partner's own answers to two cards. #1171 joined with main (`4758a6a1`), one line in INDEX.md.
 - 22:40Z PLT-028: the stop for an older copy of the audit file is built (Claude Opus 5.5; 1,104 tests of the package pass), commit and check follow. Asked of the partner: whether Q-629 goes to SEC-011 and Q-631 to PLT-032 (RULES 53, no plan edit before the answer), and Eldon's four strict cases (8235330844).
 - 22:45Z: coordinator 420 hands over to 421 at its size limit.
+- 22:37Z: coordinator 421 takes over (Claude Opus 5.6). #1191 pushed at 256f24451 (PLT-028, an older copy of the file stops the writer; author Claude Opus 5.5) with its new text; fix-check by Claude Sonnet 5.5 (effort high) runs.
+- 22:38Z: #1203 fix round 1 (ERP-008, db68e1080; both Mediums and five Lows of read 6567198899; author Claude Opus 5.5) goes up; fix-check round 2 of 2 by Claude Sonnet 5.5 (effort high) runs. The builder goes on with slice S2.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -76,6 +76,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:42Z SEC-024, #1184: first read and security read posted (6554039346, FIX FIRST: two High, twelve Medium, four Low, Claude Sonnet 5.5). Fix round 1 of 2 started (Claude Opus 5.5). The gap for the adapter contract (queued jobs, report mails and automatic repeats of a removed person) is handed to Eldon's side (8206427903).
 - 01:43Z CMP-046, #1182: fix round 1 of 2 pushed (6dfb6bb6: more answers count as VAT; a note of such a company stays as it was, because ADR-0178 says so, and is asked in Q-1030). Fix-check started (Claude Sonnet 5.5). The plain invoice page is being built on top of it (Claude Opus 5.5).
 - 01:43Z QA-014, #1058 (Eldon's side) is merged.
+- 01:44Z ERP-025, #1183: first read and security read posted (6554052712, FIX FIRST: one High, three Medium, five Low, Claude Sonnet 5.5: the locked-down worker can still change files, and the web worker's internal token can be read). Fix round 1 of 2 started (Claude Opus 5.5); it also closes the Low of #1177. The reader removed one unnamed Docker volume through a filter that was too wide (fairly sure its own test store; no container refers to it); the rules for all agents now say: remove only by exact name.
+- 01:46Z SEC-024, #1179: fix round 2 of 2 has ended (all three Mediums and six Lows closed in the text, four new rows: the store's administration and migration credentials, the drift check's identity, the backup key); it is being pushed, a fix-check by Claude Sonnet 5.5 follows.
+- 01:47Z PLT-028, #1178: the fix-check runs on; after it fix round 2 of 2 with the three points of Eldon's side (8206294982).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

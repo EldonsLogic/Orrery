@@ -17,9 +17,9 @@ from . import rows
 from .admission import ordinary_refusal
 from .signin import SIGNIN_SERVED_OVER, SIGNIN_UNRECORDED
 from .constants import (
-    FLUSH_BATCH_RECORDS, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS, FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES,
-    RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_FLOOR_SECONDS, SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING,
-    STATE_SERVING,
+    BODY_MAX_BYTES, FLUSH_BATCH_RECORDS, FLUSH_FLOOR_KEY, FLUSH_INTERVAL_SECONDS, FLUSH_RETRY_MAX_SECONDS,
+    FLUSH_RETRY_MIN_SECONDS, KEY_ID_MAX_BYTES, RECORD_UNITS, RECOVERY_SEQ_BOUND, SHUTDOWN_FLUSH_FLOOR_SECONDS,
+    SHUTDOWN_FLUSH_SECONDS, STATE_KEY_MISSING, STATE_SERVING, TOO_LARGE_PAGE_SECONDS,
 )
 from .errors import (AdmissionRefused, BodyTooLarge, RecordRefused, SpoolError, SpoolFull, SpoolNotServing,
                      short_error)
@@ -40,9 +40,13 @@ class BufferWrites:
         True: buffered. False: over a limit, or the file cannot append or is stopping; the record exists only as a
         count. A `tenant` caller then serves the request; a `preauth` caller answers 429 `rate_limited`. A sign-in
         goes through `record_signin` instead (4.6). Raises `SpoolNotServing` when the `tenant` file failed: the
-        instance is not ready and refuses everything (4.8). Raises `BodyTooLarge` for a body over 4,096 bytes (1)
-        and `RecordRefused` for fields that are not acceptable, an `audit_id` in use, or a security refusal, which
-        only TX12 may record (3, A11).
+        instance is not ready and refuses everything (4.8). Raises `RecordRefused` for fields that are not
+        acceptable, an `audit_id` in use, or a security refusal, which only TX12 may record (3, A11). A body over
+        4,096 bytes is never raised (Q-914 (b)): it is counted
+        (`body_too_large`), pages `ordinary_record_too_large` at most once a minute, and returns False, so a `tenant`
+        caller serves the request and a `preauth` caller answers 429 as for any refusal of path R (4.1; (P)); a sign-in
+        returns True. It is judged after the state, the id and the stopping check, so a failed `tenant` file still
+        raises `SpoolNotServing` and an id in use still raises `RecordRefused`.
 
         Every failure after the id checks is counted, raised or not. A security refusal is counted as path S, so it
         never reaches a tenant's aggregate (5.2 step 5).
@@ -54,7 +58,7 @@ class BufferWrites:
         """`buffer_record`, and `record_signin` with `signin`: inside the window a sign-in that the limits refuse is
         served and counted once as `preauth_unrecorded`, and its id is used (4.6)."""
         self._check_ids(audit_id, tenant_id)
-        ledger = self._ledger
+        ledger, too_large = self._ledger, False
         try:
             if not self._held_by_read(audit_id, tenant_id):  # a denial after `begin_read` keeps the request's id
                 self._check_issued(audit_id)  # Q-925 (a); counted below like every other failure after the id checks
@@ -63,11 +67,12 @@ class BufferWrites:
             spool_fields = self._spool_fields(
                 RECOVERY_SEQ_BOUND, "k" * KEY_ID_MAX_BYTES, "outcome", audit_id, tenant_id, "ordinary")
             self._encode(dict(record, **spool_fields))
+        except BodyTooLarge:  # Q-914 (b): served and counted below, after the state and id checks; never raised
+            too_large = True
         except Exception as exc:  # a write failure (1), but never a silent one
             path = "S" if rows.names_security_refusal(outcome) else "R"
-            reason = "body_too_large" if isinstance(exc, BodyTooLarge) else "record_refused"
             with ledger.mutex:
-                ledger.refused[(tenant_id, path, reason)] += 1
+                ledger.refused[(tenant_id, path, "record_refused")] += 1
             raise
         with ledger.mutex:
             window = self._signin_now()  # every `preauth` path R call moves the window (4.6); False in `tenant`
@@ -80,6 +85,8 @@ class BufferWrites:
                     raise RecordRefused(f"audit_id {audit_id!r} is already in use")
                 if self._stopping:  # set under this mutex before the last flush, so nothing is enqueued after it
                     reason = "stopping"
+                elif too_large:  # before the limits, so every such record pages
+                    reason = "body_too_large"
                 else:
                     reason = ordinary_refusal(self.stream, tenant_id, self._guard, ledger)
             else:
@@ -98,9 +105,26 @@ class BufferWrites:
                 ledger.refused[(tenant_id, "R", SIGNIN_UNRECORDED)] += 1
                 return True
             ledger.refused[(tenant_id, "R", reason)] += 1
+            if reason == "body_too_large" and signin:  # people can always sign in; the record is only counted
+                ledger.issued.discard(audit_id)
+        if reason == "body_too_large":
+            self._page_too_large()
+            return signin
         if reason == "not_serving" and self.stream == "tenant":
             raise SpoolNotServing(f"tenant spool is {state}")
         return False
+
+    def _page_too_large(self) -> None:
+        """Q-914 (b): a person is paged, at most once per file per minute (P), with no text of the request; every such
+        record is counted (`body_too_large`). The alert rule that wakes a person is the wiring's (README
+        condition 14)."""
+        now = _monotonic()
+        with self._ledger.mutex:
+            if self._too_large_paged_at is not None and now - self._too_large_paged_at < TOO_LARGE_PAGE_SECONDS:
+                return
+            self._too_large_paged_at = now
+        self._page("ordinary_record_too_large",
+                   f"{self.stream}: an ordinary record over {BODY_MAX_BYTES:,} bytes was not recorded, only counted")
 
     def _held_by_read(self, audit_id: str, tenant_id: str) -> bool:
         """A read that `begin_read` holds for this id and tenant (5.4); a fast check only, before any lock is taken."""
@@ -118,7 +142,9 @@ class BufferWrites:
 
         The batch is copied under the buffer mutex, which is free again during the inserts and the `COMMIT`, and leaves
         the buffer only after `COMMIT`; on any failure it stays where it was (5.4 L2). The 5.3 guard applies as a full
-        disk does (7.2). With nothing to flush, only the guard's reading is refreshed: path R never measures.
+        disk does (7.2), with TX9's own floor of 16 MiB (Q-915 (b)); `guard_refusal` and its pages keep following path
+        R's 64 MiB (README condition 10), so path R never refuses on the guard unsignalled while TX9 still flushes. With
+        nothing to flush, only the guard's reading is refreshed: path R never measures.
         """
         ledger = self._ledger
         duplicates: list[str] = []
@@ -127,7 +153,8 @@ class BufferWrites:
             with ledger.mutex:
                 batch = list(islice(ledger.buffer, FLUSH_BATCH_RECORDS))
             self._commit_carries = len(batch)  # #1114 F4: `_stop_writer` marks it if the file stops during COMMIT
-            reason = self.guard_refusal = self._guard.refusal(conn, "R")
+            self.guard_refusal = self._guard.refusal(conn, "R")  # the signal follows path R (condition 10)
+            reason = self._guard.refusal(conn, FLUSH_FLOOR_KEY)  # the same reading: measured at most once a second
             if reason is not None and batch:
                 raise SpoolFull(f"tx9: {reason}")
             written = []

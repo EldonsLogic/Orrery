@@ -22,7 +22,7 @@ import test_plt_028_audit_spool_slice2a as slice2a  # noqa: E402
 import test_plt_028_audit_spool_slice2b as slice2b  # noqa: E402
 
 from gateway.spool import (  # noqa: E402
-    AdmissionRefused, BodyTooLarge, RecordRefused, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing,
+    AdmissionRefused, RecordRefused, SpoolFailedClosed, SpoolFile, SpoolFull, SpoolNotServing,
 )
 from gateway.spool import admission, buffer  # noqa: E402
 from gateway.spool.ledger import FifoLock  # noqa: E402
@@ -198,9 +198,9 @@ class PathRTests(Case):
 
     def test_buffer_holds_1024_records_of_all_tenants(self) -> None:
         for s in (self.start(), self.preauth()):
-            for i in range(1_024):
-                self.assertIs(self.put(s, f"a{i}", f"t{i % 3}"), True)
-            self.assertEqual(s.buffered_units(), {"t0": 342, "t1": 341, "t2": 341})
+            for i in range(1_024):  # Q-913 (a): six tenants, so none passes its 204 places in `tenant`
+                self.assertIs(self.put(s, f"a{i}", f"t{i % 6}"), True)
+            self.assertEqual(s.buffered_units(), {"t0": 171, "t1": 171, "t2": 171, "t3": 171, "t4": 170, "t5": 170})
             self.counted(s, "buffer_full", "t9")
             self.assertEqual(s.flush_batch(), 256)
             self.assertIs(self.put(s, "again"), True)
@@ -345,12 +345,12 @@ class PathRTests(Case):
                 db = self.db.replace("tenant", s.stream)
                 self.assertEqual([self.body(i + 1, db)["idempotency_key"] for i in range(len(keys))],
                                  keys[:1] + ["-malformed-"] * 5)
-                with self.assertRaises(BodyTooLarge):
-                    s.buffer_record("big", "t1", {**fields, "route": "x" * 5_000}, DENIED)
+                # Q-914 (b): served and counted, never raised
+                self.assertIs(s.buffer_record("big", "t1", {**fields, "route": "x" * 5_000}, DENIED), False)
                 self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})
 
     def test_size_is_checked_for_the_widest_seq_and_key(self) -> None:
-        """Section 1: a body over 4,096 bytes is a write failure; every accepted one fits whatever `seq` it gets."""
+        """Section 1: a body over 4,096 bytes is never buffered; every accepted one fits whatever `seq` it gets."""
         s = self.start()
 
         def put(n: int) -> bool:
@@ -359,10 +359,9 @@ class PathRTests(Case):
         low, high = 1, 4_096
         while high - low > 1:
             mid = (low + high) // 2
-            try:
-                put(mid)
+            if put(mid):  # Q-914 (b): a record too large is counted and False, never raised
                 low = mid
-            except BodyTooLarge:
+            else:
                 high = mid
         s.flush_batch()
         longest = max(len(r["body"]) for r in self.rows("SELECT body FROM records"))
@@ -459,7 +458,7 @@ class FlushTests(Case):
             s._conn = real
             self.put(s, f"b{n}")
         s._guard._read_at = None
-        with mock.patch.object(admission, "_measure", return_value=(0, 64 * MIB - 1)):
+        with mock.patch.object(admission, "_measure", return_value=(0, 16 * MIB - 1)):  # Q-915 (b): TX9's own floor
             with self.assertRaises(SpoolFull):
                 s.flush_batch()
         s._guard._read_at = None
@@ -536,7 +535,7 @@ class FlusherTests(Case):
             self.assertTrue(waits.wait(WAIT))
             s._hook = lambda p: done.set() if p == "tx9.after_commit" else None
             for i in range(255):
-                self.put(s, f"a{i}")
+                self.put(s, f"a{i}", f"t{i % 2}")  # Q-913 (a): at most 204 places per tenant
             self.put(s, "a255")  # only this wakes the thread; 255 are too few (`test_what_ends_the_wait`)
             self.assertTrue(done.wait(WAIT))
         s.close()
@@ -546,7 +545,7 @@ class FlusherTests(Case):
         """4.1: every 200 ms; after a failure 0.1 s up to 5 s, woken early by nothing; then 200 ms again."""
         s = self.start()
         for i in range(256):
-            self.put(s, f"a{i}")
+            self.put(s, f"a{i}", f"t{i % 2}")  # Q-913 (a): at most 204 places per tenant
         waits = []
 
         def wait(delay: float, failing: bool) -> bool:
@@ -567,7 +566,7 @@ class FlusherTests(Case):
         """256 waiting records, not 255, and never during the backoff."""
         s = self.start()
         for i in range(255):
-            self.put(s, f"a{i}")
+            self.put(s, f"a{i}", f"t{i % 2}")  # Q-913 (a): at most 204 places per tenant
         with mock.patch.object(s._ledger.mutex, "wait_for") as wait_for:
             s._flusher_wait(0.4, True)
             s._flusher_wait(0.2, False)
@@ -675,7 +674,7 @@ def _child(directory: str, point: str) -> None:
         s.flush_batch()
         armed.append(1)
         for i in range(300):
-            s.buffer_record(f"b{i}", "t1", FIELDS, OK)
+            s.buffer_record(f"b{i}", f"t{i % 2}", FIELDS, OK)  # Q-913 (a): at most 204 places per tenant
         hook("enqueued")
         s.flush_batch()
 

@@ -125,6 +125,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 15:11Z: CMP-046, #1186: fix-check of round 1 by Claude Sonnet 5.5 high posted (6562258015): RULES 42 PASS, one Low and two Nits new. The required test job is red at 44557860 because the new test file is not wired into tests.yml, so the pull request was not named to Eldon's side; fix round 2 of 2 delegated to Claude Opus 5.5 high (the wiring and the three small points).
 - 15:11Z: SEC-024, #1181 (his plan row): short fix-check by Claude Sonnet 5.5 high posted at eb96487d (6562275478): PASS, no new finding. The first approval waits for the partner's card.
 - 15:25Z: CMP-046, #1186: fix round 2 of 2 pushed (b4554fcb, the test file is wired into the workflow, true words for the way out), last check by Claude Sonnet 5.5 high posted (6562443836): RULES 42 PASS, one Low open. It is named to Eldon's side once the eight required checks are green.
+- 15:30Z: PLT-028, #1180: last check by Claude Sonnet 5.5 high posted (6562478277): FIX FIRST, the Medium is smaller but not closed (a restore while the gateway is busy on a loaded machine: 10 of 288 unseen). The pull request text said 20 of 20: corrected. Both fix rounds are used, so the fix is only prepared (Claude Opus 5.5 high) and one more push is a new card for the partner.
+- 15:45Z: PLT-028: the last slices are open as three stacked pull requests on #1180: #1189 (A1, 3e064d56), #1190 (A2, 6c19771f), #1191 (B, 8ae283bc). First read of all three by Claude Sonnet 5.5 high is running. None merges before the founders' words its text names.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -250,6 +250,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 23:19Z: coordinator 423 took over from 422; #1202 (public link store, WEB-061) named by Eldon's side at e2834c44, round 2 started.
 - 23:28Z: WEB-061: round 2 and RULES 42 check of #1202 at e2834c44 by Claude Sonnet 5.5 posted (review 6567815830): PASS, the Medium is fixed (about 120 direct calls refused), 33 of 33 PostgreSQL tests pass, three Lows left. The yes to ADR-0190 is asked of the partner.
 - 23:34Z: ERP-008: first full read and RULES 42 read of #1207 at e87dce3d by Claude Sonnet 5.5 posted (review 6567858383): FIX FIRST, two Mediums (a failed cache clear after the commit can leave a new member enabled in the engine; one conflicted member refuses a whole call, the text said a pause is never blocked), five Lows. The coordinator checked both Mediums against the code. The fix starts when the S4 builder has ended, because both change the same two files.
+- 23:39Z: ERP-008: Eldon's side asked for changes on #1207 (review 6567903311): one Blocker, on the real engine every role write fails because the new read-back selects a column the engine does not have; `real-bench-tests` is red and is not a required check. Our own read missed it. Both reviews go into one fix (Claude Opus 5.5, started 23:43Z). Nothing of ERP-008 is merged while `real-bench-tests` is red.
+- 23:39Z: PLT-028: Eldon's side asked for changes on #1191 (review 6567899329; code and RULES 42 pass, one sentence and four texts) and said yes to Q-926 (6) on the general word of 2026-12-30, with two conditions (8238246499). Small fix started (Claude Opus 5.5).
+- 23:43Z: BPL-033: #1171 at 4758a6a1 has every required test green on the second run; it waits only for the partner's yes to ADR-0186 and contract 5.7.
+- 23:54Z: ERP-008: the required test job of #1203 was stopped at its 60 minute limit, with no failed test; started again. The merge waits for it.
+- 23:57Z: PLT-028: #1191 fix pushed (9fddf88c): a refused count sends `aggregates_failing`, four Lows and the nits as texts, the yes of Eldon's side to Q-926 (6) recorded with two open conditions; 1,108 PLT-028 tests pass at the builder's run. Head named to Eldon's side (#950 8238647634); our own check by Claude Sonnet 5.5 runs.
+- 23:59Z: the day ends in UTC; the log goes on in the file of 31 December.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

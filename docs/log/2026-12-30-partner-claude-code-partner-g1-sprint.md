@@ -154,6 +154,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 19:15Z the partner's answers are also on #1046 (8231861190) and #1053 (8231861201), for the pull requests whose texts Eldon's side writes: an admin too may start a role change, yes to the five member rules, AI requests from Egypt after our own checks, the legal risk accepted in writing, the two paid-answer cases stay.
 - 19:15Z #1171 at 573dbd6f: the new text is on the pull request; the join was read by Claude Sonnet 5.5 (review 6565194452), no finding. It is named to Eldon's side when its checks are green.
 - 19:16Z CMP-046: the builder (Claude Opus 5.5) has ended; its change closes the open small points of #1182 and #1186. The coordinator added the two wiring lines for the new real-bench class and corrected the ADR-0179 status words and one sentence of ADR-0183. Review: Claude Sonnet 5.5, started.
+- 19:20Z MERGED #1173 at 8190cd41 as e9a8477cd (PLT-028: both founders can release a damaged audit file; approved by both sides). Before it: today's join tested, 186 parts green in the copy without git, and the three script test files that are red in such a copy are green in a real checkout (464 passed).
+- 19:22Z opened #1193 (CMP-046, the open small points of the UAE plain invoice), head 85da12c1; full read and RULES 42 by Claude Sonnet 5.5 runs.
+- 19:21Z the ERP-025 builder (Claude Opus 5.5) has ended: two pull requests, not opened yet; statements stay refused. #1178 is joined with main and pushed once by a job when its tests are green.
+- 19:21Z coordinator 411 handed over to 412 (automatic start 278 of 325).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

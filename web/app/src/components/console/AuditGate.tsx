@@ -9,9 +9,10 @@ export function AuditGate({ state }: { state: Exclude<ViewAuditState, 'ok'> }) {
   const t = useTranslations('console.viewAudit');
   return state === 'failed' ? (
     <Alert tone="danger" title={t('failedTitle')}>
+      <span hidden data-page-state="error" />
       {t('failedBody')}
     </Alert>
   ) : (
-    <p role="status">{t('pending')}</p>
+    <p role="status" data-page-state="loading">{t('pending')}</p>
   );
 }

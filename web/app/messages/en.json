@@ -1583,6 +1583,7 @@
       "list": {
         "caption": "Component requests",
         "empty": "No component requests match this filter.",
+        "none": "There are no component requests yet. A request appears here when a customer needs something the library does not have.",
         "tenants": "Customers with evidence: {n}"
       },
       "detail": {

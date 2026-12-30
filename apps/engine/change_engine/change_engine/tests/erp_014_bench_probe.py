@@ -23,6 +23,7 @@ from change_engine.proofs.phase0_bench_proof import (  # noqa: E402
 
 KSA = {"company": "ERP14 Trading KSA", "abbr": "E14K", "country": "Saudi Arabia", "currency": "SAR", "vat": 15}
 UAE = {"company": "ERP14 Trading UAE", "abbr": "E14U", "country": "United Arab Emirates", "currency": "AED", "vat": 5}
+UAE_TRN = "100000000000003"  # synthetic, 15 digits as the AE pack's TRN pattern asks
 SERVICE_ITEMS = {"S": "E14-SVC-STD", "Z": "E14-SVC-ZERO", "E": "E14-SVC-EXEMPT"}
 STOCK_ITEM = "ITEM-001"
 
@@ -101,8 +102,21 @@ def _setup(fr):
         ctx[name] = {"templates": templates, "vat_account": vat_acc, "income_account": income, "inventory_account": inv, "opening_account": opening,
                      "customer": cust, "price_list": plist, "warehouse": _ensure_warehouse(fr, name, co["abbr"], "W1"),
                      "currency": co["currency"], "vat": co["vat"]}
+        if co is UAE:  # CMP-046 (ADR-0183 point 1): a UAE invoice posts only with these details
+            fr.db.set_value("Company", name, "tax_id", UAE_TRN)
+            ctx[name]["company_address"] = _address(fr, "ERP14 UAE Seller", "Company", name, is_your_company_address=1)
+            ctx[name]["customer_address"] = _address(fr, "ERP14 UAE Buyer", "Customer", cust)
     fr.db.commit()
     return ctx
+
+
+def _address(fr, title, link_doctype, link_name, **extra):
+    """A synthetic UAE address linked to one record; the existing one on a second run."""
+    found = fr.db.get_value("Address", {"address_title": title}, "name")
+    return found or fr.get_doc({
+        "doctype": "Address", "address_title": title, "address_type": "Billing", "address_line1": "Sheikh Zayed Road",
+        "city": "Dubai", "country": UAE["country"], "links": [{"link_doctype": link_doctype, "link_name": link_name}],
+        **extra}).insert(ignore_permissions=True).name
 
 
 def _invoice(fr, c, case, lines):
@@ -121,6 +135,8 @@ def _invoice(fr, c, case, lines):
         "custom_uae_reverse_charge": "No", "custom_uae_raised_by_buyer": "No",
         "custom_uae_agent_supply": "No", "custom_uae_implementing_state_supply": "No",
         "custom_uae_profit_margin_scheme": "No",  # ADR-0142 point 7
+        # ADR-0183 point 1: the company and customer addresses the UAE page prints (absent for the KSA company).
+        **{k: c[k] for k in ("company_address", "customer_address") if c.get(k)},
         **({"apply_discount_on": "Net Total", "additional_discount_percentage": pct} if pct else {}),
         "taxes": [{"charge_type": "On Net Total", "account_head": c["vat_account"], "rate": c["vat"],
                    "description": f"VAT {c['vat']}%"}],
@@ -172,6 +188,45 @@ def _run_cases(fr, ctx, cases):
     return out
 
 
+def _check_refused(fr, ctx):
+    """CMP-046 (ADR-0183 point 1): a UAE invoice to a customer with no address at all is refused at posting
+    with ``uae_buyer_details_missing``, stays a draft without a copy and writes no ledger line. On save the
+    engine fills a blank customer and company address from an address linked to the record, so only a
+    customer without any address keeps the case real; the company address is then filled from the UAE
+    company's own (checked here), so ``uae_supplier_details_missing`` must not come back (the offline tests
+    in test_cmp_046_party_facts.py cover that code). The probe never asserts: a breach stops it
+    (SystemExit), so the host test fails; the customer and the draft are rolled back."""
+    from change_engine.print_formats.document_labels import DOCUMENT_LABELS
+
+    u = ctx[UAE["company"]]
+    cust = fr.get_doc({"doctype": "Customer", "customer_name": "ERP14 UAE Customer Without Address",
+                       "customer_type": "Company", "customer_group": _leaf(fr, "Customer Group"),
+                       "territory": _leaf(fr, "Territory"), "default_currency": UAE["currency"]}).insert(
+                           ignore_permissions=True).name
+    c = {**{k: v for k, v in u.items() if k not in ("company_address", "customer_address")}, "customer": cust}
+    si = _invoice(fr, c, {"company": UAE["company"]}, [{"category": "S", "qty": "1", "rate": "100.00"}])
+    si.insert(ignore_permissions=True)
+    if si.get("customer_address") or si.get("company_address") != u["company_address"]:
+        fr.db.rollback()
+        raise SystemExit(f"CMP-046: the case is not real: customer address {si.get('customer_address')!r}, "
+                         f"company address {si.get('company_address')!r}")
+    try:
+        si.submit()
+    except fr.ValidationError as exc:
+        message = str(exc).replace("&#39;", "'").replace("&#x27;", "'").replace("&apos;", "'")
+    else:
+        fr.db.rollback()
+        raise SystemExit("CMP-046: a UAE invoice to a customer without an address was posted")
+    wrong = [code for code, wanted in (("uae_buyer_details_missing", True), ("uae_supplier_details_missing", False))
+             if (DOCUMENT_LABELS[code][1] in message) != wanted]
+    row = fr.db.get_value("Sales Invoice", si.name, ["docstatus", "custom_uae_party_facts"], as_dict=True)
+    ledger = {dt: fr.db.count(dt, {"voucher_no": si.name}) for dt in ("GL Entry", "Payment Ledger Entry")}
+    fr.db.rollback()
+    if wrong or int(row.docstatus) != 0 or row.custom_uae_party_facts or any(ledger.values()):
+        raise SystemExit(f"CMP-046: refusal without a customer address not as expected: wrong {wrong}, "
+                         f"{dict(row)}, ledger lines {ledger}")
+
+
 def _run_stock(fr, ctx, moves):
     """Golden path opening (100 at 10.00) then seeded receipts/issues on ITEM-001 in the KSA company."""
     c = ctx[KSA["company"]]
@@ -212,6 +267,7 @@ def main():
         ctx = _setup(fr)
         stock = _run_stock(fr, ctx, params["stock_moves"])
         invoices = _run_cases(fr, ctx, params["cases"])
+        _check_refused(fr, ctx)
         companies = [KSA["company"], UAE["company"]]
         gl = _sql_rows(fr, "select voucher_type, voucher_no, company, account, cast(debit as char) debit, "
                            "cast(credit as char) credit, is_cancelled from `tabGL Entry` where company in %s",

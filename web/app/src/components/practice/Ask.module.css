@@ -221,7 +221,8 @@
   line-height: var(--text-label-line);
 }
 
-.panel a {
+/* A link inside a message keeps the colour the message gives it. */
+:where(.panel) a {
   color: var(--color-primary);
 }
 

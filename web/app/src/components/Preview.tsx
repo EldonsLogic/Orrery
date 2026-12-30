@@ -256,7 +256,8 @@ export function Preview() {
   );
 
   return (
-    <main className={styles.page}>
+    // data-specimen: the spinners and busy buttons here are examples of themselves, not the page still loading (QA-014).
+    <main className={styles.page} data-specimen>
       <h1 className={styles.display}>{t('title')}</h1>
       <p>{t('intro')}</p>
 
@@ -314,6 +315,7 @@ export function Preview() {
 
       <section>
         <h2 className={styles.h2}>{t('digits.title')}</h2>
+        <div className={styles.tableWrap} role="region" aria-label={t('digits.title')} tabIndex={0}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -328,6 +330,7 @@ export function Preview() {
             {digitRow(t('digits.eastern'), 'arab')}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section>

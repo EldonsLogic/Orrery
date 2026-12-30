@@ -40,6 +40,10 @@ test('a page that is loading, signed out, or sent elsewhere is a finding', () =>
   assert.match(screenFindings({ ...good, path: '/demo/' }, { expectPath: '/practice/' })[0], /^redirected: asked for \/practice\//);
   assert.deepEqual(screenFindings({ ...good, path: '/practice/' }, { expectPath: '/practice/' }), []);
 });
+test('a page that does not show what its address asks for is a finding', () => {
+  assert.match(screenFindings({ ...good, shows: false }, { shows: 'form input' })[0], /^other content: .*form input/);
+  assert.deepEqual(screenFindings({ ...good, shows: true }, { shows: 'form input' }), []);
+});
 test('a page listed as not checked must still just show its error screen', () => {
   assert.deepEqual(notCheckedFindings(screenFindings({ ...good, screen: 'error' })), []);
   assert.match(notCheckedFindings([])[0], /shows content.*remove the entry/);

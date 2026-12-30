@@ -23,7 +23,7 @@ export default tseslint.config(
   },
   {
     // QA-014 browser pass: Node code, and functions (in-page.mjs) that are injected into the page.
-    files: ['scripts/a11y-browser/*.mjs'],
+    files: ['scripts/a11y-browser/*.mjs', 'scripts/a11y-*.test.mjs'],
     languageOptions: { globals: Object.fromEntries(['Buffer', 'URL', 'Request', 'Response', 'setTimeout', 'clearTimeout', 'window', 'document', 'history', 'location', 'getComputedStyle', 'Node', 'CSS', 'MutationObserver', 'addEventListener', 'innerHeight', 'requestAnimationFrame', 'localStorage', 'DataTransfer', 'File', 'Event'].map((name) => [name, 'readonly'])) },
   },
   {

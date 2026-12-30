@@ -77,6 +77,11 @@ describe('screens that stand in for a page (QA-014)', () => {
     expect(stateOf(<PracticeStates answer={{ kind: 'error' } as never} retry={reset} />)).toBe('error');
     expect(stateOf(<PracticeStates answer={{ kind: 'notApproved' }} retry={reset} />)).toBe('error');
     expect(stateOf(<PracticeState state={{ kind: 'notApproved' }} retry={reset} />)).toBe('error');
+    for (const again of [true, false]) {
+      const refused = { kind: 'refused' as const, message: { en: 'Not this plan.', ar: 'ليست هذه الخطة.' }, again };
+      expect(stateOf(<PracticeStates answer={refused} retry={reset} />)).toBe('error');
+      expect(stateOf(<PracticeState state={refused} retry={reset} />)).toBe('error');
+    }
     expect(stateOf(<PracticeState state={{ kind: 'loading' }} retry={reset} />)).toBe('loading');
     expect(stateOf(<PracticeState state={{ kind: 'error' } as never} retry={reset} />)).toBe('error');
   });

@@ -51,6 +51,24 @@ describe('the plan pages of the demo (WEB-029)', () => {
     expect(css).toMatch(/\.text \{[^}]*max-inline-size: var\(--measure\)/);
     expect(css).toMatch(/\.rows \{[^}]*background: var\(--color-surface\)/);
   });
+  it('where there is room, the search is one row whose boxes are level, also with a message under the name', () => {
+    const wide = css.match(/@container \(min-width: 42rem\) \{([\s\S]*?)\n\}/)![1]!;
+    expect(wide).toMatch(/\.search \{\s*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\) auto;\s*align-items: start;/);
+    // one line lower for the hint the name has not, two for the button, which has no label either
+    expect(wide).toMatch(/\.box \{\s*margin-block-start: calc\(var\(--text-small-line\) \+ var\(--space-unit\) \/ 2\);/);
+    expect(wide).toMatch(/\.send \{\s*margin-block-start: calc\(2 \* var\(--text-small-line\) \+ var\(--space-unit\)\);/);
+  });
+  it('the button for the next role is as wide as its words, and a value list has an edge', () => {
+    expect(css).toMatch(/\.again \{\s*align-self: flex-start;/);
+    expect(css).toMatch(/\.rows \{\s*border: var\(--hairline\);\s*border-radius: var\(--radius-md\);/);
+  });
+  it('a link inside a message of Ask and Payment reminders keeps the colour of the message', () => {
+    const ask = readFileSync(join(__dirname, '../components/practice/Ask.module.css'), 'utf8');
+    // As weak as an element rule, so that the rule of the message (ui/Alert.module.css, `.body a`) wins.
+    expect(ask).toMatch(/:where\(\.panel\) a \{\s*color: var\(--color-primary\);/);
+    expect(ask).not.toMatch(/^\.panel a\b/m);
+    expect(readFileSync(join(__dirname, '../ui/Alert.module.css'), 'utf8')).toMatch(/\.body a \{[^}]*color:/);
+  });
   it('has no shadow and no size or colour of its own', () => {
     expect(css).not.toContain('box-shadow');
     expect(css).not.toMatch(/font-size:(?!\s*var\()|line-height:(?!\s*var\()/);

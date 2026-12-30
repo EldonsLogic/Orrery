@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { launch, openPage, serve, staticHandler } from './cdp.mjs';
 import { axe, keyboard, openers, reflow, screen } from './checks.mjs';
 import { control } from './control.mjs';
-import { demoAnswers, RECORD_PAGES } from './demo-answers.mjs';
+import { demoAnswers, demoServer as serveDemo, RECORD_PAGES } from './demo-answers.mjs';
 import { dialog, FLOWS } from './flows.mjs';
 import { NOT_CHECKED, OPEN } from './open.mjs';
 import { part, runParts } from './parts.mjs';
@@ -76,17 +76,18 @@ const TARGETS = {
     const missing = own.filter((r) => !(r.demo ? demo : built).has(r.route)).map((r) => r.route);
     missingPages('app', pages, built.has('/404/') ? missing : [...missing, '/404/']);
     missingPages('the demo', demoPages, DEMO_FORMS.filter((path) => !existsSync(join(web, 'app/out-demo', path, 'index.html'))));
-    demoPages.push(...DEMO_FORMS, ...RECORD_PAGES.map((query) => `/records/${query}`));
+    demoPages.push(...DEMO_FORMS);
     const server = await serve(staticHandler(join(web, 'app/out')));
     // The demo pages ask the demo's server for what they show; demo-answers.mjs says what it would answer.
-    const demoFiles = staticHandler(join(web, 'app/out-demo'));
-    const answer = demoAnswers(join(web, 'app/src'));
-    const demoServer = await serve((path, request) => answer(path, request) ?? demoFiles(path));
+    const { handle, unanswered } = serveDemo(demoAnswers(join(web, 'app/src')), staticHandler(join(web, 'app/out-demo')));
+    const demoServer = await serve(handle);
     const visits = LOCALES.flatMap((locale) => {
       const app = { locale, storage: { 'platform.locale.v1': locale }, skipLink: true, phone: true };
+      const inDemo = { ...app, origin: demoServer.origin, demo: true, unanswered };
       return [
         ...pages.map((path) => ({ ...app, path, rail: RAIL_PAGES.includes(path) })),
-        ...demoPages.map((path) => ({ ...app, path: path === '/login/preview/' ? `${path}?tenant=sample-trading` : path, origin: demoServer.origin, demo: true })),
+        ...demoPages.map((path) => ({ ...inDemo, path: path === '/login/preview/' ? `${path}?tenant=sample-trading` : path })),
+        ...RECORD_PAGES.map(({ query, shows }) => ({ ...inDemo, path: `/records/${query}`, shows })),
         ...FLOWS.map((flow) => ({ ...app, path: flow.path, flow })),
       ];
     });
@@ -138,7 +139,7 @@ const TARGETS = {
 async function visit(browser, origin, v, undecided) {
   const found = [];
   let shown = true; // false once any load was not the page asked for, with its real content
-  const expect = { expectNotFound: /\/404\/$/.test(v.path), expectPath: v.submit ? undefined : new URL(v.path, origin).pathname };
+  const expect = { expectNotFound: /\/404\/$/.test(v.path), expectPath: v.submit ? undefined : new URL(v.path, origin).pathname, shows: v.shows };
   const on = async (viewport, scheme, label, checks) => {
     const page = await openPage(browser, { ...viewport, scheme, storage: v.storage });
     try {
@@ -156,6 +157,7 @@ async function visit(browser, origin, v, undecided) {
       found.push(...wrong.map((f) => `[${label}] ${f}`));
       for (const check of checks) found.push(...(await check(page)).map((f) => `[${label}] ${f}`));
       found.push(...page.thrown.map((error) => `[${label}] crashed: ${error}`));
+      found.push(...(v.unanswered?.() ?? []).map((f) => `[${label}] ${f}`));
     } finally {
       await page.close();
     }

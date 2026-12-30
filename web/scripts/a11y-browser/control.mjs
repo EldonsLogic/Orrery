@@ -45,6 +45,7 @@ export const NOT_A_PAGE = [
   ['did not load', page('<main><h1>Title</h1><div role="alert"><span hidden data-page-state="error"></span>It did not load.</div></main>'), /^error screen:/],
   ['signed out', marked('signed-out'), /^signed out:/],
   ['sent elsewhere', page('<main><p>another page</p></main>', 'history.replaceState(null, "", "/elsewhere")'), /^redirected:/],
+  ['deaf to its address', page('<main><h1>Overview</h1></main>'), /^other content:/, 'main form input'],
 ];
 
 const PAGES = {
@@ -68,6 +69,8 @@ const PAGES = {
   '/last-in-popup': page('<main><button aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute(\'aria-expanded\',\'true\'); const a = document.getElementById(\'in\'); a.hidden = false; a.focus()">opens</button><button id="in" hidden onblur="this.hidden = true; document.querySelector(\'[aria-haspopup]\').setAttribute(\'aria-expanded\',\'false\')">in the popup</button></main>'),
   // A select and a field that are on the screen but wholly behind a box at its foot.
   '/under-foot': page('<main><div style="position:absolute;top:520px"><select aria-label="covered select"><option>All</option></select> <input aria-label="covered field"></div><div style="position:fixed;inset:auto 0 0 0;height:160px;background:#fff">box</div></main>'),
+  // The skip link is the first stop and points at the main area, but using it moves nothing: the next stop is the menu.
+  '/skip-goes-nowhere': page('<header><a id="skip" href="#main">skip</a><a href="#x">menu</a></header><main id="main"><button>in the page</button></main>', 'skip.onclick = (event) => event.preventDefault();'),
   '/nothing-in-main': page('<header><a href="#main">skip</a><a href="#x">menu</a></header><main id="main" tabindex="-1"><p>No access.</p></main><a href="#y">footer</a>'),
 };
 
@@ -83,7 +86,7 @@ const WANTED = [
   [/only the mouse/, 'mouse-only control'],
   [/reach: Tab never reaches button "beyond"/, 'unreached control'],
   [/trap:/, 'keyboard trap'],
-  [/skip link/, 'skip link'],
+  [/skip link: the first Tab stop/, 'skip link'],
   [/Escape does not close/, 'dialog closing'],
   [/drops focus to the page/, 'focus dropped on leaving'],
   [/the page scrolls sideways/, 'reflow'],
@@ -127,11 +130,11 @@ export async function control(browser, axeSource) {
         await page.close();
       }
     }
-    for (const [i, [name, , says]] of NOT_A_PAGE.entries()) {
+    for (const [i, [name, , says, shows]] of NOT_A_PAGE.entries()) {
       const page = await openPage(browser, { width: 1280, height: 800, scheme: 'light' });
       try {
         await page.goto(`${server.origin}/not-a-page-${i}`);
-        const said = await screen(page, { expectPath: `/not-a-page-${i}` });
+        const said = await screen(page, { expectPath: `/not-a-page-${i}`, shows });
         if (!said.some((f) => says.test(f))) throw new Error(`Control failed: a page that is "${name}" counted as checked (${said.join('; ') || 'no finding'}).`);
       } finally {
         await page.close();
@@ -150,6 +153,7 @@ export async function control(browser, axeSource) {
     for (const [path, check, says] of [
       ['/drops-last', openers, [/drops focus to the page/]],
       ['/under-foot', (p) => keyboard(p, { skipLink: false }), [/focus obscured: select/, /focus obscured: input/]],
+      ['/skip-goes-nowhere', (p) => keyboard(p, { skipLink: true }), [/skip link: after using it, the next Tab stop is outside/]],
       ['/drops-on-open', openers, [/drops focus to the page/]],
       ['/last-in-popup', openers, []],
       ['/menu-last', openers, []],

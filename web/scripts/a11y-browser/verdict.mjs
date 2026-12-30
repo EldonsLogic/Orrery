@@ -4,13 +4,14 @@
  * A screen that was not the page asked for, with its real content, must never count as "0 findings": blank, not found,
  * crashed, loading, did not load, signed out, or somewhere else. `screen` is the state the page marked itself with.
  */
-export function screenFindings({ main, text, screen, path, thrown }, { expectNotFound = false, expectPath } = {}) {
+export function screenFindings({ main, text, screen, path, thrown, shows }, { expectNotFound = false, expectPath, shows: wanted } = {}) {
   const found = thrown.map((error) => `crashed: ${error}`);
   if (screen === 'error') found.push('error screen: it crashed or did not load, so the page was not checked');
   if (screen === 'loading') found.push('loading: it is still loading, so the page was not checked');
   if (screen === 'signed-out') found.push('signed out: it shows the signed-out screen, so the page was not checked');
   if (screen === 'not-found' && !expectNotFound) found.push('not found: it shows the "page not found" screen, so the page was not checked');
   if (expectPath && path && path !== expectPath) found.push(`redirected: asked for ${expectPath}, ended on ${path}`);
+  if (wanted && !shows) found.push(`other content: nothing here matches ${wanted}, so this is not what the address asks for`);
   if (!main) found.push('empty page: there is no main area');
   else if (!text) found.push('empty page: the main area has no text');
   return found;

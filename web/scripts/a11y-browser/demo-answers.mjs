@@ -3,8 +3,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** A list, a record, a form and a form with lines: the demo has one page for all of them, `/records/`, which reads its address. */
-export const RECORD_PAGES = ['?type=sales_order', '?type=sales_order&id=SO-0001', '?type=customer&id=new', '?type=sales_order&id=new'];
+/**
+ * A list, a record, a form and a form with lines: the demo has one page for all of them, `/records/`, which reads its address.
+ * `shows` is on that view only: without it the page did not read its address, and is not counted.
+ */
+export const RECORD_PAGES = [
+  { query: '?type=sales_order', shows: 'main table a[href="/records/?type=sales_order&id=SO-0001"]' },
+  { query: '?type=sales_order&id=SO-0001', shows: 'main:has(a[href="/records/?type=sales_order"]) a[href="/records/?type=customer&id=CUST-001"]' },
+  { query: '?type=customer&id=new', shows: 'main:has(a[href="/records/?type=customer"]) form input' },
+  { query: '?type=sales_order&id=new', shows: 'main:has(a[href="/records/?type=sales_order"]) form input' },
+];
 
 /** `answer(path, request)` is the server's answer, or undefined for a path that is no question to the server. */
 export function demoAnswers(src) {
@@ -33,7 +41,6 @@ export function demoAnswers(src) {
     '/v1/demo/reminders': sample('components/practice/ReminderCard.fixture.json').drafts,
     '/v1/demo/conversation': { turns: [], older: false, thread: null },
     '/v1/demo/next': { next: [] },
-    '/v1/demo/phone': { code: '000000', seconds: 30 },
     '/v1/discovery/draft': { status: 'draft', blueprint: sample('blueprint/fixture/blueprint.json'), ...lines },
   };
   const from = (request) => new URL(request.headers.get('referer') ?? request.url).pathname;
@@ -46,5 +53,18 @@ export function demoAnswers(src) {
       return Response.json({ status: 'review', view, ...lines });
     }
     return answers[path] && Response.json(answers[path]);
+  };
+}
+
+/** The demo as the pass serves it: its answers, else its files. A question that has no answer here is a finding of the page that asked. */
+export function demoServer(answer, files) {
+  const missed = [];
+  return {
+    handle: (path, request) => {
+      const said = answer(path, request);
+      if (!said && path.startsWith('/v1/')) missed.push(path);
+      return said ?? files(path);
+    },
+    unanswered: () => [...new Set(missed.splice(0))].map((path) => `no answer: the page asked for ${path}, which demo-answers.mjs does not have`),
   };
 }

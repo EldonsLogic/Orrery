@@ -96,7 +96,7 @@ export async function openers(page) {
   return found;
 }
 
-export async function screen(page, expect) {
+export async function screen(page, expect = {}) {
   await page.evaluate(INSTALL);
   // A slow machine can be quiet before the client has drawn the page: "empty" and "loading" are judged only after five more seconds.
   let seen = await page.evaluate('qa014.screen()');
@@ -105,7 +105,8 @@ export async function screen(page, expect) {
     await sleep(200);
     seen = await page.evaluate('qa014.screen()');
   }
-  return screenFindings({ ...seen, thrown: page.thrown }, expect);
+  const shows = expect.shows && (await page.evaluate(`Boolean(document.querySelector(${JSON.stringify(expect.shows)}))`));
+  return screenFindings({ ...seen, shows, thrown: page.thrown }, expect);
 }
 
 export async function reflow(page) {

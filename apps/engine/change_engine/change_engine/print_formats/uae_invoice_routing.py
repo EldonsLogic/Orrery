@@ -52,7 +52,9 @@ from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
 from .uae_invoice_facts import (
     BUYER_REGISTERED_FIELD,
     FLAG_FIELDS,
+    PLAIN_INVOICE_UNSUPPORTED,
     SUPPLY_DATE_FIELD,
+    carries_vat,
     print_blockers,
 )
 from .uae_tax_invoice import (
@@ -390,6 +392,11 @@ def render_uae_sales_invoice_html(
         raise UaeInvoiceNotPrintable(["uae_tax_invoice_not_released"])
     if stored_parties(doc) is None:  # posted before the copy existed: the UAE page is never read from the records
         raise UaeInvoiceNotPrintable([PARTIES_MISSING])
+    if not str(stored_parties(doc)[0].get("vat_number") or "").strip() and not carries_vat(doc):
+        # Card 32: a company without a TRN posted an invoice without VAT; it is not a tax invoice, and the
+        # plain invoice it needs is not built yet. The copy decides, so it stays so after a TRN is added.
+        # With VAT (a copy posting never writes) the TRN is refused below, as before.
+        raise UaeInvoiceNotPrintable([PLAIN_INVOICE_UNSUPPORTED])
     rates, account_code, vat_row = line_rates(doc, frappe_module)
     if rates is not None:
         payload = _uae_payload(doc, invoice, rates)

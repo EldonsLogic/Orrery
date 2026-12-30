@@ -325,6 +325,96 @@ def print_blockers(doc: Any) -> list[str]:
     return codes
 
 
+# Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
+# carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
+# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; the plain invoice it
+# needs is not built yet (``PLAIN_INVOICE_UNSUPPORTED``). To be confirmed by a UAE tax adviser before the
+# first real customer (UNVERIFIED reading).
+SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
+PLAIN_INVOICE_UNSUPPORTED = "uae_plain_invoice_unsupported"
+
+
+# Card 32: these answered ``Yes`` state a VAT treatment, so they carry VAT for a company without a TRN
+# (the builder's strict reading, #1182 review Low 3, not part of the card; Q-1031 asks the tax adviser).
+# The profit margin scheme is refused for every company (``PROFIT_MARGIN_UNSUPPORTED``).
+_VAT_ANSWERS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply")
+
+
+def _not_nil(value: Any) -> bool:
+    """A stated amount other than 0; an unreadable one counts as stated (``Decimal`` raises)."""
+    return value not in (None, "") and Decimal(str(value).strip()) != 0
+
+
+def carries_vat(doc: Any) -> bool:
+    """False only when nothing on the invoice states VAT, read strictly (card 32): no tax or charge row
+    at all (a freight row too, and a row of nothing), no total of taxes and charges, no tax refund to
+    tourists other than 0 (the engine's own ``tourist_tax_return``, which its UAE VAT return counts as
+    VAT), no key in any line's ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated
+    supply), no zero-rated or exempt mark and no VAT category on a line, and none of ``_VAT_ANSWERS``
+    answered ``Yes``. Anything that cannot be read carries VAT (fail closed). No amount is computed or
+    changed (ADR-0031)."""
+    return vat_mark(doc) is not None
+
+
+def _row_number(row: Any, position: int) -> int:
+    """The row's own number (the engine's ``idx``), else its place in the table, from 1."""
+    idx = _get_attr_or_key(row, "idx")
+    return idx if isinstance(idx, int) and not isinstance(idx, bool) and idx > 0 else position
+
+
+# The words of each mark ``vat_mark`` finds; the ones with a number name a row or a line.
+_MARK_KEYS = {"is_zero_rated": "uae_vat_mark_zero_rated", "is_exempt": "uae_vat_mark_exempt"}
+
+
+def vat_mark(doc: Any) -> tuple[str, int | str | None] | None:
+    """The first mark ``carries_vat`` finds, in its order, as ``(catalogue key, row or line number)``, or
+    ``(key, answer's field)`` for an answer, or ``(key, None)``; None when the invoice carries no VAT
+    (#1182 review Low 2). Something that cannot be read is a mark of its own (fail closed)."""
+    line = None
+    try:
+        for position, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
+            return "uae_vat_mark_tax_row", _row_number(row, position)
+        if _get_attr_or_key(doc, "taxes"):  # a value that is not a list of rows
+            return "uae_vat_mark_tax_row", None
+        if _not_nil(_get_attr_or_key(doc, "total_taxes_and_charges")):
+            return "uae_vat_mark_tax_total", None
+        if _not_nil(_get_attr_or_key(doc, "tourist_tax_return")):
+            return "uae_vat_mark_tourist_refund", None
+        for position, item in enumerate(_get_attr_or_key(doc, "items") or [], start=1):
+            line = _row_number(item, position)
+            if item_tax_map(_get_attr_or_key(item, "item_tax_rate")):
+                return "uae_vat_mark_line_rate", line
+            for mark in ("is_zero_rated", "is_exempt"):
+                if _ticked(_get_attr_or_key(item, mark)):
+                    return _MARK_KEYS[mark], line
+            if any(_raw(item, field) for field in ("custom_vat_category", "vat_category")):
+                return "uae_vat_mark_category", line
+        line = None
+    except Exception:
+        return ("uae_vat_mark_unreadable_line", line) if line is not None else ("uae_vat_mark_unreadable", None)
+    for answer in _VAT_ANSWERS:
+        if _raw(doc, FLAG_FIELDS[answer]) == "Yes":
+            return "uae_vat_mark_yes_to", FLAG_FIELDS[answer]
+    return None
+
+
+def vat_mark_words(doc: Any) -> str:
+    """The refusal's sentence naming the first VAT mark (``vat_mark``) in the catalogue's English words;
+    empty when there is none."""
+    from .document_labels import DOCUMENT_LABELS
+
+    found = vat_mark(doc)
+    if found is None:
+        return ""
+    key, where = found
+    text = DOCUMENT_LABELS[key][1]
+    if isinstance(where, int):
+        text += " " + str(where)
+    elif isinstance(where, str):
+        text += " " + DOCUMENT_LABELS[LABEL_KEYS[where]][1]
+    return DOCUMENT_LABELS["uae_vat_mark_found"][1] + " " + text + "."
+
+
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting). In the same
@@ -341,6 +431,11 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         parties: list[str] | None = party_facts.print_refusals(fm, doc)
     except Exception:  # never stops a save; posting checks again
         parties = None
+    try:  # card 32: it posts, and the UAE tax invoice page does not print it
+        if codes is not None and party_facts.plain_sale(fm, doc):
+            codes = [*codes, PLAIN_INVOICE_UNSUPPORTED]
+    except Exception:  # never stops a save; the print refuses
+        pass
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
@@ -655,6 +750,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
             elif code == CHARGE_EXCEEDS and accounts:
                 text += " " + ", ".join(accounts)
+            elif code == SUPPLIER_TRN_NEEDED and (mark := vat_mark_words(doc)):  # #1182 review Low 2
+                text += " " + mark
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
@@ -662,7 +759,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "PLAIN_INVOICE_UNSUPPORTED", "SUPPLIER_TRN_NEEDED",
+           "carries_vat", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
            "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",

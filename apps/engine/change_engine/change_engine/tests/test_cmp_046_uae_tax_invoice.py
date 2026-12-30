@@ -777,6 +777,7 @@ def _posted(**changes) -> SimpleNamespace:
     """A posted engine invoice of a UAE company that states every fact the layout needs."""
     fields = {
         "name": "SYNTH-AE-1", "docstatus": 1, "company": "Synthetic Co",
+        "company_tax_id": "100000000000003",  # the site's Company TRN, as a draft save fills it (#1182 review High)
         "company_address": "SELLER", "customer": "CUST", "customer_name": "Sample Buyer LLC",
         "customer_address": "BUYER", "tax_id": "100000000000099", "posting_date": "2026-12-10",
         "posting_time": "10:00:00", "currency": "AED", "net_total": 200.0,
@@ -902,7 +903,7 @@ class TestInstalledPrintRoutesAUaeCompany(unittest.TestCase):
             self._print(mode="tax_invoice_ae")
 
     def test_a_uae_company_is_never_taken_for_a_saudi_one(self):
-        doc, site = _posted(currency="SAR"), _Site(trn="310122393500003")
+        doc, site = _posted(currency="SAR", company_tax_id="310122393500003"), _Site(trn="310122393500003")
         self.assertEqual(sales_invoice_to_zatca_dict(doc, frappe_module=site)[1], "neutral")
         self.assertEqual(self._codes(doc, site), ("uae_tax_invoice_currency_unsupported",))
         # A company with no country keeps the Saudi rule it had.

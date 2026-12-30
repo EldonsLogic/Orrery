@@ -14,10 +14,10 @@ export const PURPOSES = Object.freeze({
   accept: { maxTtlSeconds: 14 * 24 * 3600 },
 });
 const CLOCK_SKEW = 60;
-const REF = /^[A-Za-z0-9_-]{8,64}$/;
-const KID = /^[A-Za-z0-9_-]{1,16}$/;
-const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
-const SECRET = /^[A-Za-z0-9_-]+$/;
+export const REF = /^[A-Za-z0-9_-]{8,64}$/;
+export const KID = /^[A-Za-z0-9_-]{1,16}$/;
+export const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
+export const SECRET = /^[A-Za-z0-9_-]+$/;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 /**
@@ -66,7 +66,7 @@ export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now
   return `${signed}.${b64(mac(set.secrets[set.active], signed))}`;
 }
 
-/** Returns { ok: true, ref, nonce, expiresAt } or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
+/** Returns { ok: true, ref, nonce, expiresAt, kid } (kid: the key that signed this link) or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
 export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()) {
   const bad = { ok: false, reason: 'invalid' };
   assertKeys(keys); // a misconfigured deployment throws (the handler answers 503); it is not "invalid link"
@@ -91,7 +91,7 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     const t = Math.floor(now() / 1000);
     if (p.i > t + CLOCK_SKEW) return bad;
     if (t >= p.e) return { ok: false, reason: 'expired' };
-    return { ok: true, ref: p.r, nonce: p.n, expiresAt: p.e };
+    return { ok: true, ref: p.r, nonce: p.n, expiresAt: p.e, kid };
   } catch {
     return bad;
   }
@@ -119,7 +119,7 @@ const revOk = (s) => {
   }
   return true;
 };
-const NONCE = /^[A-Za-z0-9_-]{12}$/;
+export const NONCE = /^[A-Za-z0-9_-]{12}$/;
 const confirmationInput = ({ ref, nonce, rev }) => {
   if (typeof ref !== 'string' || !REF.test(ref) || typeof nonce !== 'string' || !NONCE.test(nonce) || !isRevision(rev)) return null;
   return JSON.stringify(['seshna-accept-confirmation-v1', ref, nonce, rev]); // JSON array: no field can run into the next

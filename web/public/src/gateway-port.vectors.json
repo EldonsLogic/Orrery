@@ -1,0 +1,33 @@
+{
+  "note": "Synthetic. Rules: README, Gateway wire rules. Both sides test against this file.",
+  "secret": "gateway-port-test-vector-secret-not-a-real-key0",
+  "vectors": [
+    {
+      "method": "POST",
+      "path": "/public-links/v1/pay-start",
+      "time": "1893456000",
+      "request_id": "AAAAAAAAAAAAAAAAAAAAAA",
+      "body": "{\"ref\":\"ref_vector_0001\",\"nonce\":\"nonceAAAAAA1\"}",
+      "body_sha256": "29a8a6a9ad4f15ee4b2f2cf939ef43cee3310dadeaea81adc020f9513468bd9f",
+      "signature": "v1=32UsXgDVjx6tqOkPZqOEbPX4lEwE55mTn9960o_WW1A"
+    },
+    {
+      "method": "POST",
+      "path": "/public-links/v1/accept",
+      "time": "1893456001",
+      "request_id": "BBBBBBBBBBBBBBBBBBBBBA",
+      "body": "{\"ref\":\"ref_vector_0002\",\"nonce\":\"nonceBBBBBB2\",\"at\":\"2030-01-01T00:00:01.000Z\",\"doc_version\":\"نسخة \\\"7\\\" é 🙂\",\"locale\":\"ar\",\"link_kid\":\"a1\"}",
+      "body_sha256": "baab4ae628ccc26e67a4769fa9f7c41694a54b572087b06f6de4498d0ac5c17c",
+      "signature": "v1=Bd5KU1SpCarOqaacOFZV11dSrkau0e6lq4jMyfbnrlE"
+    },
+    {
+      "method": "POST",
+      "path": "/public-links/v1/storefront",
+      "time": "1893456002",
+      "request_id": "CCCCCCCCCCCCCCCCCCCCCA",
+      "body": "{\"slug\":\"synthetic-shop\"}",
+      "body_sha256": "750eea916eab0cc5a1ed6fc09c0652f8a7893c708452cf3ea1b8e0dca057c2e8",
+      "signature": "v1=zBu_bqWCoJ0UnHHH5KPtTkDQEL13ZpSMcjoA_5-5pxI"
+    }
+  ]
+}

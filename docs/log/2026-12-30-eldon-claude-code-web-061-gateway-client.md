@@ -1,0 +1,31 @@
+# Session log: web-061-gateway-client
+
+Date: 2026-12-30
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6 (writer W26, sub-agent of the coordinator)
+Plan IDs: WEB-061
+
+## Summary
+PR A of WEB-061: the public pages can call the gateway adapter through a signed client, and the wire rules are written down for the gateway side. The row stays open; production still answers 503.
+
+## Go-ahead for the whole piece
+The partner said yes on 2026-12-30 19:02Z (https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221): "Two pieces your side builds in our part of the code: "A": the link between the public web pages and our gateway (we review it as Tier 3) ... New files only, plus one step in the checks". PR A touches no file of the partner's lane; PR B and C will, under that answer.
+
+## Files touched
+- `web/public/src/gateway-port.mjs`: new client (`createGatewayPort`), the signature, and the switch by environment (`gatewayPortFromEnv`).
+- `web/public/src/gateway-port.test.mjs`, `gateway-port.vectors.json`: tests against a local gateway stand-in; signature vectors computed in Python.
+- `web/public/src/tokens.mjs`, `handler.mjs`: `verifyToken` returns the key id (`kid`) and the page passes it to `accept` (ADR-0119). Shared format rules and `readLimited` are exported, not copied.
+- `web/public/src/sharedstore.mjs`: `linkSecrets` exported, so a gateway secret that is also a link key is refused.
+- `web/public/api/index.mjs`, `src/preview.test.mjs`: the gateway port when all three variables are set; the preview adapter and its gate are unchanged.
+- `web/public/README.md`: "Gateway wire rules (WEB-061)".
+- `docs/PLAN.md`: WEB-061 `todo` to `doing` (the task-trail check asks for it).
+
+## Decisions
+- No ADR. Within the plan's design the wire rules add two things: an answer repeats the request id, so it cannot be taken for the answer to another call; and the gateway refuses a request id it has already seen.
+- A deploy that names the preview adapter never gets the gateway port, so a refused opt-in stays a 503.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+WEB-061 PR B (store, tenants, replay, audit in `services/gateway/public_links/`), then PR C (request handler, conformance run, row to `done`). Open: a gateway fault answers 503 without a log event on the page side.

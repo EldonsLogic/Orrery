@@ -59,7 +59,7 @@ export function restStore({ url, token, keySecret, fetch: send = globalThis.fetc
 const failing = () => { const e = async () => { throw new Error('rate-limit store misconfigured'); }; return { hit: e, get: e }; };
 
 /** Every secret in the link key sets (WEB-056). Tolerates a missing or malformed value: the handler answers 503 for that itself. */
-const linkSecrets = (linkKeys) => Object.values(linkKeys ?? {}).flatMap((set) => Object.values(set?.secrets ?? {}));
+export const linkSecrets = (linkKeys) => Object.values(linkKeys ?? {}).flatMap((set) => Object.values(set?.secrets ?? {}));
 
 /** PUBLIC_RATE_LIMIT_STORE_URL, PUBLIC_RATE_LIMIT_STORE_TOKEN, PUBLIC_RATE_LIMIT_KEY_SECRET. None set: null (the caller keeps the
  * per-instance memory default). All valid: a shared store. Partly set or invalid, or a key secret that is also one of `linkKeys`'

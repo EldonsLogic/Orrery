@@ -166,6 +166,18 @@ def test_an_undo_that_does_not_mirror_the_modules_is_refused(name, edit):
     assert refused(art)
 
 
+@pytest.mark.parametrize("key", ["crm", "projects", "manufacturing", "marketing"])
+def test_the_undo_mirror_holds_for_each_module(key):
+    art = sample("configure")
+    for side in (art, art["inverse"]):
+        s = side["steps"][0]
+        s["subject"]["id"], s["pointer"] = key, f"/modules/{key}"
+        side["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
+    assert not refused(art)
+    art["inverse"]["steps"] = []
+    assert refused(art)
+
+
 # --- concept of a new entity (9.3)
 def test_a_new_entity_says_which_concepts_it_is_bound_to():
     art = sample(WITH_ENTITIES)

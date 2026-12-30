@@ -48,8 +48,17 @@ First of three changes for BPL-061: the contract for module steps (compiled arti
 - `check_contracts.py`, `check_docs.py`, `check_repo_hygiene.py`, `scan_secrets.py`, `check_plan_independence.py`: OK.
 - Python 3.12 on the Mac, no Docker, no bench.
 
+## Fix round (2026-12-30 23:50, writer W28, claude-code / opus-5.6)
+Both reads of head 02fab33ed (6565895404 for the partner, 6566691356 for Eldon) said FIX FIRST. Main merged in twice.
+- One comparison of module nodes, without provenance (engine-adapter.md 9.4 item 8). `params.concepts` on the `entity.add` of a bound new entity, with a fourth sample. 5.6.6: what stops and what stays while a module is off, one owner for each rule; ADP-C-080 and ADP-C-081. Ledger rule said as far as it reaches.
+- Schema: the undo mirrors the forward part module by module; no secret, tenant id, login URL or very deep value in a module node; only a module step may point at or below `/modules`, in every version; `projects` that bills hours needs both flags; `capabilities` and the export say what is kept of a module.
+- ADR-0187: "no check gets looser" and the quoted words are gone; five open points with options, none decided; how it fits ADR-0186.
+- Found on the way: a mapping also may not name an entity that one of the two revisions lacks (`CMP-MAP-002`), so open point 1 also covers a module switched on with new entities. A first form of the depth rule ran a validator out of stack; it is written out level by level now, with a test.
+- Tests first: 43 contract tests and 5 others red, then green. Contracts 1,633; compiler, snapshots and adapter suite on the fake 1,050; adapter suite on both engine harnesses 394 and 394; the other blueprint suites without `factory_codegen` 6,245, and five files that do not load beside other directories in one run passed with their own directory; five engine files 309; operate sample readers 31. Each new schema rule removed once: a test notices each.
+- Python 3.15 on the Mac, no Docker, no bench. No sub-agents.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-BPL-061: ADR-0187 needs both founders. Then the second change (on and off in the compiler), which starts with the mapping question, and the third (changes, test adapter).
+BPL-061: ADR-0187 needs both founders. The second change (on and off in the compiler) needs an answer to its open point 1 first; then the third (changes, test adapter).

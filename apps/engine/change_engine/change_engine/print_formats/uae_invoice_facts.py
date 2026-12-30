@@ -284,12 +284,27 @@ def _before(doc: Any) -> Any:
     return doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
 
 
+# The answers whose suggestion is always ``No`` whatever the invoice says (``flag_defaults``).
+_ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_FIELDS["profit_margin_scheme"])
+
+
 def _keep_stored_source(doc: Any) -> None:
     """Every save that skips the defaults stores the record it found, never the one it carries; also
-    while another field is not installed yet (#1160 review M1)."""
-    if _has_field(doc, SOURCE_FIELD):
-        before = _before(doc)
-        _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
+    while another field is not installed yet (#1160 review M1). For the answers in ``_ALWAYS_NO`` it also keeps
+    a person's change, by the rule of ``_apply_defaults``. A record that cannot be read (``_sources``) and an
+    answer field not installed stay as stored."""
+    if not _has_field(doc, SOURCE_FIELD):
+        return
+    before = _before(doc)
+    raw = _raw(before, SOURCE_FIELD) if before is not None else ""
+    if raw:
+        source = _sources(before)
+        changed = [field for field in _ALWAYS_NO if source[field] == _CODE and _has_field(doc, field)
+                   and _raw(doc, field) != _raw(before, field)]
+        if changed:
+            source.update(dict.fromkeys(changed, _PERSON))
+            raw = "".join(source[field] for field in ANSWER_FIELDS)
+    _set(doc, SOURCE_FIELD, raw)
 
 
 def _ticked(value: Any) -> bool:
@@ -330,7 +345,10 @@ def print_blockers(doc: Any) -> list[str]:
 # warned of it under the plain invoice's heading (``_warn_if_unprintable``) and the page refuses it
 # (``uae_invoice_routing._plain_refusals``), so the two cannot drift apart. The draft of a note is not warned
 # (notes skip the draft checks for every company, as ``fill_defaults`` did before), nor of what only the
-# finished page shows (the tax invoice's title in a name or an item, amounts that do not agree). A warning, not a refusal at posting:
+# finished page shows (the tax invoice's title in a name or an item, totals that do not agree or are below zero, an
+# invoice discount or a share of it below zero, an invoice discount the lines and rows do not carry exactly). A
+# line's amount half a fils off, an exemption reason, a price or share with more than 2 decimals and a line below
+# zero are warned (PR 1186 review Low 2, PR 1193 review Low 3). A warning, not a refusal at posting:
 # whether posting should refuse such an invoice is a founders' question. A tax row (also one with VAT inside the
 # price) makes the invoice carry VAT, so it never reaches this list.
 _PLAIN_OF_TAX = {"uae_advance_allocated_unsupported": "uae_plain_invoice_advance_unsupported",
@@ -359,12 +377,85 @@ def _line_discount_too_large(item: Any) -> bool:
         return False
 
 
+def _line_amount_disagrees(item: Any) -> bool:
+    """The line's stored amount (``net_amount``, else ``amount``, as the converter sends it) is not quantity x price
+    less the line's share of an invoice discount, rounded to the fils half away from zero, as the page's amount check
+    rounds it (``document_reconciliation.check_amounts``). The engine can round half a fils the other way, for
+    2.5 x 33.33 = 83.325 (PR 1186 review Low 2); the page then refuses the line. Compared, never corrected (ADR-0031).
+    A share above the amount is ``_line_discount_too_large``; a missing or unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import _CTX, round_amount
+
+    stored = _get_attr_or_key(item, "net_amount")
+    stored = _get_attr_or_key(item, "amount") if stored is None else stored
+    if stored in (None, ""):
+        return False
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        share = _doc_num_to_dec(share, "distributed_discount_amount") if share not in (None, "") else Decimal(0)
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        expected = round_amount(_CTX.subtract(_CTX.multiply(qty, rate), share), 2)  # the page's 80 digits
+        return expected >= 0 and _doc_num_to_dec(stored, "item net_amount") != expected
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def _line_off_the_fils(item: Any) -> bool:
+    """The line's price, or its share of an invoice discount, has more than 2 decimals: the page prints neither
+    rounded and refuses the line (``check_amounts`` on the tax invoice's path, PR 1193 review Low 3). A quantity may
+    have more. An unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import decimals_of, on_grid
+
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        share = _doc_num_to_dec(share, "distributed_discount_amount") if share not in (None, "") else Decimal(0)
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return decimals_of(rate) > 2 or (share > 0 and not on_grid(share, 2))
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def _line_below_zero(item: Any) -> bool:
+    """Quantity x price is below zero once rounded to the fils, on a line without a share of an invoice discount
+    (one with a share is ``_line_discount_too_large``): the page refuses the line (``check_amounts``, PR 1193 review
+    Low 3). -1 x -5 is 5 and prints. An unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import _CTX, round_amount
+
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        if share not in (None, "") and _doc_num_to_dec(share, "distributed_discount_amount") != 0:
+            return False
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return round_amount(_CTX.multiply(qty, rate), 2) < 0
+    except (ValueError, ArithmeticError):
+        return False
+
+
+# The line fields the converter reads an exemption reason from (``bilingual_tax_invoice``, its line loop), in pairs:
+# it sends the first of a pair that is set, and the page refuses any value but None or "" (PR 1186 review Low 2,
+# PR 1193 review Low 3: so a 0 in the second field is refused, and a 0 in the first alone prints). The page shows
+# none. None of them is installed by this repository.
+_EXEMPTION_REASON_PAIRS = (("custom_exemption_reason_code", "exemption_reason_code"),
+                           ("custom_exemption_reason_text", "exemption_reason_text"))
+
+
+def _line_exemption_reason(item: Any) -> bool:
+    return any((_get_attr_or_key(item, first) or _get_attr_or_key(item, second)) not in (None, "")
+               for first, second in _EXEMPTION_REASON_PAIRS)
+
+
 def plain_blockers(doc: Any) -> list[str]:
     """Catalogue codes of what the plain invoice page refuses on the invoice's own fields (the list above),
     in the order the page names them. The same tests as the page's: the terms as the page reads them (an empty
     editor is no terms), the amendment reason, an item discount (``_has_item_discount``), a cash or non-trade
-    discount with an amount (the converter's test), a line whose discount share is above its amount, an
-    advance or several deliveries (``print_blockers``), and a rounded total. Also the profit margin scheme
+    discount with an amount (the converter's test), a line whose discount share is above its amount, a line whose
+    stored amount is not its quantity x price as the page rounds it, a price or a share with more than 2 decimals,
+    a line below zero, an exemption reason on a line, an advance or
+    several deliveries (``print_blockers``), and a rounded total. Also the profit margin scheme
     answered Yes, in its own words (posting refuses it for every company)."""
     from .uae_invoice_routing import _has_item_discount, _nonzero, _plain  # the router imports this module
 
@@ -387,6 +478,15 @@ def plain_blockers(doc: Any) -> list[str]:
         codes.append("uae_plain_invoice_cash_discount_unsupported")
     if any(_line_discount_too_large(item) for item in items):
         codes.append("uae_plain_invoice_line_discount_too_large")
+    fils = currency in ("", "AED")  # the fils of the AED; these three never name one line twice
+    if fils and any(_line_amount_disagrees(item) and not _line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_amount_disagrees")
+    if fils and not _is_note(doc) and any(_line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_decimals_unsupported")
+    if fils and not _is_note(doc) and any(_line_below_zero(item) and not _line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_below_zero")
+    if any(_line_exemption_reason(item) for item in items):
+        codes.append("uae_plain_invoice_exemption_reason_unsupported")
     codes += [_PLAIN_OF_TAX.get(code, code) for code in print_blockers(doc)]  # one added later stays refused
     if _nonzero(doc, "rounding_adjustment"):
         codes.append("uae_plain_invoice_rounded_total_unsupported")

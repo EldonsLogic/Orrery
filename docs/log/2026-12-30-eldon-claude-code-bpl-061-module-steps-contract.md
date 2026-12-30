@@ -49,7 +49,7 @@ First of three changes for BPL-061: the contract for module steps (compiled arti
 - Python 3.12 on the Mac, no Docker, no bench.
 
 ## Fix round (2026-12-30 23:50, writer W28, claude-code / opus-5.6)
-Both reads of head 02fab33ed (6565895404 for the partner, 6566691356 for Eldon) said FIX FIRST. Main merged in twice.
+Both reads of head 02fab33ed (6565895404 for the partner, 6566691356 for Eldon) said FIX FIRST. Main merged in three times, the last time just before the push; contracts, compiler and the three adapter runs were repeated on that tree.
 - One comparison of module nodes, without provenance (engine-adapter.md 9.4 item 8). `params.concepts` on the `entity.add` of a bound new entity, with a fourth sample. 5.6.6: what stops and what stays while a module is off, one owner for each rule; ADP-C-080 and ADP-C-081. Ledger rule said as far as it reaches.
 - Schema: the undo mirrors the forward part module by module; no secret, tenant id, login URL or very deep value in a module node; only a module step may point at or below `/modules`, in every version; `projects` that bills hours needs both flags; `capabilities` and the export say what is kept of a module.
 - ADR-0187: "no check gets looser" and the quoted words are gone; five open points with options, none decided; how it fits ADR-0186.

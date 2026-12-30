@@ -764,6 +764,14 @@ class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
             with self.subTest(sent=sent):
                 self.assertEqual(self._refused(_Invoice(**ANSWERED, company_tax_id=sent), _Engine()), _words(STALE))
 
+    def test_the_words_are_true_also_when_the_record_holds_no_number(self):  # #1182 review Nit
+        # The record has none and the invoice holds one: saving takes the blank, so the words never promise a number.
+        message = self._refused(_Invoice(**ANSWERED), _NoTrn())
+        self.assertEqual(message, _words(STALE))
+        self.assertIn("another number, or none", message)
+        self.assertIn("so that it takes what the record holds", message)
+        self.assertNotIn("takes that TRN", message)
+
     def test_a_first_number_added_while_drafts_wait(self):
         doc = _Invoice(**ANSWERED, company_tax_id="")
         self.assertEqual(self._refused(doc, _Engine()), _words(STALE))

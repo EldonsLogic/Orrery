@@ -207,6 +207,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:41Z CMP-046: Eldon's side approved #1193 at 0c607cdf (6566802742); Eldon is asked for the yes to the merge (8235531343).
 - 21:43Z Eldon answered six more questions by button (8235453173, 8235460977, 8235468657, 8235478461, 8235490963, 8235502020: Q-631, ADR-0185, ADR-0189, ADR-0190). Each needs the partner's yes too; the partner is asked with cards.
 - 21:47Z Handover from coordinator 417 to 418. Running: the fix-check of #1191 (Claude Sonnet 5.5). #1178, #1184 and #1193 wait only for Eldon's own yes.
+- 21:44Z Coordinator 418 (Claude Opus 5.6, effort xhigh) continues; 417 settled.
+- 21:50Z PLT-028: #1178 merged at 596cb80a as 932f5c07c, on Eldon's own yes by button (8235345560) and the approval of Eldon's side (6566690761). SEC-024: #1184 merged at 444e524b as 558347beb, same yes; ADR-0185 stays Proposed. CMP-046: #1193 merged at 0c607cdf as ca7403350, Eldon's own yes 8235554569. The join of all three with main was tested before: gateway, print, engine and docs steps green (two theme test files need a git checkout and were not run there).
+- 21:51Z PLT-028: fix-check of #1191 at f1ddf8d2 posted (Claude Sonnet 5.5, 6566911146): PASS, RULES 42 PASS; #1191 is named to Eldon's side when its checks are green. Q-915: the corrected question is with Eldon (8235770803).
+- 21:52Z GTM-015: read of #1192 posted (Claude Haiku 5.5, 6566914206): one Medium (a reporting rule without a source), four Lows.
+- 21:50Z CMP-046: Eldon's side asks for changes on #1199 (6566901240): conflict with main, two places of ADR-0188. The join is made; Claude Opus 5.5 prepares the texts and tests. The push waits for both founders' answers to 8234330179.
+- 21:50Z ERP-008: first build step started (the scope planner, Claude Opus 5.5, no live change). WEB-062: first read of #1201 started (Claude Sonnet 5.5).
+- 21:34Z to 21:44Z Eldon answered eleven more questions by button (8235330844 to 8235597248); each still needs the partner's yes where it says so.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

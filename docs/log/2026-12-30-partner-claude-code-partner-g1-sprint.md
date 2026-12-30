@@ -225,6 +225,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:13Z Checks posted: #1199 at 0d01fb138 by Claude Sonnet 5.5, PASS (6567099996); #1198 at 4da661264 by Claude Sonnet 5.5, PASS, no Medium open (6567081096); #1192 at 262725728 by Claude Haiku 5.5, PASS (6567102393). Approvals wait for the partner's answers.
 - 22:14Z Asked of the partner: the module switch rules of #1198 and their four open points; and, for the exact totals, that an old quote of 105.00 may be billed as 105.35.
 - 22:20Z Handover from coordinator 419 to 420. Running: ERP-008 S2 (Claude Opus 5.5), the reads of #1203 and #1201 (Claude Sonnet 5.5).
+- 22:16Z: coordinator 420 (Claude Opus 5.6, advisor Opus 5.5) takes over from 419 at its size limit. Eldon's side approved #1180, #1189 and #1190 at 22:13Z (6567105831, 6567106076, 6567106393).
+- 22:18Z PLT-028: Claude Opus 5.5 builds the two points of 8236289493 on #1191: an older copy of the audit file stops the writer (Eldon's own answer 8235330844, case D), and the PLT-028 row goes back to `doing` because Q-629 and Q-631 are not built. Then a check by Claude Sonnet 5.5.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

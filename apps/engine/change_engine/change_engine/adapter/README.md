@@ -514,8 +514,8 @@ because that folder is his lane.
 
 **An undo that leaves something behind may not say "done"** (contract 5.7 since 0.4.3, ADR-0186; both founders, comments
 8202827930 and 8202925967). Each apply of an artifact with an inverse keeps the record before it with its prepare intent
-(`configBefore`: every setting document and every element, without `_` keys, an element's `provenance` and the `i18n`
-glossary, which no step carries). A rollback, after its plan checks and before any write, runs the inverse on a copy of
+(`configBefore`: every setting document and every element, without an element's `provenance`, which no step carries;
+the glossary and `_` keys stay, as only a hand-made step changes them). A rollback, after its plan checks and before any write, runs the inverse on a copy of
 the record and compares the end with that record (`_undo_leaves`, `_left_behind`). What differs is refused: outcome
 `rejected`, `rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields` (an element added and still live,
 one gone, one changed; inside an entity the field or relation; at most 32) and their number in `details.actual`. Nothing is
@@ -523,11 +523,16 @@ written, the site stays on the change and open, and a person makes a new change 
 puts aside (`retained`) is not left behind. Order counts only for a field or option list the change moved with its own
 reorder (not a derived one) that the undo leaves as the change left it; a restored field at its former index is no
 leftover (#985 H2). Lists whose order gives no step (role permissions, relations, transitions and their guards,
-conditions, filters, an entity's components) are compared sorted by key. Limits: this compares the adapter's record, not a read of the engine (the engine checks above stay);
-an apply from before this rule kept no record, and then a forward step counts as left only when no inverse step names its
-pointer, so a wrong undo step at the right pointer passes (and a split or detached step of a new entity, which this
-adapter does not plan yet, would count as left); an undo that puts a
-moved list in a third order is not reported. A forward whose inverse can never run (a restore with another definition, a
+conditions, filters, an entity's components) are compared sorted by key. A row of the apply that does not read as
+written, a record of another shape, two records that differ, or a record kept only by an apply that did not finish, is
+refused the same way with every pointer the change touched (`_saved_baseline`, fix round 1 of #1188, Medium 1); the
+record of an apply already marked undone still decides when no other is left (the mark is written just before the
+rollback's last write of the site). Limits: this compares the adapter's record, not a read of the engine (the engine
+checks above stay); an apply from before this rule kept no record (no row of it carries one; a row that is gone or lost
+its record reads the same), and then a forward step counts as left only when no inverse step names its pointer, so a
+wrong undo step at the right pointer passes (and a split or detached step of a new entity, which this adapter does not
+plan yet, would count as left); an undo that puts a moved list in a third order (neither as before nor as the change
+left it) is not reported; the record is kept per apply with an inverse, also after it is undone (size not measured). A forward whose inverse can never run (a restore with another definition, a
 reorder of other keys) still plans; its rollback refuses it before any write (`definition_conflict`). Refusing it at plan
 would turn about 30 existing tests red that apply such forwards on purpose to test the compensation, which picks each
 undo its own way and can still go back clean; that is left for the next part of BPL-033.

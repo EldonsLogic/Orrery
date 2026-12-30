@@ -31,7 +31,11 @@ sentence for it.
    Arabic) are ready as a patch and wait for Eldon's yes, because that folder is his lane; until then Studio shows its
    existing refusal ("The rollback was refused. Nothing was changed.").
 3. The engine adapter keeps its record from before each apply that has an inverse, with the apply's prepare intent. An
-   apply from before this rule kept none; for it a forward step counts as left when no inverse step names its pointer.
+   apply from before this rule kept none (no row of that apply carries one); for it a forward step counts as left when
+   no inverse step names its pointer. A row of the apply that does not read as written, a kept record of another shape,
+   two kept records that differ, or a record kept only by an apply that did not finish, refuses the rollback the same
+   way, with the pointers the change touched (fix round 1 of #1188, Medium 1). The record of an apply already marked
+   undone still decides when no other is left: the mark is written just before the rollback's last write of the site.
 
 ## Alternatives rejected
 - Run the rollback, then end `recovery_required` when something is left: the role would stay live and the site would be
@@ -49,11 +53,15 @@ sentence for it.
   back (`test_bpl_033_undo_says_so.py`, the BPL-033 test files and the conformance suite on all three harnesses).
 - The comparison is with the adapter's record, not a read of the engine. Order counts only for a field or option list
   the change moved with its own reorder (not a derived one) and the undo left as the change left it; an undo that puts
-  such a list in a third order is not reported. Lists whose order gives no step (role permissions, relations,
+  such a list in a third order (neither as before nor as the change left it) is not reported (contract 0.4.3 note). Lists whose order gives no step (role permissions, relations,
   transitions and guards, conditions, filters, components) are compared sorted by key.
 - Not held yet: the fake adapter in `services/blueprint` still answers `applied` here (read in its code), and no
   conformance item covers the rule. Until one is added, only the engine adapter's own tests hold it.
-- An apply from before this rule: a wrong undo step at the right pointer passes (no record to compare with).
+- An apply from before this rule: a wrong undo step at the right pointer passes (no record to compare with). A row
+  that is gone, or that has lost its record, cannot be told from such an apply and gets the same weaker check.
+- The record is a full copy of the settings and elements per apply with an inverse, kept after the apply is undone;
+  it is read only by the adapter and never returned. Its size grows with the site and the number of such applies
+  (not measured; Low 5 of review 6562231633).
 
 ## Open for a founder
 1. A field that the undo brings back at another position than it had (the change did not move it; the compiler gave no

@@ -3796,19 +3796,20 @@ class ChangeEngineAdapter:
     def _undo_baseline(cls, site: SiteRecord) -> dict[str, Any]:
         """BPL-033, both founders (comments 8202827930 and 8202925967): what the record holds before an apply, kept with
         its prepare intent for the rollback that undoes it. Each setting document, and each section's elements by id (a
-        list: a site may hold two of one id), without what no step carries: the keys the adapter keeps for itself (`_`),
-        an element's `provenance` and the `i18n` glossary (skipped by the compiler, contract 9.3)."""
+        list: a site may hold two of one id), without an element's `provenance`, which the compiler skips (contract 9.3)
+        so the record keeps an older one. The `i18n` glossary and keys that start with `_` stay: no compiled step carries
+        them and the adapter puts none on an element, so they differ only where a hand-made step changed them (fix round
+        1 of #1188, Low 1)."""
         cfg = site.config
         settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
         out: dict[str, Any] = {"settings": {n: copy.deepcopy(settings[n]) for n in SETTINGS if n in settings}}
-        if isinstance(out["settings"].get("i18n"), dict):
-            out["settings"]["i18n"].pop("glossary", None)
         for section in SECTION_OF.values():
             by_id: dict[str, list[Any]] = {}
             for e in cfg.get(section) or []:
-                if isinstance(e, dict) and isinstance(e.get("id"), str):
-                    kept = {k: v for k, v in e.items() if not k.startswith("_") and k != "provenance"}
-                    by_id.setdefault(e["id"], []).append(cls._unordered_lists(section, copy.deepcopy(kept)))
+                if isinstance(e, dict):  # an element without a string id (none expected) is counted under "", not skipped
+                    kept = {k: v for k, v in e.items() if k != "provenance"}
+                    eid = e["id"] if isinstance(e.get("id"), str) else ""
+                    by_id.setdefault(eid, []).append(cls._unordered_lists(section, copy.deepcopy(kept)))
             out[section] = by_id
         return out
 
@@ -3898,41 +3899,61 @@ class ChangeEngineAdapter:
                 left += subs
         return left
 
-    def _saved_baseline(self, tenant_id: str, artifact_id: str) -> dict[str, Any] | None:
-        """The `_undo_baseline` the apply of this artifact kept, from its prepare intent (this tenant's only), when that
-        apply finished and is not undone. None when there is none (an apply from before this rule, or without an inverse),
-        when a row does not read as written, or when two such applies kept different ones (none expected)."""
-        found: list[Any] = []
+    # `_saved_baseline` when a row of the apply is there but does not read as written (fix round 1 of #1188, Medium 1)
+    _UNREADABLE: Any = object()
+
+    def _saved_baseline(self, tenant_id: str, artifact_id: str) -> Any:
+        """The `_undo_baseline` the apply of this artifact kept, from its prepare intent (this tenant's only). The finished
+        apply not yet undone decides; with none, a finished apply marked undone (the mark is written just before the
+        rollback's last write of the site, so a stop in between leaves the site on the change). None only when no row
+        carries a record: an apply from before this rule (contract 5.7, 0.4.3 note). `_UNREADABLE` (fix round 1 of #1188,
+        Medium 1) when a row does not parse or is no document, when a row carries a record but none is of a finished
+        apply, when two such records differ, or when the record is not of the shape `_undo_baseline` writes."""
+        live: list[Any] = []
+        spent: list[Any] = []
+        carried = False
         for _op, raw in self.store.prepare_intents(tenant_id, artifact_id):
             try:
                 payload = json.loads(raw)
             except (TypeError, ValueError):
-                return None
+                return self._UNREADABLE
             if not isinstance(payload, dict):
-                return None
-            if payload.get("finalized") is True and not payload.get("undone") and "configBefore" in payload:
-                found.append(payload["configBefore"])
-        if not found or any(b != found[0] for b in found):
-            return None
+                return self._UNREADABLE
+            if "configBefore" not in payload:
+                continue
+            carried = True
+            if payload.get("finalized") is True:
+                (spent if payload.get("undone") else live).append(payload["configBefore"])
+        found = live or spent
+        if not found:
+            return self._UNREADABLE if carried else None
+        if any(b != found[0] for b in found):
+            return self._UNREADABLE
         base = found[0]
         ok = isinstance(base, dict) and isinstance(base.get("settings"), dict) and all(
-            isinstance(base.get(s), dict) and all(isinstance(v, list) for v in base[s].values()) for s in SECTION_OF.values())
-        return base if ok else None
+            isinstance(base.get(s), dict) and all(isinstance(v, list) and all(isinstance(x, dict) for x in v)
+                                                  for v in base[s].values()) for s in SECTION_OF.values())
+        return base if ok else self._UNREADABLE
 
     def _undo_leaves(self, site: SiteRecord, forward: dict[str, Any], inverse: dict[str, Any]) -> list[str]:
         """What the stored inverse of `forward` would leave of it, before any write (contract 5.7, since 0.4.3): the
         inverse run on a copy of the record and the end compared with the record the forward's apply kept
         (`_saved_baseline`). An inverse step that cannot run on the copy gives its own pointer (the undo would stop
-        there; the rollback's own plan refuses that first, so this is a fail-closed backstop). An apply from before this rule kept nothing; then a forward step counts
-        as left when no inverse step names its pointer (a setting by pointer and property); a wrong undo step at the
-        right pointer is not caught then. This compares the adapter's record, not a read of the engine."""
+        there; the rollback's own plan refuses that first, so this is a fail-closed backstop). A kept record that does
+        not read as written: every pointer the forward touched (never empty), since none can be shown back. An apply from
+        before this rule kept nothing; then a forward step counts as left when no inverse step names its pointer (a
+        setting by pointer and property); a wrong undo step at the right pointer is not caught then. This compares the
+        adapter's record, not a read of the engine."""
         steps = inverse.get("steps") if isinstance(inverse.get("steps"), list) else []
         base = self._saved_baseline(site.tenant_id, forward["artifactId"])
-        if base is None:
-            def key(step: dict[str, Any]) -> tuple[str, Any]:
-                prop = (step.get("params") or {}).get("property") if step.get("kind") == "settings.set" else None
-                return step.get("pointer"), prop if isinstance(prop, str) else None
 
+        def key(step: dict[str, Any]) -> tuple[str, Any]:
+            prop = (step.get("params") or {}).get("property") if step.get("kind") == "settings.set" else None
+            return step.get("pointer"), prop if isinstance(prop, str) else None
+
+        if base is self._UNREADABLE:
+            return list(dict.fromkeys(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"]))) or ["/"]
+        if base is None:
             named = {key(s) for s in steps if isinstance(s, dict)}
             return list(dict.fromkeys(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"])
                                       if (ptr, prop) not in named))

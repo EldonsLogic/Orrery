@@ -52,6 +52,7 @@ An apply or rollback that dies, loses its lease, or cannot undo its own steps en
 
 ## Rollback
 Step 6 is undone by `UPDATE adapter_sites SET state = 'recovery_required' WHERE tenant_id = :t AND lock_id IS NULL;`. If step 7 fails again the site ends `recovery_required` again; start over at step 1 and do not retry blindly.
+Not a recovery case (BPL-033): a workflow, the approval flow of a record type, replaced by one of another id is refused at plan (`definition_conflict`) and takes two plans, the switch-off first; run them back to back while nobody enters documents of that type, since between them those documents need no approval (advice of Eldon's side in the #1171 review, not a founder's decision; a one-step swap is to be asked for before the first real customer).
 
 ## Who
 On-call engineer (partner lane) runs it; the other founder or a second engineer confirms step 4. Every use is logged in the incident record. An audited admin operation to replace the manual `UPDATE` would need a contract change (`contracts/` is Eldon's lane); it is not planned.

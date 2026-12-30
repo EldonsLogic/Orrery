@@ -119,6 +119,7 @@ Each is read by the same test from the code itself, not from a copy: a change in
 | `recovery.SEQ_LIMIT` | `9223372036854775808` | seq (exclusive) | `recovery.py`: an open row needs `1 <= seq < 2**63`; `RECOVERY_SEQ_BOUND` in `constants.py` is the largest value, `2**63 - 1` | only in code |
 | `TENANT_ID_PATTERN length` | `64` | characters | `constants.py`: the longest string the pattern fully matches (the test tries 64 and 65), not a number in the file | only in code |
 | `STAFF_SUBJECT_PATTERN length` | `128` | characters | `constants.py`: the longest string the pattern fully matches (the test tries 128 and 129); the pattern is the `staffSubject` one of `contracts/country-pack-common.schema.json` | only in code |
+| `security.peer_group prefix` | `64` | bits | `security.py`: an IPv6 peer is counted by its first 64 bits, so all addresses of one /64 are one source (the test measures it: it flips each of the 128 bits of an address and counts those that change the group, and the group's own `/64` must say the same); an IPv4-mapped address counts as its IPv4 address | 3 |
 
 Every row is read by the test; none is left that it cannot read. The widths of the hash and chain columns (`length(chain) = 32` and the like) are formats like `CHAIN_BYTES`, not limits.
 

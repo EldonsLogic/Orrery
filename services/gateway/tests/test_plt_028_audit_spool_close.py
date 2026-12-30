@@ -1,22 +1,29 @@
 """PLT-028: the tests of docs/specs/gateway-audit-spool.md section 8 that no other file of this row
 has, and the tables of today's default limits.
 
-Written here: GLB-T89 (the usage rows of `preauth` stay within 3 x (provisioned tenants + 2)), the two SIGKILL
-points of GLB-T66 that no other file kills at, DP0 (the start's TX0) and DP3 (TX3, a read outcome), and the part of
-GLB-T96 that no other test has (8,191 writes still commit when the ordinary band is full). GLB-T56, T60, T73, T77,
-T88, T90 and T95 are covered by tests of other files, named in the log of this pull request
-(docs/log/2026-12-29-partner-claude-code-plt-028-close.md). The last class compares the two tables of
-services/gateway/spool/README.md ("Defaults today" and "Limits outside constants.py") with the code, in both
-directions for the first (with constants.py); the second has one hand-written reader per row (values read from the
-code of other modules), so it finds a changed value and a missing row, not a new limit that has no row.
+Written here: GLB-T89 (the usage rows of `preauth` stay within 3 x (provisioned tenants + 2)); the SIGKILL points of
+GLB-T66 that no other file killed at: DP0 (the start's TX0), DP2 after the COMMIT (TX2), DP3 (TX3, a read outcome) and
+DP6 before the COMMIT (TX6); the spool's half of GLB-T92 (a failed or corrupt `tenant` file refuses every request, a
+store mismatch does not) and of GLB-T99 (each security code commits before it is sent, in both files, with the store
+up, down or in mismatch; with the key missing it is counted); and the part of GLB-T96 that no other test has (8,191
+writes still commit when ordinary records are at their limit). GLB-T56, T60, T73, T77, T88, T90 and T95 are covered by
+tests of other files, named in the log of this pull request (docs/log/2026-12-29-partner-claude-code-plt-028-close.md,
+with the rows it got wrong corrected in docs/log/2026-12-30-partner-claude-code-plt-028-close-fix2.md). The last
+classes compare the two tables of services/gateway/spool/README.md ("Defaults today" and "Limits outside
+constants.py") with the code: the first in both directions (with constants.py, for numbers, tuples, lists, sets and
+dicts of numbers); the second has one hand-written reader per row (values read from the code of other modules), so it
+finds a changed value and a missing row, not a new limit that has no row.
 """
 from __future__ import annotations
 
 import ast
+import ipaddress
+import json
 import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -24,9 +31,12 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_plt_028_audit_spool as base  # noqa: E402
 import test_plt_028_audit_spool_slice2b2 as outage  # noqa: E402
+import test_plt_028_audit_spool_slice2b4 as step4  # noqa: E402
 import test_plt_028_audit_spool_slice2b6c as step5  # noqa: E402
+import test_plt_028_audit_spool_slice6 as signin  # noqa: E402
 
-from gateway.spool import RecordRefused, SpoolFile, constants, file_guard, recovery, schema  # noqa: E402
+from gateway.spool import (  # noqa: E402
+    AdmissionRefused, RecordRefused, SpoolFile, SpoolNotServing, constants, file_guard, recovery, schema, security)
 
 FIELDS, TS, OK = base.INTENT_FIELDS, base.TS, {"status": 200}
 README = Path(__file__).resolve().parents[1] / "spool" / "README.md"
@@ -34,7 +44,8 @@ README = Path(__file__).resolve().parents[1] / "spool" / "README.md"
 
 def _child_main(directory: str, point: str) -> None:
     """Crash child (as `test_plt_028_audit_spool._child_main`): SIGKILL itself at `point`. `after_tx0`: the start has
-    committed TX0 and returned (TX0 has no hook after its COMMIT)."""
+    committed TX0 and returned (TX0 has no hook after its COMMIT). `tx2.*`: one intent, then its outcome. `tx6.*`:
+    the start itself, which closes the open rows the parent left."""
     def die() -> None:
         os.kill(os.getpid(), signal.SIGKILL)
         signal.pause()  # the signal may reach another thread first: this one must not go on
@@ -51,6 +62,9 @@ def _child_main(directory: str, point: str) -> None:
         die()
     if point.startswith("tx3"):
         s.write_read_outcome("r1", "t1", FIELDS, OK)
+    elif point.startswith("tx2"):
+        s.write_intent("c2", "t1", FIELDS)
+        s.write_outcome("c2", OK)
     sys.exit(3)  # the hook was not reached
 
 
@@ -93,6 +107,42 @@ class CrashTests(base.SpoolTestCase):
         self.assertEqual(record, {"seq": 1, "phase": "outcome", "audit_id": "r1", "tenant_id": "t1",
                                   "audit_class": "write_through"})
         self.assertEqual(self.rows("SELECT * FROM open_intents"), [])
+
+    def test_sigkill_at_dp2_after_the_commit_of_a_write_outcome(self) -> None:
+        """GLB-T66, DP2 (7.1), the side `test_crash_before_outcome_commit_recovered_as_unknown` (main) does not kill at:
+        a kill after the COMMIT of TX2 leaves the real outcome (status 200) and no open row, and the next start closes
+        nothing a second time. (The response may be lost; the outcome waits for the store, R3-1.)"""
+        self.crash_at("tx2.after_commit")
+        s = self.start()
+        self.assertTrue(s.ready, s.reason)
+        records = [(r["audit_id"], r["phase"], json.loads(r["body"]).get("status"))
+                   for r in self.rows("SELECT audit_id, phase, body FROM records ORDER BY seq")]
+        self.assertEqual(records, [("c2", "intent", None), ("c2", "outcome", 200)])  # not `unknown_after_restart`
+        self.assertEqual(self.rows("SELECT * FROM open_intents"), [])
+        s.close()
+        s = self.start()  # and a start after that finds nothing to close
+        self.assertEqual(len(self.rows("SELECT * FROM records")), 2)
+        self.assertEqual(self.rows("SELECT * FROM open_intents"), [])
+
+    def test_sigkill_at_dp6_before_the_commit_of_a_recovery_close(self) -> None:
+        """GLB-T66, DP6 (7.1), the side `test_crash_during_recovery_resumes_without_double_close` (main) does not kill
+        at: a kill before the COMMIT of the first TX6 leaves both rows open and no outcome; the next start closes each
+        once as `unknown_after_restart`, and a later start closes nothing again."""
+        s = self.start()
+        s.write_intent("a1", "t1", FIELDS)
+        s.write_intent("a2", "t1", FIELDS)
+        s.close()
+        self.crash_at("tx6.before_commit")
+        self.assertEqual(sorted(r["audit_id"] for r in self.rows("SELECT audit_id FROM open_intents")), ["a1", "a2"])
+        self.assertEqual(self.rows("SELECT * FROM records WHERE phase = 'outcome'"), [])
+        for run in range(2):  # the second start has nothing left to close
+            s = self.start()
+            self.assertTrue(s.ready, s.reason)
+            closed = [(r["audit_id"], json.loads(r["body"])["reason"])
+                      for r in self.rows("SELECT audit_id, body FROM records WHERE phase = 'outcome' ORDER BY seq")]
+            self.assertEqual(closed, [("a1", "unknown_after_restart"), ("a2", "unknown_after_restart")], run)
+            self.assertEqual(self.rows("SELECT * FROM open_intents"), [])
+            s.close()
 
 
 class PreauthUsageBoundTests(step5.Case):
@@ -148,23 +198,150 @@ class PreauthUsageBoundTests(step5.Case):
         self.assertEqual((self.rows("SELECT * FROM records"), self.usage()), ([], {}))
 
 
+def _rows(path: str, sql: str) -> list[tuple]:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+
+class LocalVolumeFailureTests(signin.Case):
+    """GLB-T92 (4.4, 7.3, 7.4, A2), the spool's half: a `tenant` file that is `failed_closed` or `corrupt`, with the
+    store up or down, is not `ready`, and every new request that reaches the spool (sign-in, read, ordinary,
+    write-through) is refused with `SpoolNotServing`, so no handler is called after it; a store mismatch does not do
+    this: the file
+    stays `ready` and sign-in and ordinary requests are served (T97 has the key case). Not shown here, and not a spool
+    duty: the wiring's refusal of requests that never reach the spool, such as an ordinary one of `preauth` (README
+    condition 7)."""
+
+    def clear(self) -> None:
+        for name in os.listdir(self.dir):
+            os.unlink(os.path.join(self.dir, name))
+
+    def damaged(self, how: str) -> None:
+        s = self.start()
+        s.write_intent("a1", "t1", FIELDS)
+        s.write_outcome("a1", OK)
+        s.close()
+        if how == "failed_closed":
+            self.raw().execute("UPDATE records SET chain = zeroblob(32)")
+            return
+        for name in os.listdir(self.dir):
+            if name.endswith(("-wal", "-shm")):
+                os.remove(os.path.join(self.dir, name))
+        with open(self.db, "r+b") as f:
+            f.write(b"not a sqlite file at all" * 4)
+
+    def test_a_failed_or_corrupt_tenant_file_refuses_every_request(self) -> None:
+        for how in ("failed_closed", "corrupt"):
+            for answers in (True, False):
+                with self.subTest(file=how, store="up" if answers else "down"):
+                    self.clear()
+                    self.damaged(how)
+                    tenant = self.start(store=step4.FakeAuditStore(down=not answers))
+                    p = self.preauth(tenant_file=tenant, store=step4.FakeAuditStore())
+                    self.assertEqual((tenant.state, tenant.ready), (how, False))
+                    calls = {
+                        "sign-in": lambda: self.signin(p),
+                        "read": lambda: tenant.begin_read("r1", "t1"),
+                        "read outcome": lambda: tenant.write_read_outcome("r2", "t1", FIELDS, OK),
+                        "ordinary": lambda: tenant.buffer_record("o1", "t1", signin.slice2a.ROUTE, {"status": 200}),
+                        "write-through": lambda: tenant.write_intent("w1", "t1", FIELDS),
+                    }
+                    for name, call in calls.items():
+                        with self.subTest(request=name), self.assertRaises(SpoolNotServing):
+                            call()
+                    self.assertEqual(self.counts(p)["instance_not_ready"], 1)  # the sign-in, counted
+                    tenant.close()
+                    p.close()
+
+    def test_a_store_mismatch_leaves_the_file_ready_and_serves_signin_and_ordinary_requests(self) -> None:
+        tenant = self.start(store=step4.FakeAuditStore(step4.at(0, step4.ZERO, 9, step4.OTHER)))
+        p = self.preauth(tenant_file=tenant, store=step4.FakeAuditStore())
+        self.assertEqual((tenant.state, tenant.ready, tenant.writes_ready, tenant.stop_reasons()),
+                         ("serving", True, False, ("store_mismatch",)))
+        self.assertIs(self.signin(p), True)  # a request after the mismatch is served
+        self.assertIs(tenant.buffer_record("o1", "t1", signin.slice2a.ROUTE, {"status": 200}), True)
+        with self.assertRaises(AdmissionRefused):  # only write-through stops (4.8)
+            tenant.write_intent("w1", "t1", FIELDS)
+        self.assertEqual(self.rows("SELECT * FROM open_intents"), [])
+
+
+class SecurityRefusalTests(step4.Case):
+    """GLB-T99 (3, 4.1, 4.6, 6.8), the spool's half: each code of `SECURITY_REFUSALS` commits one TX12 `security`
+    record before `send` is called, in the `tenant` file (verified caller) and in `preauth` (not verified), with the
+    store up, down or answering a mismatch; the other tenant a token or payload names is in `body` only; nothing is
+    buffered; with the key missing the refusal is sent with its own code and counted. Elsewhere: the SIGKILL before and
+    after the COMMIT is DP12 of `test_sigkill_around_tx12_and_tx4` (slice2b3); "never buffered" for each code is in
+    `test_records_that_tx9_could_not_write_are_refused_at_once` (slice2b2); their counts go to the platform
+    aggregate only, `test_one_aggregate_per_tenant_and_security_only_for_the_platform` (slice2b3); routing to the
+    platform stream is `test_security_and_platform_rows_never_go_to_a_tenant` (slice4), through the 7.4 drain only.
+    Not shown: routing in normal forwarding (PLT-032's); a cross-tenant refusal, because the spec names no code for
+    it yet (Q-911); the three codes of the set are tried
+    with `named_tenant_id` set, which is how a cross-tenant token or payload would be recorded."""
+
+    @staticmethod
+    def stores(stream: str) -> dict:
+        return {"up": step4.FakeAuditStore(), "down": step4.FakeAuditStore(down=True),
+                "mismatch": step4.FakeAuditStore(step4.at(0, step4.ZERO, 9, step4.OTHER, stream=stream))}
+
+    def test_each_code_commits_before_it_is_sent_in_either_file_whatever_the_store_says(self) -> None:
+        self.assertEqual(constants.SECURITY_REFUSALS, {"caller_mismatch", "tenant_in_payload", "region_policy_refused"})
+        for stream in ("tenant", "preauth"):
+            path = os.path.join(self.dir, f"spool-{stream}.db")
+            for kind, fake in self.stores(stream).items():
+                for code in sorted(constants.SECURITY_REFUSALS):
+                    with self.subTest(stream=stream, store=kind, code=code):
+                        self.clear()
+                        s = self.start(store=fake) if stream == "tenant" else self.preauth(store=fake)
+                        if kind == "mismatch":  # the refusal commits although write-through is stopped
+                            self.assertEqual((s.ready, s.writes_ready, s.stop_reasons()),
+                                             (True, False, ("store_mismatch",)))
+                        seen: list = []
+                        recorded = s.record_security_refusal(
+                            "a1", "t1", code, {"reason": "x", "named_tenant_id": "t2"},
+                            lambda c: seen.append((c, _rows(path, "SELECT count(*) FROM records")[0][0])),
+                            peer="10.0.0.1")
+                        self.assertEqual((recorded, seen), (True, [(code, 1)]))  # the row was there when it was sent
+                        ((phase, audit_class, tenant_id, body),) = _rows(
+                            path, "SELECT phase, audit_class, tenant_id, body FROM records")
+                        self.assertEqual((phase, audit_class, tenant_id), ("outcome", "security", "t1"))
+                        body = json.loads(body)
+                        self.assertEqual((body["error_code"], body["named_tenant_id"]), (code, "t2"))
+                        self.assertEqual(len(s._ledger.buffer), 0)  # never buffered
+                        self.assertEqual(s.refusal_counts(), {})
+                        s.close()
+
+    def test_with_the_key_missing_the_refusal_is_sent_with_its_own_code_and_counted(self) -> None:
+        self.start().close()
+        s = self.start(base.FakeKeys(unloadable=("k1",)))
+        sent: list = []
+        self.assertIs(s.record_security_refusal("a1", "t1", "caller_mismatch", {"token_id": "k"}, sent.append), False)
+        self.assertEqual((sent, s.refusal_counts()[("t1", "S", "key_missing")], len(s._ledger.buffer)),
+                         (["caller_mismatch"], 1, 0))
+        self.assertEqual(self.rows("SELECT * FROM records"), [])
+
+
 class OutageReserveTests(outage.Case):
     """GLB-T96, the part no other test has (5.1 worked example): with the store down nothing is pruned. The other
     cases of the example are in other files: A's last 6,553 and 2,047 writes (slice2b,
     `test_worked_example_last_writes_of_one_tenant`), the stops at 47,473 ordinary units and at A's 13,107 (slice2b2,
     `test_limits_at_each_boundary`), the 9,011 of a read on a write-through route (slice2b,
-    `test_write_intent_and_read_outcome_at_each_boundary`). Here: with the ordinary band full, write-through still
-    commits 8,191 writes (the first holds 3 units, a finished one 2; `R_wt` is 16,384) and no ordinary request
-    raises. The 16,380 units held before the last write are seeded, as in those tests."""
+    `test_write_intent_and_read_outcome_at_each_boundary`). Here: with ordinary records at their limit (47,473
+    units), write-through still commits 8,191 writes (the first holds 3 units, a finished one 2; `R_wt` is 16,384)
+    and no ordinary request raises. The 16,380 units held before the last write are seeded, as in those tests."""
 
-    def test_write_through_keeps_8191_writes_when_the_ordinary_band_is_full(self) -> None:
+    def test_write_through_keeps_8191_writes_when_ordinary_records_are_at_their_limit(self) -> None:
         s = self.start()
         # Two tenants hold 2 x 8,190 units, each under its share of 13,107; a third is the 8,191st writer.
         self.fill(s, ("*", "ordinary", 47_473), ("t1", "write_through", 8_190), ("t2", "write_through", 8_190),
                   ("*", "write_through", 16_380))
         self.counted(s, "file_limit")  # an ordinary request is served and counted, never raised (4.1)
         s.write_intent("last", "t3", FIELDS)
+        self.assertEqual(self.usage()[("t3", "write_through")], 3)  # an open write holds 3 units
         s.write_outcome("last", OK)
+        self.assertEqual(self.usage()[("t3", "write_through")], 2)  # a finished one holds 2
         self.refused(s, "W", "file_limit", lambda: s.write_intent("over", "t3", FIELDS), "t3")
         self.counted(s, "file_limit")
 
@@ -181,7 +358,7 @@ class DefaultsTableTests(unittest.TestCase):
             return False
         if isinstance(value, (int, float)):
             return True
-        if isinstance(value, tuple):
+        if isinstance(value, (tuple, list, set, frozenset)):  # a list or a set is a limit as well (review of #1172, L3)
             return bool(value) and all(DefaultsTableTests.numeric(v) for v in value)
         if isinstance(value, dict):
             return bool(value) and all(DefaultsTableTests.numeric(v) for v in value.values())
@@ -225,6 +402,36 @@ class DefaultsTableTests(unittest.TestCase):
         for key in ("busy_timeout", "journal_size_limit", "wal_autocheckpoint"):
             self.assertIn(f"PRAGMAS['{key}']", rows)
 
+    SPEC = README.parents[3] / "docs" / "specs" / "gateway-audit-spool.md"
+    UNITS = {"aggregates", "bytes", "bytes, by field", "bytes, by path", "characters", "HTTP status", "ids",
+             "ids per file", "ms", "ns", "pages", "records", "requests per tenant", "rows", "s", "seq", "sources",
+             "tries", "units", "version", "writes per instance"}
+    SUFFIX_UNITS = (("_BYTES", "bytes"), ("_SECONDS", "s"), ("_NS", "ns"), ("_MS", "ms"))
+
+    def test_units_and_spec_sections_are_real(self) -> None:
+        """The unit and section columns (review of #1172, nit): a unit is one the table knows, and agrees with the
+        suffix of its constant's name; a section is a numbered heading or numbered item (6.1 to 6.8) of the spec."""
+        text = README.read_text(encoding="utf-8").split("## Defaults today (all provisional)", 1)[1]
+        text = text.split("### Limits outside", 1)[0]
+        headings = set(re.findall(r"^(?:#{2,3} |)(\d+(?:\.\d+)?)[. ]", self.SPEC.read_text(encoding="utf-8"), re.M))
+        self.assertGreater(len(headings), 20)
+        seen = 0
+        for line in text.splitlines():
+            m = re.fullmatch(r"\| `([A-Z_]+(?:\['[a-z_]+'\])?)` \| `.+` \| ([^|]+) \| ([^|]+) \|", line)
+            if not m:
+                continue
+            seen += 1
+            name, unit, spec = m.group(1), m.group(2).strip(), m.group(3).strip()
+            with self.subTest(constant=name):
+                self.assertIn(unit, self.UNITS)
+                for suffix, expected in self.SUFFIX_UNITS:
+                    if name.endswith(suffix):
+                        self.assertTrue(unit == expected or unit.startswith(expected + ","), f"{name}: {unit}")
+                if spec != "only in code":
+                    for number in spec.split(", "):
+                        self.assertIn(number, headings)
+        self.assertGreater(seen, 60)
+
     def test_the_memory_limit_is_said_to_be_unset(self) -> None:
         text = README.read_text(encoding="utf-8")
         self.assertIn("The memory limit of the gateway is not set yet", text)
@@ -254,6 +461,17 @@ class OutsideConstantsTableTests(unittest.TestCase):
         assert len(limits) == 1, found  # the three checks must agree
         return limits.pop()
 
+    @staticmethod
+    def peer_group_bits() -> int:
+        """How many of the 128 bits of an IPv6 address change the group `peer_group` gives (measured, one bit at a
+        time); the group's own suffix must say the same."""
+        base = ipaddress.IPv6Address("2001:db8:1:2:3:4:5:6")
+        group = security.peer_group(str(base))
+        changed = sum(security.peer_group(str(ipaddress.IPv6Address(int(base) ^ (1 << bit)))) != group
+                      for bit in range(128))
+        assert group.endswith(f"/{changed}"), (group, changed)
+        return changed
+
     def readers(self) -> dict:
         return {
             "schema CHECK body": self.schema_body_limit,
@@ -262,6 +480,7 @@ class OutsideConstantsTableTests(unittest.TestCase):
             "recovery.SEQ_LIMIT": lambda: recovery.SEQ_LIMIT,
             "TENANT_ID_PATTERN length": lambda: self.longest_match(constants.TENANT_ID_PATTERN),
             "STAFF_SUBJECT_PATTERN length": lambda: self.longest_match(constants.STAFF_SUBJECT_PATTERN),
+            "security.peer_group prefix": self.peer_group_bits,
         }
 
     def table(self) -> dict[str, tuple[object, str]]:

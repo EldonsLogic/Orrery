@@ -20,7 +20,7 @@ _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "unsubscribe", "accept_document", "accept",
-             "storefront_of", "not_on_list")
+             "storefront_of", "refusal_of")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
 # or sequence of the schema (the check of budget_postgres.py). Rights in other schemas are not looked at.
@@ -72,7 +72,7 @@ class PostgresLinkStore:
         self._call("note_refusal", request_id, action, reason, ref)
 
     def pay_begin(self, request_id: str, ref: str, nonce: str) -> Mapping[str, Any]:
-        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`."""
+        """`status` (`begun` or a refusal of `_use`), `tenant_id`, `invoice_id`, `idempotency_key`, `asked_before`."""
         status, row = self._use("pay_begin", request_id, ref, nonce)
         return {**row, "status": status}
 
@@ -86,7 +86,7 @@ class PostgresLinkStore:
         return self._use("unsubscribe", request_id, ref, nonce)[0]
 
     def accept_document(self, request_id: str, ref: str) -> Mapping[str, Any]:
-        """`status` (`ok`, `unknown` or `no_link`), `title`, `version`."""
+        """`status` (`ok` or a refusal of `_use`), `title`, `version`."""
         status, row = self._use("accept_document", request_id, ref)
         return {**row, "status": status}
 
@@ -101,13 +101,12 @@ class PostgresLinkStore:
 
     def _use(self, function: str, request_id: str, ref: str, nonce: str | None = None,
              *args: Any) -> tuple[str, Mapping[str, Any]]:
-        """A call on a link: its status and its row. A refused link is `unknown`, `not_issued` (a number that was not
-        issued with this ref) or `no_link` (no such ref). Of the last two a person must hear; the page gets `unknown`
-        for all three."""
+        """A call on a link: its status and its row. A refused link is `not_issued`, `no_link`, `other_kind`, `removed`
+        (what they mean: `refusal_of` in 0003) or, for any other reason, `unknown`. The page gets `unknown` for all."""
         number = () if nonce is None else (_hash(nonce),)
         row = self._call(function, request_id, ref, *number, *args,
-                         columns="*, gateway_public.not_on_list($1, $2)")
-        return (row["not_on_list"] or "unknown") if row[0] == "unknown" else row[0], row
+                         columns="*, gateway_public.refusal_of($1, $2)")
+        return (row["refusal_of"] or "unknown") if row[0] == "unknown" else row[0], row
 
     def _call(self, function: str, *args: Any, columns: str = "*") -> Mapping[str, Any]:
         marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))

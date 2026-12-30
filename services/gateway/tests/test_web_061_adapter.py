@@ -36,7 +36,7 @@ class FakeStore:
         self.answers = {"claim_request": True, "note_refusal": None, "unsubscribe": "ok", "accept": "ok",
                         "accept_document": {"status": "ok", "title": "Terms", "version": "rev-1"}, "storefront": "ok",
                         "pay_begin": {"status": "begun", "tenant_id": "t_a", "invoice_id": "INV-1",
-                                      "idempotency_key": KEY}, "pay_finish": "ok", **answers}
+                                      "idempotency_key": KEY, "asked_before": False}, "pay_finish": "ok", **answers}
 
     def __getattr__(self, name):
         def call(*args, **kw):
@@ -137,27 +137,41 @@ class AdapterCase(unittest.TestCase):
         self.assertEqual(self.call("unsubscribe"), {"status": "unknown"})
         self.assertEqual(self.alerts, [("public_links_unsubscribe_unknown", REF)])
 
-    def test_a_ref_or_number_that_was_not_issued_reaches_a_person_and_the_page_gets_unknown(self):
+    def test_a_link_that_cannot_be_ours_reaches_a_person_and_the_page_gets_unknown(self):
         opt_out = ("public_links_unsubscribe_unknown", REF)
-        for status, event in (("not_issued", "public_links_number_not_issued"),
-                              ("no_link", "public_links_ref_not_issued")):
+        for status, event in (("not_issued", "public_links_number_not_issued"), ("no_link", "public_links_ref_not_issued"),
+                              ("other_kind", "public_links_other_kind")):
             for operation, answers, more in (("pay-start", {"pay_begin": {"status": status}}, []),
                                              ("pay-start", {"pay_finish": status}, []),
                                              ("unsubscribe", {"unsubscribe": status}, [opt_out]),
-                                             ("accept", {"accept": status}, [])):
+                                             ("accept", {"accept": status}, []),
+                                             ("accept-document", {"accept_document": {"status": status}}, [])):
+                if (operation, status) == ("accept-document", "not_issued"):
+                    continue  # it sends no number
                 with self.subTest(answers=answers):
                     self.make(FakeStore(**answers))
                     self.assertEqual(self.call(operation), {"status": "unknown"})
                     self.assertEqual(self.alerts, [(event, REF), *more])
-        self.make(FakeStore(accept_document={"status": "no_link"}))
-        self.assertEqual(self.call("accept-document"), {"status": "unknown"})
-        self.assertEqual(self.alerts, [("public_links_ref_not_issued", REF)])
-        for operation, answers in (("storefront", {"storefront": "not_issued"}),  # sends neither ref nor number
-                                   ("storefront", {"storefront": "no_link"}),  # and accept-document no number
-                                   ("accept-document", {"accept_document": {"status": "not_issued"}})):
-            self.make(FakeStore(**answers))
-            with self.assertRaises(PublicLinksUnavailable):
-                self.call(operation)
+        for operation, answers in (("accept-document", {"accept_document": {"status": "not_issued"}}),
+                                   *(("storefront", {"storefront": status}) for status in (
+                                       "not_issued", "no_link", "other_kind", "removed"))):  # it sends no ref
+            with self.subTest(answers=answers):
+                self.make(FakeStore(**answers))
+                with self.assertRaises(PublicLinksUnavailable):
+                    self.call(operation)
+
+    def test_a_link_that_was_removed_gets_the_same_answer_and_a_log_line_and_no_alert(self):
+        logging.disable(logging.NOTSET)
+        for operation, answers in (("pay-start", {"pay_begin": {"status": "removed"}}), ("pay-start", {"pay_finish": "removed"}),
+                                   ("unsubscribe", {"unsubscribe": "removed"}), ("accept", {"accept": "removed"}),
+                                   ("accept-document", {"accept_document": {"status": "removed"}})):
+            with self.subTest(answers=answers):
+                self.make(FakeStore(**answers))
+                with self.assertLogs("gateway.public_links.adapter", "INFO") as log:
+                    self.assertEqual(self.call(operation), {"status": "unknown"})
+                self.assertEqual([(r.levelname, r.getMessage()) for r in log.records],
+                                 [("INFO", f"public link was removed: operation={operation} ref={REF}")])
+                self.assertEqual(self.alerts, [])
 
     def test_an_alert_that_cannot_be_raised_is_a_fault_and_stops_no_other_alert(self):
         tried = []
@@ -208,7 +222,9 @@ class AdapterCase(unittest.TestCase):
                     inside.set()
                     go.wait(10)
                 return super().checkout(**kw)
-        self.make(payments=Slow(), most_waiting=1)
+        store = FakeStore()
+        store.answers["pay_begin"]["asked_before"] = True
+        self.make(store, Slow(), most_waiting=1)
         with ThreadPoolExecutor(1) as pool:
             first = pool.submit(self.call, "pay-start")
             try:
@@ -216,6 +232,7 @@ class AdapterCase(unittest.TestCase):
                 with self.assertRaises(PublicLinksUnavailable):
                     self.call("pay-start")
                 self.assertIn(("note_refusal", RID, "pay-start", "payments_unavailable", REF), self.store.calls)
+                self.assertEqual(self.alerts, [])  # payments was not asked, so the checkout is not known to be stuck
                 self.assertEqual(self.call("unsubscribe"), {"status": "ok"})
             finally:
                 go.set()
@@ -239,6 +256,45 @@ class AdapterCase(unittest.TestCase):
         with self.assertRaises(PublicLinksUnavailable):
             self.call("pay-start")
         self.assertNotIn("pay_finish", self.store.names())
+
+    def test_a_late_answer_for_another_company_or_invoice_still_raises_the_mismatch(self):
+        for answer in (paying(tenant_id="t_b"), paying(invoice_id="INV-2"), {"tenant_id": "t_a"}):
+            with self.subTest(answer=answer):
+                clock, slow = [0.0], FakePayments()
+                slow.checkout = lambda **kw: clock.__setitem__(0, 4.0) or answer
+                self.make(payments=slow, clock=lambda: clock[0])
+                with self.assertRaises(PublicLinksUnavailable):
+                    self.call("pay-start")
+                self.assertEqual(self.alerts, [("public_links_payments_mismatch", REF)])
+                self.assertEqual(self.store.calls[-1], ("note_refusal", RID, "pay-start", "payments_other_answer", REF))
+
+    def test_a_checkout_that_fails_again_reaches_a_person_and_a_first_failure_does_not(self):
+        begun = FakeStore().answers["pay_begin"]
+        for answer, note in ((TimeoutError(), "payments_unavailable"), (None, "payments_unavailable"),
+                             (paying(redirect_url="http://x"), "payments_bad_answer")):
+            for before in (False, True):
+                for down in (False, True):  # also when it cannot be written down
+                    with self.subTest(answer=answer, before=before, down=down):
+                        store = FakeStore(pay_begin={**begun, "asked_before": before},
+                                          note_refusal=PublicLinksUnavailable("down") if down else None)
+                        self.make(store)
+                        self.payments.answer = answer
+                        with self.assertRaises(PublicLinksUnavailable):
+                            self.call("pay-start")
+                        self.assertEqual(self.store.calls[-1], ("note_refusal", RID, "pay-start", note, REF))
+                        self.assertEqual(self.alerts, [("public_links_checkout_stuck", REF)] if before else [])
+
+    def test_an_ended_checkout_is_replaced_once_and_a_second_one_reaches_a_person(self):
+        self.make(FakeStore(pay_finish="expired"), FakePayments(Checkout("t_a", "INV-1", "ended")))
+        with self.assertRaises(PublicLinksUnavailable):
+            self.call("pay-start")
+        self.assertEqual(self.store.names().count("pay_begin"), 2)
+        self.assertEqual(self.alerts, [("public_links_checkout_stuck", REF)])
+        for state in ("paid", "pending", "ended"):  # the store never says `ok` for these
+            self.make(FakeStore(), FakePayments(paying(state=state)))
+            with self.assertRaises(PublicLinksUnavailable):
+                self.call("pay-start")
+            self.assertEqual(self.store.names().count("pay_begin"), 1)
 
     def test_paid_pending_and_a_link_withdrawn_meanwhile_give_no_address(self):
         for finish, state in (("used", "paid"), ("pending", "pending"), ("unknown", "open")):

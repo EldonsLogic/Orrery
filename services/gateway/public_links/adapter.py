@@ -1,15 +1,19 @@
 """One signed call of the public pages in, one answer out (WEB-061; wire rules in web/public/README.md).
 
-The caller (`route.py`) has already checked the signature and the time. Then, in this order: the request id (once), the shape of the
+The caller (`route.py`) has already checked the signature and the time. Then: the request id (once), the shape of the
 fields, the link. A field that does not belong is refused, a company field included: the company comes from the stored
 link and nowhere else. `unknown` means that the store looked and refuses the link; why stays in the audit row.
 
-Four things go to a person, each naming the ref:
-- `public_links_number_not_issued`: a signed link with a number the store never issued with that ref. A link key or the
-  gateway secret has leaked, or whoever signs links does not use the store's numbers.
-- `public_links_ref_not_issued`: the same for a ref the store never made, also when its document is only looked at.
+These go to a person, each naming the ref. The first three come from a signed link that cannot be ours: a link key or the
+gateway secret has leaked, or whoever signs links does not use what the store gave.
+- `public_links_number_not_issued`: a number the store never issued with that ref, also when the link has ended.
+- `public_links_ref_not_issued`: a ref the store never made, also when its document is only looked at.
+- `public_links_other_kind`: a ref of a link of another kind.
 - `public_links_unsubscribe_unknown`: the visitor saw "done" and no opt-out was stored.
 - `public_links_payments_mismatch`: the payments service answered for another company, invoice or checkout.
+- `public_links_checkout_stuck`: an invoice could not be paid at a second try either. Someone has to look at its checkout
+  in the payments service and end it there; the next click then opens a new one.
+A real link of a contact or company that was removed gets `unknown` and a log line, and no alert.
 """
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ import logging
 import re
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, NoReturn
 
 from .ports import Checkout, Payments
 from .store import PostgresLinkStore, PublicLinksUnavailable
@@ -67,7 +71,10 @@ _FIELDS: Mapping[str, Mapping[str, Callable[[Any], bool]]] = {
     "storefront": {"slug": _match(r"[a-z0-9-]{1,48}")},
 }
 OPERATIONS = tuple(_FIELDS)
-_NOT_ON_LIST = {"not_issued": "public_links_number_not_issued", "no_link": "public_links_ref_not_issued"}
+_ALERTS = {"not_issued": "public_links_number_not_issued", "no_link": "public_links_ref_not_issued",
+           "other_kind": "public_links_other_kind"}
+_REFUSED = ("unknown", "removed", *_ALERTS)
+_MISMATCH, _STUCK = "public_links_payments_mismatch", "public_links_checkout_stuck"
 _STATUSES = {"pay-start": ("ok", "used", "pending", "unknown"), "unsubscribe": ("ok", "used", "unknown"),
              "accept-document": ("ok", "unknown"), "accept": ("ok", "used", "unknown", "stale"),
              "storefront": ("ok", "unknown")}
@@ -117,63 +124,68 @@ class PublicLinks:
             answer = {"status": self._store.storefront(request_id, fields["slug"])}
             if answer["status"] == "ok":
                 answer["slug"] = fields["slug"]
-        events = []
-        if answer["status"] in _NOT_ON_LIST and ("nonce" if answer["status"] == "not_issued" else "ref") in fields:
-            events.append(_NOT_ON_LIST[answer["status"]])
+        status, events = answer["status"], []
+        if status in _REFUSED and ("nonce" if status == "not_issued" else "ref") in fields:
             answer["status"] = "unknown"
+            if status in _ALERTS:
+                events.append(_ALERTS[status])
+            if status == "removed":
+                _log.info("public link was removed: operation=%s ref=%s", operation, fields["ref"])
+            elif operation == "unsubscribe":
+                events.append("public_links_unsubscribe_unknown")
         if answer["status"] not in _STATUSES[operation]:
             raise PublicLinksUnavailable("the store gave an answer that makes no sense")
-        if operation == "unsubscribe" and answer["status"] == "unknown":
-            events.append("public_links_unsubscribe_unknown")
         self._raise_alerts(fields.get("ref"), *events)
         return answer
 
     def _pay_start(self, request_id: str, ref: str, nonce: str, end: float) -> dict[str, str]:
-        for _ in range(2):  # twice when the first checkout turns out to have expired
+        for _ in range(2):  # twice when the first checkout turns out to have expired or ended
             begun = self._store.pay_begin(request_id, ref, nonce)
-            if begun["status"] in ("unknown", *_NOT_ON_LIST):
+            if begun["status"] in _REFUSED:
                 return {"status": begun["status"]}
             left = end - self._clock() - self._store.timeout_s  # what the last store call may take is kept back
             if begun["status"] != "begun" or left <= 0:
                 raise PublicLinksUnavailable("no time left to ask for a checkout")
             tenant_id, invoice_id, key = begun["tenant_id"], begun["invoice_id"], str(begun["idempotency_key"])
-            got = None
-            if self._waiting.acquire(blocking=False):  # no transaction is open here
-                try:
-                    got = self._payments.checkout(tenant_id=tenant_id, invoice_id=invoice_id, idempotency_key=key,
-                                                  timeout_s=left)
-                except Exception as exc:
-                    _log.warning("payments service failed: %s", type(exc).__name__)
-                finally:
-                    self._waiting.release()
-            else:
+            if not self._waiting.acquire(blocking=False):  # not asked, so this says nothing about the checkout
                 _log.warning("payments service not asked: too many calls wait for it")
+                self._no_payment(request_id, ref, "payments_unavailable")
+            got = None
+            try:  # no transaction is open here
+                got = self._payments.checkout(tenant_id=tenant_id, invoice_id=invoice_id, idempotency_key=key,
+                                              timeout_s=left)
+            except Exception as exc:
+                _log.warning("payments service failed: %s", type(exc).__name__)
+            finally:
+                self._waiting.release()
+            # Whom the answer is for comes first: a late one for another company is still one.
+            if got is not None and (not isinstance(got, Checkout)
+                                    or (got.tenant_id, got.invoice_id) != (tenant_id, invoice_id)):
+                self._no_payment(request_id, ref, "payments_other_answer", _MISMATCH)
+            stuck = (_STUCK,) if begun["asked_before"] else ()
             if got is None or self._clock() > end - self._store.timeout_s:
-                self._store.note_refusal(request_id, "pay-start", "payments_unavailable", ref)
-                raise PublicLinksUnavailable("the payments service did not answer")
-            if not isinstance(got, Checkout) or (got.tenant_id, got.invoice_id) != (tenant_id, invoice_id):
-                self._other_answer(request_id, ref)
+                self._no_payment(request_id, ref, "payments_unavailable", *stuck)
             if not _well_formed(got):
-                self._store.note_refusal(request_id, "pay-start", "payments_bad_answer", ref)
-                raise PublicLinksUnavailable("the payments service gave an answer that makes no sense")
+                self._no_payment(request_id, ref, "payments_bad_answer", *stuck)
             status = self._store.pay_finish(request_id, ref, nonce, key, got.state, got.checkout_id,
                                             got.expires_at)
             if status == "mismatch":
-                self._other_answer(request_id, ref)
+                self._no_payment(request_id, ref, "payments_other_answer", _MISMATCH)
             if status == "ok" and got.state == "open":
                 return {"status": "ok", "redirect_url": got.redirect_url}
-            if status in ("used", "pending", "unknown", *_NOT_ON_LIST):
+            if status in ("used", "pending", *_REFUSED):
                 return {"status": status}
             if status != "expired":
-                break
+                raise PublicLinksUnavailable("the store gave an answer that makes no sense")
+        self._raise_alerts(ref, _STUCK)
         raise PublicLinksUnavailable("no checkout that can still be paid")
 
-    def _other_answer(self, request_id: str, ref: str) -> None:
+    def _no_payment(self, request_id: str, ref: str, reason: str, *events: str) -> NoReturn:
         try:
-            self._store.note_refusal(request_id, "pay-start", "payments_other_answer", ref)
+            self._store.note_refusal(request_id, "pay-start", reason, ref)
         finally:  # also when the store is down
-            self._raise_alerts(ref, "public_links_payments_mismatch")
-        raise PublicLinksUnavailable("the payments service answered for something else")
+            self._raise_alerts(ref, *events)
+        raise PublicLinksUnavailable(reason)
 
     def _raise_alerts(self, ref: str, *events: str) -> None:
         failed = False
@@ -188,7 +200,7 @@ class PublicLinks:
 
 
 def _well_formed(got: Checkout) -> bool:
-    if got.state in ("paid", "pending"):
+    if got.state in ("paid", "pending", "ended"):
         return True
     return (got.state == "open" and _match(r"[!-~]{1,128}")(got.checkout_id)
             and _match(r"https://[!-~]{1,2040}")(got.redirect_url)

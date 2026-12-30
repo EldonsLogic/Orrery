@@ -57,8 +57,19 @@ Both reads of head 02fab33ed (6565895404 for the partner, 6566691356 for Eldon) 
 - Tests first: 43 contract tests and 5 others red, then green. Contracts 1,633; compiler, snapshots and adapter suite on the fake 1,050; adapter suite on both engine harnesses 394 and 394; the other blueprint suites without `factory_codegen` 6,245, and five files that do not load beside other directories in one run passed with their own directory; five engine files 309; operate sample readers 31. Each new schema rule removed once: a test notices each.
 - Python 3.15 on the Mac, no Docker, no bench. No sub-agents.
 
+## Fix round 2 (2026-12-31 00:20, writer W33, claude-code / opus-5.6)
+The read of head 4da661264 for Eldon said FIX FIRST with two Mediums; the partner's re-read (22:10Z) had no Medium and three Lows.
+- M1, a failed run that switched `crm` and `marketing` off could not be undone: engine-adapter.md 9.4 item 8, "Undoes a failed run to its end". The refusals for a plan do not stop an undo step; the end state has to be the one from before the run.
+- M2, open point 1 (a) could not switch `crm` or `marketing` off: an entry may be missing on one side only when every concept it carries belongs to a module that this revision does not have. Found on the way: `manufacturing` has the same case (`bom` and the two subcontracting entries have no mapped field, so they also need a concept). The compiler cannot see an entry that comes back changed, so that is a duty of the adapter now.
+- Lows and Info: decision 11 and the contract name `projects` that bills hours; a concept on a custom record and entries posted before an undo are in the consequences; `params.concepts` is checked both ways. What is left is code of the next changes: the nodes of the undo in `art.check`, the docstring in `compiler/artifact.py`, and the `/modules` check in the engine adapter (partner's side).
+- Eldon's side of the five open points is in ADR-0187, taken by the coordinator on Eldon's general word of 2026-12-30 23:52; not read or answered one by one. The partner's yes is owed for points 2 to 5. The record stays Proposed.
+- Tests first: the undo and the comparison were written as the old text had them, and the new tests were red for exactly the two reported cases. The rules are code in `module_samples.py` for the next changes to take over. Every part of them removed once: a test notices each.
+- Security look at this diff: no code outside tests, no dependency, network, auth or tenancy code. The undo of a failed run only runs steps that were compared with the forward part before the first write, and it still has to end on the hash from before. The other clauses block more than before. The exception in M2 lets an entry go that the old text would have refused; the adapter then builds nothing new on that entity until the entry is back.
+- Not covered by an answer: whether a check for unfinished documents also stops the undo of a failed run (ADR-0187, open point 4).
+- Tests: contracts 1,633; compiler 609; adapter suite on the fake and the engine mapping tests 500. All passed. The engine harnesses, the other blueprint suites and the bench were not run again: no schema, sample, compiler or adapter file changed. Python 3.15 on the Mac, no Docker, no sub-agents.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-BPL-061: ADR-0187 needs both founders. The second change (on and off in the compiler) needs an answer to its open point 1 first; then the third (changes, test adapter).
+BPL-061: a re-read of this head by a different model, then both founders on ADR-0187 and the partner on its open points 2 to 5. The second change (on and off in the compiler) can build open point 1 as answered; then the third (changes, test adapter).

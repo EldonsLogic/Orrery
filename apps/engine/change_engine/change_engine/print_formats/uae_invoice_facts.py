@@ -325,6 +325,74 @@ def print_blockers(doc: Any) -> list[str]:
     return codes
 
 
+# PR 1186 review M1, M2: what the plain invoice page (``plain_invoice_ae``, card 32) refuses although posting allows
+# it, each in the plain page's own words, never the tax invoice's. One list: the draft of such an invoice is
+# warned of it under the plain invoice's heading (``_warn_if_unprintable``) and the page refuses it
+# (``uae_invoice_routing._plain_refusals``), so the two cannot drift apart. The draft of a note is not warned
+# (notes skip the draft checks for every company, as ``fill_defaults`` did before), nor of what only the
+# finished page shows (the tax invoice's title in a name or an item, amounts that do not agree). A warning, not a refusal at posting:
+# whether posting should refuse such an invoice is a founders' question. A tax row (also one with VAT inside the
+# price) makes the invoice carry VAT, so it never reaches this list.
+_PLAIN_OF_TAX = {"uae_advance_allocated_unsupported": "uae_plain_invoice_advance_unsupported",
+                 "uae_several_deliveries_unsupported": "uae_plain_invoice_deliveries_unsupported"}
+
+
+def _line_discount_too_large(item: Any) -> bool:
+    """The engine's share of an invoice discount on the line is above its quantity x price once rounded to
+    the fils, as the page's amount check rounds it (``document_reconciliation.check_amounts``, half away from
+    zero): 2.5 x 33.33 = 83.325, less a share of 83.33, is -0.01 (PR 1186 review Low 3). The page cannot show
+    such a line adding up. An unreadable number is left to the page, which refuses it."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import round_amount
+
+    raw = _get_attr_or_key(item, "distributed_discount_amount")
+    if raw in (None, ""):
+        return False
+    try:
+        share = _doc_num_to_dec(raw, "distributed_discount_amount")
+        if share <= 0:  # no share of an invoice discount on this line: not this case
+            return False
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return round_amount(qty * rate - share, 2) < 0
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def plain_blockers(doc: Any) -> list[str]:
+    """Catalogue codes of what the plain invoice page refuses on the invoice's own fields (the list above),
+    in the order the page names them. The same tests as the page's: the terms as the page reads them (an empty
+    editor is no terms), the amendment reason, an item discount (``_has_item_discount``), a cash or non-trade
+    discount with an amount (the converter's test), a line whose discount share is above its amount, an
+    advance or several deliveries (``print_blockers``), and a rounded total. Also the profit margin scheme
+    answered Yes, in its own words (posting refuses it for every company)."""
+    from .uae_invoice_routing import _has_item_discount, _nonzero, _plain  # the router imports this module
+
+    codes = []
+    currency = str(_get_attr_or_key(doc, "currency") or "").strip().upper()
+    if currency and currency != "AED":
+        codes.append("uae_plain_invoice_currency_unsupported")
+    if _is_note(doc):
+        codes.append("uae_plain_invoice_note_unsupported")
+    if _raw(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":  # refused at posting too, for every company
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
+    if _plain(_get_attr_or_key(doc, "terms")):
+        codes.append("uae_plain_invoice_terms_unsupported")
+    if _get_attr_or_key(doc, "custom_amendment_reason") or _get_attr_or_key(doc, "reason_for_issuance"):
+        codes.append("uae_plain_invoice_amendment_reason_unsupported")
+    items = _get_attr_or_key(doc, "items") or []
+    if any(_has_item_discount(item) for item in items):
+        codes.append("uae_plain_invoice_item_discount_unsupported")
+    if _get_attr_or_key(doc, "is_cash_or_non_trade_discount") and _nonzero(doc, "discount_amount"):
+        codes.append("uae_plain_invoice_cash_discount_unsupported")
+    if any(_line_discount_too_large(item) for item in items):
+        codes.append("uae_plain_invoice_line_discount_too_large")
+    codes += [_PLAIN_OF_TAX.get(code, code) for code in print_blockers(doc)]  # one added later stays refused
+    if _nonzero(doc, "rounding_adjustment"):
+        codes.append("uae_plain_invoice_rounded_total_unsupported")
+    return codes
+
+
 # Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
 # carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
 # ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; it prints as a plain
@@ -422,8 +490,12 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
     ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
-    try:
-        codes: list[str] | None = print_blockers(doc)
+    try:  # card 32: a company without a TRN and an invoice without VAT print the plain page (PR 1186 review M2)
+        plain = party_facts.plain_sale(fm, doc)
+    except Exception:  # never stops a save; the print refuses in its own words
+        plain = False
+    try:  # the plain page's list, under its own heading, or the tax invoice's
+        codes: list[str] | None = plain_blockers(doc) if plain else print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
     try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
@@ -436,7 +508,8 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         rate_codes = []
     # The list of what stops posting comes last, under its own heading; beside it the print blockers do
     # not say that the invoice can be posted.
-    lead = "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print"
+    lead = (("uae_plain_invoice_will_not_print" if parties else "uae_plain_invoice_posts_but_will_not_print")
+            if plain else "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print")
     head = [lead, *(codes or [])] if codes or codes is None else []
     stops = ["uae_invoice_will_not_post", *parties] if parties else []
     failed = ["uae_invoice_checks_not_run"] if parties is None else []
@@ -754,7 +827,7 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
 
 
 __all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",
-           "carries_vat", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
+           "carries_vat", "INSTALLED_FIELDS", "plain_blockers", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
            "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",

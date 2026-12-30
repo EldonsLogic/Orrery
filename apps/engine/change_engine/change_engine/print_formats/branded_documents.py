@@ -631,6 +631,39 @@ _PLAIN_REFUSED_KEYS = ("preceding_invoice_reference", "amendment_reason", "notes
 _PLAIN_REFUSED_FLAGS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply",
                         "profit_margin_scheme")
 _PLAIN_ADDRESS_KEYS = ("street", "district", "city")
+# Invisible marks that change the order text shows in, or hide a break inside a word, left off the printed texts
+# of this page before it is checked and printed (PR 1186 review Low 5): the direction embeddings, overrides and
+# isolates, the zero-width space, the word joiner and the byte order mark. Only the free texts are cleaned (the
+# invoice number, the parties' names and address lines, each line's item code and descriptions); a number, a
+# date, a currency, a country, a VAT field or a TRN holding one is still refused as before. The joiners Arabic and
+# Persian need (U+200C, U+200D) and the direction marks (U+200E, U+200F) stay. The brand name comes from the
+# branding check every page shares and is not cleaned here. Other pages still print what they are given.
+_HIDDEN_MARKS = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff"))
+_PRINTED_PARTY_KEYS = ("name", "name_ar")
+_PRINTED_ADDRESS_KEYS = ("street", "district", "city", "street_ar", "district_ar", "city_ar", "building_no",
+                         "postal_code")
+_PRINTED_LINE_KEYS = ("item_code", "description", "description_ar")
+
+
+def _clean(container: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    return {key: value.translate(_HIDDEN_MARKS) if key in keys and isinstance(value, str) else value
+            for key, value in container.items()}
+
+
+def _without_hidden_marks(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot (plain dicts and lists, ``snapshot_document``) with its free texts cleaned."""
+    data = _clean(snapshot, ("invoice_id",))
+    for key in ("seller", "buyer"):
+        party = data.get(key)
+        if isinstance(party, dict):
+            party = _clean(party, _PRINTED_PARTY_KEYS)
+            if isinstance(party.get("address"), dict):
+                party["address"] = _clean(party["address"], _PRINTED_ADDRESS_KEYS)
+            data[key] = party
+    if isinstance(data.get("lines"), list):
+        data["lines"] = [_clean(line, _PRINTED_LINE_KEYS) if isinstance(line, dict) else line
+                         for line in data["lines"]]
+    return data
 
 
 def _check_plain(data: Mapping[str, Any], errors: list[str]) -> None:
@@ -681,7 +714,7 @@ def render_branded_uae_plain_invoice_html(
     checked by ``check_amounts``; the VAT total must be exactly 0 and is never printed. Fails closed.
     """
     brand = resolve_document_branding(branding, entitlements=entitlements)
-    snapshot = snapshot_document(invoice_data)
+    snapshot = _without_hidden_marks(snapshot_document(invoice_data))  # on the copy: the caller's data is read once
     errors: list[str] = []
     invoice_id = _need(snapshot, "invoice_id", errors)
     issue = _need(snapshot, "issue_date", errors)

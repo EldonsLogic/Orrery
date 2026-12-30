@@ -27,8 +27,22 @@ KIND = "plain_invoice_ae"
 BUYER_TRN = "100000000000099"  # on the posted invoice (``tax_id``): never printed on this page
 FORBIDDEN_LABELS = ("vat_rate", "vat_category", "total_vat_amount", "total_taxable_amount", "trn",
                     "vat_number")
-NEW_LABELS = ("plain_invoice_title", "uae_plain_invoice_not_released", "uae_plain_invoice_content_unsupported",
-              "uae_plain_invoice_details_disagree")
+# PR 1186 review M1, M2: the plain page's own words for each case it refuses, one list for the draft and the page.
+PLAIN_LIST = ("uae_plain_invoice_currency_unsupported", "uae_plain_invoice_note_unsupported",
+              "uae_plain_invoice_terms_unsupported", "uae_plain_invoice_amendment_reason_unsupported",
+              "uae_plain_invoice_item_discount_unsupported", "uae_plain_invoice_cash_discount_unsupported",
+              "uae_plain_invoice_line_discount_too_large", "uae_plain_invoice_advance_unsupported",
+              "uae_plain_invoice_deliveries_unsupported", "uae_plain_invoice_rounded_total_unsupported")
+POSTED = "uae_plain_invoice_posted_way_out"  # last: what can still be done once the invoice is posted
+WORDS = "uae_plain_invoice_title_words"  # PR 1186 review Low 4
+NEW_LABELS = ("plain_invoice_title", "uae_plain_invoice_not_released", "uae_plain_invoice_details_disagree",
+              "uae_plain_invoice_posts_but_will_not_print", "uae_plain_invoice_will_not_print", *PLAIN_LIST,
+              POSTED, WORDS)
+# The tax invoice's own refusals of the cases above: never on the plain page (PR 1186 review M1, M2).
+TAX_WORDS = ("uae_tax_invoice_currency_unsupported", "uae_tax_note_unsupported", "uae_terms_unsupported",
+             "uae_amendment_reason_unsupported", "uae_item_discount_unsupported", "uae_rounded_total_unsupported",
+             "uae_advance_allocated_unsupported", "uae_several_deliveries_unsupported",
+             "uae_tax_invoice_supplier_not_in_uae", "uae_plain_invoice_content_unsupported")
 
 
 def setUpModule():
@@ -124,23 +138,64 @@ class TestThePlainPage(_Case):
                 codes = getattr(caught.exception, "codes", ())
                 self.assertFalse(set(codes) & set(NEW_LABELS))
 
-    def test_notes_stay_refused(self):
-        self.assertEqual(self._codes(_no_vat(is_return=1, return_against="SYNTH-AE-0")),
+    def test_notes_stay_refused_in_the_words_of_their_company(self):
+        # A note never holds a copy (posting writes none), so the copy cannot choose its words: the invoice's own
+        # company TRN and its VAT do, for the words only; it is refused either way (PR 1186 review M1).
+        note = {"is_return": 1, "return_against": "SYNTH-AE-0"}
+        self.assertEqual(self._codes(_no_vat(**note)), ("uae_plain_invoice_note_unsupported",))
+        self.assertEqual(self._codes(_posted(**note), _Site()), ("uae_tax_note_unsupported",))
+        self.assertEqual(self._codes(_no_vat(**note, company_tax_id="100000000000003"), _Site()),
                          ("uae_tax_note_unsupported",))
+        # A note that holds a copy without a TRN all the same (posting never writes one) takes the plain path, and
+        # its list names it; no "cancel and amend" sentence for a note.
+        self.assertEqual(self._codes(_copy_without_trn(_no_vat(**note))), ("uae_plain_invoice_note_unsupported",))
 
     def test_what_the_plain_page_cannot_show_is_refused_not_dropped(self):
-        cases = {"uae_plain_invoice_content_unsupported": (
-                     {"terms": "<p>Pay in 30 days</p>"}, {"custom_amendment_reason": "Corrected"},
-                     {"items": [_item(discount_amount=5.0)]}),
-                 "uae_buyer_details_missing": ({"customer_address": None},),
-                 "uae_rounded_total_unsupported": ({"rounding_adjustment": 0.5},),
-                 "uae_advance_allocated_unsupported": ({"advances": [SimpleNamespace(allocated_amount=50.0)]},),
-                 "uae_several_deliveries_unsupported": (
-                     {"items": [_item(delivery_note="DN-1"), _item(delivery_note="DN-2")]},)}
-        for code, changes in cases.items():
-            for change in changes:
-                with self.subTest(code=code, change=change):
-                    self.assertIn(code, self._codes(_no_vat(**change)))
+        for code, changes in PLAIN_CASES.items():
+            with self.subTest(code=code):
+                codes = self._codes(_no_vat(**changes))
+                self.assertEqual(codes, (code, POSTED))
+        self.assertIn("uae_buyer_details_missing", self._codes(_no_vat(customer_address=None)))
+
+    def test_a_case_shows_the_plain_words_never_the_tax_invoice_words(self):
+        doc = _no_vat(**{k: v for changes in PLAIN_CASES.values() for k, v in changes.items() if k != "items"},
+                      items=[_item(discount_amount=5.0, delivery_note="DN-1"), _item(delivery_note="DN-2")])
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            print_page(doc, frappe_module=_Site(trn=""))
+        codes = caught.exception.codes
+        self.assertEqual(codes[-1], POSTED)
+        self.assertFalse(set(codes) & set(TAX_WORDS))
+        self.assertGreaterEqual(len(codes), 8)
+        for text in (caught.exception.message_en, caught.exception.message_ar):
+            self.assertNotIn("tax invoice", text.lower())
+            self.assertNotIn("فاتورة ضريبية", text)
+
+    def test_the_company_must_be_in_the_uae_also_without_any_country(self):
+        # The tax invoice's own check is not run on the plain path; its rule is kept in the plain words. A copy
+        # without the UAE is not read (``uae_party_facts_missing``), so this is the rule on its own.
+        doc = _copy_without_trn(_no_vat())
+        copy = json.loads(getattr(doc, parties.PARTY_FACTS_FIELD))
+        copy["seller"]["country_code"] = ""
+        setattr(doc, parties.PARTY_FACTS_FIELD, json.dumps(copy))
+        self.assertEqual(self._codes(doc), (parties.MISSING,))
+        seller = {**copy["seller"], "address": {**copy["seller"]["address"], "country_code": ""}}
+        payload = {"seller": seller, "buyer": copy["buyer"]}
+        self.assertEqual(routing._plain_refusals(_no_vat(), payload), ["uae_supplier_address_not_in_uae", POSTED])
+        self.assertEqual(routing._plain_refusals(_no_vat(), {**payload, "seller": copy["seller"]}), [])
+
+    def test_a_name_holding_the_tax_invoice_title_is_refused_in_true_words(self):  # PR 1186 review Low 4
+        doc = _copy_without_trn(_no_vat())
+        copy = json.loads(getattr(doc, parties.PARTY_FACTS_FIELD))
+        copy["buyer"]["name"] = "Tax Invoice Ltd"
+        setattr(doc, parties.PARTY_FACTS_FIELD, json.dumps(copy))
+        for name, case in (("customer", doc), ("item", _no_vat(items=[_item(item_name="Tax Invoice pad")])),
+                           ("Arabic", _no_vat(items=[_item(item_name="دفتر فاتورة ضريبية")]))):
+            with self.subTest(name):
+                self.assertEqual(self._codes(case), (WORDS, POSTED))
+        # Another problem beside them keeps the general words.
+        with mock.patch.object(layout, "verify_locked_layout", return_value=[
+                layout.forbidden_words_problem("Tax Invoice"), "region 'lines' lacks a label"]):
+            self.assertEqual(self._codes(_no_vat()), ("uae_plain_invoice_details_disagree",))
 
     def test_the_supplier_in_the_copy_is_checked(self):
         for code, address in (("uae_supplier_details_missing", {"street": "", "city": "", "district": ""}),
@@ -210,11 +265,15 @@ class TestThePlainPage(_Case):
         cases = {"the lines do not carry it": {**SPREAD, "apply_discount_on": "Grand Total", "items": [_item()]},
                  "the total does not take it off": {**SPREAD, "apply_discount_on": "Grand Total",
                                                     "grand_total": 200.0, "net_total": 200.0},
-                 "a cash discount": {**SPREAD, "apply_discount_on": "Grand Total",
-                                     "is_cash_or_non_trade_discount": 1}}
+                 }
         for name, changes in cases.items():
             with self.subTest(name):
                 self.assertEqual(self._codes(_no_vat(**changes)), ("uae_plain_invoice_details_disagree",))
+        cash = {**SPREAD, "apply_discount_on": "Grand Total", "is_cash_or_non_trade_discount": 1}
+        self.assertEqual(self._codes(_no_vat(**cash)), ("uae_plain_invoice_cash_discount_unsupported", POSTED))
+        # A tick without a discount amount prints, as before: the engine takes nothing off.
+        page = print_page(_no_vat(is_cash_or_non_trade_discount=1), frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
         totals = {"total_taxable_amount": "180.00", "total_vat_amount": "0.00", "grand_total": "180.00",
                   "discount_amount": "20.00", "apply_discount_on": "Grand Total"}
         with self.assertRaises(ValueError):  # the line carries none of it, so it is not the engine's spread
@@ -244,6 +303,89 @@ class TestThePlainPage(_Case):
                     print_page(_no_vat(), frappe_module=_Site(trn=""))
             with mock.patch.object(routing, "_load_ae_pack", return_value=pack(plain)):  # a tax invoice: not
                 self.assertEqual(self._codes(_posted(), _Site()), ("uae_tax_invoice_not_released",))
+
+
+# One case per entry of the plain list (``uae_invoice_facts.plain_blockers``), as posted invoices; the draft and
+# posting tests take the same changes (``test_cmp_046_party_facts.TestThePlainDraftIsTold``). The note: above.
+HALF_FILS = {"net_total": 0.0, "grand_total": 0.0, "discount_amount": 83.33, "apply_discount_on": "Net Total",
+             "items": [_item(qty=2.5, price_list_rate=33.33, rate=33.33, amount=83.33, net_amount=0.0,
+                             distributed_discount_amount=83.33)]}
+PLAIN_CASES = {
+    "uae_plain_invoice_currency_unsupported": {"currency": "USD"},
+    "uae_plain_invoice_terms_unsupported": {"terms": "<p>Pay in 30 days</p>"},
+    "uae_plain_invoice_amendment_reason_unsupported": {"custom_amendment_reason": "Corrected"},
+    "uae_plain_invoice_item_discount_unsupported": {"items": [_item(discount_amount=5.0)]},
+    "uae_plain_invoice_cash_discount_unsupported": {**SPREAD, "is_cash_or_non_trade_discount": 1},
+    "uae_plain_invoice_line_discount_too_large": HALF_FILS,
+    "uae_plain_invoice_advance_unsupported": {"advances": [SimpleNamespace(allocated_amount=50.0)]},
+    "uae_plain_invoice_deliveries_unsupported": {"items": [_item(delivery_note="DN-1"), _item(delivery_note="DN-2")]},
+    "uae_plain_invoice_rounded_total_unsupported": {"rounding_adjustment": 0.5},
+}
+
+
+class TestTheLowsOfTheFirstRead(_Case):
+    """PR 1186 review Low 3, 5, 6 and Nit 7."""
+
+    def test_a_line_whose_discount_rounds_below_nothing_is_refused_in_its_own_words(self):  # Low 3
+        self.assertEqual(self._codes(_no_vat(**HALF_FILS)), ("uae_plain_invoice_line_discount_too_large", POSTED))
+        # 2.501 x 33.33 = 83.35833, less 83.36, rounds to 0.00: it prints today and still prints.
+        line = _item(qty=2.501, price_list_rate=33.33, rate=33.33, amount=83.36, net_amount=0.0,
+                     distributed_discount_amount=83.36)
+        page = print_page(_no_vat(**{**HALF_FILS, "discount_amount": 83.36, "items": [line]}),
+                          frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+
+    def test_hidden_direction_marks_are_left_off_the_plain_page_only(self):  # Low 5
+        marks = "\u202e\u202a\u202b\u202c\u202d\u2066\u2067\u2068\u2069\u200b\u2060\ufeff"
+        line = {**_plain_payload()["lines"][0], "description": f"Office{marks} chair \u200c\u200d"}
+        buyer = {**_plain_payload()["buyer"], "name": "Sample\u202e Buyer LLC"}
+        page = render_branded_uae_plain_invoice_html(_plain_payload(lines=[line], buyer=buyer, invoice_id="SYNTH\u202e-1"))
+        for mark in marks:
+            self.assertNotIn(mark, page)
+        self.assertIn("Office chair \u200c\u200d", page)  # the joiners Arabic and Persian text need are kept
+        self.assertIn("Sample Buyer LLC", page)
+
+    def test_a_hidden_mark_outside_the_free_texts_is_still_refused(self):  # Low 5: nothing refused before prints
+        line = _plain_payload()["lines"][0]
+        cases = {"currency": {"currency": "AED\u200b"},
+                 "quantity": {"lines": [{**line, "quantity": "2\u200b"}]},
+                 "VAT category": {"lines": [{**line, "vat_category": "\u200b"}]},
+                 "supplier TRN": {"seller": {**_plain_payload()["seller"], "vat_number": "\u200b"}},
+                 "issue date": {"issue_date": "2026-12-10\u202e"}}
+        for name, change in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                render_branded_uae_plain_invoice_html(_plain_payload(**change))
+
+    def test_the_profit_margin_scheme_keeps_its_own_words(self):
+        doc = _no_vat(**{routing.FLAG_FIELDS["profit_margin_scheme"]: "Yes"})
+        self.assertEqual(self._codes(doc), ("uae_profit_margin_scheme_unsupported", POSTED))
+
+    def test_the_list_stays_closed_and_names_only_a_real_share(self):
+        from change_engine.print_formats import uae_invoice_facts as facts
+
+        with mock.patch.object(facts, "print_blockers", return_value=["a_case_added_later"]):
+            self.assertIn("a_case_added_later", facts.plain_blockers(_no_vat()))
+        for item in (_item(qty=1.0, rate=-5.0, net_amount=-5.0, distributed_discount_amount=0.0), _item(rate=-5.0)):
+            self.assertFalse(facts._line_discount_too_large(item))
+
+    def test_a_pack_without_templates_is_refused_with_a_code(self):  # Low 6
+        broken = {**_pack(), "status": "certified", "printFormats": {}}
+        with mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "production"}), \
+                mock.patch.object(routing, "_load_ae_pack", return_value=broken):
+            self.assertEqual(self._codes(_no_vat()), ("uae_plain_invoice_not_released",))
+            self.assertEqual(self._codes(_posted(), _Site()), ("uae_tax_invoice_not_released",))
+            for shape in ({}, {"printFormats": None}, {"printFormats": {"templates": [None]}}):
+                with self.subTest(shape=shape):
+                    self.assertFalse(routing._released({"status": "certified", **shape}))
+
+    def test_the_seller_trn_is_masked_by_the_page_itself(self):  # Nit 7: red when the mask alone is taken out
+        from change_engine.print_formats import branded_documents
+
+        seller = {**_plain_payload()["seller"], "vat_number": "100000000000003"}
+        with mock.patch.object(branded_documents, "_check_plain"):  # the refusal of a supplier TRN, taken out
+            page = render_branded_uae_plain_invoice_html(_plain_payload(seller=seller))
+        self.assertNotIn("100000000000003", page)
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
 
 
 class TestTheCopyChoosesThePageNotTheFieldOrTheRecord(_Case):

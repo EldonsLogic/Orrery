@@ -643,6 +643,19 @@ def _verify(document_html: str, kind: str, spec: _Spec) -> list[str]:
     return problems
 
 
+def forbidden_words_problem(phrase: str) -> str:
+    """The problem a forbidden phrase on the page gives (CMP-046 card 32)."""
+    return f"forbidden words '{phrase}' on the page"
+
+
+def only_forbidden_words(problems: list[str]) -> bool:
+    """True when every problem is a forbidden phrase (``forbidden_words_problem``), so a refusal can say so
+    in its own words (PR 1186 review Low 4)."""
+    return bool(problems) and all(
+        any(problem == forbidden_words_problem(phrase) for spec in DOCUMENT_KINDS.values() for phrase in spec.forbidden)
+        for problem in problems)
+
+
 def _flat(text: str) -> str:
     return " ".join(text.split()).casefold()
 
@@ -652,7 +665,7 @@ def _check_words(nodes: list[_Node], spec: _Spec, problems: list[str]) -> None:
     page = _flat(" ".join("".join(n.text) for n in nodes))
     for phrase in spec.forbidden:
         if _flat(phrase) in page:
-            problems.append(f"forbidden words '{phrase}' on the page")
+            problems.append(forbidden_words_problem(phrase))
     labels = [_flat(text) for key in spec.forbidden_labels for text in ALL_LABELS[key]]
     for node in nodes:
         classes = node.attrs.get("class", "").split()

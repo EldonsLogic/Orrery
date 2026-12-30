@@ -675,6 +675,58 @@ OTHER_TRN = "100000000000011"  # well formed, not the company's
 STALE = parties.TRN_NOT_CURRENT
 
 
+PLAIN_HEAD = "uae_plain_invoice_posts_but_will_not_print"
+PLAIN_STOP_HEAD = "uae_plain_invoice_will_not_print"
+
+
+class TestThePlainDraftIsTold(unittest.TestCase):
+    """PR 1186 review M2: the draft of an invoice that prints as a plain invoice is warned of the plain list
+    (``facts.plain_blockers``) under the plain invoice's heading, and posting still allows it (a warning, not a
+    refusal at posting: a founders' question). The page refuses the same codes (``test_cmp_046_plain_invoice``)."""
+
+    @staticmethod
+    def _doc(changes):
+        from change_engine.tests.test_cmp_046_plain_invoice import _no_vat  # its tests run there
+
+        here = {"docstatus": 0, "company": "Gulf LLC", "company_address": "Dubai office",
+                "customer_address": "Dubai office"}  # the posting fakes' company, without a TRN
+        return _Invoice(**{**vars(_no_vat(**changes)), **here})
+
+    def test_each_case_is_warned_on_the_draft_and_still_posts(self):
+        from change_engine.tests.test_cmp_046_plain_invoice import PLAIN_CASES
+
+        for code, changes in PLAIN_CASES.items():
+            with self.subTest(code=code):
+                engine = _NoTrn()
+                facts.fill_defaults(self._doc(changes), frappe_module=engine)
+                self.assertEqual(engine.messages, [_words(PLAIN_HEAD, code)])
+                doc = self._doc(changes)
+                facts.check_before_posting(doc, frappe_module=_NoTrn())  # posts: nothing refused
+                self.assertFalse(json.loads(getattr(doc, F))["seller"]["vat_number"])
+
+    def test_a_clean_plain_draft_is_not_told_anything(self):
+        engine = _NoTrn()
+        facts.fill_defaults(self._doc({}), frappe_module=engine)
+        self.assertEqual(engine.messages, [])
+
+    def test_beside_what_stops_posting_it_keeps_the_plain_heading(self):
+        engine = _NoTrn()
+        facts.fill_defaults(_without_trn(customer_address=None, rounding_adjustment=0.5), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(PLAIN_STOP_HEAD, "uae_plain_invoice_rounded_total_unsupported",
+                                                  STOPS, "uae_buyer_details_missing")])
+
+    def test_a_company_with_a_trn_keeps_the_tax_invoice_heading(self):
+        engine = _Engine()
+        facts.fill_defaults(_Invoice(advances=[SimpleNamespace(allocated_amount=50.0)]), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(HEAD, "uae_advance_allocated_unsupported")])
+
+    def test_a_draft_that_carries_vat_reads_no_record_for_the_plain_question(self):  # #1182 review Nit 5
+        with mock.patch.object(parties, "copied_parties", side_effect=AssertionError("read")):
+            self.assertFalse(parties.plain_sale(_NoTrn(), _without_trn(total_taxes_and_charges=5)))
+        self.assertTrue(parties.plain_sale(_NoTrn(), _without_trn()))
+        self.assertFalse(parties.plain_sale(_Engine(), _Invoice(company_tax_id="")))  # the record's TRN decides
+
+
 class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
     """#1182 review High: the supplier's TRN is the one on the Company record at posting. The engine fills the
     invoice's own ``company_tax_id`` from the record on a draft save and on an insert, not on the posting save

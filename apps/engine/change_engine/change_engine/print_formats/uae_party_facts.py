@@ -127,6 +127,22 @@ def trn_not_current(doc: Any, seller: dict[str, Any]) -> bool:
     return (own or "").strip() != str(seller.get("vat_number") or "").strip()
 
 
+def plain_sale(fm: Any, doc: Any) -> bool:
+    """True when the company has no TRN on its record and the invoice carries no VAT (card 32): it posts and
+    prints as a plain invoice, so its draft is warned of the plain page's list (PR 1186 review M2). False when
+    the user may not read a record (posting refuses). An invoice that carries VAT reads no record here (#1182
+    review Nit 5); one without reads them a second time after ``print_refusals``."""
+    from .uae_invoice_facts import carries_vat  # imports this module
+
+    if carries_vat(doc):
+        return False
+    try:
+        seller, _ = copied_parties(fm, doc)
+    except InvoiceReadRefused:
+        return False
+    return _no_trn(seller)
+
+
 def print_refusals(fm: Any, doc: Any) -> list[str]:
     """The codes the UAE page refuses for good on the values the copy would hold: the supplier's name,
     address, address country and TRN, the buyer's name, address and TRN format, and per-row tax rounding.
@@ -249,5 +265,5 @@ def with_fixed_parties(doc: Any, invoice: dict[str, Any]) -> dict[str, Any]:
 
 __all__ = ["MAX_CHARS", "MISSING", "NOT_READABLE", "PARTY_FACTS_FIELD", "ROUNDING", "TOO_LONG", "TRN_NOT_CURRENT", "clear",
            "copied_parties",
-           "copy_at_posting", "party_copy", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
+           "copy_at_posting", "party_copy", "plain_sale", "print_refusals", "stored_copy", "stored_parties", "stored_rounding",
            "trn_not_current", "with_fixed_parties"]

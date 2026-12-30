@@ -237,7 +237,8 @@ def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[Is
     each revision, `was` and `now`, and each has passed check_mapping with its own. What both revisions have is mapped
     the same in both, its concepts apart. One exception: an entry goes with its module, together with every operation,
     grant (field masks included) and `unmapped` line that names its entity, when each concept it carries belongs to a
-    module that the other revision does not have and the schema does not take the entry without a concept."""
+    module that the other revision does not have and the schema does not take the entry without a concept. The settings of
+    a module, and `marketingAudience`, may be missing where the revision does not have the module; what is there is compared."""
     maps, docs = (was, now), (base, target)
     fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in d.get("entities", [])} for d in docs]
     on = [set(d.get("modules") or {}) for d in docs]
@@ -258,7 +259,10 @@ def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[Is
         out += [Issue("CMP-MAP-013", "/" + section, f"{what}: its entry went with a module, so the mapping of the "
                       f"{revision} revision may not name the entity") for section, what in _naming(maps[side], name)]
     roles = {r["id"] for r in base.get("roles", [])} & {r["id"] for r in target.get("roles", [])}
-    a, b = (_shared(m, both, roles, on) for m in maps)
+    says = [{s["setting"] for s in m.get("moduleSettings", [])} | ({"marketing"} if "marketingAudience" in m else set())
+            for m in maps]  # what each mapping says of the modules themselves
+    left_out = {n for i in (0, 1) for n in says[1 - i] - says[i] if n.split(".")[0] in on[1 - i] - on[i]}
+    a, b = (_shared(m, both, roles, left_out) for m in maps)
     return out + [Issue("CMP-MAP-013", "/" + key[0], f"{key[1]}: both revisions have it and their mappings differ")
                   for key in sorted(a.keys() | b.keys()) if a.get(key) != b.get(key)]
 
@@ -272,8 +276,9 @@ def _naming(m: dict, entity: str) -> list[tuple[str, str]]:
                   if u["blueprintEntity"] == entity]
 
 
-def _shared(m: dict, both: dict[str, set], roles: set, on: list[set]) -> dict[tuple, list]:
-    """(section, name) -> what this mapping says of everything that both revisions have (`both`: entity -> its fields).
+def _shared(m: dict, both: dict[str, set], roles: set, left_out: set) -> dict[tuple, list]:
+    """(section, name) -> what this mapping says of everything that both revisions have (`both`: entity -> its fields),
+    but for the settings (and "marketing", the audience) that one mapping leaves out with their module.
     A part this function does not know is compared whole, and what is given twice counts twice."""
     out: dict[tuple, list] = {}
 
@@ -301,8 +306,8 @@ def _shared(m: dict, both: dict[str, set], roles: set, on: list[set]) -> dict[tu
         if all(o[k] in both for k in ("fromEntity", "toEntity") if k in o):
             put("operations", f"operation {o['id']}", o)
     for s in m.get("moduleSettings", []):
-        if s["setting"].split(".")[0] in on[0] & on[1]:
+        if s["setting"] not in left_out:
             put("moduleSettings", f"setting {s['setting']}", s)
-    if "marketing" not in on[0] ^ on[1]:
+    if "marketing" not in left_out:
         put("marketingAudience", "marketingAudience", m.get("marketingAudience"))
     return out

@@ -27,7 +27,7 @@ Approved by: pending (Eldon's agent proposed it on the BPL-052 PR; partner revie
 - Use the AGPL CRM app for richer CRM: rejected by ADR-0076.
 
 ## Consequences
-- Easier: screens and builds can start from a typed contract; once BPL-060 to BPL-062 land, a company switches a module on by adding one key, through the normal change path and diff. Today the compiler refuses an added or changed `modules` block (`CMP-ART-001`, pinned by a test), so no module reaches a tenant yet.
+- Easier: screens and builds can start from a typed contract; once BPL-060 to BPL-062 land, a company switches a module on by adding one key, through the normal change path and diff. The compiler turns an added or changed `modules` block into module steps only for an adapter that lists compiled artifact 0.5.0 ([ADR-0187](ADR-0187-module-steps-compiled-artifact-0-5-0.md), Proposed) and refuses it for every other one (`CMP-ART-001`, pinned by a test). No adapter lists 0.5.0, so no module reaches a tenant yet.
 - Harder: the bpdiff key table must list every new keyed array (done in each PR), and bpdiff classes removing a pipeline stage, lead source or lost reason, rebinding a concept, changing a stage kind or swapping the module component as `destructive`; the validator rules in item 6 are done (BPL-060, open question Q-700).
 - Must do: BPL-053, BPL-054 and BPL-055 extend `modules` in their own PRs (0.6.0, 0.7.0, 0.8.0); BPL-056 to BPL-059 build the components; WEB-031 to WEB-034 build screens on fixtures from these contracts.
 

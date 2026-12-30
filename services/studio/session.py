@@ -233,6 +233,7 @@ class Session:
     def _compile(self, bp: dict, registry=None, mapping=None, base: Optional[dict] = None):
         # A session keeps one engine mapping, so the last applied revision was compiled with this one too. A change of
         # modules needs the mapping of its base (engine-mapping.md rule 11).
+        # That comparison holds only while a session's mapping cannot change; if it ever can, keep the one of each apply.
         mp = mapping or self.mapping
         return compile_blueprint(copy.deepcopy(bp), registry or self.registry, copy.deepcopy(mp),
                                  environment=ENVIRONMENT, base=copy.deepcopy(base) if base is not None else None,

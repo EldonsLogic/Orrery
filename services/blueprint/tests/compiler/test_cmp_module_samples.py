@@ -216,6 +216,7 @@ def _drop(m, name):
     (("projects",), lambda m: m["operations"][0].update(engineMethod="submit"), "operation create_customer"),
     (("projects",), lambda m: m["engine"].update(versionSet="set-other"), "file engine"),
     (("projects",), lambda m: m["moduleSettings"][0].update(notes="other"), "setting projects.taskStatuses"),
+    (("projects",), lambda m: m["moduleSettings"].pop(0), "setting projects.taskStatuses"),
     (("crm", "marketing"), lambda m: m["marketingAudience"]["consent"]["engineFlags"].pop(), "marketingAudience"),
 ])
 def test_anything_else_mapped_two_ways_is_a_conflict(on, edit, found):
@@ -250,23 +251,197 @@ def _operation(m, name):
     return next(o for o in m["operations"] if o["id"] == name)
 
 
-@pytest.mark.parametrize("name,edit,found", [
-    ("crm_activity", lambda m: _entry(m, "crm_activity")["engineRecords"][0]["fieldTargets"].update(subject="elsewhere"), "engineRecords"),
-    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(ledgerEffect="none"), "ledgerEffect"),
-    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(kind="master"), "kind"),
-    ("subcontracting_receipt", lambda m: (_entry(m, "subcontracting_receipt").update(ledgerEffect="none"),
-        _operation(m, "submit_subcontracting_receipt").update(humanFloor=False)), "operation submit_subcontracting_receipt"),
-    ("bom", lambda m: _entry(m, "bom").update(submittable=not _entry(m, "bom")["submittable"]), "submittable"),
+def _again(on=KEYS, off=()):
+    """The mapping and the revision that the records were built on, the ones with the modules off, and the ones that bring
+    them back: three pairs for `returned_conflicts`. The bill of materials carries a grant with a field mask."""
+    docs = [M._with(on, 1), M._with(off, 2), M._with(on, 3)]
+    pairs = [(M.mapping_for(bp), bp) for bp in docs]
+    if "manufacturing" in on:
+        for m, _ in (pairs[0], pairs[2]):
+            m["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": ["read", "create"],
+                                            "fieldMasks": [{"blueprintField": "bom_item", "access": "none"}]})
+    assert M.returned_conflicts(*pairs) == []
+    return pairs
+
+
+def _passes(base, target):
+    """Neither the mapping gate nor the comparison of the two mappings finds anything."""
+    return _checked(target[1], target[0]) == [] and _conflicts(base[0], target[0], base[1], target[1]) == []
+
+
+def _setting(m, name):
+    return next(s for s in m["moduleSettings"] if s["setting"] == name)
+
+
+def _bom(m):
+    return next(g for g in m["roles"][0]["grants"] if g["blueprintEntity"] == "bom")
+
+
+@pytest.mark.parametrize("edit,found", [
+    (lambda m: _entry(m, "crm_activity")["engineRecords"][0]["fieldTargets"].update(subject="elsewhere"), ["crm_activity engineRecords"]),
+    (lambda m: _entry(m, "subcontracting_receipt").update(ledgerEffect="none"), ["subcontracting_receipt ledgerEffect"]),
+    (lambda m: _entry(m, "subcontracting_receipt").update(kind="master"), ["subcontracting_receipt kind"]),
+    (lambda m: (_entry(m, "subcontracting_receipt").update(ledgerEffect="none"),
+                _operation(m, "submit_subcontracting_receipt").update(humanFloor=False)),
+     ["operation submit_subcontracting_receipt", "subcontracting_receipt ledgerEffect"]),
+    (lambda m: _entry(m, "bom").update(submittable=not _entry(m, "bom")["submittable"]), ["bom submittable"]),
+    # a right of a role: one more action, one less, a mask that is gone, a mask that shows more, no grant at all
+    (lambda m: _bom(m)["actions"].append("submit"), ["grant owner.bom"]),
+    (lambda m: _bom(m)["actions"].remove("create"), ["grant owner.bom"]),
+    (lambda m: _bom(m).pop("fieldMasks"), ["grant owner.bom"]),
+    (lambda m: _bom(m)["fieldMasks"][0].update(access="read"), ["grant owner.bom"]),
+    (lambda m: m["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": ["read"]}), ["grant owner.bom"]),
+    (lambda m: m["roles"][0]["grants"].remove(_bom(m)), ["grant owner.bom"]),
+    (lambda m: m["roles"][0]["grants"].append({"blueprintEntity": "subcontracting_order", "actions": ["read"]}),
+     ["grant owner.subcontracting_order"]),
+    (lambda m: m["unmapped"].remove(next(u for u in m["unmapped"] if u["blueprintEntity"] == "bom")), ["unmapped bom.bom_item"]),
+    # what the mapping says of the module itself
+    (lambda m: _setting(m, "manufacturing.materialTransfer")["engineTargets"][0].update(engineField="with_operations"),
+     ["setting manufacturing.materialTransfer"]),
+    (lambda m: m["moduleSettings"].remove(_setting(m, "projects.taskStatuses")), ["setting projects.taskStatuses"]),
+    (lambda m: m["marketingAudience"]["consent"]["engineFlags"].pop(0), ["marketingAudience"]),
+    # given twice
+    (lambda m: m["moduleSettings"].insert(0, {**_setting(m, "projects.taskStatuses"), "engineTargets": []}), ["setting projects.taskStatuses"]),
 ])
-def test_only_the_adapter_sees_an_entry_that_comes_back_changed(name, edit, found):
-    """engine-adapter.md 9.4 item 8: the revision without the module holds no entry to compare with, so neither the mapping
+def test_only_the_adapter_sees_what_comes_back_changed(edit, found):
+    """engine-adapter.md 9.4 item 8: the mapping without the modules says nothing of these parts, so neither the mapping
     gate nor the comparison of the two mappings finds the change."""
-    base, target = M._with((), 2), M._with(KEYS, 3)
-    was, held, back = M.mapping_for(base), M.mapping_for(target), M.mapping_for(target)
-    assert M.returned_conflicts(held, back, base, target, name) == []
-    edit(back)
-    assert _checked(target, back) == [] and _conflicts(was, back, base, target) == []
-    assert found in M.returned_conflicts(held, back, base, target, name)
+    built, base, target = _again()
+    edit(target[0])
+    assert _passes(base, target)
+    assert M.returned_conflicts(built, base, target) == found
+
+
+def test_a_number_and_a_yes_are_two_values_for_the_adapter_too():
+    built, base, target = _again()
+    for (m, _), value in ((built, 1), (target, True)):
+        _entry(m, "crm_activity")["engineRecords"][1]["fixedValues"]["all_day"] = value
+    assert M.returned_conflicts(built, base, target) == ["crm_activity engineRecords"]
+
+
+def test_the_reason_of_an_unmapped_line_may_change_while_the_module_is_off():
+    built, base, target = _again()
+    next(u for u in target[0]["unmapped"] if u["blueprintEntity"] == "bom")["reason"] = "Another remark."
+    assert M.returned_conflicts(built, base, target) == []
+
+
+def test_a_module_that_stays_on_or_is_new_does_not_come_back():
+    """The compiler compares a module that is on in both revisions; one that was never on has nothing to be compared with."""
+    built, base, target = _again(on=("manufacturing", "projects"), off=("projects",))
+    _setting(target[0], "projects.taskStatuses")["engineTargets"].pop()
+    assert M.returned_conflicts(built, base, target) == []
+    assert _conflicts(base[0], target[0], base[1], target[1]) == ["setting projects.taskStatuses"]
+    _entry(target[0], "lead")["engineDocType"] = "Contact"  # an entry that stayed is the compiler's as well
+    assert M.returned_conflicts(built, base, target) == []
+    assert "entity lead" in _conflicts(base[0], target[0], base[1], target[1])
+    never = M._with((), 1)
+    now = M._with(("manufacturing",), 3)
+    assert M.returned_conflicts((M.mapping_for(never), never), base, (M.mapping_for(now), now)) == []
+
+
+def test_the_module_itself_comes_back_as_it_was_its_viewers_included():
+    built, base, target = _again()
+    crm = target[1]["modules"]["crm"]
+    crm["provenance"] = {"source": "template", "humanEdited": True}  # left out of every comparison of two nodes
+    assert M.returned_conflicts(built, base, target) == []
+    crm["roles"]["view"] = ["sales_rep"]
+    assert M.returned_conflicts(built, base, target) == ["module crm"]
+
+
+def _right(bp, **change):
+    """Change what the owner role may do with the bill of materials: its actions, hidden or read-only fields."""
+    next(p for p in bp["roles"][0]["permissions"] if p["entity"] == "bom").update(change)
+
+
+def _masked(m, access):
+    _bom(m)["fieldMasks"] = [{"blueprintField": "bom_item", "access": access}] if access else []
+
+
+@pytest.mark.parametrize("before,after,back,mask,ok", [
+    # an action the Blueprint took away does not come back; one it added may, or may stay out
+    ({}, {"actions": ["read"]}, ["read"], "none", True),
+    ({}, {"actions": ["read"]}, ["read", "create"], "none", False),
+    ({"actions": ["read", "create"]}, {"actions": ["read", "create", "submit"]}, ["read", "create", "submit"], "none", True),
+    ({"actions": ["read", "create"]}, {"actions": ["read", "create", "submit"]}, ["read", "create"], "none", True),
+    # beside such a change, an action the Blueprint did not touch comes back as it was
+    ({"actions": ["read", "create", "update"]}, {"actions": ["read", "create", "update", "submit"]},
+     ["read", "create", "update"], "none", False),
+    ({"actions": ["read", "create"]}, {"actions": ["read", "create", "submit"]}, ["read", "submit"], "none", False),
+    # and so does the mask of a field the Blueprint did not touch
+    ({}, {"actions": ["read", "create"]}, ["read", "create"], None, False),
+    # a field that is hidden or read-only since then is at least that closed; one that was opened may open
+    ({}, {"hiddenFields": ["bom_item"]}, ["read", "create"], "none", True),
+    ({}, {"hiddenFields": ["bom_item"]}, ["read", "create"], "read", False),
+    ({}, {"readOnlyFields": ["bom_item"]}, ["read", "create"], None, False),
+    ({"hiddenFields": ["bom_item"]}, {"readOnlyFields": ["bom_item"]}, ["read", "create"], "read", True),
+    ({"hiddenFields": ["bom_item"]}, {"readOnlyFields": ["bom_item"]}, ["read", "create"], None, False),
+    ({"hiddenFields": ["bom_item"]}, {}, ["read", "create"], None, True),
+])
+def test_a_role_that_the_blueprint_changed_meanwhile_wins_and_nothing_comes_back_wider(before, after, back, mask, ok):
+    built, base, target = _again()
+    _right(built[1], **before)
+    _right(target[1], **after)
+    _bom(target[0])["actions"] = back
+    _masked(target[0], mask)
+    assert (M.returned_conflicts(built, base, target) == []) is ok
+
+
+def test_a_field_that_is_new_since_then_has_nothing_to_be_compared_with():
+    built, base, target = _again()
+    bom = next(e for e in target[1]["entities"] if e["id"] == "bom")
+    bom["fields"].append({"id": "note", "type": "text", "labels": {"ar": "ملاحظة", "en": "Note"}})
+    _entry(target[0], "bom")["fields"].append({"blueprintField": "note", "blueprintType": "text",
+                                               "engineField": "company_note", "engineType": "Small Text"})
+    _bom(target[0])["fieldMasks"].append({"blueprintField": "note", "access": "read"})
+    assert M.returned_conflicts(built, base, target) == []
+    _right(target[1], hiddenFields=["note"])  # but it is as closed as the role says
+    assert M.returned_conflicts(built, base, target) == ["grant owner.bom"]
+
+
+def test_a_role_that_gained_the_entity_meanwhile_may_get_a_grant_on_it():
+    built, base, target = _again()
+    role = built[1]["roles"][0]
+    role["permissions"] = [p for p in role["permissions"] if p["entity"] != "bom"]
+    built[0]["roles"][0]["grants"].remove(_bom(built[0]))
+    _masked(target[0], None)
+    assert M.returned_conflicts(built, base, target) == []
+
+
+def test_a_role_that_lost_the_entity_gets_no_grant_on_it_back():
+    built, base, target = _again()
+    role = target[1]["roles"][0]
+    role["permissions"] = [p for p in role["permissions"] if p["entity"] != "bom"]
+    assert M.returned_conflicts(built, base, target) == ["grant owner.bom"]
+    assert "CMP-MAP-006" in {i.code for i in _checked(target[1], target[0])}
+    target[0]["roles"][0]["grants"].remove(_bom(target[0]))
+    assert M.returned_conflicts(built, base, target) == []
+
+
+@pytest.mark.parametrize("edit,found", [
+    (lambda m: _setting(m, "manufacturing.materialTransfer")["engineTargets"][0].update(engineField="with_operations"),
+     "setting manufacturing.materialTransfer"),
+    (lambda m: m["moduleSettings"].remove(_setting(m, "manufacturing.materialTransfer")), "setting manufacturing.materialTransfer"),
+    (lambda m: m["marketingAudience"]["consent"]["engineFlags"].pop(0), "marketingAudience"),
+    (lambda m: m.pop("marketingAudience"), "marketingAudience"),
+])
+def test_what_the_mapping_without_the_module_still_says_of_it_is_compared(edit, found):
+    """Rule 11: a mapping may leave the settings and the audience of a module out when its revision does not have the module.
+    What it does say is the same on the side that has the module."""
+    base, target = M._with((), 1), M._with(KEYS, 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    assert not was["moduleSettings"] and "marketingAudience" not in was
+    was["moduleSettings"] = [copy.deepcopy(_setting(now, "manufacturing.materialTransfer"))]  # one of them is enough
+    was["marketingAudience"] = copy.deepcopy(now["marketingAudience"])
+    assert _checked(base, was) == [] and _conflicts(was, now, base, target) == []
+    edit(now)
+    assert _conflicts(was, now, base, target) == [found] == _conflicts(now, was, target, base)
+
+
+def test_a_setting_of_a_module_that_neither_revision_has_is_compared():
+    base, target = M._with(("crm", "marketing"), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    was["moduleSettings"] = [copy.deepcopy(_setting(M.mapping(), "projects.taskStatuses"))]
+    assert _conflicts(was, now, base, target) == ["setting projects.taskStatuses"] == _conflicts(now, was, target, base)
 
 
 def test_an_entry_given_twice_hides_no_difference():

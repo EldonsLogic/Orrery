@@ -108,15 +108,15 @@ Eldon's side has an answer to each point, taken by the coordinator on Eldon's ge
 ([comment 8236432489](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236432489)); not read or answered one by
 one; can be changed. Two parts were taken later on the same word and are not in that comment: the narrower exception in
 point 1, which replaces the comment's wider wording, and the undo of a failed run in point 4. Point 1 is Eldon's. Points 2
-to 5 are for both founders: the partner's yes is owed, and they stay open until it is given. Until an answer is built: 1 is
-refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c); 4 cannot come up, because an adapter blocks
-`manufacturing` and `projects` that bills hours (decision 11); 5 is as in (a).
+to 5 are for both founders: the partner's yes is owed, and they stay open until it is given. Point 1 is built as in (a), in
+the second change of BPL-061. Until an answer to the others is built: 2 is as in (b), as today; 3 is refused, as in (c); 4
+cannot come up, because an adapter blocks `manufacturing` and `projects` that bills hours (decision 11); 5 is as in (a).
 
-1. **One mapping for two revisions (Eldon; before the next change of BPL-061).** The compiler holds one engine mapping
-   against the base and the target. Its concepts have to equal the binding of both (`CMP-MAP-010`), and every entity it
-   maps has to be in both (`CMP-MAP-002`), so switching a module on or off in a live plan, or rebinding a concept, is
-   refused before any step is made. `test_cmp_module_samples.py` pins this. Every way out but (d) lets something through
-   that is refused today:
+1. **One mapping for two revisions (Eldon; built as in (a), engine-mapping.md rule 11, `CMP-MAP-013`).** Before, the
+   compiler held one engine mapping against the base and the target, as it still does for a plan that changes no module. Its
+   concepts have to equal the binding of both (`CMP-MAP-010`), and every entity it maps has to be in both (`CMP-MAP-002`),
+   so with one mapping, switching a module on or off in a live plan, or rebinding a concept, is refused before any step is
+   made (`test_cmp_modules.py` pins this). Every way out but (d) lets something through that was refused before:
    - (a) Each revision brings its own mapping, only for a plan that changes a module, and passes every gate with it. The
      compiler compares the two: what both revisions have (entities, fields, roles and grants, operations, settings of a
      module) must be mapped the same in both, its concepts apart. One exception: an entry may be missing on one side only
@@ -129,8 +129,12 @@ refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c); 4 cannot 
      `messaging_campaign`, `email_campaign`, `bom`, `subcontracting_order` and `subcontracting_receipt`.
      What goes: that one mapping covers both revisions. Two different entries for something that only one revision has are
      then possible. The compiler cannot see an entry that comes back changed, so the adapter blocks it: another engine
-     record, another place for a field, another `ledgerEffect`, `kind` or `submittable`, or another `humanFloor` on an
-     operation on it (engine-adapter.md 9.4 item 8). Such an entry's concept cannot move to another entity while its module stays on.
+     record, another place for a field, another `ledgerEffect`, `kind` or `submittable`, another `humanFloor` on an
+     operation on it, a grant with other actions or field masks, or another `unmapped` line. The same holds for the module's
+     settings and `marketingAudience`, which the compiler compares only as far as the mapping without the module still has
+     them. A role that the Blueprint changed while the module was off is granted as the newest revision states it, and
+     nothing comes back wider than that (engine-adapter.md 9.4 item 8). Such an entry's concept cannot move to another
+     entity while its module stays on.
      Recommended, for security and correctness; it is the most work.
    - (b) As (a) without the comparison. What goes as well: a mapped field that changes its type, or is pointed at another
      engine field between the revisions, passes both gates, and nothing in the artifact shows it (tried in review
@@ -140,8 +144,9 @@ refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c); 4 cannot 
    - (d) Nothing changes, and no module can be switched on or off in a live plan.
 
    Eldon's side: (a). Security and correctness. Not the cheap one. The exception in this narrow form is Eldon's side too,
-   taken on the general word of 2026-12-30 23:52, for correctness. `module_samples.py` has the rule as code, and
-   its tests switch between every set of the four modules; the compiler gets it in the second change of BPL-061.
+   taken on the general word of 2026-12-30 23:52, for correctness. The compiler has the rule
+   (`mapping_conflicts`), and its tests switch between every set of the four modules; `module_samples.py` has the adapter's
+   part as code, for the test adapter to take over.
 2. **Team review for plans that change no module (both).** With `manufacturing` on, a new field on `item` compiles as
    0.4.0 with both flags false; a test pins it. (a) The compiler applies decision 6 to every version once a revision has
    modules: more team reviews, and those artifacts change their bytes, which decision 3 then has to say. Recommended, for

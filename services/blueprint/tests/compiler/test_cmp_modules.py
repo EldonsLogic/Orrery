@@ -413,6 +413,56 @@ def test_an_entry_goes_with_its_module_together_with_what_names_it():
         assert issue.path == "/roles" and issue.message.startswith("grant owner.subcontracting_receipt:")
 
 
+def test_what_the_mapping_without_a_module_still_says_of_it_is_compared():
+    """Read of #1206, Medium 1: the whole compile, a setting that points elsewhere and a consent flag that is gone."""
+    base, target = M._with((), 1), M._with(KEYS, 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    was.update({k: copy.deepcopy(now[k]) for k in ("moduleSettings", "marketingAudience")})
+    made(base, target, base_mapping=was, engine_mapping=now)
+    transfer = next(s for s in now["moduleSettings"] if s["setting"] == "manufacturing.materialTransfer")
+    transfer["engineTargets"][0]["engineField"] = "with_operations"
+    now["marketingAudience"]["consent"]["engineFlags"].pop(0)
+    issues = refused(change(base, target, base_mapping=was, engine_mapping=now), "CMP-MAP-013")
+    assert {(i.path, i.message) for i in issues} == {
+        ("/moduleSettings", "setting manufacturing.materialTransfer: both revisions have it and their mappings differ"),
+        ("/marketingAudience", "marketingAudience: both revisions have it and their mappings differ")}
+
+
+def _less(bp, revision):
+    """The next revision, in which the owner may no longer update a customer, and its mapping with the narrower grant."""
+    bp = copy.deepcopy(bp)
+    bp["meta"]["revision"] = revision
+    next(p for p in bp["roles"][0]["permissions"] if p["entity"] == "customer")["actions"].remove("update")
+    m = M.mapping_for(bp)
+    next(g for g in m["roles"][0]["grants"] if g["blueprintEntity"] == "customer")["actions"].remove("update")
+    return bp, m
+
+
+def test_a_right_on_an_entity_that_stays_is_taken_away_in_a_plan_of_its_own():
+    """engine-adapter.md 5.6.6 rule 5: refused in the plan that switches the modules off; made before or after it."""
+    base, off = M._with(KEYS, 1), M._with(("manufacturing",), 2)
+    both, narrow = _less(off, 2)
+    [issue] = refused(change(base, both, engine_mapping=M.mapping_for(off)), "CMP-MAP-006")
+    assert issue.message == "grant exceeds Blueprint role 'owner' on 'customer': update"
+    [issue] = refused(change(base, both, engine_mapping=narrow), "CMP-MAP-013")
+    assert (issue.path, issue.message) == (
+        "/roles", "grant owner.customer: both revisions have it and their mappings differ")
+    # before it
+    less, mapping = _less(base, 2)
+    assert [s["kind"] for s in made(base, less, engine_mapping=mapping, base_mapping=None)["steps"]] == ["role.upsert"]
+    after, narrow = _less(off, 3)
+    assert [s["kind"] for s in made(less, after, base_mapping=mapping, engine_mapping=narrow)["steps"]] == ["module.disable"] * 3
+    # after it
+    made(base, off)
+    assert [s["kind"] for s in made(off, after, engine_mapping=narrow, base_mapping=None)["steps"]] == ["role.upsert"]
+    # the bill of materials goes with manufacturing, so what a role may do with it may change in the same plan
+    base, off = M._with(("manufacturing",), 1), M._with((), 2)
+    was = M.mapping_for(base)
+    was["roles"][0]["grants"].append({"blueprintEntity": "bom", "actions": ["read", "update"]})
+    next(p for p in off["roles"][0]["permissions"] if p["entity"] == "bom")["actions"].remove("update")
+    assert [s["kind"] for s in made(base, off, base_mapping=was)["steps"]] == ["role.upsert", "module.disable"]
+
+
 def test_each_revision_passes_every_gate_with_its_own_mapping():
     base, target = M.revisions("disable")
     bad = M.mapping_for(base)

@@ -26,6 +26,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:20Z: ERP-025: slice 7c part 1 (the PDF worker process and the real lease store) is being built by Claude Opus 5.5 on top of #1177; its five open questions are taken as recommended on the partner's general word of 2026-12-29.
 - 00:22Z: SEC-024: #1175 (ADR-0087 Accepted by both founders, Q-836 (c)) merged at `faaabd83` as `289e14479`: approved by Eldon's side at that head (6553362241, RULES 42 PASS, five Low), the eight required checks green, both founders' yes on record (8201257112, 8202827930).
 - 00:27Z: coordinator 394 reaches its limit and hands over to 395; running: the fix-check of #1171, the first reads of #1177 and #1178, the builders of ERP-025 slice 7c and of the last PLT-028 slice, the prepared text for #1153.
+- 00:24Z: coordinator 395 took over from 394.
+- 00:22Z: CMP-046: #1161 approved by Eldon's side at `a0ebe26b` (6553372209, RULES 42 PASS, three Low). NOT merged: the approval lists the open rounding question (8202565111, row 1) under "Before the merge"; asked whether it holds this merge (8204684230).
+- 00:28Z: SEC-024: builder started (Claude Opus 5.5, security) for the secrets and threat rows ADR-0087 asks for before the build; asked Eldon's side for the PLAN words, the folder name and its lane (#950).
+- 00:24Z: BPL-033: the `web` check of #1171 went red on 15 time-outs of 5 s in demoShell.test.tsx (no web file in that change; the same test took 5 to 8 s in all on three other heads): run again.
+- 00:33Z: ERP-025: the builder of the PDF worker stopped at the numbers (worst-case statement 31 s against 20 s); option A taken on the partner's general word of 2026-12-29: every recorded limit stays, worker and slot store are built for receipts only, statements stay refused until the cap is decided by both founders.
+- 00:29Z: ERP-008: the answer to review 6553339567 on #1153 is prepared (six findings closed, stricter only), its check runs; not pushed before card 54.
+- 00:34Z: BPL-033: fix-check of #1171 at `59963765` posted (6553500215): FIX FIRST, one Medium (cost of the undo check for one big element); everything else closed; the second and last fix round runs (Claude Opus 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

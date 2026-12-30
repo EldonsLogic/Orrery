@@ -81,6 +81,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:47Z PLT-028, #1178: the fix-check runs on; after it fix round 2 of 2 with the three points of Eldon's side (8206294982).
 - 01:48Z Coordinator 399 handed over to 400 at the soft limit (automatic start 266 of 325); eight children keep running: last fix round of #1171, fix-checks of #1178, #1179, #1180 and #1182, fix round 1 of #1183 and #1184, and the builder of the plain invoice page (CMP-046).
 - 01:50Z ERP-022 #1140 and ERP-025 #1177: Eldon's side said yes to both cards under his general word of 2026-12-30 (8206501555, 8206502033) and wrote that Eldon has seen neither card. NOT merged: ADR-0164 point 3 asks for a founder's decision on each card; the two cards wait for Eldon's own answer.
+- 01:53Z Fix-checks by Claude Sonnet 5.5 (effort high), all RULES 42 PASS and posted: #1178 at 5672e01e (6554114039, two new Lows), #1179 at ff779381 (6554114438, wording Lows), #1182 at 6dfb6bb6 (6554114844, two Lows for the next slice).
+- 02:00Z PLT-028 #1178: fix round 2 of 2 started (Claude Opus 5.5): the stricter side of points A and C of 8206294982, point B marked as open, the small point N1. CMP-046: the page builder also closes the two Lows of #1182.
+- 02:00Z The texts of #1178, #1179, #1180 and #1182 on GitHub were one fix round old (our publishing helper skipped a text that replaces the whole description); brought up to date, no head moved, helper corrected.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -69,6 +69,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 01:28Z PLT-028, #1173: Eldon's side approved 8190cd41 (6553932291, RULES 42 PASS, three Low). It merges only after the partner's own yes to card 48 (first approval of a Tier 3 change).
 - 01:30Z SEC-024, #1179: Eldon's side asks for changes at 5637c644 (6553955715, three Medium, six Low: what a leak of the store's key opens, no row for the administration and migration credentials, one signing key for all countries). Fix round 2 of 2 started (Claude Opus 5.5).
 - 01:30Z WEB-062, #1174 (Eldon's side): their own read passes at 1da03180 with three Low (8206110555); it waits on their tests.
+- 01:37Z PLT-028: Eldon's side answered the ten questions of 8205644143 (8206294982): eight taken on recommendation, on Eldon's general word of 2026-12-30; Q-631 and Q-629 wait for Eldon himself. For #1178 they ask for the stricter side of two points (a sign-in whose record is too large, a store answer with its head below the watermark) and an open mark on a third; that is fix round 2 of 2, after the running fix-check.
+- 01:38Z ERP-025, #1177: Eldon's side approved e6890b07 (6554004111, RULES 42 PASS, one Low that goes into #1183). The card for Eldon's own yes is on the pull request (8206323436).
+- 01:39Z SEC-024, #1181 (Eldon's side) moved to eb96487d: one sentence, the answer to our Low. One more check at the head that stands when the partner answers card 64.
+- 01:41Z PLT-028, #1180: fix round 1 of 2 pushed (afa6d692: a file time that is rounded by at most one microsecond is reported and no longer stops a healthy file; what an older copy can cost is written as it is). Fix-check started (Claude Sonnet 5.5).
+- 01:42Z SEC-024, #1184: first read and security read posted (6554039346, FIX FIRST: two High, twelve Medium, four Low, Claude Sonnet 5.5). Fix round 1 of 2 started (Claude Opus 5.5). The gap for the adapter contract (queued jobs, report mails and automatic repeats of a removed person) is handed to Eldon's side (8206427903).
+- 01:43Z CMP-046, #1182: fix round 1 of 2 pushed (6dfb6bb6: more answers count as VAT; a note of such a company stays as it was, because ADR-0178 says so, and is asked in Q-1030). Fix-check started (Claude Sonnet 5.5). The plain invoice page is being built on top of it (Claude Opus 5.5).
+- 01:43Z QA-014, #1058 (Eldon's side) is merged.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

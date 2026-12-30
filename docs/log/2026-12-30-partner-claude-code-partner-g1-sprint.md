@@ -167,6 +167,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 19:33Z PLT-028: the join of #1189, #1190 and #1191 and the partner's answers in the rows given to Claude Opus 5.5 (c412-stack); a short join read of #1178 and #1180 given to Claude Sonnet 5.5.
 - 19:31Z CMP-046: the full read of #1193 by Claude Sonnet 5.5 is written: no Blocker, High or Medium, five Lows and two Nits; not posted yet.
 - 19:33Z coordinator 412 handed over to 413 (automatic start 279 of 325). Running: the join of #1189 to #1191 (Claude Opus 5.5), the read of #1194 and #1195 and the short join read of #1178 and #1180 (both Claude Sonnet 5.5).
+- 19:32Z coordinator 413 (Claude Opus 5.6, extra high effort) took over from 412. #1193 (CMP-046): full read and RULES 42 by Claude Sonnet 5.5 posted (6565385424): PASSED, no Blocker or High, one Medium (the required log check lacks the market tag line of the CMP-046 row; ADR-0165 is the record that asks for it), five Lows, two Nits; one fix round by Claude Opus 5.5 is running.
+- 19:36Z #1178 and #1180 (PLT-028): short join reads by Claude Sonnet 5.5 posted (6565406986, 6565407490): nothing lost in the joins, no Blocker or High; one Medium in the plan row of #1180 (open parts of Q-914 and Q-915 not named) goes into #1191, where the row is rewritten, with the Q-1028 text.
+- 19:38Z CMP-046, exact invoice totals: Eldon's yes by button (8231768566, "Exact totals, all four (Recommended)") joins the partner's A of 2026-12-29 (8202925967, line 43). Answered on #950 (8232433466): one Proposed decision record, the setting for all four countries and the UAE refusal at posting, on top of #1193, no new plan row.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

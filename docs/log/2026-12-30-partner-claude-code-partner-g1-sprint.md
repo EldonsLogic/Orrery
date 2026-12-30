@@ -189,6 +189,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 20:52Z CMP-046: first full read and RULES 42 of #1199 posted (6566279063, Claude Sonnet 5.5): RULES 42 PASS; two Mediums (wider than the founders' words; a credit note against an earlier rounded invoice) and six Lows. Two cards for both founders on #950.
 - 20:52Z PLT-028: #1191 built to the end (local head ed3773c0, author Claude Opus 5.5; 1,364 tests, 0 failing as the builder reports). Join read of #1189 and #1190 and full read of its new code given to Claude Sonnet 5.5, before the push.
 - 20:55Z coordinator 415 hands over to 416 near its size limit. Running: the read of the audit stack (#1189 to #1191) and the fixes of #1194 and #1195. Rows finished today: 0; active 6 of 8.
+- 20:58Z PLT-028, CMP-046, ERP-025: coordinator 416 took over from 415. One builder started on the read of #1199 (exact invoice totals): Claude Opus 5.5, task type tax, two Mediums and six Lows, one bench run of a return against an invoice posted before the change; nothing in the code's reach changes while both founders are asked (8234330179). Still running from before: the read of #1189 to #1191 (Claude Sonnet 5.5) and the fixes of #1194 and #1195 (Claude Opus 5.5).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

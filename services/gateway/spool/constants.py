@@ -121,17 +121,29 @@ TOO_LARGE_PAGE_SECONDS = 60.0
 AGGREGATE_SOURCES_MAX = 16
 AGGREGATE_INTERVAL_SECONDS = 60.0  # 5.2 step 5
 # Section 5.3 (P): volume floors `M_hi` and `M_lo`, and how often the sizes are measured.
-# Q-915: TX9, the buffer flush, has its own key; path R keeps `M_hi`, so nothing new is buffered below 64 MiB. The
-# partner's "A" to "ordinary entries stop earlier" (2026-12-30, PR #950 comment 8231591221). (P) Our reading of it: the
-# last 16 MiB of `M_lo` stay for security refusals (S, X) and the counts (G, K); a failed sign-in is an ordinary record
-# and stops at 40 MiB too. The partner is asked again about exactly this (2026-12-30, open); Eldon's own word is open.
-# (P) TX9's floor is `M_lo` plus both files' whole buffers flushed on one reading (2 x 9.5 MiB measured, spec 5.3) and
-# 5 MiB of margin: 40 MiB, under `M_hi`. (P) At `close()`, once the drain has tried the last counts, both files flush
-# down to `M_lo` (`CLOSE_FLUSH_FLOOR_KEY`), and the counts that came up meanwhile are tried once more (README 15).
+# Q-915: TX9, the buffer flush, has its own key. The partner's "A" (2026-12-30, PR #950 comment 8231591221) is only to
+# "ordinary entries stop earlier"; the floor, its sum, its margin and the close rule are ours, (P). What the code does:
+# path R keeps `M_hi`, so new records, failed sign-ins included, stop being accepted at 64 MiB as before and are only
+# counted. TX9's floor holds back only the write of records already accepted: below it they wait in memory, where a
+# crash loses them (spec D4). S, X, G and K go on down to `M_lo` and are refused below it.
+# (P) The sum: what still has to be written once ordinary work stops must fit above `M_lo`: both files' whole buffers
+# flushed on one reading (1,024 records of the largest body each, 9.5 MiB measured per file, spec 5.3), the whole
+# security reserve and both bands by the unit model (1,024 + 512 + 655 + 256 = 2,447 units of 8 KiB, 19.1 MiB), and
+# 5 MiB of margin: about 59.1 MiB, under `M_hi`. At 40 MiB, after a worst-case flush only about 5 MiB of that reserve
+# was left. The cost: accepted records can wait in memory from about 59 MiB down, so a graceful stop is more likely to
+# find full buffers, which is how README 15's worst case is reached. (P) At `close()`, once the drain has tried the
+# first counts, both files flush down to `M_lo` (`CLOSE_FLUSH_FLOOR_KEY`), and the counts that came up meanwhile are
+# tried once more (README 15).
 FLUSH_FLOOR_KEY = "TX9"
 CLOSE_FLUSH_FLOOR_KEY = "TX9_close"
-VOLUME_FLOOR_BYTES = ({path: 64 * 1024**2 for path in "WTR"} | {FLUSH_FLOOR_KEY: 40 * 1024**2}
-                      | dict.fromkeys(("G", "K", "S", "X", CLOSE_FLUSH_FLOOR_KEY), 16 * 1024**2))
+LOW_FLOOR_BYTES = 16 * 1024**2  # `M_lo`
+WHOLE_BUFFER_FLUSH_BYTES = 19 * 1024**2 // 2  # (P) 9.5 MiB: one file's whole buffer, measured (spec 5.3)
+FLUSH_FLOOR_MARGIN_BYTES = 5 * 1024**2
+LAST_RESERVE_UNITS = sum(SECURITY_RESERVE_UNITS.values()) + sum(BAND_UNITS.values())  # 2,447
+VOLUME_FLOOR_BYTES = ({path: 64 * 1024**2 for path in "WTR"}
+                      | {FLUSH_FLOOR_KEY: LOW_FLOOR_BYTES + 2 * WHOLE_BUFFER_FLUSH_BYTES
+                                          + LAST_RESERVE_UNITS * UNIT_BYTES + FLUSH_FLOOR_MARGIN_BYTES}
+                      | dict.fromkeys(("G", "K", "S", "X", CLOSE_FLUSH_FLOOR_KEY), LOW_FLOOR_BYTES))
 GUARD_REFRESH_SECONDS = 1.0
 # Sections 4.1 and 5.4 (P): TX9 batches and the graceful shutdown. The retry delay doubles (the spec gives only its ends).
 FLUSH_INTERVAL_SECONDS = 0.2

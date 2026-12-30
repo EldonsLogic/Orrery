@@ -443,13 +443,8 @@ def _drop_producer(document: Any, pdf: Any) -> None:
     pdf.info.pop("Producer", None)
 
 
-def render_document_pdf(document_html: str) -> bytes:
-    """A4 PDF of a finished document page; only ``data:`` URLs are read, any other stops it.
-
-    A page whose lines table has more rows than ``PDF_MAX_STATEMENT_ENTRIES`` entries and a
-    statement's fixed rows is refused before the PDF library starts (``document_pdf_too_long``). Record text
-    is escaped in every page, so it cannot add or hide a row.
-    """
+def _pdf(document_html: str) -> tuple[bytes, Any]:
+    """The PDF and its page count as the PDF library laid it out (None if its finisher did not run)."""
     if not isinstance(document_html, str) or _line_rows(document_html) > \
             PDF_MAX_STATEMENT_ENTRIES + _PDF_FIXED_ROWS:
         raise DocumentReadRefused("document_pdf_too_long", "the document is too long for a PDF")
@@ -459,16 +454,40 @@ def render_document_pdf(document_html: str) -> bytes:
     except ImportError:
         raise DocumentReadRefused("document_pdf_unavailable", "PDF output is not installed") from None
     fetcher = URLFetcher(allowed_protocols={"data"}, allow_redirects=False, fail_on_errors=True)
+    pages: list[Any] = []
+
+    def finish(document: Any, pdf: Any) -> None:
+        _drop_producer(document, pdf)
+        pages.append(len(getattr(document, "pages", None) or ()))
+
     try:
         pdf = weasyprint.HTML(string=document_html, base_url=None, url_fetcher=fetcher).write_pdf(
-            finisher=_drop_producer)
+            finisher=finish)
     except FatalURLFetchingError:  # a BaseException in WeasyPrint: turned into a refusal here
         raise DocumentReadRefused("document_pdf_fetch_refused",
                                   "the page asks for a file or URL") from None
     if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
         raise DocumentReadRefused("document_pdf_failed", "the PDF output is not a PDF")
-    return pdf
+    return pdf, (pages[0] if pages else None)
+
+
+def render_document_pdf(document_html: str) -> bytes:
+    """A4 PDF of a finished document page; only ``data:`` URLs are read, any other stops it.
+
+    A page whose lines table has more rows than ``PDF_MAX_STATEMENT_ENTRIES`` entries and a
+    statement's fixed rows is refused before the PDF library starts (``document_pdf_too_long``). Record text
+    is escaped in every page, so it cannot add or hide a row.
+    """
+    return _pdf(document_html)[0]
+
+
+def render_document_pdf_pages(document_html: str) -> tuple[bytes, int]:
+    """``render_document_pdf`` and the PDF's page count (ERP-025 slice 7b); no page is ``document_pdf_failed``."""
+    pdf, pages = _pdf(document_html)
+    if type(pages) is not int or pages < 1:
+        raise DocumentReadRefused("document_pdf_failed", "the PDF has no pages")
+    return pdf, pages
 
 
 __all__ = ["KINDS", "PDF_MAX_STATEMENT_ENTRIES", "DocumentReadRefused",
-           "render_document_for_user", "render_document_pdf"]
+           "render_document_for_user", "render_document_pdf", "render_document_pdf_pages"]

@@ -754,6 +754,7 @@ def run_real_bench_ci(
             "change_engine.tests.test_erp_025_document_reader_real_bench",
             "change_engine.tests.test_erp_025_queued_invoice_email_real_bench",
             "change_engine.tests.test_erp_025_act_as_real_bench",
+            "change_engine.tests.test_erp_025_act_as_document_real_bench",
             "-v",
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,

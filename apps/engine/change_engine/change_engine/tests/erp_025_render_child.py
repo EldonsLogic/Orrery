@@ -15,6 +15,7 @@ import mmap
 import os
 import resource
 import signal
+import struct
 import sys
 import threading
 import time
@@ -44,7 +45,9 @@ CALLS = {"socket": 41, "socketpair": 53, "connect": 42, "bind": 49, "listen": 50
          "keyctl": 250, "add_key": 248, "request_key": 249, "kill": 62, "tkill": 200, "tgkill": 234,
          "rt_sigqueueinfo": 129, "rt_tgsigqueueinfo": 297, "pidfd_send_signal": 424, "setpriority": 141,
          "sched_setaffinity": 203, "sched_setscheduler": 144, "sched_setparam": 142, "sched_setattr": 314,
-         "ioprio_set": 251}
+         "ioprio_set": 251,
+         # its own alarm: alarm(0) and setitimer(ITIMER_REAL, NULL) would clear it; the test then reads it
+         "alarm": 37, "setitimer": 38, "timer_settime": 223, "timer_delete": 226}
 # Called with -1 first: a System V control call with 0 first and command 0 would remove object 0 if it ran.
 IPC_CALLS = {"shmget": 29, "shmat": 30, "shmctl": 31, "semget": 64, "semop": 65, "semctl": 66, "semtimedop": 220,
              "msgget": 68, "msgsnd": 69, "msgrcv": 70, "msgctl": 71, "mq_open": 240, "mq_unlink": 241,
@@ -146,6 +149,11 @@ def signal_probes(sibling: int, where: str) -> dict:
     os.close(s)
     fd = os.open(os.path.join(where, "victim"), os.O_RDONLY)
     found["fcntl_setlease"] = _raw(72, fd, 1024, 0)  # F_SETLEASE, F_RDLCK
+    # Locks on a file it can only read (an exclusive flock blocks every other process of the file until released).
+    found["flock_exclusive"] = _raw(73, fd, 2 | 4)  # LOCK_EX | LOCK_NB
+    lock = struct.pack("hhqqi4x", 0, 0, 0, 0, 0)  # struct flock: F_RDLCK, SEEK_SET, whole file, l_pid 0
+    for name, command in (("fcntl_setlk", 6), ("fcntl_setlkw", 7), ("fcntl_ofd_setlk", 37), ("fcntl_ofd_setlkw", 38)):
+        found[name] = _raw(72, fd, command, lock)
     found["ioctl_setversion"] = _raw(16, fd, 0x40087602, ctypes.byref(count))  # FS_IOC_SETVERSION
     os.close(fd)
     found.update({name: _raw(number, -1, 0, 0, 0, 0) for name, number in IPC_CALLS.items()})

@@ -17,8 +17,9 @@ the child refuses and nothing is rendered: it never runs unlocked.
   write, create or truncate, and creat, openat2, open_by_handle_at, truncate, ftruncate, fallocate, and every call
   that renames, links, removes or makes a name, or changes a mode, an owner, a time or an extended attribute; ioctl
   is allowed only for five terminal and descriptor requests (no inode flag, version or verity change), and fcntl
-  may not take a lease. A shared writable map needs a descriptor opened for writing, which the child cannot get;
-  its only writable descriptors are the pipes.
+  may not take a lease or a lock (nor may flock), so it cannot block another process's use of a file. A shared
+  writable map needs a descriptor of a stored file opened for writing, which the child cannot get: it is given its
+  pipes and /dev/null, and memfd_create still gives it a memory file that can hold no data (its size stays 0).
 - No other process is reached. Landlock refuses ptrace-type access to every process outside the domain whatever
   the kernel's ptrace setting: the parent's and the other web workers' /proc environment (the internal token),
   memory and maps. The filter refuses ptrace, process_vm_readv/writev, pidfd_getfd, every call that sends a signal
@@ -32,12 +33,17 @@ the child refuses and nothing is rendered: it never runs unlocked.
   unshare, setns, the old and new mount calls, chroot, bpf, userfaultfd, perf_event_open and the key calls. It kills
   the process on a foreign architecture field (the 32-bit `int 0x80` path) and on the x32 call range. This filter
   adds to the container runtime's own default seccomp profile, which must stay on (a hosting condition).
+- Its own wall alarm cannot be cleared or moved: alarm, setitimer, timer_settime and timer_delete are refused.
 WeasyPrint and fontconfig need none of these: they read font files and write only to the pipes. With no HOME,
 fontconfig finds no cache it may write and rescans the fonts (about 1.4 s, measured); its messages go nowhere.
 Not covered: the child runs as the web worker's user and can read every file that user can read (the site
 configuration with the database password included); the data-only URL fetcher is what keeps the page from asking for
-them. A compromised child could block its alarm signal; the parent's group kill and the parent-death kill (which the
-filter keeps it from clearing) still end it.
+them. A taken-over child can still block its alarm signal (the signal mask lives in its memory, which the filter
+cannot read), so ignoring or catching it is not refused either, and it can ignore SIGXCPU at 20 s of CPU; what ends
+it then is the kernel's kill at 21 s of CPU, the parent's 20 s wall limit with its kill of the whole group, and the
+kill when the parent dies (which the filter keeps it from clearing). It may start threads (a render needs them:
+with new threads refused, no page renders) up to the container's process limit, and their memory counts in its one
+768 MB address space; hosting sets that limit.
 """
 from __future__ import annotations
 
@@ -86,14 +92,18 @@ _REFUSED = (41, 53, 42, 49, 50, 43, 288,  # socket socketpair connect bind liste
             #                                sched_setattr ioprio_set
             29, 30, 31, 64, 65, 66, 220, 68, 69, 70, 71,  # shmget shmat shmctl semget semop semctl semtimedop
             #                                               msgget msgsnd msgrcv msgctl
-            240, 241, 242, 243, 244, 245)  # mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr
+            240, 241, 242, 243, 244, 245,  # mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr
+            73,  # flock (an exclusive lock needs only a read descriptor)
+            37, 38, 223, 226)  # alarm setitimer timer_settime timer_delete: its own alarm stays set
 _CLONE, _CLONE3, _CLONE_THREAD = 56, 435, 0x00010000
 _OPEN, _OPENAT, _PRLIMIT64, _PRCTL, _IOCTL, _FCNTL = 2, 257, 302, 157, 16, 72
 # O_WRONLY O_RDWR O_CREAT O_TRUNC __O_TMPFILE (not os.O_TMPFILE: it holds O_DIRECTORY too)
 _WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o20000000
 _PR_SET_PDEATHSIG = 1
 _IOCTL_ALLOWED = (0x5401, 0x5451, 0x5450, 0x5421, 0x541B)  # TCGETS FIOCLEX FIONCLEX FIONBIO FIONREAD: no other
-_FCNTL_REFUSED = (8, 15, 10, 1024)  # F_SETOWN F_SETOWN_EX F_SETSIG (a signal to any process) F_SETLEASE
+# F_SETOWN F_SETOWN_EX F_SETSIG (a signal to any process) F_SETLEASE; the lock commands F_SETLK F_SETLKW and
+# F_OFD_SETLK F_OFD_SETLKW (fcntl's 37 and 38, not the call numbers 37 and 38 above)
+_FCNTL_REFUSED = (8, 15, 10, 1024, 6, 7, 37, 38)
 # Landlock ABI 1: write a file, remove a file or folder, make a file, folder, link, device, socket or pipe.
 _LANDLOCK_WRITES = 0x2 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000
 _LD, _JEQ, _JGE, _JSET, _RET = 0x20, 0x15, 0x35, 0x45, 0x06
@@ -150,7 +160,7 @@ def lock_down(parent: int) -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))  # SIGXCPU first, then SIGKILL
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # a file write fails instead of killing the child
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(WALL_SECONDS)  # the child's own wall limit, also when the parent is gone
+    signal.alarm(WALL_SECONDS)  # its own wall limit, also when the parent is gone; the filter keeps it set
     # The kill comes when the thread that started the child ends; that request thread waits for the child.
     if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), "parent death signal")

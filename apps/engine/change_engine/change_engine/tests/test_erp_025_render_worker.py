@@ -135,7 +135,7 @@ class FilterTests(unittest.TestCase):
             with self.subTest(call=name):
                 self.assertEqual(self.found[name], REFUSED)
         self.assertEqual(self.found["clone3"], errno.ENOSYS)  # the C library falls back to clone
-        self.assertEqual(self.found["thread"], "started")  # clone with CLONE_THREAD still works
+        self.assertEqual(self.found["thread"], "started")  # clone with CLONE_THREAD still works (a render needs it)
 
     def test_vfork_is_refused(self):
         code, out, _, _ = run_child("vfork")
@@ -160,6 +160,15 @@ class FilterTests(unittest.TestCase):
         self.assertEqual((self.found["prlimit_own"], self.found["fcntl_async"], self.found["ioctl_fionread"]),
                          (0, 0, 0))
         self.assertIsNone(self.sibling.poll())  # no signal reached it (F_SETOWN with F_SETSIG would kill it)
+
+    def test_no_file_lock_and_no_change_to_its_own_alarm(self):
+        """Fix round 2: an exclusive lock on a file it can only read, and clearing its own wall alarm, are refused.
+        The probe tries alarm(0) and setitimer before it reads the alarm, so the alarm left proves it stayed set."""
+        for name in ("flock_exclusive", "fcntl_setlk", "fcntl_setlkw", "fcntl_ofd_setlk", "fcntl_ofd_setlkw",
+                     "alarm", "setitimer", "timer_settime", "timer_delete"):
+            with self.subTest(call=name):
+                self.assertEqual(self.found[name], REFUSED)
+        self.assertTrue(0 < self.found["alarm_left"] <= 20, self.found["alarm_left"])
 
     def test_no_shared_memory_semaphore_or_message_queue(self):
         """Objects that would outlive the group kill (and System V memory that is not under the address-space cap)."""

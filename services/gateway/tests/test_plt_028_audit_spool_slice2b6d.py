@@ -309,7 +309,10 @@ class CloseTests(Case):
                 change(self.db)
                 before, pages = self.on_disk(), len(s.pages)
                 s.close()
-                self.assertTrue(self.on_disk() == before)  # no diff of the bytes: no checkpoint
+                # no diff of the bytes: no checkpoint; the read of `PRAGMA data_version` before the look (#1180 round
+                # 2) moves SQLite's read marks in the -shm only
+                self.assertTrue({k: v for k, v in self.on_disk().items() if not k.endswith("-shm")}
+                                == {k: v for k, v in before.items() if not k.endswith("-shm")})
                 left = "" if reason == "wal_gone" else "; the -wal is left as it is"  # none to leave (2b-6f, L4)
                 lost = ("main_file_lost", f"tenant: {found(reason)}{left}")
                 self.assertEqual(s.pages[pages:], [(state, reason), lost])

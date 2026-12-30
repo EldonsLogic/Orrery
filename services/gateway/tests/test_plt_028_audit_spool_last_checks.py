@@ -98,19 +98,22 @@ class OverwriteInPlaceTests(e.Case):
         self.assertEqual(self.start().state, "serving")
 
     def test_a_time_set_back_at_the_same_size_is_paged_not_stopped(self) -> None:
-        """(P) A backup tool that puts the times back: recorded and paged once a minute at most, the file still serves;
-        a later change of size is still found."""
+        """(P) A backup tool that puts the times back: recorded and paged, the file still serves; a later change of
+        size is still found. Round 2, Low 1: a second time put back within the minute pages too (before, it did not)."""
         s = self.start()
         s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
         for path in (self.db, self.db + "-wal"):
             seen = os.stat(path).st_mtime_ns
             os.utime(path, ns=(seen - 10**9, seen - 10**9))
         s.write_aggregate("", TS, TS, {"R": {"over_share": 2}})
+        main = os.stat(self.db).st_mtime_ns
         os.utime(self.db, ns=(1, 1))
         s.write_aggregate("", TS, TS, {"R": {"over_share": 3}})
         self.assertEqual(s.state, "serving")
         self.assertEqual([p for p in s.pages if p[0] == "file_time_set_back"],
-                         [("file_time_set_back", "tenant: same size, time went back: main file 1 s, -wal 1 s")])
+                         [("file_time_set_back", "tenant: same size, time went back: main file 1 s, -wal 1 s"),
+                          ("file_time_set_back",
+                           f"tenant: same size, time went back: main file {(main - 1) / 1e9:g} s")])
         with open(self.db + "-wal", "r+b") as wal:
             wal.seek(0, os.SEEK_END)
             wal.write(b"\0" * 512)
@@ -200,7 +203,7 @@ class OverwriteInPlaceTests(e.Case):
 
         def look():
             calls.append(1)
-            if len(calls) == 2:
+            if len(calls) == 3:  # before `BEGIN`, after it (round 2), after `COMMIT`
                 raise KeyboardInterrupt
             return real()
 

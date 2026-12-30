@@ -392,6 +392,7 @@ class ReadCalls:
         with self._read_lock, self._writer_lock:  # no read connection is open
             if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
                 raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
+            version = self._version_or_none()  # round 2 of #1180: read before the look (`_checkpointed`)
             why = self._truncate_check()
             if why is not None:
                 return why
@@ -410,6 +411,11 @@ class ReadCalls:
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc
                 return name
             why = self._truncate_check()
+            how = self._checkpointed(version) if why is None and version is not None else None
+            if how is not None:  # an outside commit while the checkpoint waited: stops as the look after it would
+                self._stop_for(how)
+                raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
+                    f"{self.stream}: truncate_wal: the file at the path is {how}")
         return why if why is not None or (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
 
     def _truncate_check(self) -> str | None:

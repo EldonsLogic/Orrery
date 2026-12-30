@@ -218,6 +218,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         # with `_seen`); the next write compares it under its lock. None: the next one records, uncompared. Writer lock.
         self._version: int | None = None
         self._set_back_paged_at: int | None = None  # README 20 (a): moves inside the allowance page once a minute
+        self._set_back_found: str | None = None  # Eldon's D: the files whose time went back, paged by `_stop_for`
         self._main_file_paged = False  # under `_read_lock`
         self._main_file_unseen = False  # review L3, Eldon's D14: the last look could not `stat`; writer lock
         self._unseen_paged_at: int | None = None  # D14: `main_file_unseen` pages at most once a minute; writer lock
@@ -1252,13 +1253,16 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         a TX also compares `PRAGMA data_version` under its lock with the one read under the last own write's lock
         (`_version`, from TX0 on), and a checkpoint compares with that one (`_checkpointed`). Not found: another
         connection's commit between a rollback, a failed `COMMIT` or a failed checkpoint of this writer and the
-        version read right after it (`_resee`), or before TX0 holds its lock. (P) A file whose time went back at the
-        same size (a backup tool that puts times back, at its own precision) is recorded and paged `file_time_set_back`,
-        not stopped: a false alarm would stop a healthy instance. So is one whose time is at most
-        `FILE_TIME_ROUNDING_NS` later at the same size (review finding 1 of #1180: such a tool rounds through a float
-        or to a microsecond, later about half the time);
-        an outside write of the same size that lands inside that microsecond is paged, not stopped (spec 3). The reason
-        names the first file that fails (main file, then `-wal`)."""
+        version read right after it (`_resee`), or before TX0 holds its lock. Eldon's answer D (comment 8235330844,
+        "All four strict"): a time that went back by more than `FILE_TIME_ROUNDING_NS` at the same size (an older copy
+        put back with its times kept) stops the writer as a file written over in place does; so does a tool that only
+        set the time back, the cost Eldon was told. Which files went back, and by how much, is kept for `_stop_for`,
+        which pages it as `file_time_set_back` after the stop. (P) A move of at most `FILE_TIME_ROUNDING_NS` either way
+        at the same size (review finding 1 of #1180: a tool that puts times back rounds through a float or to a
+        microsecond) is paged at most once a minute and not stopped: an older copy cannot carry a time within a
+        microsecond of this writer's last own write, a tool that rounds can. So an outside write of the same size that
+        lands inside that microsecond is paged, not stopped (spec 3). The reason names the first file that fails (main
+        file, then `-wal`)."""
         try:
             found = os.stat(self.path, follow_symlinks=False)  # #1034 item 3: a link in its place is `replaced`
         except FileNotFoundError:
@@ -1281,7 +1285,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         now, seen = (found.st_size, found.st_mtime_ns, wal.st_size, wal.st_mtime_ns), self._seen
         if seen is not None and now != seen:
             for how, i in (("rewritten", 0), ("wal rewritten", 2)):
-                if now[i] != seen[i] or now[i + 1] > seen[i + 1] + FILE_TIME_ROUNDING_NS:
+                if now[i] != seen[i] or abs(now[i + 1] - seen[i + 1]) > FILE_TIME_ROUNDING_NS:
+                    back = [f"{what} {(seen[j + 1] - now[j + 1]) / 1e9:g} s" for what, j in (("main file", 0),
+                            ("-wal", 2)) if now[j] == seen[j] and seen[j + 1] - now[j + 1] > FILE_TIME_ROUNDING_NS]
+                    self._set_back_found = ", ".join(back) or None  # Eldon's D: paged by `_stop_for`
                     return how
             self._page_set_back(now, seen)
         self._seen = now
@@ -1349,23 +1356,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         return None if now is None or now == version else "wal rewritten"
 
     def _page_set_back(self, now: tuple[int, int, int, int], seen: tuple[int, int, int, int]) -> None:
-        """Naming which file and by how much its time went back, or went later inside the rounding allowance. A time
-        that went back by more than the allowance (an older copy put back with its times kept) pages every time; only
-        moves inside the allowance (a tool that rounds, which may do so at every write) page at most once a minute.
-        Round 2 of #1180, Low 1: before, one page silenced every other for a minute, so an older copy put back within
-        that minute paged nothing."""
-        moves = [(what, now[i] - seen[i]) for what, i in (("main file", 1), ("-wal", 3)) if now[i] != seen[i]]
+        """(P) README 20 (a): a time that moved at most `FILE_TIME_ROUNDING_NS` either way at the same size (a tool that
+        rounds, which may do so at every write) pages at most once a minute, naming which file and by how much; the file
+        serves on. A time that went back by more stops the writer (Eldon's D, `_main_file_now`)."""
         clock = time.monotonic_ns()
-        if all(by >= -FILE_TIME_ROUNDING_NS for _, by in moves):
-            if self._set_back_paged_at is not None and clock - self._set_back_paged_at < UNRECORDED_PAGE_NS:
-                return
-            self._set_back_paged_at = clock
-        if all(by < 0 for _, by in moves):
-            which = ", ".join(f"{what} {-by / 1e9:g} s" for what, by in moves)
-            self._page("file_time_set_back", f"{self.stream}: same size, time went back: {which}")
+        if self._set_back_paged_at is not None and clock - self._set_back_paged_at < UNRECORDED_PAGE_NS:
             return
+        self._set_back_paged_at = clock
+        moves = [(what, now[i] - seen[i]) for what, i in (("main file", 1), ("-wal", 3)) if now[i] != seen[i]]
         which = ", ".join(f"{what} {abs(by) / 1e9:g} s {'later' if by > 0 else 'back'}" for what, by in moves)
-        self._page("file_time_set_back", f"{self.stream}: same size, time put back or rounded: {which}")
+        self._page("file_time_set_back", f"{self.stream}: same size, time moved inside the allowance, not stopped: "
+                   f"{which}")
 
     def _wal_left(self) -> str:
         """Eldon's item 20 of #934: "the -wal is left as it is" only if there is something left in it: not when the
@@ -1461,7 +1462,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         Eldon's item 54, built; the partner's yes 2026-12-30): a replaced main file stays `fenced` and leaves the
         same marker, reason `main_file_replaced`, behind the same check; not during the start (TX0 included), whose
         own swap check keeps none either: nothing of this run is in the file yet, and the next start checks whatever
-        is at the path. A higher epoch (a take over) leaves none."""
+        is at the path. A higher epoch (a take over) leaves none. Eldon's D: when the look found a time that went back
+        (`_main_file_now`), `file_time_set_back` pages after the stop which files and by how much, so the on-call person
+        can tell an older copy put back, or a tool that only changed the time, from a file written over."""
+        back, self._set_back_found = self._set_back_found, None
         moved = self._epoch_moved() if how in ("rewritten", "wal rewritten") else None
         if how == "replaced":
             self._stop_writer(STATE_FENCED, MAIN_FILE_REPLACED, marker=self.state != STATE_STARTING,
@@ -1471,6 +1475,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         else:
             reason = how.replace(" ", "_") if how.startswith("wal") else f"main_file_{how}"
             self._stop_writer(STATE_CORRUPT, reason, marker=True, suffix=CORRUPT_MARKER_SUFFIX)
+        if back is not None:
+            self._page("file_time_set_back",
+                       f"{self.stream}: same size, time went back: {back}; stopped ({self.reason})")
 
 
 def _raise_if_unseen(exc: BaseException) -> None:

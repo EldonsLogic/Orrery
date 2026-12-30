@@ -29,3 +29,10 @@ Unknown.
 
 ## Next step
 The partner's own yes on cards 2 and 6, then both founders' reads (PLT-028).
+
+## Push of 2026-12-31: the stack says what Eldon answered (PR #1191)
+- Eldon's answer D, by button, 2026-12-30 ("All four strict (Recommended)", PR #950 comment 8235330844): a main file or `-wal` whose time went back by more than 1 microsecond at the same size now stops the writer as written over in place (`main_file_rewritten`, `wal_rewritten`, `.corrupt`; `fenced` without one if `owner.epoch` then reads higher), at every look that compares (before `BEGIN`, under the lock after it, before the checkpoints of the truncation and of `close()`); `file_time_set_back` then pages which file went back and by how much. A move inside the 1 microsecond allowance still only pages, at most once a minute (P). services/gateway/spool/spool.py, constants.py.
+- Tests: services/gateway/tests/test_plt_028_audit_spool_last_checks.py: three tests that pinned "paged, not stopped" changed to the new rule, one more for a single file back, and five older-copy tests (main file, `-wal`, under the lock after `BEGIN`, at `close()`, a higher epoch). Six of them fail on the code before this push because it does not stop; two more fail there only on their page words (moves inside the allowance, and the higher epoch, which was already `fenced`).
+- Texts: spec sections 1 (points A and B), 3, M6 and 11 (Q-629, Q-631), spool README conditions 12, 14, 15 and 20 (a) and new conditions 22 (Q-629) and 23 (Q-631), the runbook row `file_time_set_back` and its known gaps, rows Q-629, Q-631, Q-914, Q-915, Q-917 and Q-927 with Eldon's answers and the partner's open word.
+- docs/PLAN.md: PLT-028 back to `doing` (Q-629 and Q-631 are answered by Eldon and not built; which row takes them is asked). The line in docs/log/2026-12-30-partner-claude-code-plt-028-stack-join.md that says the row is done no longer holds.
+- Checks: every PLT-028 test file, the plan, questions and hygiene checks (counts in the PR text).

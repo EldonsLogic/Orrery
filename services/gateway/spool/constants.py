@@ -33,7 +33,8 @@ FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", MAIN_FILE_REPLACED, "
                         "wal_replaced", "wal_rewritten")
 # README 20 (a), review finding 1 of #1180: a time at most this much later at the same size is a restore that rounded
 # (measured on a file: up to 119 ns later through a float, 625 ns to the nearest microsecond, 738 ns through a float
-# to microseconds, 862 ns by calculation); paged `file_time_set_back` as a time put back, not stopped.
+# to microseconds, 862 ns by calculation); a move of at most this much either way is paged `file_time_set_back`, not
+# stopped (P). A time that went back by more stops the writer (Eldon's answer D, comment 8235330844).
 FILE_TIME_ROUNDING_NS = 1_000
 MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason

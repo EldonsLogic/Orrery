@@ -2,7 +2,7 @@
 
 Date: 2026-12-30
 Author: partner
-Tool and model: claude-code / claude-opus-5-5 (author; sub-agent of the coordinator). Two advisor calls.
+Tool and model: claude-code / claude-opus-5-5 (author; sub-agent of the coordinator). Two advisor calls (first round); two more in fix round 1.
 Plan IDs: SEC-024
 
 ## Summary
@@ -21,6 +21,15 @@ The secrets-management rows and threat-model rows that ADR-0087 (regional role-a
 
 ## Decisions
 - None made. Still open for the founders: whether `assignment-audit-key` decrypt is a key-policy permission or a time-boxed grant (ADR-0087 section 8 against its Consequences), and every value marked "Not decided".
+
+## Fix round 1
+Review 6553645309 (Claude Sonnet 5.5, a different model from the author) found 1 Medium and 6 Low. Each was checked against ADR-0087, ADR-0038 and ADR-0131 before any change; all seven are fixed as text, and nothing new is decided. Author: Claude Opus 5.5, two advisor calls.
+- Medium: `S44` to `S46` now rotate at least as often as `S22`, with the same dual-slot cutover, because `S22` covered this database until this PR; a longer period is a Tier 3 change both founders accept. SEC2-026 lists them. The note under the table says that ADR-0038 item 7 (staff departure or suspected leak) and SEC2-027 apply to every row `S31` to `S48`, whatever "Not decided" says.
+- `S44`: the drift check's identity and grants are Not decided (ADR-0087 Open before the build, item 2); the row gives it nothing.
+- `S32`: "memory only" is marked author reading. `S40`: "different per tenant and never shared" is marked author reading (the ADR says it of the subject-HMAC key). T62: only the anchored head is signed with `S35` by the ADR; the rest is author reading.
+- `S39` rotates as `S10b`; `S10b` Readers names the store's use, with the services other than `assignment-write` Not decided.
+- `S42`, `S43`: personal signing keys of people, never in `SecretStore` (author reading).
+- `S28` cites ADR-0131 (Proposed) on two keys; T53 lists the store's own controls (rating and re-rate unchanged); the note says the trial-record signer (ADR-0087 section 9, open P7) gets a row before any code.
 
 ## Tokens or cost
 Unknown.

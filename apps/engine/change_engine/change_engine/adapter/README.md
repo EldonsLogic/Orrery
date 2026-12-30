@@ -502,12 +502,35 @@ rule, R a role that reads its type, H a field with no rule.
 | any step, with a stored inverse that would leave R wider than before (a rollback or a compensation) | the forward is refused at plan, `definition_conflict` (held point 2) |
 | an inverse with no steps after a forward that widens R; a forward with no steps whose inverse widens R | refused at plan / the plan is rejected (H2 of Eldon's review of #1171) |
 | a restore of an element held aside with another definition than the one held (H1 of Eldon's review of #1171) | refused before any write, `definition_conflict` (contract 5.6 restore rule) |
+| a stored inverse that would leave part of the change: an element added still live, a part not back (High of review 6553914842) | the rollback is refused before any write, `undo_incomplete`, with what is left (contract 5.7) |
 | a second workflow live on a type that holds one, in the plan's end state or in an inverse | refused at plan, `definition_conflict` (M1 of review 6552261300) |
 | a workflow replaced by one of another id on the same type in one plan (the compiler's swap: upsert, then disable) | refused at plan: replace it in two plans. The engine switches the old one off when the new one is written, and a compensation could not switch it back (M1 (a)) |
 
 Replacing a workflow by one with another id takes two plans, in this order: first the plan that switches the old one off,
 then the plan that brings the new one. Between the two the record type has no workflow. The other order (the new one
 first) is refused at plan, as is the swap in one plan.
+Words that tell a Studio user to use two plans (English and Arabic) are ready as a patch and wait for Eldon's yes,
+because that folder is his lane.
+
+**An undo that leaves something behind may not say "done"** (contract 5.7 since 0.4.3, ADR-0186; both founders, comments
+8202827930 and 8202925967). Each apply of an artifact with an inverse keeps the record before it with its prepare intent
+(`configBefore`: every setting document and every element, without `_` keys, an element's `provenance` and the `i18n`
+glossary, which no step carries). A rollback, after its plan checks and before any write, runs the inverse on a copy of
+the record and compares the end with that record (`_undo_leaves`, `_left_behind`). What differs is refused: outcome
+`rejected`, `rollback_not_possible`, `undo_incomplete`, the pointers in `details.fields` (an element added and still live,
+one gone, one changed; inside an entity the field or relation; at most 32) and their number in `details.actual`. Nothing is
+written, the site stays on the change and open, and a person makes a new change that takes the rest away. What the undo
+puts aside (`retained`) is not left behind. Order counts only for a field or option list the change moved with its own
+reorder (not a derived one) that the undo leaves as the change left it; a restored field at its former index is no
+leftover (#985 H2). Lists whose order gives no step (role permissions, relations, transitions and their guards,
+conditions, filters, an entity's components) are compared sorted by key. Limits: this compares the adapter's record, not a read of the engine (the engine checks above stay);
+an apply from before this rule kept no record, and then a forward step counts as left only when no inverse step names its
+pointer, so a wrong undo step at the right pointer passes (and a split or detached step of a new entity, which this
+adapter does not plan yet, would count as left); an undo that puts a
+moved list in a third order is not reported. A forward whose inverse can never run (a restore with another definition, a
+reorder of other keys) still plans; its rollback refuses it before any write (`definition_conflict`). Refusing it at plan
+would turn about 30 existing tests red that apply such forwards on purpose to test the compensation, which picks each
+undo its own way and can still go back clean; that is left for the next part of BPL-033.
 
 **What this rule does not cover yet** (said openly; fix round 2, Low 3). Each open one is for slice D2 of BPL-033.
 - Closed on the engine (round 2 of the fix of Medium 1 of #1128): a rollback and a compensation are not judged at plan,
@@ -546,10 +569,10 @@ first) is refused at plan, as is the swap in one plan.
   step), nothing that was there before the forward may be left wider, and what the forward only added may be left (a
   missing or wrong inverse step; contract 5.6) only if nothing is then wider than the state the undo started from
   (`_ends_wider`). Where a compensation stops early (no undo step, or a removal that cannot run), it may leave the
-  forward's own state but nothing wider than it (`_stops_wider`). A leftover within these limits is not refused: a
-  compensation ends `recovery_required`, while a rollback reports `applied` and leaves the added element live (as before
-  this check; that element can be a role with every right, such as an admin role: Low 4 of Eldon's review, a question
-  for the founders). Else the forward does not plan (`definition_conflict`). The artifact id
+  forward's own state but nothing wider than it (`_stops_wider`). A leftover within these limits does not stop the plan:
+  a compensation ends `recovery_required`, and a rollback is refused before any write (`undo_incomplete`, the next
+  section; before contract 0.4.3 it answered `applied` and left the added element live). Else the forward does not plan
+  (`definition_conflict`). The artifact id
   is the hash of the whole artifact, inverse included, so a rollback runs only the inverse judged at its apply. Not
   covered: a forward applied before this check (its rollback is held on the engine only, as above); an inverse that
   narrows passes (a narrower record is no widening, and the compensation's own record check still fails it closed).

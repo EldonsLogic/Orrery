@@ -2161,7 +2161,8 @@ class ChangeEngineAdapter:
     def _ends_wider(self, site: SiteRecord, stopped: SiteRecord, end: SiteRecord) -> bool:
         """Where a whole undo ends (a rollback, or a compensation that undid every step): nothing that was there before
         the forward may be left wider, and what the forward only added may stay (a missing or wrong inverse step,
-        contract 5.6) only if nothing is then wider than the state the undo started from."""
+        contract 5.6) only if nothing is then wider than the state the undo started from. Such a rollback no longer
+        answers `applied`: it is refused before any write (`_undo_leaves`, contract 5.7 since 0.4.3)."""
         left = self._wider(site, end)
         return bool(left & self._held(site) or (left and self._wider(stopped, end)))
 
@@ -3250,6 +3251,13 @@ class ChangeEngineAdapter:
             if bad.get("reasonCode") == "unsupported_step_kind" and operation == "apply":
                 reject("unsupported_step_kind", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})
             reject("plan_rejected", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})
+        if operation == "rollback":
+            # Both founders (comments 8202827930 and 8202925967): a rollback may not answer `applied` while part of the
+            # change stays; it is refused here, before any write, and says what the stored inverse would leave (5.7).
+            left = self._undo_leaves(site, forward, artifact)
+            if left:
+                shown = [p for p in left if len(p) <= 256][:32]  # the error schema's bounds; `actual` counts them all
+                reject("rollback_not_possible", {"reasonCode": "undo_incomplete", "fields": shown, "actual": len(left)})
 
         approvals = inp["approvals"]
         need = ["changeApproved"] if operation == "apply" else ["rollbackApproved"]
@@ -3317,10 +3325,15 @@ class ChangeEngineAdapter:
         intent = {"lockKey": lock_key, "operation": operation, "stepCount": len(artifact["steps"])}
         if operation == "apply":
             intent["closedReads"] = sorted(list(t) for t in before_reads[1]) if before_reads else []
+            if isinstance(artifact.get("inverse"), dict) and artifact["inverse"]:
+                intent["configBefore"] = self._undo_baseline(site)  # what the rollback of this apply must give back
         undone, saved, kept, rb_reads = [], None, [], before_reads
-        if operation == "rollback" and before_reads is not None and counterpart is not None:
+        if operation == "rollback" and counterpart is not None:
+            # the apply this rollback undoes is marked undone with or without an engine read, so a later apply of the same
+            # artifact keeps its own baseline (`_saved_baseline`); the saved read is used only where there is a read
             undone, saved = self._saved_reads(site.tenant_id, counterpart["artifactId"])
-            rb_reads = (before_reads[0], before_reads[1] | (saved or set()))
+            if before_reads is not None:
+                rb_reads = (before_reads[0], before_reads[1] | (saved or set()))
 
         self.store.save_prepare_intent(op_id, site.tenant_id, artifact["artifactId"], intent)
         journal: list[dict[str, Any]] = []
@@ -3778,6 +3791,160 @@ class ChangeEngineAdapter:
             saved = got if saved is None else saved & got
             chosen.append((op, payload))
         return chosen, saved
+
+    @classmethod
+    def _undo_baseline(cls, site: SiteRecord) -> dict[str, Any]:
+        """BPL-033, both founders (comments 8202827930 and 8202925967): what the record holds before an apply, kept with
+        its prepare intent for the rollback that undoes it. Each setting document, and each section's elements by id (a
+        list: a site may hold two of one id), without what no step carries: the keys the adapter keeps for itself (`_`),
+        an element's `provenance` and the `i18n` glossary (skipped by the compiler, contract 9.3)."""
+        cfg = site.config
+        settings = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else {}
+        out: dict[str, Any] = {"settings": {n: copy.deepcopy(settings[n]) for n in SETTINGS if n in settings}}
+        if isinstance(out["settings"].get("i18n"), dict):
+            out["settings"]["i18n"].pop("glossary", None)
+        for section in SECTION_OF.values():
+            by_id: dict[str, list[Any]] = {}
+            for e in cfg.get(section) or []:
+                if isinstance(e, dict) and isinstance(e.get("id"), str):
+                    kept = {k: v for k, v in e.items() if not k.startswith("_") and k != "provenance"}
+                    by_id.setdefault(e["id"], []).append(cls._unordered_lists(section, copy.deepcopy(kept)))
+            out[section] = by_id
+        return out
+
+    # The keyed lists inside an element whose order bpdiff does not count (contract 9.3: a reorder there gives no step,
+    # so the record keeps the old order while a later inverse carries the new one), by section, with their keys.
+    _UNORDERED = {"entities": {"components": ("component",), "relations": ("id",)},
+                  "workflows": {"transitions": ("id",)}, "roles": {"permissions": ("entity",)},
+                  "approvals": {"conditions": ("field", "op")}, "reports": {"filters": ("field",)}}
+
+    @classmethod
+    def _unordered_lists(cls, section: str, node: dict[str, Any]) -> dict[str, Any]:
+        """`node` with the lists of `_UNORDERED` (and each transition's guards) in one sorted order, for comparing."""
+        def by_key(items: Any, keys: tuple[str, ...]) -> Any:
+            if not isinstance(items, list):
+                return items
+            return sorted(items, key=lambda x: (tuple(str(x.get(k)) for k in keys) if isinstance(x, dict) else (),
+                                                json.dumps(x, sort_keys=True, default=str)))
+
+        for name, keys in cls._UNORDERED.get(section, {}).items():
+            if name in node:
+                node[name] = by_key(node[name], keys)
+        if section == "workflows" and isinstance(node.get("transitions"), list):
+            for t in node["transitions"]:
+                if isinstance(t, dict) and "guards" in t:
+                    t["guards"] = by_key(t["guards"], ("field", "op"))
+        return node
+
+    @staticmethod
+    def _keyed(items: Any, key: str) -> dict[str, Any] | None:
+        """A list of elements by their key (fields and relations by `id`, options by `value`, 9.3); None when an item has
+        no such key or two share one (then the list is compared whole)."""
+        if not isinstance(items, list):
+            return {} if items is None else None
+        out = {str(x[key]): x for x in items if isinstance(x, dict) and isinstance(x.get(key), (str, int))}
+        return out if len(out) == len(items) else None
+
+    @classmethod
+    def _left_behind(cls, before: dict[str, Any], after: dict[str, Any], now: dict[str, Any] | None = None,
+                     moved: frozenset[str] = frozenset()) -> list[str]:
+        """The pointers where `after` differs from `before` (two `_undo_baseline` values): a setting document, an element
+        added and still active, gone, or changed; inside an entity both sides hold once, each field or relation that
+        differs, and the entity itself when anything else of it differs. Order counts only for a field or option list the
+        forward moved itself (`moved`: its reorders without `derivedFrom`) and the undo left as the forward left it (`now`,
+        the record before the undo): a restored element at its former index, a derived reorder, or a relation list (5.8
+        sorts it) is no leftover. `retained` is part of neither side, so what an undo puts aside is never counted."""
+        def keys(items: Any, key: str) -> list[str]:
+            return [str(x.get(key)) for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+        def moved_back(lst: str, kb: list[str], ka: list[str], kn: list[str]) -> bool:
+            """False only for a list the forward moved whose shared keys the undo left in the forward's order."""
+            both = set(kb) & set(ka)
+            pick = lambda ks: [k for k in ks if k in both]  # noqa: E731
+            return lst not in moved or pick(ka) == pick(kb) or pick(ka) != pick(kn)
+
+        def unordered(x: Any) -> Any:  # a field with its options by `value`; their order is judged by `moved_back`
+            opts = cls._keyed(x.get("options"), "value") if isinstance(x, dict) else None
+            return x if opts is None else {**x, "options": opts}
+
+        left = [f"/{n}" for n in sorted(set(before["settings"]) | set(after["settings"]))
+                if before["settings"].get(n) != after["settings"].get(n)]
+        for section in SECTION_OF.values():
+            b, a, n = before.get(section) or {}, after.get(section) or {}, (now or {}).get(section) or {}
+            for eid in sorted(set(b) | set(a)):
+                ptr = f"/{section}/{eid}"
+                if section != "entities" or len(b.get(eid) or []) != 1 or len(a.get(eid) or []) != 1:
+                    left += [ptr] if b.get(eid) != a.get(eid) else []
+                    continue
+                eb, ea = b[eid][0], a[eid][0]
+                en = n[eid][0] if len(n.get(eid) or []) == 1 else {}
+                own = [k for k in set(eb) | set(ea) if k not in ("fields", "relations") and eb.get(k) != ea.get(k)]
+                subs = [ptr] if own else []
+                for part in ("fields", "relations"):
+                    mb, ma = cls._keyed(eb.get(part), "id"), cls._keyed(ea.get(part), "id")
+                    if mb is None or ma is None:  # an item without an id, or two of one id: the list as a whole
+                        subs += [ptr] if eb.get(part) != ea.get(part) and ptr not in subs else []
+                        continue
+                    mn = cls._keyed(en.get(part), "id") or {}
+                    for x in sorted(set(mb) | set(ma)):
+                        xb, xa, xn = mb.get(x), ma.get(x), mn.get(x) or {}
+                        lst = f"{ptr}/fields/{x}/options"
+                        if unordered(xb) != unordered(xa) or part == "fields" and isinstance(xb, dict) and isinstance(
+                                xa, dict) and not moved_back(lst, keys(xb.get("options"), "value"),
+                                                              keys(xa.get("options"), "value"), keys(xn.get("options"), "value")):
+                            subs.append(f"{ptr}/{part}/{x}")
+                    if part == "fields" and not moved_back(f"{ptr}/fields", list(mb), list(ma), keys(en.get("fields"), "id")):
+                        subs.append(f"{ptr}/fields")
+                left += subs
+        return left
+
+    def _saved_baseline(self, tenant_id: str, artifact_id: str) -> dict[str, Any] | None:
+        """The `_undo_baseline` the apply of this artifact kept, from its prepare intent (this tenant's only), when that
+        apply finished and is not undone. None when there is none (an apply from before this rule, or without an inverse),
+        when a row does not read as written, or when two such applies kept different ones (none expected)."""
+        found: list[Any] = []
+        for _op, raw in self.store.prepare_intents(tenant_id, artifact_id):
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                return None
+            if not isinstance(payload, dict):
+                return None
+            if payload.get("finalized") is True and not payload.get("undone") and "configBefore" in payload:
+                found.append(payload["configBefore"])
+        if not found or any(b != found[0] for b in found):
+            return None
+        base = found[0]
+        ok = isinstance(base, dict) and isinstance(base.get("settings"), dict) and all(
+            isinstance(base.get(s), dict) and all(isinstance(v, list) for v in base[s].values()) for s in SECTION_OF.values())
+        return base if ok else None
+
+    def _undo_leaves(self, site: SiteRecord, forward: dict[str, Any], inverse: dict[str, Any]) -> list[str]:
+        """What the stored inverse of `forward` would leave of it, before any write (contract 5.7, since 0.4.3): the
+        inverse run on a copy of the record and the end compared with the record the forward's apply kept
+        (`_saved_baseline`). An inverse step that cannot run on the copy gives its own pointer (the undo would stop
+        there; the rollback's own plan refuses that first, so this is a fail-closed backstop). An apply from before this rule kept nothing; then a forward step counts
+        as left when no inverse step names its pointer (a setting by pointer and property); a wrong undo step at the
+        right pointer is not caught then. This compares the adapter's record, not a read of the engine."""
+        steps = inverse.get("steps") if isinstance(inverse.get("steps"), list) else []
+        base = self._saved_baseline(site.tenant_id, forward["artifactId"])
+        if base is None:
+            def key(step: dict[str, Any]) -> tuple[str, Any]:
+                prop = (step.get("params") or {}).get("property") if step.get("kind") == "settings.set" else None
+                return step.get("pointer"), prop if isinstance(prop, str) else None
+
+            named = {key(s) for s in steps if isinstance(s, dict)}
+            return list(dict.fromkeys(f"{ptr}{prop or ''}" for ptr, prop in map(key, forward["steps"])
+                                      if (ptr, prop) not in named))
+        trial = copy.deepcopy(site)
+        for step in steps:
+            try:
+                self._exec(trial, step, persist_storage=False)
+            except Exception:  # noqa: BLE001 - fail closed: the undo stops here and leaves the rest
+                return [step["pointer"] if isinstance(step.get("pointer"), str) else "/"]
+        moved = frozenset(s["pointer"] for s in forward["steps"]
+                          if s.get("kind") in ("field.reorder", "option.reorder") and not s.get("derivedFrom"))
+        return self._left_behind(base, self._undo_baseline(trial), self._undo_baseline(site), moved)
 
     @staticmethod
     def _clamp_reads(step: dict[str, Any], before: tuple[set[tuple[str, str]], set[tuple[str, str, str]]] | None,

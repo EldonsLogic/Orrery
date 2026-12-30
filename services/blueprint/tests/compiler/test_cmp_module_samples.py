@@ -246,14 +246,27 @@ def test_an_entry_without_concepts_is_missing_on_no_side():
     assert "entity item" in _conflicts(was, now, base, target)
 
 
-def test_the_two_mappings_do_not_show_an_entry_that_comes_back_changed():
-    """Why engine-adapter.md 9.4 item 8 asks the adapter: a revision without the module holds no entry to compare with."""
-    base, target = M._with((), 2), M._with(("crm",), 3)
-    was, now = M.mapping_for(base), M.mapping_for(target)
-    record = _entry(now, "crm_activity")["engineRecords"][0]
-    field = next(k for k, v in record["fieldTargets"].items() if v)
-    record["fieldTargets"][field] = "another_place"
-    assert _conflicts(was, now, base, target) == []
+def _operation(m, name):
+    return next(o for o in m["operations"] if o["id"] == name)
+
+
+@pytest.mark.parametrize("name,edit,found", [
+    ("crm_activity", lambda m: _entry(m, "crm_activity")["engineRecords"][0]["fieldTargets"].update(subject="elsewhere"), "engineRecords"),
+    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(ledgerEffect="none"), "ledgerEffect"),
+    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(kind="master"), "kind"),
+    ("subcontracting_receipt", lambda m: (_entry(m, "subcontracting_receipt").update(ledgerEffect="none"),
+        _operation(m, "submit_subcontracting_receipt").update(humanFloor=False)), "operation submit_subcontracting_receipt"),
+    ("bom", lambda m: _entry(m, "bom").update(submittable=not _entry(m, "bom")["submittable"]), "submittable"),
+])
+def test_only_the_adapter_sees_an_entry_that_comes_back_changed(name, edit, found):
+    """engine-adapter.md 9.4 item 8: the revision without the module holds no entry to compare with, so neither the mapping
+    gate nor the comparison of the two mappings finds the change."""
+    base, target = M._with((), 2), M._with(KEYS, 3)
+    was, held, back = M.mapping_for(base), M.mapping_for(target), M.mapping_for(target)
+    assert M.returned_conflicts(held, back, base, target, name) == []
+    edit(back)
+    assert _checked(target, back) == [] and _conflicts(was, back, base, target) == []
+    assert found in M.returned_conflicts(held, back, base, target, name)
 
 
 def test_an_entry_given_twice_hides_no_difference():

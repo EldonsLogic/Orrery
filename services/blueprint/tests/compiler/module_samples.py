@@ -183,6 +183,22 @@ def mapping_for(bp: dict) -> dict:
     return m
 
 
+def returned_conflicts(held: dict, back: dict, base: dict, target: dict, name: str) -> list[str]:
+    """9.4 item 8: what has changed in an entry, or in an operation on it, that comes back with its module. `held` is the mapping the records were built
+    on. A field counts when the entity has it before and after this plan. The adapter's check: the compiler has no `held`."""
+    same = set.intersection(*({f["id"] for e in bp["entities"] if e["id"] == name for f in e["fields"]} for bp in (base, target)))
+
+    def parts(m: dict) -> dict:
+        entry = next(e for e in m["entities"] if e["blueprintEntity"] == name)
+        part = {k: v for k, v in entry.items() if k not in ("concepts", "fields")}
+        part.update({f"field {f['blueprintField']}": f for f in entry["fields"] if f["blueprintField"] in same})
+        part.update({f"operation {o['id']}": o for o in m["operations"] if name in (o.get("fromEntity"), o.get("toEntity"))})
+        return part
+
+    a, b = parts(held), parts(back)
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+
+
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
 def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
     """The reason code of "Refuses what cannot run", for the part that is about the modules themselves, and of the check for

@@ -57,7 +57,7 @@ HELD = {ROLE_GRANT: ("p-clerk", SALES), ROLE_REMOVE: ("p-clerk", SALES)}
 @pytest.mark.parametrize("action", HELD)
 def test_only_an_owner_or_admin_of_this_tenant_changes_a_role(s, action):
     pid, role = HELD[action]
-    for who, want in (("p-acct", "IDN-080"), ("p-clerk", "IDN-080")):
+    for who, want in (("p-acct", "IDN-080"), ("p-clerk", "IDN-090")):
         c = s.claims(who, mfa=who == "p-acct")
         t = s.put_ticket(c, action, pid, role_change_digest(action, "t-a", pid, role))
         assert code(lambda: change(s, action, c, pid, role, t)) == want
@@ -123,34 +123,33 @@ def test_taking_a_role_ends_the_sessions(s):
 
 
 def test_the_last_owner_who_can_sign_in_keeps_the_owner_role(s):
-    s.repo._store_person(dataclasses.replace(s.repo.get_person("p-owner2"), mfa_enrolled=False))
+    """The role store is written after the check, so p-owner still looks like an owner there and may act."""
+    s.resolver.roles[("t-a", "p-owner2")] = (OWNER, SALES)
+    change(s, ROLE_REMOVE, s.claims("p-owner2"), "p-owner", OWNER)
     c = s.claims("p-owner")
-    t = s.put_ticket(c, ROLE_REMOVE, "p-owner", role_change_digest(ROLE_REMOVE, "t-a", "p-owner", OWNER))
-    assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner", OWNER, t)) == "IDN-082"
-    assert unspent(s, c, t, (ROLE_REMOVE, "p-owner", role_change_digest(ROLE_REMOVE, "t-a", "p-owner", OWNER)))
-    s.resolver.roles[("t-a", "p-owner")] = (OWNER, SALES)
-    change(s, ROLE_REMOVE, c, "p-owner", SALES)  # another role of the last owner may go
+    t = s.put_ticket(c, ROLE_REMOVE, "p-owner2", role_change_digest(ROLE_REMOVE, "t-a", "p-owner2", OWNER))
+    assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner2", OWNER, t)) == "IDN-082"
+    assert unspent(s, c, t, (ROLE_REMOVE, "p-owner2", role_change_digest(ROLE_REMOVE, "t-a", "p-owner2", OWNER)))
+    change(s, ROLE_REMOVE, c, "p-owner2", SALES)  # another role of the last owner may go
 
 
 def test_the_store_asks_for_the_other_owner_inside_the_write(s):
     c, write = s.claims("p-owner"), s.repo._cas_membership_by
 
     def late(*a):  # after every check of the service
-        s.repo._store_person(dataclasses.replace(s.repo.get_person("p-owner2"), active=False))
+        s.repo._store_person(dataclasses.replace(s.repo.get_person("p-owner"), mfa_enrolled=False))
         return write(*a)
-    s.repo._cas_membership_by = late
-    assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner", OWNER)) == "IDN-082"
-    s.idn._live_member(c, "t-a")
-
-
-def test_an_owner_who_steps_down_no_longer_counts_as_the_one_who_stays(s):
-    """The role store is written after the check, so until then both still look like owners there."""
-    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", OWNER)
     two = s.claims("p-owner2")
+    s.repo._cas_membership_by = late
+    assert code(lambda: change(s, ROLE_REMOVE, c, "p-owner2", OWNER)) == "IDN-082"
+    s.idn._live_member(two, "t-a")
+
+
+def test_an_owner_whose_role_was_taken_no_longer_counts_as_the_one_who_stays(s):
+    """The role store is written after the check, so until then both still look like owners there."""
+    two = s.claims("p-owner2")
+    change(s, ROLE_REMOVE, two, "p-owner", OWNER)
     refused(s, "remove", two, "p-owner2", "IDN-082", pay(s, "remove", two, "p-owner2"))
-    assert code(lambda: change(s, ROLE_REMOVE, two, "p-owner2", OWNER)) == "IDN-082"
-    one = s.claims("p-owner")  # by the role store still an owner: may not take the other one down either
-    assert code(lambda: change(s, ROLE_REMOVE, one, "p-owner2", OWNER)) == "IDN-082"
     change(s, ROLE_REMOVE, two, "p-owner", OWNER)  # the same step once more is safe
     change(s, ROLE_GRANT, two, "p-owner", OWNER)  # given again: counts again
     two = s.claims("p-owner2")
@@ -159,19 +158,18 @@ def test_an_owner_who_steps_down_no_longer_counts_as_the_one_who_stays(s):
 
 def test_only_taking_the_owner_role_stops_an_owner_from_counting(s):
     s.resolver.roles[("t-a", "p-owner")] = (OWNER, SALES)
-    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", SALES)
+    change(s, ROLE_REMOVE, s.claims("p-owner2"), "p-owner", SALES)
     change(s, ROLE_GRANT, s.claims("p-owner2"), "p-owner", ADMIN)
-    assert s.repo.get_membership("p-owner", "t-a").owner_role_ending is False
-    change(s, ROLE_REMOVE, s.claims("p-owner2"), "p-owner2", OWNER)
+    assert s.repo.get_membership("p-owner", "t-a").owner_roles_ending == frozenset()
+    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner2", OWNER)
     change(s, ROLE_GRANT, s.claims("p-owner"), "p-owner2", ADMIN)  # another role does not make them count again
-    assert s.repo.get_membership("p-owner2", "t-a").owner_role_ending is True
+    assert s.repo.get_membership("p-owner2", "t-a").owner_roles_ending == {"owner"}
 
 
 def test_a_role_the_person_does_not_hold_as_defined_is_not_taken(s):
     """A definition without the owner function would hide that this is the owner role."""
     disguised = dataclasses.replace(OWNER, functions=frozenset())
-    s.repo.bump_membership_session("p-owner2", "t-a", status=MembershipStatus.SUSPENDED)
-    assert code(lambda: change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", disguised)) == "IDN-012"
+    assert code(lambda: change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner2", disguised)) == "IDN-012"
 
 
 # --- writes an import would use -----------------------------------------------------------------------
@@ -213,7 +211,8 @@ def test_the_reason_is_in_the_request_and_in_the_platform_log_only(admins):
 
 
 @pytest.mark.parametrize("bad", [None, 7, "", "too short", " " * 30, "x" * 501, "x" + "\u200c" * 12, "hidden \u202e text",
-                                 "two\nlines here", "lone \ud800 surrogate"])
+                                 "two\nlines here", "lone \ud800 surrogate", "a        b",
+                                 "a \u00a0 \u200c \u00a0 \u200c \u00a0 b", "abc" + "\u0301" * 9, "a \u0301 \u0301 \u0301 \u0301 b"])
 def test_a_suspension_without_a_proper_reason_is_refused_and_keeps_the_code(admins, bad):
     c = admins.staff_claims("s-admin")
     t = admins.put_ticket(c, TENANT_REQUEST, "t-a", tenant_request_digest("t-a", True, WHY))
@@ -330,10 +329,11 @@ def test_taking_a_staff_role_ends_the_sessions_and_kills_what_they_asked_for(adm
     take(admins)  # once more is safe
 
 
-@pytest.mark.parametrize("role", ["platform_admin", "Platform_Admin", " platform_admin", "platform_admin\n", "plätform_admin"])
+@pytest.mark.parametrize("role", ["platform_admin", "Platform_Admin", " platform_admin", "platform_admin\n", "plätform_admin",
+                                  "platformadmin", "platform__admin", "platform_admin_", "_platform_admin"])
 def test_one_admin_never_takes_platform_admin_away(admins, role):
     """One admin alone could leave a suspended company without the two who can lift it. A role store may compare
-    names without case, accents or spaces, so only a plain name is passed on."""
+    names without case, accents, spaces or underscores, so only a plain name that reads differently is passed on."""
     calls, before = store(admins), admins.repo.get_staff("s-admin").session_version
     c = admins.staff_claims("s-admin3")
     b = (STAFF_ROLE_REMOVE, "s-admin", staff_role_digest("s-admin", role))

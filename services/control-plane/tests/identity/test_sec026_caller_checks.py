@@ -287,7 +287,7 @@ def test_two_owners_who_end_each_other_at_the_same_moment_leave_one(s, first, se
     [t.start() for t in threads]
     [t.join(SOON) for t in threads]
     assert sorted(out, key=str) == ["IDN-082", None]
-    assert s.repo.has_active_member("t-a", ("p-owner", "p-owner2"))
+    assert s.repo.has_active_member("t-a", {"p-owner": {"owner"}, "p-owner2": {"owner"}})
 
 
 # --- the person who acts still counts inside the write ---------------------------------------------------
@@ -345,8 +345,8 @@ def test_the_store_skips_neither_question_when_only_one_is_handed_in(s):
         return s.repo.bump_membership_session("p-clerk", "t-a", **kw)
     c = s.claims("p-owner")
     assert write(actor=c) is True  # not an owner's row
-    assert code(lambda: write(actor=c, other_owners=())) == "IDN-082"
-    assert code(lambda: write(other_owners=("p-owner2",))) == "IDN-009"  # nobody is named who acts
+    assert code(lambda: write(actor=c, other_owners={})) == "IDN-082"
+    assert code(lambda: write(other_owners={"p-owner2": {"owner"}})) == "IDN-009"  # nobody is named who acts
 
 
 # --- staff sessions ---------------------------------------------------------------------------------

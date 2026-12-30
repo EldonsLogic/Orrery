@@ -22,7 +22,8 @@ def reason_ok(text: str, least: int = 1) -> bool:
     one visible letter, number, punctuation mark or symbol. So no control, bidi
     override, tag, zero-width space, line or paragraph separator, private-use,
     surrogate (the digest stays computable) or unassigned character gets through.
-    `least`: the smallest length, without the typing marks, which nobody sees."""
+    `least`: the smallest length. The typing marks and combining marks do not count, and
+    a run of spaces counts as one."""
     first = next((ch for ch in text if ch not in _REASON_EXTRA), "")
     if first and unicodedata.category(first)[0] == "M":
         return False  # a leading mark would join the text shown before the reason
@@ -34,4 +35,5 @@ def reason_ok(text: str, least: int = 1) -> bool:
         if cat[0] not in _REASON_CATEGORIES or ch in _INVISIBLE:
             return False
         visible = visible or cat[0] != "M"
-    return visible and sum(unicodedata.category(ch) != "Cf" for ch in text) >= least
+    shown = "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and unicodedata.category(ch)[0] != "M")
+    return visible and len(" ".join(shown.split())) >= least

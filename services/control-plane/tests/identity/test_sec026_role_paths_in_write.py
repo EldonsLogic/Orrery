@@ -32,8 +32,7 @@ PATHS = {
     "give another role": ("p-clerk", "confirm_membership", lambda w, c: change(w, ROLE_GRANT, c, "p-clerk", SALES)),
     "take a role": ("p-clerk", "bump_membership_session", lambda w, c: change(w, ROLE_REMOVE, c, "p-clerk", SALES)),
     "take the owner role": (
-        "p-owner2", "bump_membership_session", lambda w, c: change(w, ROLE_REMOVE, c, "p-owner2", OWNER)),
-    "step down": ("p-owner", "bump_membership_session", lambda w, c: change(w, ROLE_REMOVE, c, "p-owner", OWNER))}
+        "p-owner2", "bump_membership_session", lambda w, c: change(w, ROLE_REMOVE, c, "p-owner2", OWNER))}
 
 
 @pytest.fixture
@@ -164,26 +163,25 @@ def test_a_ticket_for_a_branch_does_not_pay_for_the_whole_company(s, action, pid
 
 
 def test_the_owner_role_with_another_scope_is_not_the_role_they_hold(s):  # noqa: F811
-    """Taken for a role of a branch, the last owner's own role could go without the question who stays."""
-    hold(s, "p-owner2", ADMIN)
-    assert code(lambda: change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", BRANCH_OWNER)) == "IDN-012"
+    """Taken for a role of a branch, the last owner's role could go without the question who stays."""
+    assert code(lambda: change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner2", BRANCH_OWNER)) == "IDN-012"
 
 
 def test_an_owner_role_of_a_branch_does_not_make_somebody_the_owner_who_stays(s):  # noqa: F811
-    """One steps down and gets a branch; until the role store is written they still look like an owner there."""
-    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", OWNER)
+    """One gets a branch instead; until the role store is written they still look like an owner there."""
     two = s.claims("p-owner2")
+    change(s, ROLE_REMOVE, two, "p-owner", OWNER)
     change(s, ROLE_GRANT, two, "p-owner", BRANCH_OWNER)
-    assert s.repo.get_membership("p-owner", "t-a").owner_role_ending is True
+    assert s.repo.get_membership("p-owner", "t-a").owner_roles_ending == {"owner"}
     refused(s, "remove", two, "p-owner2", "IDN-082", pay(s, "remove", two, "p-owner2"))
 
 
-def test_the_last_owner_gives_a_branch_back_and_stays_the_owner(s):  # noqa: F811
+def test_an_owner_who_loses_a_branch_is_still_the_owner_who_stays(s):  # noqa: F811
     hold(s, "p-owner", OWNER, BRANCH_OWNER)
-    hold(s, "p-owner2", ADMIN)
-    change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", BRANCH_OWNER)
-    assert s.repo.get_membership("p-owner", "t-a").owner_role_ending is False
-    assert code(lambda: change(s, ROLE_REMOVE, s.claims("p-owner"), "p-owner", OWNER)) == "IDN-082"
+    two = s.claims("p-owner2")
+    change(s, ROLE_REMOVE, two, "p-owner", BRANCH_OWNER)
+    assert s.repo.get_membership("p-owner", "t-a").owner_roles_ending == frozenset()
+    leave(s, two, "p-owner2")
 
 
 # --- leaving ----------------------------------------------------------------------------------------------------------

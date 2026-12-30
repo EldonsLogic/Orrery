@@ -36,7 +36,8 @@ service checks them under its process lock) and compare the claim's random
 caller read (ADR-0110). ADR-0118: a write on somebody else's membership or staff sessions,
 on a support grant or on the tenant's second-factor switch checks inside the
 same transaction that the person who acts is still signed in, and one that suspends or
-removes an owner or takes the owner role that another owner's membership and person are active (lock those rows),
+removes a member or takes an owner role also that the membership and person of an owner
+who stays are active (lock those rows),
 and `apply_tenant_change` writes the tenant row and the change row in one transaction.
 Who is an owner comes from the tenant's own role store, outside it."""
 
@@ -203,12 +204,13 @@ class Repository(ABC):
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected` (None: no row yet), atomically."""
 
-    def has_active_member(self, tenant_id: str, person_ids) -> bool:
+    def has_active_member(self, tenant_id: str, owners) -> bool:
         """One of these owners can sign in here and stays one: active, with an active membership, a second
-        factor, which an owner's sign-in needs (`policy.MFA_FUNCTIONS`), and no `owner_role_ending`."""
-        for pid in person_ids:
+        factor, which an owner's sign-in needs (`policy.MFA_FUNCTIONS`), and an owner role that is not in
+        `owner_roles_ending`. `owners`: person id -> the names of the roles that make them an owner."""
+        for pid, names in owners.items():
             m, p = self.get_membership(pid, tenant_id), self.get_person(pid)
-            if m is not None and m.status is MembershipStatus.ACTIVE and not m.owner_role_ending \
+            if m is not None and m.status is MembershipStatus.ACTIVE and names - m.owner_roles_ending \
                     and p is not None and p.active and p.mfa_enrolled is True:
                 return True
         return False
@@ -230,8 +232,8 @@ class Repository(ABC):
 
     def _write_membership(self, cur, new, actor, other_owners) -> bool:
         """`actor`: the verified claims of somebody who acts on another member, leaves or changes a role; None
-        for one's own sessions and for the service's own steps. `other_owners`: the tenant's other owners when
-        `cur` is an owner's, else None."""
+        for one's own sessions and for the service's own steps. `other_owners`: the owners who stay after this
+        write, one of whom has to be able to sign in (`has_active_member`), or None if nobody has to."""
         if actor is None and other_owners is None:
             return self._cas_membership(cur, new)
         return self._cas_membership_by(actor, cur, new, other_owners)
@@ -239,16 +241,17 @@ class Repository(ABC):
     def bump_membership_session(self, person_id: str, tenant_id: str, actor=None, other_owners=None,
                                 **fields) -> bool:
         """End every session of this membership: raise its session version by one
-        (and set `status`, `mfa_required` or `owner_role_ending` when given) on the current row, changing
-        nothing else, so a concurrent suspension or bump is never undone (N2). False
-        if there is no row."""
-        if not set(fields) <= {"status", "mfa_required", "owner_role_ending"}:
+        (and set `status`, `mfa_required` or `owner_roles_ending` when given) on the current row, changing
+        nothing else, so a concurrent suspension or bump is never undone (N2). A function given for a field
+        gets the value on the current row. False if there is no row."""
+        if not set(fields) <= {"status", "mfa_required", "owner_roles_ending"}:
             raise IdentityError("IDN-051")  # a coding mistake, not a lost race
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
             if cur is None:
                 return False
-            new = replace(cur, session_version=cur.session_version + 1, **fields)
+            new = replace(cur, session_version=cur.session_version + 1,
+                          **{k: v(getattr(cur, k)) if callable(v) else v for k, v in fields.items()})
             if self._write_membership(cur, new, actor, other_owners):
                 return True
         raise IdentityError("IDN-075")

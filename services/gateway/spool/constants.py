@@ -29,6 +29,10 @@ OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because
 # README 20 (a): `main_file_rewritten` and `wal_rewritten`, a file written over in place (same inode).
 FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "main_file_rewritten", "wal_gone", "wal_replaced",
                         "wal_rewritten")
+# README 20 (a), review finding 1 of #1180: a time at most this much later at the same size is a restore that rounded
+# (measured on a file: up to 119 ns later through a float, 625 ns to the nearest microsecond, 738 ns through a float
+# to microseconds, 862 ns by calculation); paged `file_time_set_back` as a time put back, not stopped.
+FILE_TIME_ROUNDING_NS = 1_000
 MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker

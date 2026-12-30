@@ -16,9 +16,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_plt_028_audit_spool_slice2b6e as e  # noqa: E402
 
-from gateway.spool import SpoolCorrupt  # noqa: E402
+from gateway.spool import EpochFenced, MainFileUnseen, SpoolCorrupt, SpoolFull  # noqa: E402
+from gateway.spool.constants import FILE_TIME_ROUNDING_NS  # noqa: E402
+from test_plt_028_audit_spool_checks import _FailingConn, _sqlite_error  # noqa: E402
+from test_plt_028_audit_spool_slice2a import FULL  # noqa: E402
 
 FIELDS, TS, OK = e.FIELDS, e.TS, e.OK
+LATER = 1_001  # the smallest later time at the same size that stops (spec 3: one microsecond, measured)
+BUSY = _sqlite_error(sqlite3.OperationalError, sqlite3.SQLITE_BUSY, "SQLITE_BUSY")
 
 
 class OverwriteInPlaceTests(e.Case):
@@ -49,7 +54,7 @@ class OverwriteInPlaceTests(e.Case):
         shutil.copy(self.db, self.db + ".same")
         seen = os.stat(self.db).st_mtime_ns
         shutil.copyfile(self.db + ".same", self.db)
-        os.utime(self.db, ns=(seen + 1, seen + 1))  # later, as any write after it; the same time is the gap (spec 3)
+        os.utime(self.db, ns=(seen + LATER, seen + LATER))  # later, past the rounding allowance (spec 3)
         os.unlink(self.db + ".same")
         self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
         self.assert_stopped(s, -1, "corrupt", "main_file_rewritten")
@@ -123,7 +128,7 @@ class OverwriteInPlaceTests(e.Case):
         self.assertRaises(OSError, s.write_aggregate, "", TS, TS, {})
         hook.clear()
         seen = os.stat(self.db).st_mtime_ns
-        os.utime(self.db, ns=(seen + 1, seen + 1))
+        os.utime(self.db, ns=(seen + LATER, seen + LATER))
         self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
         self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
 
@@ -169,7 +174,7 @@ class OverwriteInPlaceTests(e.Case):
         conn.close()
         seen = os.stat(self.db).st_mtime_ns
         shutil.copyfile(os.path.join(old, "copy.db"), self.db)
-        os.utime(self.db, ns=(seen + 1, seen + 1))
+        os.utime(self.db, ns=(seen + LATER, seen + LATER))
         s._conn.execute("PRAGMA shrink_memory").fetchall()  # the epoch is read from the file, not the page cache
         self.assertRaises(SpoolCorrupt, s.write_outcome, "w1", OK)
         self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
@@ -203,6 +208,166 @@ class OverwriteInPlaceTests(e.Case):
             self.assertRaises(KeyboardInterrupt, s.write_aggregate, "", TS, TS, {"R": {"over_share": 1}})
         s.write_aggregate("", TS, TS, {"R": {"over_share": 2}})
         self.assertEqual(s.state, "serving")
+
+    def later(self, path: str, by: int) -> None:
+        seen = os.stat(path).st_mtime_ns
+        os.utime(path, ns=(seen + by, seen + by))
+
+    def test_a_restore_rounded_to_a_microsecond_or_through_a_float_is_paged_not_stopped(self) -> None:
+        """Review finding 1: a tool that puts the times back through a float or at microsecond precision moves them up
+        to 1 microsecond later about half the time (measured: 119 ns through a float, up to 738 ns through a float to
+        microseconds). At the same size that pages and serves, at both edges and for both files."""
+        s = self.start()
+
+        def write(i: int) -> None:
+            self.assertIs(s.buffer_record(f"b{i}", "t1", FIELDS, OK), True)
+            s.flush_batch()
+
+        for i in range(40):  # through floats, as `os.utime` with seconds does
+            write(i)
+            for path in (self.db, self.db + "-wal"):
+                st = os.stat(path)
+                os.utime(path, (st.st_atime, st.st_mtime))
+        for i, path in enumerate((self.db, self.db + "-wal")):  # the edge itself, each file alone
+            write(100 + i)
+            self.later(path, FILE_TIME_ROUNDING_NS)
+        write(200)
+        self.assertEqual((s.state, [p[0] for p in s.pages if p[0] in ("corrupt", "fenced")]), ("serving", []))
+        self.assertEqual([p[0] for p in s.pages if p[0] == "file_time_set_back"], ["file_time_set_back"])  # a minute
+
+    def test_a_later_time_past_the_allowance_stops_for_each_file(self) -> None:
+        for suffix, reason in (("", "main_file_rewritten"), ("-wal", "wal_rewritten")):
+            with self.subTest(suffix):
+                s = self.start()
+                s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+                self.later(self.db + suffix, LATER)
+                self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+                self.assertEqual((s.state, s.reason), ("corrupt", reason))
+                s.close()
+                for name in os.listdir(self.dir):
+                    os.unlink(os.path.join(self.dir, name))
+
+    def test_a_time_inside_the_allowance_with_another_size_stops(self) -> None:
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        seen = os.stat(self.db + "-wal").st_mtime_ns
+        with open(self.db + "-wal", "r+b") as wal:
+            wal.seek(0, os.SEEK_END)
+            wal.write(b"\0" * 512)
+        os.utime(self.db + "-wal", ns=(seen + FILE_TIME_ROUNDING_NS, seen + FILE_TIME_ROUNDING_NS))
+        self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
+
+    def test_a_restore_that_rounds_one_file_later_and_the_other_back_pages_both(self) -> None:
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        self.later(self.db, 400)
+        self.later(self.db + "-wal", -10**9)
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 2}})
+        self.assertEqual(s.state, "serving")
+        words = "tenant: same size, time put back or rounded: main file 4e-07 s later, -wal 1 s back"
+        self.assertEqual([p for p in s.pages if p[0] == "file_time_set_back"], [("file_time_set_back", words)])
+
+    def test_the_first_file_that_fails_names_the_reason(self) -> None:
+        """Review finding 5: the main file only set back (allowed), the `-wal` really changed: `wal_rewritten`."""
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        self.later(self.db, -10**9)
+        with open(self.db + "-wal", "r+b") as wal:
+            wal.seek(0, os.SEEK_END)
+            wal.write(b"\0" * 512)
+        self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
+
+    def test_no_memory_for_the_epoch_read_stays_corrupt(self) -> None:
+        """Review finding 4: SQLITE_NOMEM comes as a `MemoryError`; the epoch read that meets one leaves `corrupt` with
+        its marker, in a write and in `close()`, and the lock is let go."""
+        for at_close in (False, True):
+            with self.subTest(at_close=at_close):
+                s = self.start()
+                s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+                real, armed = s._conn, []
+
+                class NoMemory:
+                    def __getattr__(self, name):
+                        return getattr(real, name)
+
+                    def execute(self, sql, *args):
+                        if armed and sql == "SELECT epoch FROM owner WHERE one = 1":
+                            raise MemoryError
+                        return real.execute(sql, *args)
+
+                s._conn = NoMemory()
+                self.later(self.db, LATER)
+                armed.append(1)
+                if not at_close:
+                    self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+                s.close()
+                self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
+                self.assertTrue(os.path.exists(self.db + ".corrupt"))
+                self.assertEqual(self.start().reason, "corrupt_marker_present")  # the lock was let go
+                for name in os.listdir(self.dir):
+                    os.unlink(os.path.join(self.dir, name))
+
+    def test_a_failed_commit_records_the_files(self) -> None:
+        """Review finding 6: SQLITE_FULL on COMMIT (rolled back, still serving); a change after it is found."""
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        real = s._conn
+        s._conn = _FailingConn(real, "COMMIT", FULL)
+        self.assertRaises(SpoolFull, s.write_aggregate, "", TS, TS, {"R": {"over_share": 2}})
+        s._conn = real
+        self.assertEqual(s.state, "serving")
+        self.later(self.db, LATER)
+        self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual((s.state, s.reason), ("corrupt", "main_file_rewritten"))
+
+    def test_a_failed_truncation_records_the_files(self) -> None:
+        """Review finding 6: a busy checkpoint in one attempt of `truncate_wal` (returned, still serving); a change
+        after it is found."""
+        s = self.forwarding()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        real = s._conn
+        s._conn = _FailingConn(real, "PRAGMA wal_checkpoint", BUSY)
+        self.assertEqual(s._truncate_once(), "SQLITE_BUSY")
+        s._conn = real
+        self.assertEqual(s.state, "serving")
+        self.later(self.db + "-wal", LATER)
+        self.assertRaises(SpoolCorrupt, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual((s.state, s.reason), ("corrupt", "wal_rewritten"))
+
+    def test_a_look_that_fails_after_a_rollback_keeps_the_first_error(self) -> None:
+        """Review finding 6: the record after a rollback never raises; the write's own error comes out."""
+        s, hook = self.hooked()
+        failing = []
+        real_stat = os.stat
+
+        def stat(path, *a, **kw):
+            if failing and str(path) == self.db:
+                raise PermissionError(path)
+            return real_stat(path, *a, **kw)
+
+        def boom() -> None:
+            failing.append(1)
+            raise OSError("simulated")
+
+        hook["tx4.before_commit"] = boom
+        with mock.patch.object(os, "stat", stat):
+            with self.assertRaises(OSError) as caught:
+                s.write_aggregate("", TS, TS, {})
+        self.assertNotIsInstance(caught.exception, MainFileUnseen)
+        self.assertEqual(s.state, "serving")
+
+    def test_a_take_over_raises_epoch_fenced(self) -> None:
+        """Review finding 6: a write that finds another writer's higher epoch raises `EpochFenced`, not
+        `SpoolCorrupt`."""
+        s = self.start()
+        s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
+        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn.execute("UPDATE owner SET epoch = epoch + 1")
+        conn.close()
+        self.assertRaises(EpochFenced, s.write_aggregate, "", TS, TS, {})
+        self.assertEqual(s.state, "fenced")
 
 
 if __name__ == "__main__":

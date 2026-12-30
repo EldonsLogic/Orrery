@@ -79,7 +79,7 @@ class SigninWindow:
     def record_signin(self, audit_id: str, tenant_id: str, fields: Mapping[str, Any], outcome: Mapping[str, Any],
                       mark: SigninMark) -> bool:
         """Path R for a request on a route with the `signin` marker (4.6). True: serve it (buffered, or counted as
-        `preauth_unrecorded` inside the window, or, inside or outside it, a record over 4,096 bytes counted as
+        `preauth_unrecorded` inside the window, or, inside or outside it, a record that path R can only count as
         `body_too_large`, Q-914 (b)). False: answer 429 `rate_limited`. Raises as `buffer_record` does, and
         `SpoolNotServing` when the `tenant` file is not `ready`. After the id checks every refusal is counted (5.2
         step 3)."""

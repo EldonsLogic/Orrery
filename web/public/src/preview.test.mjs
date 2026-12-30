@@ -96,7 +96,7 @@ test('the preview port keeps the port contract (conformance suite, refs moved in
   assert.deepEqual(results.filter((r) => !r.ok), []);
 });
 
-const VARS = ['VERCEL_ENV', 'VERCEL_TARGET_ENV', 'PUBLIC_PREVIEW_ADAPTER', 'PUBLIC_LINK_KEYS', 'PUBLIC_PAY_HOSTS', 'PUBLIC_RATE_LIMIT_STORE_URL', 'PUBLIC_RATE_LIMIT_STORE_TOKEN', 'PUBLIC_RATE_LIMIT_KEY_SECRET'];
+const VARS = ['VERCEL_ENV', 'VERCEL_TARGET_ENV', 'PUBLIC_PREVIEW_ADAPTER', 'PUBLIC_LINK_KEYS', 'PUBLIC_PAY_HOSTS', 'PUBLIC_RATE_LIMIT_STORE_URL', 'PUBLIC_RATE_LIMIT_STORE_TOKEN', 'PUBLIC_RATE_LIMIT_KEY_SECRET', 'PUBLIC_GATEWAY_URL', 'PUBLIC_GATEWAY_KEY_ID', 'PUBLIC_GATEWAY_SECRET'];
 const setEnv = (o) => { for (const n of VARS) if (o[n] === undefined) delete process.env[n]; else process.env[n] = o[n]; };
 let loads = 0;
 /** Loads the real function entry with exactly this environment (a fresh module each time). */
@@ -134,9 +134,26 @@ test('function entry: preview setups without the adapter (503 with keys, 400 for
   for (const p of ['/pay/x', '/unsubscribe/x', '/accept/x']) assert.equal((await noKeys(p)).status, 503, p);
 });
 
-test('only the preview gate hands the function entry a port', () => {
+const GATEWAY = { PUBLIC_GATEWAY_URL: 'https://gateway.example.test', PUBLIC_GATEWAY_KEY_ID: 'g1', PUBLIC_GATEWAY_SECRET: 'g'.repeat(43) };
+test('function entry: the gateway port is used only when fully set and no preview adapter is named (WEB-061)', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (u) => { asked.push(u); throw new Error('no network in tests'); });
+  for (const [vars, calls] of [
+    [GATEWAY, 1],
+    [{ ...GATEWAY, PUBLIC_GATEWAY_KEY_ID: undefined }, 0],
+    [{ ...GATEWAY, PUBLIC_GATEWAY_SECRET: keys.pay.secrets[keys.pay.active] }, 0],
+    [{ ...GATEWAY, PUBLIC_PREVIEW_ADAPTER: 'synthetic' }, 0],
+  ]) {
+    asked.length = 0;
+    const f = await entry({ ...DEPLOY, VERCEL_ENV: 'production', VERCEL_TARGET_ENV: 'production', ...vars });
+    assert.equal((await f(link('unsubscribe'), POST)).status, 503);
+    assert.deepEqual(asked, Array(calls).fill('https://gateway.example.test/public-links/v1/unsubscribe'));
+  }
+});
+
+test('only the preview gate and the gateway client hand the function entry a port', () => {
   const api = readFileSync(new URL('../api/index.mjs', import.meta.url), 'utf8');
-  assert.match(api, /port: previewPortFromEnv\(process\.env, payHosts\),/);
+  assert.match(api, /port: previewPortFromEnv\(process\.env, payHosts\) \?\? gatewayPortFromEnv\(process\.env, console, keys\),/);
   assert.doesNotMatch(api, /fixture-port|createPreviewHarness/);
 });
 

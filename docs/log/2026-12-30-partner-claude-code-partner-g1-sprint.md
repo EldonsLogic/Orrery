@@ -217,6 +217,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:51Z Eldon by button: exact totals "Yes to all three" (8235750934) and "Keep the older rule" for a discount on the grand total (8235754475). The partner's answers are open; #1199 is prepared with Eldon's words.
 - 21:52Z Eldon is away with a general word (8235789904); his side took fourteen points of ADR-0039 and the role store on it, and A for Q-915 (8235886649). Each needs the partner's yes; F2 and Keys 4 stay open for Eldon himself.
 - 22:05Z Handover from coordinator 418 to 419. Running: ERP-008 S1 (Claude Opus 5.5), the read of #1201 (Claude Sonnet 5.5), the texts for #1199 (Claude Opus 5.5). #1198 has a new head for a fix-check.
+- 22:10Z Coordinator 419 (Claude Opus 5.6). CMP-046, #1199: the texts for Eldon's review 6566901240 and Eldon's two answers are pushed (0d01fb138, builder Claude Opus 5.5); a check of the push by Claude Sonnet 5.5 runs. The partner's two answers are still open.
+- 22:12Z #1191 is named to Eldon's side (8236075490), all eight required checks green. #1198: fix-check of 4da661264 by Claude Sonnet 5.5 runs. #1192: fix-check of 262725728 by Claude Haiku 5.5 runs.
+- 22:15Z ERP-008 S1 (scope planner, builder Claude Opus 5.5) is finished: pure code without a caller, 544 lines, ADR-0039 to Accepted with both founders' words; its pull request opens now, first read by Claude Sonnet 5.5 (RULES 42).
+- 22:15Z Asked of the partner: the six open points of the permission rulebook and the eight points of the role store that Eldon's side took on Eldon's general word (8235789904).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

@@ -3,6 +3,8 @@ with bpdiff and the compiler's own validation, component gate, checks and sealin
 the `concepts` of a new entity are written out here, because the compiler has no rule for them yet; when it has, its output for `revisions(name)` must equal
 these files. The mapping gate is left out: it holds one mapping against both revisions, so it refuses a module that is on
 in only one of them (CMP-MAP-010; test_cmp_module_samples.py pins that).
+Below the samples, three rules as code for the compiler and the test adapter to take over: one mapping for each revision
+(ADR-0187 open point 1), the undo of a failed run, and concepts that agree both ways (engine-adapter.md 9.4 item 8).
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -150,8 +152,119 @@ def _resolve(bp: dict) -> dict:
 
 
 def build(name: str) -> dict:
-    base, target = revisions(name)
+    return between(*revisions(name))
+
+
+def between(base: dict, target: dict) -> dict:
     was, now = _resolve(base), _resolve(target)
     d = bpdiff.diff(base, target)
     both = {**was, **now}
     return _side(d, base, target, now, both, _side(bpdiff.invert(d), target, base, was, both, None))
+
+
+# --- one mapping for each revision (ADR-0187 open point 1 (a)); the compiler takes this over
+FILE_KEYS = {"$schema", "version", "mappingId", "status", "verification", "blueprintRef"}  # they describe the file
+
+
+def mapping_for(bp: dict) -> dict:
+    """The example mapping as this revision needs it: the concepts it binds, and no entry that cannot stay without one
+    (several engine records, none, or no mapped field: engine-mapping.schema.json), nor what names such an entry."""
+    m = mapping()
+    for e in m["entities"]:
+        e["concepts"] = concepts(bp, e["blueprintEntity"])
+    m["entities"] = [e for e in m["entities"] if e["concepts"] or ("engineDocType" in e and e["fields"])]
+    for e in m["entities"]:
+        if not e["concepts"]:
+            del e["concepts"]
+    kept = {e["blueprintEntity"] for e in m["entities"]}
+    m["operations"] = [o for o in m["operations"] if o["toEntity"] in kept]
+    m["unmapped"] = [u for u in m["unmapped"] if u["blueprintEntity"] in kept]
+    on = bp.get("modules", {})
+    m["moduleSettings"] = [s for s in m["moduleSettings"] if s["setting"].split(".")[0] in on]
+    if "marketing" not in on:
+        del m["marketingAudience"]
+    return m
+
+
+def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[str]:
+    """What both revisions have and the two mappings do not map the same, concepts apart. An entry may be in one mapping
+    only when every concept it carries belongs to a module that the other revision does not have."""
+    fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in bp["entities"]} for bp in (base, target)]
+    entries = [{e["blueprintEntity"]: e for e in m["entities"]} for m in (was, now)]
+    one_sided = {e for e in fields[0].keys() & fields[1].keys() if (e in entries[0]) != (e in entries[1])}
+    modules = [set(bp.get("modules", {})) for bp in (base, target)]
+    out = []
+    for name in one_sided:
+        side = 0 if name in entries[0] else 1
+        carried = {c.split(".")[0] for c in entries[side][name].get("concepts", [])}
+        if not carried or carried & modules[1 - side]:
+            out.append(f"entity {name}")
+    both = {e: fields[0][e] & fields[1][e] for e in fields[0].keys() & fields[1].keys() - one_sided}
+    roles = {r["id"] for r in base["roles"]} & {r["id"] for r in target["roles"]}
+
+    def shared(m: dict) -> dict:
+        part = {f"file {k}": v for k, v in m.items() if k not in FILE_KEYS | {
+            "entities", "roles", "operations", "moduleSettings", "marketingAudience", "unmapped"}}
+        for e in m["entities"]:
+            if (name := e["blueprintEntity"]) in both:
+                part[f"entity {name}"] = {k: v for k, v in e.items() if k not in ("concepts", "fields")}
+                part.update({f"field {name}.{f['blueprintField']}": f for f in e["fields"] if f["blueprintField"] in both[name]})
+        for u in m.get("unmapped", []):
+            if u["blueprintField"] in both.get(u["blueprintEntity"], ()):
+                part[f"unmapped {u['blueprintEntity']}.{u['blueprintField']}"] = True
+        for r in m["roles"]:
+            if r["blueprintRole"] in roles:
+                part[f"role {r['blueprintRole']}"] = r["engineRole"]
+                part.update({f"grant {r['blueprintRole']}.{g['blueprintEntity']}": g for g in r["grants"] if g["blueprintEntity"] in both})
+        part.update({f"operation {o['id']}": o for o in m["operations"]
+                     if all(o[k] in both for k in ("fromEntity", "toEntity") if k in o)})
+        part.update({f"setting {s['setting']}": s for s in m.get("moduleSettings", [])
+                     if s["setting"].split(".")[0] in modules[0] & modules[1]})
+        if "marketing" not in modules[0] ^ modules[1]:
+            part["marketingAudience"] = m.get("marketingAudience")
+        return part
+
+    a, b = shared(was), shared(now)
+    return sorted(out + [k for k in a.keys() | b.keys() if a.get(k) != b.get(k)])
+
+
+# --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
+def refusal(on: dict, step: dict, steps: list[dict]) -> str | None:
+    """The reason code of "Refuses what cannot run", for the part that is about the modules themselves."""
+    key, kind = step["subject"]["id"], step["kind"]
+    if kind == "module.enable":
+        return "subject_exists" if key in on else "subject_missing" if key == "marketing" and "crm" not in on else None
+    if key not in on:
+        return "subject_missing"
+    off = {s["subject"]["id"] for s in steps if s["kind"] == "module.disable"}
+    return "subject_in_use" if kind == "module.disable" and key == "crm" and "marketing" in on and "marketing" not in off else None
+
+
+def after(on: dict, step: dict) -> dict:
+    p, rest = step["params"], {k: v for k, v in on.items() if k != step["subject"]["id"]}
+    return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
+
+
+def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int) -> tuple[str, list[str]]:
+    """A run that fails after `ran` steps: how it ends, and the reason codes that its undo steps would get in a plan.
+    Those do not stop the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
+    now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
+    for s in steps[:ran]:
+        assert refusal(now, s, steps) is None
+        now = after(now, s)
+    for s in reversed(steps[:ran]):
+        s = by_pointer[s["pointer"]]
+        codes += [c for c in [refusal(now, s, undo)] if c]
+        now = after(now, s)
+    return ("compensated" if now == on else "recovery_required"), codes
+
+
+def concept_conflicts(steps: list[dict]) -> list[str]:
+    """The new entities whose `params.concepts` differ from what the module steps of the same artifact bind."""
+    bound: dict[str, set] = {}
+    for s in steps:
+        if s["kind"] in ("module.enable", "module.configure"):
+            for concept, entity in s["params"].get("after", s["params"].get("definition"))["entities"].items():
+                bound.setdefault(entity, set()).add(f"{s['subject']['id']}.{concept}")
+    return sorted(s["subject"]["id"] for s in steps if s["kind"] == "entity.add"
+                  and sorted(bound.get(s["subject"]["id"], [])) != s["params"].get("concepts", []))

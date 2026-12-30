@@ -7,7 +7,7 @@ may be built now: Eldon by button on 2026-12-30, "Yes, files only (Recommended)"
 ([comment 8230154294](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8230154294)), and the partner on
 2026-12-30 19:02Z with the letter "A" for BPL-061, files only
 ([comment 8231591221](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221); the words beside the
-letter are the coordinator's). Tier 3 (`/contracts`,
+letter are the coordinator's). The answers under Open are not an acceptance of this record. Tier 3 (`/contracts`,
 ledger flag): both founders accept, and a security review by a different model (RULES 42).
 
 ## Context
@@ -43,11 +43,13 @@ accepting them too.
    step and the site may hold an older one. The same comparison serves `before`, "the same definition" when a module is
    switched on again, and the read-back after a change.
 9. **Concept of a new entity.** The `entity.add` of an entity that a module binds carries the concept ids
-   (`params.concepts`), because the adapter picks the engine record by concept and that step runs before the module step.
+   (`params.concepts`), because the adapter picks the engine record by concept and that step runs before the module step. The adapter blocks the
+   step when the two do not name the same concepts, one missing or one too many.
 10. **What stops and what stays while a module is off.** engine-adapter.md 5.6.6 has one rule each, with one owner, for
     screens and assistant tools, reports, jobs, sends, role grants and shared records, postings, and data.
 11. **Nothing half known.** An adapter blocks a module node with a key, value or setting it does not know or cannot
-    build. `manufacturing` stays blocked until BPL-058 says how its settings reach the certified component.
+    build. `manufacturing` stays blocked until BPL-058 says how its settings reach the certified component, and `projects`
+    that bills hours (`timesheets.billable`, `timesheets.invoicingComponent`) until BPL-057 does.
 
 The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 4.3, 5.1, 5.6, 5.6.6, 5.8, 9.3 to 9.7 and
 ADP-C-079 to ADP-C-081, and in [compiled-artifact.schema.json](../../contracts/compiled-artifact.schema.json).
@@ -79,7 +81,15 @@ ADP-C-079 to ADP-C-081, and in [compiled-artifact.schema.json](../../contracts/c
   (`definition_conflict`), and the owner changes it in a next plan. This is the existing restore rule (5.6). It does not
   always work: open point 3.
 - While an artifact that switches `crm` and `marketing` off runs, `marketing` stays on until its own step has run. An
-  artifact that switches off `crm` alone while `marketing` is on is blocked.
+  artifact that switches off `crm` alone while `marketing` is on is blocked. When a run that switched both off fails, its
+  undo goes back through the same state and switches `marketing` on before `crm`. The adapter does not refuse that: the
+  site has to be on its base revision at the end, or it is `recovery_required`.
+- A concept cannot be bound to an entity that the site already holds as a custom record: the step is blocked, because
+  records are never moved. A company that first built its own list, for example of leads, cannot bind that list to the
+  module. It binds a new entity, and the old records stay in the old list.
+- Switching on is marked as a step that can be undone, also for `manufacturing` and for `projects` that bills hours. The undo
+  switches the module off and leaves every stock and ledger entry that was posted while it was on; a person corrects those
+  with correcting entries (engine-adapter.md 5.6 class 3, 5.6.6 rule 6).
 - For every artifact version, only a module step may point at or below `/modules`. No compiler made another. Before this
   rule a hand-made `component.configure` of `/modules/crm` was valid, and the adapters answered `applied` with nothing
   about the module in the export. The engine adapter has no schema validator on its image, so it has to add the check.
@@ -94,42 +104,70 @@ Whoever merges second joins the version line and the list of changes: if #1171 g
 this one goes first #1171 becomes the next 0.5 patch.
 
 ## Open
-Each point needs a founder; none is decided here. Until then: 1 is refused, as in (d); 2 is as in (b), as today; 3 is
-refused, as in (c); 4 cannot come up, because an adapter blocks both modules' settings (decision 11); 5 is as in (a).
+Eldon's side has an answer to each point, taken by the coordinator on Eldon's general word of 2026-12-30 23:52
+([comment 8236432489](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236432489)); not read or answered one by
+one; can be changed. Point 1 is Eldon's. Points 2 to 5 are for both founders: the partner's yes is owed, and they stay open
+until it is given. Until an answer is built: 1 is refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c);
+4 cannot come up, because an adapter blocks `manufacturing` and `projects` that bills hours (decision 11); 5 is as in (a).
 
 1. **One mapping for two revisions (Eldon; before the next change of BPL-061).** The compiler holds one engine mapping
    against the base and the target. Its concepts have to equal the binding of both (`CMP-MAP-010`), and every entity it
    maps has to be in both (`CMP-MAP-002`), so switching a module on or off in a live plan, or rebinding a concept, is
    refused before any step is made. `test_cmp_module_samples.py` pins this. Every way out but (d) lets something through
    that is refused today:
-   - (a) Each revision brings its own mapping, only for a plan that changes a module, and the compiler compares the two:
-     an entity or field that both revisions have must be mapped the same in both, its concepts apart; anything else is
-     refused. Each revision passes every gate with its own mapping. What goes: that one mapping covers both revisions.
-     Two different entries for something that only one revision has are then possible. Recommended, for security and
-     correctness; it is the most work.
+   - (a) Each revision brings its own mapping, only for a plan that changes a module, and passes every gate with it. The
+     compiler compares the two: what both revisions have (entities, fields, roles and grants, operations, settings of a
+     module) must be mapped the same in both, its concepts apart. One exception: an entry may be missing on one side only
+     when every concept it carries is bound only by a module that this revision does not have. The records stay where they
+     are, and the entry comes back unchanged with the module. Anything else is refused.
+     The exception is needed because an entity stays when its module goes off, while the mapping schema takes an entry with
+     several engine records, with none, or without a mapped field only together with a concept: in the example
+     `crm_activity`, `messaging_campaign`, `email_campaign`, `bom`, `subcontracting_order` and `subcontracting_receipt`.
+     What goes: that one mapping covers both revisions. Two different entries for something that only one revision has are
+     then possible, and the compiler cannot see an entry that comes back changed, so the adapter blocks that
+     (engine-adapter.md 9.4 item 8). Such an entry's concept cannot move to another entity while its module stays on.
+     Recommended, for security and correctness; it is the most work.
    - (b) As (a) without the comparison. What goes as well: a mapped field that changes its type, or is pointed at another
      engine field between the revisions, passes both gates, and nothing in the artifact shows it (tried in review
      6566691356). This is the cheap way.
    - (c) One mapping whose concepts may fit either revision. What goes: the gate no longer proves that a revision's
      binding is the mapping's.
    - (d) Nothing changes, and no module can be switched on or off in a live plan.
+
+   Eldon's side: (a), with that exception. Security and correctness. Not the cheap one. `module_samples.py` has the rule as
+   code, and its tests switch between every set of the four modules; the compiler gets it in the second change of BPL-061.
 2. **Team review for plans that change no module (both).** With `manufacturing` on, a new field on `item` compiles as
    0.4.0 with both flags false; a test pins it. (a) The compiler applies decision 6 to every version once a revision has
    modules: more team reviews, and those artifacts change their bytes, which decision 3 then has to say. Recommended, for
    security and correctness. (b) It stays as it is, and only a module change asks for the review.
+
+   Eldon's side: (a), such plans also wait for a team review once a module is on. Correctness. Not the cheap one. The
+   compiler change, and turning around the test that pins today's rule, belong to the second change of BPL-061.
 3. **A module that cannot come back (both).** Switched on again it needs its old definition. When a role or warehouse in
    it is gone, the old one is not valid and any other is refused. (a) A later contract version lets `module.enable` carry
    another definition where the difference is one that `module.configure` could undo exactly, and blocks the rest.
    Recommended, for correctness. (b) A person puts the missing role or warehouse back first, in a plan of its own.
    (c) It stays refused.
+
+   Eldon's side: (a), a later version may bring the module back with a changed definition. Correctness. Not the cheap one.
 4. **Unfinished documents (both; before `manufacturing`, or `projects` that bills hours, can be switched off on a site).**
    For example a work order in progress or hours not yet billed. (a) Switching off is blocked while there are any
    (`subject_in_use`). Recommended, for correctness of stock and ledger. (b) The module goes off and they wait untouched
    until it is on again. (c) They may be finished while the module is off.
+
+   Eldon's side: (a), switching off is blocked while work orders or unbilled hours are open. Correctness of stock and
+   ledger. Not the cheap one.
+
+   With (a), a rollback of a switch-on is blocked in the same way, because it switches the module off. Not answered yet, for
+   both: whether the check also stops the undo of a run that failed after it had switched the module on, if somebody opened
+   such a document in between. The site would then be `recovery_required`.
 5. **Settings an adapter does not write (both).** Q-961 option 1 lets an adapter answer `applied` for settings on its own
    list, shown in the plan. The plan has no place for that list yet. The text here keeps module settings, such as consent
    and tracking, off that list. (a) Keep it so. Recommended, for security. (b) Allow it for named settings once the plan
    shows the list.
+
+   Eldon's side: (a), an adapter never answers `applied` for a module setting it did not write. Security. It is also the
+   cheap one; the price is that a module waits until every setting is built.
 
 ## Supersedes
 none (builds on ADR-0079 and ADR-0115)

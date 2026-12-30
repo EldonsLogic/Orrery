@@ -35,6 +35,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:34Z: BPL-033: fix-check of #1171 at `59963765` posted (6553500215): FIX FIRST, one Medium (cost of the undo check for one big element); everything else closed; the second and last fix round runs (Claude Opus 5.5).
 - 00:40Z: ERP-008: our own check of the prepared answer to 6553339567 (#1153) found one Medium (a rule that would refuse nearly every order) and six Lows; the author repairs the text before it goes out; still not pushed before card 54.
 - 00:42Z: coordinator 395 reaches its limit and hands over to 396; running: the reads of #1177 and #1178, the builders of ERP-025 slice 7c, of the last PLT-028 slice and of the SEC-024 rows, the last fix round of #1171, the repair of the #1153 text.
+- 00:39Z: coordinator 396 takes over from 395.
+- 00:42Z: PLT-028: first read and RULES 42 read of #1178 posted (6553552951, Claude Sonnet 5.5 of Claude Opus 5.5 work): PASS, five Lows; fix round 1 of 2 started 00:56Z for four of them, the fifth (room for security refusals) is a card for both founders.
+- 00:42Z: ERP-025: first read and RULES 42 read of #1177 posted (6553567106): PASS, five Lows, which go into slice 7c; it is handed to Eldon's side when its checks are green.
+- 00:42Z: SEC-024: #1179 opened (secrets rows S31 to S48, threat rows T61 and T62 for ADR-0087, author Claude Opus 5.5); first read by Claude Sonnet 5.5 posted 00:51Z (6553645309): FIX FIRST, one Medium (the assignment database lost its rotation rule), six Lows; fix round 1 of 2 runs.
+- 00:52Z: CMP-046: Eldon's side answered 8205292141 (the open rounding question does not hold #1161, a coordinator's decision under his general word of 2026-12-30); #1161 merged at a0ebe26b as 85a87581f. Next slice started: a UAE company without a tax number (card 32, partner A), the way out in one message, the founders' answers in ADR-0182 and ADR-0183.
+- 00:55Z: PLT-028: the last code slice (an audit file written over in place is found before the next write) is built by Claude Opus 5.5 and goes out as a pull request; its first read by Claude Sonnet 5.5 is started. The open founder questions of the row are being written as decision cards.
+- 00:58Z: ERP-008: the short re-check of the prepared text for #1153 (Claude Sonnet 5.5) closes C2 to C7 and asks for six wording repairs of C1; the author does them; still not pushed before the partner's answer.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

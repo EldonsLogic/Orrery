@@ -6,7 +6,7 @@ addresses) into a hidden field of the invoice, read from the records with the po
 a record that user may not read refuses posting. The supplier's TRN is the Company record's at posting; an
 invoice whose own ``company_tax_id`` says another is refused (``TRN_NOT_CURRENT``, #1182 review High). So does every value of the copy the UAE page would refuse
 for good, and tax rounding per row (``print_refusals``); nothing is then written. One exception (card 32,
-ADR-0183 point 7): a company without a TRN posts an invoice that carries no VAT, and the page refuses it. The buyer's address is copied only when the invoice
+ADR-0183 point 7): a company without a TRN posts an invoice that carries no VAT; the tax invoice page refuses it and the plain page prints it. The buyer's address is copied only when the invoice
 names one (``customer_address``); the customer's primary address is never copied, as the print's rights
 check could not tell which address the copy holds (#1161 review Low 2). The copy also keeps whether
 tax was rounded per row, read with the system's rights (ordinary users cannot read that setting; unreadable counts as on), so
@@ -128,10 +128,10 @@ def trn_not_current(doc: Any, seller: dict[str, Any]) -> bool:
 
 
 def plain_sale(fm: Any, doc: Any) -> bool:
-    """True when the company has no TRN and the invoice carries no VAT (card 32): it posts, and the UAE
-    tax invoice page does not print it. False when the user may not read a record (posting refuses).
-    An invoice that carries VAT reads no record here (#1182 review Nit 5); one without still reads them a
-    second time after ``print_refusals``."""
+    """True when the company has no TRN on its record and the invoice carries no VAT (card 32): it posts and
+    prints as a plain invoice, so its draft is warned of the plain page's list (PR 1186 review M2). False when
+    the user may not read a record (posting refuses). An invoice that carries VAT reads no record here (#1182
+    review Nit 5); one without reads them a second time after ``print_refusals``."""
     from .uae_invoice_facts import carries_vat  # imports this module
 
     if carries_vat(doc):

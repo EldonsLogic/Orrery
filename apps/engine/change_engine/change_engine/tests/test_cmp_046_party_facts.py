@@ -518,7 +518,6 @@ class _NoTrn(_Engine):
 
 
 NEEDS_TRN = facts.SUPPLIER_TRN_NEEDED
-PLAIN = facts.PLAIN_INVOICE_UNSUPPORTED
 # What makes an invoice carry VAT for a company without a TRN (card 32, the partner's A of 2026-12-29),
 # read strictly: any tax or charge row, a total of taxes and charges, any rate key on a line (0 and N/A
 # too), a zero-rated or exempt mark or a stated VAT category on a line, reverse charge, raised by the
@@ -618,17 +617,13 @@ class TestACompanyWithoutTrn(unittest.TestCase):
             self._post(_without_trn(**ANSWERED, customer_address=None))
         self.assertEqual(str(caught.exception), _words("uae_buyer_details_missing"))
 
-    def test_the_draft_is_told_it_posts_but_will_not_print(self):
+    def test_the_draft_is_not_told_it_will_not_print_it_prints_as_a_plain_invoice(self):
         engine = _NoTrn()
         facts.fill_defaults(_without_trn(), frappe_module=engine)
-        self.assertEqual(engine.messages, [_words(HEAD, PLAIN)])
+        self.assertEqual(engine.messages, [])
         engine = _NoTrn()
         facts.fill_defaults(_without_trn(total_taxes_and_charges=5), frappe_module=engine)
         self.assertEqual(engine.messages, [_words(STOPS, NEEDS_TRN)])
-
-    def test_a_draft_that_carries_vat_reads_no_record_for_the_plain_question(self):  # #1182 review Nit 5
-        with mock.patch.object(parties, "copied_parties", side_effect=AssertionError("read")):
-            self.assertFalse(parties.plain_sale(_NoTrn(), _without_trn(total_taxes_and_charges=5)))
 
     def test_a_trn_hidden_from_the_poster_is_not_read_as_no_trn(self):
         class _HiddenTrn(_Engine):  # a person whose field levels hide the company's TRN, which holds one
@@ -650,15 +645,15 @@ class TestACompanyWithoutTrn(unittest.TestCase):
         self.assertEqual(str(caught.exception), _words(parties.NOT_READABLE))
         self.assertIsNone(getattr(doc, F))
 
-    def test_the_tax_invoice_page_refuses_it_with_its_own_reason(self):
+    def test_it_prints_as_a_plain_invoice_not_a_tax_invoice(self):  # the page: test_cmp_046_plain_invoice
         patcher = mock.patch.object(routing, "_load_ae_pack", return_value=_pack())
         patcher.start()
         self.addCleanup(patcher.stop)
         use_signed_vat_copy(self)
         doc = _posted(taxes=[], total_taxes_and_charges=0.0, grand_total=200.0)
-        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
-            print_tests.render_frappe_sales_invoice_html(doc, frappe_module=_Site(trn=""))
-        self.assertEqual(caught.exception.codes, (PLAIN,))
+        page = print_tests.render_frappe_sales_invoice_html(doc, frappe_module=_Site(trn=""))
+        self.assertIn('data-document-kind="plain_invoice_ae"', page)
+        self.assertNotIn("Tax Invoice", page)
         self.assertFalse(json.loads(getattr(doc, F))["seller"]["vat_number"])
 
 
@@ -678,6 +673,58 @@ class _WithTrn(_Engine):
 
 OTHER_TRN = "100000000000011"  # well formed, not the company's
 STALE = parties.TRN_NOT_CURRENT
+
+
+PLAIN_HEAD = "uae_plain_invoice_posts_but_will_not_print"
+PLAIN_STOP_HEAD = "uae_plain_invoice_will_not_print"
+
+
+class TestThePlainDraftIsTold(unittest.TestCase):
+    """PR 1186 review M2: the draft of an invoice that prints as a plain invoice is warned of the plain list
+    (``facts.plain_blockers``) under the plain invoice's heading, and posting still allows it (a warning, not a
+    refusal at posting: a founders' question). The page refuses the same codes (``test_cmp_046_plain_invoice``)."""
+
+    @staticmethod
+    def _doc(changes):
+        from change_engine.tests.test_cmp_046_plain_invoice import _no_vat  # its tests run there
+
+        here = {"docstatus": 0, "company": "Gulf LLC", "company_address": "Dubai office",
+                "customer_address": "Dubai office"}  # the posting fakes' company, without a TRN
+        return _Invoice(**{**vars(_no_vat(**changes)), **here})
+
+    def test_each_case_is_warned_on_the_draft_and_still_posts(self):
+        from change_engine.tests.test_cmp_046_plain_invoice import PLAIN_CASES
+
+        for code, changes in PLAIN_CASES.items():
+            with self.subTest(code=code):
+                engine = _NoTrn()
+                facts.fill_defaults(self._doc(changes), frappe_module=engine)
+                self.assertEqual(engine.messages, [_words(PLAIN_HEAD, code)])
+                doc = self._doc(changes)
+                facts.check_before_posting(doc, frappe_module=_NoTrn())  # posts: nothing refused
+                self.assertFalse(json.loads(getattr(doc, F))["seller"]["vat_number"])
+
+    def test_a_clean_plain_draft_is_not_told_anything(self):
+        engine = _NoTrn()
+        facts.fill_defaults(self._doc({}), frappe_module=engine)
+        self.assertEqual(engine.messages, [])
+
+    def test_beside_what_stops_posting_it_keeps_the_plain_heading(self):
+        engine = _NoTrn()
+        facts.fill_defaults(_without_trn(customer_address=None, rounding_adjustment=0.5), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(PLAIN_STOP_HEAD, "uae_plain_invoice_rounded_total_unsupported",
+                                                  STOPS, "uae_buyer_details_missing")])
+
+    def test_a_company_with_a_trn_keeps_the_tax_invoice_heading(self):
+        engine = _Engine()
+        facts.fill_defaults(_Invoice(advances=[SimpleNamespace(allocated_amount=50.0)]), frappe_module=engine)
+        self.assertEqual(engine.messages, [_words(HEAD, "uae_advance_allocated_unsupported")])
+
+    def test_a_draft_that_carries_vat_reads_no_record_for_the_plain_question(self):  # #1182 review Nit 5
+        with mock.patch.object(parties, "copied_parties", side_effect=AssertionError("read")):
+            self.assertFalse(parties.plain_sale(_NoTrn(), _without_trn(total_taxes_and_charges=5)))
+        self.assertTrue(parties.plain_sale(_NoTrn(), _without_trn()))
+        self.assertFalse(parties.plain_sale(_Engine(), _Invoice(company_tax_id="")))  # the record's TRN decides
 
 
 class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
@@ -756,17 +803,22 @@ class TestTheCompanyRecordIsTheTrnAtPosting(unittest.TestCase):
                                  _words(STALE))
                 self.assertEqual(self._copied_trn(_Invoice(**ANSWERED, **changes), _Engine()), facts_tests.TRN)
 
-    def test_the_draft_warning_and_the_plain_question_judge_the_record(self):
+    def test_the_draft_warning_and_the_copy_judge_the_record(self):
         # A draft save has just filled the field from the record, so the draft is not told to save again; the
-        # questions are asked of the record's TRN, whatever the field holds.
+        # questions are asked of the record's TRN, whatever the field holds, and the copy (which chooses the
+        # plain page, point 6) holds the record's TRN.
         engine = _NoTrn()
         facts.fill_defaults(_Invoice(total_taxes_and_charges=5), frappe_module=engine)  # field: the old TRN
         self.assertEqual(engine.messages, [_words(STOPS, NEEDS_TRN)])
-        self.assertTrue(parties.plain_sale(_NoTrn(), _Invoice()))
-        self.assertFalse(parties.plain_sale(_Engine(), _Invoice(company_tax_id="")))
-        engine = _Engine()
-        facts.fill_defaults(_Invoice(company_tax_id=""), frappe_module=engine)
+        engine = _NoTrn()
+        facts.fill_defaults(_Invoice(), frappe_module=engine)  # field: the old TRN, no VAT: prints plain
         self.assertEqual(engine.messages, [])
+        self.assertFalse(parties.copied_parties(_NoTrn(), _Invoice())[0].get("vat_number"))
+        self.assertEqual(parties.copied_parties(_Engine(), _Invoice(company_tax_id=""))[0]["vat_number"],
+                         facts_tests.TRN)
+        engine = _Engine()
+        facts.fill_defaults(_Invoice(company_tax_id="12345", total_taxes_and_charges=5), frappe_module=engine)
+        self.assertEqual(engine.messages, [])  # judged on the field first, this would be warned of a bad TRN
         self.assertEqual(parties.print_refusals(_Engine(), _Invoice(company_tax_id="12345")), [])
 
     def test_a_saudi_invoice_reads_its_own_field_as_before(self):
@@ -818,11 +870,12 @@ class TestTheNewWords(unittest.TestCase):
 
     WAY_OUT = {"uae_buyer_trn_missing": (("سجل العميل", "واحفظها", "لتأخذ الرقم", "«لا»"),
                                          ("customer's record", "save it", "takes the TRN", "answer No")),
-               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف", "أجب «لا»", "للسياح", "سجل الصنف",
+               NEEDS_TRN: (("سجل الشركة", "واحفظها", "غير مسجلة", "احذف", "أجب «لا»", "مبلغ ضريبة مسترد للسياح", "سجل الصنف",
+                            "ثم احفظ المسودة", "ثم أزل العلامة من البند",
                             "«لا» صحيحة"),
                            ("company's record", "save it", "not registered", "remove", "raised by the buyer",
-                            "tourists", "change the item's record", "Answer No to a question only where No is true")),
-               PLAIN: (("غير مسجلة",), ("not registered", "cannot print yet"))}
+                            "tourists", "change the item's record", "then save the draft",
+                            "then untick the mark on the line", "Answer No to a question only where No is true"))}
 
     def test_each_names_the_way_out_and_never_the_engine(self):
         group = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))["groups"]["documents"]

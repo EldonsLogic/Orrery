@@ -129,6 +129,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 15:37Z: PLT-028: the last slices are open as three stacked pull requests on #1180: #1189 (A1, 3e064d56), #1190 (A2, 6c19771f), #1191 (B, 8ae283bc). First read of all three by Claude Sonnet 5.5 high is running. None merges before the founders' words its text names.
 - 15:54Z: BPL-033, #1188: fix round 1 of 2 pushed (a93b9d77, Claude Opus 5.5 high): a damaged saved record now refuses the undo before any write; its fix-check by Claude Sonnet 5.5 high starts now.
 - Hand-over from coordinator 406 to 407 at the soft limit. Cards 1 to 9 of the partner are open, no answer yet.
+- 407 took over 15:55Z (no answer from either founder yet). Fix-check of #1188 at a93b9d77 (Claude Sonnet 5.5 high, author Claude Opus 5.5): PASS, posted 6562939132; its eight required checks and the real bench are green. It goes into #1171 after the partner's yes to card 3.
+- First reads of the last PLT-028 slices (Claude Sonnet 5.5 high) posted: #1189 PASS (6563219818), #1190 NOT PASS (6563220337: one High, one company can fill the file-wide room for security refusals; one Medium, the receipt rules disagree), #1191 PASS (6563220882). Both #1189 and #1191 also wait for founders' words. Card 10 to the partner: the file size limit counts only pages in use (README 12 (a)); an earlier coordinator had taken it on the general word, but it loosens a limit slightly.
+- #1186 named to Eldon's side at b4554fcb (8226515026). His side approved #1183 at 3d0bd1c7 (6563327808) and #1180 at dd2da4cf (6563327399). Card for Eldon on #1183 posted (8227605395), the worst case in its text widened as his reviewer asked.
+- #1180, prepared fix of the last gap (Claude Opus 5.5 high, not pushed): 0 of 583 restores unseen after it, 72 of 318 before; ten guards, 46 test files green. Dispatched 16:57Z: its check (Claude Sonnet 5.5 high, c407-1180-gapcheck) and fix round 1 of #1189 to #1191 (Claude Opus 5.5 high, c407-last-fix1).
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

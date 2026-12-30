@@ -306,6 +306,28 @@ class TestDefaults(unittest.TestCase):
         self._fill(_Invoice(**{SUPPLY: "2026-12-05"}))
         self.assertEqual(self.engine.messages, [LATE])
 
+    def test_an_answer_changed_in_a_save_that_skips_the_defaults_stays_the_persons(self):
+        # ADR-0142 point 1: code renews only its own suggestions. A person's answer to a question whose suggestion is
+        # always "No" is kept on saves that skip the defaults.
+        first = _Invoice()
+        self._fill(first)
+        self.assertEqual((getattr(first, RBB), getattr(first, SOURCE)), ("No", "c-cccc"))
+        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+            for answer, record in (("Yes", "c-pccc"), ("", "c-pccc"), ("No", "c-cccc")):
+                with self.subTest(away=away, answer=answer):
+                    moved = _Invoice(before=_Invoice(**_stored(first)), **{**_stored(first), **away, RBB: answer})
+                    self._fill(moved)
+                    self.assertEqual(getattr(moved, SOURCE), record)
+                    back = _Invoice(before=_Invoice(**_stored(moved)),
+                                    **{**_stored(moved), "company": "Gulf LLC", "is_return": 0})
+                    self._fill(back)
+                    self.assertEqual(getattr(back, RBB), answer)
+        # A record that cannot be read stays as stored, as before.
+        broken = _Invoice(before=_Invoice(**{**_stored(first), SOURCE: "c-c"}),
+                          **{**_stored(first), SOURCE: "c-c", "company": "Riyadh Co", RBB: "Yes"})
+        self._fill(broken)
+        self.assertEqual(getattr(broken, SOURCE), "c-c")
+
 
 class TestPosting(unittest.TestCase):
     def setUp(self):

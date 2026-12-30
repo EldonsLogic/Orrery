@@ -31,7 +31,8 @@ FORBIDDEN_LABELS = ("vat_rate", "vat_category", "total_vat_amount", "total_taxab
 PLAIN_LIST = ("uae_plain_invoice_currency_unsupported", "uae_plain_invoice_note_unsupported",
               "uae_plain_invoice_terms_unsupported", "uae_plain_invoice_amendment_reason_unsupported",
               "uae_plain_invoice_item_discount_unsupported", "uae_plain_invoice_cash_discount_unsupported",
-              "uae_plain_invoice_line_discount_too_large", "uae_plain_invoice_advance_unsupported",
+              "uae_plain_invoice_line_discount_too_large", "uae_plain_invoice_line_amount_disagrees",
+              "uae_plain_invoice_exemption_reason_unsupported", "uae_plain_invoice_advance_unsupported",
               "uae_plain_invoice_deliveries_unsupported", "uae_plain_invoice_rounded_total_unsupported")
 POSTED = "uae_plain_invoice_posted_way_out"  # last: what can still be done once the invoice is posted
 WORDS = "uae_plain_invoice_title_words"  # PR 1186 review Low 4
@@ -329,6 +330,11 @@ class TestThePlainPage(_Case):
 HALF_FILS = {"net_total": 0.0, "grand_total": 0.0, "discount_amount": 83.33, "apply_discount_on": "Net Total",
              "items": [_item(qty=2.5, price_list_rate=33.33, rate=33.33, amount=83.33, net_amount=0.0,
                              distributed_discount_amount=83.33)]}
+# PR 1186 review Low 2: the engine's line amount half a fils below quantity x price as the page rounds it (2.5 x 33.33 =
+# 83.325, stored 83.32), and an exemption reason on a line (a site's own field: none is installed by this repo).
+HALF_FILS_AMOUNT = {"net_total": 83.32, "grand_total": 83.32,
+                    "items": [_item(qty=2.5, price_list_rate=33.33, rate=33.33, amount=83.32, net_amount=83.32)]}
+EXEMPTION_REASON = {"items": [_item(exemption_reason_code="VATEX-AE-1")]}
 PLAIN_CASES = {
     "uae_plain_invoice_currency_unsupported": {"currency": "USD"},
     "uae_plain_invoice_terms_unsupported": {"terms": "<p>Pay in 30 days</p>"},
@@ -336,6 +342,8 @@ PLAIN_CASES = {
     "uae_plain_invoice_item_discount_unsupported": {"items": [_item(discount_amount=5.0)]},
     "uae_plain_invoice_cash_discount_unsupported": {**SPREAD, "is_cash_or_non_trade_discount": 1},
     "uae_plain_invoice_line_discount_too_large": HALF_FILS,
+    "uae_plain_invoice_line_amount_disagrees": HALF_FILS_AMOUNT,
+    "uae_plain_invoice_exemption_reason_unsupported": EXEMPTION_REASON,
     "uae_plain_invoice_advance_unsupported": {"advances": [SimpleNamespace(allocated_amount=50.0)]},
     "uae_plain_invoice_deliveries_unsupported": {"items": [_item(delivery_note="DN-1"), _item(delivery_note="DN-2")]},
     "uae_plain_invoice_rounded_total_unsupported": {"rounding_adjustment": 0.5},
@@ -375,6 +383,49 @@ class TestTheLowsOfTheFirstRead(_Case):
             with self.subTest(name), self.assertRaises(ValueError):
                 render_branded_uae_plain_invoice_html(_plain_payload(**change))
 
+    def _with_copy(self, change):
+        doc = _copy_without_trn(_no_vat())
+        copy = json.loads(getattr(doc, parties.PARTY_FACTS_FIELD))
+        change(copy)
+        setattr(doc, parties.PARTY_FACTS_FIELD, json.dumps(copy, ensure_ascii=False))
+        return doc
+
+    def test_a_country_holding_a_hidden_mark_prints_without_it(self):  # PR 1186 review Low 1
+        def change(copy):
+            copy["seller"]["address"]["country_code"] = "AE\u2066\u061c"
+            copy["buyer"]["address"]["country_code"] = "Q\u202eA\u200b"
+        page = print_page(self._with_copy(change), frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        for mark in "\u2066\u061c\u202e\u200b":
+            self.assertNotIn(mark, page)
+        self.assertIn("Street 1, Dubai, QA", page)
+
+    def test_the_arabic_letter_mark_is_left_off_but_the_non_joiner_is_kept(self):  # PR 1186 review Nit
+        name = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 Trading"  # a Persian word that needs U+200C
+
+        def change(copy):
+            copy["buyer"]["name"] = "Sample\u061c Buyer LLC"
+            copy["seller"]["name"] = name
+        page = print_page(self._with_copy(change), frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        self.assertNotIn("\u061c", page)
+        self.assertIn("Sample Buyer LLC", page)
+        self.assertIn(name, page)
+
+    def test_the_title_split_by_a_non_joiner_is_refused_in_its_own_words(self):  # PR 1186 review Nit
+        for text in ("Tax\u200cInvoice services", "Tax In\u200cvoice", "T\u200cax\u200cInvoice", "\u0641\u0627\u062a\u0648\u0631\u0629\u200c"
+                     "\u0636\u0631\u064a\u0628\u064a\u0629"):
+            with self.subTest(text=text):
+                self.assertEqual(self._codes(_no_vat(items=[_item(item_name=text)])), (WORDS, POSTED))
+        page = print_page(_no_vat(items=[_item(item_name="Tax\u200c free zone chair")]), frappe_module=_Site(trn=""))
+        self.assertIn("Tax\u200c free zone chair", page)  # a non-joiner without the title prints as typed
+
+    def test_the_line_amount_is_compared_in_fils_only(self):  # PR 1186 review Low 2: no untrue reason beside another
+        # currency's own: a Bahraini dinar line has three decimals.
+        doc = _no_vat(currency="BHD", net_total=1.234, grand_total=1.234,
+                      items=[_item(qty=1.0, price_list_rate=1.234, rate=1.234, net_amount=1.234)])
+        self.assertEqual(self._codes(doc), ("uae_plain_invoice_currency_unsupported", POSTED))
+
     def test_the_profit_margin_scheme_keeps_its_own_words(self):
         doc = _no_vat(**{routing.FLAG_FIELDS["profit_margin_scheme"]: "Yes"})
         self.assertEqual(self._codes(doc), ("uae_profit_margin_scheme_unsupported", POSTED))
@@ -393,6 +444,11 @@ class TestTheLowsOfTheFirstRead(_Case):
                 mock.patch.object(routing, "_load_ae_pack", return_value=broken):
             self.assertEqual(self._codes(_no_vat()), ("uae_plain_invoice_not_released",))
             self.assertEqual(self._codes(_posted(), _Site()), ("uae_tax_invoice_not_released",))
+            # #1182 review Nit: true also after the company added a TRN (the copy made at posting decides).
+            with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+                print_page(_copy_without_trn(_no_vat()), frappe_module=_Site())
+            self.assertEqual(caught.exception.codes, ("uae_plain_invoice_not_released",))
+            self.assertIn("was posted when the company had no TRN", caught.exception.message_en)
             for shape in ({}, {"printFormats": None}, {"printFormats": {"templates": [None]}}):
                 with self.subTest(shape=shape):
                     self.assertFalse(routing._released({"status": "certified", **shape}))

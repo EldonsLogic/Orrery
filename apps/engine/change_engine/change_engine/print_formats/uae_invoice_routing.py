@@ -38,6 +38,7 @@ import re
 from typing import Any, Mapping
 
 from .bilingual_tax_invoice import (
+    _COUNTRY_KEYS,
     InvoiceBranding,
     InvoiceReadRefused,
     _doc_num_to_dec,
@@ -45,9 +46,16 @@ from .bilingual_tax_invoice import (
     _get_attr_or_key,
 )
 from .brand_tokens import BrandingError
-from .branded_documents import render_branded_uae_plain_invoice_html
+from .branded_documents import (
+    _HIDDEN_MARKS,
+    _PLAIN_KIND,
+    _PRINTED_ADDRESS_KEYS,
+    _PRINTED_LINE_KEYS,
+    _PRINTED_PARTY_KEYS,
+    render_branded_uae_plain_invoice_html,
+)
 from .document_labels import DOCUMENT_LABELS, ENGINE_ENV_VAR, REVIEW_EXEMPT_ENVS
-from .document_layout import LockedLayoutViolation, only_forbidden_words
+from .document_layout import DOCUMENT_KINDS, LockedLayoutViolation, only_forbidden_words
 # Sales Invoice fields that state what Art. 59 needs and the engine does not hold, installed and
 # defaulted by ``uae_invoice_facts`` (ADR-0142). Each answer is the text "Yes" or "No" with a blank
 # option, never a tick box. The page reads the stored answer and never fills a default.
@@ -410,6 +418,65 @@ def _plain_refusals(doc: Any, payload: Mapping[str, Any]) -> list[str]:
     return codes
 
 
+# PR 1186 review Low 1 and Nit, on the plain page only. The page leaves its hidden marks off the free texts it
+# prints (``branded_documents._HIDDEN_MARKS``); here the same rule also takes U+061C (the Arabic letter mark) off
+# those texts, and all of these marks off the parties' countries, which the page prints but does not clean. The
+# supplier's country is judged before (``_plain_refusals``, whose check ignores such marks). A number, a date, a
+# currency, a VAT field and the supplier's TRN are not cleaned: the page still refuses a mark in them.
+_PLAIN_MARKS = {**_HIDDEN_MARKS, ord("\u061c"): None}
+# U+200C (zero-width non-joiner) is kept in every printed text: Arabic and Persian names use it. It only stops a text
+# from hiding the tax invoice's title from the page's own check, which reads it as a letter: "Tax<U+200C>Invoice".
+_NON_JOINER = "\u200c"
+_PARTY_TEXT_KEYS = (*_PRINTED_PARTY_KEYS, *_COUNTRY_KEYS)
+_ADDRESS_TEXT_KEYS = (*_PRINTED_ADDRESS_KEYS, *_COUNTRY_KEYS)
+
+
+def _cleaned(container: Mapping[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    return {key: value.translate(_PLAIN_MARKS) if key in keys and isinstance(value, str) else value
+            for key, value in container.items()}
+
+
+def _plain_print_view(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """The payload with the plain page's free texts and the parties' countries cleaned of ``_PLAIN_MARKS``."""
+    data = _cleaned(payload, ("invoice_id",))
+    for key in ("seller", "buyer"):
+        party = data.get(key)
+        if isinstance(party, Mapping):
+            party = _cleaned(party, _PARTY_TEXT_KEYS)
+            if isinstance(party.get("address"), Mapping):
+                party["address"] = _cleaned(party["address"], _ADDRESS_TEXT_KEYS)
+            data[key] = party
+    if isinstance(data.get("lines"), list):
+        data["lines"] = [_cleaned(line, _PRINTED_LINE_KEYS) if isinstance(line, Mapping) else line
+                         for line in data["lines"]]
+    return data
+
+
+def _printed_texts(data: Mapping[str, Any]) -> list[str]:
+    texts = [data.get("invoice_id")]
+    for key in ("seller", "buyer"):
+        party = data.get(key)
+        if isinstance(party, Mapping):
+            texts += [party.get(k) for k in _PARTY_TEXT_KEYS]
+            address = party.get("address")
+            texts += [address.get(k) for k in _ADDRESS_TEXT_KEYS] if isinstance(address, Mapping) else []
+    for line in data.get("lines") if isinstance(data.get("lines"), list) else []:
+        texts += [line.get(k) for k in _PRINTED_LINE_KEYS] if isinstance(line, Mapping) else []
+    return [text for text in texts if isinstance(text, str)]
+
+
+def _squeezed(text: str) -> str:
+    return "".join(text.split()).replace(_NON_JOINER, "").casefold()
+
+
+def _title_behind_non_joiner(data: Mapping[str, Any]) -> bool:
+    """True when a printed text that holds U+200C holds a forbidden phrase of the plain page once U+200C and all
+    spaces are taken out of both (the page's own comparison ignores case and spacing, ``document_layout._flat``);
+    the text itself prints unchanged."""
+    phrases = [_squeezed(phrase) for phrase in DOCUMENT_KINDS[_PLAIN_KIND].forbidden]
+    return any(phrase in _squeezed(text) for text in _printed_texts(data) if _NON_JOINER in text for phrase in phrases)
+
+
 def _plain_invoice(doc: Any, payload: Mapping[str, Any], pack: Mapping[str, Any],
                    branding: InvoiceBranding | Mapping[str, Any] | None) -> str:
     if not _released(pack, "plain_invoice", PLAIN_TEMPLATE_REF):
@@ -417,6 +484,9 @@ def _plain_invoice(doc: Any, payload: Mapping[str, Any], pack: Mapping[str, Any]
     codes = _plain_refusals(doc, payload)
     if codes:
         raise UaeInvoiceNotPrintable(codes)
+    payload = _plain_print_view(payload)
+    if _title_behind_non_joiner(payload):
+        raise UaeInvoiceNotPrintable(["uae_plain_invoice_title_words", PLAIN_POSTED_WAY_OUT])
     try:
         return render_branded_uae_plain_invoice_html(payload, branding=_branding(branding))
     except BrandingError:

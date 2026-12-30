@@ -41,6 +41,8 @@ BLUEPRINT = {
         role("outsider", COMPANY, "contact", "lead"),
         role("no_read", COMPANY, "lead"),
         role("lead_boss", COMPANY, "lead")],
+    "locations": [*({"id": b, "kind": "branch"} for b in ("riyadh", "jeddah", "dammam")),
+                  {"id": "riyadh_store", "kind": "warehouse", "parent": "riyadh"}],
     "modules": {
         "crm": {"entities": {"contact": "contact", "lead": "lead"}},
         "marketing": {"segments": [

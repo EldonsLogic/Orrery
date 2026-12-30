@@ -284,12 +284,27 @@ def _before(doc: Any) -> Any:
     return doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
 
 
+# The answers whose suggestion is always ``No`` whatever the invoice says (``flag_defaults``).
+_ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_FIELDS["profit_margin_scheme"])
+
+
 def _keep_stored_source(doc: Any) -> None:
     """Every save that skips the defaults stores the record it found, never the one it carries; also
-    while another field is not installed yet (#1160 review M1)."""
-    if _has_field(doc, SOURCE_FIELD):
-        before = _before(doc)
-        _set(doc, SOURCE_FIELD, _raw(before, SOURCE_FIELD) if before is not None else "")
+    while another field is not installed yet (#1160 review M1). For the answers in ``_ALWAYS_NO`` it also keeps
+    a person's change, by the rule of ``_apply_defaults``. A record that cannot be read (``_sources``) and an
+    answer field not installed stay as stored."""
+    if not _has_field(doc, SOURCE_FIELD):
+        return
+    before = _before(doc)
+    raw = _raw(before, SOURCE_FIELD) if before is not None else ""
+    if raw:
+        source = _sources(before)
+        changed = [field for field in _ALWAYS_NO if source[field] == _CODE and _has_field(doc, field)
+                   and _raw(doc, field) != _raw(before, field)]
+        if changed:
+            source.update(dict.fromkeys(changed, _PERSON))
+            raw = "".join(source[field] for field in ANSWER_FIELDS)
+    _set(doc, SOURCE_FIELD, raw)
 
 
 def _ticked(value: Any) -> bool:
@@ -325,6 +340,248 @@ def print_blockers(doc: Any) -> list[str]:
     return codes
 
 
+# PR 1186 review M1, M2: what the plain invoice page (``plain_invoice_ae``, card 32) refuses although posting allows
+# it, each in the plain page's own words, never the tax invoice's. One list: the draft of such an invoice is
+# warned of it under the plain invoice's heading (``_warn_if_unprintable``) and the page refuses it
+# (``uae_invoice_routing._plain_refusals``), so the two cannot drift apart. The draft of a note is not warned
+# (notes skip the draft checks for every company, as ``fill_defaults`` did before), nor of what only the
+# finished page shows (the tax invoice's title in a name or an item, totals that do not agree or are below zero, an
+# invoice discount or a share of it below zero, an invoice discount the lines and rows do not carry exactly). A
+# line's amount half a fils off, an exemption reason, a price or share with more than 2 decimals and a line below
+# zero are warned (PR 1186 review Low 2, PR 1193 review Low 3). A warning, not a refusal at posting:
+# whether posting should refuse such an invoice is a founders' question. A tax row (also one with VAT inside the
+# price) makes the invoice carry VAT, so it never reaches this list.
+_PLAIN_OF_TAX = {"uae_advance_allocated_unsupported": "uae_plain_invoice_advance_unsupported",
+                 "uae_several_deliveries_unsupported": "uae_plain_invoice_deliveries_unsupported"}
+
+
+def _line_discount_too_large(item: Any) -> bool:
+    """The engine's share of an invoice discount on the line is above its quantity x price once rounded to
+    the fils, as the page's amount check rounds it (``document_reconciliation.check_amounts``, half away from
+    zero): 2.5 x 33.33 = 83.325, less a share of 83.33, is -0.01 (PR 1186 review Low 3). The page cannot show
+    such a line adding up. An unreadable number is left to the page, which refuses it."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import round_amount
+
+    raw = _get_attr_or_key(item, "distributed_discount_amount")
+    if raw in (None, ""):
+        return False
+    try:
+        share = _doc_num_to_dec(raw, "distributed_discount_amount")
+        if share <= 0:  # no share of an invoice discount on this line: not this case
+            return False
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return round_amount(qty * rate - share, 2) < 0
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def _line_amount_disagrees(item: Any) -> bool:
+    """The line's stored amount (``net_amount``, else ``amount``, as the converter sends it) is not quantity x price
+    less the line's share of an invoice discount, rounded to the fils half away from zero, as the page's amount check
+    rounds it (``document_reconciliation.check_amounts``). The engine can round half a fils the other way, for
+    2.5 x 33.33 = 83.325 (PR 1186 review Low 2); the page then refuses the line. Compared, never corrected (ADR-0031).
+    A share above the amount is ``_line_discount_too_large``; a missing or unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import _CTX, round_amount
+
+    stored = _get_attr_or_key(item, "net_amount")
+    stored = _get_attr_or_key(item, "amount") if stored is None else stored
+    if stored in (None, ""):
+        return False
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        share = _doc_num_to_dec(share, "distributed_discount_amount") if share not in (None, "") else Decimal(0)
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        expected = round_amount(_CTX.subtract(_CTX.multiply(qty, rate), share), 2)  # the page's 80 digits
+        return expected >= 0 and _doc_num_to_dec(stored, "item net_amount") != expected
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def _line_off_the_fils(item: Any) -> bool:
+    """The line's price, or its share of an invoice discount, has more than 2 decimals: the page prints neither
+    rounded and refuses the line (``check_amounts`` on the tax invoice's path, PR 1193 review Low 3). A quantity may
+    have more. An unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import decimals_of, on_grid
+
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        share = _doc_num_to_dec(share, "distributed_discount_amount") if share not in (None, "") else Decimal(0)
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return decimals_of(rate) > 2 or (share > 0 and not on_grid(share, 2))
+    except (ValueError, ArithmeticError):
+        return False
+
+
+def _line_below_zero(item: Any) -> bool:
+    """Quantity x price is below zero once rounded to the fils, on a line without a share of an invoice discount
+    (one with a share is ``_line_discount_too_large``): the page refuses the line (``check_amounts``, PR 1193 review
+    Low 3). -1 x -5 is 5 and prints. An unreadable number is left to the page."""
+    from .bilingual_tax_invoice import _doc_num_to_dec
+    from .document_reconciliation import _CTX, round_amount
+
+    try:
+        share = _get_attr_or_key(item, "distributed_discount_amount")
+        if share not in (None, "") and _doc_num_to_dec(share, "distributed_discount_amount") != 0:
+            return False
+        qty = _doc_num_to_dec(_get_attr_or_key(item, "qty", 0), "item qty")
+        rate = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
+        return round_amount(_CTX.multiply(qty, rate), 2) < 0
+    except (ValueError, ArithmeticError):
+        return False
+
+
+# The line fields the converter reads an exemption reason from (``bilingual_tax_invoice``, its line loop), in pairs:
+# it sends the first of a pair that is set, and the page refuses any value but None or "" (PR 1186 review Low 2,
+# PR 1193 review Low 3: so a 0 in the second field is refused, and a 0 in the first alone prints). The page shows
+# none. None of them is installed by this repository.
+_EXEMPTION_REASON_PAIRS = (("custom_exemption_reason_code", "exemption_reason_code"),
+                           ("custom_exemption_reason_text", "exemption_reason_text"))
+
+
+def _line_exemption_reason(item: Any) -> bool:
+    return any((_get_attr_or_key(item, first) or _get_attr_or_key(item, second)) not in (None, "")
+               for first, second in _EXEMPTION_REASON_PAIRS)
+
+
+def plain_blockers(doc: Any) -> list[str]:
+    """Catalogue codes of what the plain invoice page refuses on the invoice's own fields (the list above),
+    in the order the page names them. The same tests as the page's: the terms as the page reads them (an empty
+    editor is no terms), the amendment reason, an item discount (``_has_item_discount``), a cash or non-trade
+    discount with an amount (the converter's test), a line whose discount share is above its amount, a line whose
+    stored amount is not its quantity x price as the page rounds it, a price or a share with more than 2 decimals,
+    a line below zero, an exemption reason on a line, an advance or
+    several deliveries (``print_blockers``), and a rounded total. Also the profit margin scheme
+    answered Yes, in its own words (posting refuses it for every company)."""
+    from .uae_invoice_routing import _has_item_discount, _nonzero, _plain  # the router imports this module
+
+    codes = []
+    currency = str(_get_attr_or_key(doc, "currency") or "").strip().upper()
+    if currency and currency != "AED":
+        codes.append("uae_plain_invoice_currency_unsupported")
+    if _is_note(doc):
+        codes.append("uae_plain_invoice_note_unsupported")
+    if _raw(doc, FLAG_FIELDS["profit_margin_scheme"]) == "Yes":  # refused at posting too, for every company
+        codes.append(PROFIT_MARGIN_UNSUPPORTED)
+    if _plain(_get_attr_or_key(doc, "terms")):
+        codes.append("uae_plain_invoice_terms_unsupported")
+    if _get_attr_or_key(doc, "custom_amendment_reason") or _get_attr_or_key(doc, "reason_for_issuance"):
+        codes.append("uae_plain_invoice_amendment_reason_unsupported")
+    items = _get_attr_or_key(doc, "items") or []
+    if any(_has_item_discount(item) for item in items):
+        codes.append("uae_plain_invoice_item_discount_unsupported")
+    if _get_attr_or_key(doc, "is_cash_or_non_trade_discount") and _nonzero(doc, "discount_amount"):
+        codes.append("uae_plain_invoice_cash_discount_unsupported")
+    if any(_line_discount_too_large(item) for item in items):
+        codes.append("uae_plain_invoice_line_discount_too_large")
+    fils = currency in ("", "AED")  # the fils of the AED; these three never name one line twice
+    if fils and any(_line_amount_disagrees(item) and not _line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_amount_disagrees")
+    if fils and not _is_note(doc) and any(_line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_decimals_unsupported")
+    if fils and not _is_note(doc) and any(_line_below_zero(item) and not _line_off_the_fils(item) for item in items):
+        codes.append("uae_plain_invoice_line_below_zero")
+    if any(_line_exemption_reason(item) for item in items):
+        codes.append("uae_plain_invoice_exemption_reason_unsupported")
+    codes += [_PLAIN_OF_TAX.get(code, code) for code in print_blockers(doc)]  # one added later stays refused
+    if _nonzero(doc, "rounding_adjustment"):
+        codes.append("uae_plain_invoice_rounded_total_unsupported")
+    return codes
+
+
+# Card 32 (the partner's A, 2026-12-29, ADR-0183): a UAE company without a TRN may post an invoice that
+# carries no VAT; one that carries VAT is refused (``SUPPLIER_TRN_NEEDED``, at posting by
+# ``uae_party_facts._judged``). The UAE tax invoice page never prints such an invoice; it prints as a plain
+# invoice (``uae_invoice_routing``, kind ``plain_invoice_ae``). To be confirmed by a UAE tax adviser before
+# the first real customer (UNVERIFIED reading).
+SUPPLIER_TRN_NEEDED = "uae_supplier_trn_needed_for_vat"
+
+
+# Card 32: these answered ``Yes`` state a VAT treatment, so they carry VAT for a company without a TRN
+# (the builder's strict reading, #1182 review Low 3, not part of the card; Q-1031 asks the tax adviser).
+# The profit margin scheme is refused for every company (``PROFIT_MARGIN_UNSUPPORTED``).
+_VAT_ANSWERS = ("reverse_charge", "raised_by_buyer", "agent_supply", "implementing_state_supply")
+
+
+def _not_nil(value: Any) -> bool:
+    """A stated amount other than 0; an unreadable one counts as stated (``Decimal`` raises)."""
+    return value not in (None, "") and Decimal(str(value).strip()) != 0
+
+
+def carries_vat(doc: Any) -> bool:
+    """False only when nothing on the invoice states VAT, read strictly (card 32): no tax or charge row
+    at all (a freight row too, and a row of nothing), no total of taxes and charges, no tax refund to
+    tourists other than 0 (the engine's own ``tourist_tax_return``, which its UAE VAT return counts as
+    VAT), no key in any line's ``item_tax_rate`` (a 0 or ``N/A`` too: a rate of 0 states a zero-rated
+    supply), no zero-rated or exempt mark and no VAT category on a line, and none of ``_VAT_ANSWERS``
+    answered ``Yes``. Anything that cannot be read carries VAT (fail closed). No amount is computed or
+    changed (ADR-0031)."""
+    return vat_mark(doc) is not None
+
+
+def _row_number(row: Any, position: int) -> int:
+    """The row's own number (the engine's ``idx``), else its place in the table, from 1."""
+    idx = _get_attr_or_key(row, "idx")
+    return idx if isinstance(idx, int) and not isinstance(idx, bool) and idx > 0 else position
+
+
+# The words of each mark ``vat_mark`` finds; the ones with a number name a row or a line.
+_MARK_KEYS = {"is_zero_rated": "uae_vat_mark_zero_rated", "is_exempt": "uae_vat_mark_exempt"}
+
+
+def vat_mark(doc: Any) -> tuple[str, int | str | None] | None:
+    """The first mark ``carries_vat`` finds, in its order, as ``(catalogue key, row or line number)``, or
+    ``(key, answer's field)`` for an answer, or ``(key, None)``; None when the invoice carries no VAT
+    (#1182 review Low 2). Something that cannot be read is a mark of its own (fail closed)."""
+    line = None
+    try:
+        for position, row in enumerate(_get_attr_or_key(doc, "taxes") or [], start=1):
+            return "uae_vat_mark_tax_row", _row_number(row, position)
+        if _get_attr_or_key(doc, "taxes"):  # a value that is not a list of rows
+            return "uae_vat_mark_tax_row", None
+        if _not_nil(_get_attr_or_key(doc, "total_taxes_and_charges")):
+            return "uae_vat_mark_tax_total", None
+        if _not_nil(_get_attr_or_key(doc, "tourist_tax_return")):
+            return "uae_vat_mark_tourist_refund", None
+        for position, item in enumerate(_get_attr_or_key(doc, "items") or [], start=1):
+            line = _row_number(item, position)
+            if item_tax_map(_get_attr_or_key(item, "item_tax_rate")):
+                return "uae_vat_mark_line_rate", line
+            for mark in ("is_zero_rated", "is_exempt"):
+                if _ticked(_get_attr_or_key(item, mark)):
+                    return _MARK_KEYS[mark], line
+            if any(_raw(item, field) for field in ("custom_vat_category", "vat_category")):
+                return "uae_vat_mark_category", line
+        line = None
+    except Exception:
+        return ("uae_vat_mark_unreadable_line", line) if line is not None else ("uae_vat_mark_unreadable", None)
+    for answer in _VAT_ANSWERS:
+        if _raw(doc, FLAG_FIELDS[answer]) == "Yes":
+            return "uae_vat_mark_yes_to", FLAG_FIELDS[answer]
+    return None
+
+
+def vat_mark_words(doc: Any) -> str:
+    """The refusal's sentence naming the first VAT mark (``vat_mark``) in the catalogue's English words;
+    empty when there is none."""
+    from .document_labels import DOCUMENT_LABELS
+
+    found = vat_mark(doc)
+    if found is None:
+        return ""
+    key, where = found
+    text = DOCUMENT_LABELS[key][1]
+    if isinstance(where, int):
+        text += " " + str(where)
+    elif isinstance(where, str):
+        text += " " + DOCUMENT_LABELS[LABEL_KEYS[where]][1]
+    return DOCUMENT_LABELS["uae_vat_mark_found"][1] + " " + text + "."
+
+
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
     posted but its UAE print would be refused for good (the fields lock after posting). In the same
@@ -333,8 +590,12 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
     ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
-    try:
-        codes: list[str] | None = print_blockers(doc)
+    try:  # card 32: a company without a TRN and an invoice without VAT print the plain page (PR 1186 review M2)
+        plain = party_facts.plain_sale(fm, doc)
+    except Exception:  # never stops a save; the print refuses in its own words
+        plain = False
+    try:  # the plain page's list, under its own heading, or the tax invoice's
+        codes: list[str] | None = plain_blockers(doc) if plain else print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
     try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
@@ -347,7 +608,8 @@ def _warn_if_unprintable(fm: Any, doc: Any) -> None:
         rate_codes = []
     # The list of what stops posting comes last, under its own heading; beside it the print blockers do
     # not say that the invoice can be posted.
-    lead = "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print"
+    lead = (("uae_plain_invoice_will_not_print" if parties else "uae_plain_invoice_posts_but_will_not_print")
+            if plain else "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print")
     head = [lead, *(codes or [])] if codes or codes is None else []
     stops = ["uae_invoice_will_not_post", *parties] if parties else []
     failed = ["uae_invoice_checks_not_run"] if parties is None else []
@@ -655,6 +917,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
                 text += " " + DOCUMENT_LABELS["uae_vat_account_number"][1] + " " + number
             elif code == CHARGE_EXCEEDS and accounts:
                 text += " " + ", ".join(accounts)
+            elif code == SUPPLIER_TRN_NEEDED and (mark := vat_mark_words(doc)):  # #1182 review Low 2
+                text += " " + mark
             elif code in (TYPED_BESIDE_VAT, UNTYPED, OTHER_TAX):  # which rows, as typed; no account number
                 text += " " + DOCUMENT_LABELS["uae_tax_row_typed_rows"][1] + " " + ", ".join(typed_row_names(
                     doc, fm, rows=typed[2 if code == OTHER_TAX else 1 if code == UNTYPED else 0]))
@@ -662,7 +926,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "SUPPLIER_TRN_NEEDED",
+           "carries_vat", "INSTALLED_FIELDS", "plain_blockers", "PARTY_FACTS_FIELD", "vat_mark", "vat_mark_words",
            "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",

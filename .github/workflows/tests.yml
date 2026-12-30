@@ -175,7 +175,7 @@ jobs:
           echo "datasets=$(check_path '^services/datasets/')" >> "$GITHUB_OUTPUT"
           echo "discovery=$(check_path '^(services/(discovery|blueprint)/|components/)')" >> "$GITHUB_OUTPUT"
           echo "gateway=$(check_path '^(services/gateway/|services/blueprint/)')" >> "$GITHUB_OUTPUT"
-          echo "operate=$(check_path '^(services/(operate|blueprint|control-plane|gateway)/)')" >> "$GITHUB_OUTPUT"
+          echo "operate=$(check_path '^(services/(operate|blueprint|control-plane|gateway|discovery/templates)/)')" >> "$GITHUB_OUTPUT"
           echo "studio=$(check_path '^(services/studio/|services/gateway/|services/blueprint/|services/datasets/|services/discovery/|services/operate/|services/control-plane/|apps/engine/change_engine/|connectors/|components/|web/app/public/fonts/|web/app/src/styles/fonts\.css$|web/app/(demo-pages|vercel)\.json$|web/app/messages/|web/app/src/samples/|web/app/src/.*fixture.*\.json$)')" >> "$GITHUB_OUTPUT"
           echo "engine=$(check_path '^(apps/engine/|services/blueprint/|services/discovery/(prevalidate|connectors)/|components/|infra/dev/docker/|docs/brand/tokens/tokens\.json$)')" >> "$GITHUB_OUTPUT"
           echo "evals=$(check_path '^(evals/|services/(blueprint|discovery|gateway|operate)/)')" >> "$GITHUB_OUTPUT"
@@ -390,6 +390,7 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_bpl_068_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_037_branded_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_008_scope_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_cmp_046_company_trn_real_bench.py
       # ERP-013's bench classes run in real-bench.yml, job erp-013-opening-import-bench (run_erp_013_bench.py):
       # apps/engine/change_engine/change_engine/tests/test_erp_013_live_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_013_live_bench_two_connections.py
@@ -398,6 +399,7 @@ jobs:
       # apps/engine/change_engine/change_engine/tests/test_erp_025_queued_invoice_email_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_outgoing_mail_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_real_bench.py
+      # apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_document_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:
@@ -434,10 +436,11 @@ jobs:
         # test_cmp_046_notes_charges.py tests a credit note's charges other than VAT against its original's, and the lock guard (ADR-0179).
         # test_cmp_046_notes_totals.py tests a note's grand total against its own rows, and its original's for a credit note (ADR-0179).
         # test_cmp_046_party_facts.py tests the parties copied at posting and printed from the copy (ADR-0142 point 8).
+        # test_cmp_046_plain_invoice.py tests the plain invoice page of a UAE company without a TRN (ADR-0183 point 7).
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine:.
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_posting.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_compare.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_charges.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_totals.py apps/engine/change_engine/change_engine/tests/test_cmp_046_party_facts.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_cmp_046_invoice_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_reserved_fields.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_posting.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_compare.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_charges.py apps/engine/change_engine/change_engine/tests/test_cmp_046_notes_totals.py apps/engine/change_engine/change_engine/tests/test_cmp_046_party_facts.py apps/engine/change_engine/change_engine/tests/test_cmp_046_plain_invoice.py -v
 
       - name: Document label catalogue tests (ERP-030)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
@@ -570,11 +573,11 @@ jobs:
           PYTHONPATH: apps/engine/change_engine
         run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_020_route_guard.py apps/engine/change_engine/change_engine/tests/test_erp_020_wsgi_guard.py -v
 
-      - name: Customer document route act-as proof tests (ERP-025 7b)
+      - name: Customer document route act-as proof and render worker tests (ERP-025 7b, 7c)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
-        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_hook.py -v
+        run: python3 -m unittest apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_hook.py apps/engine/change_engine/change_engine/tests/test_erp_025_act_as_document.py apps/engine/change_engine/change_engine/tests/test_erp_025_render_worker.py -v
 
       - name: Change engine configuration and policy unit tests
         if: steps.filter.outputs.engine == 'true' && !cancelled()

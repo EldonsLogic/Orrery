@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import copy
+from functools import cached_property
 
 from . import classify as C
 from . import policy as P
+from .made_of import mark_rings, ours, sources
 from .result import Issue, ToolApiResult, build_set
 from .gen_platform import PlatformTools
 from .gen_transitions import TransitionTools
@@ -103,6 +105,10 @@ class _Gen(TransitionTools, PlatformTools):
                 if p.get("entity") not in self.entities:
                     self.err("TAPI-REF-001", f"/roles/{rid}/permissions/{j}/entity", f"unknown entity {p.get('entity')!r}")
                     continue
+                here = {x.get("id") for k in ("fields", "relations") for x in self.entities[p["entity"]].get(k) or []}
+                for f in [*(p.get("hiddenFields") or []), *(p.get("readOnlyFields") or [])]:
+                    if f not in here:  # a rule the tools could not carry would be lost without a word
+                        self.err("TAPI-REF-001", f"/roles/{rid}/permissions/{j}", f"{p['entity']!r} has no field {f!r}")
                 for a in p.get("actions") or []:
                     self.perms.setdefault((p["entity"], a), set()).add(rid)
         return not self.errors
@@ -185,31 +191,58 @@ class _Gen(TransitionTools, PlatformTools):
                 if rel.get("required"):
                     arr_in["minItems"] = 1
                 ip[rid] = arr_in
-                op[rid] = {"type": "array", "items": item_out}
+                op[rid] = {"type": "array", "items": item_out, "x-rows-of": rel["target"]}  # read by authorize.py
                 if rel.get("required"):
                     ir.append(rid)
             else:
                 ref = {"type": "string", "pattern": P.ID_PATTERN, "x-entity-ref": rel["target"]}
                 s = {"type": "array", "items": ref, "maxItems": 500} if many else ref
-                op[rid] = copy.deepcopy(s)
+                op[rid] = {**copy.deepcopy(s), "x-made-of": []}
                 route(rid, s, bool(rel.get("required")), C.sensitivity(rid, None, rel["target"]))
+        tables = [k for k, s in op.items() if "x-rows-of" in s]
+        for f in entity.get("fields") or []:
+            if f.get("id") in op:
+                op[f["id"]]["x-made-of"] = sources(f, entity, tables)
         return ip, ir, op, sens, sens_req
 
-    def field_access(self, eid: str, roles: list[str]) -> dict:
-        entity = self.entities[eid]
+    def field_access(self, eid: str, roles: list[str], said_only: bool = False) -> dict:
+        """The plan's field rules per role, for the record (`customer`) and for the rows of each table inside it
+        (`lines.unit_price`, from the rules of the entity those rows are made of; rows hold no further rows).
+        `said_only`: `visibleToRoles`, which says who sees a field, counts only where the role may read: it says nothing
+        against a role that does not read the record nor what its rows are made of."""
+        parts = [("", eid)] + [(f"{r.get('id')}.", r["target"]) for r in self.entities[eid].get("relations") or []
+                               if r.get("kind") == "child_table" and r.get("target") in self.entities]
         hidden: dict[str, set] = {}
         ro: dict[str, set] = {}
         for rid in roles:
-            for p in self.roles[rid].get("permissions") or []:
-                if p.get("entity") == eid:
-                    hidden.setdefault(rid, set()).update(p.get("hiddenFields") or [])
-                    ro.setdefault(rid, set()).update(p.get("readOnlyFields") or [])
-            for f in entity.get("fields") or []:
-                vis = f.get("visibleToRoles")
-                if vis and rid not in vis:
-                    hidden.setdefault(rid, set()).add(f.get("id"))
+            for at, part in parts:
+                for p in self.roles[rid].get("permissions") or []:
+                    if p.get("entity") == part:
+                        hidden.setdefault(rid, set()).update(at + f for f in p.get("hiddenFields") or [])
+                        ro.setdefault(rid, set()).update(at + f for f in p.get("readOnlyFields") or [])
+                for f in self.entities[part].get("fields") or []:
+                    vis = f.get("visibleToRoles")
+                    if vis and rid not in vis and not (said_only and rid not in self.perms.get((part, "read"), ())):
+                        hidden.setdefault(rid, set()).add(f"{at}{f.get('id')}")
         return {"hidden_by_role": {k: sorted(v) for k, v in sorted(hidden.items()) if v},
                 "read_only_by_role": {k: sorted(v) for k, v in sorted(ro.items()) if v}}
+
+    def hides(self, eid: str, rid: str) -> dict:
+        """{role: the fields of this record that the plan hides from it}, whether or not the chat may act for the role."""
+        may_read = rid in self.perms.get((eid, "read"), ())
+        return self.field_access(eid, [rid], said_only=not may_read)["hidden_by_role"]
+
+    @cached_property
+    def unread_by_role(self) -> dict:
+        """{role: the records of which the plan hides something from it and that no tool reads}: rows, and records that no role
+        reads for which the chat may act. They have no `get` to carry the rule, so every other `get` names them, or says with
+        `{}` that there are none."""
+        out: dict[str, list] = {}
+        for eid in sorted(self.entities):
+            if self.entities[eid].get("kind") == "child" or not self.roles_with(eid, "read"):
+                for rid in (r for r in self.roles if self.hides(eid, r)):
+                    out.setdefault(rid, []).append(eid)
+        return dict(sorted(out.items()))
 
     def approval_for(self, eid: str, verbs: tuple, explicit: str | None, risk: str, eff: dict) -> dict:
         ids = set()
@@ -290,14 +323,24 @@ class _Gen(TransitionTools, PlatformTools):
             self.err("TAPI-COMPILED-002", f"{eptr}/components",
                      f"the compiled artifact does not resolve component {cid!r} that {eid!r} implements")
             return
-        record = object_schema({"id": {"type": "string", "pattern": P.ID_PATTERN}, "version": {"type": "integer", "minimum": 1},
-                                **({"state": {"type": "string"}} if has_wf else {}), **op},
+        record = object_schema({**ours({"id": {"type": "string", "pattern": P.ID_PATTERN},
+                                        "version": {"type": "integer", "minimum": 1},
+                                        **({"state": {"type": "string"}} if has_wf else {})}), **op},
                                ["id", "version"])
         id_prop = {"type": "string", "pattern": P.ID_PATTERN}
         ver_prop = {"type": "integer", "minimum": 1}
 
         def fa(action):
             return self.field_access(eid, self.roles_with(eid, action))
+
+        def every_rule():
+            """For `get`, which decides what a person may not see: what every role of the plan hides, also one that may not
+            read the record and one that the chat may not act for. A person who holds it beside a role that gives the tool
+            keeps the rule."""
+            hidden = {}
+            for rid in sorted(self.roles):
+                hidden.update(self.hides(eid, rid))
+            return {**fa("read"), "hidden_by_role": hidden, "unread_by_role": copy.deepcopy(self.unread_by_role)}
 
         def mk(verb, in_s, out_s, perm_action, extra=None, kind="write", risk=None, egress=False):
             risk = risk or P.RISK[cls][verb]
@@ -320,7 +363,7 @@ class _Gen(TransitionTools, PlatformTools):
             hidden = {f for v in fa(action)["hidden_by_role"].values() for f in v}
             return [f for f in base_filterable if f not in hidden]
 
-        mk("get", object_schema({"id": id_prop}, ["id"]), record, "read", kind="read")
+        mk("get", object_schema({"id": id_prop}, ["id"]), record, "read", {"field_access": every_rule()}, kind="read")
         lf = filterable("read")
         mk("list", object_schema({
             "filter": filter_schema(lf), "limit": {"type": "integer", "minimum": 1, "maximum": P.LIMITS["read"]["max_rows"]},
@@ -331,7 +374,7 @@ class _Gen(TransitionTools, PlatformTools):
            "read", kind="read")
         mk("export", object_schema({"filter": filter_schema(filterable("export")),
                                     "format": {"type": "string", "enum": ["csv", "xlsx"]}}, ["format"]),
-           object_schema({"file_id": id_prop, "row_count": {"type": "integer", "minimum": 0}}, ["file_id", "row_count"]),
+           object_schema(ours({"file_id": id_prop, "row_count": {"type": "integer", "minimum": 0}}), ["file_id", "row_count"]),
            "export", egress=True)
         # a required sensitive field must be set at create: that create is then a protected (R4) write as a whole
         req_sens = {f: s for c in sens.values() for f, s in c.items() if f in sens_req}
@@ -344,7 +387,7 @@ class _Gen(TransitionTools, PlatformTools):
                 mk(verb, object_schema({"id": id_prop, "expected_version": ver_prop, **sens[sc]},
                                        ["id", "expected_version"]), record, "update")
         mk("delete", object_schema({"id": id_prop, "expected_version": ver_prop}, ["id", "expected_version"]),
-           object_schema({"id": id_prop, "deleted": {"type": "boolean", "const": True}}, ["id", "deleted"]), "delete")
+           object_schema(ours({"id": id_prop, "deleted": {"type": "boolean", "const": True}}), ["id", "deleted"]), "delete")
         if not has_wf:
             for verb in ("submit", "cancel"):
                 mk(verb, object_schema({"id": id_prop, "expected_version": ver_prop,
@@ -387,6 +430,7 @@ def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None, co
     if g.errors:
         return res
     tools = sorted(g.tools, key=lambda t: t["name"])
+    mark_rings(tools)
     try:
         res.content_hash = build_set(tools, g.revision, res.registry, res.manifests)["contentHash"]
     except (ValueError, UnicodeError) as exc:  # NaN, Infinity or text that cannot be encoded: not canonical JSON

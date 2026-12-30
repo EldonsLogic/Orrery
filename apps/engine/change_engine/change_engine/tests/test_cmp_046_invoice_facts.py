@@ -86,7 +86,8 @@ class _Meta:
 class _Invoice(SimpleNamespace):
     def __init__(self, before=None, installed=facts.INSTALLED_FIELDS, **values):
         base = {"doctype": "Sales Invoice", "docstatus": 0, "company": "Gulf LLC", "customer": "CUST-1",
-                "tax_id": TRN, "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "tax_id": TRN, "company_tax_id": TRN,  # as the engine fills it from the Company on a draft save
+                "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
                 "company_address": "Dubai office",
                 "posting_date": "2026-12-20", "is_return": 0, "is_debit_note": 0, "amended_from": None,
                 **{f: None for f in facts.INSTALLED_FIELDS}}
@@ -304,6 +305,38 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(self.engine.messages, [])
         self._fill(_Invoice(**{SUPPLY: "2026-12-05"}))
         self.assertEqual(self.engine.messages, [LATE])
+
+    def test_an_answer_changed_in_a_save_that_skips_the_defaults_stays_the_persons(self):
+        # ADR-0142 point 1: code renews only its own suggestions. A person's answer to a question whose suggestion is
+        # always "No" is kept on saves that skip the defaults.
+        first = _Invoice()
+        self._fill(first)
+        self.assertEqual((getattr(first, RBB), getattr(first, SOURCE)), ("No", "c-cccc"))
+        for field in (RBB, AGENT, PM):
+            changed = "".join("p" if f == field else c for f, c in zip(facts.ANSWER_FIELDS, "c-cccc"))
+            for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+                for answer, record in (("Yes", changed), ("", changed), ("No", "c-cccc")):
+                    with self.subTest(field=field, away=away, answer=answer):
+                        moved = _Invoice(before=_Invoice(**_stored(first)),
+                                         **{**_stored(first), **away, field: answer})
+                        self._fill(moved)
+                        self.assertEqual(getattr(moved, SOURCE), record)
+                        back = _Invoice(before=_Invoice(**_stored(moved)),
+                                        **{**_stored(moved), "company": "Gulf LLC", "is_return": 0})
+                        self._fill(back)
+                        self.assertEqual(getattr(back, field), answer)
+        # A record that cannot be read stays as stored, as before.
+        broken = _Invoice(before=_Invoice(**{**_stored(first), SOURCE: "c-c"}),
+                          **{**_stored(first), SOURCE: "c-c", "company": "Riyadh Co", RBB: "Yes"})
+        self._fill(broken)
+        self.assertEqual(getattr(broken, SOURCE), "c-c")
+
+    def test_an_answer_field_not_installed_keeps_the_stored_record(self):  # PR 1193 review Low 4
+        first = self._fill(_Invoice())
+        missing = _Invoice(before=_Invoice(**_stored(first)), installed=set(facts.INSTALLED_FIELDS) - {RBB},
+                           **{**_stored(first), "company": "Riyadh Co", RBB: None})
+        self._fill(missing)
+        self.assertEqual(getattr(missing, SOURCE), "c-cccc")
 
 
 class TestPosting(unittest.TestCase):

@@ -16,11 +16,13 @@ ROW = {"type": "object", "additionalProperties": False, "properties": {
     "id": {"type": "string"}, "employee_name": {"type": "string"}, "department": {"type": "string"},
     "mobile": {"type": "string"}, "basic_salary": {"type": "number"}, "iqama_number": {"type": "string"},
     "bank_account_no": {"type": "string"}, "private_note": {"type": "string"}}}
+for _field in ROW["properties"].values():
+    _field["x-made-of"] = []  # typed by a person, as a generated tool says
 EMPLOYEE_GET = {"name": "employee.get", "entity": "employee", "output_schema": ROW, "risk_class": "R0",
                 "agent_creatable": True, "requires": {"roles": ["hr", "manager"]}, "description": "employee",
                 "input_schema": {"type": "object"},
                 "field_access": {"hidden_by_role": {"hr": ["private_note"], "manager": ["department", "private_note"]},
-                                 "read_only_by_role": {}}}
+                                 "read_only_by_role": {}, "unread_by_role": {}}}
 EMPLOYEE_LIST = {**EMPLOYEE_GET, "name": "employee.list", "output_schema": {"type": "object", "properties": {
     "rows": {"type": "array", "items": ROW}, "next_cursor": {"type": "string"}}}}
 RECORD = {"id": "EMP-7", "employee_name": "Sara", "department": "Sales", "mobile": "+966551234567",
@@ -38,6 +40,17 @@ def test_hidden_by_any_caller_role_is_dropped():
     assert "department" not in out and out["employee_name"] == "Sara"
 
 
+def test_a_hidden_field_of_a_row_is_dropped_from_the_rows_only():
+    typed = {"type": "string", "x-made-of": []}
+    row = {"type": "object", "properties": {"note": typed, "city": typed}}
+    schema = {"type": "object", "properties": {**ROW["properties"], "note": typed, "trips": {"type": "array", "x-rows-of": "trip", "items": row}}}
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {"hr": ["trips.note"]}, "unread_by_role": {}}}
+    rows = {**get, "output_schema": {"type": "object", "properties": {"rows": {"type": "array", "items": schema}}}}
+    record = {"id": "EMP-7", "note": "shown", "trips": [{"note": "CANARY", "city": "Jeddah"}]}
+    want = {"id": "EMP-7", "note": "shown", "trips": [{"city": "Jeddah"}]}
+    assert filter_result(get, ("hr",), record) == want and filter_result(rows, ("hr",), {"rows": [record]}) == {"rows": [want]}
+
+
 def test_list_rows_filtered_and_bad_rows_left_out():
     out = filter_result(EMPLOYEE_LIST, ("hr",), {"rows": [RECORD, "junk", RECORD], "next_cursor": "c2"})
     assert out["next_cursor"] == "c2" and len(out["rows"]) == 2
@@ -52,7 +65,8 @@ def test_payroll_and_identity_documents_withheld(entity):
 
 
 @pytest.mark.parametrize("tool", [None, "x", {**EMPLOYEE_GET, "field_access": None},
-                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {"hr": "private_note"}}},
+                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}},
+                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {"hr": "private_note"}, "unread_by_role": {}}},
                                   {**EMPLOYEE_GET, "entity": 7}, {**EMPLOYEE_GET, "output_schema": None}])
 def test_fail_closed_on_malformed_definitions(tool):
     assert filter_result(tool, ("hr",), RECORD) == WITHHELD
@@ -99,8 +113,11 @@ class Script:
 
 
 class Tools:
+    def __init__(self, record=RECORD):
+        self.record = record
+
     def call(self, req):
-        return ToolResponse("ok", dict(RECORD), audit_id="aud_1")
+        return ToolResponse("ok", dict(self.record), audit_id="aud_1")
 
 
 def _reply(text="", calls=()):
@@ -126,6 +143,24 @@ def test_canary_values_never_reach_the_model():
                     "966551234567", "me@example.com"):
         assert planted not in blob
     assert "Sara" in blob and "pd" in model.requests[1].data[0].flags
+
+
+def test_the_chat_knows_what_the_other_records_of_the_plan_hide():
+    """A perk made of a link to a grade, whose step this role may not see: both definitions are the tenant's."""
+    schema = copy.deepcopy(ROW)
+    schema["properties"].update(grade={"type": "string", "x-entity-ref": "grade", "x-made-of": []},
+                                perk={"type": "string", "x-made-of": ["grade"]})
+    get = {**EMPLOYEE_GET, "output_schema": schema, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}, "unread_by_role": {}}}
+    grade = {**EMPLOYEE_GET, "name": "grade.get", "entity": "grade", "output_schema": {"type": "object", "properties": {
+        "id": {"type": "string", "x-made-of": []}, "step": {"type": "string", "x-made-of": []}}}}
+    for hides, sent in (({}, True), ({"hr": ["step"]}, False)):
+        both = [get, {**grade, "field_access": {"hidden_by_role": hides, "read_only_by_role": {}, "unread_by_role": {}}}]
+        model = Script(_reply("", [("employee.get", {"id": "EMP-7"})]), _reply("done"))
+        tools = Tools({**RECORD, "perk": "CANARY-PERK"})
+        AgentLoop(model=PrivacyModelPort(model, "SA"), tools=tools, allow=resolve_allowlist(both, ("hr",)), limits=Limits(),
+                  clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore()).run(
+            caller=Caller("t_acme", "u_1", ("hr",), "s1"), run_id="run_1", user_text="hello", instructions="SYS")
+        assert ("CANARY-PERK" in repr(model.requests)) is sent and "Sara" in repr(model.requests)
 
 
 def test_canary_egypt_run_makes_no_model_call():

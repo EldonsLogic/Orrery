@@ -157,7 +157,9 @@ class TestErp025ActAsRealBench(RealBenchTestCase):
         user, sessions, nonces = self._footprint()
         status, lines, body, closed_after = self.raw(header)
         self.assertEqual(status, "HTTP/1.1 200 OK", body[:200])
-        self.assertEqual(body, b'{"code": "other"}')  # the method's own object: no {"message": ...} wrapper
+        # the method's own object, no {"message": ...} wrapper; since 7c the real lease store gives a slot and the
+        # reader, as the shadow user, finds no such receipt
+        self.assertEqual(body, b'{"code": "document_not_available"}')
         self.assertEqual(self.values(lines, "Content-Length"), [str(len(body))])
         self.assertEqual(self.values(lines, "Transfer-Encoding"), [])
         self.assertEqual(self.values(lines, "Content-Type"), ["application/json"])

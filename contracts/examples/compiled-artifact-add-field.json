@@ -1,13 +1,13 @@
 {
   "artifactSchema": "0.1.0",
-  "artifactId": "art_bf4f00f4fb045d9daf6ed04054b53054",
+  "artifactId": "art_0c0598d2fbf4eb46d0aea89fdaafbc6e",
   "kind": "forward",
   "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
   "blueprint": {
     "id": "example-trading-001",
-    "base": {"hash": "sha256:ab666c9551039ed682dcb2b2566017e1c015e9589de8190c3a8ff8f56f35a87e", "revision": 1},
-    "target": {"hash": "sha256:52d71aa908830aa1961e638313dbfa21c0ade5cff9f791ed086794968178efb1", "revision": 2},
-    "diffHash": "sha256:38553dd8a03fca3d5d38aacc2e0e5233d8f8722fe04c84648dc88d68a31c14b0"
+    "base": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+    "target": {"hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7", "revision": 2},
+    "diffHash": "sha256:680329ad770788520a52d8d0ac6f4c9d9f20c99d6349014655188feea72b5098"
   },
   "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
   "components": [
@@ -64,14 +64,14 @@
   },
   "inverse": {
     "artifactSchema": "0.1.0",
-    "artifactId": "art_e51a1581085286be5d130aa3954305bb",
+    "artifactId": "art_bb9ff21d6d094201d6c42ec0c1e30fdb",
     "kind": "inverse",
     "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
     "blueprint": {
       "id": "example-trading-001",
-      "base": {"hash": "sha256:52d71aa908830aa1961e638313dbfa21c0ade5cff9f791ed086794968178efb1", "revision": 2},
-      "target": {"hash": "sha256:ab666c9551039ed682dcb2b2566017e1c015e9589de8190c3a8ff8f56f35a87e", "revision": 1},
-      "diffHash": "sha256:04495669810c4a481f9788fb26aa93f6854e33b7e380b308ad58961dcc0508cb"
+      "base": {"hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7", "revision": 2},
+      "target": {"hash": "sha256:c0f0bbbffa29d82e4511bcd50178725510a37d6a0b6a7f6e36ab880abb732111", "revision": 1},
+      "diffHash": "sha256:fc2d0d9f508afc621b478aebffeed38f16064774a29cd4e5d7a5ad2b55011b97"
     },
     "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
     "components": [
@@ -130,13 +130,13 @@
     "inverse": null,
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:e51a1581085286be5d130aa3954305bb2ed199d5b5f0a1cfb3ecc517fe65fdfd",
+      "contentHash": "sha256:bb9ff21d6d094201d6c42ec0c1e30fdb2b8dfa199b53bcdc42ec262456cd99aa",
       "signature": null
     }
   },
   "integrity": {
     "algorithm": "sha256-canonical-json-v1",
-    "contentHash": "sha256:bf4f00f4fb045d9daf6ed04054b530545f6b5560ee4b104d0e62a5a120462043",
+    "contentHash": "sha256:0c0598d2fbf4eb46d0aea89fdaafbc6ea6a7f8ac9e2808caa3960a97e6c28bae",
     "signature": null
   }
 }

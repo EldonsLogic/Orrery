@@ -1,15 +1,15 @@
 {
-  "artifactId": "art_3e7267f6f31deba290fdd0bb30e818f8",
+  "artifactId": "art_59b98ceafa0115d7759d7f6407a505ba",
   "artifactSchema": "0.3.0",
   "blueprint": {
     "base": {
-      "hash": "sha256:52d71aa908830aa1961e638313dbfa21c0ade5cff9f791ed086794968178efb1",
+      "hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7",
       "revision": 2
     },
-    "diffHash": "sha256:f2b6ade11059b72ac60a88f6b1412ea213985321ee9b8c3afdb6b5151bfbb5cc",
+    "diffHash": "sha256:24664ff1bd0d5c7eeacb0552f5e5f547b1109332a97b2e30a2d5d4b1ff28b319",
     "id": "example-trading-001",
     "target": {
-      "hash": "sha256:f493022e98c9249c0b9bc6e3ca17ee34728198a5482b43b1a020da26247c2eb3",
+      "hash": "sha256:78f8a11885651ed5930846244f1d909d47c2240f1933f593e84b7c3b0f8e2cf8",
       "revision": 3
     }
   },
@@ -55,21 +55,21 @@
   },
   "integrity": {
     "algorithm": "sha256-canonical-json-v1",
-    "contentHash": "sha256:3e7267f6f31deba290fdd0bb30e818f80ae3a08198f439a030419cabb128b4fe",
+    "contentHash": "sha256:59b98ceafa0115d7759d7f6407a505bad18df4a6b4e6680a921687da09b00f1d",
     "signature": null
   },
   "inverse": {
-    "artifactId": "art_5ee9c5d5d02b5de0033f0e3075ed2c83",
+    "artifactId": "art_f5be51b6a720ecba8ded26a8b24def87",
     "artifactSchema": "0.3.0",
     "blueprint": {
       "base": {
-        "hash": "sha256:f493022e98c9249c0b9bc6e3ca17ee34728198a5482b43b1a020da26247c2eb3",
+        "hash": "sha256:78f8a11885651ed5930846244f1d909d47c2240f1933f593e84b7c3b0f8e2cf8",
         "revision": 3
       },
-      "diffHash": "sha256:e446c74f680dada35d32756ef0c918242fd46b15d7b4f20100ea15fcc3c3b6c9",
+      "diffHash": "sha256:7c548bff02964516e8b16e029a5d9818b25b9519da4d7e20d0e7bb4e044a4d22",
       "id": "example-trading-001",
       "target": {
-        "hash": "sha256:52d71aa908830aa1961e638313dbfa21c0ade5cff9f791ed086794968178efb1",
+        "hash": "sha256:c088da70a163451aa97fb33f338394f6aa5491479850515c1ce821866855f4a7",
         "revision": 2
       }
     },
@@ -115,7 +115,7 @@
     },
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:5ee9c5d5d02b5de0033f0e3075ed2c83730d84844499cc5d352dfe94f0d54fa5",
+      "contentHash": "sha256:f5be51b6a720ecba8ded26a8b24def8718a2770255d5fe0b1c1ee9d7f475a064",
       "signature": null
     },
     "inverse": null,

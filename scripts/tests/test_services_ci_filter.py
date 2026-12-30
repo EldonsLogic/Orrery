@@ -114,6 +114,7 @@ class ServiceFilterTests(unittest.TestCase):
             ('connectors/messaging/send.py', ('studio',)),
             ('services/control-plane/flags.py', ('studio', 'control_plane')),
             ('services/control-plane/identity.py', ('operate',)),
+            ('services/discovery/templates/trading-distribution/blueprint.template.json', ('operate',)),
             ('components/core/trading_ar/pack.py', ('studio', 'engine')),
         ):
             selected = self.select(path + '\n')

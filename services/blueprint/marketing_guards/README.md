@@ -10,7 +10,7 @@ from marketing_guards import Campaign, MarketingGuards, MarketingRefused, Record
 guards = MarketingGuards(plan, placeholders=("month", "offer_name"))   # the closed list: a constant in the component's code
 ```
 
-`plan(tenant_id)` returns `tenant_id`, `tools` (the generated Tool API definitions) and `blueprint`, all of the revision applied now. It is asked at every call.
+`plan(tenant_id)` returns `tenant_id`, `tools` (the generated Tool API definitions) and `blueprint` (its `locations` say which branch a warehouse belongs to), all of the revision applied now. It is asked at every call.
 
 ## What to call, in this order
 

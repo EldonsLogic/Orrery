@@ -46,7 +46,7 @@ def finish(srv, locale="en", vat=None, country=COUNTRY):
     raise AssertionError("the interview did not end")
 
 
-@pytest.mark.parametrize("locale,question", [("en", "2/35. What kind of business do you run?"), ("ar", "2/35. ما نوع نشاط شركتكم؟")])
+@pytest.mark.parametrize("locale,question", [("en", "2/35. What kind of business do you run?"), ("ar", "2/35. ما نوع نشاط شركتك؟")])
 def test_the_question_comes_second_with_its_choices(plain_host, locale, question):  # noqa: F811
     reply = to_sector(plain_host, locale)
     assert question in reply

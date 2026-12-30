@@ -9,7 +9,7 @@
       "questions": [
         {
           "id": "q_company_name",
-          "text": {"ar": "ما الاسم القانوني لشركتكم بالعربية والإنجليزية؟", "en": "What is your company's legal name in Arabic and in English?"},
+          "text": {"ar": "ما الاسم القانوني لشركتك بالعربية والإنجليزية؟", "en": "What is your company's legal name in Arabic and in English?"},
           "type": "text_pair",
           "required": true,
           "fillsBy": "instantiate",
@@ -26,7 +26,7 @@
         },
         {
           "id": "q_sector",
-          "text": {"ar": "ما نوع نشاط شركتكم؟", "en": "What kind of business do you run?"},
+          "text": {"ar": "ما نوع نشاط شركتك؟", "en": "What kind of business do you run?"},
           "type": "choice",
           "required": false,
           "fillsBy": "interview",
@@ -36,14 +36,14 @@
             {"value": "restaurant", "labels": {"ar": "مطعم أو مقهى", "en": "Restaurant or café"}},
             {"value": "services", "labels": {"ar": "خدمات أو وكالة", "en": "Services or agency"}},
             {"value": "manufacturing", "labels": {"ar": "مصنع", "en": "Factory"}},
-            {"value": "other", "labels": {"ar": "نشاط آخر، بكلماتكم", "en": "Something else, in your own words"}}
+            {"value": "other", "labels": {"ar": "نشاط آخر، بكلماتك", "en": "Something else, in your own words"}}
           ],
           "pointers": ["/company/industry"],
           "defaultIfUnknown": {"value": null, "note": {"ar": "لا يوجد افتراضي؛ يُسأل مرة أخرى ثم يُترك مفتوحًا، وتبقى الخطة خطة شركة تجارية.", "en": "No default; asked again, then left open, and the plan stays the one for a trading company."}}
         },
         {
           "id": "q_country",
-          "text": {"ar": "في أي دولة تعملون؟", "en": "Which country do you operate in?"},
+          "text": {"ar": "في أي دولة تعمل؟", "en": "Which country do you operate in?"},
           "type": "choice",
           "required": true,
           "fillsBy": "instantiate",
@@ -59,7 +59,7 @@
         },
         {
           "id": "q_languages",
-          "text": {"ar": "ما اللغات التي تريدون استخدامها في النظام والمستندات؟", "en": "Which languages do you want for the system and your documents?"},
+          "text": {"ar": "ما اللغات التي تريد استخدامها في النظام والمستندات؟", "en": "Which languages do you want for the system and your documents?"},
           "type": "multi_choice",
           "required": false,
           "fillsBy": "instantiate",
@@ -73,7 +73,7 @@
         },
         {
           "id": "q_currency",
-          "text": {"ar": "ما العملة الأساسية لدفاتركم؟", "en": "What is the base currency of your books?"},
+          "text": {"ar": "ما العملة الأساسية لدفاترك؟", "en": "What is the base currency of your books?"},
           "type": "text",
           "required": false,
           "fillsBy": "instantiate",
@@ -142,7 +142,7 @@
         },
         {
           "id": "q_finance_department",
-          "text": {"ar": "هل لديكم إدارة مالية مستقلة؟", "en": "Do you have a separate finance department?"},
+          "text": {"ar": "هل لديك إدارة مالية مستقلة؟", "en": "Do you have a separate finance department?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -159,7 +159,7 @@
         {
           "id": "q_roles",
           "text": {
-            "ar": "ما الأدوار الموجودة لديكم (مالك، مدير عام، محاسب، مندوب مبيعات، مدير فرع، مسؤول مشتريات، أمين مستودع، مدقق)؟",
+            "ar": "ما الأدوار الموجودة لديك (مالك، مدير عام، محاسب، مندوب مبيعات، مدير فرع، مسؤول مشتريات، أمين مستودع، مدقق)؟",
             "en": "Which of these roles exist in your company: owner, general manager, accountant, sales rep, branch sales manager, purchasing officer, warehouse keeper, auditor?"
           },
           "type": "text",
@@ -243,7 +243,7 @@
       "questions": [
         {
           "id": "q_quotes",
-          "text": {"ar": "هل تصدرون عروض أسعار قبل أوامر البيع؟", "en": "Do you issue quotes before sales orders?"},
+          "text": {"ar": "هل تصدر عروض أسعار قبل أوامر البيع؟", "en": "Do you issue quotes before sales orders?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -253,7 +253,7 @@
         },
         {
           "id": "q_delivery_notes",
-          "text": {"ar": "هل تصدرون إذن تسليم يوقعه العميل؟", "en": "Do you issue a delivery note that the customer signs?"},
+          "text": {"ar": "هل تصدر إذن تسليم يوقعه العميل؟", "en": "Do you issue a delivery note that the customer signs?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -263,7 +263,7 @@
         },
         {
           "id": "q_credit_notes",
-          "text": {"ar": "هل تصدرون إشعارات دائنة للمرتجعات والتسويات؟", "en": "Do you issue credit notes for returns and corrections?"},
+          "text": {"ar": "هل تصدر إشعارات دائنة للمرتجعات والتسويات؟", "en": "Do you issue credit notes for returns and corrections?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -282,7 +282,7 @@
         },
         {
           "id": "q_credit_limits",
-          "text": {"ar": "هل تحددون حد ائتمان لكل عميل؟", "en": "Do you set a credit limit per customer?"},
+          "text": {"ar": "هل تحدد حد ائتمان لكل عميل؟", "en": "Do you set a credit limit per customer?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -298,7 +298,7 @@
       "questions": [
         {
           "id": "q_purchase_orders",
-          "text": {"ar": "هل تصدرون أوامر شراء للموردين؟", "en": "Do you raise purchase orders to suppliers?"},
+          "text": {"ar": "هل تصدر أوامر شراء للموردين؟", "en": "Do you raise purchase orders to suppliers?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -308,7 +308,7 @@
         },
         {
           "id": "q_goods_receipts",
-          "text": {"ar": "هل تسجلون استلام البضاعة قبل فاتورة المورد؟", "en": "Do you record goods receipts before the supplier invoice arrives?"},
+          "text": {"ar": "هل تسجل استلام البضاعة قبل فاتورة المورد؟", "en": "Do you record goods receipts before the supplier invoice arrives?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -333,7 +333,7 @@
       "questions": [
         {
           "id": "q_stock_tracking",
-          "text": {"ar": "هل تتابعون الكميات في المخزون حسب المستودع؟", "en": "Do you track stock quantities per warehouse?"},
+          "text": {"ar": "هل تتابع الكميات في المخزون حسب المستودع؟", "en": "Do you track stock quantities per warehouse?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -357,7 +357,7 @@
         },
         {
           "id": "q_reorder_levels",
-          "text": {"ar": "هل تحددون حداً أدنى لإعادة الطلب لكل صنف؟", "en": "Do you set a reorder level per item?"},
+          "text": {"ar": "هل تحدد حداً أدنى لإعادة الطلب لكل صنف؟", "en": "Do you set a reorder level per item?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -367,7 +367,7 @@
         },
         {
           "id": "q_stock_transfers",
-          "text": {"ar": "هل تنقلون البضاعة بين المستودعات؟", "en": "Do you move goods between warehouses?"},
+          "text": {"ar": "هل تنقل البضاعة بين المستودعات؟", "en": "Do you move goods between warehouses?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -383,7 +383,7 @@
       "questions": [
         {
           "id": "q_price_lists",
-          "text": {"ar": "هل تستخدمون قوائم أسعار مختلفة لفئات العملاء؟", "en": "Do you use different price lists for customer groups?"},
+          "text": {"ar": "هل تستخدم قوائم أسعار مختلفة لفئات العملاء؟", "en": "Do you use different price lists for customer groups?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -393,7 +393,7 @@
         },
         {
           "id": "q_prices_include_vat",
-          "text": {"ar": "هل أسعاركم المعلنة تشمل ضريبة القيمة المضافة؟", "en": "Do your quoted prices include VAT?"},
+          "text": {"ar": "هل أسعارك المعلنة تشمل ضريبة القيمة المضافة؟", "en": "Do your quoted prices include VAT?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",
@@ -409,7 +409,7 @@
       "questions": [
         {
           "id": "q_vat_registered",
-          "text": {"ar": "هل شركتكم مسجلة في ضريبة القيمة المضافة؟", "en": "Is your company registered for VAT?"},
+          "text": {"ar": "هل شركتك مسجلة في ضريبة القيمة المضافة؟", "en": "Is your company registered for VAT?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "instantiate",
@@ -437,7 +437,7 @@
         },
         {
           "id": "q_vat_filing",
-          "text": {"ar": "هل تقدمون الإقرار الضريبي شهرياً أم ربع سنوياً؟", "en": "Do you file VAT returns monthly or quarterly?"},
+          "text": {"ar": "هل تقدم الإقرار الضريبي شهرياً أم ربع سنوياً؟", "en": "Do you file VAT returns monthly or quarterly?"},
           "type": "choice",
           "required": false,
           "fillsBy": "interview",
@@ -461,7 +461,7 @@
         },
         {
           "id": "q_hijri_display",
-          "text": {"ar": "هل تريدون عرض التاريخ الهجري بجانب الميلادي؟", "en": "Do you want the Hijri date shown next to the Gregorian date?"},
+          "text": {"ar": "هل تريد عرض التاريخ الهجري بجانب الميلادي؟", "en": "Do you want the Hijri date shown next to the Gregorian date?"},
           "type": "boolean",
           "required": false,
           "fillsBy": "interview",

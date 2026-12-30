@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from change_engine.adapter.mapping import entity_to_doctype, is_protected_entity
+from change_engine.adapter.mapping import entity_to_doctype, is_protected_entity, is_valid_entity_id
 
 PLACE_KINDS = ("branch", "warehouse", "department")  # contracts/blueprint.schema.json location.kind and scope.type
 ENGINE_PLACE_TYPE = {"branch": "Branch", "warehouse": "Warehouse", "department": "Department"}
@@ -107,11 +107,12 @@ def _l(field: str, checked: bool = True, kind: str = "warehouse") -> PlaceLink:
 
 _PACKED = (_l("packed_items.warehouse"), _l("packed_items.target_warehouse"))
 _SALES_LINE = (_h("warehouse"), _h("target_warehouse", False))
-_ADV = _l("advances.reference_name", False, "dynamic")
+_ADV = _l("advances.reference_name", True, "dynamic")  # the engine's ignore flag is unset on these Dynamic Links
 
 # Reviewed table: every place link (a Link field to Branch, Warehouse or Department, and every Dynamic Link) on each mapped
 # business type and on every child table under it, read from erpnext 733286eb doctype JSON on 2026-12-30 (not run).
-# A test pins it to ENTITY_TO_DOCTYPE and to the contract examples; a new entity or place field without an entry fails.
+# A test pins it to ENTITY_TO_DOCTYPE and to the place fields the contract examples name: a new mapped entity, or a new
+# contract place field, without an entry fails. Fields only the engine has are not pinned offline (see the next line).
 # Custom fields a site adds are not seen here: S3 compares the site's own metadata with this table and refuses a difference.
 PLACE_LINKS: dict[str, Entry] = {
     "customer": Entry("Customer"),
@@ -138,7 +139,7 @@ PLACE_LINKS: dict[str, Entry] = {
                                                    _h("supplier_warehouse", False), _h("set_from_warehouse", False),
                                                    _l("items.warehouse"), _l("items.rejected_warehouse", False),
                                                    _l("items.from_warehouse", False), _ADV,
-                                                   _l("advance_tax.reference_name", False, "dynamic"))),
+                                                   _l("advance_tax.reference_name", True, "dynamic"))),
     "sales_order_line": Entry("Sales Order Item", _SALES_LINE, table=True),
     "delivery_note_line": Entry("Delivery Note Item", _SALES_LINE, table=True),
     "sales_invoice_line": Entry("Sales Invoice Item", _SALES_LINE, table=True),
@@ -198,7 +199,11 @@ def _classify(entity: str, entry: Entry, kind: str) -> tuple[int, str | None]:
 
 
 def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
-    """Verdicts, sorted by entity, for one role of the applied configuration (sections `locations` and `roles`)."""
+    """Verdicts, sorted by entity, for one role of the applied configuration (sections `locations`, `entities`, `roles`).
+
+    "No place limit" is not a right to a type: an applied id such as `company`, `employee` or `payment_entry` gets it
+    here, while the adapter's `_grant_doctype` refuses it. Whoever writes rules from a verdict runs `_grant_doctype`
+    first."""
     if not isinstance(config, dict) or not isinstance(role_id, str):
         raise ScopeRefusal("config_unreadable")
     locations = _by_id(_list_of_dicts(config.get("locations", [])))
@@ -213,12 +218,16 @@ def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
         raise ScopeRefusal("unsupported_value_type")  # D-3: no engine mechanism
     if not isinstance(stype, str) or stype not in ("company", "own_records", *PLACE_KINDS):
         raise ScopeRefusal("scope_unknown_kind")
+    if not set(scope) <= {"type", "values"}:  # a stray key (`value`) is odd input, never ignored
+        raise ScopeRefusal("config_unreadable")
     applied = _by_id(_list_of_dicts(config.get("entities", [])))
     grants: dict[str, tuple[str, list[str]]] = {}
     for p in _list_of_dicts(role.get("permissions")):
         entity, actions = p.get("entity"), p.get("actions")
         if not isinstance(entity, str) or not entity or not isinstance(actions, list) \
                 or not all(isinstance(a, str) for a in actions):
+            raise ScopeRefusal("config_unreadable")
+        if not is_valid_entity_id(entity):  # the id grammar: `sales order`, `customer ` or `Customer` never alias a type
             raise ScopeRefusal("config_unreadable")
         if is_protected_entity(entity):
             raise ScopeRefusal("protected_subject")
@@ -229,8 +238,8 @@ def plan_role(config: Any, role_id: Any) -> tuple[Verdict, ...]:
             raise ScopeRefusal("definition_conflict")
         grants[entity] = (doctype, actions)
     if stype in ("company", "own_records"):
-        if scope.get("values"):
-            raise ScopeRefusal("scope_values_unexpected")  # a company or own-records role names no places
+        if "values" in scope and scope["values"] != []:  # also "", 0, False or {}: a company role names no places
+            raise ScopeRefusal("scope_values_unexpected")
         return tuple(Verdict(role_id, e, grants[e][0], stype) for e in sorted(grants))
     values = scope.get("values")
     if not isinstance(values, list) or not values:

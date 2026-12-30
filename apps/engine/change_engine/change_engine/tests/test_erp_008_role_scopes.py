@@ -1,5 +1,9 @@
 """ERP-008 slice S1: the scope planner (ADR-0039 item 4 and 14). Offline; each denied case stands beside an allowed control.
 
+The table is pinned to the adapter's mapping (a new mapped entity without an entry fails) and to the place fields the
+contract examples name (today four `set_warehouse` fields). A place field the engine has and the contract does not name
+is not pinned here: S3 compares the site's own metadata with the table and refuses a difference.
+
 Run from apps/engine/change_engine:
     PYTHONPATH=. python3 -m pytest change_engine/tests/test_erp_008_role_scopes.py -q
 """
@@ -128,11 +132,20 @@ class UnlimitedTests(unittest.TestCase):
 
     def test_company_scope_still_refuses_odd_entities_and_places(self):
         for entities, code in ((["general_ledger"], "protected_subject"), (["widget"], "entity_unknown"),
-                               (["customer", "Customer"], "definition_conflict")):
+                               (["customer", "Customer"], "config_unreadable"),
+                               (["customer", "customer "], "config_unreadable"),
+                               (["sales_order", "sales order"], "config_unreadable"),
+                               (["price_list_item", "item_price"], "definition_conflict")):
             with self.subTest(entities=entities):
                 refused(self, code, rs.plan_role, cfg(role(stype="company", values=None, entities=entities),
-                                                      entities=["Customer"]), "r")
-        refused(self, "scope_values_unexpected", rs.plan_role, cfg(role(stype="company", values=["wh_a"])), "r")
+                                                      entities=["Customer", "customer ", "sales order", "item_price"]), "r")
+        for values in (["wh_a"], "", 0, False, {}, None):
+            odd = role(stype="company", values=None)
+            odd["scope"]["values"] = values
+            refused(self, "scope_values_unexpected", rs.plan_role, cfg(odd), "r")
+        stray = role(stype="company", values=None)
+        stray["scope"]["value"] = ["wh_a"]
+        refused(self, "config_unreadable", rs.plan_role, cfg(stray), "r")
         bad = role(stype="own_records", values=None)
         bad["permissions"][0]["actions"] = "read"
         refused(self, "config_unreadable", rs.plan_role, cfg(bad), "r")
@@ -241,6 +254,16 @@ class ItemTests(unittest.TestCase):
 
 
 class MemberTests(unittest.TestCase):
+    def test_an_alias_of_a_mapped_type_cannot_hide_a_conflict(self):
+        config = cfg(role("a", entities=["sales_order"]), role("b", "company", None, entities=["sales order"]),
+                     entities=["sales order"])
+        refused(self, "config_unreadable", rs.plan_member, config, ["a", "b"])
+        alias = cfg(role("a", entities=["price_list_item"]), role("b", "company", None, entities=["item_price"]),
+                    entities=["item_price"])  # inside the id grammar: caught by the exact type comparison
+        refused(self, "scope_conflict", rs.plan_member, alias, ["a", "b"])
+        ok = cfg(role("a", entities=["sales_order"]), role("b", "company", None, entities=["customer"]))
+        self.assertEqual(len(rs.plan_member(ok, ["a", "b"])), 2)  # allowed control
+
     def test_mixed_scopes_on_a_shared_type_refuse(self):
         for other in (role("b", values=["wh_b"]), role("b", "own_records", None), role("b", "company", None),
                       role("b", "branch", ["br_a"])):

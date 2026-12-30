@@ -150,6 +150,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 19:05Z to 19:06Z formal approvals for the partner, on two reads each and green checks: #1174 at 4643d050, #1181 at eb96487d, #1185 at 89af1552 (with the partner's yes to ADR-0184 as a whole), #1011 at 6862d6b5.
 - 19:09Z pushed and answered: #1153 at 26bc537e (ADR-0039, answer to 6553339567; it waits for Eldon's side's read and Eldon's own yes) and #1184 at 444e524b (ADR-0185, wording only; one push past two fix rounds on the partner's yes). Checks of both by Claude Sonnet 5.5, posted; the pushed files have the checksums that were read.
 - 19:10Z #1171: the finished slice of #1188 and today's main are joined in the worktree, tests running; not pushed yet.
+- 19:14Z coordinator 411 started (automatic start 277 of 325).
+- 19:15Z the partner's answers are also on #1046 (8231861190) and #1053 (8231861201), for the pull requests whose texts Eldon's side writes: an admin too may start a role change, yes to the five member rules, AI requests from Egypt after our own checks, the legal risk accepted in writing, the two paid-answer cases stay.
+- 19:15Z #1171 at 573dbd6f: the new text is on the pull request; the join was read by Claude Sonnet 5.5 (review 6565194452), no finding. It is named to Eldon's side when its checks are green.
+- 19:16Z CMP-046: the builder (Claude Opus 5.5) has ended; its change closes the open small points of #1182 and #1186. The coordinator added the two wiring lines for the new real-bench class and corrected the ADR-0179 status words and one sentence of ADR-0183. Review: Claude Sonnet 5.5, started.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

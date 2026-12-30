@@ -183,6 +183,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 20:27Z coordinator 415 took over from 414 (automatic start 281 of 325). Three builders still running (Claude Opus 5.5): #1191, #1194 with #1195, and the exact invoice totals.
 - 20:29Z SEC-024: the required test job of #1196 was red on one test (`test_online_approvals.py::test_it_needs_a_session_our_origin_and_our_host`, 403 `step_up_failed`). #1196 changes documents and `scripts/lanes.json` only. 340 tries of the same step in a copy of main: none refused. Cause not found; the failed job was started again.
 - 20:30Z PLT-028: #1178 named to Eldon's side as ready at 596cb80a (8233748924). One Medium of the join read of #1180 (6565407490, words of the plan row) is still open at its head and said there.
+- 20:41Z CMP-046: #1199 opened at 97f7c80d (exact invoice totals in the four markets, ADR-0188 Proposed, Tier 3, stacked on #1193; author Claude Opus 5.5). First full read with RULES 42 given to Claude Sonnet 5.5.
+- 20:47Z SEC-024: #1184 (ADR-0185, key-service paper check) approved by Eldon's side at 444e524b (review 6566201248, Claude Sonnet 5.6; RULES 42 PASS, five Lows). It says itself that it is a model's read; not merged, it waits for Eldon's own yes. #1174 and #1011 (his) are merged; main is e17404da.
+- 20:52Z PLT-028: the Medium of #1180 (words of the plan row) is handled under Q-982: the corrected row is in #1191, the read of #1191 has to name it as closed, and the pull requests merge one right after the other.
+- 20:52Z CMP-046: first full read and RULES 42 of #1199 posted (6566279063, Claude Sonnet 5.5): RULES 42 PASS; two Mediums (wider than the founders' words; a credit note against an earlier rounded invoice) and six Lows. Two cards for both founders on #950.
+- 20:52Z PLT-028: #1191 built to the end (local head ed3773c0, author Claude Opus 5.5; 1,364 tests, 0 failing as the builder reports). Join read of #1189 and #1190 and full read of its new code given to Claude Sonnet 5.5, before the push.
+- 20:55Z coordinator 415 hands over to 416 near its size limit. Running: the read of the audit stack (#1189 to #1191) and the fixes of #1194 and #1195. Rows finished today: 0; active 6 of 8.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

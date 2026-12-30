@@ -9,6 +9,7 @@ is given the message without the numbers that `hide_registration` finds."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -38,7 +39,16 @@ _S_T = r"س(?: ?[./\-] ?| )ت"  # "س.ت", short for the commercial registration
 _JOINED = r"(?<![^\W\d_])[وف]?(?:لل|[بلك]?(?:ال)?)"  # what Arabic writes joined in front of a word: and, so, by, for, like, the
 # The commercial registration in Arabic: «السجل», «سجل», «سجلنا», «التسجيل التجاري», «الرقم التجاري», «س.ت». «تجاري» alone is an ordinary word
 # («النشاط التجاري»), and «السجل الضريبي» is the one for VAT.
-_REGISTER = (rf"{_JOINED}(?:سجل(?:ات)?(?:نا|ي|ه|ها|هم|ك|كم)?(?! (?:ال)?ضريب)|(?:تسجيل|قيد|رقم)(?:نا|ي|ه|ها|هم|ك|كم)? (?:ال)?تجار[يى]|{_S_T})(?![^\W\d_])")
+_REGISTER = (rf"{_JOINED}(?:سجل(?:ات)?(?:نا|ي|ه|ها|هم|ك|كم)?(?:(?:ال)?تجار[يى])?(?! (?:ال)?ضريب)"
+             rf"|(?:تسجيل|قيد|رقم)(?:نا|ي|ه|ها|هم|ك|كم)?[\W_]{{0,3}}(?:ال)?تجار[يى]|{_S_T})(?![^\W\d_])")
+# «سجل», «سجلي», «سجله» and «سجلها» also ask us to record the number. They are read so only where the words around them leave no doubt: the
+# message opens with them, or a polite word, a yes, the VAT number or the number itself stands just before; and the number follows at once, or
+# words such as «عندك» do. «سجل» and «سجلي» need such a word or a "please", for alone they are "register" and "my register" too.
+_RECORD_IT, _RECORD = ("سجله", "سجلها"), ("سجل", "سجلي")
+_PLEASE = r"(?:ال)?رجاء[اً]?|[اأ]رجو|من فضلك|لو سمحت"
+_ASKS_TO_RECORD = re.compile(rf"(?<![^\W\d_])(?:(?P<please>{_PLEASE})|نعم|طيب|تمام|الرقم|(?:ال)?ضريب[يى]|vat|trn)$", re.I)
+_RECORD_HERE = re.compile(rf"(?:(?:عند|لدي)(?:ك|كم)|الرقم|{_PLEASE})(?![^\W\d_])")
+_MARKS_AROUND = " \t\r\n.,:;!،؛-\u2013\u2014\"'«»()"
 # Which number it is: the words of the VAT number, and those of the other numbers that may have as many digits (phone, bank account, card, ID,
 # device, order, invoice, licence).
 _NAMES = re.compile(
@@ -310,6 +320,23 @@ def unfit_number(q: Question, text: str, country: Optional[str], named: bool = F
     return any(codes) and not any(instantiate_module().number_fits(q.keys[0], x, country) for x in codes)
 
 
+def _plain(text: str) -> str:
+    """`text` as the names of the numbers are looked up in it: without vowel marks, stretched letters and invisible characters, one space for several."""
+    kept = "".join(c for c in text if c != "\u0640" and unicodedata.category(c) not in ("Mn", "Cf"))
+    return re.sub(r"[^\S\r\n]+", " ", kept)
+
+
+def _asks_to_record(text: str, w: re.Match, start: int, end: int) -> bool:
+    """`w` is "record it" beside the number at `start` to `end`, and not the name of the commercial registration."""
+    if w[0] not in _RECORD_IT + _RECORD or re.search("تجار[يى]", text[w.end():]):
+        return False
+    before = text[:w.start()].rstrip(_MARKS_AROUND)
+    between = (text[w.end():start] if w.end() <= start else text[w.end():]).strip(_MARKS_AROUND)
+    front, here = _ASKS_TO_RECORD.search(before[-20:]), _RECORD_HERE.match(between)
+    return bool((not before or front or w.start() >= end >= len(before)) and (here or not between)
+                and (w[0] in _RECORD_IT or here or front and front["please"]))
+
+
 def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None) -> tuple:
     """(the VAT number as typed, its digits) when the message holds one single run with exactly the digits of one, else two empty texts. The
     word beside it decides: the last one before it in its part of the sentence, else the first one after it, else the nearest. One that names
@@ -325,11 +352,14 @@ def vat_number_in(text: str, asked: bool = False, country: Optional[str] = None)
     if len(runs) != 1:
         return "", ""
     (digits, m), = runs.items()
-    words = [w for w in _NAMES.finditer(text) if w.end() <= m.start() or w.start() >= m.end()]
-    first = max((c.end() for c in _CLAUSE.finditer(text, 0, m.start())), default=0)
-    last = min((c.start() for c in _CLAUSE.finditer(text, m.end())), default=len(text))
-    near = ([w for w in words if first <= w.start() < m.start()][-1:] or [w for w in words if m.end() <= w.start() < last][:1]
-            or sorted(words, key=lambda w: max(m.start() - w.end(), w.start() - m.end()))[:1])
+    before = _plain(text[:m.start()])
+    start, end = len(before), len(before) + len(m[0])
+    text = before + m[0] + _plain(text[m.end():])
+    words = [w for w in _NAMES.finditer(text) if (w.end() <= start or w.start() >= end) and not _asks_to_record(text, w, start, end)]
+    first = max((c.end() for c in _CLAUSE.finditer(text, 0, start)), default=0)
+    last = min((c.start() for c in _CLAUSE.finditer(text, end)), default=len(text))
+    near = ([w for w in words if first <= w.start() < start][-1:] or [w for w in words if end <= w.start() < last][:1]
+            or sorted(words, key=lambda w: max(start - w.end(), w.start() - end))[:1])
     return (m[0], digits) if (near[0]["vat"] is not None if near else asked) else ("", "")
 
 

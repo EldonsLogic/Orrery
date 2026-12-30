@@ -35,8 +35,16 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 - Less is sent to the AI: a message that is only such a name and a number goes nowhere.
 - No tenancy, permission or approval rule changed.
 
+## Second round: the three Lows of the read of 439f0aa91
+- **The name of the registration as people type it (L1).** Vowel marks, stretched letters, invisible characters, several spaces, a new line or a dash in «السِّجل التجاري», «السـجل التجاري», «رقم  تجاري» no longer hide it: fifteen digits beside it are not listed as the VAT number. The same reading holds for every other name (a phone, «الرقم الضَريبي», "Tax  ID").
+- **«سجل» that asks us to record the number (L2).** «سجله», «سجلها», «سجل عندك», «سجلي عندك», «سجل الرقم», «الرجاء سجل», «الرقم الضريبي، سجله» leave a true VAT number listed, and it waits for a yes.
+- **Where both readings are possible the number is not listed:** «سجل» and «سجلي» alone (also «سجّل», and behind the VAT number), «وسجله», «سجلهم», «سجله رقم», «رقم سجله», «شركتنا سجلها», «الرجاء سجل الشركة», and any of these with «تجاري» after it.
+- Only `free_text.py` (`_REGISTER`, `_plain`, `_asks_to_record`) and `test_apphost_number_names.py` changed.
+- Checks: 225 tests red before, green after; 24 parts taken out one at a time, each red. Old and new code at the reading functions over 97,406 messages: 3,577 differ, 971 are listed that were not, 2,430 are not listed any more. 1,462 of the messages through the chat, with a stand-in AI and without one, two countries, both questions (11,696 replies): nothing stored without a yes, no run of five digits sent, no refused number repeated, the AI never asked more often.
+- Suites: `services/studio/tests` 8,216 passed; `services/discovery` (five folders) 3,852 passed, 5 expected failures.
+- Open: without an AI the reply to such a refused number is "I did not understand", and the question is left open; with the AI it asks for the number on its own. That was so for «سجل» before this round, and the words are in `talk.py`.
+
 ## Limits
-- «سجل الرقم 300012345600003» ("record the number") is refused now, because «سجل» also names the register. The number alone works.
 - In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
 - A sentence such as "our CR number is 1010123456" is still asked for on its own.
 - A browser, a real AI and Docker were not tried. The Arabic was not read by a native speaker.

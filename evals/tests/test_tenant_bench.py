@@ -5,6 +5,7 @@ import re
 import subprocess
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,26 +13,65 @@ from evals.harness import tenant_acceptance as ta
 from evals.harness.tenant_bench import port, runner
 
 REPO = Path(__file__).resolve().parents[2]
-TENANTS = {t["id"]: t for t in ta.load_tenants()}
+TENANTS = {t["id"]: t for t in port.bench_tenants()}
 WORKFLOW = (REPO / ".github/workflows/tenant-acceptance-bench.yml").read_text(encoding="utf-8")
 OVERLAY = (REPO / "evals/harness/tenant_bench/docker-compose.qa018-test.yml").read_text(encoding="utf-8")
+
+
+DAY = "2026-12-30"
 
 
 class Refused(Exception):
     pass
 
 
+def ledger_row(account, debit="0", credit="0", party="", posting_date=DAY):
+    return {"account": account, "debit": debit, "credit": credit, "is_cancelled": 0, "party": party,
+            "posting_date": posting_date}
+
+
+class Lots(ta.ReferencePort):
+    """The reference ledger with more than one lot per item; valued by moving average, or first in, first out."""
+
+    def __init__(self, exponent, fifo=False):
+        super().__init__(exponent)
+        self.fifo, self.lots = fifo, []
+
+    def _opening_stock(self, t):
+        slot = (t["item"], t["warehouse"])
+        qty, value = self.stock.get(slot, (Decimal(0), 0))
+        status = super()._opening_stock(t)
+        self.lots.append([self.stock[slot][0], ta.dec(t["unit_cost"]) * self.scale])
+        self.stock[slot] = [self.stock[slot][0] + qty, self.stock[slot][1] + value]
+        return status
+
+    def _deliver(self, t):
+        if not self.fifo:
+            return super()._deliver(t)
+        slot, left, cost = self.stock[(t["item"], t["warehouse"])], ta.dec(t["qty"]), Decimal(0)
+        average = slot[1]
+        for lot in self.lots:
+            take = min(lot[0], left)
+            lot[0], left, cost = lot[0] - take, left - take, cost + take * lot[1]
+        slot[1] = cost * slot[0] / ta.dec(t["qty"])  # the value at which the reference takes out exactly this cost
+        status = super()._deliver(t)
+        slot[1] = average - int(cost)
+        return status
+
+
 class FakeBooks:
     """The reference ledger behind the same seam as the engine; a test changes one behaviour at a time."""
+    customer = "Customer Ours"
 
-    def __init__(self, tenant):
-        self.ref, self.scale = ta.ReferencePort(tenant["exponent"]), Decimal(10) ** tenant["exponent"]
+    def __init__(self, tenant, fifo=False):
+        self.ref, self.scale = Lots(tenant["exponent"], fifo), Decimal(10) ** tenant["exponent"]
         self.gl, self.stock, self.moves, self.commits, self.rollbacks = {}, {}, 0, 0, 0
 
     def _sync(self):
         for ref, account, debit, credit in self.ref.rows[len(self.gl):]:
-            self.gl[f"GL-{len(self.gl):03d}"] = {"account": account, "debit": str(debit / self.scale),
-                                                "credit": str(credit / self.scale), "is_cancelled": 0}
+            self.gl[f"GL-{len(self.gl):03d}"] = ledger_row(
+                account, str(debit / self.scale), str(credit / self.scale),
+                party=self.customer if account == "Accounts receivable" else "")
         for slot, (qty, _) in self.ref.stock.items():
             moved = qty - sum(Decimal(r["qty"]) for r in self.stock.values() if r["slot"] == "@".join(slot))
             if moved:
@@ -48,6 +88,9 @@ class FakeBooks:
 
     def again(self, doc):
         pass
+
+    def today(self):
+        return DAY
 
     def commit(self):
         self.commits += 1
@@ -76,6 +119,75 @@ def test_the_reference_ledger_behind_the_port_matches_every_tenant(tenant_id):
     assert result["failures"] == [] and result["postings"] == TENANTS[tenant_id]["expected"]["postings"]
 
 
+def test_the_further_steps_balance_and_keep_the_four_companies_and_their_steps():
+    assert [t["id"] for t in ta.load_tenants()] == list(TENANTS) and len(TENANTS) == 4 and set(port.MORE) <= set(TENANTS)
+    for old in ta.load_tenants():
+        new = TENANTS[old["id"]]
+        assert new["txns"][:len(old["txns"])] == old["txns"]
+        rows = new["expected"]["postings"]
+        assert rows[:len(old["expected"]["postings"])] == old["expected"]["postings"]
+        assert sum(r[2] for r in rows) == sum(r[3] for r in rows) and sum(new["expected"]["trial_balance"].values()) == 0
+        assert ta.trial_balance(rows) == new["expected"]["trial_balance"]
+
+
+def test_a_company_left_on_first_in_first_out_fails_with_both_figures():
+    tenant = TENANTS["discount_sar"]
+    failures = run("discount_sar", FakeBooks(tenant, fifo=True))["failures"]
+    assert port.FAULTS["fifo_valuation"]["reason"] in failures
+    assert "DN-2 Inventory: engine [[0, 20000]], expected [[0, 22000]]" in failures
+    assert not [f for f in failures if f.startswith(("OPEN", "DN-1", "SI-1"))], "one lot does not tell the methods apart"
+
+
+def test_a_total_rounded_to_a_whole_riyal_fails():
+    def whole(gl):
+        row = next(r for r in gl.values() if r["debit"] == "105.35")
+        row["debit"] = "105.00"
+        gl["ROUND"] = ledger_row("Round Off - Q18", debit="0.35")
+    failures = run("golden_sar", edit_row(FakeBooks(TENANTS["golden_sar"]), "SI-3", whole))["failures"]
+    assert port.FAULTS["whole_unit_totals"]["reason"] in failures
+    assert "SI-3 Round Off - Q18: engine [[35, 0]], expected []" in failures
+
+
+def test_a_row_with_the_wrong_party_or_posting_date_fails():
+    receivable = lambda gl: next(r for r in gl.values() if r["account"] == "Accounts receivable")  # noqa: E731
+    sales = lambda gl: next(r for r in gl.values() if r["account"] == "Sales")  # noqa: E731
+    for change, reason in (
+            (lambda gl: receivable(gl).update(party="Customer Other"),
+             "SI-1 Accounts receivable: party 'Customer Other', expected 'Customer Ours'"),
+            (lambda gl: receivable(gl).update(party=""), "SI-1 Accounts receivable: party '', expected 'Customer Ours'"),
+            (lambda gl: sales(gl).update(party="Customer Ours"), "SI-1 Sales: party 'Customer Ours', expected ''"),
+            (lambda gl: sales(gl).update(posting_date="2026-12-29"),
+             "SI-1 Sales: posting date 2026-12-29, expected 2026-12-30")):
+        books = edit_row(FakeBooks(TENANTS["discount_sar"]), "SI-1", change)
+        assert run("discount_sar", books)["failures"] == [reason]
+
+
+def test_a_step_over_midnight_may_carry_either_date_and_no_other():
+    for date, wrong in ((DAY, 0), ("2026-12-31", 0), ("2027-01-01", 1)):
+        books = edit_row(FakeBooks(TENANTS["discount_sar"]), "SI-1",
+                         lambda gl, d=date: next(r for r in gl.values() if r["account"] == "Sales").update(posting_date=d))
+        books.today = lambda b=books: "2026-12-31" if any(r["account"] == "Sales" for r in b.gl.values()) else DAY
+        late = [f for f in run("discount_sar", books)["failures"] if f.startswith("SI-1 Sales: posting date")]
+        assert len(late) == wrong, date
+
+
+@pytest.mark.parametrize("name, value", [
+    ("valuation_method", "FIFO"), ("valuation_method", "FIFO, Moving Average"), ("rounding_method", "Banker's Rounding"),
+    ("enable_immutable_ledger", 0), ("allow_negative_stock", 1), ("money_decimals", 3)])
+def test_a_setting_the_figures_do_not_rest_on_fails_by_name(name, value):
+    good = {**port.SETTINGS, "money_decimals": 2}
+    assert port.wrong_settings(good, 2) == []
+    failures = port.wrong_settings({**good, name: value}, 2)
+    assert len(failures) == 1 and failures[0].startswith(f"setting {name}: the site has {value!r}")
+    assert len(port.wrong_settings({}, 2)) == 5, "a setting that was not read back is no match"
+
+
+def test_the_products_settings_step_and_the_hand_written_settings_agree():
+    from provision_tenant_site import LEDGER_SETTINGS
+    assert {field: value for _, field, value in LEDGER_SETTINGS} == {
+        k: str(v) for k, v in port.SETTINGS.items() if k != "allow_negative_stock"}
+
+
 def test_an_unknown_exception_is_an_error_and_never_rejected():
     books = FakeBooks(TENANTS["golden_sar"])
     books.is_refusal = lambda op, exc: False
@@ -86,7 +198,7 @@ def test_an_unknown_exception_is_an_error_and_never_rejected():
 def test_a_duplicate_that_adds_a_ledger_or_a_stock_row_is_posted():
     for table in ("gl", "stock"):
         books = FakeBooks(TENANTS["golden_sar"])
-        rows = {"gl": {"account": "Sales", "debit": "0", "credit": "0", "is_cancelled": 0},
+        rows = {"gl": ledger_row("Sales"),
                 "stock": {"slot": "ITEM-001@W1", "qty": "0", "is_cancelled": 0}}[table]
         books.again = lambda doc, b=books, t=table, r=rows: getattr(b, t).update({"EXTRA": r})
         assert "txn 2 (deliver DN-1): status posted, expected duplicate" in run("golden_sar", books)["failures"]
@@ -94,7 +206,7 @@ def test_a_duplicate_that_adds_a_ledger_or_a_stock_row_is_posted():
 
 def test_a_refused_step_that_leaves_a_row_is_reported():
     books = FakeBooks(TENANTS["golden_sar"])
-    row = {"account": "Sales", "debit": "0", "credit": "0", "is_cancelled": 0}
+    row = ledger_row("Sales")
     books.rollback = lambda: books.gl.setdefault("LEFT", row)
     assert "DN-2: refused, but it left new rows" in run("golden_sar", books)["failures"]
 
@@ -138,12 +250,12 @@ def test_stock_on_hand_that_differs_from_the_stock_ledger_fails():
     books = FakeBooks(TENANTS["discount_sar"])
     real = books.stock_rows
     books.stock_rows = lambda: {k: v for k, v in real().items() if k != "SLE-001"}
-    assert "ITEM-001@W1: on hand 90, stock ledger 100" in run("discount_sar", books)["failures"]
+    assert "ITEM-001@W1: on hand 100, stock ledger 110" in run("discount_sar", books)["failures"]
 
 
 def test_a_site_that_already_holds_postings_is_refused():
     books = FakeBooks(TENANTS["golden_sar"])
-    books.gl["OLD"] = {"account": "Sales", "debit": "0", "credit": "1", "is_cancelled": 0}
+    books.gl["OLD"] = ledger_row("Sales", credit="1")
     with pytest.raises(RuntimeError, match="already holds postings"):
         run("golden_sar", books)
 
@@ -173,15 +285,123 @@ def test_the_fiscal_year_holds_the_run_date_its_neighbours_and_the_next_months(d
     assert start.day == 1 and end + timedelta(days=1) == start.replace(year=start.year + 1)
 
 
+class Mismatch(Exception):
+    pass
+
+
+class FakeEngine:
+    """Just enough of the engine for the check of the site and the fault step."""
+
+    def __init__(self, site="t-qa018x0-0123abcd.localhost", companies=(), postings=None, sticks=True):
+        self.local, self.db = SimpleNamespace(site=site), self
+        self.companies, self.postings, self.sticks = list(companies), postings, sticks
+        self.writes, self.values = [], {}
+
+    def get_all(self, doctype, **_):
+        assert doctype == "Company"
+        return list(self.companies)
+
+    def sql(self, query):
+        assert query.startswith("select ")
+        return (("ROW",),) if self.postings and f"`tab{self.postings}`" in query else ()
+
+    def set_single_value(self, doctype, field, value):
+        self.set_value(doctype, None, field, value)
+
+    def set_value(self, doctype, name, field, value):
+        self.writes.append((doctype, name, field, value))
+        self.values[doctype, name, field] = value if self.sticks else "5"
+
+    def get_single_value(self, doctype, field):
+        return self.values[doctype, None, field]
+
+    def get_value(self, doctype, name, field):
+        return float(self.values[doctype, name, field])
+
+    def commit(self):
+        pass
+
+    clear_cache = commit
+
+
+def test_the_site_names_of_the_runner_are_the_only_ones_the_program_accepts():
+    assert port.SITE.fullmatch(runner.rb._site_for_tenant_id("t_qa018x8_0123abcd"))
+    for site in ("dev.localhost", "t-qa018x0-0123abcd.localhost.example.com", "t-other-0123abcd.localhost", ""):
+        assert not port.SITE.fullmatch(site), site
+
+
+COMPANY = "QA018 Trading"
+
+
+@pytest.mark.parametrize("wrong", [
+    {"site": "dev.localhost"}, {"companies": ["A Real Company"]}, {"companies": [COMPANY, "A Real Company"]},
+    {"postings": "GL Entry"}, {"postings": "Stock Ledger Entry"}])
+def test_a_site_that_is_not_a_fresh_test_site_is_refused(wrong):
+    for companies in ([], [COMPANY]):  # before the company setup, and before the postings
+        port.refuse_other_sites(FakeEngine(companies=companies), companies)
+        engine = FakeEngine(**{"companies": companies, **wrong})
+        with pytest.raises(RuntimeError, match="nothing was changed"):
+            port.refuse_other_sites(engine, companies)
+        assert engine.writes == []
+
+
+@pytest.mark.parametrize("fault", port.FAULTS)
+def test_every_fault_is_set_and_read_back(fault):
+    engine = FakeEngine()
+    port.set_fault(engine, fault)
+    doctype, field, value, *record = port.FAULTS[fault]["setting"]
+    assert engine.writes == [(doctype, record[0] if record else None, field, value)]
+    with pytest.raises(RuntimeError, match="the fault did not stick"):
+        port.set_fault(FakeEngine(sticks=False), fault)
+
+
+def second_submit(draft_error=None):
+    """What port.submit_again does, in order, and what it returns."""
+    calls = []
+
+    def draft():
+        calls.append("open draft")
+        if draft_error:
+            raise draft_error
+
+    def load_posted():
+        calls.append("read again")
+        return SimpleNamespace(submit=lambda: calls.append("posted document"))
+    accepted = port.submit_again(SimpleNamespace(submit=draft), load_posted, Mismatch, lambda: calls.append("rollback"))
+    return accepted, calls
+
+
+def test_the_second_submit_uses_the_open_draft_and_then_the_posted_document():
+    assert second_submit(Mismatch()) == (False, ["open draft", "rollback", "read again", "posted document"])
+    assert second_submit() == (True, ["open draft", "read again", "posted document"]), "no rollback hides the rows of an accepted draft"
+    with pytest.raises(KeyError):  # any other error is an error of the run
+        second_submit(KeyError("x"))
+
+
+def test_the_program_checks_the_site_first_and_keeps_the_draft_from_before_the_submit():
+    """Read from its source: it imports the engine, so nothing under evals/ may load it (ADR-0080)."""
+    tree = ast.parse(runner.ENGINE_PROGRAM.read_text(encoding="utf-8"))
+    functions = {n.name: [ast.unparse(line) for line in n.body] for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+    assert functions["setup"][0] == "port.refuse_other_sites(fr, [])"
+    assert functions["run"][0] == "port.refuse_other_sites(fr, [COMPANY])"
+    assert next(n.value.elts[0].value for n in tree.body if isinstance(n, ast.Assign) and "COMPANY" in ast.unparse(n)) == COMPANY
+    post = "\n".join(functions["post"])
+    steps = ["doc.insert(", "self.drafts[doc.doctype, doc.name] = self.fr.get_doc(doc.doctype, doc.name)", "doc.submit("]
+    assert all(post.count(step) == 1 for step in steps) and sorted(steps, key=post.index) == steps
+    assert "port.submit_again(self.drafts[doc], lambda: self.fr.get_doc(*doc), self.fr.TimestampMismatchError, self.rollback)" in \
+        "\n".join(functions["again"])
+    assert any("port.wrong_settings(before, " in line for line in functions["run"])
+
+
 def good_results():
     results = {name: {"failures": []} for name, _, fault in runner.RUNS if fault is None}
     results.update({name: {"failures": [port.FAULTS[fault]["reason"]]} for name, _, fault in runner.RUNS if fault})
     return results
 
 
-def test_the_judge_accepts_four_matching_tenants_and_three_faults_caught_by_name():
+def test_the_judge_accepts_four_matching_tenants_and_every_fault_caught_by_name():
     assert [t for _, t, fault in runner.RUNS if fault is None] == list(TENANTS)
-    assert {fault for *_, fault in runner.RUNS if fault} == set(port.FAULTS) and len(runner.RUNS) == 7
+    assert {fault for *_, fault in runner.RUNS if fault} == set(port.FAULTS) and len(runner.RUNS) == 9
     assert runner.judge(good_results()) == []
 
 
@@ -233,13 +453,13 @@ def test_a_run_uses_one_fresh_site_per_result_and_the_product_step_before_the_po
     calls = fake_stack(monkeypatch, output)
     assert runner.run() == 0
     sites = [c[1] for c in calls if c[0] == "site"]
-    assert len(set(sites)) == 7 and calls[-1] == ("down",) and ("diagnostics",) not in calls
+    assert len(set(sites)) == 9 and calls[-1] == ("down",) and ("diagnostics",) not in calls
     for site in sites:
         steps = ["ledger" if runner.LEDGER_SETTINGS_PY in c else "setup" if "setup" in c else "run"
                  for c in calls if c[0] == "exec" and site in c]
         assert steps == ["setup", "ledger", "run"], "company, then our own settings step, then the postings"
     assert runner.rb.BPL027_COMPOSE_FILE == runner.OVERLAY
-    assert "7 of 7 as wanted" in capsys.readouterr().out
+    assert "9 of 9 as wanted" in capsys.readouterr().out
 
 
 def test_a_failing_site_does_not_stop_the_others_and_the_stack_is_always_removed(monkeypatch):
@@ -271,9 +491,13 @@ def test_the_overlay_mounts_the_evals_read_only_from_the_first_compose_files_fol
 
 def test_the_workflow_runs_the_runner_on_its_own_paths_with_read_rights_only():
     for path in ("evals/harness/tenant_bench/**", "evals/harness/tenant_acceptance.py", "evals/sets/tenant_acceptance/**",
-                 "apps/engine/**", "infra/dev/docker/**", "scripts/provision_tenant_site.py",
+                 "apps/engine/**", "infra/dev/docker/**", "components/**", "scripts/provision_tenant_site.py",
                  ".github/workflows/tenant-acceptance-bench.yml"):
         assert f'- "{path}"' in WORKFLOW, path
+    mounted = re.findall(r"- \.\./\.\./\.\./([\w-]+)", runner.COMPOSE_FILE.read_text(encoding="utf-8"))
+    assert {"apps", "components"} <= set(mounted)
+    for folder in mounted:
+        assert re.search(rf'- "{folder}/', WORKFLOW), f"the engine mounts {folder}/, a change there must start the job"
     assert "run: python3 -m evals.harness.tenant_bench.runner" in WORKFLOW
     assert "schedule:" in WORKFLOW and "workflow_dispatch:" in WORKFLOW and "persist-credentials: false" in WORKFLOW
     assert re.search(r"permissions:\n  contents: read\n\njobs:", WORKFLOW) and "continue-on-error" not in WORKFLOW

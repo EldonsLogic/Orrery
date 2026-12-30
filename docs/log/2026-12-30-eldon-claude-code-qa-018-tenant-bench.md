@@ -2,7 +2,7 @@
 
 Date: 2026-12-30
 Author: eldon
-Tool and model: claude-code / Claude Opus 5.6 (writer W24 for coordinator coord-1230-2035)
+Tool and model: claude-code / Claude Opus 5.6 (writer W24 for coordinator coord-1230-2035; review round 1 by writer W30, Claude Opus 5.6, for coordinator coord-1230-2330)
 Plan IDs: QA-018
 
 Cross-lane: approved by partner (2026-12-30 19:02Z, #950 comment 8231591221)
@@ -23,6 +23,15 @@ The tenant acceptance test on the real engine: four companies on fresh sites and
    - The other companies have the same setting. Their totals do not show it: 150.00 and 135.00 are whole, and 0.11 rounds to 0.00, where the engine posted the exact 0.11.
    - The hand-worked figure stays. The partner's open #1199 (CMP-046, ADR-0188 Proposed) sets the fraction to 0.001 for KWD at install, which should make this company match; not run together yet.
 
+### Review round 1 (Claude Sonnet 5.6 at 701655a9f, one High, two Medium, four Low; all closed in this PR)
+7. High 1, a company left on FIFO passed. `discount_sar` gets a second lot at another cost (30 at 14.00 on top of 90 at 10.00, average 11.00) and a delivery of 20: 220.00 by moving average, 200.00 by first in, first out. The settings read back are now compared with hand-written ones too (valuation method as the engine applies it to the item, rounding, immutable ledger, negative stock, decimals). New fault site `fifo_valuation`.
+8. Medium 2: `components/**` starts the job. The offline test reads the folders the engine mounts and wants each of them in the list.
+9. Medium 3, a whole-unit total showed only in the Kuwaiti company. `golden_sar` gets a sale of 7 at 15.05 = 105.35. New fault site `whole_unit_totals` (the riyal's smallest fraction set to 0): receivable 105.00.
+10. Low 4: the customer of each receivable row, no customer on any other row, and the posting date are checked; a second customer who buys nothing is on every site. Low 5: the program's header and the PR text say that the test sets perpetual inventory and five default accounts itself. Low 6: `duplicate` submits the draft as it was open before the first submit, then the posted document. Low 7: before the first write the program refuses any site that is not one of the runner's own, holds another company or holds postings.
+11. The further steps and their working stand in `evals/harness/tenant_bench/port.py` (`MORE`), beside the unchanged `tenants.json`: that file and its reference ledger, which holds one lot per item, are not among this PR's files. The offline tests use a reference ledger with lots.
+12. Seventeen planted code faults, one or more per new check, each turned an offline test red. The new steps and the two new fault sites have not run on the real engine before this push.
+13. Expected of the next bench run, until #1199 is on main: red on exactly `kwd_three_decimals` SI-1 and `golden_sar` SI-3 (total rounded to a whole unit), and nothing else. Nothing is skipped or loosened for them.
+
 ## Files touched
 - evals/harness/tenant_bench/: the port, the runner, the compose overlay
 - apps/engine/change_engine/change_engine/tests/qa_018_bench_books.py: the program that runs in the bench (partner's lane, new file)
@@ -31,9 +40,10 @@ The tenant acceptance test on the real engine: four companies on fresh sites and
 
 ## Decisions
 - Eldon, by button, 2026-12-30 (#950 comment 8234567846, posted by the coordinator): asked whether sample sales on four sample companies, each on its own fresh system and compared with hand-worked books, are enough to close QA-018, he answered "Yes, four sample companies (Recommended)". It is a click, not a read of the code. The row closes only when the four companies match on the real bench. A new customer's own setup is not tested by this row.
+- The row's text says "per configured tenant". What is built is narrower: four fixed sample companies on every engine change. It rests on Eldon's answer above; the row's text is not changed, and the row is not set done here.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-QA-018: after #1199 is merged, join main and run the bench again. The row stays `doing` until all four companies match in the same run that catches the three faults by name.
+QA-018: after #1199 is merged, join main and run the bench again. The row stays `doing` until all four companies match in the same run that catches the five faults by name.

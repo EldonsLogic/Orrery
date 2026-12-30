@@ -25,10 +25,12 @@ DESTROY_MARKER_SUFFIX = ".destroying"  # slice 7 (7.4 step 3): a destroy began; 
 INTEGRITY_CHECK = "PRAGMA integrity_check"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 # Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
-# path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).
-# README 20 (a): `main_file_rewritten` and `wal_rewritten`, a file written over in place (same inode).
-FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "main_file_rewritten", "wal_gone", "wal_replaced",
-                        "wal_rewritten")
+# path is the one this writer holds (round-1 review of #934, trap (i)). README 20 (a): `main_file_rewritten` and
+# `wal_rewritten`, a file written over in place (same inode). Card 2 (Q-927 (5), item 54): a replaced main file stays
+# `fenced` and is marked too, behind the same check.
+MAIN_FILE_REPLACED = "main_file_replaced"
+FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", MAIN_FILE_REPLACED, "main_file_rewritten", "wal_gone",
+                        "wal_replaced", "wal_rewritten")
 # README 20 (a), review finding 1 of #1180: a time at most this much later at the same size is a restore that rounded
 # (measured on a file: up to 119 ns later through a float, 625 ns to the nearest microsecond, 738 ns through a float
 # to microseconds, 862 ns by calculation); paged `file_time_set_back` as a time put back, not stopped.

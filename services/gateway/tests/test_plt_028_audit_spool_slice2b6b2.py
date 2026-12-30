@@ -5,6 +5,7 @@ The numbers are the spec's own literals. Threads are ordered with events and hoo
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -370,7 +371,7 @@ class FileGoneTests(Case):
                                                                                          ("corrupt", "main_file_cut"))
                         self.assertIsInstance(caught.exception, SpoolNotServing)
                         self.assertEqual((s.state, s.reason, Path(self.db + ".corrupt").exists()),
-                                         (state, reason, state == "corrupt"))
+                                         (state, reason, True))  # card 2: a replaced one too
                         self.assertNotIn("main_file_lost", [p[0] for p in s.pages])
                     else:
                         self.assertNotIsInstance(caught.exception, SpoolNotServing)
@@ -455,7 +456,8 @@ class ReplacedFileTests(Case):
     def test_a_copy_in_place_is_never_opened(self) -> None:
         """Eldon's change 1 on #893: SQLite would take the copy for another database on the same `-shm` and cut that
         `-shm` under the writer (SIGBUS, seen on macOS). Every call that opens the file stops the writer as `fenced`
-        before the open: one page, no marker, the `-wal` as it was, also after `close()`."""
+        before the open: one page, the `-wal` as it was, also after `close()`. Card 2 (the last slice): with the
+        `.corrupt` marker of a replaced file (reason `main_file_replaced`), never `.failed`."""
         calls = {**slice2b6b.CALLS, "units_per_tenant": (lambda s: s.units_per_tenant(), True),
                  "truncate_wal": (lambda s: s.truncate_wal(), False),
                  "step7": (lambda s: self.assertIs(s._step7("serving"), True), False)}
@@ -474,15 +476,18 @@ class ReplacedFileTests(Case):
                 self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
                 self.assertEqual(s.pages[pages:], [("fenced", "main_file_replaced")])
                 s.close()
-                self.assertEqual(s.pages[pages + 1:], [])  # a fenced file is not the writer's to page or mark
-                self.assertEqual(list(Path(self.dir).glob("*.failed")) + list(Path(self.dir).glob("*.corrupt")), [])
+                self.assertEqual(s.pages[pages + 1:], [])  # the marker was written at the stop: no page at close
+                self.assertEqual(list(Path(self.dir).glob("*.failed")), [])
+                marker = json.loads(Path(self.db + ".corrupt").read_text(encoding="utf-8"))
+                self.assertEqual(marker["reason"], "main_file_replaced")
                 self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
 
 
 class CloseTests(Case):
     def test_the_wal_stays_if_the_file_at_the_path_is_not_the_one_opened(self) -> None:
         """Eldon's change 2 (b) on #893: a checkpoint would empty the `-wal` into the file that has no name any more. In
-        his probe 810 records became 10. With the `-wal` kept, a restart on the copy finds every record."""
+        his probe 810 records became 10. With the `-wal` kept, every record stays on disk. Card 2 (the last slice): the
+        next start refuses the copy too (`.corrupt`), so a person decides; once the marker is removed it serves."""
         for how in ("replaced", "gone"):
             with self.subTest(how=how):
                 self.clear()
@@ -498,12 +503,14 @@ class CloseTests(Case):
                 lost = ("main_file_lost", f"tenant: {how}; the -wal is left as it is")
                 self.assertEqual(s.pages[pages:], [stop, lost])
                 self.assertTrue(Path(self.db + "-wal").read_bytes() == wal)  # no diff of the bytes
-                s = self.start()
-                if how == "replaced":
-                    self.assertEqual((s.state, self.rows("SELECT seq, body FROM records")), ("serving", records))
-                else:  # slice 2b-6d: the `.corrupt` marker, before the `-wal` without its file is seen
-                    self.assertEqual((s.state, s.reason), ("corrupt", "corrupt_marker_present"))
+                s = self.start()  # the `.corrupt` marker, before the `-wal` without its file is seen
+                self.assertEqual((s.state, s.reason), ("corrupt", "corrupt_marker_present"))
                 s.close()
+                if how == "replaced":  # card 2: the records are all there for the person who removes the marker
+                    os.unlink(self.db + ".corrupt")
+                    s = self.start()
+                    self.assertEqual((s.state, self.rows("SELECT seq, body FROM records")), ("serving", records))
+                    s.close()
 
     def test_a_file_that_goes_during_the_checkpoint_is_paged(self) -> None:
         """It cannot be saved, but it is not silent."""

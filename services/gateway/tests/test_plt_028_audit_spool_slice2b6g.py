@@ -82,7 +82,7 @@ class LinkTests(Case):
         with self.assertRaises(EpochFenced):
             s.write_intent("a2", "t1", FIELDS)
         self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
-        self.no_marker()
+        self.replaced_marker()  # card 2
 
     def test_a_link_put_in_place_while_running_stops_a_read(self) -> None:
         s = self.start()
@@ -92,7 +92,7 @@ class LinkTests(Case):
             s.local_snapshot()
         self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
         self.assertNotIn("main_file_lost", [event for event, _ in s.pages])  # a link is not a cut file
-        self.no_marker()
+        self.replaced_marker()  # card 2
 
 
     def test_a_link_put_in_place_after_the_compare_of_the_open(self) -> None:
@@ -149,7 +149,7 @@ class LinkTests(Case):
         self.assertEqual((s.state, s.reason), ("fenced", "main_file_replaced"))
         self.assertEqual([event for event, _ in s.pages].count("fenced"), 1)
         self.assertEqual(sorted(os.listdir(seen["other"])), ["spool-tenant.db"])  # no -wal or -shm made there
-        self.no_marker()
+        self.replaced_marker()  # card 2
 
 
 class TwoWritersTests(Case):

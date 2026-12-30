@@ -108,8 +108,9 @@ class Case(tx11.Tx11Case, slice2b6c.Case):
         self.assertEqual((s.state, s.reason, s.ready, s.writes_ready), (state, reason, False, False))
         self.assertEqual(s.pages[pages:], [(state, reason), *more])  # once, naming what was found
         marker = Path(self.db + ".corrupt")
-        self.assertEqual(marker.exists(), state == "corrupt")
-        if state == "corrupt":
+        marked = state == "corrupt" or reason == "main_file_replaced"  # card 2 (the last slice): a replaced one too
+        self.assertEqual(marker.exists(), marked)
+        if marked:
             self.assertEqual(set(json.loads(marker.read_text(encoding="utf-8"))), {"reason", "time"})
             self.assertEqual(json.loads(marker.read_text(encoding="utf-8"))["reason"], reason)  # no path, no tenant
         self.assertFalse(list(Path(self.dir).glob("*.failed")))
@@ -270,7 +271,7 @@ class StartTests(Case):
                 if how == "gone":
                     os.rename(self.db + ".away", self.db)  # even the right file put back is refused
                 s = self.start()
-                if state == "corrupt":
+                if state == "corrupt" or reason == "main_file_replaced":  # card 2: a replaced one too
                     self.assertEqual((s.state, s.reason), ("corrupt", "corrupt_marker_present"))
                 else:
                     self.assertEqual(s.state, "serving")
@@ -317,7 +318,8 @@ class CloseTests(Case):
                 left = "" if reason == "wal_gone" else "; the -wal is left as it is"  # none to leave (2b-6f, L4)
                 lost = ("main_file_lost", f"tenant: {found(reason)}{left}")
                 self.assertEqual(s.pages[pages:], [(state, reason), lost])
-                self.assertEqual(Path(self.db + ".corrupt").exists(), state == "corrupt")
+                marked = state == "corrupt" or reason == "main_file_replaced"  # card 2
+                self.assertEqual(Path(self.db + ".corrupt").exists(), marked)
 
     def test_the_second_look_names_what_it_found(self) -> None:
         """D10: the look after the checkpoint at `close()` says gone, replaced or cut."""

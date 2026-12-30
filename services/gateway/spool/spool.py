@@ -31,7 +31,8 @@ import uuid
 from .constants import (
     CHAIN_ZERO, CORRUPT_MARKER_SUFFIX, DESTROY_MARKER_SUFFIX, FAILED_MARKER_SUFFIX, FILE_NAMES, FILE_TIME_ROUNDING_NS,
     IDENTITY_FIELDS, INSTANCE_ID_MAX_BYTES,
-    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_SYMLINK, OPEN_ROW_RESERVED_UNITS,
+    ISSUED_UNUSED_CAP, KEY_ID_MAX_BYTES, LATE_FILE_NAME, LOCK_SUFFIX, MAIN_FILE_REPLACED, MAIN_FILE_SYMLINK,
+    OPEN_ROW_RESERVED_UNITS,
     OPEN_ROW_UNITS, OUTCOME_RETRY_MIN_SECONDS,
     OWNER_DIFFERS, PRAGMAS, RECORD_UNITS, RECOVERY_SEQ_BOUND, ROUTE_FIELDS, SCHEMA_VERSION, STATE_CLOSED, STATE_CORRUPT,
     STATE_FAILED_CLOSED, STATE_FENCED, STATE_KEY_MISSING, STATE_SERVING, STATE_STARTING, STREAMS,
@@ -630,8 +631,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         at the path that failed ends the start without a marker (Eldon's item 16 of #934; steps 5 and 7 come here)."""
         _raise_if_unseen(exc)
         self._interrupt_if_passing(step, exc)  # only at start: a read of a serving file never comes here with one
-        if is_corrupt(exc):
-            self._stop_writer(STATE_CORRUPT, f"{step}:{_classify(exc)}")
+        if is_corrupt(exc):  # card 6: with `.corrupt` on a running file (a read, a deferred step 7), none at start
+            self._stop_damaged(f"{step}:{_classify(exc)}")
         else:
             self._fail_closed(f"{step}:{_classify(exc)}")
 
@@ -933,7 +934,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._fail_closed(fail_reason)
                 raise SpoolFailedClosed(fail_reason)
             if corrupt_reason is not None:
-                self._stop_writer(STATE_CORRUPT, corrupt_reason)
+                self._stop_damaged(corrupt_reason)
                 raise SpoolCorrupt(corrupt_reason)
             commit_error: BaseException | None = None
             self._in_commit = name  # a stop from here on may follow a COMMIT that took (its pages say so)
@@ -987,7 +988,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._in_commit = None  # rolled back: it did not take
             else:  # #1114 F3: no transaction left (it may have committed), or the ROLLBACK failed: not known
                 failed.commit_unknown = True
-            self._stop_writer(STATE_CORRUPT, f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
+            self._stop_damaged(f"{name}_commit:{getattr(exc, 'sqlite_errorname', '')}")
             raise failed from exc
         if conn.in_transaction:  # the rollback did not take, so whether COMMIT took is unknown: fail closed
             self._fail_closed(f"{name}_commit_unresolved")
@@ -1103,6 +1104,14 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _fail_closed(self, reason: str) -> None:
         self._stop_writer(STATE_FAILED_CLOSED, reason, marker=True)
 
+    def _stop_damaged(self, reason: str) -> None:
+        """Card 6 (Q-926 (6), built, waiting for the partner's own yes): a running file that SQLite finds damaged stops
+        as `corrupt` with `.corrupt`, so the next start does not serve it even if its own checks miss the damage.
+        Written only while the lock file at the path is this writer's (`_write_marker`), and only for a file that has
+        started: a start that fails refuses again at the next start by the same check (and a fresh file is removed)."""
+        running = self.state in (STATE_SERVING, STATE_KEY_MISSING)
+        self._stop_writer(STATE_CORRUPT, reason, marker=running, suffix=CORRUPT_MARKER_SUFFIX)
+
     def close(self) -> None:
         """Flush what is buffered and retry the kept outcomes for 30 s from now, and at least 25 s after the flusher's
         last operation (plus one attempt; #1114 F1, N1), then the last counts (one TX4 per tenant) and TX10
@@ -1111,12 +1120,12 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         close. Only what is left after that is paged: records counted as dropped, outcomes as lost (their open rows
         stay for TX6 or the 7.4 drain).
 
-        While this writer still holds the file lock, each marker that could not be written is tried once more, except in
-        a fenced file, which may be another writer's now (6.5). A serving file is checkpointed only if the check of
-        every write passes (`_main_file_now`): else the checkpoint would empty the `-wal` into a file that has no name
-        any more, and the next start would find nothing; the writer then stops as a write would. A marker still
-        unwritten (not in a fenced file), and a `-wal` so left alone, are paged after the locks are released, as the
-        lost records are."""
+        While this writer still holds the file lock, each marker that could not be written is tried once more; in a
+        fenced file, which may be another writer's now (6.5), only that of a replaced main file (card 2). A serving file
+        is checkpointed only if the check of every write passes (`_main_file_now`): else the checkpoint would empty the
+        `-wal` into a file that has no name any more, and the next start would find nothing; the writer then stops as a
+        write would. A marker still unwritten (the same ones), and a `-wal` so left alone, are paged after the locks
+        are released, as the lost records are."""
         self._stop_flusher_and_drain()
         if not self.write_late(at_close=True) and self._late_failing and self._late_refused is None:
             # #1114 L1: once `close()` began, the flusher makes no TX10 try of its own, so a transient failure gets
@@ -1124,8 +1133,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             self.write_late(at_close=True)  # never raises; what it cannot write is paged below
         unwritten, main_file = {}, None
         with self._writer_lock:
-            if self._lock_fd is not None and self.state != STATE_FENCED:
-                for suffix, reason in list(self._ledger.unwritten_markers.items()):
+            if self._lock_fd is not None:
+                for suffix, reason in self._retriable_markers().items():
                     self._write_marker(suffix, reason)
             if self._conn is not None:
                 try:
@@ -1167,8 +1176,8 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 left = len(self._kept) if self._lock_fd is not None else 0  # 7.2: their rows stay open for TX6
                 lost_main = min(lost, self._buffer_unknown)  # slice 2b-9: these may be in the tenant file
                 left_main = len(self._kept_unknown) if left else 0
-                if self._lock_fd is not None and self.state != STATE_FENCED:  # its marker is abandoned, not lost
-                    unwritten = dict(self._ledger.unwritten_markers)
+            if self._lock_fd is not None:  # in a fenced file the others are abandoned, not lost (card 2)
+                unwritten = self._retriable_markers()
             self._lock_fd = None
         if lost:
             self._page("buffered_records_lost", f"{self.stream}: {lost} records were "
@@ -1405,11 +1414,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         """A gone or cut file leaves `<name>.corrupt`, so the next start does not serve what is at the path then.
         Coordinator's choice under the partner's overnight delegation (2026-12-24), to confirm; Eldon's answer asked.
         Written only while the lock file at the path is the one this writer holds (round-1 review, trap (i)): else the
-        file at the path may be a live writer's, and the marker would stop it (`_write_marker`). A replaced one stops as
-        `fenced` without a marker, as before: whether it gets one is open (Eldon's item 54)."""
+        file at the path may be a live writer's, and the marker would stop it (`_write_marker`). Card 2 (Q-927 (5),
+        Eldon's item 54, built, waiting for the partner's own yes): a replaced main file stays `fenced` and leaves the
+        same marker, reason `main_file_replaced`, behind the same check; not during the start (TX0 included), whose
+        own swap check keeps none either: nothing of this run is in the file yet, and the next start checks whatever
+        is at the path. A higher epoch (a take over) leaves none."""
         moved = self._epoch_moved() if how in ("rewritten", "wal rewritten") else None
-        if how == "replaced" or moved is not None:  # README 20 (a): a take over is `fenced`, as GLB-T08 has it
-            self._stop_writer(STATE_FENCED, moved or "main_file_replaced")
+        if how == "replaced":
+            self._stop_writer(STATE_FENCED, MAIN_FILE_REPLACED, marker=self.state != STATE_STARTING,
+                              suffix=CORRUPT_MARKER_SUFFIX)
+        elif moved is not None:  # README 20 (a): a take over is `fenced`, as GLB-T08 has it
+            self._stop_writer(STATE_FENCED, moved)
         else:
             reason = how.replace(" ", "_") if how.startswith("wal") else f"main_file_{how}"
             self._stop_writer(STATE_CORRUPT, reason, marker=True, suffix=CORRUPT_MARKER_SUFFIX)

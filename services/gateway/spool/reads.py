@@ -118,10 +118,13 @@ class ReadCalls:
     def _main_file_replaced(self) -> NoReturn:
         """Another file is at the path (device and inode). It is never opened: SQLite would take it for another database
         on the same `-shm`, and cut that `-shm` while the writer has it mapped, which can end the process. This writer
-        stops as in TX0 fencing, without a marker, which would stop the file at the path (Q-927 (5))."""
+        stops as the check of every write does (`_stop_for`: `fenced` with the marker of card 2, behind the lock-file
+        check); during the start, before its first write, without a marker, as the start's own look does."""
         with self._writer_lock:
-            if self._lock_fd is not None and self.state in (STATE_STARTING, STATE_SERVING, STATE_KEY_MISSING):
+            if self._lock_fd is not None and self.state == STATE_STARTING:
                 self._stop_writer(STATE_FENCED, "main_file_replaced")
+            elif self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
+                self._stop_for("replaced")
         raise EpochFenced(f"{self.stream}: another file is at the path of this writer's file")
 
     def _check_owner(self, conn: sqlite3.Connection) -> None:
@@ -150,7 +153,7 @@ class ReadCalls:
             with self._writer_lock:
                 if self._lock_fd is not None and self.state in (STATE_SERVING, STATE_KEY_MISSING):
                     if isinstance(exc, _Corrupt):
-                        self._stop_writer(STATE_CORRUPT, f"{name}:{exc}")
+                        self._stop_damaged(f"{name}:{exc}")
                     else:
                         self._start_failed(name, exc)
             raise SpoolNotServing(f"{self.stream} spool is {self.state}") from exc
@@ -407,7 +410,7 @@ class ReadCalls:
                 name = getattr(exc, "sqlite_errorname", type(exc).__name__)
                 self._resee()  # a checkpoint that failed may have moved pages already
                 if is_corrupt(exc):
-                    self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
+                    self._stop_damaged(f"truncate_wal:{name}")
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc
                 return name
             why = self._truncate_check()

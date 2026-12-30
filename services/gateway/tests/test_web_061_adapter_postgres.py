@@ -2,6 +2,7 @@
 test_web_061_postgres.py. The payments service is synthetic: no real one exists behind the port yet."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
@@ -175,6 +176,21 @@ class PayTests(AdapterCase):
     def test_a_link_withdrawn_while_payments_is_asked_gives_no_address(self):
         self.payments.meanwhile = lambda: pg.DB.issuer("revoke_link", "u_1", "t_a", self.ref)
         self.assertEqual(self.pay(), {"status": "unknown"})
+
+    def test_a_payments_fault_is_written_down_with_its_reason(self):
+        def fail(**kw):
+            raise TimeoutError
+        good = self.payments.checkout
+        for reason, checkout in (("payments_unavailable", fail),
+                                 ("payments_bad_answer", lambda **kw: replace(good(**kw), redirect_url="http://x")),
+                                 ("payments_other_answer", lambda **kw: replace(good(**kw), tenant_id="t_b"))):
+            self.payments.checkout = checkout
+            with self.subTest(reason=reason):
+                with self.assertRaises(PublicLinksUnavailable):
+                    self.pay()
+                row = pg.DB.admin(pg.LAST_AUDIT)[0]
+                self.assertEqual((row["action"], row["status"], row["reason"], row["ref"], row["tenant_id"]),
+                                 ("pay-start", "refused", reason, self.ref, "t_a"))
 
     def test_another_checkout_for_the_same_key_is_refused(self):
         self.assertEqual(self.pay()["status"], "ok")

@@ -76,6 +76,22 @@ def open_drafts_with_rounding(f: Any, codes) -> dict[str, int]:
     return counts
 
 
+def _repair(site: str, what: str, exc: BaseException) -> RuntimeError:
+    """The error that stops the install or the migration: what failed, its cause and the repair."""
+    cause = exc.__cause__ or exc
+    # The engine lists the app as installed and every patch as done, and commits, before it runs the install
+    # hooks (frappe 15.131.0 ``installer.install_app``, read, not run). After a failed install a migration runs
+    # neither this patch nor the UAE invoice facts step after it, and the ERP-030 rule written just before it is
+    # not yet committed (``apply_sales_discount_rule`` leaves that to its caller). So a new site is created again.
+    return RuntimeError(
+        f"CMP-046: {what} on {site}, so its totals may be rounded to whole units. Cause: {type(cause).__name__}: "
+        f"{cause}. Correct the cause. If the site was just being created, delete it and create it again: after a "
+        f"failed install, installing or migrating again succeeds without the fractions, the sales discount rule and "
+        f"the UAE invoice fields. Otherwise run 'bench --site {site} run-patch --force {PATCH}' and then "
+        f"'bench --site {site} migrate'."
+    )
+
+
 def execute():
     """Safe to run again (``run-patch --force``). A failure stops the install or the migration, naming the repair."""
     import frappe
@@ -84,21 +100,13 @@ def execute():
     try:
         changed, skipped = apply_exact_totals(frappe)
     except Exception as exc:
-        cause = exc.__cause__ or exc
-        # The engine lists the app as installed and every patch as done, and commits, before it runs the install
-        # hooks (frappe 15.131.0 ``installer.install_app``, read, not run). After a failed install a migration runs
-        # neither this patch nor the UAE invoice facts step after it, and the ERP-030 rule written just before it is
-        # not yet committed (``apply_sales_discount_rule`` leaves that to its caller). So a new site is created again.
-        raise RuntimeError(
-            f"CMP-046: the smallest currency fractions could not be set on {site}, so its totals may be rounded to "
-            f"whole units. Cause: {type(cause).__name__}: {cause}. Correct the cause. If the site was just being "
-            f"created, delete it and create it again: after a failed install, installing or migrating again succeeds "
-            f"without the fractions, the sales discount rule and the UAE invoice fields. Otherwise run "
-            f"'bench --site {site} run-patch --force {PATCH}' and then 'bench --site {site} migrate'."
-        ) from exc
+        raise _repair(site, "the smallest currency fractions could not be set", exc) from exc
     print(f"CMP-046: smallest fractions set on {site}: {', '.join(sorted(changed)) or 'none'}; "
           f"skipped, no currency record: {', '.join(sorted(skipped)) or 'none'}")
-    drafts = open_drafts_with_rounding(frappe, changed)
+    try:
+        drafts = open_drafts_with_rounding(frappe, changed)
+    except Exception as exc:
+        raise _repair(site, "the open drafts with a rounding adjustment could not be counted", exc) from exc
     if drafts:
         print(f"CMP-046: open drafts with a rounding adjustment on {site}, whose total changes at their next save or "
               f"posting: {', '.join(f'{doctype} {n}' for doctype, n in drafts.items())}")

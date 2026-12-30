@@ -774,14 +774,16 @@ class TestFieldsAndInstall(unittest.TestCase):
 class _Currencies:
     """A site's Currency records, only the smallest fraction (ADR-0188); ``sticks=False`` loses every write."""
 
-    def __init__(self, fractions, sticks=True, drafts=None):
-        self.fractions, self.sticks, self.cleared = dict(fractions), sticks, []
+    def __init__(self, fractions, sticks=True, drafts=None, count_fails=False):
+        self.fractions, self.sticks, self.cleared, self.count_fails = dict(fractions), sticks, [], count_fails
         self.drafts, self.counted = dict(drafts or {}), []  # {doctype: [(currency, rounding adjustment), ...]}
         self.db = self
         self.local = SimpleNamespace(site="t-cmp046.localhost")
 
     def count(self, doctype, filters):
         self.counted.append((doctype, filters))
+        if self.count_fails:
+            raise KeyError(f"no table for {doctype}")
         assert filters["docstatus"] == 0 and filters["rounding_adjustment"] == ["!=", 0]
         assert filters["currency"][0] == "in"
         return sum(1 for currency, adjustment in self.drafts.get(doctype, [])
@@ -851,7 +853,10 @@ class TestExactTotals(unittest.TestCase):
             exact.execute()
         self.assertIn("open drafts with a rounding adjustment on t-cmp046.localhost, whose total changes at their next "
                       "save or posting: Quotation 1, Sales Invoice 2", out.getvalue())  # USD was not changed
-        self.assertEqual({doctype for doctype, _ in site.counted}, set(exact.ROUNDED_DOCTYPES))
+        nine = ["Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "POS Invoice", "Supplier Quotation",
+                "Purchase Order", "Purchase Receipt", "Purchase Invoice"]  # erpnext 15.129.2, with rounding_adjustment
+        self.assertEqual(sorted(exact.ROUNDED_DOCTYPES), sorted(nine))
+        self.assertEqual(sorted(doctype for doctype, _ in site.counted), sorted(nine))  # each counted once
         self.assertEqual(site.drafts, drafts)  # nothing changed
         counted = len(site.counted)
         self.assertEqual(exact.open_drafts_with_rounding(site, {}), {})
@@ -872,8 +877,25 @@ class TestExactTotals(unittest.TestCase):
                 exact.execute()
         for part in ("t-cmp046.localhost", "LookupError", f"run-patch --force {exact.PATCH}", "whole units",
                      "delete it and create it again", "installing or migrating again succeeds",
-                     "the sales discount rule", "the UAE invoice fields"):
+                     "the sales discount rule", "the UAE invoice fields",
+                     (f"Otherwise run 'bench --site t-cmp046.localhost run-patch --force {exact.PATCH}' and then "
+                      "'bench --site t-cmp046.localhost migrate'.")):
             self.assertIn(part, str(caught.exception))
+
+    def test_a_draft_count_that_fails_stops_the_install_and_names_the_repair(self):
+        from change_engine.patches import cmp_046_exact_totals as exact
+
+        with mock.patch.dict(sys.modules, {"frappe": _Currencies({"AED": None}, count_fails=True)}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError) as caught:
+            exact.execute()
+        message = str(caught.exception)
+        for part in ("CMP-046: the open drafts with a rounding adjustment could not be counted on t-cmp046.localhost",
+                     "KeyError", "no table for Quotation", "delete it and create it again",
+                     (f"Otherwise run 'bench --site t-cmp046.localhost run-patch --force {exact.PATCH}' and then "
+                      "'bench --site t-cmp046.localhost migrate'.")):
+            self.assertIn(part, message)
+        self.assertNotIn("could not be set", message)
+        self.assertIsInstance(caught.exception.__cause__, KeyError)
 
     def test_install_and_migration_run_it(self):
         from change_engine.patches import cmp_046_exact_totals as exact

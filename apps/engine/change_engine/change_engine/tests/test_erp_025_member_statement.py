@@ -61,6 +61,30 @@ class Engine(base.FakeEngine):
         return super().get_list(doctype, filters=filters, fields=fields, limit_page_length=limit_page_length)
 
 
+class _Row:
+    """A child row as the engine gives it (frappe ``Document.get``, read in the pinned image): a truthy second argument
+    that is not a dict is the default, a deleted field is a missing key, and ``in`` does not work."""
+
+    def __init__(self, **values):
+        self.__dict__.update(values)
+
+    def get(self, key, filters=None, limit=None, default=None):
+        if filters:
+            default = filters
+        return self.__dict__.get(key, default)
+
+
+class LimitedEngine(Engine):
+    """The stand-in with the framework's User Permission filter on the ledger's account (``db_query.py``
+    ``add_user_permissions``, read in the pinned image): a permission on Account that applies to every record type
+    or to ledger entries keeps only the entries of the accounts it names; one for another record type keeps all."""
+
+    def _keep(self, row, filters):
+        docs = {g.get("doc") for g in self.user_permissions.get("Account", [])
+                if g.get("applicable_for") in (None, "", "GL Entry")}
+        return (not docs or row["account"] in docs) and super()._keep(row, filters)
+
+
 def _read(fm, **overrides):
     request = {"customer": CUST, "from_date": "2026-11-01", "to_date": "2026-11-30", **overrides}
     return reader.read_member_statement({k: v for k, v in request.items() if v is not None}, frappe_module=fm)
@@ -132,6 +156,28 @@ class TestTheOneAccount(unittest.TestCase):
                 self.assertEqual(_code(self, fm), "statement_account_not_receivable")
                 self.assertEqual(_ledger_reads(fm), [])
 
+    def test_a_blank_account_falls_through_and_a_hidden_field_never_does(self):
+        advance = "2110 - Advances - ANT"
+        cases = (("customer", [_Row(company=CO, account=None, advance_account=advance)], 2),
+                 ("customer", [_Row(company=CO, account="")], 2),
+                 ("group", [_Row(company=CO, account=None, advance_account=advance)], 2),
+                 ("customer", [_Row(company=OTHER_CO, account=None)], 2),  # another company's blank row
+                 ("customer", [_Row(company=CO, account=None), _Row(company=CO, account=ACC)], None),  # two rows
+                 ("customer", [_Row(account=GROUP_ACC)], None),  # the row's company is gone
+                 ("customer", [_Row(company=CO, account=ACC), _Row(account=None)], None),  # another row's company
+                 ("customer", [_Row(company=CO, advance_account=advance)], None),  # the account is gone
+                 ("group", [_Row(company=CO)], None))
+        for where, rows, entries in cases:
+            with self.subTest(where=where, rows=[vars(row) for row in rows]):
+                fm = Engine()
+                key = ("Customer", CUST) if where == "customer" else ("Customer Group", "Commercial")
+                fm.records[key]["accounts"] = rows
+                if entries is None:
+                    self.assertEqual(_code(self, fm), "statement_account_not_receivable")
+                    self.assertEqual(_ledger_reads(fm), [])
+                else:
+                    self.assertEqual(_read(fm)[1], entries)  # the company default, as the engine goes on to it
+
     def test_two_companies_are_told_apart_only_by_the_customers_own_entries(self):
         fm = Engine()
         fm.companies = [CO, OTHER_CO]
@@ -188,7 +234,25 @@ class TestTheOneAccount(unittest.TestCase):
         self.assertNotIn(("get_list", "Company", None, ["name"]), fm.calls)  # only the named one is looked at
         fm = Engine()
         fm.records[("Company", CO)]["default_receivable_account"] = OTHER_ACC  # an account of another company
-        self.assertEqual(_code(self, fm, company=CO), "document_not_available")
+        self.assertEqual(_code(self, fm, company=CO), "statement_account_not_receivable")  # absent, no fall-through
+        self.assertEqual(_ledger_reads(fm), [])
+
+    def test_one_companys_account_of_another_company_does_not_refuse_the_whole_request(self):
+        fm = Engine()
+        fm.companies = [CO, OTHER_CO]
+        fm.records[("Company", OTHER_CO)]["default_receivable_account"] = ACC  # CO's account: absent for OTHER_CO
+        self.assertEqual(_read(fm)[1], 2)
+
+    def test_a_tie_the_users_count_may_not_tell_apart_is_no_single_account(self):
+        fm = Engine()
+        fm.companies = [CO, OTHER_CO]
+        fm.denied.add(("GL Entry", "list", ""))  # the tie-break count is refused (a hidden filter field)
+        self.assertEqual(_code(self, fm), "statement_account_not_receivable")
+        fm = Engine()
+        fm.companies = [CO, OTHER_CO]
+        fm.get_list = mock.Mock(side_effect=lambda doctype, **kw: [{"name": CO}, {"name": OTHER_CO}]
+                                if doctype == "Company" else 1 / 0)
+        self.assertEqual(_code(self, fm), "statement_report_failed")  # any other fault keeps its own code
 
     def test_no_readable_company_or_a_list_fault(self):
         fm = Engine()
@@ -200,6 +264,42 @@ class TestTheOneAccount(unittest.TestCase):
         fm = Engine()
         fm.get_list = mock.Mock(side_effect=RuntimeError("tabCompany"))
         self.assertEqual(_code(self, fm), "statement_report_failed")
+
+
+class TestAnAccountPermission(unittest.TestCase):
+    """The route's statement counts the customer's entries on the company's other accounts; a User Permission on Account
+    that names the chosen account would hide exactly those from that count, so the route refuses any Account
+    permission that applies to ledger entries, before any count. The page's statement names its account and keeps
+    the exemption."""
+
+    def engine(self, limit, second_account=True):
+        fm = LimitedEngine()
+        if limit is not None:
+            fm.user_permissions = {**fm.user_permissions, "Account": limit}
+        if second_account:  # this customer's entry on another account of the company
+            fm.ledger.append(base._gle("2026-10-01", "5", "0", account="1320 - Other - ANT"))
+        return fm
+
+    def test_a_permission_on_the_chosen_or_another_account_refuses_before_any_count(self):
+        for limit in ([{"doc": ACC, "applicable_for": None}], [{"doc": ACC, "applicable_for": ""}],
+                      [{"doc": ACC, "applicable_for": "GL Entry"}],
+                      [{"doc": ACC, "applicable_for": None}, {"doc": "1320 - Other - ANT", "applicable_for": None}],
+                      [{"doc": "1320 - Other - ANT", "applicable_for": None}], [{"doc": None, "applicable_for": None}]):
+            for second in (True, False):
+                with self.subTest(limit=limit, second_account=second):
+                    fm = self.engine(limit, second)
+                    self.assertEqual(_code(self, fm), "statement_rows_may_be_hidden")
+                    self.assertEqual(_ledger_reads(fm), [])
+
+    def test_a_permission_for_another_record_type_or_none_leaves_the_guard_its_sight(self):
+        for limit in ([{"doc": ACC, "applicable_for": "Sales Invoice"}], None):
+            with self.subTest(limit=limit):
+                self.assertEqual(_code(self, self.engine(limit)), "statement_account_not_receivable")
+                self.assertEqual(_read(self.engine(limit, second_account=False))[1], 2)
+
+    def test_the_page_statement_keeps_its_named_accounts_exemption(self):
+        fm = self.engine([{"doc": ACC, "applicable_for": None}])
+        base._statement(fm)  # it names its account and has no other-account count (slice 6 is unchanged)
 
 
 class TestOneAnswerFirst(unittest.TestCase):
@@ -261,6 +361,14 @@ class TestCheckedBeforeTheCountAndTheReport(unittest.TestCase):
                 self.assertIn(("get_permlevel_access", "read", fm.session.user), fm.calls)
                 fm.read_levels = (0, 1)  # the same user given read on that level prints
                 self.assertEqual(_read(fm)[1], 2)
+
+    def test_the_company_currency_sides_are_checked_by_name(self):
+        for field in ("debit", "credit"):  # the report nets and sides its rows on them
+            with self.subTest(field=field):
+                fm = Engine()
+                fm.field_levels[field] = 1
+                self.assertEqual(_code(self, fm), "statement_rows_may_be_hidden")
+                self.assertEqual(_ledger_reads(fm), [])
 
     def test_a_field_the_engine_lacks_or_a_fault_is_refused(self):
         fm = Engine()
@@ -367,6 +475,18 @@ class TestRecordIds(unittest.TestCase):
             self.assertEqual((caught.exception.code, str(caught.exception)),
                              ("document_not_available", "document_not_available: the document is not available"))
         self.assertTrue(all(values[0].startswith("rec_") and len(values[0]) == 30 for _, values in db.queries))
+
+    def test_an_id_that_is_not_a_plain_string_is_the_one_answer_before_any_lookup(self):
+        class Text(str):
+            pass
+
+        db = _Db({(CUSTOMER_ID, "customer"): [(CUST,)]})
+        with mock.patch.object(hook, "frappe", mock.Mock(db=db)):
+            for value in (None, 7, [CUSTOMER_ID], CUSTOMER_ID.encode(), Text(CUSTOMER_ID)):
+                with self.subTest(value=value), self.assertRaises(DocumentReadRefused) as caught:
+                    hook._record_name("customer", value)
+                self.assertEqual(caught.exception.code, "document_not_available")
+        self.assertEqual(db.queries, [])
 
     def test_two_rows_or_a_lookup_fault(self):
         with self.assertRaises(DocumentReadRefused) as caught:

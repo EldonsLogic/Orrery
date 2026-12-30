@@ -497,29 +497,33 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             self.assertEqual(self._member(ACCOUNTS_USER)[1], 2)  # exactly the cap prints
 
     def test_16_a_ledger_field_the_users_role_hides_refuses_the_statement(self) -> None:
-        """ADR-0145 1.8: a top-level ledger entry field moved to a permission level the user's role may not read."""
+        """ADR-0145 1.8: a top-level ledger entry field moved to a permission level the user's role may not read: a
+        printed one, and a company-currency side the report nets and sides its rows on."""
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
-        frappe.set_user("Administrator")
-        setter = make_property_setter("GL Entry", "voucher_no", "permlevel", 1, "Int")
+        for field in ("voucher_no", "debit"):
+            with self.subTest(field=field):
+                frappe.set_user("Administrator")
+                setter = make_property_setter("GL Entry", field, "permlevel", 1, "Int")
 
-        def remove() -> None:
-            frappe.set_user("Administrator")
-            frappe.delete_doc("Property Setter", setter.name, ignore_permissions=True, force=True)
-            frappe.clear_cache(doctype="GL Entry")
-            frappe.db.commit()
+                def remove(name: str = setter.name) -> None:
+                    frappe.set_user("Administrator")
+                    if frappe.db.exists("Property Setter", name):
+                        frappe.delete_doc("Property Setter", name, ignore_permissions=True, force=True)
+                    frappe.clear_cache(doctype="GL Entry")
+                    frappe.db.commit()
 
-        self.addCleanup(remove)
-        frappe.clear_cache(doctype="GL Entry")
-        frappe.db.commit()
-        self.assertEqual(frappe.get_meta("GL Entry").get_field("voucher_no").permlevel, 1)
-        for call in (lambda: self._member(ACCOUNTS_USER),
-                     lambda: self._as(ACCOUNTS_USER, "customer_statement", self._statement_request())):
-            with self.assertRaises(DocumentReadRefused) as caught:
-                call()
-            self.assertEqual(caught.exception.code, "statement_rows_may_be_hidden")
-        remove()
-        self.assertEqual(self._member(ACCOUNTS_USER)[1], 2)  # the same user prints once the field is back
+                self.addCleanup(remove)
+                frappe.clear_cache(doctype="GL Entry")
+                frappe.db.commit()
+                self.assertEqual(frappe.get_meta("GL Entry").get_field(field).permlevel, 1)
+                for call in (lambda: self._member(ACCOUNTS_USER),
+                             lambda: self._as(ACCOUNTS_USER, "customer_statement", self._statement_request())):
+                    with self.assertRaises(DocumentReadRefused) as caught:
+                        call()
+                    self.assertEqual(caught.exception.code, "statement_rows_may_be_hidden")
+                remove()
+                self.assertEqual(self._member(ACCOUNTS_USER)[1], 2)  # the same user prints once the field is back
 
     def test_17_entries_on_a_second_receivable_account_refuse_the_route_statement(self) -> None:
         """The route reads one account; a customer with live entries on another account of the company is refused."""
@@ -534,6 +538,7 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
                             "parent_account": frappe.db.get_value("Account", self._receivable, "parent_account"),
                             "account_type": "Receivable", "account_currency": "SAR", "is_group": 0,
                             }).insert(ignore_permissions=True).name
+        frappe.db.set_value("Account", second, "disabled", 0)  # a run before this one switched it off
         invoices = []
 
         def remove() -> None:
@@ -563,6 +568,28 @@ class TestErp025DocumentReaderRealBench(_sec005_bench.RealBenchTestCase):
             with self.subTest(change=change), self.assertRaises(DocumentReadRefused) as caught:
                 self._member(ACCOUNTS_USER, TWO_ACCOUNTS_CUSTOMER, **change)
             self.assertEqual(caught.exception.code, "statement_account_not_receivable")
+        # A User Permission on Account for ledger entries that names the chosen account hides the second account's
+        # entries from the route's count, so the route refuses any Account permission on ledger entries before it
+        # counts. (One for every record type also hides the company, whose record links other accounts, so the
+        # route refuses that one before any count.)
+        permission = frappe.get_doc({"doctype": "User Permission", "user": ACCOUNTS_USER, "allow": "Account",
+                                     "for_value": self._receivable, "apply_to_all_doctypes": 0,
+                                     "applicable_for": "GL Entry"}).insert(ignore_permissions=True)
+
+        def unlimit() -> None:
+            frappe.set_user("Administrator")
+            if frappe.db.exists("User Permission", permission.name):
+                frappe.delete_doc("User Permission", permission.name, ignore_permissions=True, force=True)
+            frappe.db.commit()
+
+        self.addCleanup(unlimit)
+        frappe.db.commit()
+        for change in ({}, {"company": "@company"}):
+            with self.subTest(limit="the chosen account", change=change), \
+                    self.assertRaises(DocumentReadRefused) as caught:
+                self._member(ACCOUNTS_USER, TWO_ACCOUNTS_CUSTOMER, **change)
+            self.assertEqual(caught.exception.code, "statement_rows_may_be_hidden")
+        unlimit()
         # the slice-6 statement names its account and still prints each one
         for account, invoice in zip((self._receivable, second), invoices):
             page = self._as(ACCOUNTS_USER, "customer_statement",

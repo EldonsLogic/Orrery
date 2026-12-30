@@ -26,3 +26,4 @@ Unknown.
 
 ## Next step
 A review by a different model (Tier 3, RULES 42 security review), the founders' cap, then the slice that wires the method.
+- Review round 1 (the first read of this pull request): the route's statement now refuses any User Permission on Account that applies to ledger entries, because one naming the chosen account hid the customer's other-account entries from the guard's count (offline and real-engine tests, red with the old check); a blank account in the customer's or group's row falls through as the engine does, a hidden one still refuses; a tie the user's count may not run is no single account; an account of another company counts as absent; debit and credit join the checked ledger fields; a non-string record id has its test. The advance-account choice is a card for both founders.

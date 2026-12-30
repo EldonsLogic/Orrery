@@ -103,8 +103,12 @@ _MEMBER_STATEMENT_KEYS = ({"customer", "from_date", "to_date"}, {"company"})
 # Every top-level ledger entry field a statement reads, filters on or that decides what the report prints. The
 # hidden-field check (``_no_field_hidden``) refuses when the user may not read any one of them (ADR-0145 1.8); a
 # test holds every field the reader asks the engine for to this list.
+# ``debit`` and ``credit`` (company currency) are not printed, but the report nets the opening and closing rows on
+# them and picks each row's side from their sign, so they shape the page. The check cannot see inside the report:
+# after any bump of the engine pin, read the report again against this list.
 LEDGER_FIELDS = ("posting_date", "account", "party_type", "party", "voucher_type", "voucher_subtype", "voucher_no",
-                 DR, CR, "account_currency", "company", "is_cancelled", "is_opening", "finance_book")
+                 DR, CR, "debit", "credit", "account_currency", "company", "is_cancelled", "is_opening",
+                 "finance_book")
 _NOT_AVAILABLE = "document_not_available"
 _RECEIPT_FIELDS = ("name", "docstatus", "payment_type", "party_type", "mode_of_payment",
                    "reference_no", "paid_from_account_currency", "paid_to_account_currency")
@@ -280,7 +284,7 @@ def _report_rows(fm: Any, filters: dict[str, Any]) -> list[Mapping[str, Any]]:
             *rows[-2:]]
 
 
-def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
+def _no_rows_hidden(fm: Any, company: str, account: str | None) -> None:
     """Refuse when the session user's rights could hide some of this account's ledger entries.
 
     The framework's list call (and the ledger report, which applies the same match conditions)
@@ -300,7 +304,10 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
       type) on a record type that a ledger entry links to (or on ledger entries themselves), unless
       it is Company or Account and allows this statement's own company or account. Every entry
       summed has exactly that company and account, so such a permission hides none of them. The
-      party is a dynamic link, which User Permissions never filter.
+      party is a dynamic link, which User Permissions never filter. ``account`` None (the route's
+      statement) exempts no Account permission: its guard counts the customer's entries on the
+      company's other accounts, and a permission that names only the chosen account would hide
+      exactly those, so the guard would count none and a part would print as the whole.
     """
     user = fm.session.user
     try:
@@ -329,7 +336,7 @@ def _no_rows_hidden(fm: Any, company: str, account: str) -> None:
             continue
         docs = {g.get("doc") for g in granted
                 if g.get("applicable_for") in (None, "", "GL Entry")}
-        if docs and own.get(doctype) not in docs:
+        if docs and (own.get(doctype) is None or own[doctype] not in docs):
             raise hidden
 
 
@@ -460,7 +467,7 @@ def _ledger_statement(fm: Any, acc: Any, company: str, party: str, customer: dic
     places = CURRENCY_PLACES.get(currency)
     if places is None:
         raise StatementRefused("statement_currency_unsupported", "the currency is not supported")
-    _no_rows_hidden(fm, company, account)
+    _no_rows_hidden(fm, company, None if pdf_cap is not None else account)  # the route reads other accounts too
     _no_field_hidden(fm)
     # The route's statement names no account: one that leaves out the customer's entries on another account of the
     # company would print a part as if it were the whole (a moved default, invoices on a second debtors account).
@@ -524,14 +531,30 @@ def _optional_load(fm: Any, doctype: str, name: Any) -> Any:
         return None
 
 
+_MISSING = object()  # passed to ``get`` as its default: a field the engine deleted is missing, a blank one is None
+
+
 def _rows_for(doc: Any, company: str) -> list[str] | None:
-    """The accounts a party or group record names for `company` (its accounts table), or None when the table, or a
-    row's company or account, is gone (the engine deletes a field the user may not read, in the table or in its
-    rows): then nobody can tell which account the engine would use."""
+    """The accounts a party or group record names for `company` (its accounts table), or None when nobody can tell
+    which account the engine would use: the table is gone, any row's company is gone, or a row of `company` has lost
+    its account (the engine deletes a field the user may not read, in the table or in its rows). A blank account is
+    not a hidden one: the engine's lookup finds no account in that company's one row and goes on to the next level
+    (a row may hold only an advance account). Two rows of `company`, blank or not, are no answer (the caller)."""
     rows = doc.get("accounts")
-    if rows is None or any(not row.get("company") or not row.get("account") for row in rows):
+    if rows is None:
         return None
-    return [row.get("account") for row in rows if row.get("company") == company]
+    found = []
+    for row in rows:
+        row_company = row.get("company", _MISSING)  # positional: the engine's ``get`` takes it as the default too
+        if row_company is _MISSING:
+            return None
+        if row_company != company:
+            continue
+        account = row.get("account", _MISSING)
+        if account is _MISSING:
+            return None
+        found.append(account)
+    return [] if len(found) == 1 and not found[0] else found
 
 
 def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | None:
@@ -541,8 +564,8 @@ def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | 
     the customer's accounts table for the company, else its customer group's, else the company's default receivable
     account. The first level that names an account decides; an unreadable account counts as absent and never falls
     through to the next level (that could print another account's ledger as if complete). An unreadable group,
-    company or accounts table, or two rows for one company, is no answer either. An account of another company than
-    the one it was named for is the one ``document_not_available``.
+    company or accounts table, or two rows for one company, is no answer either, and so is an account of another
+    company than the one it was named for (the engine refuses one on save).
     """
     found = _rows_for(customer, company)
     if found is None:
@@ -562,7 +585,8 @@ def _company_account(fm: Any, customer: Any, company: str) -> tuple[str, Any] | 
     acc = _optional_load(fm, "Account", found[0])
     if acc is None:
         return None
-    _same_company(acc, company)  # an account of another company is the one answer (the reader's rule)
+    if acc.get("company") != company:  # an account of another company (the engine refuses one on save): absent
+        return None
     return company, acc
 
 
@@ -596,7 +620,12 @@ def _member_account(fm: Any, customer: Any, party: str, named: str | None, end: 
         companies = sorted({row.get("name") for row in listed if isinstance(row, Mapping)} - {None, ""})
     choices = [found for found in (_company_account(fm, customer, company) for company in companies) if found]
     if len(choices) > 1:
-        choices = [(company, acc) for company, acc in choices if _has_entries(fm, party, company, end)]
+        try:
+            choices = [(company, acc) for company, acc in choices if _has_entries(fm, party, company, end)]
+        except DocumentReadRefused as exc:  # a count the user may not run (a hidden filter field) tells none apart
+            if exc.code != _NOT_AVAILABLE:
+                raise
+            choices = []
     if len(choices) != 1:
         raise DocumentReadRefused("statement_account_not_receivable",
                                   "no single receivable account for this customer")

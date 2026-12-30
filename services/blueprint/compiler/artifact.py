@@ -64,7 +64,8 @@ def assemble(*, blueprint_ref: dict, engine_target: dict, components: list[dict]
     """The sealed artifact. An embedded `inverse` must already be sealed: it is hashed as it stands (9.1). `bound`:
     schema 0.3.0, `components` built with component_entries(..., bound=True) (ADR-0106)."""
     derived = any("derivedFrom" in s for s in steps)
-    schema = MODULE_SCHEMA if with_modules else BACKWARD_SCHEMA if backward else BOUND_SCHEMA if bound else DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
+    schema = MODULE_SCHEMA if with_modules else BACKWARD_SCHEMA if backward else BOUND_SCHEMA if bound else \
+        DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
     art = {"artifactSchema": schema, "artifactId": "", "kind": kind, "compiler": dict(COMPILER),
            "blueprint": blueprint_ref, "engineTarget": engine_target, "components": components, "steps": steps,
            "skippedOps": skipped, "postConditions": post_conditions, "risk": risk, "inverse": inverse, "integrity": {}}

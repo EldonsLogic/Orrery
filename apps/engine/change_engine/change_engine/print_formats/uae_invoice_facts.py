@@ -21,7 +21,8 @@ suggested. This module:
   rate pin says signed, a UAE credit or debit note gets the same VAT account, VAT row and rate checks,
   read on its original invoice's date of supply (``note_supply_day``, CMP-046 notes slice), and is then
   compared line by line with its original (``uae_note_compare``, ADR-0179, Proposed); the facts of a
-  note (Art. 60) are not asked, and the print still refuses every note.
+  note (Art. 60) are not asked, and the print still refuses every note. When every check passed, the
+  parties are copied onto the invoice for the page (``uae_party_facts``, ADR-0142 point 8).
 
 After posting the engine itself refuses any change: none of the fields allows edits on a submitted
 document. Nothing here computes an amount (ADR-0031). The page reads the stored answers only.
@@ -39,6 +40,7 @@ from .bilingual_tax_invoice import _country_to_iso, _get_attr_or_key
 from .uae_vat_account import (NUMBERED, OTHER_TAX, TYPED_BESIDE_VAT, UNTYPED, Rows, carries_rate, draft_rate_warning,
                               item_tax_map, line_rates, named_number, tax_rows, typed_code, typed_row_names, warn)
 from .uae_note_compare import CHARGE_EXCEEDS, compare_refusals
+from . import uae_party_facts as party_facts
 from .uae_vat_rates import UNAVAILABLE, pinned_signed, standard_rate
 
 SUPPLY_DATE_FIELD = "custom_uae_supply_date"
@@ -65,7 +67,9 @@ ALL_FIELDS = (SUPPLY_DATE_FIELD, *ANSWER_FIELDS)
 # never read and is overwritten on every save (ADR-0142 point 1).
 SOURCE_FIELD = "custom_uae_answer_source"
 _CODE, _PERSON, _NOBODY = "c", "p", "-"
-INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD)
+# Hidden, read only: the parties copied at posting (ADR-0142 point 8, ``uae_party_facts``).
+PARTY_FACTS_FIELD = party_facts.PARTY_FACTS_FIELD
+INSTALLED_FIELDS = (*ALL_FIELDS, SOURCE_FIELD, PARTY_FACTS_FIELD)
 # The text answers. A blank option first: blank is "nobody answered", never "No".
 ANSWER_OPTIONS = "\nYes\nNo"
 # Each field's label key in the catalogue (Arabic unreviewed, ADR-0033).
@@ -97,6 +101,8 @@ def field_definitions() -> list[dict[str, Any]]:
             row["fieldtype"] = "Date"
         elif field == SOURCE_FIELD:
             row.update({"fieldtype": "Data", "read_only": 1, "hidden": 1})
+        elif field == PARTY_FACTS_FIELD:
+            row.update({"fieldtype": "Long Text", "read_only": 1, "hidden": 1})
         else:
             row.update({"fieldtype": "Select", "options": ANSWER_OPTIONS})
         if field in HELP_KEYS:
@@ -321,20 +327,31 @@ def print_blockers(doc: Any) -> list[str]:
 
 def _warn_if_unprintable(fm: Any, doc: Any) -> None:
     """Eldon's wish (2026-12-24): a warning on the draft, never a refusal, when the invoice could be
-    posted but its UAE print would be refused for good (the fields lock after posting); and, in the
-    same message, while the VAT rate pin is unsigned, the sentences about the VAT rate ("EE: A";
-    review M1 on #1059: VAT typed by hand). The words are loaded only when there is
+    posted but its UAE print would be refused for good (the fields lock after posting). In the same
+    message, the supplier and buyer details and the rounding setting that posting refuses
+    (``party_facts.print_refusals``; the partner's answer of 2026-12-29 on #1161 review M1), under
+    their own heading. And, while the VAT rate pin is unsigned, the sentences about the VAT rate
+    ("EE: A"; review M1 on #1059: VAT typed by hand). The words are loaded only when there is
     something to say, and never stop a save (``warn``, item 2 of Eldon's side's read of #1059)."""
     try:
         codes: list[str] | None = print_blockers(doc)
     except Exception:  # a warning never stops a save (Eldon's item 9 on #1027); the print refuses
         codes = None  # warned without a reason
+    try:  # refused at posting too (``uae_party_facts.copy_at_posting``)
+        parties: list[str] | None = party_facts.print_refusals(fm, doc)
+    except Exception:  # never stops a save; posting checks again
+        parties = None
     try:
         rate_codes = draft_rate_warning(doc, fm)
     except Exception:  # never stops a save; posting decides
         rate_codes = []
-    head = [] if codes == [] else ["uae_invoice_posts_but_will_not_print", *(codes or [])]
-    warn(fm, head + rate_codes)  # one message per save
+    # The list of what stops posting comes last, under its own heading; beside it the print blockers do
+    # not say that the invoice can be posted.
+    lead = "uae_invoice_will_not_print" if parties else "uae_invoice_posts_but_will_not_print"
+    head = [lead, *(codes or [])] if codes or codes is None else []
+    stops = ["uae_invoice_will_not_post", *parties] if parties else []
+    failed = ["uae_invoice_checks_not_run"] if parties is None else []
+    warn(fm, head + rate_codes + failed + stops)  # one message per save
 
 
 def _warn_if_late(fm: Any, doc: Any) -> None:
@@ -353,6 +370,8 @@ def fill_defaults(doc: Any, method: str | None = None, *, frappe_module: Any = N
     save a suggestion whose facts changed in the same call is cleared, so posting refuses it."""
     fm = frappe_module or _frappe()
     docstatus = _get_attr_or_key(doc, "docstatus") or 0
+    if docstatus in (0, 1) and _has_field(doc, PARTY_FACTS_FIELD):
+        party_facts.clear(doc)  # any company: only the posting check writes the copy (ADR-0142 point 8)
     # The Company is read with the system's rights on purpose: an unreadable one would read as not
     # in the UAE, and the checks would then be skipped (fail open).
     if docstatus not in (0, 1) or _is_note(doc) or not _is_uae_company(fm, _get_attr_or_key(doc, "company")):
@@ -585,7 +604,8 @@ def _on_supply_day(doc: Any, day: date) -> Any:
 
 
 def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: Any = None) -> None:
-    """``before_submit`` hook: refuse posting with every reason. Nothing is filled here. A note:
+    """``before_submit`` hook: refuse posting with every reason; the party details and the rounding
+    setting only once the rest passes (``copy_at_posting``). Nothing is filled here. A note:
     nothing while the rate pin says unsigned, and no record is read (as before); once signed, the
     company is read to know its country (no Sales Invoice is read outside the UAE), and a UAE note
     gets only the posting VAT checks, on the original invoice's date of supply, and a refusal when
@@ -611,6 +631,9 @@ def check_before_posting(doc: Any, method: str | None = None, *, frappe_module: 
     codes += rate_codes
     if codes:
         _refuse(fm, doc, codes, typed)
+    # Last, once nothing else refuses: the parties, read with the posting user's own rights (ADR-0142
+    # point 8), refused with every reason the page would refuse them for (the partner's answer of 2026-12-29).
+    party_facts.copy_at_posting(fm, doc, lambda refused: _refuse(fm, doc, refused, ([], [], [])))
     _warn_if_late(fm, doc)
 
 
@@ -639,8 +662,8 @@ def _refuse(fm: Any, doc: Any, codes: list[str], typed: tuple[Rows, Rows, Rows],
         fm.throw(" ".join(words))
 
 
-__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PROFIT_MARGIN_UNSUPPORTED",
-           "SOURCE_FIELD",
+__all__ = ["ALL_FIELDS", "BUYER_REGISTERED_FIELD", "FLAG_FIELDS", "INSTALLED_FIELDS", "PARTY_FACTS_FIELD",
+           "PROFIT_MARGIN_UNSUPPORTED", "SOURCE_FIELD",
            "SUPPLY_DATE_FIELD", "check_before_posting", "field_definitions", "fill_defaults",
            "flag_defaults", "install_fields", "missing_special_cases", "note_supply_day", "posting_refusals",
            "print_blockers", "rate_refusals", "registered_default", "unreadable_line_rates"]

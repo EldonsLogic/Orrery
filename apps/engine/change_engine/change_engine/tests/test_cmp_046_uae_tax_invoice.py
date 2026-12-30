@@ -7,6 +7,7 @@ Source: Cabinet Decision No. 52 of 2017, Art. 59, Ministry of Finance consolidat
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import functools
 import json
@@ -23,7 +24,7 @@ from change_engine.print_formats import (
     InvoiceBranding,
     UaeTaxInvoiceModeUnavailable,
     render_branded_tax_invoice_html,
-    render_frappe_sales_invoice_html,
+    render_frappe_sales_invoice_html as _engine_page,
     render_tax_invoice_html,
     sales_invoice_to_zatca_dict,
     uae_invoice_routing as routing,
@@ -45,9 +46,24 @@ from change_engine.print_formats.uae_tax_invoice import (
     UaeTaxInvoiceRefused,
     render_branded_uae_tax_invoice_html,
 )
+from change_engine.print_formats.bilingual_tax_invoice import _country_to_iso
+from change_engine.print_formats.uae_invoice_facts import _is_note
+from change_engine.print_formats.uae_party_facts import PARTY_FACTS_FIELD, party_copy
 from change_engine.tests.test_cmp_046_vat_rate_file import use_signed_vat_copy
 
 _ENV_PATCH = mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": "test"})
+
+
+def render_frappe_sales_invoice_html(doc, *, frappe_module=None, **kwargs):
+    """The engine's page of ``doc`` posted on ``frappe_module``: a UAE company's posting check first copies
+    the parties from the same records (ADR-0142 point 8). A test that sets the copy itself, or whose
+    records the user may not read, gets none here."""
+    if (isinstance(doc, SimpleNamespace) and getattr(doc, PARTY_FACTS_FIELD, None) is None
+            and getattr(doc, "docstatus", None) == 1 and not _is_note(doc)
+            and _country_to_iso(getattr(frappe_module, "country", None)) == "AE"):
+        with contextlib.suppress(InvoiceReadRefused):
+            setattr(doc, PARTY_FACTS_FIELD, party_copy(frappe_module, doc))
+    return _engine_page(doc, frappe_module=frappe_module, **kwargs)
 KIND = "tax_invoice_ae"
 # The caller passes the AE pack's TRN pattern (ADR-0015); read it, never copy it (M6). Read when
 # a test runs, not at import, so a run that only imports this module needs no repo checkout.

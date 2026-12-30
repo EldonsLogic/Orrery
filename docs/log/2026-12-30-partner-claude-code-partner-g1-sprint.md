@@ -180,6 +180,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - PLT-028, #1191 (not pushed): the higher floor for ordinary records (Q-915) is built locally. Sent back once: at a graceful stop both files flush down to 16 MiB as before. The partner is asked again which records keep the last room, because the first card gave a wrong reason (a failed sign-in is an ordinary record).
 - 20:26Z: #1191 (PLT-028, not pushed): the builder found that the last refusal counts have no room after a full flush at shutdown. Coordinator's choice, marked (P): counts first, then both files down to 16 MiB; `preauth` closes before `tenant`. The new code gets a full read by Claude Sonnet 5.5 before the push.
 - 20:26Z: coordinator 414 hands over to 415 near its size limit. Running: the #1191 change, the fixes of #1194 and #1195 (ERP-025), the exact invoice totals (CMP-046, ADR-0188). Rows finished today: 0; active 6 of 8.
+- 20:27Z coordinator 415 took over from 414 (automatic start 281 of 325). Three builders still running (Claude Opus 5.5): #1191, #1194 with #1195, and the exact invoice totals.
+- 20:29Z SEC-024: the required test job of #1196 was red on one test (`test_online_approvals.py::test_it_needs_a_session_our_origin_and_our_host`, 403 `step_up_failed`). #1196 changes documents and `scripts/lanes.json` only. 340 tries of the same step in a copy of main: none refused. Cause not found; the failed job was started again.
+- 20:30Z PLT-028: #1178 named to Eldon's side as ready at 596cb80a (8233748924). One Medium of the join read of #1180 (6565407490, words of the plan row) is still open at its head and said there.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

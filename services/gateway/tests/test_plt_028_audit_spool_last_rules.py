@@ -137,6 +137,11 @@ class LivePagesTests(slice2b6c.Case):
         for through in range(constants.READ_BATCH_RECORDS, head + constants.READ_BATCH_RECORDS,
                              constants.READ_BATCH_RECORDS):
             s.apply_ack("tenant", min(through, head), head, 1, [])
+        (pages,), (free,), (page_size,) = (s._conn.execute(f"PRAGMA {name}").fetchone()
+                                           for name in ("page_count", "freelist_count", "page_size"))
+        wal = os.stat(s.path + "-wal").st_size  # the deletes are in the -wal until it is truncated
+        self.assertGreater(wal, 0)
+        self.assertEqual(REAL_MEASURE(s.path, s._conn)[0], (pages - free) * page_size + wal)  # Low 5: it counts too
         s.truncate_wal()
         main = os.stat(s.path).st_size
         pruned = REAL_MEASURE(s.path, s._conn)[0]

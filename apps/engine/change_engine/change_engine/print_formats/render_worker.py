@@ -73,7 +73,9 @@ REFUSED_ERRNO = 131  # ENOTRECOVERABLE: not what the container's own filter answ
 # The child's refusal codes; the parent accepts no other (all are `other` at the route except the render limit).
 CODES = ("document_render_limit", "document_pdf_fetch_refused", "document_pdf_failed", "document_pdf_unavailable")
 # Why the child could not render (`document_pdf_unavailable` only): the lock step that failed, or no PDF library. A
-# closed list, set by the code at each step, never taken from an exception's text.
+# closed list, set by the code at each step, never taken from an exception's text. A hint for the engine's log, not
+# proof: the word names the step that was running, not the cause, so `no_library` is any import error of the PDF
+# library (a module it needs, a file the lock refuses), and `no_new_privs` also a C library that did not load.
 UNAVAILABLE = ("processor", "threads", "no_new_privs", "limits", "alarm", "parent_death", "parent_gone", "landlock",
                "seccomp", "no_library")
 _STATUS = re.compile(r"pages:([1-9][0-9]{0,5})|code:(" + "|".join(c for c in CODES if c != "document_pdf_unavailable")

@@ -154,9 +154,13 @@ test('an extra, missing or malformed field, or the answer to another request, th
     reply = (res, { id }) => send(res, Buffer.concat([Buffer.from(`{"request_id":"${id}","status":"ok","${first}":"rev-1","${last}":"a`), Buffer.from([0xff]), Buffer.from('b"}')]));
     await assert.rejects(OPS.acceptDocument.run(mk()), /bad answer/, `${last} with bytes that are not UTF-8`);
   }
-  for (const c of ['\u0000', '\n', '\u007f', '\u0085', '\u202e', '\u202a', '\ud800', '\ufffd']) {
+  for (const c of ['\u0000', '\n', '\u007f', '\u0085', '\u202e', '\u202a', '\u2066', '\u2069', '\ud800', '\ufffd']) {
     reply = answer({ title: `Terms ${c} x` });
     await assert.rejects(OPS.acceptDocument.run(mk()), /bad answer/, `title with ${c.charCodeAt(0).toString(16)}`);
+  }
+  for (const field of ['title', 'version']) { // the replacement character written as a JSON escape is the same character
+    reply = (res, { id }) => send(res, JSON.stringify({ request_id: id, status: 'ok', title: 'Terms', version: 'rev-1', [field]: 'aXb' }).replace('aXb', 'a\\ufffdb'));
+    await assert.rejects(OPS.acceptDocument.run(mk()), /bad answer/, `${field} with an escaped replacement character`);
   }
   reply = answer({ title: 'شروط\u200f (Terms) 🙂' });
   assert.equal((await OPS.acceptDocument.run(mk())).title, 'شروط\u200f (Terms) 🙂', 'direction marks and emoji are fine');

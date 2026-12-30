@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Tier 3 (sign-in between two services): both founders must accept it, and RULES 42 asks for a security review by a different model. Neither founder has answered yet. Written by Claude Opus 5.6.
+Approved by: pending. Tier 3 (sign-in between two services): both founders must accept it, and RULES 42 asks for a security review by a different model. Neither founder has accepted it; Eldon has answered the question of point 7 only. Written by Claude Opus 5.6.
 
 Plan ID: WEB-061.
 
@@ -18,21 +18,22 @@ The partner said yes to building this piece on 2026-12-30 ([#950](https://github
 4. **Key ids and rotation.** The secret is 32 random bytes, never a link key or a rate-limit secret. Each environment has its own, and its key id names the environment. To rotate, the gateway takes the new key id first, the page switches, then the old one goes. After a leak the old one goes at once, and the pages answer 503 until they have the new one.
 5. **Answers are not signed.** The page relies on TLS for who answered and repeats its request id, so the answer to another call is refused. Signing answers would protect only against someone who already breaks TLS or runs our gateway. The one answer that sends a person somewhere, the payment address, is also held to the page's own list of payment hosts.
 6. **Errors close.** Anything that is not exactly an allowed answer ends in 503 for the visitor and one log line with a reason code and the request id. An outage is never "unknown link" and never "done".
+7. **The gateway checks the link against its own list.** Eldon, by button, 2026-12-30: "Server checks its own list (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235478461)). The partner's answer to the same question is still owed. Whoever issues a link stores its ref, purpose, link number (the nonce, as a hash), expiry and withdrawal. The gateway refuses a call whose ref or nonce it did not issue together, or for another purpose, or that has expired or was withdrawn. The check is in the transaction of the effect, and the answer is `unknown` for all of them.
 
-### What the gateway takes on the page's word
-The page checks the link (signature, purpose, expiry) and sends only the ref and the nonce, because the port contract keeps the link itself on the page. So the gateway cannot check the link again:
-- One secret opens all five operations. Whoever holds it and knows a ref can start a payment session, opt that contact out, read the document's title, or accept the document, with nonces of their own. Single use does not stop this, because a new nonce counts as a new link.
+### What the gateway checks, and what it still takes on the page's word
+The page checks the link's signature, purpose and expiry and sends the ref and the nonce, because the port contract keeps the link itself on the page. With point 7 the secret of this record is not enough to act: whoever holds it and knows a ref can no longer pay, accept or opt a contact out with a nonce of their own. What is left:
+- Whoever holds the secret and also has a real link can use that link, as anyone who has the link can.
+- `accept-document` carries only the ref, so the secret and a ref are enough to read that document's title.
 - The id of the key that signed the link (`link_kid`) is what the page says. It helps to list what a leaked link key accepted; it proves nothing against someone who holds this secret.
 - What must limit the damage, and is for the gateway's half to build: refs are random (at least 128 bits) and cannot be listed through these calls, a request that names a tenant is refused, and every effect is written to the audit trail in the same transaction.
 
-## Open before acceptance (founders to decide; not decided here)
-**Is it enough that the gateway takes the page's word for the link?**
-- (a) Yes, as described above (recommended for now: nothing issues links yet, so the gateway has no list to compare with; correctness of the rest does not depend on it).
-- (b) No: whoever issues a link stores its nonce with the ref, and the gateway refuses a nonce that was never issued. Safer, because this secret alone could then no longer accept or opt out. It needs the issuer, which no row has built, and it changes the conformance suite, which uses nonces nobody issued.
+What follows from point 7: no real link is sent before the check and the part that issues links are both in. The issuer gets the ref and the nonce from the gateway's list and signs the link with them. The gateway's run of the conformance suite has to put the suite's link numbers in the list first, and gets a test of its own for a number nobody issued.
 
-If (a), the question comes back when the issuer is built and before the first real link is sent.
+## Open before acceptance
+Both founders must accept this record, and the partner must answer the question of point 7. If the partner prefers that the gateway takes the page's word, the founders settle it before anything goes live.
 
 ## Alternatives rejected
+- Taking the page's word for the link: nothing more to build, but this secret alone could then accept a document or opt a contact out, with a nonce made up on the spot. Single use does not stop that, because a new nonce counts as a new link.
 - A plain bearer token: one leaked log line could be used again and again.
 - Mutual TLS: stronger against a stolen secret, but it depends on hosting that is not chosen. It can be added on top.
 - Sending the whole link to the gateway, which checks it again: the link would travel and could be logged in a second place, and the agreed port contract and its suite would change. It stays possible later: the gateway will hold the link keys anyway once it issues links.

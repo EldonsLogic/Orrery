@@ -64,7 +64,7 @@ node --input-type=module -e "import { SYNTHETIC_REFS } from './web/public/src/pr
 - Stylesheets are requested with `referrerpolicy="no-referrer"`, so the token path never travels in a Referer, even same-origin. Host log redaction should still cover the Referer field (WEB-059). The Latin brand name is wrapped in `<bdi>` (headings) or first-strong isolates (titles) in Arabic pages (ADR-0066).
 
 ## Gateway wire rules (WEB-061)
-`src/gateway-port.mjs` is the port of `src/handler.mjs` as signed HTTPS calls; the gateway adapter implements the other side of these rules. Why it is built this way, and what the gateway must take on trust: [ADR-0189](../../docs/decisions/ADR-0189-signed-calls-from-the-public-pages-to-the-gateway.md) (Proposed). `src/gateway-port.vectors.json` holds test vectors (synthetic secret) that both sides test against.
+`src/gateway-port.mjs` is the port of `src/handler.mjs` as signed HTTPS calls; the gateway adapter implements the other side of these rules. Why it is built this way, and what the gateway checks itself: [ADR-0189](../../docs/decisions/ADR-0189-signed-calls-from-the-public-pages-to-the-gateway.md) (Proposed). `src/gateway-port.vectors.json` holds test vectors (synthetic secret) that both sides test against.
 
 **Request.** `POST <origin>/public-links/v1/<operation>`, JSON in UTF-8, no query string (the gateway refuses one). The ref travels in the body, so an address in a log names no link. The gateway refuses a missing, extra or repeated field (a tenant field included) and a body over 2 KiB.
 
@@ -72,11 +72,11 @@ node --input-type=module -e "import { SYNTHETIC_REFS } from './web/public/src/pr
 |---|---|---|---|
 | `pay-start` | `ref`, `nonce` | `ok`, `used`, `pending`, `unknown` | `redirect_url` (https, at most 2048 characters) |
 | `unsubscribe` | `ref`, `nonce` | `ok`, `used`, `unknown` | none |
-| `accept-document` | `ref` | `ok`, `unknown` | `title` (1 to 300 characters), `version` (1 to 128 characters) |
+| `accept-document` | `ref` | `ok`, `unknown` | `title` (1 to 300 characters, UTF-16 units), `version` (1 to 128 characters, UTF-16 units) |
 | `accept` | `ref`, `nonce`, `at`, `doc_version`, `locale` (`ar` or `en`), `link_kid` (string or `null`) | `ok`, `used`, `unknown`, `stale` | none |
 | `storefront` | `slug` | `ok`, `unknown` | `slug` (the one asked for) |
 
-Formats, all strings: `ref` 8 to 64 and `nonce` exactly 12 of `A-Z a-z 0-9 _ -`; `slug` 1 to 48 of `a-z 0-9 -`; `link_kid` as a key id below; `at` in UTC with milliseconds. `title` and `version` hold no control character and no half of a surrogate pair, and `title` none of U+202A to U+202E, which turn the reading direction around (U+200E and U+200F are fine). Check these when a document is stored: the page answers 503 for anything else.
+Formats, all strings: `ref` 8 to 64 and `nonce` exactly 12 of `A-Z a-z 0-9 _ -`; `slug` 1 to 48 of `a-z 0-9 -`; `link_kid` as a key id below; `at` in UTC with milliseconds. Whoever issues a link makes its ref of at least 22 random base64url characters (128 bits); the shortest length allowed here is for test refs. `title` and `version` hold no control character, no half of a surrogate pair and no replacement character (U+FFFD, the mark of a damaged text), and `title` none of U+202A to U+202E and U+2066 to U+2069, which turn the reading direction around (U+200E and U+200F are fine). Check these when a document is stored: the page answers 503 for anything else.
 
 `at` is the page's clock (`2030-01-01T00:00:00.000Z`); the gateway stores it as given beside its own time and never judges a request by it. `link_kid` is `null` only from the conformance suite; the page always sends the id. Lengths are UTF-16 units.
 
@@ -94,11 +94,11 @@ The HMAC key is the secret's own characters, not their base64url decoding. The g
 1. refuses an unknown key id, a time that is not plain digits, and a time more than 60 seconds from its clock either way;
 2. hashes the bytes it received, before parsing them, builds the text from the header values and path as received, and compares in constant time;
 3. only then stores the request id, in one atomic step that refuses an id it already has. Ids are shared by all instances, kept at least 180 seconds (the window is 120), and kept when the call then fails;
-4. parses the body and looks at the ref.
+4. parses the body and looks the link up in its own list of issued links: a ref that was never issued, a `nonce` that was not issued with this ref, another purpose, an expired or a withdrawn link all get `unknown`, in the same transaction as the effect ([ADR-0189](../../docs/decisions/ADR-0189-signed-calls-from-the-public-pages-to-the-gateway.md), choice b). `accept-document` carries no nonce, so there the ref alone is looked up. No real link is sent before this check and the part that issues links are in.
 
 The secret is made like a link key, belongs to one environment (name it in the key id, for example `prod-1`), and is never a link key or a rate-limit secret. To rotate it: add the new key id at the gateway, switch the page, then remove the old one. After a leak: remove the old one at once; the pages answer 503 until the page has the new one.
 
-**Answer.** Status 200 with `content-type: application/json` and exactly `request_id` (the one sent), `status` and the fields in the table, at most 8 KiB. `unknown` means the gateway looked and refuses this ref; every other failure (bad signature, bad request, store or backend down) is a status other than 200, whose body the page never reads. Answers are not signed: the page relies on TLS and on the repeated request id, and holds a payment address to `PUBLIC_PAY_HOSTS`. An unsubscribe the gateway answers with `unknown` must raise an alert there too, naming the ref, because the visitor sees "done".
+**Answer.** Status 200 with `content-type: application/json` and exactly `request_id` (the one sent), `status` and the fields in the table, at most 8 KiB. `unknown` means the gateway looked and refuses this link; every other failure (bad signature, bad request, store or backend down) is a status other than 200, whose body the page never reads. Answers are not signed: the page relies on TLS and on the repeated request id, and holds a payment address to `PUBLIC_PAY_HOSTS`. An unsubscribe the gateway answers with `unknown` must raise an alert there too, naming the ref, because the visitor sees "done".
 
 **The page's side.** Any other status code, status word, field or request id, a repeated field, bytes that are not UTF-8, a redirect, or no complete answer within 5 seconds throws, and the visitor gets 503. The page never retries by itself. A call that timed out may have taken effect, so the visitor's next try can answer `used`.
 

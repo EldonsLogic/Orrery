@@ -12,8 +12,8 @@ const MAX_ANSWER = 8192;
 const SLUG = /^[a-z0-9-]{1,48}$/;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 // A person accepts what the title says: no control character or half character, and nothing that turns the
-// reading direction around (U+202A to U+202E). The direction marks Arabic text uses are fine.
-const TITLE = /^[^\p{Cc}\p{Cs}\u202a-\u202e]+$/u;
+// reading direction around (U+202A to U+202E, U+2066 to U+2069). The direction marks Arabic text uses are fine.
+const TITLE = /^[^\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]+$/u;
 
 // Per operation: the statuses the gateway may answer, and the fields that come with `ok` (every other status carries none).
 const ANSWERS = {
@@ -46,7 +46,7 @@ function checked(op, sent, requestId, raw) {
     || !Object.entries(fields).every(([k, valid]) => typeof a[k] === 'string' && valid(a[k], sent))) throw badAnswer();
   // Exactly these fields, once each: all of them are there and are strings, so any other field, or one sent twice (JSON.parse keeps the
   // last and says nothing), shows as more strings in the text than two per field. A replacement character means the bytes were not UTF-8 (or the text was already damaged).
-  if (raw.match(/"(?:[^"\\]|\\.)*"/g).length !== 2 * names.length || raw.includes('\ufffd')) throw badAnswer();
+  if (raw.match(/"(?:[^"\\]|\\.)*"/g).length !== 2 * names.length || names.some((n) => a[n].includes('\ufffd'))) throw badAnswer();
   return a;
 }
 

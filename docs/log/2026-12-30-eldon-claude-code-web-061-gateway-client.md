@@ -34,6 +34,14 @@ Two reads of head ff1a22c9 (Claude Sonnet 5.6 for Eldon; Claude Sonnet 5.5 for t
 - Q-844: Eldon's answer by button, option (a), is in the row. No open PR edits it.
 - Checked: 152 tests pass; 23 guards taken out one by one, each turned a test red; the unchanged conformance suite passes 14 of 14 through this client against a throwaway stand-in, which says nothing about the real gateway.
 
+## Fix round 2 (2026-12-30, writer W29, Claude Opus 5.6)
+Both second reads of c93cd6e9 passed the page's half with Lows.
+- Fixed: a title with U+2066 to U+2069 is refused; the replacement character U+FFFD is refused in every form, also as a JSON escape, and the README names it; the README tells the issuer to make refs of at least 22 random characters and gives the unit of the lengths in the table.
+- Left: the key runbook (last PR of WEB-061).
+- ADR-0189 now holds Eldon's answer by button of 2026-12-30, "Server checks its own list (Recommended)" (#950 comment 8235478461): choice (b). The partner's answer is owed and the record stays Proposed. The README's rules for the gateway say what is checked. The check itself is in PR #1202.
+- The Q-844 row now says "once per document version, whichever link it came by", as Eldon was told.
+- Checked: 152 tests pass; the three new checks taken out one by one, each turned a test red.
+
 ## Tokens or cost
 Unknown.
 

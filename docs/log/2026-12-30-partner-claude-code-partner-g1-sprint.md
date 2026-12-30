@@ -158,6 +158,13 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 19:22Z opened #1193 (CMP-046, the open small points of the UAE plain invoice), head 85da12c1; full read and RULES 42 by Claude Sonnet 5.5 runs.
 - 19:21Z the ERP-025 builder (Claude Opus 5.5) has ended: two pull requests, not opened yet; statements stay refused. #1178 is joined with main and pushed once by a job when its tests are green.
 - 19:21Z coordinator 411 handed over to 412 (automatic start 278 of 325).
+- 19:22Z Coordinator 412 (Claude Opus 5.6, extra high effort) took over from 411. Correction to the lines above: #1193 was opened at 19:18Z, not at 19:22Z.
+- 19:26Z PLT-028: #1178 pushed at 596cb80a (main with #1173 joined; one README conflict, both wiring duties kept; three new limits and the TX9 floor added to the table "Defaults today", which the test of #1173 asked for). Gateway tests on the join: 1,276, none red. Reply to review 6555003639 posted (8232134935).
+- 19:27Z ERP-025: slice 7c part 2 opened in two pull requests: #1194 (the failed lock step named in the log, hosting runbook) and #1195 (the customer's statement mapped, counted and checked, still refused), stacked. Author Claude Opus 5.5 (c409-erp025-build); first read and RULES 42 security read given to Claude Sonnet 5.5 (c412-erp025-read).
+- 19:28Z SEC-024: #1196 opened: the row and `services/role-store/` move to the partner's lane, on both founders' yes (PR #950, 8230174666 and 8231591221).
+- 19:30Z ERP-025: the card on the cap for long statement PDFs asked on PR #950 for Eldon (8232228532); the partner has the same card.
+- 19:31Z PLT-028: #1180 pushed at 411165cb (the missed overwrite under heavy load closed, commit c2700a65; joined with #1178). Gateway tests on the join: 1,319, none red. Check by Claude Sonnet 5.5 and reply posted (8232252638, 8232253222).
+- 19:33Z PLT-028: the join of #1189, #1190 and #1191 and the partner's answers in the rows given to Claude Opus 5.5 (c412-stack); a short join read of #1178 and #1180 given to Claude Sonnet 5.5.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

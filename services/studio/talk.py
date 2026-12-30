@@ -336,6 +336,7 @@ class Talk:
                 lines.append(words["limit_stays"].format(limit=words[f"limit_{q}"], value=_value(self.iv.catalog.get(q), values, lang, _currency(s, waiting=q in s.pending))))
         if PERCENT[0] in unplaced and not any(x.endswith("%") for x in unplaced[PERCENT[0]]):
             lines.append(words["limit_percent"].format(limit=words[f"limit_{PERCENT[0]}"]))
+        lines += [words["limit_amount"].format(limit=words[f"limit_{q}"]) for q in MONEY if unplaced.get(q) and all(x.endswith("%") for x in unplaced[q])]
         examples = [words[f"limit_example_{q}"] for q in unplaced]
         return " ".join([*lines, words["limit_write"].format(example=examples[0]), *(words["limit_or"].format(example=x) for x in examples[1:])])
 

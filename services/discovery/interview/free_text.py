@@ -503,7 +503,8 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         placed.pop(q, None)
     asks_for = [q for q, amounts in unsure.items() if q not in kept and not any(amounts.keys() & v for v in placed.values())]
     asks_for += [q for q, found in kept.items() if q in LIMITS and len({repr(v) for _, v, *_ in found}) > 1]
-    iv.amount_typed(s, *asks_for, *lost)
+    if limits_too:  # only the chat asks about them
+        iv.amount_typed(s, *asks_for, *lost)
     if any(set(unsure.get(q, ())) != {None} for q in asks_for) or not unclear_number(text):  # that one is asked about by itself
         out.unplaced = {q: [x for x in unsure.get(q, {}).values() if x] for q in LIMITS if q in asks_for}
     for q in iv.catalog.questions:

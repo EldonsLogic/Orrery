@@ -60,7 +60,11 @@ DOUBT = [
     ("Sales orders from 5000 to 6000 need my approval", {SALES}, "5,000 6,000"), ("Sales orders above 5000 or 6000 need my approval", {SALES}, "5,000 6,000"),
     ("Sales orders above 5000-6000 need my approval", {SALES}, "5,000 6,000"), ("Purchase orders above 5000/6000 need my approval", {ORDERS}, "5,000 6,000"),
     ("Sales orders above 50000, or sorry, 90000, need my approval", {SALES}, "50,000 90,000"), ("Sales orders above 50000, sorry 90000 or 95000, need my approval", {SALES}, "50,000 90,000 95,000"),
-    ("Sales orders above 50000 no 90000 need my approval", {SALES}, "50,000 90,000"), ("Sales orders above 50000, sorry 90000 for purchases, need my approval", {SALES}, "50,000 90,000"),
+    ("Sales orders above 50000 no 90000 need my approval", {SALES}, "50,000 90,000"), ("Sales orders above 50000, sorry 90000 for purchases, need my approval", {SALES, ORDERS}, "50,000 90,000"),
+    ("Orders worth 90,000 are common but I approve all", {SALES}, "90,000"), ("Sales orders above 90,000 are rare but I approve them all", {SALES}, "90,000"),
+    ("I handle sales myself and anything over 30,000 on purchases needs my approval", {SALES, ORDERS}, "30,000"), ("Sales above 90,000; purchases above 30,000", {SALES, ORDERS}, "90,000 30,000"),
+    ("Sales orders above 10% need my approval", {SALES}, "10%"), ("أدير المبيعات بنفسي وأي شيء فوق 30,000 على المشتريات يحتاج موافقتي", {SALES, ORDERS}, "30,000"),
+    ("طلبات البيع بقيمة 90,000 كثيرة لكن أوافق على الكل", {SALES}, "90,000"), ("البيع فوق 90,000، الشراء فوق 30,000", {SALES, ORDERS}, "90,000 30,000"), ("طلبات البيع فوق 10% تحتاج موافقتي", {SALES}, "10%"),
     ("Discounts above 10% or 15% need my approval", {DISCOUNT}, "10% 15%"), ("Sales orders above 5000 pallets need my approval", {SALES}, "5,000"),
     ("I approve orders, Marina 4500", {SALES}, "4,500"), ("I approve orders, Marina has above 4500", {SALES}, "4,500"), ("Sales are above 90,000 and I approve every order", {SALES}, "90,000"), ("Sales orders above 90,000 a day need my approval", {SALES}, "90,000"), ("Sales orders above 90,000 need my approval, VIP customers 120,000", {SALES}, "90,000 120,000"), ("Our sales are above 90,000 and I approve every order", {SALES}, "90,000"), ("مبيعاتنا فوق 90,000 وأنا أوافق على كل طلب", {SALES}, "90,000"), ("Sales orders above 90,000 need my approval. Sales orders above 50,000 need my approval.", {SALES}, "90,000 50,000"),
     ("طلبات البيع فوق 5000 أو 6000 تحتاج موافقتي", {SALES}, "5,000 6,000"), ("طلبات البيع بين 5000 و6000 تحتاج موافقتي", {SALES}, "5,000 6,000"),
@@ -138,7 +142,8 @@ ORDINARY = [
     ("Sales orders above 90,000 need approval from 2 managers", {SALES: 90000}), ("Sales orders above 90,000 need my approval within 24 hours", {SALES: 90000}), ("Sales orders above 90,000 GM approval", {SALES: 90000}),
     ("We have 1200 products and sales orders above 90,000 need my approval", {SALES: 90000}), ("We are 45 people in 3 branches, and sales orders above 90,000 need my approval", {SALES: 90000}),
     ("Call me on 5551234, we have 2 branches and orders over 90,000 need my approval", {SALES: 90000}), ("We do 1,200 sales orders a month and those above 90,000 need my approval", {SALES: 90000}),
-    ("Our order book is with 5551234 and orders above 90,000 need my approval", {SALES: 90000}), ("We opened in 2015 and sales orders above 90,000 need my approval", {SALES: 90000}), ("My approval limit for sales orders is 90,000", {SALES: 90000}), ("Sales limit: 90,000", {SALES: 90000}),
+    ("Our order book is with 5551234 and orders above 90,000 need my approval", {SALES: 90000}), ("Order number 300000000000003 needs approval above 90,000", {SALES: 90000}), ("Sales orders of 90,000 or more need my approval", {SALES: 90000}), ("Orders of 90,000 need my approval", {SALES: 90000}),
+    ("We opened in 2015 and sales orders above 90,000 need my approval", {SALES: 90000}), ("My approval limit for sales orders is 90,000", {SALES: 90000}), ("Sales limit: 90,000", {SALES: 90000}),
     ("Purchase orders above 30,000 and sales orders above 90,000 need my approval", {SALES: 90000, ORDERS: 30000}), ("Sales and purchase orders above 90,000 need my approval", {SALES: 90000, ORDERS: 90000}),
     ("Orders to suppliers above 30,000 need my approval", {ORDERS: 30000}), ("Purchases over 30k need my okay", {ORDERS: 30000}), ("Discounts over 15% need my approval", {DISCOUNT: 15}),
     ("Any discount of more than 15 percent has to be okayed by me", {DISCOUNT: 15}), ("Sales orders > 90,000 need my approval", {SALES: 90000}), ("Sales that are above 90,000 need my approval", {SALES: 90000}),
@@ -209,6 +214,15 @@ def test_the_ai_does_not_pick_one_of_two_numbers_either(host, ai):  # noqa: F811
     assert EN["limit_q_po_threshold"] in say(host, text) and not s.pending and ORDERS not in s.answers
 
 
+def test_two_values_of_the_ai_for_one_limit_are_asked_about(host, ai):  # noqa: F811
+    text = "Big deals over 80,000 are my call, small ones over 20,000 too"
+    ai.on(text, [(SALES, {SALES: 80000}, "over 80,000"), (SALES, {SALES: 20000}, "over 20,000")])
+    s = held(host)
+    assert EN["limit_q_sales_order_threshold"] in say(host, text) and SALES not in s.answers and s.unread == [SALES]
+    say(host, "usual settings")
+    assert s.current == SALES and SALES not in s.answers
+
+
 def test_a_list_without_a_limit_and_a_question_about_a_limit(chat):  # noqa: F811
     assert read("no, make it 5,000", {SALES: 75000}, waiting=("q_company_name",)) == ({}, {SALES: {5000}})  # about the name, or the old limit?
     assert read("5,000", {SALES: 75000}, waiting=("q_company_name",)) == ({}, {}) and read("it's 5,000", {SALES: 75000}, waiting=("q_company_name",)) == ({}, {})
@@ -238,11 +252,11 @@ def test_a_doubtful_amount_is_never_in_the_plan(chat):  # noqa: F811
     assert '"value": 90000' in text and '"value": 50000' not in text
 
 
-@pytest.mark.parametrize("text", ["a" * 4000, "ok" * 2000, "5000 or " * 500, "5000, sorry " * 330, "sorry" + " " * 3990 + "5", "no, " * 1000, "لا، خليها " * 400, "approve " * 490 + "90,000"])
+@pytest.mark.parametrize("text", ["a" * 4000, "ok" * 2000, "5000 or " * 500, "5000, sorry " * 330, "sorry" + " " * 3990 + "5", "no, " * 1000, "approve " + "-," * 1990, "1;" * 2000, "approve sales " + "90,000 or " * 398, "approve vat 90,000 " * 210, "لا، خليها " * 400, "approve " * 490 + "90,000"])
 def test_a_hostile_message_is_read_in_a_moment(text):
     began = time.perf_counter()
     read(text, {SALES: 75000}, waiting=(SALES,))
-    assert time.perf_counter() - began < 2  # about 0.1 s; a loaded machine gets time
+    assert time.perf_counter() - began < 1.5  # about 0.1 s; a loaded machine gets time
 
 
 @pytest.fixture(params=["silent", "down", "none"])

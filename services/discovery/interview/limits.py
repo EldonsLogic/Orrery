@@ -5,6 +5,7 @@ that ties it to the rule is known. Else it is asked about. Nothing here is store
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from typing import NamedTuple
 
 from .number_words import PERCENT_AFTER, Phrase, number_copy, read
@@ -47,8 +48,10 @@ _IT_IS = re.compile(r"\W*(?:it['\u2019]?s|it is|that['\u2019]?s)\s")  # only rig
 # "no, we have 1500", "our sales are above 90,000": what the company has or sells, and not what a limit is.
 _OURS = re.compile(r"\b(?:our|we|us|they|you|have|has|had|was|were|are|(?:day|week|month|year)s?)\b|(?<![^\W_])(?:نحن|احنا|عندنا|عندي|لدينا|لدي|معنا|كان|كانت)(?![^\W_])|(?:بيع|مبيعات|مشتريات|طلبات)نا")
 _LESS = re.compile(r"(?:\b(?:under|below|less than|at most)|اقل من|تحت)\s$")
-_NO = re.compile(r"\W*(?:no|لا)\s*[,\u060c:.!\-]")  # "no, ..." is about what we said, and not a part of the rule
+_NO = re.compile(r"^\W{0,9}(?:no|لا)\s*[,\u060c:.!\-]")  # "no, ..." is about what we said, and not a part of the rule
 _PARTS = re.compile(r"[,\u060c]| and | و")
+_FROM = re.compile(r"\b(?:between|from)\b|بين|من")
+_BUT = re.compile(r"\b(?:but|though|however)\b|(?<![^\W_])(?:لكن|ولكن)(?![^\W_])")  # "orders worth 90,000 are common but I approve all"
 _SHORT = 10  # words of a correction, or of an answer to the question about a limit; a longer one names its rule
 # Between two numbers of one rule: nothing but these ("between 5000 and 6000", "5,000 or 6,000"). `_AGAIN`: the first one is taken back
 # ("50000, sorry 90000"). A bare "no" or «لا» right before the second says the opposite as often ("90,000 لا 50,000"), so that is asked about.
@@ -112,15 +115,15 @@ def _amounts(copy: str, words: str, start: int, end: int, found: list, subjects:
     the sentence is about; `doubt`: its words are not all known; `words`: `copy` with spaces for its numbers."""
     stray = []  # a long plain number that nothing calls an amount: "see 1234567"
     linked = [_LINK.fullmatch(copy, a.to, b.at) is not None for a, b in zip(found, found[1:])]
-    out = []
+    ends, out = list(range(len(found))), []  # "between 200 and 300 orders": what follows the last one of a range is counted by each
+    for i in reversed(range(len(linked))):
+        if linked[i] and (_RANGE.search(copy, found[i].to, found[i + 1].at) or _FROM.search(copy[max(start, found[i].at - 40):found[i].at])):
+            ends[i] = ends[i + 1]
     for i, p in enumerate(found):
-        before, share = copy[max(start, p.at - 40):p.at], bool(PERCENT_AFTER.match(copy, p.to))
+        before, share, last = copy[max(start, p.at - 40):p.at], bool(PERCENT_AFTER.match(copy, p.to)), ends[i]
         coin = bool(_COIN_BEFORE.search(before) or _COIN_AFTER.match(copy, p.to))
-        instead = i > 0 and _again(copy, found[i - 1], p) and any(x.p is found[i - 1] and x.clear for x in out)  # it stands where the first one stood
+        instead = i > 0 and _again(copy, found[i - 1], p) and bool(out) and out[-1].p is found[i - 1] and out[-1].clear  # it stands where the first one stood
         strong = bool(instead or _STRONG.search(before) or _MORE.match(copy, p.to))
-        last = i  # "between 200 and 300 orders": what follows the last one of a range is counted by each
-        while last < len(linked) and linked[last] and (_RANGE.search(copy[found[last].to:found[last + 1].at]) or re.search(r"\b(?:between|from)\b|بين|من", before)):
-            last += 1
         near = [m for m in subjects if m.end() <= p.at][-1:] or [m for m in subjects if m.start() >= p.to][:1]
         daily = _PERIOD.match(copy, found[last].to)  # "sales orders above 90,000 a day" is asked about; "we sell for 90,000 a month" is no limit
         if daily and not (strong and near and near[0].end() <= p.at and re.search("order|طلب|امر", near[0][0])) or not daily and not coin and _COUNT.match(copy, found[last].to):
@@ -130,13 +133,13 @@ def _amounts(copy: str, words: str, start: int, end: int, found: list, subjects:
         word = re.match(r"\s*([^\W\d_]+)", rest)
         counted = bool(daily) or bool(word) and not _known(_flat(word[1]), _FOLLOWS) and not _WHOLE_WORD.match(rest.lstrip())
         gap = (words[near[0].end():p.at] if near[0].end() <= p.at else words[p.to:near[0].start()]) if near else words[start:p.at]
-        loose = _strange(_CUT[near[0].start() >= p.to].sub("", gap) if near else gap)
+        loose = len(gap) > 200 or _strange(_CUT[near[0].start() >= p.to].sub("", gap) if near else gap)
         if not strong and not (plain and doubt) and counted and (loose or not near):
             continue  # "warehouse of 2000 sqm"
         big = (p.value is None or p.value >= 1000) and not (p.typed and copy[p.at:p.to].isdigit() and (1900 <= (p.value or 1900) <= 2100 or p.to - p.at > 8 or _CODE.search(before)))
         small = plain and p.value is not None and p.value < 1000 and about & set(LIMITS)
         clear = bool(share or coin or _BOUND.search(before) or strong or big and plain or small and DISCOUNT in about)
-        beside = i and linked[i - 1] and any(x.p is found[i - 1] for x in out) or i < len(linked) and linked[i] and (_STRONG.search(copy[max(start, found[i + 1].at - 40):found[i + 1].at]) or big)
+        beside = i and linked[i - 1] and bool(out) and out[-1].p is found[i - 1] or i < len(linked) and linked[i] and (_STRONG.search(copy[max(start, found[i + 1].at - 40):found[i + 1].at]) or big)
         beside = beside and not share and p.value is not None and p.value >= 100
         if (clear or big or small or beside) and (about or share or coin or p.value is None or p.value >= 100):
             sure = clear and not counted and not (loose and (not strong or _PARTS.search(gap)))
@@ -166,12 +169,14 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
     questions of the list that waits for a yes."""
     copy, phrases = read(text)
     ruled, sure, unsure, at, carried, headed = bool(_RULE.search(copy)), {}, {}, 0, [], False
-    listed, words = [q for q in LIMITS if q in waiting], copy
+    listed = [q for q in LIMITS if q in waiting]
+    blank, starts = list(copy), [p.at for p in phrases]
     for p in phrases:
         to = m.end() if (m := PERCENT_AFTER.match(copy, p.to)) else p.to
-        words = words[:p.at] + " " * (to - p.at) + words[to:]
+        blank[p.at:to] = " " * (to - p.at)
+    words = "".join(blank)
     for end in [*(m.start() for m in _END.finditer(copy)), len(copy)]:
-        part, found, start, at = copy[at:end], [p for p in phrases if at <= p.at < end], at, end + 1
+        part, found, start, at = copy[at:end], phrases[bisect_left(starts, at):bisect_left(starts, end)], at, end + 1
         if not re.search(r"\w", part):
             continue
         rule, question = _RULE.search(part), copy[end:end + 1] in ("?", "\u061f")
@@ -193,7 +198,10 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
         bare = alone and not doubt and bool(listed or asked in LIMITS) and not follows  # "90,000" alone: about the list, or about the question on the screen
         plain = bool(corrects or bare or entry or _LIMIT.search(part))
         about = {m.lastgroup for m in subjects} | set(follows) | (set(meant) if corrects or bare else set())
-        amounts = _amounts(copy, words, start, end, found, subjects, plain, about, corrects and doubt) if corrects or bare or ruled else []
+        # "Sales above 90,000" without a word for approval: asked about
+        states = not rule and not doubt and bool(subjects) and {m.lastgroup for m in subjects} <= set(LIMITS) and not _OURS.search(part) and all(
+            _STRONG.search(copy[max(start, p.at - 40):p.at]) for p in found)
+        amounts = _amounts(copy, words, start, end, found, subjects, plain, about, corrects and doubt) if corrects or bare or ruled or states else []
         if not (rule or corrects or bare or follows or any(m.lastgroup in LIMITS for m in subjects)):
             continue
         # "discounts above 10% on orders above 90,000" is one rule with two numbers; "orders above 90,000 and discounts above 10%" are two rules
@@ -215,8 +223,16 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
                 own = [m for m in subjects if since <= m.start() < p.at and m.lastgroup in LIMITS]
                 split = own and _PARTS.search(copy[own[-1].end():near[0].start()])  # "I approve orders, our capital is above ..." is about the capital
                 kind, unclear = own[-1].lastgroup if own and not split else kind, True
-            if kind == "other" or share and kind != DISCOUNT and not (corrects or bare):
+            part_of_money = share and kind in MONEY and bool(rule) and x.clear  # "sales orders above 10%": that limit is an amount
+            if kind == "other" or share and kind != DISCOUNT and not (corrects or bare or part_of_money):
                 continue
+            after = next((m for m in subjects if m.start() >= p.to), None)
+            if kind in LIMITS and near[0].end() <= p.at and after and after.lastgroup in LIMITS and after.lastgroup != kind and _PARTS.search(
+                    copy[near[0].end():p.at]) and not _PARTS.search(copy[p.to:after.start()] + " ") and not any(p.to < y.at < after.start() for y in found):
+                both_sides = [kind, after.lastgroup]  # "I handle sales myself and anything over 30,000 on purchases"
+            else:
+                both_sides = []
+            unclear = unclear or bool(both_sides) or bool((m := _RULE.search(copy, p.to, end)) and _BUT.search(copy, p.to, m.start()))
             if kind in (*LIMITS, "unsure"):
                 to = [MONEY[0] if kind == "unsure" else kind]
                 pair = [m for m in subjects if m.end() <= near[0].start()][-1:]
@@ -237,6 +253,7 @@ def limits_in(text: str, held: dict, asked=None, waiting: tuple = ()) -> tuple:
                 turnover = re.search(r"(?<!that )(?<!which )(?<!they )\b(?:is|are|was|were|reach\w*|total\w*)\b", copy[near[0].end():p.at]) and rule.start() + start > p.at
                 ours = _OURS.search(copy[start:near[0].end() + 2]) and (m := _RULE.search(copy, p.to, end)) and re.search(r" and | و", copy[p.to:m.start()] + " ")
                 unclear = unclear or bool(turnover or ours)
+            to = both_sides or to
             both = kind in LIMITS and len(to) > 1
             typed = bare and to == [asked]  # "0.5" as the whole answer to the question about this limit
             fits = (x.clear or typed) and p.value is not None and (not share if to[0] in MONEY else p.value <= 100 and not x.coin) and not (

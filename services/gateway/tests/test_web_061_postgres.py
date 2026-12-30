@@ -21,9 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from gateway.public_links import PostgresLinkStore, PublicLinksUnavailable  # noqa: E402
 from gateway.public_links.store import FUNCTIONS  # noqa: E402
 
-MIGRATION = Path(__file__).resolve().parents[1] / "public_links" / "migrations" / "0001_public_links.sql"
-TABLES = ("store_region", "link", "issued", "document_revision", "document", "acceptance", "opt_out", "storefront",
-          "seen_request", "audit")
+MIGRATIONS = sorted((Path(__file__).resolve().parents[1] / "public_links" / "migrations").glob("0*.sql"))
+TABLES = ("store_region", "link", "issued", "document_revision", "document", "acceptance", "opt_out", "pay_session",
+          "storefront", "seen_request", "audit")
 LAST_AUDIT = "SELECT * FROM gateway_public.audit ORDER BY id DESC LIMIT 1"
 N1, N2 = "nonceAAAAAA1", "nonceBBBBBB2"
 AT = datetime(2030, 1, 1, tzinfo=timezone.utc)
@@ -47,7 +47,8 @@ class Database:
         self.port, self.name = int(os.environ["PUBLIC_LINKS_PG_PORT"]), f"web061_{secrets.token_hex(6)}"
         self.password = secrets.token_hex(16)
         self.admin(f"CREATE DATABASE {self.name}", database="postgres")
-        self.admin(MIGRATION.read_text(encoding="utf-8"), script=True)
+        for migration in MIGRATIONS:
+            self.admin(migration.read_text(encoding="utf-8"), script=True)
         self.admin("INSERT INTO gateway_public.store_region (region) VALUES ('r1')")
         for role in ("runtime", "issuer"):
             self.admin(f"CREATE ROLE {self.name}_{role} LOGIN PASSWORD '{self.password}' "
@@ -406,7 +407,7 @@ class IssuedTests(PgCase):
                      "of another purpose": self.numbers[refs[crossed]]}
             for name, nonce in wrong.items():
                 with self.subTest(operation=operation, number=name):
-                    self.assertEqual(self.status(operation, ref, nonce), "unknown")
+                    self.assertEqual(self.status(operation, ref, nonce), "not_issued")
                     row = DB.admin(LAST_AUDIT)[0]
                     self.assertEqual((row["status"], row["reason"], row["ref"], row["tenant_id"], row["nonce_hash"]),
                                      ("unknown", "not_issued", ref, "t_a", hashlib.sha256(nonce.encode()).digest()))
@@ -417,7 +418,7 @@ class IssuedTests(PgCase):
         ref = self.each_kind()["accept"]
         numbers = [f"nonceGUESS0{n}" for n in range(5)] + [self.numbers[ref]]
         got = self.at_once([lambda store, n=n: self.status("accept", ref, n, store) for n in numbers])
-        self.assertEqual(got, ["unknown"] * 5 + ["ok"])
+        self.assertEqual(got, ["not_issued"] * 5 + ["ok"])
         self.assertEqual(len(DB.issuer("acceptances_of", "t_a", "DOC-1")), 1)
 
     def test_the_database_itself_refuses_a_record_for_a_number_that_was_not_issued(self):
@@ -468,9 +469,14 @@ class AuditTests(PgCase):
                      lambda: self.show("r" * 65), lambda: self.shop("s" * 65), lambda: self.shop("a shop")):
             with self.assertRaises(PublicLinksUnavailable):
                 call()
-        for actor, ref in (("u_1", "r" * 65), ("u" * 201, "ref_never_made")):
+        for actor, tenant, ref in (("u_1", "t_a", "r" * 65), ("u" * 201, "t_a", "ref_never_made"),
+                                   ("u_1", "t" * 65, "ref_never_made"), ("u_1", "t a", "ref_never_made")):
             with self.assertRaisesRegex(Exception, "audit"):
-                DB.issuer("revoke_link", actor, "t_a", ref)
+                DB.issuer("revoke_link", actor, tenant, ref)
+        for size in (0, 31, 33, 100_000):  # the store sends a SHA-256; only a direct login can send anything else
+            with self.subTest(size=size), self.assertRaisesRegex(Exception, "audit_nonce_hash_check"):
+                DB.admin("SELECT gateway_public.unsubscribe('r1', $1, 'ref_never_made', $2)", self.claimed(), bytes(size),
+                         role="runtime")
         self.assertEqual(DB.one("SELECT count(*) FROM gateway_public.audit"), 0)
 
 

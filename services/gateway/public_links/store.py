@@ -1,6 +1,6 @@
-"""The PostgreSQL store of the public links (WEB-061). The rules live in `migrations/0001_public_links.sql`: each call
-here is one statement and so one transaction, with its audit row in it. Every failure is `PublicLinksUnavailable`; no
-driver text leaves this module, it can carry a row's values.
+"""The PostgreSQL store of the public links (WEB-061). The rules live in `migrations/`: each call here is one statement
+and so one transaction, with its audit row in it. Every failure is `PublicLinksUnavailable`; no driver text leaves this
+module, it can carry a row's values.
 
 Nothing is tried twice: a call whose answer was lost may have taken effect, and only the visitor's next try can tell.
 asyncpg is imported on first use, so the gateway package works without it.
@@ -19,7 +19,8 @@ from typing import Any, Callable, Mapping
 _log = logging.getLogger(__name__)
 _CONNECT_KEYS = {"host", "port", "user", "password", "database", "ssl"}
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-FUNCTIONS = ("claim_request", "note_refusal", "unsubscribe", "accept_document", "accept", "storefront_of")
+FUNCTIONS = ("claim_request", "note_refusal", "pay_begin", "pay_finish", "unsubscribe", "accept_document", "accept",
+             "storefront_of", "number_not_issued")
 # A login that can do more than run these functions is a deployment mistake: refuse to work with it. It may be a member
 # of gateway_public_runtime only, and neither of the two, nor PUBLIC, may own or be granted anything on a table, column
 # or sequence of the schema (the check of budget_postgres.py).
@@ -70,9 +71,19 @@ class PostgresLinkStore:
     def note_refusal(self, request_id: str, action: str, reason: str, ref: str | None = None) -> None:
         self._call("note_refusal", request_id, action, reason, ref)
 
+    def pay_begin(self, request_id: str, ref: str, nonce: str) -> Mapping[str, Any]:
+        """`status` (`begun`, `unknown` or `not_issued`), `tenant_id`, `invoice_id`, `idempotency_key`."""
+        status, row = self._use("pay_begin", request_id, ref, nonce)
+        return {**row, "status": status}
+
+    def pay_finish(self, request_id: str, ref: str, nonce: str, key: str, state: str, checkout_id: str | None,
+                   expires_at: datetime | None) -> str:
+        """`ok`, `used`, `pending`, `unknown`, `not_issued`, `expired` or `mismatch`."""
+        return self._use("pay_finish", request_id, ref, nonce, key, state, checkout_id, expires_at)[0]
+
     def unsubscribe(self, request_id: str, ref: str, nonce: str) -> str:
-        """`ok`, `used` or `unknown`."""
-        return self._call("unsubscribe", request_id, ref, _hash(nonce))["unsubscribe"]
+        """`ok`, `used`, `unknown` or `not_issued`."""
+        return self._use("unsubscribe", request_id, ref, nonce)[0]
 
     def accept_document(self, request_id: str, ref: str) -> Mapping[str, Any]:
         """`status` (`ok` or `unknown`), `title`, `version`."""
@@ -80,14 +91,21 @@ class PostgresLinkStore:
 
     def accept(self, request_id: str, ref: str, nonce: str, *, page_at: datetime, version: str, locale: str,
                link_kid: str | None) -> str:
-        """`ok`, `used`, `unknown` or `stale`. `page_at` is the page's clock: kept, never judged."""
-        return self._call("accept", request_id, ref, _hash(nonce), page_at, version, locale, link_kid)["accept"]
+        """`ok`, `used`, `unknown`, `not_issued` or `stale`. `page_at` is the page's clock: kept, never judged."""
+        return self._use("accept", request_id, ref, nonce, page_at, version, locale, link_kid)[0]
 
     def storefront(self, request_id: str, slug: str) -> str:
         """`ok` or `unknown`."""
         return self._call("storefront_of", request_id, slug)["storefront_of"]
 
-    def _call(self, function: str, *args: Any) -> Mapping[str, Any]:
+    def _use(self, function: str, request_id: str, ref: str, nonce: str, *args: Any) -> tuple[str, Mapping[str, Any]]:
+        """A call with a link number: its status and its row. `not_issued` is an `unknown` that a person must hear of;
+        the page gets `unknown` for both."""
+        row = self._call(function, request_id, ref, _hash(nonce), *args,
+                         columns="*, gateway_public.number_not_issued($1, $2)")
+        return "not_issued" if row[0] == "unknown" and row["number_not_issued"] else row[0], row
+
+    def _call(self, function: str, *args: Any, columns: str = "*") -> Mapping[str, Any]:
         marks = ", ".join(f"${i + 1}" for i in range(len(args) + 1))
         with self._lock:
             if self._closed or (self._loop is not None and self._pid != os.getpid()):
@@ -95,8 +113,8 @@ class PostgresLinkStore:
             if self._loop is None:
                 self._loop, self._pid = asyncio.new_event_loop(), os.getpid()
                 threading.Thread(target=self._loop.run_forever, name="public-links-store", daemon=True).start()
-            future = asyncio.run_coroutine_threadsafe(
-                self._once(f"SELECT * FROM gateway_public.{function}({marks})", (self.region, *args)), self._loop)
+            sql = f"SELECT {columns} FROM gateway_public.{function}({marks})"
+            future = asyncio.run_coroutine_threadsafe(self._once(sql, (self.region, *args)), self._loop)
         try:
             rows = future.result(self.timeout_s + 0.2)  # the loop's own limit comes first
             if len(rows) == 1:

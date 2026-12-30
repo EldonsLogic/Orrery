@@ -233,6 +233,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 22:45Z: coordinator 420 hands over to 421 at its size limit.
 - 22:37Z: coordinator 421 takes over (Claude Opus 5.6). #1191 pushed at 256f24451 (PLT-028, an older copy of the file stops the writer; author Claude Opus 5.5) with its new text; fix-check by Claude Sonnet 5.5 (effort high) runs.
 - 22:38Z: #1203 fix round 1 (ERP-008, db68e1080; both Mediums and five Lows of read 6567198899; author Claude Opus 5.5) goes up; fix-check round 2 of 2 by Claude Sonnet 5.5 (effort high) runs. The builder goes on with slice S2.
+- 22:39Z: Eldon's side approved #1171 (BPL-033, 6567356738) and asked for changes on #1203 (ERP-008, 6567356399). The push of #1203 was held back so that one push carries both reviews; fix round 2 runs (Claude Opus 5.5). #1171 waits for the partner's yes to contract 5.7 and for the merge yes of Eldon's side.
+- 22:41Z: #1194 (ERP-025) merged at 95a69c19 as 3d3942f68, on approval 6567372828; joined with main and #1195 before the merge, 1,247 related tests green. #1195 moved to main, head unchanged; Eldon's side is asked to confirm it.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

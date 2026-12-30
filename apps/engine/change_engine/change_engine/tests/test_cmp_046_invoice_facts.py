@@ -86,7 +86,8 @@ class _Meta:
 class _Invoice(SimpleNamespace):
     def __init__(self, before=None, installed=facts.INSTALLED_FIELDS, **values):
         base = {"doctype": "Sales Invoice", "docstatus": 0, "company": "Gulf LLC", "customer": "CUST-1",
-                "tax_id": TRN, "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
+                "tax_id": TRN, "company_tax_id": TRN,  # as the engine fills it from the Company on a draft save
+                "customer_address": "Dubai office", "shipping_address_name": "Dubai office",
                 "company_address": "Dubai office",
                 "posting_date": "2026-12-20", "is_return": 0, "is_debit_note": 0, "amended_from": None,
                 **{f: None for f in facts.INSTALLED_FIELDS}}

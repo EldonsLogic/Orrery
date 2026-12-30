@@ -12,7 +12,9 @@ what the offline suites can only assume (#1182 review Low 2):
   of a company without a TRN, and posting still goes ahead (PR 1186 review Low 2).
 
 The company, its addresses, the customer, the items and the invoices are made here and removed at the end, except
-the company, which stays as other bench classes' companies do. All data is synthetic and the CI site is throwaway.
+the company, which stays as other bench classes' companies do; its default tax templates are default again at the end.
+The end runs also when the set-up fails, and each removal is tried and committed on its own (PR 1193 review Low 5).
+All data is synthetic and the CI site is throwaway.
 """
 from __future__ import annotations
 
@@ -58,17 +60,30 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
     """The engine fills the company TRN on a draft save only; posting compares it with the record."""
 
     _created: list = []
+    _defaults: list = []
     _seller = _buyer = ""
 
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        cls._created = []
+        cls._created, cls._defaults = [], []
+        try:
+            cls._set_up()
+        except BaseException:
+            try:
+                cls._undo()
+            finally:
+                super().tearDownClass()
+            raise
+
+    @classmethod
+    def _set_up(cls) -> None:
         _e37._ensure_company(CO)
         _e37._ensure_fiscal_year(DAY)
-        # No VAT on these invoices: no tax template of this company is a default one.
-        for template in frappe.get_all("Sales Taxes and Charges Template", filters={"company": CO["company"]},
-                                       pluck="name"):
+        # No VAT on these invoices: no tax template of this company is a default one until the end.
+        cls._defaults = frappe.get_all("Sales Taxes and Charges Template",
+                                       filters={"company": CO["company"], "is_default": 1}, pluck="name")
+        for template in cls._defaults:
             frappe.db.set_value("Sales Taxes and Charges Template", template, "is_default", 0)
         for code, uom in ((ITEM, "Nos"), (WEIGHED_ITEM, "Kg")):
             if not frappe.db.exists("Item", code):
@@ -91,18 +106,39 @@ class TestCmp046CompanyTrnRealBench(_sec005_bench.RealBenchTestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         try:
-            if frappe is not None:
-                frappe.db.rollback()
-                frappe.set_user("Administrator")
-                for doctype, name in reversed(cls._created):
-                    if not frappe.db.exists(doctype, name):
-                        continue
-                    if frappe.db.get_value(doctype, name, "docstatus") == 1:
-                        frappe.get_doc(doctype, name).cancel()
-                    frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-                _set_trn("")
+            cls._undo()
         finally:
             super().tearDownClass()
+
+    @classmethod
+    def _undo(cls) -> None:
+        """Each step on its own and committed, so one that fails leaves the others done; the failures are raised."""
+        if frappe is None:
+            return
+        frappe.db.rollback()
+        frappe.set_user("Administrator")
+        steps = [(f"remove {doctype} {name}", cls._remove, (doctype, name)) for doctype, name in reversed(cls._created)]
+        steps += [(f"make {template} default again", frappe.db.set_value,
+                   ("Sales Taxes and Charges Template", template, "is_default", 1)) for template in cls._defaults]
+        steps.append(("clear the company TRN", _set_trn, ("",)))
+        failed = []
+        for what, step, args in steps:
+            try:
+                step(*args)
+                frappe.db.commit()
+            except Exception as exc:  # noqa: BLE001 - every step is tried; the failures are raised below
+                frappe.db.rollback()
+                failed.append(f"{what}: {exc}")
+        if failed:
+            raise RuntimeError("CMP-046 bench clean-up failed: " + "; ".join(failed))
+
+    @staticmethod
+    def _remove(doctype: str, name: str) -> None:
+        if not frappe.db.exists(doctype, name):
+            return
+        if frappe.db.get_value(doctype, name, "docstatus") == 1:
+            frappe.get_doc(doctype, name).cancel()
+        frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
 
     def _draft(self, lines=((ITEM, 1, 100.0),)) -> "frappe.model.document.Document":
         doc = frappe.get_doc({

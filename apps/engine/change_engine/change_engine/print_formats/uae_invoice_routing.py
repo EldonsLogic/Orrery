@@ -397,8 +397,9 @@ def _plain_refusals(doc: Any, payload: Mapping[str, Any]) -> list[str]:
     the parties' names and addresses and a company in the UAE (also when no country is stated, as the tax
     invoice's own check, which the plain path does not run). Then the plain list (``plain_blockers``), which
     the draft is warned of: another currency, a note, terms, an amendment reason, an item discount, a cash or
-    non-trade discount, a line whose discount share is above its amount, an advance, several deliveries and a
-    rounded total. Not asked: the TRNs, the date of supply, the VAT account, rate and treatment (no VAT is
+    non-trade discount, a line whose discount share is above its amount, a line amount the page does not reach, a
+    price or share with more than 2 decimals, a line below zero, an exemption reason, an advance, several deliveries
+    and a rounded total. Not asked: the TRNs, the date of supply, the VAT account, rate and treatment (no VAT is
     printed), and the basis of an invoice discount (below)."""
     seller, buyer = payload["seller"], payload.get("buyer")
     codes = ["uae_supplier_details_missing"] if _lacks_details(seller) else []
@@ -472,7 +473,8 @@ def _squeezed(text: str) -> str:
 def _title_behind_non_joiner(data: Mapping[str, Any]) -> bool:
     """True when a printed text that holds U+200C holds a forbidden phrase of the plain page once U+200C and all
     spaces are taken out of both (the page's own comparison ignores case and spacing, ``document_layout._flat``);
-    the text itself prints unchanged."""
+    the text itself prints unchanged. One field at a time: a title split across two fields, or in the brand name,
+    is not read here (PR 1193 review Low 2, Q-1031)."""
     phrases = [_squeezed(phrase) for phrase in DOCUMENT_KINDS[_PLAIN_KIND].forbidden]
     return any(phrase in _squeezed(text) for text in _printed_texts(data) if _NON_JOINER in text for phrase in phrases)
 

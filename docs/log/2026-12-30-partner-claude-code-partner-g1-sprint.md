@@ -94,6 +94,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 02:32Z WEB-062: #1174 (Eldon's side) is ready for our side at 4643d050 (8207379588); our second read runs (Claude Sonnet 5.5). The first approval is the partner's card.
 - 02:35Z ERP-025: fix round 1 of #1183 (the locked-down PDF worker; fixer Claude Opus 5.5, advisor Opus 5.5, 2 calls) pushed as f9a170bb. The worker can no longer change files, read or signal another process; hosting needs Landlock. Fix-check by Claude Sonnet 5.5 started.
 - 02:37Z SEC-024: Eldon's side published ADR-0184 (#1185) and six points for ADR-0185 (8207441204); passed to the author of the running fix round on #1184.
+- 02:36Z PLT-028: fix round 2 of 2 of #1178 (Claude Opus 5.5, advisor Opus 5.5, 2 calls) pushed as 31da1351: a sign-in too large to record gets the answer a normal one gets, and a store answer that can be read but is impossible stops writes again. Fix-check by Claude Sonnet 5.5 runs. The branch for the last code slice is joined (#1180 with #1178; 1009 tests passed).
+- 02:39Z CMP-046: #1186 opened, the plain invoice page of a UAE company without a tax number (Claude Opus 5.5, advisor Opus 5.5), on top of #1182. One question to Eldon's side in its text: a discount on the grand total. Its first read waits for the new head of #1182.
+- 02:39Z SEC-024: Eldon's side answered our six points for the adapter contract (8207612743); passed to the author of the running fix round on #1184.
+- 02:39Z Coordinator 401 hands over to 402 at the soft limit (automatic start 268 of 325); six children keep running: fix-checks of #1171, #1178 and #1183, the second read of #1174, the last fix rounds of #1182 and #1184.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

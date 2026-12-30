@@ -214,6 +214,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:50Z CMP-046: Eldon's side asks for changes on #1199 (6566901240): conflict with main, two places of ADR-0188. The join is made; Claude Opus 5.5 prepares the texts and tests. The push waits for both founders' answers to 8234330179.
 - 21:50Z ERP-008: first build step started (the scope planner, Claude Opus 5.5, no live change). WEB-062: first read of #1201 started (Claude Sonnet 5.5).
 - 21:34Z to 21:44Z Eldon answered eleven more questions by button (8235330844 to 8235597248); each still needs the partner's yes where it says so.
+- 21:51Z Eldon by button: exact totals "Yes to all three" (8235750934) and "Keep the older rule" for a discount on the grand total (8235754475). The partner's answers are open; #1199 is prepared with Eldon's words.
+- 21:52Z Eldon is away with a general word (8235789904); his side took fourteen points of ADR-0039 and the role store on it, and A for Q-915 (8235886649). Each needs the partner's yes; F2 and Keys 4 stay open for Eldon himself.
+- 22:05Z Handover from coordinator 418 to 419. Running: ERP-008 S1 (Claude Opus 5.5), the read of #1201 (Claude Sonnet 5.5), the texts for #1199 (Claude Opus 5.5). #1198 has a new head for a fix-check.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

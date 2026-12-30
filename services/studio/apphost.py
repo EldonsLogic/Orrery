@@ -39,11 +39,11 @@ from agui.ports import Principal  # noqa: E402
 from agui.request import MAX_BODY_BYTES  # noqa: E402
 from instantiate import MAX_NAME, InstantiationError, instantiate, vat_applies  # noqa: E402
 from interview import Interviewer, load_catalog  # noqa: E402
-from interview.catalog import without_personal  # noqa: E402
+from interview.catalog import instantiate_module, without_personal  # noqa: E402
 from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, NO, YES, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
-from interview.free_text import REGISTRATION, hide_registration, number_alone, unfit_number, vat_number_in  # noqa: E402
+from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, unfit_number, vat_number_in  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -57,7 +57,7 @@ from .letters import name_for  # noqa: E402
 from .naming import name_in  # noqa: E402
 from .origins import MONEY, PERCENT, in_plan, origins, vat_open  # noqa: E402
 from .review import for_screen, owner_view  # noqa: E402
-from .talk import (NAMES, Talk, _plain_words, _sentence, _short, _show, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
+from .talk import (NAMES, Talk, _plain_words, _sentence, _short, _show, about_chat, about_vat, again, more_than_number, names_vat_number, no_number,  # noqa: E402
                    not_registered, propose_not_registered, split_own)
 from .try_plan import read_amount, try_order  # noqa: E402
 
@@ -168,9 +168,10 @@ class DiscoveryRuntime:
                 session.retries.pop(session.current, None)
             took, business = self._took_registered(session), sector.confirmed(session)
             without_vat = self._yes_without_vat(session)
-            asked, unread, offered, beside = session.current, False, session.id in self._offered, False
+            asked, unread, offered, beside, chat = session.current, False, session.id in self._offered, False, False
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
+            listed = VAT_NUMBER in self.lists.open(session)
             fresh = self.talk and not session.answers
             parts += [words["number_personal"]] if personal else []
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
@@ -221,7 +222,9 @@ class DiscoveryRuntime:
                     self._sessions[key] = (session, ctx.thread_id)
                     return [words["tell"]]
                 if opens and parts == [words["needed"]]:  # the first question is not on the screen yet
-                    parts = [words["resume"]]
+                    parts = [words["how_it_goes"]]
+                if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
+                    parts, chat = [words["how_it_goes"]], True  # below the question it says how to go on without an answer
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
@@ -236,6 +239,7 @@ class DiscoveryRuntime:
             if beside and asked:  # the rest was read; the number that it names is asked for as well
                 self.interviewer.ask_again(session, VAT_NUMBER)
                 self.interviewer.advance(session)
+            parts = self._number_checked(session, listed, parts, words, lang)
             if vat in ("confirmed", "default") and "q_vat_registered" not in session.answers:
                 parts.append(words["vat_again"])
             if self._took_registered(session) and not took:
@@ -286,6 +290,10 @@ class DiscoveryRuntime:
                     parts.append(self._options(prompt, words))
                 if needed:
                     parts.append(words["number_why"].format(reply=words["no_number_reply"]))
+                elif chat and prompt.qid in REGISTRATION:
+                    parts.append(words["number_go_on"].format(reply=words["no_number_reply"]))
+                elif chat and not self.interviewer.catalog.get(prompt.qid).required:
+                    parts.append(words["unknown_go_on"])
                 if finish and not (needed and self._only_open(session, VAT_NUMBER)):
                     parts.append(words["usual_offer"].format(reply=words["usual_reply"]))
         return parts
@@ -295,10 +303,23 @@ class DiscoveryRuntime:
         return words["options"].format(options=" · ".join(label for _, label in prompt.options))
 
     def _without_vat_number(self, session) -> bool:
-        """The owner told us that the company is registered for VAT, and we have no VAT number of it."""
-        a = session.answers.get("q_vat_registered")
-        return (bool(a) and a["status"] == "confirmed" and a["values"]["vat_registered"] is True and self._has_vat(session)
-                and VAT_NUMBER not in session.answers)
+        """The company is registered for VAT, as the owner told us, and we have no VAT number of it."""
+        return self.interviewer.registered(session) and self._has_vat(session) and VAT_NUMBER not in session.answers
+
+    def _number_checked(self, session, listed: bool, parts: list, words: dict, lang: str) -> list:
+        """`parts` with what became of a VAT number given before the country: one that does not fit it is not called saved, and one that waits for
+        the country is still to be checked. `listed`: the number was in the list that this message answers."""
+        iv, saved = self.interviewer, words["saved"]
+        if session.misfit == "new":
+            session.misfit = "told"
+            country = iv.country(session)
+            line = words["number_misfit"].format(country=_show(iv.catalog.get("q_country"), {"country": country}, lang),
+                                                 digits=instantiate_module().number_digits("vat_number", country))
+            parts = [words["saved_rest"] if x == saved and listed else x for x in parts]
+            return [*parts, " ".join([line, *([words["number_ask_again"]] if iv.number_again(session) else [])])]
+        if listed and iv.country(session) is None and session.answers.get(VAT_NUMBER, {}).get("status") == "confirmed":
+            return [words["saved_number_later"] if x == saved else x for x in parts]
+        return parts
 
     def _only_open(self, session, qid: str) -> bool:
         """No other question is still to be asked."""
@@ -313,7 +334,7 @@ class DiscoveryRuntime:
         alone = number_alone(text) if asked is None else ""
         if alone and "q_cr_number" not in session.answers and not unfit_number(self.interviewer.catalog.get("q_cr_number"), text, self.interviewer.country(session)):
             return False
-        return bool(alone) or names_vat_number(text) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
+        return bool(alone) or names_vat_number(text) or named_number(text, VAT_NUMBER) or bool(vat_number_in(text, True)[0] or _VAT_NUMBER.search(_plain_words(text)))
 
     def _says_more(self, text: str) -> bool:
         """The message names the number, gives none and says something else too: it is read like any other message."""

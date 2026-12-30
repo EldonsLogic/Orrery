@@ -117,6 +117,25 @@ describe('W11: the words of the made-up records', () => {
     expect(said).toContain('تسجيل الزيارات وعرضها.');
     expect(said).not.toContain('Record and list visits.');
   });
+  it.each(['en', 'ar'] as const)('name every person of a component request, the approvers among them (%s)', async (l) => {
+    await draw(<ConsoleProvider assumeAudited><FactoryScreen /></ConsoleProvider>, l);
+    const { people, factory: { summary } } = messages[l].console;
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('ul button')];
+    expect(buttons).toHaveLength(factory.fixtureRequests.length);
+    for (const [i, button] of buttons.entries()) {
+      await act(async () => button.click());
+      expect(host.querySelector('article')!.textContent, factory.fixtureRequests[i]!.id).not.toMatch(/(staff|person)-fixture-\d/);
+      const row = [...host.querySelectorAll('article dt')].find((dt) => dt.textContent === summary.approvals)!.nextElementSibling!;
+      const by = (factory.fixtureRequests[i]!.approvals ?? []).map((a) => people[a.by as keyof typeof people]);
+      expect([...row.querySelectorAll('span')].map((x) => x.textContent!.trim()).filter(Boolean)).toEqual(by);
+    }
+  });
+  it('say what a made-up part does as a statement: no Arabic description opens with a question word', () => {
+    const said = factory.sampleFor('ar').flatMap((r) => r.draft?.manifest.description ?? []);
+    expect(said.length).toBeGreaterThan(5);
+    expect(said.filter((text) => /^(من|ما|ماذا|متى|أين|أي|كم|هل|كيف|لماذا)\s/.test(text))).toEqual([]);
+    expect(said).toContain('قائمة بمن استعار كل أداة ومنذ أي يوم.');  // for each tool the person, as in English
+  });
 });
 
 describe('W24: the days of the made-up records', () => {

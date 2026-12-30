@@ -1,13 +1,13 @@
 {
   "artifact": {
-    "artifactId": "art_d170d17bce16b025105a2ec4511042e0",
+    "artifactId": "art_22f0ecd0c3c188ed9563e405b97c3597",
     "artifactSchema": "0.1.0",
     "blueprint": {
       "base": null,
       "diffHash": null,
       "id": "trading-distribution-fixture",
       "target": {
-        "hash": "sha256:03dde9268c3d9fe63b3b81031406c9733cdf1eae3cf12bcf9877b7a642141315",
+        "hash": "sha256:bd58eb924c627a1935198a74f9d98a6b38de0d52179afe43a71ffc8326c1b2c9",
         "revision": 1
       }
     },
@@ -87,7 +87,7 @@
     },
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:d170d17bce16b025105a2ec4511042e0de380426891e7248913e31db5588d76a",
+      "contentHash": "sha256:22f0ecd0c3c188ed9563e405b97c3597d6bd7862af4133bd8c53a5fac4922736",
       "signature": null
     },
     "inverse": null,
@@ -7871,16 +7871,6 @@
         "params": {
           "definition": {
             "entity": "sales_order",
-            "filters": [
-              {
-                "field": "order_date",
-                "type": "date_range"
-              },
-              {
-                "field": "customer",
-                "type": "link"
-              }
-            ],
             "id": "my_orders",
             "kind": "report",
             "labels": {
@@ -7923,16 +7913,6 @@
         "params": {
           "definition": {
             "entity": "purchase_invoice",
-            "filters": [
-              {
-                "field": "invoice_date",
-                "type": "date_range"
-              },
-              {
-                "field": "supplier",
-                "type": "link"
-              }
-            ],
             "id": "payables_aging",
             "kind": "report",
             "labels": {
@@ -7982,16 +7962,6 @@
         "params": {
           "definition": {
             "entity": "sales_invoice",
-            "filters": [
-              {
-                "field": "invoice_date",
-                "type": "date_range"
-              },
-              {
-                "field": "customer",
-                "type": "link"
-              }
-            ],
             "id": "receivables_aging",
             "kind": "report",
             "labels": {
@@ -8047,20 +8017,6 @@
         "params": {
           "definition": {
             "entity": "sales_order",
-            "filters": [
-              {
-                "field": "order_date",
-                "type": "date_range"
-              },
-              {
-                "field": "branch",
-                "type": "select"
-              },
-              {
-                "field": "customer",
-                "type": "link"
-              }
-            ],
             "id": "sales_overview",
             "kind": "dashboard",
             "labels": {
@@ -8131,12 +8087,6 @@
         "kind": "report.upsert",
         "params": {
           "definition": {
-            "filters": [
-              {
-                "field": "warehouse",
-                "type": "select"
-              }
-            ],
             "id": "stock_on_hand",
             "kind": "report",
             "labels": {
@@ -8186,12 +8136,6 @@
         "params": {
           "definition": {
             "entity": "sales_invoice",
-            "filters": [
-              {
-                "field": "invoice_date",
-                "type": "date_range"
-              }
-            ],
             "id": "vat_summary",
             "kind": "report",
             "labels": {

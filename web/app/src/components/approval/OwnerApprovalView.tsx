@@ -337,8 +337,11 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
     </>
   );
   // A gap's reference is an internal key and is never shown. A part is called by our words for it, else by its kind with
-  // the plan's own name where it has one, so no gap is hidden.
-  const gapWords = (path: string, ref: string) => (/^[a-z_]+\.[a-z0-9_]+$/.test(ref) && t.has(`${path}.${ref}`) ? t(`${path}.${ref}`) : null);
+  // the plan's own name where it has one, so no gap is hidden. A report's reference is its bare id.
+  const gapWords = (path: string, kind: string, ref: string) => {
+    const key = kind === 'report' ? `report.${ref}` : ref;
+    return /^[a-z_]+\.[a-z0-9_]+$/.test(key) && t.has(`${path}.${key}`) ? t(`${path}.${key}`) : null;
+  };
   const inWords = (kind: string, ref: string) => {
     const it = planItems.find((x) => x.kind === kind && x.id === ref);
     const own = it ? itemName(it) : kind === 'component' ? ours('module', ref) : '';
@@ -346,8 +349,8 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   };
   const gapKind = (g: GapsSection['items'][number]) => g.kindKey.slice('oa.gap.kind.'.length);
   const gapRow = ([g, ...same]: GapLine) => {
-    const short = gapWords('gap.short', g.ref);
-    const sentence = g.status !== 'partial' ? gapWords('gap.item', g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
+    const short = gapWords('gap.short', gapKind(g), g.ref);
+    const sentence = g.status !== 'partial' ? gapWords('gap.item', gapKind(g), g.ref) : g.status === 'partial' && short ? t('gap.partly', { name: short }) : null;
     return <>{sentence ?? inWords(gapKind(g), g.ref)}{same.length > 0 ? <span className={styles.muted}> {t('gap.both')}</span> : null}</>;
   };
   const gapCounts = (s: GapsSection) => {
@@ -357,8 +360,9 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
   /** A requirement id is `kind:ref`, both internal. */
   const unpricedName = (id: string) => {
     const at = id.indexOf(':');
+    const kind = at > 0 ? id.slice(0, at) : 'other';
     const ref = id.slice(at + 1);
-    return gapWords('gap.short', ref) ?? inWords(at > 0 ? id.slice(0, at) : 'other', ref);
+    return gapWords('gap.short', kind, ref) ?? inWords(kind, ref);
   };
   // The view's own sentence invites a decision on the draft, so an approved plan gets it without that part.
   const notLive = (s: GapsSection, short: boolean) =>
@@ -370,7 +374,7 @@ function ApprovalScreen({ view, port, initialChoice = null, origins, draftNote, 
     const open = items.filter((g) => g.status !== 'partial' || LEGAL_KINDS.has(g.kindKey));
     const rows = open.length > 0 ? open : items;
     if (!s.blocksProductionKey || rows.length === 0) return null;
-    const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', g.ref) ?? inWords(gapKind(g), g.ref));
+    const names = rows.slice(0, NAMED).map((g) => gapWords('gap.short', gapKind(g), g.ref) ?? inWords(gapKind(g), g.ref));
     const more = rows.length - names.length + s.moreItems;
     return t('glance.needs', { items: more > 0 ? tally([...names, t('glance.others', { count: more })]) : list(names) });
   };

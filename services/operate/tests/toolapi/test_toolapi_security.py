@@ -388,7 +388,7 @@ def test_t9_checker_needs_the_registry_it_was_built_with(bp):
 
 # ---- T10 ------------------------------------------------------------------------------------------------------------
 def test_t10_report_filter_without_field_is_coded(bp):
-    bp["reports"][0]["filters"].append({"type": "select"})
+    bp["reports"][0]["filters"] = [{"type": "select"}]
     res = generate_tool_api(bp)
     assert "TAPI-INPUT-003" in codes(res) and res.tools == []
 

@@ -40,7 +40,7 @@ Module vocabulary: [blueprint-modules.md](blueprint-modules.md) (ADR-0079). Ever
 
 ### How a concept reaches the adapter
 1. A Blueprint binds a concept to an entity (`modules.<module>.entities.<concept>`). The mapping entry for that entity lists those concepts in `concepts` (`crm.opportunity`; a shared entity lists several, such as `crm.campaign` and `marketing.campaign`).
-2. The compiled artifact carries the same concept ids with the entity. They are platform words, never engine names. The artifact property is not in [compiled-artifact.schema.json](compiled-artifact.schema.json) yet: the compiler work (BPL-061) adds it.
+2. The compiled artifact carries the same concept ids with the entity. They are platform words, never engine names. Since compiled artifact 0.5.0 (ADR-0187, Proposed) they come with the module's own step: `module.enable` and `module.configure` hold the whole module node, `entities.<concept>` included. An `entity.add` does not carry them, and it runs before the module step; how the real adapter learns the concept of a new entity is open (ADR-0187).
 3. The adapter picks the engine record from the mapping entry for the concept, never from the entity id or a label. A concept with no entry, or an entry whose concepts differ from the Blueprint's binding, must be refused, with no fallback to a custom record. The compiler refuses both (CMP-MAP-010, BPL-062); the adapter does not check it yet (BPL-061).
 
 ### Concept to engine record

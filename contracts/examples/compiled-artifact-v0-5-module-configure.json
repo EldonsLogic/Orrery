@@ -1,0 +1,719 @@
+{
+  "artifactId": "art_b9ee4347cb75df8d8edb45017f4976e9",
+  "artifactSchema": "0.5.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:3a95c1b55eea625a80d34ced30320409f50b8097fa376bea7622f2a19172de33",
+      "revision": 1
+    },
+    "diffHash": "sha256:63c45d22b9500cd2793867993e979403dc281f5a8538a42044d13c8a50221365",
+    "id": "example-modules-001",
+    "target": {
+      "hash": "sha256:c032d2ba8b76f5784470d7661dfdf436e3a715be3fa39cf0f08ea1b3e23614ff",
+      "revision": 2
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.supplier",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "crm.core",
+      "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "manufacturing.core",
+      "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "marketing.core",
+      "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "projects.core",
+      "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "purchasing.purchase_order",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:b9ee4347cb75df8d8edb45017f4976e91cae78fd169edc8f6e9b93ea3b33169c",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_290d04a89e9f79c3bd0da5467c06dc5f",
+    "artifactSchema": "0.5.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:c032d2ba8b76f5784470d7661dfdf436e3a715be3fa39cf0f08ea1b3e23614ff",
+        "revision": 2
+      },
+      "diffHash": "sha256:efec15886d55f1308ad21764ab06e0660a88288007d723efe9cc11838ece5686",
+      "id": "example-modules-001",
+      "target": {
+        "hash": "sha256:3a95c1b55eea625a80d34ced30320409f50b8097fa376bea7622f2a19172de33",
+        "revision": 1
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.supplier",
+        "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "crm.core",
+        "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "manufacturing.core",
+        "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "marketing.core",
+        "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "projects.core",
+        "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "purchasing.purchase_order",
+        "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:290d04a89e9f79c3bd0da5467c06dc5f61348112e169b38aa1f3bab039088d49",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "count_equals",
+        "expected": 4,
+        "id": "pc_001",
+        "pointer": "/modules"
+      },
+      {
+        "check": "exists",
+        "id": "pc_002",
+        "pointer": "/modules/crm"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 0,
+        "branding": 0,
+        "compliance": 0,
+        "config": 1,
+        "cosmetic": 1,
+        "data_shape": 0,
+        "destructive": 1
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "destructive",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": false,
+      "total": 3,
+      "touchesAccess": false,
+      "touchesCompliance": false,
+      "touchesLedgerOrTax": false
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "additive",
+        "impact": "destructive",
+        "kind": "module.configure",
+        "params": {
+          "after": {
+            "activityTypes": [
+              "call",
+              "meeting",
+              "visit",
+              "note",
+              "follow_up"
+            ],
+            "campaignLink": true,
+            "component": "crm.core",
+            "entities": {
+              "activity": "crm_activity",
+              "campaign": "campaign",
+              "contact": "contact",
+              "customer": "customer",
+              "lead": "lead",
+              "opportunity": "opportunity"
+            },
+            "leadSources": [
+              {
+                "id": "referral",
+                "labels": {
+                  "ar": "توصية",
+                  "en": "Referral"
+                }
+              },
+              {
+                "id": "exhibition",
+                "labels": {
+                  "ar": "معرض",
+                  "en": "Exhibition"
+                }
+              }
+            ],
+            "lostReasons": [
+              {
+                "id": "price",
+                "labels": {
+                  "ar": "السعر",
+                  "en": "Price"
+                }
+              }
+            ],
+            "pipeline": {
+              "stages": [
+                {
+                  "id": "qualify",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "تأهيل",
+                    "en": "Qualify"
+                  },
+                  "probabilityPercent": 10
+                },
+                {
+                  "id": "proposal",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "عرض سعر",
+                    "en": "Proposal"
+                  },
+                  "probabilityPercent": 50
+                },
+                {
+                  "id": "negotiation",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "تفاوض",
+                    "en": "Negotiation"
+                  },
+                  "probabilityPercent": 75
+                },
+                {
+                  "id": "won",
+                  "kind": "won",
+                  "labels": {
+                    "ar": "تم الكسب",
+                    "en": "Won"
+                  },
+                  "probabilityPercent": 100
+                },
+                {
+                  "id": "lost",
+                  "kind": "lost",
+                  "labels": {
+                    "ar": "خسارة",
+                    "en": "Lost"
+                  },
+                  "probabilityPercent": 0
+                }
+              ]
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "crm_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ],
+              "work": [
+                "sales_rep"
+              ]
+            }
+          },
+          "before": {
+            "activityTypes": [
+              "call",
+              "meeting",
+              "visit",
+              "note",
+              "follow_up"
+            ],
+            "campaignLink": true,
+            "component": "crm.core",
+            "entities": {
+              "activity": "crm_activity",
+              "campaign": "campaign",
+              "contact": "contact",
+              "customer": "customer",
+              "lead": "lead",
+              "opportunity": "opportunity"
+            },
+            "leadSources": [
+              {
+                "id": "referral",
+                "labels": {
+                  "ar": "توصية",
+                  "en": "Referral"
+                }
+              },
+              {
+                "id": "exhibition",
+                "labels": {
+                  "ar": "معرض",
+                  "en": "Exhibition"
+                }
+              }
+            ],
+            "lostReasons": [
+              {
+                "id": "price",
+                "labels": {
+                  "ar": "السعر",
+                  "en": "Price"
+                }
+              },
+              {
+                "id": "timing",
+                "labels": {
+                  "ar": "التوقيت",
+                  "en": "Timing"
+                }
+              }
+            ],
+            "pipeline": {
+              "stages": [
+                {
+                  "id": "qualify",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "تأهيل",
+                    "en": "Qualify"
+                  },
+                  "probabilityPercent": 20
+                },
+                {
+                  "id": "proposal",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "عرض سعر",
+                    "en": "Proposal"
+                  },
+                  "probabilityPercent": 50
+                },
+                {
+                  "id": "negotiation",
+                  "kind": "open",
+                  "labels": {
+                    "ar": "تفاوض",
+                    "en": "Negotiation"
+                  },
+                  "probabilityPercent": 75
+                },
+                {
+                  "id": "won",
+                  "kind": "won",
+                  "labels": {
+                    "ar": "تم الكسب",
+                    "en": "Won"
+                  },
+                  "probabilityPercent": 100
+                },
+                {
+                  "id": "lost",
+                  "kind": "lost",
+                  "labels": {
+                    "ar": "خسارة",
+                    "en": "Lost"
+                  },
+                  "probabilityPercent": 0
+                }
+              ]
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "crm_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ],
+              "work": [
+                "sales_rep"
+              ]
+            }
+          }
+        },
+        "phase": 11,
+        "pointer": "/modules/crm",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/modules/crm/lostReasons/timing",
+          "/modules/crm/pipeline/stages/qualify/probabilityPercent"
+        ],
+        "subject": {
+          "id": "crm",
+          "kind": "module",
+          "parents": []
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "count_equals",
+      "expected": 4,
+      "id": "pc_001",
+      "pointer": "/modules"
+    },
+    {
+      "check": "exists",
+      "id": "pc_002",
+      "pointer": "/modules/crm"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 0,
+      "branding": 0,
+      "compliance": 0,
+      "config": 2,
+      "cosmetic": 1,
+      "data_shape": 0,
+      "destructive": 0
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "config",
+    "needsDdlPlanGate": true,
+    "requiresTeamReview": false,
+    "total": 3,
+    "touchesAccess": false,
+    "touchesCompliance": false,
+    "touchesLedgerOrTax": false
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "additive",
+      "impact": "config",
+      "kind": "module.configure",
+      "params": {
+        "after": {
+          "activityTypes": [
+            "call",
+            "meeting",
+            "visit",
+            "note",
+            "follow_up"
+          ],
+          "campaignLink": true,
+          "component": "crm.core",
+          "entities": {
+            "activity": "crm_activity",
+            "campaign": "campaign",
+            "contact": "contact",
+            "customer": "customer",
+            "lead": "lead",
+            "opportunity": "opportunity"
+          },
+          "leadSources": [
+            {
+              "id": "referral",
+              "labels": {
+                "ar": "توصية",
+                "en": "Referral"
+              }
+            },
+            {
+              "id": "exhibition",
+              "labels": {
+                "ar": "معرض",
+                "en": "Exhibition"
+              }
+            }
+          ],
+          "lostReasons": [
+            {
+              "id": "price",
+              "labels": {
+                "ar": "السعر",
+                "en": "Price"
+              }
+            },
+            {
+              "id": "timing",
+              "labels": {
+                "ar": "التوقيت",
+                "en": "Timing"
+              }
+            }
+          ],
+          "pipeline": {
+            "stages": [
+              {
+                "id": "qualify",
+                "kind": "open",
+                "labels": {
+                  "ar": "تأهيل",
+                  "en": "Qualify"
+                },
+                "probabilityPercent": 20
+              },
+              {
+                "id": "proposal",
+                "kind": "open",
+                "labels": {
+                  "ar": "عرض سعر",
+                  "en": "Proposal"
+                },
+                "probabilityPercent": 50
+              },
+              {
+                "id": "negotiation",
+                "kind": "open",
+                "labels": {
+                  "ar": "تفاوض",
+                  "en": "Negotiation"
+                },
+                "probabilityPercent": 75
+              },
+              {
+                "id": "won",
+                "kind": "won",
+                "labels": {
+                  "ar": "تم الكسب",
+                  "en": "Won"
+                },
+                "probabilityPercent": 100
+              },
+              {
+                "id": "lost",
+                "kind": "lost",
+                "labels": {
+                  "ar": "خسارة",
+                  "en": "Lost"
+                },
+                "probabilityPercent": 0
+              }
+            ]
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "crm_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ],
+            "work": [
+              "sales_rep"
+            ]
+          }
+        },
+        "before": {
+          "activityTypes": [
+            "call",
+            "meeting",
+            "visit",
+            "note",
+            "follow_up"
+          ],
+          "campaignLink": true,
+          "component": "crm.core",
+          "entities": {
+            "activity": "crm_activity",
+            "campaign": "campaign",
+            "contact": "contact",
+            "customer": "customer",
+            "lead": "lead",
+            "opportunity": "opportunity"
+          },
+          "leadSources": [
+            {
+              "id": "referral",
+              "labels": {
+                "ar": "توصية",
+                "en": "Referral"
+              }
+            },
+            {
+              "id": "exhibition",
+              "labels": {
+                "ar": "معرض",
+                "en": "Exhibition"
+              }
+            }
+          ],
+          "lostReasons": [
+            {
+              "id": "price",
+              "labels": {
+                "ar": "السعر",
+                "en": "Price"
+              }
+            }
+          ],
+          "pipeline": {
+            "stages": [
+              {
+                "id": "qualify",
+                "kind": "open",
+                "labels": {
+                  "ar": "تأهيل",
+                  "en": "Qualify"
+                },
+                "probabilityPercent": 10
+              },
+              {
+                "id": "proposal",
+                "kind": "open",
+                "labels": {
+                  "ar": "عرض سعر",
+                  "en": "Proposal"
+                },
+                "probabilityPercent": 50
+              },
+              {
+                "id": "negotiation",
+                "kind": "open",
+                "labels": {
+                  "ar": "تفاوض",
+                  "en": "Negotiation"
+                },
+                "probabilityPercent": 75
+              },
+              {
+                "id": "won",
+                "kind": "won",
+                "labels": {
+                  "ar": "تم الكسب",
+                  "en": "Won"
+                },
+                "probabilityPercent": 100
+              },
+              {
+                "id": "lost",
+                "kind": "lost",
+                "labels": {
+                  "ar": "خسارة",
+                  "en": "Lost"
+                },
+                "probabilityPercent": 0
+              }
+            ]
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "crm_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ],
+            "work": [
+              "sales_rep"
+            ]
+          }
+        }
+      },
+      "phase": 11,
+      "pointer": "/modules/crm",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/modules/crm/lostReasons/timing",
+        "/modules/crm/pipeline/stages/qualify/probabilityPercent"
+      ],
+      "subject": {
+        "id": "crm",
+        "kind": "module",
+        "parents": []
+      }
+    }
+  ]
+}

@@ -55,7 +55,12 @@
             "roles": { "type": "array", "items": { "$ref": "#/$defs/element" } },
             "workflows": { "type": "array", "items": { "$ref": "#/$defs/element" } },
             "approvals": { "type": "array", "items": { "$ref": "#/$defs/element" } },
-            "reports": { "type": "array", "items": { "$ref": "#/$defs/element" } }
+            "reports": { "type": "array", "items": { "$ref": "#/$defs/element" } },
+            "modules": {
+              "type": "object", "minProperties": 1, "additionalProperties": false,
+              "description": "Active modules by key, as in the Blueprint, each node with only the properties listed for module in exportedProperties. Absent when no module is on, so the export of a site without modules is the same bytes as before (ADR-0187). Arrays inside a module keep their Blueprint order.",
+              "properties": { "crm": { "type": "object" }, "projects": { "type": "object" }, "manufacturing": { "type": "object" }, "marketing": { "type": "object" } }
+            }
           }
         }
       }

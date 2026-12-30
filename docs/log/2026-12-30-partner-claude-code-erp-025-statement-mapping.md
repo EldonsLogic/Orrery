@@ -28,3 +28,4 @@ Unknown.
 
 ## Next step
 A review by a different model (Tier 3, RULES 42 security review). Then the second result, the route's statement, in its own pull request.
+- Review round 1 (the first read of this pull request): the clause added to ADR-0145 is taken out again, because an accepted record is not edited in place, so the ADR equals main; the runbook now says its conditions add to ADR-0145's switch-on list; condition 7 names the statement timings and points to the open cap card of both founders; the lock word is called a hint in the worker's notes and the runbook.

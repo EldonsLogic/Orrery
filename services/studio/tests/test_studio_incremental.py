@@ -4,6 +4,7 @@ import re
 import pytest
 
 from studio_testlib import STATIC
+from services.studio import session
 
 
 def _field(s, eid, fid):
@@ -110,3 +111,17 @@ def test_new_ui_strings_exist_in_both_languages():
                 "reason.no_inverse", "reason.not_latest", "code.rollback_not_possible", "code.STUDIO-NO-CHANGES",
                 "compile.reversible", "compile.notReversibleInitial", "compile.notReversibleSteps", "compile.unchanged"):
         assert len(re.findall(r"'%s':" % re.escape(key), src)) == 2, key
+
+
+def test_a_change_is_compiled_with_the_mapping_its_base_was_applied_with(client, s, monkeypatch):
+    """engine-mapping.md rule 11: the compiler cannot tell where the base mapping comes from, so the caller gives it."""
+    seen = []
+    real = session.compile_blueprint
+    monkeypatch.setattr(session, "compile_blueprint", lambda *a, **kw: seen.append((a[2], kw)) or real(*a, **kw))
+    assert client.post("/api/apply", {})[1]["ok"]
+    assert seen and all(kw["base"] is None and kw["base_mapping"] is None for _, kw in seen)
+    applied_with = seen[-1][0]  # the engine form, the one that reached the site
+    seen.clear()
+    client.put("/api/blueprint/entities/customer/labels", {"en": "Client", "ar": "عميل"})
+    assert client.post("/api/apply", {})[1]["ok"]
+    assert seen and all(kw["base"] is not None for _, kw in seen) and seen[-1][1]["base_mapping"] == applied_with

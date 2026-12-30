@@ -1,4 +1,5 @@
-"""The 0.5.0 samples are what the Blueprint diff gives (ADR-0187, BPL-061), and nothing emits or takes one yet."""
+"""The 0.5.0 samples are what the Blueprint diff gives, and a mapping for each revision (ADR-0187, BPL-061). What the
+compiler makes of a module change is in test_cmp_modules.py."""
 import copy
 import itertools
 import json
@@ -11,7 +12,7 @@ import module_samples as M
 from compiler import artifact as art
 from compiler import compile_blueprint
 from compiler.components import resolve_components
-from compiler.mapping import check_mapping
+from compiler.mapping import check_mapping, mapping_conflicts
 from validator import ValidationContext, validate
 
 
@@ -52,18 +53,6 @@ def test_one_op_for_the_first_modules_is_carried_by_a_step_for_each():
     for side, kind in ((a, "module.enable"), (a["inverse"], "module.disable")):
         assert [(s["kind"], s["pointer"], s["sourceOps"]) for s in side["steps"]] == [
             (kind, "/modules/manufacturing", ["/modules"]), (kind, "/modules/projects", ["/modules"])]
-
-
-@pytest.mark.parametrize("name,codes", [("configure", {"CMP-ART-001"}), ("enable", {"CMP-MAP-010"}),
-                                        ("disable", {"CMP-MAP-010"}),
-                                        ("enable-new-entities", {"CMP-MAP-002", "CMP-MAP-010"})])
-def test_the_compiler_still_refuses_every_module_change(name, codes):
-    """Also for an adapter that lists 0.5.0: the compiler gets its rules in BPL-061's next change. On and off stop
-    earlier, at the mapping gate: one mapping is held against both revisions, and its concepts fit only one of them. With new entities it also maps entities the base does not have (CMP-MAP-002)."""
-    base, target = M.revisions(name)
-    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping(), environment="sandbox", base=base,
-                          artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
-    assert not r.ok and r.artifact is None and {i.code for i in r.errors} == codes
 
 
 def test_crm_comes_before_marketing_on_the_way_in_and_out():
@@ -169,6 +158,13 @@ def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
     assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], [])
 
 
+def _conflicts(was, now, base, target):
+    """What CMP-MAP-013 names, without the reason."""
+    issues = mapping_conflicts(was, now, base, target)
+    assert {i.code for i in issues} <= {"CMP-MAP-013"}
+    return [i.message.split(":")[0] for i in issues]
+
+
 def _checked(bp, mapping):
     """The compiler's own mapping gate. (The example's campaign belongs to the marketing component, so the validator does
     not take crm without marketing; the mapping gate does not depend on that.)"""
@@ -194,7 +190,7 @@ def test_a_mapping_for_each_revision_lets_every_module_be_switched():
     for c in SETS:
         assert _checked(docs[c], maps[c]) == [], c
     for frm, to in PAIRS:
-        assert M.mapping_conflicts(maps[frm], maps[to], docs[frm], docs[to]) == [], (frm, to)
+        assert _conflicts(maps[frm], maps[to], docs[frm], docs[to]) == [], (frm, to)
 
 
 def _entry(m, name):
@@ -225,10 +221,10 @@ def _drop(m, name):
 def test_anything_else_mapped_two_ways_is_a_conflict(on, edit, found):
     base, target = M._with(("crm", "marketing", "projects"), 1), M._with(on, 2)
     was, now = M.mapping_for(base), M.mapping_for(target)
-    assert M.mapping_conflicts(was, now, base, target) == []
+    assert _conflicts(was, now, base, target) == []
     edit(now)
-    assert found in M.mapping_conflicts(was, now, base, target)
-    assert found in M.mapping_conflicts(now, was, target, base)
+    assert found in _conflicts(was, now, base, target)
+    assert found in _conflicts(now, was, target, base)
 
 
 @pytest.mark.parametrize("name", ["customer", "contact", "lead", "opportunity", "campaign"])
@@ -238,8 +234,8 @@ def test_an_entry_that_can_stay_without_its_concept_stays(name):
     was, now = M.mapping_for(base), M.mapping_for(target)
     assert "concepts" in _entry(was, name) and "concepts" not in _entry(now, name)
     _drop(now, name)
-    assert f"entity {name}" in M.mapping_conflicts(was, now, base, target)
-    assert f"entity {name}" in M.mapping_conflicts(now, was, target, base)
+    assert f"entity {name}" in _conflicts(was, now, base, target)
+    assert f"entity {name}" in _conflicts(now, was, target, base)
 
 
 def test_an_entry_without_concepts_is_missing_on_no_side():
@@ -247,7 +243,7 @@ def test_an_entry_without_concepts_is_missing_on_no_side():
     was, now = M.mapping_for(base), M.mapping_for(target)
     del _entry(was, "item")["fields"][0]  # item is bound by manufacturing, which neither revision has
     _drop(was, "item")
-    assert "entity item" in M.mapping_conflicts(was, now, base, target)
+    assert "entity item" in _conflicts(was, now, base, target)
 
 
 def test_the_two_mappings_do_not_show_an_entry_that_comes_back_changed():
@@ -257,21 +253,77 @@ def test_the_two_mappings_do_not_show_an_entry_that_comes_back_changed():
     record = _entry(now, "crm_activity")["engineRecords"][0]
     field = next(k for k, v in record["fieldTargets"].items() if v)
     record["fieldTargets"][field] = "another_place"
-    assert M.mapping_conflicts(was, now, base, target) == []
+    assert _conflicts(was, now, base, target) == []
 
 
-def test_new_entities_and_module_steps_agree_on_the_concepts_both_ways():
-    """9.4 item 8, "Checks the concepts": a concept that no module step binds is refused like one that is missing."""
-    base, target = M._with(("manufacturing", "projects"), 1), M._with(KEYS, 2)
-    new = {"lead", "opportunity", "crm_activity", "campaign", "messaging_campaign", "email_campaign"}
-    base["entities"] = [e for e in base["entities"] if e["id"] not in new]
-    for role in base["roles"]:
-        role["permissions"] = [p for p in role["permissions"] if p["entity"] not in new]
-    a = M.between(base, target)
-    adds = {s["subject"]["id"]: s for s in a["steps"] if s["kind"] == "entity.add"}
-    assert adds["campaign"]["params"]["concepts"] == ["crm.campaign", "marketing.campaign"]
-    assert M.concept_conflicts(a["steps"]) == []
-    for edit in (lambda c: c.append("projects.task"), lambda c: c.remove("marketing.campaign")):
-        steps = copy.deepcopy(a["steps"])
-        edit(next(s for s in steps if s["subject"]["id"] == "campaign" and s["kind"] == "entity.add")["params"]["concepts"])
-        assert M.concept_conflicts(steps) == ["campaign"]
+def test_an_entry_given_twice_hides_no_difference():
+    """The mapping schema takes two entries for one entity, one field or one operation; each one counts."""
+    base, target = M._with(("projects",), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    now["entities"].insert(0, {**_entry(now, "lead"), "engineDocType": "Contact"})
+    assert "entity lead" in _conflicts(was, now, base, target) and "entity lead" in _conflicts(now, was, target, base)
+    now = M.mapping_for(target)
+    now["operations"].insert(0, {**now["operations"][0], "engineMethod": "submit"})
+    assert "operation create_customer" in _conflicts(was, now, base, target)
+
+
+def _receipt(m, grant=True, mask=True, ops=True):
+    """The mapping with a grant and a field mask on the subcontracting receipt, or with parts of it."""
+    if grant:
+        m["roles"][0]["grants"].append({"blueprintEntity": "subcontracting_receipt", "actions": ["read"], **(
+            {"fieldMasks": [{"blueprintField": "supplier_name", "access": "none"}]} if mask else {})})
+    if ops and not any(o.get("toEntity") == "subcontracting_receipt" for o in m["operations"]):
+        m["operations"] += [o for o in M.mapping()["operations"] if o.get("toEntity") == "subcontracting_receipt"]
+    return m
+
+
+def test_what_names_an_entry_goes_with_it_and_nothing_else_does():
+    """Review of #1198, L2: the operations, grants and field masks of an entry that goes with its module go too."""
+    base, target = M._with(("manufacturing",), 1), M._with((), 2)
+    was = _receipt(M.mapping_for(base))
+    now = M.mapping_for(target)
+    assert {o["id"] for o in was["operations"]} - {o["id"] for o in now["operations"]} == {
+        "submit_subcontracting_receipt", "cancel_subcontracting_receipt"}
+    assert _conflicts(was, now, base, target) == [] and _conflicts(now, was, target, base) == []
+    grant, ops = ["grant owner.subcontracting_receipt"], ["operation cancel_subcontracting_receipt", "operation submit_subcontracting_receipt"]
+    for left, found in ((dict(ops=False), grant), (dict(ops=False, mask=False), grant), (dict(grant=False), ops),
+                        ({}, grant + ops)):
+        now = _receipt(M.mapping_for(target), **left)
+        assert sorted(_conflicts(was, now, base, target)) == sorted(found) == sorted(_conflicts(now, was, target, base)), left
+    now = M.mapping_for(target)
+    now["unmapped"].append({"blueprintEntity": "subcontracting_receipt", "blueprintField": "supplier_name", "reason": "x"})
+    assert _conflicts(was, now, base, target) == ["unmapped subcontracting_receipt.supplier_name"]
+    now = M.mapping_for(target)
+    now["operations"].append({**now["operations"][0], "id": "make_customer", "fromEntity": "subcontracting_receipt"})
+    assert _conflicts(was, now, base, target) == ["operation make_customer"]
+    now = M.mapping_for(target)
+    now["roles"][0]["grants"], now["operations"] = [], []
+    assert _conflicts(was, now, base, target) == ["operation create_customer", "grant owner.customer"]
+
+
+def test_a_grant_and_a_field_mask_are_compared_while_the_entry_is_on_both_sides():
+    base, target = M._with(("manufacturing",), 1), M._with(("manufacturing", "projects"), 2)
+    was, now = _receipt(M.mapping_for(base)), _receipt(M.mapping_for(target))
+    assert _conflicts(was, now, base, target) == []
+    now["roles"][0]["grants"][-1]["fieldMasks"][0]["access"] = "read"
+    assert _conflicts(was, now, base, target) == ["grant owner.subcontracting_receipt"]
+    now["roles"][0]["grants"][-1].pop("fieldMasks")
+    assert _conflicts(was, now, base, target) == ["grant owner.subcontracting_receipt"]
+
+
+def test_a_number_and_a_yes_are_two_values():
+    base, target = M._with(("crm", "marketing"), 1), M._with(("crm", "marketing", "projects"), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    for m, value in ((was, 1), (now, True)):
+        _entry(m, "crm_activity")["engineRecords"][1]["fixedValues"]["all_day"] = value
+    assert _conflicts(was, now, base, target) == ["entity crm_activity"]
+
+
+def test_a_part_of_the_mapping_that_the_rule_does_not_know_is_compared():
+    base, target = M._with(("projects",), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    now["later"] = {"a": 1}
+    assert _conflicts(was, now, base, target) == ["file later"]
+    del now["later"]
+    now.update(mappingId="other", version="9.9.9", status="verified")  # these describe the file
+    assert _conflicts(was, now, base, target) == []

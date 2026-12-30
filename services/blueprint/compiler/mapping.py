@@ -1,6 +1,7 @@
 """Checks of the Blueprint-to-engine mapping (contracts/engine-mapping.schema.json) against the Blueprint being
 compiled. The mapping contributes no value to the artifact (steps are engine-neutral); it is a gate: a mapping that
-does not fit the Blueprint, names unknown keys, or would understate ledger risk refuses the compile."""
+does not fit the Blueprint, names unknown keys, or would understate ledger risk refuses the compile. A change of modules
+has a mapping for each revision, and the two are compared (mapping_conflicts)."""
 from __future__ import annotations
 
 import json
@@ -9,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from ._deps import CONTRACTS
+from ._deps import CONTRACTS, canonical
 from . import rigid
 from .components import touches_ledger_or_tax
 from .result import Issue, ptr
@@ -214,4 +215,94 @@ def _check_rounding(mapping: dict, blueprint: dict) -> list[Issue]:
                 out.append(Issue("CMP-MAP-008", ptr("entities", i, "fields", j, "computed", "rounding", "precision"),
                                  f"mapping precision {comp['rounding']['precision']} differs from the Blueprint's "
                                  f"{f['precision']} for '{em['blueprintEntity']}.{f['id']}'"))
+    return out
+
+
+FILE_KEYS = {"$schema", "version", "mappingId", "status", "verification", "blueprintRef"}  # they describe the file
+_PARTS = {"entities", "roles", "operations", "moduleSettings", "marketingAudience", "unmapped"}
+
+
+@lru_cache(maxsize=1)
+def _entry_validator() -> Draft202012Validator:
+    return Draft202012Validator({"$ref": "#/$defs/entityMapping", "$defs": _validator().schema["$defs"]})
+
+
+def can_stay(entry: dict) -> bool:
+    """The mapping schema takes this entry without its concepts: one engine record and at least one mapped field."""
+    return _entry_validator().is_valid({k: v for k, v in entry.items() if k != "concepts"})
+
+
+def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[Issue]:
+    """CMP-MAP-013 (engine-mapping.md rule 11, ADR-0187 Proposed, open point 1): a change of modules has a mapping for
+    each revision, `was` and `now`, and each has passed check_mapping with its own. What both revisions have is mapped
+    the same in both, its concepts apart. One exception: an entry goes with its module, together with every operation,
+    grant (field masks included) and `unmapped` line that names its entity, when each concept it carries belongs to a
+    module that the other revision does not have and the schema does not take the entry without a concept."""
+    maps, docs = (was, now), (base, target)
+    fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in d.get("entities", [])} for d in docs]
+    on = [set(d.get("modules") or {}) for d in docs]
+    mapped = [{e["blueprintEntity"] for e in m["entities"]} for m in maps]
+    both = {e: fields[0][e] & fields[1][e] for e in fields[0].keys() & fields[1].keys()}
+    out = []
+    for name in sorted(both):
+        if (name in mapped[0]) == (name in mapped[1]):
+            continue
+        del both[name]
+        side = 0 if name in mapped[1] else 1  # the side without the entry
+        entries = [e for e in maps[1 - side]["entities"] if e["blueprintEntity"] == name]
+        revision = ("base", "target")[side]
+        if any(can_stay(e) or {c.split(".")[0] for c in e["concepts"]} & on[side] for e in entries):
+            out.append(Issue("CMP-MAP-013", "/entities", f"entity {name}: the mapping of the {revision} revision has no "
+                             "entry for it; only an entry that needs a concept goes, with the last module that binds it"))
+            continue
+        out += [Issue("CMP-MAP-013", "/" + section, f"{what}: its entry went with a module, so the mapping of the "
+                      f"{revision} revision may not name the entity") for section, what in _naming(maps[side], name)]
+    roles = {r["id"] for r in base.get("roles", [])} & {r["id"] for r in target.get("roles", [])}
+    a, b = (_shared(m, both, roles, on) for m in maps)
+    return out + [Issue("CMP-MAP-013", "/" + key[0], f"{key[1]}: both revisions have it and their mappings differ")
+                  for key in sorted(a.keys() | b.keys()) if a.get(key) != b.get(key)]
+
+
+def _naming(m: dict, entity: str) -> list[tuple[str, str]]:
+    """(section, name) of everything but the entry itself that names this entity in a mapping."""
+    out = [("roles", f"grant {r['blueprintRole']}.{entity}") for r in m["roles"] for g in r["grants"]
+           if g["blueprintEntity"] == entity]
+    out += [("operations", f"operation {o['id']}") for o in m["operations"] if entity in (o.get("fromEntity"), o.get("toEntity"))]
+    return out + [("unmapped", f"unmapped {entity}.{u['blueprintField']}") for u in m.get("unmapped", [])
+                  if u["blueprintEntity"] == entity]
+
+
+def _shared(m: dict, both: dict[str, set], roles: set, on: list[set]) -> dict[tuple, list]:
+    """(section, name) -> what this mapping says of everything that both revisions have (`both`: entity -> its fields).
+    A part this function does not know is compared whole, and what is given twice counts twice."""
+    out: dict[tuple, list] = {}
+
+    def put(section: str, name: str, value: Any) -> None:
+        out.setdefault((section, name), []).append(canonical(value))  # 1 and true are two values
+
+    for key in m.keys() - FILE_KEYS - _PARTS:
+        put(key, f"file {key}", m[key])
+    for e in m["entities"]:
+        if (name := e["blueprintEntity"]) in both:
+            put("entities", f"entity {name}", {k: v for k, v in e.items() if k not in ("concepts", "fields")})
+            for f in e["fields"]:
+                if f["blueprintField"] in both[name]:
+                    put("entities", f"field {name}.{f['blueprintField']}", f)
+    for u in m.get("unmapped", []):
+        if u["blueprintField"] in both.get(u["blueprintEntity"], ()):
+            out[("unmapped", f"unmapped {u['blueprintEntity']}.{u['blueprintField']}")] = [b""]  # its reason is a remark
+    for r in m["roles"]:
+        if (role := r["blueprintRole"]) in roles:
+            put("roles", f"role {role}", {k: v for k, v in r.items() if k != "grants"})
+            for g in r["grants"]:
+                if g["blueprintEntity"] in both:
+                    put("roles", f"grant {role}.{g['blueprintEntity']}", g)
+    for o in m["operations"]:
+        if all(o[k] in both for k in ("fromEntity", "toEntity") if k in o):
+            put("operations", f"operation {o['id']}", o)
+    for s in m.get("moduleSettings", []):
+        if s["setting"].split(".")[0] in on[0] & on[1]:
+            put("moduleSettings", f"setting {s['setting']}", s)
+    if "marketing" not in on[0] ^ on[1]:
+        put("marketingAudience", "marketingAudience", m.get("marketingAudience"))
     return out

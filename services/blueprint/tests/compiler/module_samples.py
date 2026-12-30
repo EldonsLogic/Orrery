@@ -1,10 +1,10 @@
 """The four 0.5.0 samples (contracts/examples/compiled-artifact-v0-5-module-*.json), built from Blueprint revisions
-with bpdiff and the compiler's own validation, component gate, checks and sealing (ADR-0187). Only the module steps and
-the `concepts` of a new entity are written out here, because the compiler has no rule for them yet; when it has, its output for `revisions(name)` must equal
-these files. The mapping gate is left out: it holds one mapping against both revisions, so it refuses a module that is on
-in only one of them (CMP-MAP-010; test_cmp_module_samples.py pins that).
-Below the samples, three rules as code for the compiler and the test adapter to take over: one mapping for each revision
-(ADR-0187 open point 1), the undo of a failed run, and concepts that agree both ways (engine-adapter.md 9.4 item 8).
+with bpdiff and the compiler's own validation, component gate, checks and sealing (ADR-0187). The module steps and the
+`concepts` of a new entity are written out here a second time, apart from `compiler/modules.py`: the compiler's output
+for `revisions(name)` must equal these files, and its steps for every other pair must equal these
+(test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
+Below the samples: the example mapping as each revision needs it, and the undo of a failed run (engine-adapter.md 9.4
+item 8) for the test adapter to take over.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -14,8 +14,6 @@ from __future__ import annotations
 import copy
 import hashlib
 
-from jsonschema import Draft202012Validator
-
 import bpdiff
 import cmp_helpers as H
 from compiler import artifact as art
@@ -23,6 +21,7 @@ from compiler.components import resolve_components
 from compiler.core import _ref
 from compiler.backward import phase
 from compiler.incremental import _SEVERITY, ledger_or_tax, steps_from_diff
+from compiler.mapping import can_stay
 from compiler.steps import post_conditions, risk
 from validator import ValidationContext, validate
 
@@ -129,9 +128,6 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
     steps = sorted(rest + own, key=lambda s: s["phase"])  # stable: each part is in its own order already
     for i, s in enumerate(steps, 1):
         s["seq"] = i
-    checks = [{k: v for k, v in c.items() if k != "id"} for c in post_conditions(steps, to)]
-    checks.append({"check": "count_equals", "pointer": "/modules", "expected": len(to.get("modules", {}))})
-    checks.sort(key=lambda c: (c["pointer"], c["check"]))
     ledger = "manufacturing" in keys or ledger_or_tax(steps, both, frm, to)
     a = {"artifactSchema": "0.5.0", "artifactId": "", "kind": "inverse" if inverse is None else "forward",
          "compiler": dict(art.COMPILER),
@@ -140,7 +136,7 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
          "engineTarget": dict(to["meta"]["engineTarget"]), "components": art.component_entries(resolved, True),
          "steps": steps,
          "skippedOps": [{"pointer": o["pointer"], "reason": "meta"} for o in d["ops"] if o["path"][0] == "meta"],
-         "postConditions": [{"id": f"pc_{i:03d}", **c} for i, c in enumerate(checks, 1)],
+         "postConditions": post_conditions(steps, to),
          "risk": risk(d["risk"], steps, ledger), "inverse": inverse, "integrity": {}}
     return art.seal(a)
 
@@ -164,21 +160,11 @@ def between(base: dict, target: dict) -> dict:
     return _side(d, base, target, now, both, _side(bpdiff.invert(d), target, base, was, both, None))
 
 
-# --- one mapping for each revision (ADR-0187 open point 1 (a)); the compiler takes this over
-FILE_KEYS = {"$schema", "version", "mappingId", "status", "verification", "blueprintRef"}  # they describe the file
-_ENTRY = Draft202012Validator({"$ref": "#/$defs/entityMapping",
-                               "$defs": H.load(H.REPO / "contracts" / "engine-mapping.schema.json")["$defs"]})
-
-
-def can_stay(entry: dict) -> bool:
-    """The mapping schema takes this entry without its concepts: one engine record and at least one mapped field."""
-    return _ENTRY.is_valid({k: v for k, v in entry.items() if k != "concepts"})
-
-
 def mapping_for(bp: dict) -> dict:
-    """The example mapping as this revision needs it: the concepts it binds, and no entry that cannot stay without one,
-    nor what names such an entry."""
-    m = mapping()
+    """The example mapping as this revision needs it: the concepts it binds, and no entry for an entity it lacks or that
+    cannot stay without a concept, nor what names such an entry."""
+    m, there = mapping(), {e["id"] for e in bp["entities"]}
+    m["entities"] = [e for e in m["entities"] if e["blueprintEntity"] in there]
     for e in m["entities"]:
         e["concepts"] = concepts(bp, e["blueprintEntity"])
     m["entities"] = [e for e in m["entities"] if e["concepts"] or can_stay(e)]
@@ -187,55 +173,14 @@ def mapping_for(bp: dict) -> dict:
             del e["concepts"]
     kept = {e["blueprintEntity"] for e in m["entities"]}
     m["operations"] = [o for o in m["operations"] if o["toEntity"] in kept]
+    for r in m["roles"]:
+        r["grants"] = [g for g in r["grants"] if g["blueprintEntity"] in kept]
     m["unmapped"] = [u for u in m["unmapped"] if u["blueprintEntity"] in kept]
     on = bp.get("modules", {})
     m["moduleSettings"] = [s for s in m["moduleSettings"] if s["setting"].split(".")[0] in on]
     if "marketing" not in on:
         del m["marketingAudience"]
     return m
-
-
-def mapping_conflicts(was: dict, now: dict, base: dict, target: dict) -> list[str]:
-    """What both revisions have and the two mappings do not map the same, concepts apart. An entry may be in one mapping
-    only when every concept it carries belongs to a module that the other revision does not have, and the mapping schema
-    does not take the entry without a concept."""
-    fields = [{e["id"]: {f["id"] for f in e.get("fields", [])} for e in bp["entities"]} for bp in (base, target)]
-    entries = [{e["blueprintEntity"]: e for e in m["entities"]} for m in (was, now)]
-    one_sided = {e for e in fields[0].keys() & fields[1].keys() if (e in entries[0]) != (e in entries[1])}
-    modules = [set(bp.get("modules", {})) for bp in (base, target)]
-    out = []
-    for name in one_sided:
-        side = 0 if name in entries[0] else 1
-        entry = entries[side][name]
-        if can_stay(entry) or {c.split(".")[0] for c in entry["concepts"]} & modules[1 - side]:
-            out.append(f"entity {name}")
-    both = {e: fields[0][e] & fields[1][e] for e in fields[0].keys() & fields[1].keys() - one_sided}
-    roles = {r["id"] for r in base["roles"]} & {r["id"] for r in target["roles"]}
-
-    def shared(m: dict) -> dict:
-        part = {f"file {k}": v for k, v in m.items() if k not in FILE_KEYS | {
-            "entities", "roles", "operations", "moduleSettings", "marketingAudience", "unmapped"}}
-        for e in m["entities"]:
-            if (name := e["blueprintEntity"]) in both:
-                part[f"entity {name}"] = {k: v for k, v in e.items() if k not in ("concepts", "fields")}
-                part.update({f"field {name}.{f['blueprintField']}": f for f in e["fields"] if f["blueprintField"] in both[name]})
-        for u in m.get("unmapped", []):
-            if u["blueprintField"] in both.get(u["blueprintEntity"], ()):
-                part[f"unmapped {u['blueprintEntity']}.{u['blueprintField']}"] = True
-        for r in m["roles"]:
-            if r["blueprintRole"] in roles:
-                part[f"role {r['blueprintRole']}"] = r["engineRole"]
-                part.update({f"grant {r['blueprintRole']}.{g['blueprintEntity']}": g for g in r["grants"] if g["blueprintEntity"] in both})
-        part.update({f"operation {o['id']}": o for o in m["operations"]
-                     if all(o[k] in both for k in ("fromEntity", "toEntity") if k in o)})
-        part.update({f"setting {s['setting']}": s for s in m.get("moduleSettings", [])
-                     if s["setting"].split(".")[0] in modules[0] & modules[1]})
-        if "marketing" not in modules[0] ^ modules[1]:
-            part["marketingAudience"] = m.get("marketingAudience")
-        return part
-
-    a, b = shared(was), shared(now)
-    return sorted(out + [k for k in a.keys() | b.keys() if a.get(k) != b.get(k)])
 
 
 # --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
@@ -271,14 +216,3 @@ def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: 
         now = after(now, s)
     left = sorted(d for d, module in (opened or {}).items() if module not in now)
     return ("compensated" if now == on else "recovery_required"), codes, left
-
-
-def concept_conflicts(steps: list[dict]) -> list[str]:
-    """The new entities whose `params.concepts` differ from what the module steps of the same artifact bind."""
-    bound: dict[str, set] = {}
-    for s in steps:
-        if s["kind"] in ("module.enable", "module.configure"):
-            for concept, entity in s["params"].get("after", s["params"].get("definition"))["entities"].items():
-                bound.setdefault(entity, set()).add(f"{s['subject']['id']}.{concept}")
-    return sorted(s["subject"]["id"] for s in steps if s["kind"] == "entity.add"
-                  and sorted(bound.get(s["subject"]["id"], [])) != s["params"].get("concepts", []))

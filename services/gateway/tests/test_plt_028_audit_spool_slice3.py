@@ -321,6 +321,7 @@ class FoundRecordChainTests(Case):
         conn.execute("INSERT INTO records (seq, phase, audit_id, tenant_id, key_id, audit_class, chain, body) VALUES "
                      "(2, 'outcome', 'w1', 't1', 'k9', 'write_through', ?, ?)", (base._chain("k9", prev, body), body))
         conn.close()
+        self.outside_write_done()  # README 20 (a) would find the plant first
         s.record_outcome("w1", OK)
         self.assertIn("outcome_unverified_in_main_file", self.events(s))
         self.assertEqual([r["audit_id"] for r in self.late()], ["w1"])

@@ -26,7 +26,9 @@ INTEGRITY_CHECK = "PRAGMA integrity_check"
 OWNER_DIFFERS = "owner_instance_or_stream"  # 4.4 step 2: `corrupt` only because it is the file of another writer
 # Q-927 (5): what the check of every write found at the path and marks with `.corrupt`, only while the lock file at the
 # path is the one this writer holds (round-1 review of #934, trap (i)). A replaced file has no marker (open, item 54).
-FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "wal_gone", "wal_replaced")
+# README 20 (a): `main_file_rewritten` and `wal_rewritten`, a file written over in place (same inode).
+FILE_AT_PATH_REASONS = ("main_file_gone", "main_file_cut", "main_file_rewritten", "wal_gone", "wal_replaced",
+                        "wal_rewritten")
 MAIN_FILE_SYMLINK = "main_file_symlink"  # review L1: refused at start, without a marker
 STOP_MARKER_INFIX = ".wt_stopped."  # followed by the 4.8 reason
 STOP_REASONS = ("store_mismatch", "intents_missing")  # 4.8; `key_missing` has no marker
@@ -200,7 +202,8 @@ UNVERIFIED_SECURITY_FIELDS = tuple(f for f in ROUTE_FIELDS if f not in ("role_id
 # #825 M2 (provisional, D1; SEC-008 owns the bounds): TX12 caps `reason` as TX2 does (refused over it) and writes
 # `named_tenant_id` and `idempotency_key`, which the requester picks, as a fixed placeholder when not well formed,
 # so the security record is still written. The tenant id pattern is `metering.TENANT_ID_RE`; the placeholder cannot
-# match it.
+# match it. Wider than ADR-0099 1.1, which the store applies: the spool takes every id the gateway takes, and narrows
+# only when `metering.TENANT_ID_RE` does (README condition 19 (c)).
 TENANT_ID_PATTERN = r"[A-Za-z0-9_]{1,64}"
 # Fix round 1, M1 (P, Q-938; not a founder's decision): at most this many ids issued and not used yet per file (Q-925,
 # option (a)). `issue_audit_id` refuses above it; nothing is dropped or forgotten.

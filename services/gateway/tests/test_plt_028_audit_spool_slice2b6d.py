@@ -93,7 +93,9 @@ class Case(tx11.Tx11Case, slice2b6c.Case):
             self.assertIs(s.buffer_record(f"g{i}", f"t{i % 2 + 1}", dict(FIELDS, route="G" * 300), OK), True)
         while s.flush_batch():
             pass
-        s._conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+        with s._writer_lock:  # README 20 (a): a checkpoint outside the spool's calls is recorded as its own are
+            s._conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+            s._resee()
         s.write_aggregate("", TS, TS, {"R": {"over_share": 1}})
         self.assertGreater(os.path.getsize(self.db), 4096)
 
@@ -188,7 +190,8 @@ class EveryWriteTests(Case):
         self.assertEqual((s.state, s.reason), ("corrupt", "main_file_cut"))
 
     def test_an_older_copy_written_over_in_place(self) -> None:
-        """Same inode. Shorter than the size seen: `cut`. As long or longer: not found (README 18, the gap)."""
+        """Same inode. Shorter than the size seen: `cut`. As long or longer: found by size and time (README 20 (a));
+        on a clock coarser than the two writes the time is set one step on by hand (spec 3 names that gap)."""
         s = self.lost()
         shutil.copy(self.db, self.db + ".old")  # one page
         self.grown(s)
@@ -200,11 +203,14 @@ class EveryWriteTests(Case):
         self.grown(s)
         shutil.copy(self.db, self.db + ".same")
         with s._writer_lock:
-            shutil.copyfile(self.db + ".same", self.db)
-            self.assertIsNone(s._main_file_now())  # not found: the check sees the same inode and size
-            shutil.copy(self.db + "-wal", self.db + "-wal.same")
-            shutil.copyfile(self.db + "-wal.same", self.db + "-wal")
-            self.assertIsNone(s._main_file_now())  # a `-wal` written over in place is not found either
+            for path, i, found in ((self.db, 1, "rewritten"), (self.db + "-wal", 3, "wal rewritten")):
+                seen = s._seen[i]
+                shutil.copy(path, path + ".same")
+                shutil.copyfile(path + ".same", path)
+                if os.stat(path).st_mtime_ns == seen:
+                    os.utime(path, ns=(seen + 1, seen + 1))
+                self.assertEqual(s._main_file_now(), found)
+                s._resee()
 
     def test_a_file_that_cannot_be_looked_at_refuses_the_write_only(self) -> None:
         s = self.start()

@@ -201,6 +201,10 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._page_bytes, self._main_file_id = 0, (0, 0)  # set when the file is opened
         self._main_file_size = 0  # Q-927 (5): the largest size seen of the file opened at start; writer lock
         self._wal_id = (0, 0)  # Q-927 (5): device and inode of the `-wal` that the writer's connection holds
+        # README 20 (a): size and `st_mtime_ns` of the main file and the `-wal` after this writer's own last write;
+        # None while an own write runs or after one whose end was not looked at: the next look records. Writer lock.
+        self._seen: tuple[int, int, int, int] | None = None
+        self._set_back_paged_at: int | None = None  # README 20 (a): `file_time_set_back` at most once a minute
         self._main_file_paged = False  # under `_read_lock`
         self._main_file_unseen = False  # review L3, Eldon's D14: the last look could not `stat`; writer lock
         self._unseen_paged_at: int | None = None  # D14: `main_file_unseen` pages at most once a minute; writer lock
@@ -562,6 +566,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         try:
             self._call_hook("tx0.before_begin")
             self._check_main_file("tx0")
+            self._seen = None  # README 20 (a): an own write; the look after it records the files again
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("UPDATE owner SET epoch = epoch + 1, boot_id = ? WHERE one = 1", (uuid.uuid4().hex,))
             (epoch,) = conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
@@ -573,6 +578,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             return
         except sqlite3.DatabaseError as exc:
             self._rollback(conn)  # a ROLLBACK that fails no longer escapes the start without a page
+            self._resee()
             # c287 item 3: a passing error before COMMIT, rolled back, is no proof of damage. No marker either way; only
             # the page's word changes. A COMMIT error keeps `corrupt` (whether it took is not known).
             if not committing and not conn.in_transaction and is_passing_read(exc):
@@ -862,6 +868,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 raise SpoolNotServing(f"{self.stream} spool is {self.state}")
             conn = self._conn
             self._check_main_file(name)  # Q-927 (5): before every write, in this one place
+            self._seen = None  # README 20 (a): an own write from here; the look after COMMIT records the files again
             fail_reason = corrupt_reason = self._commit_carries = None
             try:
                 conn.execute("BEGIN IMMEDIATE")
@@ -872,6 +879,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                 self._call_hook(f"{name}.before_commit")
             except BaseException as exc:
                 self._rollback(conn)
+                self._resee()  # a spilled cache may have put frames in the -wal
                 if isinstance(exc, EpochFenced):
                     self._stop_writer(STATE_FENCED, str(exc))
                     raise
@@ -934,6 +942,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
     def _commit_failed(self, name: str, conn: sqlite3.Connection, exc: BaseException) -> None:
         """Raises for an error raised by COMMIT (F7, 7.2, 7.3). `commit_unknown`: whether it took is not known."""
         was_open = conn.in_transaction  # #1114 F3: "did not take" needs a transaction that our ROLLBACK then ended
+        self._resee()  # README 20 (a): what this failed COMMIT wrote is this writer's own (`late.py` looks again)
         if is_io_error(exc):  # F7: an I/O error raised by COMMIT itself fails the file closed at once
             self._fail_closed(f"{name}_commit_io_error")
             failed = SpoolFailedClosed(f"{name}: I/O error on COMMIT")
@@ -1091,6 +1100,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
                         how = self._main_file_now()
                         main_file = None if how is None else how + self._wal_left()
                         if how is None:
+                            self._seen = None  # README 20 (a): an own write; the look after it records
                             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
                             how = self._main_file_now()  # it changed in between: nothing can undo that (D10)
                             if how is not None:
@@ -1166,10 +1176,17 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
 
         Then a second `stat`, of the `-wal`: `wal gone` or `wal replaced`. The connection keeps writing into the `-wal`
         it opened, so a new one at the path would never get those records, and a read would open the new one. Its size
-        is not compared: a checkpoint cuts it, so a `-wal` written over in place (same inode) is not found. The
-        `-shm` is not looked at: every connection of this process shares the mapping of the one opened first
-        (probed: deleted, or a copy or garbage renamed over it, changes nothing here), and a start rebuilds it from the
-        `-wal`."""
+        is not compared with the largest seen: a checkpoint cuts it. The `-shm` is not looked at: every connection of
+        this process shares the mapping of the one opened first (probed: deleted, or a copy or garbage renamed over it,
+        changes nothing here), and a start rebuilds it from the `-wal`.
+
+        README 20 (a): then size and `st_mtime_ns` of both against what they were after this writer's own last write
+        (`_seen`): `rewritten` or `wal rewritten`, a file written over in place. Only this writer changes them (as
+        above; checkpoints, including the automatic one inside COMMIT, run inside its own writes), so each own write
+        clears `_seen` before it begins and the first look after it records them again; a look that finds a change
+        leaves `_seen` as it was. (P) A file whose time went back at the same size (a backup tool that puts times back,
+        at its own precision) is recorded and paged `file_time_set_back`, not stopped: a false alarm would stop a
+        healthy instance."""
         try:
             found = os.stat(self.path, follow_symlinks=False)  # #1034 item 3: a link in its place is `replaced`
         except FileNotFoundError:
@@ -1187,7 +1204,36 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             return "wal gone"
         except OSError as exc:
             raise MainFileUnseen.of("the -wal file", exc) from exc
-        return None if (wal.st_dev, wal.st_ino) == self._wal_id else "wal replaced"
+        if (wal.st_dev, wal.st_ino) != self._wal_id:
+            return "wal replaced"
+        now, seen = (found.st_size, found.st_mtime_ns, wal.st_size, wal.st_mtime_ns), self._seen
+        if seen is not None and now != seen:
+            pairs = ((now[0:2], seen[0:2]), (now[2:4], seen[2:4]))
+            if not all(n == o or (n[0] == o[0] and n[1] < o[1]) for n, o in pairs):
+                return "rewritten" if now[0:2] != seen[0:2] else "wal rewritten"
+            self._page_set_back(now, seen)
+        self._seen = now
+        return None
+
+    def _resee(self) -> None:
+        """README 20 (a): an own write that ended without the look after COMMIT (a rollback, a failed COMMIT, a failed
+        checkpoint) may still have changed both files: record them now. Never raises; what else a look would find is
+        found again by the next one."""
+        self._seen = None
+        try:
+            self._main_file_now()
+        except MainFileUnseen:
+            pass
+
+    def _page_set_back(self, now: tuple[int, int, int, int], seen: tuple[int, int, int, int]) -> None:
+        """At most once a minute, naming which file and by how much its time went back."""
+        moved = time.monotonic_ns()
+        if self._set_back_paged_at is not None and moved - self._set_back_paged_at < UNRECORDED_PAGE_NS:
+            return
+        self._set_back_paged_at = moved
+        which = [f"{what} {(seen[i] - now[i]) / 1e9:g} s" for what, i in (("main file", 1), ("-wal", 3))
+                 if now[i] != seen[i]]
+        self._page("file_time_set_back", f"{self.stream}: same size, time went back: {', '.join(which)}")
 
     def _wal_left(self) -> str:
         """Eldon's item 20 of #934: "the -wal is left as it is" only if there is something left in it: not when the
@@ -1219,7 +1265,7 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         self._main_file_unseen = False
         if how is not None:
             self._stop_for(how)
-            raise (EpochFenced if how == "replaced" else SpoolCorrupt)(
+            raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
                 f"{self.stream}: {name}: the file at the path is {how}")
         if self.state != STATE_STARTING:  # #1034 item 33: after the identity, and only in a start (a backup link made
             return  # while running passes)
@@ -1230,6 +1276,19 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
             raise
         if refused:
             raise SpoolCorrupt(f"{self.stream}: {name}: {self.reason}")
+
+    def _epoch_moved(self) -> str | None:
+        """README 20 (a): a file changed outside this writer's writes whose `owner.epoch` is higher (each start raises
+        it) is another writer's take over, not damage: the reason `_transaction` gives it. Else None, also when it
+        cannot be read: a lower epoch is an older copy put back, which stays `corrupt` with its marker. The page cache
+        may answer with this writer's own epoch; that also leaves it `corrupt`, the safe side."""
+        try:
+            row = self._conn.execute("SELECT epoch FROM owner WHERE one = 1").fetchone()
+        except (sqlite3.Error, AttributeError):
+            return None
+        if row is None or not isinstance(row[0], int) or row[0] <= self.epoch:
+            return None
+        return f"owner.epoch is {row[0]}, this writer holds {self.epoch}"
 
     def _hard_link_refused(self) -> bool:
         """#1034 item 33 (both founders' answer, 2026-12-24): a plain `-wal` or `-shm` with a second name refuses the
@@ -1261,8 +1320,9 @@ class SpoolFile(BufferWrites, AggregateLoop, SecurityRefusals, WriteStops, Store
         Written only while the lock file at the path is the one this writer holds (round-1 review, trap (i)): else the
         file at the path may be a live writer's, and the marker would stop it (`_write_marker`). A replaced one stops as
         `fenced` without a marker, as before: whether it gets one is open (Eldon's item 54)."""
-        if how == "replaced":
-            self._stop_writer(STATE_FENCED, "main_file_replaced")
+        moved = self._epoch_moved() if how in ("rewritten", "wal rewritten") else None
+        if how == "replaced" or moved is not None:  # README 20 (a): a take over is `fenced`, as GLB-T08 has it
+            self._stop_writer(STATE_FENCED, moved or "main_file_replaced")
         else:
             reason = how.replace(" ", "_") if how.startswith("wal") else f"main_file_{how}"
             self._stop_writer(STATE_CORRUPT, reason, marker=True, suffix=CORRUPT_MARKER_SUFFIX)

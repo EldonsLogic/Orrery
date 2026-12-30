@@ -108,6 +108,26 @@ def issue_on_use():
     return mock.patch.object(SpoolFile, "_check_issued", spend)
 
 
+def outside_writes(spools: list) -> type:
+    """A connection whose statements other than reads count as the test's own outside writes (README 20 (a))."""
+
+    class Outside(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if not sql.lstrip().upper().startswith("SELECT"):
+                for s in spools:
+                    s._seen = None
+            return cursor
+
+        def executemany(self, sql, *args):
+            cursor = super().executemany(sql, *args)
+            for s in spools:
+                s._seen = None
+            return cursor
+
+    return Outside
+
+
 class SpoolTestCase(unittest.TestCase):
     strict_ids = False  # True: only ids from `issue_audit_id` (Q-925 (a))
 
@@ -144,9 +164,16 @@ class SpoolTestCase(unittest.TestCase):
         return self.start(keys)
 
     def raw(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn = sqlite3.connect(self.db, isolation_level=None, factory=outside_writes(self.spools))
         self.addCleanup(conn.close)
         return conn
+
+    def outside_write_done(self) -> None:
+        """README 20 (a): a test that writes the file through a second connection is, rightly, an outside change for
+        the check of every write. The tests that do so check other guards, so each running writer records the files
+        again, as after its own write."""
+        for s in self.spools:
+            s._seen = None
 
     def rows(self, sql: str, args=()) -> list[dict]:
         cur = self.raw().execute(sql, args)

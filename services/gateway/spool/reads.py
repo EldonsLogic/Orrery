@@ -395,6 +395,7 @@ class ReadCalls:
             why = self._truncate_check()
             if why is not None:
                 return why
+            self._seen = None  # README 20 (a): an own write; the look after it records the files again
             try:
                 self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:
@@ -403,6 +404,7 @@ class ReadCalls:
                     self._conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT}")
             except sqlite3.Error as exc:
                 name = getattr(exc, "sqlite_errorname", type(exc).__name__)
+                self._resee()  # a checkpoint that failed may have moved pages already
                 if is_corrupt(exc):
                     self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc

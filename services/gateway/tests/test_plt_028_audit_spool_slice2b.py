@@ -32,6 +32,7 @@ class Case(slice2a.Case):
         conn.executemany("INSERT INTO usage VALUES (?, ?, ?)", rows)
         conn.execute("COMMIT")
         conn.close()
+        self.outside_write_done()  # README 20 (a)
 
     def refused(self, s, path: str, reason: str, call, tenant: str = "t1") -> None:
         """Refused with 503, nothing written, still serving, counted once (5.2 step 3)."""

@@ -74,6 +74,13 @@ Eldon's side, taken by the coordinator on the same general word, criterion corre
 - Tests first: 7 red, then green. Contracts 1,633; compiler 615; adapter suite on the fake and the engine mapping tests 500. Each new part removed once: a test notices each.
 - Security look: the first is tighter than before. The second ends in a known state and deletes nothing; no adapter lists 0.5.0 and both modules stay blocked, so nothing runs it yet.
 
+### Two Lows of the re-read (2026-12-31 00:52, same writer)
+The re-read of 9e7396f10 by Claude Sonnet 5.6 said APPROVE with three Lows. Two go in now, because an accepted record is not edited later; the third (operations and grants of an entry that goes with its module) belongs to the compiler change.
+- An entry that comes back with its module is blocked for any part that matters for the ledger or for approval: `ledgerEffect`, `kind`, `submittable` and the `humanFloor` of an operation on it, next to the engine record and the place of a field. Same words in ADR-0187 point 1 (a) and engine-adapter.md 9.4 item 8.
+- The rule for unfinished documents stands in 5.6.6 as Eldon's side with the partner's answer owed; 9.4 item 8 and ADP-C-081 use the same words. How a plan and a rollback are stopped is defined there (`subject_in_use`, 5.7).
+- Tests first: 4 red, among them `subcontracting_receipt` back with `ledgerEffect: none`, which the mapping gate and the comparison let through. Then green: contracts 1,633; compiler 619; adapter suite on the fake and the engine mapping tests 500.
+- Security look: both only block more or say more; no code outside tests.
+
 ## Tokens or cost
 Unknown.
 

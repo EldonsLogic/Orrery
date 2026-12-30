@@ -128,8 +128,9 @@ refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c); 4 cannot 
      engine records, with none, or without a mapped field only together with a concept: in the example `crm_activity`,
      `messaging_campaign`, `email_campaign`, `bom`, `subcontracting_order` and `subcontracting_receipt`.
      What goes: that one mapping covers both revisions. Two different entries for something that only one revision has are
-     then possible, and the compiler cannot see an entry that comes back changed, so the adapter blocks that
-     (engine-adapter.md 9.4 item 8). Such an entry's concept cannot move to another entity while its module stays on.
+     then possible. The compiler cannot see an entry that comes back changed, so the adapter blocks it: another engine
+     record, another place for a field, another `ledgerEffect`, `kind` or `submittable`, or another `humanFloor` on an
+     operation on it (engine-adapter.md 9.4 item 8). Such an entry's concept cannot move to another entity while its module stays on.
      Recommended, for security and correctness; it is the most work.
    - (b) As (a) without the comparison. What goes as well: a mapped field that changes its type, or is pointed at another
      engine field between the revisions, passes both gates, and nothing in the artifact shows it (tried in review
@@ -163,12 +164,12 @@ refused, as in (d); 2 is as in (b), as today; 3 is refused, as in (c); 4 cannot 
    Eldon's side: (a), switching off is blocked while work orders or unbilled hours are open. Correctness of stock and
    ledger. Not the cheap one.
 
-   With (a), a rollback of a switch-on is blocked in the same way, because it switches the module off. The undo of a run that
-   failed after it had switched the module on is another case, because a stopped undo leaves the site in
-   `recovery_required`. Eldon's side, on the same general word: the check does not stop that undo. Correctness. The undo runs
-   to its end, so the site returns to a known state. Documents made in between are kept, never deleted, and the run's result
-   lists them for a person. The partner's answer is owed here as well. The result has no field for that list yet; it has to
-   be added before either module can be applied (BPL-058, BPL-057).
+   With (a), a rollback of a switch-on is blocked in the same way, because it runs `plan` on a switch-off (engine-adapter.md
+   5.6.6). The undo of a run that failed after it had switched the module on is another case, because a stopped undo leaves
+   the site in `recovery_required`. Eldon's side, on the same general word, for correctness: the undo of a failed run runs to
+   its end all the same, so the site returns to a known state; documents that people opened in between are kept, never
+   deleted, and the outcome lists them for a person. The partner's answer is owed here as well. The outcome has no field for that list yet; it has to
+   be added before `manufacturing`, or `projects` that bills hours, can be applied (BPL-058, BPL-057).
 5. **Settings an adapter does not write (both).** Q-961 option 1 lets an adapter answer `applied` for settings on its own
    list, shown in the plan. The plan has no place for that list yet. The text here keeps module settings, such as consent
    and tracking, off that list. (a) Keep it so. Recommended, for security. (b) Allow it for named settings once the plan

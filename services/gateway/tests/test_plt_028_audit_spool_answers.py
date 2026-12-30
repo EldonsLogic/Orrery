@@ -301,6 +301,19 @@ class FlushFloorTests(b4.Case):
         self.assertEqual([i for i in self.ids() if i], ["a1"])
         self.assertNotIn("refusal_counts_lost", [event for event, _ in s.pages])
 
+    def test_an_error_in_the_first_count_round_still_flushes_counts_and_closes(self) -> None:
+        s = self.start()
+        self.assertIs(self.put(s, "a1"), True)
+        s._ledger.count("t1", "R", "buffer_full")
+
+        def broken(aggregates, now):
+            raise RuntimeError("unexpected")
+
+        self.closing(s, self.FLOOR, first=broken)
+        self.assertEqual([b["counts"] for b in self.aggregates()], [{"R": {"buffer_full": 1}}])
+        self.assertEqual([i for i in self.ids() if i], ["a1"])
+        self.assertEqual(s.state, "closed")
+
     def test_slow_first_counts_still_leave_the_flush_25_s(self) -> None:
         s = self.start()
         self.assertIs(self.put(s, "a1"), True)

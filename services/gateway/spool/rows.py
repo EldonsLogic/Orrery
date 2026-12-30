@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .constants import (
     ADMISSION_PATHS, BODY_MAX_BYTES, IDEMPOTENCY_KEY_MAX_BYTES, INTENT_FIELDS, INTENT_LIST_FIELDS,
     MALFORMED_PLACEHOLDER, OUTCOME_FIELDS, OUTCOME_LATENCY_MS_MAX, OUTCOME_STATUS_RANGE, OUTCOME_STRING_MAX_BYTES,
-    PLATFORM_ONLY_PATHS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS, TENANT_ID_PATTERN,
-    UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
+    PLATFORM_ONLY_PATHS, ROUTE_FIELDS, SECURITY_FIELDS, SECURITY_REASON_MAX_BYTES, SECURITY_REFUSALS,
+    TENANT_ID_PATTERN, UNKNOWN_AFTER_RESTART, UNVERIFIED_SECURITY_FIELDS, USAGE_TOTAL,
 )
 from .crypto import canonical_body, parse_body
 from .errors import BodyTooLarge, RecordRefused
@@ -155,6 +155,35 @@ def _bound_idempotency_key(out: dict[str, Any]) -> None:
     key = out.get("idempotency_key")
     if key is not None and not string_within(key, IDEMPOTENCY_KEY_MAX_BYTES):
         out["idempotency_key"] = MALFORMED_PLACEHOLDER
+
+
+def fit_texts(record: dict[str, Any], encode: Callable[[dict[str, Any]], Any], errors: tuple[type[Exception], ...],
+              groups: tuple[tuple[str, ...], ...] = (ROUTE_FIELDS,)) -> bool:
+    """TX12 and path R (#825 M2, #1178 L1): the requester shapes some route texts (`method`, for one). While `encode`
+    raises one of `errors`, the longest text of the first group that still has one becomes the placeholder: nothing is
+    cut short (1) and the record is still written. TX12 replaces route texts only; path R then the identity texts, so a
+    requester's long route text always goes before the caller's identity. Returns whether a text was replaced; raises
+    the last error when no text is left to replace. `record` is changed in place."""
+    replaced = False
+    while True:
+        try:
+            encode(record)
+            return replaced
+        except errors:
+            for group in groups:
+                texts = [n for n in group if isinstance(record.get(n), str) and record[n] != MALFORMED_PLACEHOLDER]
+                if texts:
+                    record[max(texts, key=lambda n: _text_size(record[n]))] = MALFORMED_PLACEHOLDER
+                    replaced = True
+                    break
+            else:
+                raise
+
+
+def _text_size(text: str) -> tuple[bool, int]:
+    """Text that is not valid UTF-8 (a lone surrogate) sorts above any length."""
+    data = text.encode("utf-8", "surrogatepass")
+    return data != text.encode("utf-8", "replace"), len(data)
 
 
 def string_within(value: Any, cap: int) -> bool:

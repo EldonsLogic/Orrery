@@ -334,38 +334,44 @@ class PathRTests(Case):
         body = self.body(1)
         self.assertEqual((body["role_ids"], body["route"], body["status"]), (["r1", "r2"], FIELDS["route"], 200))
 
-    def test_a_requester_cannot_keep_a_denial_out_of_the_audit(self) -> None:
-        """#825 M2 for path R: a bad `idempotency_key` becomes the placeholder; any other oversized body is counted."""
+    def test_requester_text_becomes_the_placeholder_and_the_denial_is_written(self) -> None:
+        """#825 M2 for path R: a bad `idempotency_key` becomes the placeholder; so does the longest route text of a body
+        over 4,096 bytes (#1178 L1), and the denial is still written."""
         keys = ["k" * 254, "k" * 255, "k" * 5_000, "\ud800", ["k"], 7]
         for s, fields in ((self.start(), FIELDS), (self.preauth(), ROUTE)):
             with self.subTest(stream=s.stream):
                 for i, key in enumerate(keys):
                     self.assertIs(s.buffer_record(f"a{i}", "t1", {**fields, "idempotency_key": key}, DENIED), True)
+                # Q-914 (b): served, counted and paged, never raised; #1178 L1: written with the placeholder
+                self.assertIs(s.buffer_record("big", "t1", {**fields, "route": "x" * 5_000}, DENIED), True)
+                self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})
                 s.flush_batch()
                 db = self.db.replace("tenant", s.stream)
                 self.assertEqual([self.body(i + 1, db)["idempotency_key"] for i in range(len(keys))],
                                  keys[:1] + ["-malformed-"] * 5)
-                # Q-914 (b): served and counted, never raised
-                self.assertIs(s.buffer_record("big", "t1", {**fields, "route": "x" * 5_000}, DENIED), False)
-                self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 1})
+                self.assertEqual(self.body(len(keys) + 1, db)["route"], "-malformed-")
 
     def test_size_is_checked_for_the_widest_seq_and_key(self) -> None:
         """Section 1: a body over 4,096 bytes is never buffered; every accepted one fits whatever `seq` it gets."""
         s = self.start()
 
-        def put(n: int) -> bool:
-            return s.buffer_record(f"a{n:04}", "t1", {"route": "x" * n}, OK)
+        def put(n: int) -> bool:  # #1178 L1: a route over the bound is written as the placeholder, and counted
+            written = s.buffer_record(f"a{n:04}", "t1", {"route": "x" * n}, OK)
+            counted = s.refusal_counts() == {("t1", "R", "body_too_large"): 1}
+            s._ledger.refused.clear()
+            return written and not counted
 
         low, high = 1, 4_096
         while high - low > 1:
             mid = (low + high) // 2
-            if put(mid):  # Q-914 (b): a record too large is counted and False, never raised
+            if put(mid):  # Q-914 (b): a record too large is counted, never raised
                 low = mid
             else:
                 high = mid
         s.flush_batch()
-        longest = max(len(r["body"]) for r in self.rows("SELECT body FROM records"))
-        self.assertEqual(longest, 4_096 - (19 - 1) - (64 - 2))  # room for a 19-digit `seq` and a 64-byte key id
+        longest = max(self.rows("SELECT body, seq FROM records"), key=lambda r: len(r["body"]))
+        digits = len(str(longest["seq"]))  # #1178 L1: the fitted records are written too, so `seq` may have two digits
+        self.assertEqual(len(longest["body"]), 4_096 - (19 - digits) - (64 - 2))  # room for a 19-digit `seq`, a key id
 
     def test_an_id_in_the_buffer_or_open_is_not_taken_twice(self) -> None:
         """An intent committed under a buffered id would meet its outcome at the next start and fail the file closed."""

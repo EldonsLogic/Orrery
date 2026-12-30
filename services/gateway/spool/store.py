@@ -241,8 +241,7 @@ class StoreComparison:
         """What the answer alone decides, before the file is read."""
         if answer is None:
             return None
-        names = (answer.instance_id, answer.stream) if isinstance(answer, StoreCheckpoint) else None
-        if names is not None and names != (self.instance_id, self.stream):
+        if _names_another(answer, self.instance_id, self.stream):
             return "store_answer_for_another_instance_or_stream"  # first: another gateway's, whatever else it holds
         if not _sound(answer):  # `_unusable` has already kept such an answer from step 5 (Q-917 (3) (b))
             return "store_answer_malformed"
@@ -268,18 +267,27 @@ def _sound(answer: Any) -> bool:
 
 
 def _shape_fault(answer: Any, instance_id: str, stream: str) -> str | None:
-    """The 6.7 shape (Q-917 (1)): None for "none", for a sound checkpoint, and for one whose names are text that is
-    not this instance and stream (a mismatch, judged by `_compare`); else why it is out of shape."""
+    """The 6.7 shape (Q-917 (1)): None for "none", for a sound checkpoint, and for one with a name that is text and is
+    not this instance or stream, whatever the other name is (a mismatch, judged by `_compare`; #1178 L4); else why it
+    is out of shape."""
     if answer is None:
         return None
-    if not isinstance(answer, StoreCheckpoint) or not all(
-            isinstance(name, str) for name in (answer.instance_id, answer.stream)):
+    if not isinstance(answer, StoreCheckpoint):
         return "store_answer_malformed"
-    if (answer.instance_id, answer.stream) != (instance_id, stream):
+    if _names_another(answer, instance_id, stream):
         return None
+    if not all(isinstance(name, str) for name in (answer.instance_id, answer.stream)):
+        return "store_answer_malformed"
     if not _sound(answer) or answer.head_seq < answer.wm_seq:
         return "store_answer_malformed"
     return None
+
+
+def _names_another(answer: Any, instance_id: str, stream: str) -> bool:
+    """6.7, still open in Q-917: each name that is text is judged on its own, before the shape (#1178 L4)."""
+    return isinstance(answer, StoreCheckpoint) and any(
+        isinstance(name, str) and name != mine
+        for name, mine in ((answer.instance_id, instance_id), (answer.stream, stream)))
 
 
 def _wait(done: threading.Event, seconds: float) -> bool:

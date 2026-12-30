@@ -27,6 +27,7 @@ from gateway.spool.store import _shape_fault  # noqa: E402
 MIB, ZERO, OTHER, INSTANCE, at = 1024**2, b4.ZERO, b4.OTHER, base.INSTANCE, b4.at
 FIELDS, OK, ROUTE = base.INTENT_FIELDS, {"status": 200}, slice2a.ROUTE
 TOO_LARGE = "x" * 5_000
+UNFITTED = {"request_bytes": 10**4_200}  # #1178 L1: a number no placeholder can fix (a long route text is fitted)
 
 
 class BufferShareTests(b4.Case):
@@ -58,7 +59,7 @@ class RecordTooLargeTests(b4.Case):
 
     def too_large(self, s: SpoolFile, audit_id: str = "big", tenant: str = "t1"):
         fields = FIELDS if s.stream == "tenant" else ROUTE
-        return s.buffer_record(audit_id, tenant, {**fields, "route": TOO_LARGE}, OK)
+        return s.buffer_record(audit_id, tenant, {**fields, **UNFITTED}, OK)
 
     def test_served_counted_and_paged_once_a_minute(self) -> None:
         now = [100.0]
@@ -67,7 +68,8 @@ class RecordTooLargeTests(b4.Case):
                 self.assertIs(self.too_large(s, "big1"), False)  # `tenant`: served; `preauth`: 429 as 4.1 says, (P)
                 self.assertIs(self.too_large(s, "big2"), False)
                 self.assertEqual(s.refusal_counts(), {("t1", "R", "body_too_large"): 2})
-                told = f"{s.stream}: an ordinary record over 4,096 bytes was not recorded, only counted"
+                told = (f"{s.stream}: an ordinary record came out over 4,096 bytes: it was written with its longest "
+                        "texts as -malformed-, or only counted")
                 self.assertEqual([p for p in s.pages if p[0] == "ordinary_record_too_large"],
                                  [("ordinary_record_too_large", told)])
                 now[0] += constants.TOO_LARGE_PAGE_SECONDS

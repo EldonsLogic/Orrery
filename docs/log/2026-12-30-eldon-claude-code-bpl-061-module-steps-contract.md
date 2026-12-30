@@ -10,7 +10,7 @@ First of three changes for BPL-061: the contract for module steps (compiled arti
 
 ## May this start
 - Eldon, by button, 2026-12-30 ([comment 8230154294](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8230154294)): "Yes, files only (Recommended)".
-- The partner, 2026-12-30 19:02Z ([comment 8231591221](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)), BPL-061: "A", files only, "Your agent can start."
+- The partner, 2026-12-30 19:02Z ([comment 8231591221](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)), BPL-061: the letter "A", files only. The words beside the letter are the coordinator's (corrected in the fix round).
 - Capability matrix section 9 is signed by both founders (log 2026-12-10, unblock-eldon-rows). M1's exit is not recorded; nothing here is an engine write.
 - No founder has read or accepted ADR-0187 or this contract text.
 

@@ -446,3 +446,26 @@ def test_an_unknown_site_class_refuses_a_bound_artifact_without_components():
     a = copy.deepcopy(bound("add-field"))
     a["components"], a["inverse"]["components"] = [], []
     assert t.code_of(t.plan(h, t.seal(a))) == "component_not_eligible"
+
+
+@pytest.mark.parametrize("name", ["enable", "configure", "disable", "enable-new-entities"])
+def test_adp_c_079_an_adapter_without_0_5_refuses_a_module_artifact(h, name):
+    """4.3 since contract 0.5.0 (ADR-0187): at every stated contract version, for the four operations, no effect."""
+    t.site_at_rev1(h)
+    caps = h.call("capabilities", t.ctx("platform"), {})["result"]
+    speaks = any(v.split(".")[:2] == ["0", "5"] for v in caps["contractVersions"])
+    assert speaks == ("0.5.0" in caps["artifactSchemaVersions"])
+    if speaks:
+        return  # it then owes the rest of ADP-C-079 to ADP-C-081
+    art = json.loads((BLUEPRINT.parents[1] / "contracts" / "examples" /
+                      f"compiled-artifact-v0-5-module-{name}.json").read_text(encoding="utf-8"))
+    before, events = t.snapshot(h), len(h.events())
+    for version in ("0.5.0", "0.3.0", "0.1.2"):
+        for op, body in (("plan", {"artifact": art}), ("preview", {"artifact": art}),
+                         ("apply", {"artifact": art, "idempotencyKey": t.key(), "planToken": "x" * 32,
+                                    "approvals": {"changeApproved": t.ulid(), "teamReviewed": t.ulid()}}),
+                         ("rollback", {"forwardArtifact": art, "idempotencyKey": t.key(), "reason": "owner_request",
+                                       "approvals": {"rollbackApproved": t.ulid()}})):
+            r = h.call(op, t.ctx(version=version), body)
+            assert t.code_of(r) == "unsupported_contract_version", (op, version, r)
+    assert t.snapshot(h) == before and len(h.events()) == events

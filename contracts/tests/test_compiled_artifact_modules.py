@@ -20,6 +20,7 @@ DEFS = SCHEMA["$defs"]
 V = Draft202012Validator(SCHEMA)
 KINDS = {"module.enable", "module.configure", "module.disable"}
 SAMPLES = ("enable", "configure", "disable")
+WITH_ENTITIES = "enable-new-entities"  # a module switched on together with the entities it binds
 OLDER = sorted(p.name for p in (C / "examples").glob("compiled-artifact-*.json") if "-v0-5-" not in p.name)
 _REG = Registry().with_resources([(d["$id"], Resource.from_contents(d, default_specification=DRAFT202012)) for d in (
     json.loads(p.read_text(encoding="utf-8")) for p in sorted(C.rglob("*.schema.json"))) if "$id" in d])
@@ -46,7 +47,7 @@ def adapter(name, ref):
 
 
 # --- samples
-@pytest.mark.parametrize("name", SAMPLES)
+@pytest.mark.parametrize("name", (*SAMPLES, WITH_ENTITIES))
 def test_the_module_samples_are_valid_and_sealed(name):
     art = sample(name)
     assert not list(V.iter_errors(art))
@@ -128,6 +129,123 @@ def test_every_step_kind_has_a_phase_in_0_5_0():
     assert not [k for k in DEFS["stepKind"]["enum"] if f'"{k}"' not in named]
 
 
+@pytest.mark.parametrize("name", ["certificationLevel", "manifestDigest"])
+def test_0_5_0_binds_every_component_to_its_certification(name):
+    for side in ("forward", "inverse"):
+        art = sample("configure")
+        (art if side == "forward" else art["inverse"])["components"][0].pop(name)
+        assert refused(art), side
+
+
+def test_0_5_0_may_carry_a_derived_reorder():
+    art = sample("configure")
+    art["steps"].insert(0, {
+        "seq": 1, "phase": 6, "kind": "field.reorder", "pointer": "/entities/task/fields", "impact": "config",
+        "subject": {"kind": "field", "id": "fields", "parents": [{"kind": "entity", "id": "task"}]}, "ddlImpact": "none",
+        "reversible": True, "params": {"order": ["a", "b"], "previousOrder": ["b", "a"]}, "sourceOps": [],
+        "derivedFrom": ["/entities/task/fields/a"]})
+    assert not refused(art)
+
+
+# --- the undo mirrors the forward part (9.6)
+def _undo_kind(art, kind):
+    s = art["inverse"]["steps"][0]
+    s.update(kind=kind, phase=11 if kind == "module.enable" else 14,
+             ddlImpact="additive" if kind == "module.enable" else "none")
+
+
+@pytest.mark.parametrize("name,edit", [
+    *((n, lambda a: a["inverse"].update(steps=[])) for n in SAMPLES),
+    ("enable", lambda a: _undo_kind(a, "module.enable")),
+    ("disable", lambda a: _undo_kind(a, "module.disable")),
+    ("enable", lambda a: a["inverse"]["steps"].pop()),  # two switched on, one undone
+    ("enable", lambda a: a["steps"].pop())])  # the undo touches a module the forward part does not
+def test_an_undo_that_does_not_mirror_the_modules_is_refused(name, edit):
+    art = sample(name)
+    edit(art)
+    assert refused(art)
+
+
+# --- concept of a new entity (9.3)
+def test_a_new_entity_says_which_concepts_it_is_bound_to():
+    art = sample(WITH_ENTITIES)
+    adds = {s["subject"]["id"]: s["params"].get("concepts") for s in art["steps"] if s["kind"] == "entity.add"}
+    assert adds == {"project": ["projects.project"], "task": ["projects.task"], "timesheet": ["projects.timesheet"]}
+    on = step(art, "module.enable")
+    assert on["seq"] > max(s["seq"] for s in art["steps"] if s["kind"] == "entity.add")
+
+
+@pytest.mark.parametrize("concepts", [[], ["payroll.run"], ["projects"], ["projects.Task"], "projects.task",
+                                      ["projects.task", "projects.task"]])
+def test_a_malformed_concept_list_is_refused(concepts):
+    art = sample(WITH_ENTITIES)
+    step(art, "entity.add")["params"]["concepts"] = concepts
+    assert refused(art)
+
+
+def test_only_entity_add_in_0_5_0_carries_concepts():
+    art = sample("configure")
+    step(art, "module.configure")["params"]["concepts"] = ["crm.lead"]
+    assert refused(art)
+    old = load("compiled-artifact-v0-4-initial-build.json")
+    assert not refused(old)
+    step(old, "entity.add")["params"]["concepts"] = ["crm.customer"]
+    assert refused(old)
+
+
+# --- the module node is tenant data
+@pytest.mark.parametrize("value", [
+    {"deep": [{"apiKey": "x"}]}, {"deep": {"tenantId": "t_beta"}}, {"deep": {"tenant_id": "t_beta"}},
+    {"deep": ["https://user:pass@example.com/x"]}, {"deep": "see https://user@example.com"}, {"deep": "x" * 20001}])
+def test_no_secret_tenant_or_login_url_at_any_depth_of_a_module(value):
+    for name, key in (("enable", "definition"), ("configure", "before"), ("configure", "after"), ("disable", "definition")):
+        art = sample(name)
+        step(art, f"module.{name}")["params"][key].update(value)
+        assert refused(art), (name, key)
+
+
+def test_a_very_deep_module_node_is_refused_and_does_not_break_the_validator():
+    for depth, ok in ((13, True), (14, False), (400, False)):
+        art, value = sample("enable"), {}
+        for _ in range(depth):
+            value = {"a": value}
+        step(art, "module.enable")["params"]["definition"]["deep"] = value
+        assert refused(art) is not ok, depth
+
+
+def test_every_module_of_the_example_blueprint_fits_in_a_step():
+    for key, node in load("blueprint-modules-minimal.json")["modules"].items():
+        art = sample("configure")
+        for side in (art, art["inverse"]):
+            s = side["steps"][0]
+            s["subject"]["id"], s["pointer"], s["params"] = key, f"/modules/{key}", {"before": node, "after": node}
+            side["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
+        assert not list(V.iter_errors(art)), key
+
+
+def test_ordinary_links_and_long_text_stay_allowed_in_a_module():
+    art = sample("enable")
+    step(art, "module.enable")["params"]["definition"].update(a="https://example.com/@us?mail=a@example.com", b="x" * 20000)
+    assert not refused(art)
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.3.0", "0.4.0", "0.5.0"])
+@pytest.mark.parametrize("prop", ["/modules", "/modules/crm", "/modules/crm/pipeline"])
+def test_a_module_change_cannot_travel_as_a_component_setting(version, prop):
+    name = {"0.1.0": "compiled-artifact-add-field.json", "0.3.0": "compiled-artifact-v0-3-add-field.json",
+            "0.4.0": "compiled-artifact-v0-4-add-workflow-with-approvals.json"}.get(version)
+    art = load(name) if name else sample("configure")
+    s = {"seq": 1, "phase": 2, "kind": "component.configure", "impact": "config", "pointer": "/components/crm.core",
+         "subject": {"kind": "component", "id": "crm.core", "parents": []}, "ddlImpact": "none", "reversible": True,
+         "params": {"property": "/parameters/x", "after": {}}, "sourceOps": ["/components/crm.core/parameters/x"]}
+    art["steps"].insert(0, s)
+    assert art["artifactSchema"] == version and not refused(art)
+    s["params"]["property"] = prop
+    assert refused(art)
+    s["params"]["property"], s["pointer"] = "/parameters/x", prop
+    assert refused(art)
+
+
 # --- the step itself
 @pytest.mark.parametrize("name,edit", [
     ("configure", lambda s: s["params"].pop("before")),
@@ -186,6 +304,20 @@ def test_a_manufacturing_step_always_asks_for_team_review(name, flag):
     assert refused(art)
 
 
+@pytest.mark.parametrize("key", ["before", "after"])
+@pytest.mark.parametrize("money", [{"timesheets": {"billable": True}}, {"timesheets": {"invoicingComponent": "core.sales"}}])
+def test_projects_that_bill_hours_ask_for_team_review(key, money):
+    art = sample("configure")
+    for side in (art, art["inverse"]):  # the same change on projects instead of crm
+        s = side["steps"][0]
+        s["subject"]["id"], s["pointer"] = "projects", "/modules/projects"
+    assert not refused(art)
+    step(art, "module.configure")["params"][key].update(money)
+    assert refused(art)
+    art["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
+    assert not refused(art)
+
+
 def test_the_modules_named_here_are_modules_of_the_blueprint():
     """A module the Blueprint gains later stays refused here until it is given a ledger rule (ADR-0187)."""
     known = json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"))["$defs"]["modules"]["properties"]
@@ -203,6 +335,9 @@ def test_the_four_requests_take_the_current_artifact(name):
     assert f'"{SCHEMA["$id"]}"' in text and SCHEMA["$id"].endswith(":0.5.0") and SCHEMA["version"] == "0.5.0"
 
 
+KEPT = ["component", "entities", "roles"]
+
+
 def _caps(versions, features, exported):
     return {"adapterId": "change_engine", "adapterVersion": "0.1.0", "contractVersions": ["0.5.0"],
             "artifactSchemaVersions": versions, "versionSets": ["set-example"],
@@ -213,17 +348,22 @@ def _caps(versions, features, exported):
 
 
 @pytest.mark.parametrize("versions,features,exported,ok", [
-    (["0.5.0"], {"splitLinkCycles": True}, {"module": ["component"]}, True),
+    (["0.5.0"], {"splitLinkCycles": True}, {"module": KEPT}, True),
+    (["0.5.0"], {"splitLinkCycles": True}, {"module": []}, False),
+    (["0.5.0"], {"splitLinkCycles": True}, {"module": ["component"]}, False),
+    (["0.5.0"], {"splitLinkCycles": True}, {"module": [*KEPT, "provenance"]}, False),
     (["0.5.0"], {"splitLinkCycles": True}, {}, False),
-    (["0.5.0"], {}, {"module": ["component"]}, False),
-    (["0.5.0"], {"splitLinkCycles": False}, {"module": ["component"]}, False),
+    (["0.5.0"], {}, {"module": KEPT}, False),
+    (["0.5.0"], {"splitLinkCycles": False}, {"module": KEPT}, False),
     (["0.4.0"], {}, {}, False), (["0.4.0"], {"splitLinkCycles": True}, {}, True), (["0.3.0"], {}, {}, True)])
 def test_capabilities_that_list_0_5_0_say_what_they_keep_of_a_module(versions, features, exported, ok):
     assert adapter("capabilities", "capabilities").is_valid(_caps(versions, features, exported)) is ok
 
 
 @pytest.mark.parametrize("modules,ok", [
-    (None, True), ({"crm": {"component": "crm.core"}}, True), ({}, False), ([], False), ({"crm": []}, False),
+    (None, True), ({"crm": {"component": "crm.core"}}, True), ({}, False), ([], False), ({"crm": {}}, False),
+    ({"crm": {"component": "crm.core", "provenance": {"source": "owner"}}}, False),
+    ({"marketing": {"emailTemplates": [{"id": "a", "provenance": {}}]}}, False), ({"crm": []}, False),
     ({"payroll": {}}, False)])
 def test_an_export_holds_active_modules_by_key(modules, ok):
     doc = {"exportSchema": "0.1.0", "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},

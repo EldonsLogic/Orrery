@@ -20,7 +20,7 @@
       "type": "object",
       "allOf": [
         { "if": { "properties": { "artifactSchemaVersions": { "contains": { "enum": ["0.4.0", "0.5.0"] } } }, "required": ["artifactSchemaVersions"] }, "then": { "properties": { "features": { "required": ["splitLinkCycles"], "properties": { "splitLinkCycles": { "const": true } } } } } },
-        { "if": { "properties": { "artifactSchemaVersions": { "contains": { "const": "0.5.0" } } }, "required": ["artifactSchemaVersions"] }, "then": { "properties": { "exportedProperties": { "required": ["module"] } } } }
+        { "if": { "properties": { "artifactSchemaVersions": { "contains": { "const": "0.5.0" } } }, "required": ["artifactSchemaVersions"] }, "then": { "properties": { "exportedProperties": { "required": ["module"], "properties": { "module": { "allOf": [{ "contains": { "const": "component" } }, { "contains": { "const": "entities" } }, { "contains": { "const": "roles" } }], "not": { "contains": { "const": "provenance" } } } } } } } }
       ],
       "required": ["adapterId", "adapterVersion", "contractVersions", "artifactSchemaVersions", "versionSets", "stepKinds", "limits", "exportedProperties", "idempotencyRetentionSeconds", "features"],
       "additionalProperties": false,

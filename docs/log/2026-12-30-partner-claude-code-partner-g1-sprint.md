@@ -193,6 +193,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:03Z ERP-008, SEC-024: Eldon's side approved #1153 (ADR-0039) at 26bc537e (review 6566431202, a model's read, six Lows). #1153 and #1184 now wait only for Eldon's own yes; two cards on #950 (8234602393).
 - 21:10Z ERP-025: the fixes of the first reads are pushed, #1194 at 95a69c19 and #1195 at f0ca047b; fix-check (round 2 of 2, RULES 42) started with Claude Sonnet 5.5, the round-1 reader.
 - 21:12Z PLT-028: the reads of the joins of #1189 (6566525370) and #1190 (6566525899) are posted, both PASS. The read of the last part (#1191, still local) says FIX FIRST: one Medium, the floor for a nearly full disk does not keep the room it is meant to keep, and the text says more than the code does. A builder (Claude Opus 5.5, task type security) raises the floor and corrects the words. The question put to the partner about this at 20:20Z had the same wrong words; it is withdrawn and asked again in corrected form.
+- 21:17Z PLT-028, SEC-024: #1180, #1189, #1190 (parts of the audit storage) and #1196 (the role store moves to the partner's lane) are named to Eldon's side for reading, each at its head with eight green checks.
+- 21:18Z WEB-061: Eldon's side pushed fix round 1 of #1197 (c93cd6e9). Fix-check (round 2 of 2, RULES 42) started with Claude Sonnet 5.5, the round-1 reader.
+- 21:20Z Handover from coordinator 416 to 417. Running: the fixes of #1191 and #1199 (Claude Opus 5.5), the fix-checks of #1194 with #1195 and of #1197 (Claude Sonnet 5.5). #1153 and #1184 wait only for Eldon's own yes.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

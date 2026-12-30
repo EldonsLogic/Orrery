@@ -124,6 +124,25 @@ class TestThePlainPage(_Case):
         self.assertEqual(layout.verify_locked_layout(page, KIND), [])
         self.assertNotIn("100000000000003", page)
 
+    def test_the_way_out_promises_a_plain_invoice_only_while_the_company_has_no_trn(self):  # PR 1186 fix-check Low
+        # Still without a TRN at posting: the amended invoice prints plain.
+        page = print_page(_copy_without_trn(_no_vat(amended_from="SYNTH-AE-0")), frappe_module=_Site(trn=""))
+        self.assertEqual(layout.verify_locked_layout(page, KIND), [])
+        # A TRN on the record since: the amended invoice takes it at posting and never prints plain.
+        doc = _no_vat(amended_from="SYNTH-AE-0", company_tax_id="100000000000003")
+        setattr(doc, parties.PARTY_FACTS_FIELD, parties.party_copy(_Site(), doc))
+        self.assertFalse(set(self._codes(doc, _Site())) & set(NEW_LABELS))
+        # So the words make it a condition, in both languages, on every refusal that ends with them.
+        with self.assertRaises(routing.UaeInvoiceNotPrintable) as caught:
+            print_page(_no_vat(currency="USD"), frappe_module=_Site(trn=""))
+        self.assertEqual(caught.exception.codes[-1], POSTED)
+        ar, en = ALL_LABELS[POSTED]
+        for words, condition in ((en, "only if the company still has no TRN when it is posted"),
+                                 (ar, "إلا إذا بقيت الشركة بلا رقم تسجيل ضريبي عند ترحيلها")):
+            self.assertIn(condition, words)
+        self.assertIn(en, caught.exception.message_en)
+        self.assertIn(ar, caught.exception.message_ar)
+
     def test_an_invoice_that_carries_vat_never_gets_this_page(self):
         # Imported here: that module needs the engine's test dependencies (``guarded_apply``), the page does not.
         from change_engine.tests.test_cmp_046_party_facts import CARRIES_VAT

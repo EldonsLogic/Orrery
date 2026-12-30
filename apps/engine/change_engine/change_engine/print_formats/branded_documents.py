@@ -635,9 +635,13 @@ _PLAIN_ADDRESS_KEYS = ("street", "district", "city")
 # of this page before it is checked and printed (PR 1186 review Low 5): the direction embeddings, overrides and
 # isolates, the zero-width space, the word joiner and the byte order mark. Only the free texts are cleaned (the
 # invoice number, the parties' names and address lines, each line's item code and descriptions); a number, a
-# date, a currency, a country, a VAT field or a TRN holding one is still refused as before. The joiners Arabic and
-# Persian need (U+200C, U+200D) and the direction marks (U+200E, U+200F) stay. The brand name comes from the
-# branding check every page shares and is not cleaned here. Other pages still print what they are given.
+# date, a currency, a VAT field or the supplier's TRN holding one is still refused as before (the customer's TRN is
+# left off the page). A country is not cleaned and prints as typed, marks and all, the customer's and the
+# supplier's; the supplier's must still read as the UAE, in the router's check, which ignores such marks (PR 1186
+# fix-check). A cleaned invoice number or name prints without its marks, so it can differ from the record's. The
+# joiners Arabic and Persian need (U+200C, U+200D) and the direction marks (U+200E, U+200F) stay. The brand name
+# comes from the branding check every page shares and is not cleaned here. Other pages still print what they are
+# given.
 _HIDDEN_MARKS = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u2060\ufeff"))
 _PRINTED_PARTY_KEYS = ("name", "name_ar")
 _PRINTED_ADDRESS_KEYS = ("street", "district", "city", "street_ar", "district_ar", "city_ar", "building_no",

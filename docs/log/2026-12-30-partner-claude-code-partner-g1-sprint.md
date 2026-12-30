@@ -33,6 +33,8 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 00:33Z: ERP-025: the builder of the PDF worker stopped at the numbers (worst-case statement 31 s against 20 s); option A taken on the partner's general word of 2026-12-29: every recorded limit stays, worker and slot store are built for receipts only, statements stay refused until the cap is decided by both founders.
 - 00:29Z: ERP-008: the answer to review 6553339567 on #1153 is prepared (six findings closed, stricter only), its check runs; not pushed before card 54.
 - 00:34Z: BPL-033: fix-check of #1171 at `59963765` posted (6553500215): FIX FIRST, one Medium (cost of the undo check for one big element); everything else closed; the second and last fix round runs (Claude Opus 5.5).
+- 00:40Z: ERP-008: our own check of the prepared answer to 6553339567 (#1153) found one Medium (a rule that would refuse nearly every order) and six Lows; the author repairs the text before it goes out; still not pushed before card 54.
+- 00:42Z: coordinator 395 reaches its limit and hands over to 396; running: the reads of #1177 and #1178, the builders of ERP-025 slice 7c, of the last PLT-028 slice and of the SEC-024 rows, the last fix round of #1171, the repair of the #1153 text.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

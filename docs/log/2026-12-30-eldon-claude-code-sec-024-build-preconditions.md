@@ -32,3 +32,5 @@ Unknown.
 
 ## Next step
 SEC-024: #1179 on `main`, then the ADR for the abort step (Tier 3, Proposed) and the ADR for the direct changes the drift check does not catch (items 1 and 2).
+
+Correction, 2026-12-30: items (1) and (2) of "Open before the build" (ADR-0087 section 2) are two different things, and the line above names both as the first. Item (1) is the direct changes that the drift check does not catch (ADR-0060 item 13). Item (2) is what the build of the drift check itself still has to settle: how it keeps the last finished drift time and the mark of an unrecorded mismatch, what it keeps across its own restart, its identity and grants, and how it tells a key or read error from a mismatch (Q-984). Both are open and come before the build part. The same push says in the PLAN row whose reading item (11) is (Low L1 of [review 6553729368](https://github.com/EldonsLogic/Orrery/pull/1181#pullrequestreview-6553729368)).

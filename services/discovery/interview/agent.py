@@ -353,6 +353,8 @@ class Interviewer:
             if qid == "q_country" and instantiate_module().vat_applies(new["country"]):  # what was said about VAT was for the old country
                 if self._val(s, "q_vat_registered", "vat_registered") is False:
                     s.misfit = ""  # their own No stood beside that number; else it still says that the company is registered somewhere
+                elif (number := self._val(s, VAT_NUMBER, "vat_number")) and VAT_NUMBER not in s.pending:  # one that fitted says so too
+                    s.misfit = "told" if instantiate_module().number_fits("vat_number", number, new["country"]) else "new"
                 self.ask_again(s, *(x for x in ("q_vat_registered", "q_vat_number") if s.answers.get(x, {}).get("status") != "proposed"))
             self._cross_checks(s)
 

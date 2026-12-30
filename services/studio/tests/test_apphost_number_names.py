@@ -9,7 +9,7 @@ import re
 import pytest
 
 from services.studio import apphost
-from interview.free_text import named_number  # after `services.studio`, which puts the interview on the path
+from interview.free_text import hide_registration, named_number  # after `services.studio`, which puts the interview on the path
 from test_apphost import say
 from test_apphost import host as plain_host  # noqa: F401  (the host without an AI)
 from test_apphost_free_text import VAT, ai, at, host  # noqa: F401
@@ -159,3 +159,73 @@ def test_what_else_the_message_says_is_still_read(chat):
                                         ("س.ت: ١٢٣٤٥", True), ("VAT 123456789, 1010123456", False)])
 def test_what_counts_as_one_number_behind_its_name(text, named):
     assert named_number(text) is named
+
+
+# ---- a word for "number" between the name and the number
+WORDED = {CR: {"en": ("CR number", "CR No.", "cr no", "C.R. No.", "C.R.No.", "CRN number", "CR #", "CR#", "commercial registration number", "Commercial Registration No.", "commercial registration"),
+               "ar": ("السجل التجاري رقم", "سجل تجارى رقم", "س.ت رقم", "س.ت. رقم", "رقم السجل التجاري رقم")},
+          NUMBER: {"en": ("VAT number", "VAT No.", "vat no", "V.A.T. No.", "VAT #", "VAT ID", "TRN number", "TRN No.", "T.R.N. no", "Tax number", "tax no.", "Tax ID", "VAT registration number",
+                          "Tax registration no.", "TIN No."),
+                   "ar": ("الرقم الضريبي رقم", "التسجيل الضريبي رقم", "تسجيل ضريبى رقم", "التسجيل الضريبي")}}
+
+
+@BOTH
+@QIDS
+@pytest.mark.parametrize("country", ["sa", "ae", "eg"])
+def test_a_word_for_number_may_stand_between_the_name_and_the_number(chat, country, qid, locale):
+    srv, calls = chat
+    number = TEN if qid == CR else EGYPT_VAT if country == "eg" else VAT
+    for name in WORDED[qid][locale]:
+        for text in (f"{name} {number}", f"{name}: {number}", f"{name} : {number}.", f"{name}:{number.translate(EASTERN)}"):
+            s = asked(srv, qid, country)
+            reply = say(srv, text, locale=locale)
+            assert s.answers[qid]["status"] == "proposed" and list(s.answers[qid]["values"].values()) == [number], (text, reply)
+            assert W[locale]["check"] in reply and lines_about_it(reply, locale) == [], (text, reply)
+        s = asked(srv, qid, country)
+        reply = say(srv, f"{name}: 12345678", locale=locale)
+        assert lines_about_it(reply, locale) == ["number_unfit"] and qid not in s.answers and "12345678" not in reply, (name, reply)
+    assert calls == []
+
+
+@QIDS
+@pytest.mark.parametrize("text", ["CR number: 0501234567", "CR No. 966501234567", "السجل التجاري رقم 0501234567", "س.ت رقم 2026 123456", "TRN No. 0501234567", "VAT number 01012345678",
+                                  "Tax ID 784-1990-1234567-1", "CR number: SA0380000000608010167519", "VAT number: 4111 1111 1111 1111", "الرقم الضريبي رقم 2026 12345",
+                                  "CR phone number 1010123456", "CR order number: 1010123456", "السجل التجاري رقم الهاتف 1010123456", "TRN phone no 123456789", "number: x 1010123456"])
+def test_a_phone_a_card_or_another_number_behind_those_words_is_not_taken(chat, qid, text):
+    srv, calls = chat
+    for country in ("sa", "ae", "eg", "qa"):
+        s = asked(srv, qid, country)
+        assert say(srv, text).strip() and not {CR, NUMBER} & set(s.answers) and not s.pending, (country, text)
+    assert sends_no_number(calls)
+
+
+# ---- which words beside fifteen digits name another number
+@pytest.mark.parametrize("country", ["sa", "ae"])
+@pytest.mark.parametrize("text", ["رقمنا الضريبي للنشاط التجارى {}", "رقمنا الضريبي للنشاط التجاري {}", "شركة النور التجارى {}", "مركز النور التجاري {}", "الرقم الضريبي لمحلنا التجاري: {}",
+                                  "الاسم التجاري النور {}", "{} لنشاطنا التجاري", "السجل الضريبي {}", "{} سجلنا الضريبي", "سجل رقمنا الضريبي {}", "السجل التجاري لاحقا، والرقم الضريبي {}"])
+def test_an_ordinary_commercial_word_refuses_no_vat_number(chat, country, text):
+    srv, calls = chat
+    for number in (VAT, VAT.translate(EASTERN), "3000 1234 5600 003"):
+        s = asked(srv, NUMBER, country)
+        reply = say(srv, text.format(number), locale="ar")
+        assert s.answers[NUMBER]["values"] == {"vat_number": VAT} and s.answers[NUMBER]["status"] == "proposed", (text, reply)
+        assert W["ar"]["check"] in reply
+    assert sends_no_number(calls)
+
+
+@pytest.mark.parametrize("country", ["sa", "ae"])
+@pytest.mark.parametrize("name", ["CRN", "CRN:", "crn", "C.R.N.", "C R", "our CRN is", "CR number:", "CR No.", "وس.ت", "بالس.ت", "للس.ت", "والس.ت", "لس.ت", "رقم س.ت", "سجل", "سجل:", "سجل رقم", "وسجل", "للسجل",
+                                  "السجلات", "سجلنا", "سجلي التجاري", "السجل التجاري", "سجل تجارى", "سجلنا التجارى", "للسجل التجاري", "سجل الشركة التجاري", "التسجيل التجاري", "رقم القيد التجاري",
+                                  "الرقم التجارى", "رقمنا التجاري", "الرقم الضريبي لاحقا وهذا السجل التجاري"])
+def test_fifteen_digits_behind_any_name_of_the_registration_are_no_vat_number(chat, country, name):
+    srv, calls = chat
+    for number in (VAT, VAT.translate(EASTERN), "3000 1234 5600 003"):
+        s = asked(srv, NUMBER, country)
+        reply = say(srv, f"{name} {number}", locale="ar")
+        assert not {CR, NUMBER} & set(s.answers) and not s.pending and number not in reply, (name, reply)
+    assert sends_no_number(calls)
+
+
+@pytest.mark.parametrize("name", ["س.ت", "وس.ت", "بالس.ت", "للس.ت", "والس.ت"])
+def test_a_registration_number_in_parts_is_hidden_at_any_question(name):
+    assert "[pd:number]" in hide_registration(f"{name} 1010 123 456") and not re.search(r"\d", hide_registration(f"{name} 1010 123 456"))

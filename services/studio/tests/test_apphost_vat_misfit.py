@@ -246,3 +246,52 @@ def test_online_the_number_is_asked_again_and_both_pages_show_it_as_missing(judg
     rows = {r["id"]: r for r in page["origins"]}
     assert rows["q_vat_number"]["status"] == "missing" and rows["q_vat_registered"]["status"] == "assumed"
     assert one.approve().status == 200
+
+
+def corrected(srv, old, number, new, locale):
+    """The number fitted the first country and was confirmed. Then the owner corrects the country."""
+    s = number_first(srv, number)
+    s.answers["q_sector"] = {"values": {"q_sector": "trading_distribution"}, "source": "owner", "status": "confirmed"}
+    s.answers["q_country"] = {"values": {"country": old}, "source": "owner", "status": "confirmed"}
+    s.pending["q_country"] = {"country": new}
+    return s, say(srv, YES[locale], locale=locale)
+
+
+@BOTH
+@pytest.mark.parametrize("old,number,new,fits", [("eg", EGYPT_VAT, "sa", VAT), ("eg", EGYPT_VAT, "ae", VAT), ("sa", VAT, "eg", EGYPT_VAT), ("sa", VAT, "ae", "100012345600003"), ("qa", VAT, "sa", VAT)])
+def test_a_number_that_fitted_the_first_country_keeps_the_company_registered(host, old, number, new, fits, locale):  # noqa: F811
+    s, reply = corrected(host, old, number, new, locale)
+    assert "q_vat_number" not in s.answers and s.answers["q_country"]["values"] == {"country": new}
+    assert (misfit(host, new, locale) in reply) is (len(number) != len(fits))  # said only when it is true
+    assert number not in reply
+    reply = say(host, W[locale]["usual_reply"], locale=locale)
+    assert NUMBER[locale] in reply and s.current == "q_vat_number" and W[locale]["vat_open"] not in reply
+    assert W[locale]["vat_assumed"].format(reply=W[locale]["unregistered_reply"]) in reply
+    done = say(host, W[locale]["no_number_reply"], locale=locale)
+    assert W[locale]["done"] in done and company(host) == (True, None)
+    say(host, fits, locale=locale)
+    say(host, YES[locale], locale=locale)
+    assert company(host) == (True, fits)
+
+
+def test_a_new_number_beside_the_corrected_country_is_kept(host):  # noqa: F811
+    s = number_first(host, EGYPT_VAT)
+    s.answers["q_country"] = {"values": {"country": "eg"}, "source": "owner", "status": "confirmed"}
+    s.pending.update(q_country={"country": "sa"}, q_vat_number={"vat_number": VAT})
+    reply = say(host, "yes")
+    assert s.answers["q_vat_number"]["values"] == {"vat_number": VAT} and not s.misfit and misfit(host, "sa", "en") not in reply
+
+
+def test_after_a_corrected_country_the_owner_can_still_say_not_registered(host):  # noqa: F811
+    s, _ = corrected(host, "eg", EGYPT_VAT, "sa", "en")
+    say(host, W["en"]["usual_reply"])
+    say(host, W["en"]["unregistered_reply"])
+    rest(host)
+    assert company(host) == (False, None) and "q_vat_number" not in s.answers
+
+
+@BOTH
+def test_egypt_answers_its_number_behind_the_full_name_in_one_message(host, ai, locale):  # noqa: F811
+    s = at(host, "q_vat_number", {"q_country": {"country": "eg"}, "q_vat_registered": {"vat_registered": True}})
+    reply = say(host, f"VAT number: {EGYPT_VAT}" if locale == "en" else f"الرقم الضريبي رقم {EGYPT_VAT}", locale=locale)
+    assert W[locale]["check"] in reply and s.answers["q_vat_number"]["values"] == {"vat_number": EGYPT_VAT} and ai.calls == []

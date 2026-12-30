@@ -44,7 +44,7 @@ class Session:
     turns: int = 0
     port_calls: int = 0
     said: dict = field(default_factory=dict)      # qid -> {"quote", "around"?} behind a pending value
-    misfit: str = ""                              # the owner's VAT number did not fit their country and is not kept: one of `MISFITS`
+    misfit: str = ""                              # a VAT number of the owner is not kept: it did not fit their country, or was for the one before. One of `MISFITS`
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
         if len(self.flags) < MAX_FLAGS:

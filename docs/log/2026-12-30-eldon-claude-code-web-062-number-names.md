@@ -1,0 +1,48 @@
+# Session log: web-062-number-names
+
+Date: 2026-12-30
+Author: eldon
+Tool and model: claude-code / claude-opus-5-6
+Plan IDs: WEB-062
+
+## Summary
+The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that head. An owner who types a number with its name gets the answer that fits.
+
+- **An ordinary word ending «التجاري» or «التجارى» refuses no VAT number (L1).** «رقمنا الضريبي للنشاط التجارى 300012345600003» and «شركة النور التجاري 300012345600003» wait for a yes. «تجاري» counts as the registration only in its own names: behind «سجل», and right behind «تسجيل», «قيد» or «رقم».
+- **Fifteen digits behind a name of the commercial registration are no VAT number (L2).** Now also "CRN", "C R", «سجل» without the article, and «س.ت» and «سجل» with "and", "by", "for" or "the" joined in front («وس.ت», «بالس.ت», «للس.ت», «للسجل»). «السجل الضريبي» is the register for VAT and refuses nothing.
+- **A word for "number" between the name and the number is read (L3).** "CR number: 1010123456", "CR No.", "CR #", «السجل التجاري رقم», «س.ت رقم», "VAT number", "TRN No.", "Tax ID", «التسجيل الضريبي رقم». Also the full names that our own questions use: "commercial registration number", "VAT registration number".
+- **Egypt, "VAT number: 123456789" (L4a)** is answered in one message; it follows from L3.
+- **A corrected country (L4b).** A confirmed VAT number that fitted the first country is still dropped, but the company stays registered: "usual settings" says so and asks for the number once more. When the number does not fit the new country, the chat says that too.
+
+## Files touched
+- `services/discovery/interview/free_text.py` (the names), `agent.py` (`resolve_contradiction`), `session.py` (one comment)
+- `services/studio/README.md` (two sentences)
+- Tests: `services/studio/tests/test_apphost_number_names.py`, `test_apphost_vat_misfit.py`, `test_apphost_vat.py` (one test expected the old outcome of L4b)
+
+## Decisions
+- None. No contract changed.
+
+## Checks
+- New tests written first: 189 red on the old code, green now.
+- `services/discovery` (five folders): 3,852 passed, 5 expected failures.
+- `services/studio/tests`: 7,892 tests, 7,887 passed. Four red ones were the test that expected the old outcome of L4b; it expects the new one now, and its file passes with the two number files (821). The fifth, in `test_worker.py`, depends on time: that file then passed twice out of three runs here, and once out of two on the old code.
+- Each of 24 new parts was taken out once: every time a test turned red.
+- Old and new code over 238,000 messages (142 names, 35 numbers, three forms, four countries, both questions, with a stand-in AI and without one): 18,878 replies differ, 1,314 numbers are taken that were not, 864 are not taken any more. Nothing is stored without a yes, no run of five digits reaches the AI, no refused number is repeated, and the AI is never asked more often than before.
+- 72 corrections of the country: the 18 with a VAT number and without the owner's own No changed, as L4b asks.
+
+## Self-check for RULES 42 (by the author; it does not replace the review)
+- More is proposed only behind the exact names above, with exactly the digits of that country, and it waits for a yes. A Saudi ID of 10 digits behind "CR number", or a mobile of 9 digits behind "TRN No." in Egypt, is proposed, as it was behind "CR" and "TRN": the digits cannot tell them apart.
+- Less is sent to the AI: a message that is only such a name and a number goes nowhere.
+- No tenancy, permission or approval rule changed.
+
+## Limits
+- «سجل الرقم 300012345600003» ("record the number") is refused now, because «سجل» also names the register. The number alone works.
+- In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
+- A sentence such as "our CR number is 1010123456" is still asked for on its own.
+- A browser, a real AI and Docker were not tried. The Arabic was not read by a native speaker.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+WEB-062 stays open. The branch is pushed once #1174 is merged; then a read and a security review by a model other than Claude Opus 5.6.

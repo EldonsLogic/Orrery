@@ -35,31 +35,37 @@ _DIGITS_AND_MARKS = re.compile(r"[\d\s./_\-\u2010-\u2015]+")  # "3000 1234 5600 
 _JOIN = r"(?:[^\S\r\n]|[./_\-\u2010-\u2015]){0,3}"
 _RUN = re.compile(rf"(?<![^\W_])(?<!\+)(?<!\+ )(?:(?-i:SA){_JOIN})?(?P<digits>\d(?:{_JOIN}\d)*)(?![^\W_])")
 _S_T = r"س(?: ?[./\-] ?| )ت"  # "س.ت", short for the commercial registration
+_JOINED = r"(?<![^\W\d_])[وف]?(?:لل|[بلك]?(?:ال)?)"  # what Arabic writes joined in front of a word: and, so, by, for, like, the
+# The commercial registration in Arabic: «السجل», «سجل», «سجلنا», «التسجيل التجاري», «الرقم التجاري», «س.ت». «تجاري» alone is an ordinary word
+# («النشاط التجاري»), and «السجل الضريبي» is the one for VAT.
+_REGISTER = (rf"{_JOINED}(?:سجل(?:ات)?(?:نا|ي|ه|ها|هم|ك|كم)?(?! (?:ال)?ضريب)|(?:تسجيل|قيد|رقم)(?:نا|ي|ه|ها|هم|ك|كم)? (?:ال)?تجار[يى]|{_S_T})(?![^\W\d_])")
 # Which number it is: the words of the VAT number, and those of the other numbers that may have as many digits (phone, bank account, card, ID,
 # device, order, invoice, licence).
 _NAMES = re.compile(
     r"(?P<other>\btax invoices?\b|فاتور[ةه] ضريبي[ةه])"
     r"|(?P<vat>\b(?:vat|v\.a\.t|tax|trn)\b(?: registration)?(?: (?:id|card|account|certificate|licen[cs]e)\b)?|ضريب)"
     r"|\b(?:(?:tele)?phones?|mobiles?|cell|tel|whats ?app|fax|call|iban|account|bank|swift|cards?|visa|master ?card|amex|id|identity|iqama|passport"
-    r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.?r)\b"
+    r"|imei|serial|orders?|invoices?|licen[cs]e|commercial|c\.? ?r(?:\.? ?n)?)\b"
     r"|هاتف|هواتف|تليفون|تلفون|جوال|موبايل|محمول|واتس|[اأ]تصل|اتصال|فاكس|[اآأ]يبان|حساب|بنك|مصرف|بطاق[ةهت]|فيزا|ماستر|هوي[ةهت]|[إا]قام[ةهت]|جواز"
-    rf"|(?<![^\W\d_]){_S_T}(?![^\W\d_])"
-    r"|تجار[يى](?![^\W\d_])|السجل|سجلنا|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
+    rf"|{_REGISTER}"
+    r"|رخص[ةهت]|ترخيص|فاتور[ةهت]|الطلب(?![^\W\d_])|تسلسلي", re.I)
 _END = " .،,;؛:!?؟"  # "1010123456." is still the number on its own
 _CLAUSE = re.compile(r"[,;!?،؛؟\n]|\.(?!\w)")
 _LONG_VAT_NUMBER = 15  # only one of this length is read out of a sentence: nine digits there can be a phone number, alone they are read
 REGISTRATION = ("q_cr_number", "q_vat_number")  # the model is never asked these, and a value it returns is refused
 # With only its own name in front a number is still on its own: "TRN 123456789", "C.R.: 1010-123-456", «الرقم الضريبي: 123456789». Behind a
 # name the parts of one number are those that people write (threes; for the commercial registration four and six): "TRN 2026 12345" is a year
-# and another number, and "CR 0501234567" is a phone number.
+# and another number, and "CR 0501234567" is a phone number. A word for "number" may stand between the two: "CR No. 1010123456".
 _SPLIT = r"[ ./_\-\u2010-\u2015]"
-_ITS_NAME = {"q_cr_number": rf"c\.?r\.?(?:n\.?)?|(?:(?:ال)?رقم )?(?:(?:ال)?سجل (?:ال)?تجار[يى]|{_S_T}\.?)",
-             "q_vat_number": r"v\.?a\.?t\.?|tax|t\.?[ir]\.?n\.?|(?:ال)?رقم (?:(?:ال)?تسجيل )?(?:ال)?ضريب[يى]"}
+_NUMBER_WORD = r"(?: ?(?:number|no\.?|#|رقم))?"
+_ITS_NAME = {"q_cr_number": rf"(?:c\.?r\.?(?:n\.?)?|commercial registration|(?:(?:ال)?رقم )?(?:(?:ال)?سجل (?:ال)?تجار[يى]|{_S_T}\.?)){_NUMBER_WORD}",
+             "q_vat_number": r"(?:(?:v\.?a\.?t\.?|tax)(?: registration)?(?: id)?|t\.?[ir]\.?n\.?|(?:ال)?رقم (?:ال)?ضريب[يى]"
+                             rf"|(?:(?:ال)?رقم )?(?:ال)?تسجيل (?:ال)?ضريب[يى]){_NUMBER_WORD}"}
 _ITS_DIGITS = {"q_cr_number": rf"(?!0)\d+|(?!0|19|20[0-4])\d{{4}}{_SPLIT}\d{{3}}{_SPLIT}?\d{{3}}", "q_vat_number": rf"\d+|\d{{3}}(?:{_SPLIT}\d{{3}})+"}
 _ABOUT_REGISTRATION = (*REGISTRATION, "q_vat_registered", "q_vat_filing", "q_prices_include_vat", "q_einvoice_environment")
 _REGISTRATION_WORD = re.compile(r"regist|licen[cs]|(?<![a-z])(?:tax|(?:c\.? ?r|crn|reg|vat|trn|tin|lic)(?![a-z]))"
                                 r"|سجل|تسجيل|تجاري|ضريب|ضرا[ئي]ب|رخص|ترخيص|تراخيص"
-                                rf"|(?<![^\W\d_])[وبل]?{_S_T}(?![^\W\d_])")
+                                rf"|{_JOINED}{_S_T}(?![^\W\d_])")
 _HIDDEN = re.compile(r"\[pd:\w+\]")              # what stands where something was taken out
 _HIDDEN_NUMBER = re.compile(r"\[pd:(?!email)\w+\]")
 _GROUPED = r"(?<![^\W_])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d{1,2})?(?![^\W_])"  # 75,000 is an amount

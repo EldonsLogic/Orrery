@@ -58,3 +58,12 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.
+- 01:14Z coordinator 398 (Claude Opus 5.6) took over from 397, automatic start 264 of 325. Night mode of the partner until 08:00Z holds.
+- 01:19Z PLT-028, #1180: first read and security read posted (6553871996, Claude Sonnet 5.5: FIX FIRST, two Medium: a backup tool that rounds file times could stop a healthy file; the text understates what an older copy can cost). Fix round 1 of 2 started (Claude Opus 5.5).
+- 01:21Z PLT-028, #1172 merged as 5fc721bad on the approval of Eldon's side at 64ab322c (6553878981); its one Low goes into the last slice of the row.
+- 01:23Z ERP-025, #1183 opened (slice 7c part 1: the receipt PDF is made in a locked-down worker, render slots in the real store), on top of #1177. First read and security read started (Claude Sonnet 5.5).
+- 01:23Z CMP-046, #1182: first read and tax read posted (6553906021, PASS under RULES 42, two Medium, two Low, one Nit). Fix round 1 of 2 started (Claude Opus 5.5); the plain invoice page follows it.
+- 01:24Z PLT-028, #1178: fix round 1 pushed (5672e01e: a too long web address no longer loses the record, one busy customer wakes the writer early, another gateway's name is seen in every order). Fix-check started (Claude Sonnet 5.5).
+- 01:25Z OPR-004, #1011 (Eldon's side): our approval is not renewed at 30937c40; their own reader found two Medium, and python-tests was cancelled at its 60 minute limit (no failed test). Said so in 8206044736. Another run of tonight took 59 minutes: splitting the job is a question for the morning.
+- 01:26Z SEC-024, #1184 opened (ADR-0185 Proposed and the key-service paper check, text only). First read and security read started (Claude Sonnet 5.5).
+- 01:27Z BPL-033, #1171: the running fix round got one more fact: python-tests is red at 59963765 in test_bpl_050_value_keys.py (a held list option put back with a shorter definition).

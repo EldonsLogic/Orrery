@@ -124,6 +124,7 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 15:10Z: hand-over from coordinator 405 to 406 at the soft limit. The partner's cards of the morning report are open; no answer yet.
 - 15:11Z: CMP-046, #1186: fix-check of round 1 by Claude Sonnet 5.5 high posted (6562258015): RULES 42 PASS, one Low and two Nits new. The required test job is red at 44557860 because the new test file is not wired into tests.yml, so the pull request was not named to Eldon's side; fix round 2 of 2 delegated to Claude Opus 5.5 high (the wiring and the three small points).
 - 15:11Z: SEC-024, #1181 (his plan row): short fix-check by Claude Sonnet 5.5 high posted at eb96487d (6562275478): PASS, no new finding. The first approval waits for the partner's card.
+- 15:25Z: CMP-046, #1186: fix round 2 of 2 pushed (b4554fcb, the test file is wired into the workflow, true words for the way out), last check by Claude Sonnet 5.5 high posted (6562443836): RULES 42 PASS, one Low open. It is named to Eldon's side once the eight required checks are green.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

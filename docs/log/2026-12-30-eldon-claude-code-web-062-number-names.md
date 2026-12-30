@@ -60,6 +60,26 @@ The four Lows of the last read of #1174 (1da031800..4643d050b), on top of that h
 - The steps in the pull request to view the change were walked through the chat's code, with a stand-in AI and without one: 90,000 is in the plan at the end.
 - The installed demo does not change by the merge of this branch; it needs a new build.
 
+## Fourth round: the review of 08d9f0837 (2 Medium, 2 Low, 2 Info)
+- **Medium 1, a number about something else.** `limits.py` takes a number only when every word that ties it to the rule is known. "our PO box is 12345", "the address is building 4500", a capital, a warehouse or a count of shops changes nothing: what waits or was confirmed stays.
+- **Medium 2, two numbers.** "between 5000 and 6000", "5000 or 6000" and "from 5000 to 6000" are never picked from, whatever the size or the way of writing. The chat names the limit, the numbers it saw and the value that stays. The AI does not pick one of them either.
+- **A clear correction** ("no, make it 5,000", "raise it to 90,000", "above 50000, sorry 90000", «الصحيح ٩٠ ألف») is taken, shown back beside the old amount, and counts after a yes. «50000 لا 90000» and "50000 no 90000" can mean either, so they are asked about.
+- **Low 1, ordinary wordings:** "okayed by me", "go through me", "need me", «لازم تمر علي», «تعدي عليا», "unless", «لا تتم إلا بموافقتي», an amount on the line below its rule, "sales and purchase orders", lists of limits. They stand in one table of the tests (`ORDINARY`), to grow with each wording that fails.
+- **Low 2:** the question names the limit, gives an example for that limit, and says that a discount is a percentage.
+- **Info 1:** where code is sure of a limit and the AI puts the amount on another one, the chat asks. **Info 2:** closed by the corrections above.
+- **Found on the way:** at the question about a limit, with the AI down or without one, "our building is 4500" was taken as the answer (without an AI even at once). Now the question is asked again.
+- **The partner side's read of 08d9f0837** (five Lows, a point on the PR text, a test gap):
+  - L1, slow expressions: closed. The five hostile shapes of 4,000 characters now take a few hundredths of a second.
+  - L2, "I handle sales myself and anything over 30,000 on purchases" and "orders worth 90,000 are common but I approve all": asked about, with both limits named in the first.
+  - L3, a bare amount while an unrelated list waits: it is no limit any more.
+  - L4, "Sales above 90,000; purchases above 30,000", "sales orders above 10%" and an order number before the amount: read or asked about, so "usual settings" does not replace them in silence.
+  - L5, **not closed:** a VAT number that still waits when the country is corrected is confirmed with the same yes when its length fits. It was so before this branch and changes how registration numbers are kept, so it needs its own look. The PR text says so now.
+  - L6: only the chat sets `unread`. T1: a test for two values of the AI for one limit.
+- Files: `limits.py`, `free_text.py`, `talk.py`, `apphost.py`, `apphost_labels.json`, `README.md`; tests `test_apphost_limit_certainty.py` (new), `test_apphost_limits.py` (the new words of the question).
+- Checks (2026-12-31): new tests first, 221 of 300 red on the code before this round; 39 parts of `limits.py` taken out one at a time, each red. Old and new reader over 27,864 ordinary sentences in both languages: 25,956 right before and after, 1,908 right now that were not, none worse. 1,347 replies of the chat: nothing different is sent to the AI, nothing stored without a yes.
+- Suites on 29774add5, in parts: `services/studio/tests` 8,901 passed (`test_worker.py` alone, 20 of 20); `services/discovery` (five folders) 3,853 passed, 5 expected failures. The branch was not joined with `main` again; git finds no conflict.
+- Not tried: a browser, a real AI, Docker, the demo build. The Arabic was not read by a native speaker. The installed demo does not change.
+
 ## Limits
 - In English "commercial" anywhere before the number still refuses it ("Noor Commercial Company 300012345600003").
 - A sentence such as "our CR number is 1010123456" is still asked for on its own.

@@ -202,6 +202,11 @@ The live log of the finishing sprint goes on from docs/log/2026-12-29-partner-cl
 - 21:27Z CMP-046: the fix-check of #1199 at ef205a07 (Claude Sonnet 5.5, round 2 of 2, RULES 42) is PASS and posted (review 6566680290). Two Lows and two nits go into the push that carries the answers of the founders.
 - 21:29Z PLT-028: Eldon's side approved #1178 at 596cb80a (6566690761). Eldon is asked for the yes to the merge (8235227620). ERP-008: Eldon accepted ADR-0039 as a whole by button (8235209466); the yes to its item 25 is still to come, #1153 waits for it. ERP-025: #1194 named to his side (8235243286), all eight required checks green.
 - 21:33Z SEC-024: #1196 (the role store row and its folder move to the partner's lane) approved by Eldon's side (6566691067), joined with main in a scratch copy (documents, plan and lane checks green) and merged as f2ad353ab.
+- 21:40Z PLT-028: fix round 1 of #1191 pushed at f1ddf8d2 (Claude Opus 5.5) and answered (8235505063); its round-1 read is posted (8235530908). Fix-check started: Claude Sonnet 5.5, round 2 of 2, RULES 42.
+- 21:41Z ERP-008: #1153 (ADR-0039, the permission rulebook) merged at 26bc537e as 5781c4ee4, after Eldon's own yes to the record as a whole (8235209466) and to its item 25 (8235236366), the approval of Eldon's side (6566431202) and the join with main tested. The status line and the six Lows come with the next ERP-008 push.
+- 21:41Z CMP-046: Eldon's side approved #1193 at 0c607cdf (6566802742); Eldon is asked for the yes to the merge (8235531343).
+- 21:43Z Eldon answered six more questions by button (8235453173, 8235460977, 8235468657, 8235478461, 8235490963, 8235502020: Q-631, ADR-0185, ADR-0189, ADR-0190). Each needs the partner's yes too; the partner is asked with cards.
+- 21:47Z Handover from coordinator 417 to 418. Running: the fix-check of #1191 (Claude Sonnet 5.5). #1178, #1184 and #1193 wait only for Eldon's own yes.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

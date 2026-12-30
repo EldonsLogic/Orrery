@@ -80,6 +80,12 @@ def test_without_a_sure_answer_about_the_definitions_no_role_is_given(s, broken)
     assert code(lambda: change(s, ROLE_GRANT, s.claims("p-owner"), "p-acct", SALES)) == "IDN-012"
 
 
+def test_what_another_company_defines_does_not_count(s):  # noqa: F811
+    s.resolver.role_definitions = {"t-a": (SALES,), "t-b": (ADMIN,)}.get
+    change(s, ROLE_GRANT, s.claims("p-owner"), "p-acct", SALES)
+    assert code(lambda: change(s, ROLE_GRANT, s.claims("p-owner"), "p-acct", ADMIN)) == "IDN-012"
+
+
 def test_a_role_that_the_company_redefines_while_identity_answers_is_not_given(s):  # noqa: F811
     redeem = s.idn.step_up_redeemer
 
@@ -189,5 +195,5 @@ def test_a_staff_role_whose_last_line_fails_is_not_confirmed_and_a_second_call_f
 
 
 def test_the_text_about_a_reason_names_the_line_break():
-    assert "without line breaks" in public_text("IDN-089") and "Extra spaces do not count" in public_text("IDN-089")
-    assert "دون فواصل أسطر" in public_text("IDN-089", "ar") and "المسافات الزائدة" in public_text("IDN-089", "ar")
+    assert "without line breaks" in public_text("IDN-089") and "Extra spaces do not count towards the 10" in public_text("IDN-089")
+    assert "دون فواصل أسطر" in public_text("IDN-089", "ar") and "المسافات الزائدة ضمن الحد الأدنى" in public_text("IDN-089", "ar")

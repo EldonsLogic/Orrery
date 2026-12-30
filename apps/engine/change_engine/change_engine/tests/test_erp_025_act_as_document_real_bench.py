@@ -1,10 +1,11 @@
-"""ERP-025 slice 7b part 2: the receipt PDF through an accepted proof on the real engine image, over raw HTTP.
+"""ERP-025 slices 7b part 2 and 7c: the receipt PDF through an accepted proof on the real engine image, over raw HTTP.
 
 Runs inside the pinned bench through the CE-SEC-005 live connection (`RealBenchTestCase`): with
-`CE_SEC_005_REAL_BENCH=1` a missing engine or site fails closed; offline it skips. Production has no lease store, so
-the engine on port 8000 answers `other` (test_06). For the success path this class starts its own gunicorn on a free
-loopback port, serving `tests/erp_025_lease_test_wsgi.py`: the headless entry with a one-slot test store put in from
-test code, and `CHANGE_ENGINE_ENV=test` in that process only (labels not yet reviewed print there, ADR-0140). It
+`CE_SEC_005_REAL_BENCH=1` a missing engine or site fails closed; offline it skips. The engine on port 8000 takes a
+slot from the real Redis lease store and then refuses the receipt for its unreviewed Arabic labels (test_06). For the
+success path this class starts its own gunicorn on a free loopback port, serving the same headless entry with
+`CHANGE_ENGINE_ENV=test` in that process only (labels not yet reviewed print there, ADR-0140); the PDF is made in the
+render worker's locked-down child. Tests 07 to 12 hold and race slots of the real store on the site's cache Redis. It
 checks, from contracts/document-routes.md section 6: both 200 forms on the wire with one `Content-Length` equal to the
 body, no `Transfer-Encoding` and a close after the last byte; another member's receipt gives the reader's one
 `document_not_available` (the gateway's 404), the same as a missing receipt; a shadow user holding System Manager
@@ -28,6 +29,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 
 from change_engine.tests import test_ce_sec_005_real_bench as _sec005_bench
 from change_engine.tests import test_erp_037_branded_real_bench as _e37
@@ -42,6 +44,7 @@ if frappe is not None:
 
     from change_engine.adapter.frappe_backend import shadow_user_email
     from change_engine.api import act_as
+    from change_engine.api import act_as_hook, render_leases
     from change_engine.api.act_as_hook import NONCE_TABLE, PATH
 
 KEY_ID = "bench-7b2"
@@ -127,7 +130,7 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "gunicorn", f"--chdir={frappe.local.sites_path}", f"--bind=127.0.0.1:{cls.port}",
              "--workers=1", "--threads=2", "--worker-class=gthread", "--timeout=120",
-             "change_engine.tests.erp_025_lease_test_wsgi:application"],
+             "change_engine.wsgi:application"],
             env={**os.environ, "CHANGE_ENGINE_ENV": "test"}, stdout=cls.server_log, stderr=subprocess.STDOUT,
             start_new_session=True)
         deadline = time.monotonic() + 90
@@ -278,7 +281,7 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
         self.assertIn(self.payment, self.assert_pdf(self.raw(self.manager_own)))  # the same roles, its own company
 
     def test_04_receipts_in_a_row_all_print(self):
-        for _ in range(3):  # the one-slot store is given back after each render
+        for _ in range(3):  # with 2 slots per site, the third prints only if each render gave its slot back
             self.assert_pdf(self.raw(self.own))
 
     def test_05_statement_and_a_body_off_its_form_are_refused_in_the_200_form(self):
@@ -288,8 +291,80 @@ class TestErp025ActAsDocumentRealBench(_sec005_bench.RealBenchTestCase):
                            sort_keys=True, separators=(",", ":")).encode()
         self.assert_refusal(self.raw(self.own, extra), b'{"code": "document_request_invalid"}')
 
-    def test_06_production_engine_without_a_lease_store_answers_other(self):
-        self.assert_refusal(self.raw(self.own, port=int(os.environ.get("ENGINE_PORT", "8000"))), b'{"code": "other"}')
+    def test_06_production_engine_takes_a_slot_and_refuses_unreviewed_labels(self):
+        self.assert_refusal(self.raw(self.own, port=int(os.environ.get("ENGINE_PORT", "8000"))),
+                            b'{"code": "unreviewed_arabic_label"}')
+
+    def hold(self, store, site, count):
+        leases = [store.acquire(site) for _ in range(count)]
+        self.addCleanup(lambda: [store.release(lease) for lease in leases if lease])
+        return leases
+
+    @staticmethod
+    def plain_redis():
+        import redis
+
+        return redis.Redis.from_url(frappe.conf.redis_cache or frappe.get_conf().redis_cache)
+
+    def test_07_two_held_slots_of_this_site_refuse_the_next_render(self):
+        held = self.hold(act_as_hook.LEASE_STORE, self._site, 2)
+        self.assertTrue(all(held))
+        self.assert_refusal(self.raw(self.own), b'{"code": "document_render_limit"}')
+        for lease in held:
+            act_as_hook.LEASE_STORE.release(lease)
+        self.assert_pdf(self.raw(self.own))
+
+    def test_08_four_held_slots_on_this_host_refuse_every_site(self):
+        held = [self.hold(act_as_hook.LEASE_STORE, f"t-hold-{i}.example", 1)[0] for i in range(4)]
+        self.assertTrue(all(held))
+        host_key = "seshna_render_lease:host:" + socket.gethostname()  # by its literal name: no site prefix
+        self.assertEqual(self.plain_redis().zcard(host_key), 4)
+        self.assert_refusal(self.raw(self.own), b'{"code": "document_render_limit"}')
+
+    def test_09_eight_at_once_on_one_site_give_exactly_two_slots(self):
+        import threading
+
+        store = render_leases.RedisLeases(self.plain_redis(), host="bench-race-" + secrets.token_hex(4))
+        got, lock = [], threading.Lock()
+
+        def take():
+            lease = store.acquire("t-race.example")
+            with lock:
+                got.append(lease)
+
+        threads = [threading.Thread(target=take) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        won = [lease for lease in got if lease]
+        self.addCleanup(lambda: [store.release(lease) for lease in won])
+        self.assertEqual((len(got), len(won)), (8, 2))
+
+    def test_10_a_lease_ends_by_itself_at_its_expiry(self):
+        store = render_leases.RedisLeases(host="bench-expiry-" + secrets.token_hex(4))
+        lease = self.hold(store, "t-expiry.example", 1)[0]
+        seconds, micros = self.plain_redis().time()
+        ahead = self.plain_redis().zscore(lease[0], lease[2]) - (seconds + micros / 1e6)
+        self.assertTrue(39 < ahead <= 40, ahead)  # the default: 40 s on the server's clock
+        with unittest.mock.patch.object(render_leases, "LEASE_SECONDS", 1):
+            short = render_leases.RedisLeases(host="bench-expiry-" + secrets.token_hex(4))
+            self.assertTrue(all(self.hold(short, "t-expiry2.example", 2)))
+            self.assertIsNone(short.acquire("t-expiry2.example"))
+            time.sleep(1.3)  # a killed worker never releases: only the expiry frees the slot
+            self.assertIsNotNone(self.hold(short, "t-expiry2.example", 1)[0])
+
+    def test_11_release_is_once_and_a_store_that_is_down_raises(self):
+        from frappe.utils.redis_wrapper import RedisWrapper
+
+        store = render_leases.RedisLeases(host="bench-once-" + secrets.token_hex(4))
+        lease = store.acquire("t-once.example")
+        store.release(lease)
+        store.release(lease)  # a second release changes nothing
+        self.assertEqual(self.plain_redis().zcard(lease[1]), 0)
+        down = render_leases.RedisLeases(RedisWrapper.from_url("redis://127.0.0.1:1", socket_timeout=1), host="x")
+        with self.assertRaises(Exception):
+            down.acquire("t-down.example")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,9 @@ before this hook runs (the engine's request screen in `wsgi.py`, an unknown Host
 is decided, where a valid token is not known. The alert is an error-level line on the `act_as_alert` log channel
 only: nothing reads that channel yet, and no delivery to a person is built. `render_document_pdf_as_member` answers
 a receipt's PDF or the contract's 200 refusal form (contracts/document-routes.md section 4). It takes a render slot
-from `LEASE_STORE` first; no store exists until 7c names one, so in production it answers `other` to every request.
+from `LEASE_STORE` (the Redis store of `render_leases`, ADR-0145 3.3) first; the PDF is made in the spawned child of
+`print_formats.render_worker` (3.2). A statement is refused before any slot until 7c part 2. The route stays off: no
+gateway handler exists (7e) and no site holds an `act_as_keys` entry.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from typing import Any, Mapping
 from werkzeug.exceptions import NotFound
 from werkzeug.wrappers import Response
 
-from change_engine.api import act_as
+from change_engine.api import act_as, render_leases
 from change_engine.api.route_guard import METHOD_PREFIX, PREVIOUS_TOKEN_ENV, TOKEN_ENV, TOKEN_HEADER, decide
 
 try:
@@ -59,9 +61,9 @@ AS_OTHER = (
 
 MAX_PDF_BYTES = 8 * 1024 * 1024  # the accepted form's body cap (section 4, P); a larger PDF is document_pdf_too_long
 # The lease store of ADR-0145 3.3: `acquire(site)` gives a lease, or None over the cap; `release(lease)` gives it back.
-# None here, and nothing in production code or configuration sets it, so the method answers `other` to every request
-# until 7c names the store. Only test code puts a test store in (tests/erp_025_lease_test_wsgi.py).
-LEASE_STORE: Any = None
+# A lease must expire by itself: a killed worker or a hung request thread never calls `release`, so only the expiry
+# frees its slot (`render_leases.LEASE_SECONDS`). None gives `other` to every request (kept as the fail-closed path).
+LEASE_STORE: Any = render_leases.RedisLeases()
 _BODY_KEYS = {"payment_receipt": ({"kind", "name"}, set()),
               "customer_statement": ({"kind", "customer", "from_date", "to_date"}, {"company"})}
 
@@ -247,6 +249,14 @@ def outcome_code(exc: BaseException) -> str:
     return code if type(code) is str and code in PASSED_ON + AS_OTHER else "other"
 
 
+class _ReleaseFault(RuntimeError):
+    """`release` failed after the reader had refused: the answer is `other`, the log keeps the reader's code."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__("release failed")
+        self.code = code
+
+
 def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
     """A receipt's PDF and page count as the session user, in the order of ADR-0145 3.1; any refusal raises."""
     from change_engine.print_formats.document_reader import (
@@ -267,13 +277,25 @@ def _read_receipt(body: bytes, site: str) -> tuple[bytes, int]:
         raise DocumentReadRefused("document_request_invalid", "the request is not in its form")
     if data["kind"] != "payment_receipt":  # until 7c's account mapping is merged (section 4)
         raise DocumentReadRefused("document_kind_unsupported", "this kind of document cannot print yet")
+    # The slot is taken before the read, and the read has no time limit of its own: the 40 s lease covers the read,
+    # the 20 s render and the kill only while the read is short, as a receipt's is. Part 2 bounds the statement
+    # read (the cheap count first, ADR-0145 3.1) before statements reach this line.
     lease = store.acquire(site)  # a store fault is `other`
     if lease is None:
         raise DocumentReadRefused("document_render_limit", "no render slot is free")
+    first = None
     try:
         pdf, pages = render_document_pdf_pages(render_document_for_user("payment_receipt", {"name": data["name"]}))
+    except BaseException as exc:
+        first = exc
+        raise
     finally:
-        store.release(lease)  # exactly once; a fault here is `other`, even after a PDF
+        try:
+            store.release(lease)  # exactly once; a fault here is `other`, even after a PDF
+        except Exception as fault:
+            if first is None:
+                raise
+            raise _ReleaseFault(outcome_code(first)) from fault  # answered `other`, logged with the first code
     if len(pdf) > MAX_PDF_BYTES:
         raise DocumentReadRefused("document_pdf_too_long", "the PDF is too large")
     return pdf, pages

@@ -1,0 +1,290 @@
+"""The 0.5.0 samples are what the Blueprint diff gives (ADR-0187, BPL-061), and nothing emits or takes one yet."""
+import copy
+import itertools
+import json
+
+import pytest
+
+import cmp_helpers as H
+import bpdiff
+import module_samples as M
+from compiler import artifact as art
+from compiler import compile_blueprint
+from compiler.components import resolve_components
+from compiler.mapping import check_mapping
+from validator import ValidationContext, validate
+
+
+KEYS = ("crm", "manufacturing", "marketing", "projects")
+SETS = [c for n in range(5) for c in itertools.combinations(KEYS, n) if "marketing" not in c or "crm" in c]  # BP-MOD-019
+PAIRS = list(itertools.permutations(SETS, 2))
+REGISTRY = H.registry(M.manifests())
+
+
+def _file(name):
+    return M.EXAMPLES / f"compiled-artifact-v0-5-module-{name}.json"
+
+
+@pytest.mark.parametrize("name", M.NAMES)
+def test_a_sample_is_built_from_its_revisions(name):
+    built = M.build(name)
+    assert _file(name).read_bytes() == art.to_bytes(built)
+    assert art.check(built) == [] and art.check(built["inverse"]) == []
+
+
+@pytest.mark.parametrize("name", M.NAMES)
+def test_the_undo_holds_the_modules_of_the_base_word_for_word(name):
+    base, target = M.revisions(name)
+    held = json.loads(json.dumps(target.get("modules", {})))
+    for s in json.loads(_file(name).read_text(encoding="utf-8"))["inverse"]["steps"]:
+        if s["subject"]["kind"] != "module":
+            continue
+        key, p = s["subject"]["id"], s["params"]
+        assert held.get(key) == (p["before"] if "before" in p else None if s["kind"] == "module.enable" else p["definition"])
+        held.pop(key, None)
+        if s["kind"] != "module.disable":
+            held[key] = p["after"] if "after" in p else p["definition"]
+    assert held == base.get("modules", {})
+
+
+def test_one_op_for_the_first_modules_is_carried_by_a_step_for_each():
+    a = json.loads(_file("enable").read_text(encoding="utf-8"))
+    for side, kind in ((a, "module.enable"), (a["inverse"], "module.disable")):
+        assert [(s["kind"], s["pointer"], s["sourceOps"]) for s in side["steps"]] == [
+            (kind, "/modules/manufacturing", ["/modules"]), (kind, "/modules/projects", ["/modules"])]
+
+
+@pytest.mark.parametrize("name,codes", [("configure", {"CMP-ART-001"}), ("enable", {"CMP-MAP-010"}),
+                                        ("disable", {"CMP-MAP-010"}),
+                                        ("enable-new-entities", {"CMP-MAP-002", "CMP-MAP-010"})])
+def test_the_compiler_still_refuses_every_module_change(name, codes):
+    """Also for an adapter that lists 0.5.0: the compiler gets its rules in BPL-061's next change. On and off stop
+    earlier, at the mapping gate: one mapping is held against both revisions, and its concepts fit only one of them. With new entities it also maps entities the base does not have (CMP-MAP-002)."""
+    base, target = M.revisions(name)
+    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping(), environment="sandbox", base=base,
+                          artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
+    assert not r.ok and r.artifact is None and {i.code for i in r.errors} == codes
+
+
+def test_crm_comes_before_marketing_on_the_way_in_and_out():
+    """9.4 item 8: pointer order in both phases, so marketing stays on after crm is off until its own step has run."""
+    none, every = M._with((), 1), M._with(("crm", "projects", "manufacturing", "marketing"), 2)
+    order = ["/modules/crm", "/modules/manufacturing", "/modules/marketing", "/modules/projects"]
+    for frm, to, kind in ((none, every, "module.enable"), (every, none, "module.disable")):
+        ops = [o for o in bpdiff.diff(frm, to)["ops"] if o["path"][0] == "modules"]
+        assert [(s["kind"], s["pointer"]) for s in M.module_steps(ops, frm, to)] == [(kind, p) for p in order]
+
+
+def test_switching_a_module_off_alone_changes_no_grant_entity_or_record():
+    """5.6.6 rule 5: who may see and change the records of a switched-off module is what the roles say."""
+    base, target = M.revisions("disable")
+    assert base["roles"] == target["roles"] and base["entities"] == target["entities"]
+    a = json.loads(_file("disable").read_text(encoding="utf-8"))
+    assert [s["kind"] for s in a["steps"]] == ["module.disable"]
+    assert [s["kind"] for s in a["inverse"]["steps"]] == ["module.enable"]
+
+
+def test_a_report_cannot_keep_a_metric_of_a_module_that_is_off():
+    """5.6.6 rule 2: the revision that switches the module off has to drop or change the report too."""
+    bp = M._example()
+    ctx = ValidationContext(registry=H.registry(M.manifests()).as_validation_context_registry())
+    assert not validate(bp, ctx).errors
+    metrics = {m["ref"].split(".")[0] for r in bp["reports"] for m in r["metrics"]}
+    assert "projects" in metrics
+    del bp["modules"]["projects"]
+    assert any(i.path.startswith("/reports/") for i in validate(bp, ctx).errors)
+
+
+def test_known_gap_a_plan_without_a_module_change_does_not_ask_for_team_review():
+    """ADR-0187 open point 2: with manufacturing on, a new field on `item`, which it binds, is a 0.4.0 artifact and
+    follows the 0.4.0 rule, so neither flag is set. The compiler change of BPL-061 has to turn this around if the
+    founders choose that."""
+    base = M._example()
+    target = json.loads(json.dumps(base))
+    target["meta"]["revision"] += 1
+    item = next(e for e in target["entities"] if e["id"] == "item")
+    item["fields"].append({"id": "shelf_note", "type": "text", "labels": {"ar": "ملاحظة", "en": "Shelf note"}})
+    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping(), environment="sandbox", base=base,
+                          artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
+    assert r.ok, r.errors
+    assert r.artifact["artifactSchema"] == "0.4.0"
+    assert not r.artifact["risk"]["touchesLedgerOrTax"] and not r.artifact["risk"]["requiresTeamReview"]
+
+
+def _module_steps(frm, to):
+    return M.module_steps([o for o in bpdiff.diff(frm, to)["ops"] if o["path"][0] == "modules"], frm, to)
+
+
+def test_a_failed_run_that_switched_crm_and_marketing_off_is_undone():
+    """5.6 and 9.4 item 8: the undo runs newest first, so marketing comes on while crm is still off. The site has to end
+    on the base revision, wherever the run stopped, and not in recovery_required."""
+    base, target = M._with(KEYS, 1), M._with(("manufacturing", "projects"), 2)
+    a = M.between(base, target)
+    assert art.check(a) == [] and not list(H.ARTIFACT_VALIDATOR.iter_errors(a))
+    assert [(s["kind"], s["pointer"]) for s in a["steps"]] == [
+        ("module.disable", "/modules/crm"), ("module.disable", "/modules/marketing")]
+    for ran in (1, 2):
+        assert M.failed_run(base["modules"], a["steps"], a["inverse"]["steps"], ran)[0] == "compensated", ran
+    # a rollback runs the undo in its own order: crm first, nothing refused
+    assert [s["pointer"] for s in a["inverse"]["steps"]] == ["/modules/crm", "/modules/marketing"]
+    # and a rollback of the switch-on that fails is undone like the run above
+    on = M.between(target, {**base, "meta": {**base["meta"], "revision": 3}})
+    for ran in (1, 2):
+        assert M.failed_run(base["modules"], on["inverse"]["steps"], on["steps"], ran)[0] == "compensated", ran
+
+
+def test_every_failed_run_over_the_four_modules_ends_on_its_base():
+    docs = {c: M._with(c, 1) for c in SETS}
+    would_be_refused = set()
+    for frm, to in PAIRS:
+        steps, undo = _module_steps(docs[frm], docs[to]), _module_steps(docs[to], docs[frm])
+        for ran in range(len(steps) + 1):
+            end, codes, _ = M.failed_run(docs[frm].get("modules", {}), steps, undo, ran)
+            assert end == "compensated", (frm, to, ran)
+            if codes:
+                would_be_refused.add((frozenset(frm) - frozenset(to) >= {"crm", "marketing"}, *codes))
+    # the only refusal a run meets on its own way back is marketing before crm, after both were switched off
+    assert would_be_refused == {(True, "subject_missing")}
+
+
+def test_an_undo_that_does_not_end_on_the_base_is_not_called_undone():
+    a = M.between(M._with(KEYS, 1), M._with(("manufacturing", "projects"), 2))
+    base, undo = M._with(KEYS, 1)["modules"], copy.deepcopy(a["inverse"]["steps"])
+    assert M.failed_run(base, a["steps"], undo, 2)[0] == "compensated"
+    undo[0]["params"]["definition"]["pipeline"]["stages"].pop()
+    assert M.failed_run(base, a["steps"], undo, 2)[0] == "recovery_required"
+
+
+def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
+    """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run,
+    which ends on the base revision, keeps the documents and names them for a person."""
+    base, target = M._with((), 1), M._with(("manufacturing", "projects"), 2)
+    a = M.between(base, target)
+    opened = {"work_order_7": "manufacturing"}
+    assert M.refusal(target["modules"], a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
+    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, opened) == ("compensated", ["subject_in_use"], ["work_order_7"])
+    # nothing to name when the undo leaves the module of the document on
+    both = M.between(M._with(("manufacturing",), 1), target)
+    on = M._with(("manufacturing",), 1)["modules"]
+    assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], [])
+
+
+def _checked(bp, mapping):
+    """The compiler's own mapping gate. (The example's campaign belongs to the marketing component, so the validator does
+    not take crm without marketing; the mapping gate does not depend on that.)"""
+    return check_mapping(mapping, bp, resolve_components(bp, REGISTRY, "sandbox")[0], "sandbox")
+
+
+def test_an_entry_that_needs_a_concept_cannot_stay_without_its_module():
+    """engine-mapping.schema.json: several engine records, no engine record, or no mapped field only with a concept."""
+    bp, cannot = M._with((), 1), set()
+    for e in M.mapping()["entities"]:
+        m = M.mapping()
+        m["entities"] = [{k: v for k, v in e.items() if k != "concepts"}]
+        if "CMP-MAP-001" in {i.code for i in _checked(bp, m)}:
+            cannot.add(e["blueprintEntity"])
+    assert cannot == {"crm_activity", "messaging_campaign", "email_campaign",
+                      "bom", "subcontracting_order", "subcontracting_receipt"}
+
+
+def test_a_mapping_for_each_revision_lets_every_module_be_switched():
+    """ADR-0187 open point 1 (a): each revision passes every gate with its own mapping, and the two agree."""
+    docs = {c: M._with(c, 1) for c in SETS}
+    maps = {c: M.mapping_for(d) for c, d in docs.items()}
+    for c in SETS:
+        assert _checked(docs[c], maps[c]) == [], c
+    for frm, to in PAIRS:
+        assert M.mapping_conflicts(maps[frm], maps[to], docs[frm], docs[to]) == [], (frm, to)
+
+
+def _entry(m, name):
+    return next(e for e in m["entities"] if e["blueprintEntity"] == name)
+
+
+def _drop(m, name):
+    m["entities"].remove(_entry(m, name))
+
+
+@pytest.mark.parametrize("on,edit,found", [
+    # an entry is missing although the module of one of its concepts is on in both revisions
+    (("crm", "projects"), lambda m: _drop(m, "crm_activity"), "entity crm_activity"),
+    (("crm", "projects"), lambda m: _drop(m, "campaign"), "entity campaign"),
+    (("projects",), lambda m: _entry(m, "lead").update(engineDocType="Contact"), "entity lead"),
+    (("projects",), lambda m: _entry(m, "timesheet").update(ledgerEffect="gl"), "entity timesheet"),
+    (("projects",), lambda m: _entry(m, "lead")["fields"][0].update(engineField="other_name"), "field lead.lead_name"),
+    (("projects",), lambda m: _entry(m, "lead")["fields"][0].update(blueprintType="number"), "field lead.lead_name"),
+    (("projects",), lambda m: _entry(m, "lead")["fields"].pop(0), "field lead.lead_name"),
+    (("projects",), lambda m: m["unmapped"].pop(0), "unmapped contact.mobile"),
+    (("projects",), lambda m: m["roles"][0].update(engineRole="other_role"), "role owner"),
+    (("projects",), lambda m: m["roles"][0]["grants"][0]["actions"].remove("update"), "grant owner.customer"),
+    (("projects",), lambda m: m["operations"][0].update(engineMethod="submit"), "operation create_customer"),
+    (("projects",), lambda m: m["engine"].update(versionSet="set-other"), "file engine"),
+    (("projects",), lambda m: m["moduleSettings"][0].update(notes="other"), "setting projects.taskStatuses"),
+    (("crm", "marketing"), lambda m: m["marketingAudience"]["consent"]["engineFlags"].pop(), "marketingAudience"),
+])
+def test_anything_else_mapped_two_ways_is_a_conflict(on, edit, found):
+    base, target = M._with(("crm", "marketing", "projects"), 1), M._with(on, 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    assert M.mapping_conflicts(was, now, base, target) == []
+    edit(now)
+    assert found in M.mapping_conflicts(was, now, base, target)
+    assert found in M.mapping_conflicts(now, was, target, base)
+
+
+@pytest.mark.parametrize("name", ["customer", "contact", "lead", "opportunity", "campaign"])
+def test_an_entry_that_can_stay_without_its_concept_stays(name):
+    """ADR-0187 open point 1 (a): sales use the customer whether crm is on or not, so its entry does not go with crm."""
+    base, target = M._with(("crm", "marketing"), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    assert "concepts" in _entry(was, name) and "concepts" not in _entry(now, name)
+    _drop(now, name)
+    assert f"entity {name}" in M.mapping_conflicts(was, now, base, target)
+    assert f"entity {name}" in M.mapping_conflicts(now, was, target, base)
+
+
+def test_an_entry_without_concepts_is_missing_on_no_side():
+    base, target = M._with(("crm",), 1), M._with((), 2)
+    was, now = M.mapping_for(base), M.mapping_for(target)
+    del _entry(was, "item")["fields"][0]  # item is bound by manufacturing, which neither revision has
+    _drop(was, "item")
+    assert "entity item" in M.mapping_conflicts(was, now, base, target)
+
+
+def _operation(m, name):
+    return next(o for o in m["operations"] if o["id"] == name)
+
+
+@pytest.mark.parametrize("name,edit,found", [
+    ("crm_activity", lambda m: _entry(m, "crm_activity")["engineRecords"][0]["fieldTargets"].update(subject="elsewhere"), "engineRecords"),
+    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(ledgerEffect="none"), "ledgerEffect"),
+    ("subcontracting_receipt", lambda m: _entry(m, "subcontracting_receipt").update(kind="master"), "kind"),
+    ("subcontracting_receipt", lambda m: (_entry(m, "subcontracting_receipt").update(ledgerEffect="none"),
+        _operation(m, "submit_subcontracting_receipt").update(humanFloor=False)), "operation submit_subcontracting_receipt"),
+    ("bom", lambda m: _entry(m, "bom").update(submittable=not _entry(m, "bom")["submittable"]), "submittable"),
+])
+def test_only_the_adapter_sees_an_entry_that_comes_back_changed(name, edit, found):
+    """engine-adapter.md 9.4 item 8: the revision without the module holds no entry to compare with, so neither the mapping
+    gate nor the comparison of the two mappings finds the change."""
+    base, target = M._with((), 2), M._with(KEYS, 3)
+    was, held, back = M.mapping_for(base), M.mapping_for(target), M.mapping_for(target)
+    assert M.returned_conflicts(held, back, base, target, name) == []
+    edit(back)
+    assert _checked(target, back) == [] and M.mapping_conflicts(was, back, base, target) == []
+    assert found in M.returned_conflicts(held, back, base, target, name)
+
+
+def test_new_entities_and_module_steps_agree_on_the_concepts_both_ways():
+    """9.4 item 8, "Checks the concepts": a concept that no module step binds is refused like one that is missing."""
+    base, target = M._with(("manufacturing", "projects"), 1), M._with(KEYS, 2)
+    new = {"lead", "opportunity", "crm_activity", "campaign", "messaging_campaign", "email_campaign"}
+    base["entities"] = [e for e in base["entities"] if e["id"] not in new]
+    for role in base["roles"]:
+        role["permissions"] = [p for p in role["permissions"] if p["entity"] not in new]
+    a = M.between(base, target)
+    adds = {s["subject"]["id"]: s for s in a["steps"] if s["kind"] == "entity.add"}
+    assert adds["campaign"]["params"]["concepts"] == ["crm.campaign", "marketing.campaign"]
+    assert M.concept_conflicts(a["steps"]) == []
+    for edit in (lambda c: c.append("projects.task"), lambda c: c.remove("marketing.campaign")):
+        steps = copy.deepcopy(a["steps"])
+        edit(next(s for s in steps if s["subject"]["id"] == "campaign" and s["kind"] == "entity.add")["params"]["concepts"])
+        assert M.concept_conflicts(steps) == ["campaign"]

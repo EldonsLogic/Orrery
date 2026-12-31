@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 import threading
@@ -9,6 +10,7 @@ import time
 
 import pytest
 
+from evstream import EventError
 from metrics import MetricService, default_registry
 from metrics.registry import MetricDef, invoice_count
 from readroutes import SlotPool
@@ -407,6 +409,21 @@ def test_audit_failure_keeps_a_refusal_and_counts_it(make_deps):
     res = call(deps, "POST", RUN, body=run_body(report_id="nope"))
     assert (res.status, body(res)) == (403, {"code": "RPT-005"})
     assert deps.counter.total(RUN, "audit_failed") == 1
+
+
+class QuotingStore:
+    def append(self, event):
+        raise EventError("EVS-DATA-001", f"refused: {event['actor']['id']} {event['data']['target_id']}")
+
+
+@pytest.mark.parametrize("store, code", [(FailingStore, "OSError"), (QuotingStore, "EVS-DATA-001")])
+@pytest.mark.parametrize("report_id", ["monthly_sales", "nope"])  # served and refused
+def test_a_failed_audit_write_is_logged_with_its_code_only(make_deps, caplog, store, code, report_id):
+    with caplog.at_level(logging.DEBUG):
+        call(make_deps(audit=store()), "POST", RUN, body=run_body(report_id=report_id))
+    [line] = [r for r in caplog.records if r.name == "readroutes"]
+    assert line.getMessage() == f"read routes: audit write failed code={code}" and line.levelno == logging.ERROR
+    assert not line.exc_info and "u_owner" not in caplog.text and report_id not in caplog.text
 
 
 def test_audit_events_carry_no_figure_label_or_title(make_deps):

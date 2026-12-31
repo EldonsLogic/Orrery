@@ -295,3 +295,67 @@ def test_egypt_answers_its_number_behind_the_full_name_in_one_message(host, ai, 
     s = at(host, "q_vat_number", {"q_country": {"country": "eg"}, "q_vat_registered": {"vat_registered": True}})
     reply = say(host, f"VAT number: {EGYPT_VAT}" if locale == "en" else f"الرقم الضريبي رقم {EGYPT_VAT}", locale=locale)
     assert W[locale]["check"] in reply and s.answers["q_vat_number"]["values"] == {"vat_number": EGYPT_VAT} and ai.calls == []
+
+
+# ---- the owner corrects the country while a number that they gave for the old one still waits
+SORRY = {"ae": {"en": "Sorry, we are in the United Arab Emirates", "ar": "عفوا، نحن في الإمارات العربية المتحدة"}, "eg": {"en": "Sorry, we are in Egypt", "ar": "عفوا، نحن في مصر"},
+         "qa": {"en": "Sorry, we are in Qatar", "ar": "عفوا، نحن في قطر"}}
+WHERE = {"ae": {"en": "United Arab Emirates", "ar": "الإمارات العربية المتحدة"}, "eg": {"en": "Egypt", "ar": "مصر"}, "qa": {"en": "Qatar", "ar": "قطر"}}
+
+
+def country_changed(srv, ai, country, locale, first, more="", facts=()):  # noqa: F811
+    """The number waits beside Saudi Arabia, which waits too (`first` "waits") or was confirmed; then the owner names another country."""
+    at(srv, "q_country", {"q_sector": {"q_sector": "trading_distribution"}})
+    story = {"en": "We are in Riyadh", "ar": "نحن في الرياض"}[locale]
+    place = {"en": "Riyadh", "ar": "الرياض"}[locale]
+    if first == "waits":
+        story = f"{story}. {GIVEN[locale]}"
+    ai.on(story.replace(VAT, "[pd:number]"), [("q_country", {"country": "sa"}, place)])
+    say(srv, story, locale=locale)
+    if first == "confirmed":
+        say(srv, YES[locale], locale=locale)
+        ai.on(GIVEN[locale].replace(VAT, "[pd:number]"))
+        say(srv, GIVEN[locale], locale=locale)
+    assert session(srv).answers["q_vat_number"]["status"] == "proposed"
+    text = SORRY[country][locale] + more
+    ai.on(text.replace(VAT[:-1] + "9", "[pd:number]"), [("q_country", {"country": country}, WHERE[country][locale]), *facts])
+    return say(srv, text, locale=locale)
+
+
+@BOTH
+@pytest.mark.parametrize("first", ["waits", "confirmed"])
+@pytest.mark.parametrize("country", ["ae", "eg", "qa"])
+def test_a_waiting_number_does_not_follow_a_corrected_country(host, ai, country, first, locale):  # noqa: F811
+    reply, s, iv = country_changed(host, ai, country, locale, first), session(host), host.deps.runtime.interviewer
+    assert "q_vat_number" not in s.answers and "q_vat_number" not in s.pending and VAT not in reply.split(W[locale]["understood"])[-1]
+    labels = dict(iv.catalog.get("q_country").options)
+    assert labels["sa"][locale] in reply  # the country that the number was for
+    ask = W[locale]["number_moved_ask"].format(country=labels[country][locale], digits=9 if country == "eg" else 15)
+    assert (ask in reply) == (country != "qa")  # no VAT there
+    say(host, YES[locale], locale=locale)
+    assert iv.country(s) == country and "q_vat_number" not in s.answers
+    assert any(NUMBER[locale] in r for r in rest(host, locale)) == (country != "qa")
+    assert company(host) == (country != "qa", None)
+
+
+@BOTH
+@pytest.mark.parametrize("first", ["waits", "confirmed"])
+def test_a_number_in_the_message_that_corrects_the_country_is_the_new_one(host, ai, first, locale):  # noqa: F811
+    new = VAT[:-1] + "9"
+    reply = country_changed(host, ai, "ae", locale, first, more={"en": f". Our VAT number is {new}", "ar": f". رقمنا الضريبي {new}"}[locale])
+    assert session(host).answers["q_vat_number"]["values"] == {"vat_number": new} and new in reply and VAT not in reply
+    say(host, YES[locale], locale=locale)
+    assert session(host).answers["q_vat_number"] | {"quote": ""} | {"around": ()} == {"values": {"vat_number": new}, "source": "owner", "status": "confirmed", "quote": "", "around": ()}
+
+
+def test_a_waiting_commercial_registration_is_asked_for_again_too_and_the_same_country_again_changes_nothing(host, ai):  # noqa: F811
+    country_changed(host, ai, "ae", "en", "waits")
+    s = session(host)
+    s.answers["q_cr_number"] = {"values": {"cr_number": "1010123456"}, "source": "owner", "status": "proposed", "quote": "1010123456"}
+    s.answers["q_vat_number"] = {"values": {"vat_number": VAT}, "source": "owner", "status": "proposed", "quote": VAT}
+    ai.on("Yes, in the UAE of course", [("q_country", {"country": "ae"}, "in the UAE")])
+    say(host, "Yes, in the UAE of course")
+    assert {"q_cr_number", "q_vat_number"} <= set(s.answers)
+    ai.on("No, we are in Egypt", [("q_country", {"country": "eg"}, "in Egypt")])
+    reply = say(host, "No, we are in Egypt")
+    assert not {"q_cr_number", "q_vat_number"} & set(s.answers) and "took it off the list" in reply

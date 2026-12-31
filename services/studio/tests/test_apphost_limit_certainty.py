@@ -1,5 +1,5 @@
-"""WEB-062: code takes a typed number as an approval limit only when the wording leaves no doubt. Else what the owner gave before stays, and the
-chat names the limit it means and the numbers it saw. With an AI that passes over the amount and with the AI down, in English and Arabic."""
+"""WEB-062: code takes a typed number as an approval limit only when its whole sentence is a plain one. Else what the owner gave before stays, and the
+chat asks one question that names the limit and the amount. With an AI that passes over the amount and with the AI down, in English and Arabic."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ import pytest
 from services.studio import apphost
 from test_apphost import TOKEN, draft, say
 from test_apphost_free_text import ai, at, host, session  # noqa: F401
-from test_apphost_limits import DISCOUNT, NEEDED, ORDERS, SALES, chat, held, value  # noqa: F401
+from test_apphost_limits import DISCOUNT, NEEDED, ORDERS, SALES, asked_in, chat, held, value  # noqa: F401
 from interview.limits import limits_in  # after `services.studio`, which puts the interview on the path
 
 EN, AR = apphost.LABELS["en"], apphost.LABELS["ar"]
@@ -28,8 +28,18 @@ def spellings(*texts):
 
 
 def read(text, before=None, **more):
+    """(the limits that the sentence states, the amounts to ask about); None is an amount that cannot be that limit."""
     sure, unsure = limits_in(text, before or {}, **more)
-    return {q: v for q, (v, _) in sure.items()}, {q: set(seen) for q, seen in unsure.items()}
+    return {q: v for q, (v, _) in sure.items()}, {q: set(seen.values()) for q, seen in unsure.items()}
+
+
+def questions(chat, w, lang, reply) -> str:
+    """`reply` and the questions about an amount that follow it, each one answered with a no."""
+    out = [reply]
+    while session(chat).offers:
+        out.append(say(chat, "لا" if lang == "ar" else "no", locale=lang))
+        assert w["limit_left"] in out[-1]
+    return " ".join(out)
 
 
 # A number about something else. The first ones are the review's own.
@@ -62,13 +72,13 @@ DOUBT = [
     ("Sales orders above 50000, or sorry, 90000, need my approval", {SALES}, "50,000 90,000"), ("Sales orders above 50000, sorry 90000 or 95000, need my approval", {SALES}, "50,000 90,000 95,000"),
     ("Sales orders above 50000 no 90000 need my approval", {SALES}, "50,000 90,000"), ("Sales orders above 50000, sorry 90000 for purchases, need my approval", {SALES, ORDERS}, "50,000 90,000"),
     ("Orders worth 90,000 are common but I approve all", {SALES}, "90,000"), ("Sales orders above 90,000 are rare but I approve them all", {SALES}, "90,000"),
-    ("I handle sales myself and anything over 30,000 on purchases needs my approval", {SALES, ORDERS}, "30,000"), ("Sales above 90,000; purchases above 30,000", {SALES, ORDERS}, "90,000 30,000"),
-    ("Sales orders above 10% need my approval", {SALES}, "10%"), ("أدير المبيعات بنفسي وأي شيء فوق 30,000 على المشتريات يحتاج موافقتي", {SALES, ORDERS}, "30,000"),
+    ("I handle sales myself and anything over 30,000 on purchases needs my approval", {ORDERS}, "30,000"), ("Sales above 90,000; purchases above 30,000", {SALES, ORDERS}, "90,000 30,000"),
+    ("Sales orders above 10% need my approval", {SALES}, "10%"), ("أدير المبيعات بنفسي وأي شيء فوق 30,000 على المشتريات يحتاج موافقتي", {ORDERS}, "30,000"),
     ("طلبات البيع بقيمة 90,000 كثيرة لكن أوافق على الكل", {SALES}, "90,000"), ("البيع فوق 90,000، الشراء فوق 30,000", {SALES, ORDERS}, "90,000 30,000"), ("طلبات البيع فوق 10% تحتاج موافقتي", {SALES}, "10%"),
     ("Discounts above 10% or 15% need my approval", {DISCOUNT}, "10% 15%"), ("Sales orders above 5000 pallets need my approval", {SALES}, "5,000"),
     ("I approve orders, Marina 4500", {SALES}, "4,500"), ("I approve orders, Marina has above 4500", {SALES}, "4,500"), ("Sales are above 90,000 and I approve every order", {SALES}, "90,000"), ("Sales orders above 90,000 a day need my approval", {SALES}, "90,000"), ("Sales orders above 90,000 need my approval, VIP customers 120,000", {SALES}, "90,000 120,000"), ("Our sales are above 90,000 and I approve every order", {SALES}, "90,000"), ("مبيعاتنا فوق 90,000 وأنا أوافق على كل طلب", {SALES}, "90,000"), ("Sales orders above 90,000 need my approval. Sales orders above 50,000 need my approval.", {SALES}, "90,000 50,000"),
     ("طلبات البيع فوق 5000 أو 6000 تحتاج موافقتي", {SALES}, "5,000 6,000"), ("طلبات البيع بين 5000 و6000 تحتاج موافقتي", {SALES}, "5,000 6,000"),
-    ("أوامر الشراء من 5000 إلى 6000 ريال تحتاج موافقتي", {ORDERS}, "5,000 6,000"), ("طلبات البيع فوق 50000 لا 90000 تحتاج موافقتي", {SALES}, "50,000 90,000"),
+    ("أوامر الشراء من 5000 إلى 6000 درهم تحتاج موافقتي", {ORDERS}, "5,000 6,000"), ("طلبات البيع فوق 50000 لا 90000 تحتاج موافقتي", {SALES}, "50,000 90,000"),
     ("الخصم فوق 10% أو 15% يحتاج موافقتي", {DISCOUNT}, "10% 15%")]
 
 
@@ -77,15 +87,19 @@ def test_code_never_picks_one_of_two_numbers(chat, ai, text, limits, seen):  # n
     w, lang = words(text), "ar" if words(text) is AR else "en"
     s = held(chat)
     reply = say(chat, text, locale=lang)
-    assert not set(s.answers) & {SALES, ORDERS, DISCOUNT} and set(s.unread) == limits
+    assert not set(s.answers) & {SALES, ORDERS, DISCOUNT} and set(s.unread) == limits == set(s.offers)
+    reply = questions(chat, w, lang, reply)
     assert all(n in reply for n in seen.split()) and all(w[f"limit_{q}"] in reply for q in limits)
-    assert all(w[f"limit_example_{q}"] in reply for q in limits)
+    assert not set(s.answers) & {SALES, ORDERS, DISCOUNT} and set(s.unread) == limits  # still asked for before the usual settings
     # and what waits for a yes, or was confirmed, stays as it is
     for status in ("proposed", "confirmed"):
         s = held(chat, **{q: 7 if q == DISCOUNT else 75000 for q in limits})
         for q in limits:
             s.answers[q]["status"] = status
         reply = say(chat, text, locale=lang)
+        assert all(value(chat, q) == (7 if q == DISCOUNT else 75000, status) for q in limits) and not s.pending
+        assert bool(s.offers) == (status == "confirmed")  # beside a list that has the limit, a yes is about the list
+        reply = questions(chat, w, lang, reply)
         assert all(value(chat, q) == (7 if q == DISCOUNT else 75000, status) for q in limits) and not s.pending
         assert ("7%" if DISCOUNT in limits else "75,000") in reply and all(n in reply for n in seen.split())
 
@@ -100,12 +114,14 @@ def test_an_unclear_correction_changes_nothing_and_is_asked_about(chat, text):  
         s.answers[SALES]["status"] = status
         reply = say(chat, text, locale=lang)
         assert value(chat, SALES) == (75000, status) and not s.pending
-        assert w["limit_q_sales_order_threshold"] in reply and w["limit_example_q_sales_order_threshold"] in reply and "75,000" in reply
+        assert w["limit_q_sales_order_threshold"] in reply and "75,000" in reply
+        assert (w["limit_example_q_sales_order_threshold"] in reply) == (status == "proposed") == (not s.offers)
+        s.offers.clear()
 
 
 def test_a_range_that_holds_the_limit_we_have_is_no_change():
     for text in spellings("Sales orders between 75000 and 90000 need my approval", "طلبات البيع بين 75000 و90000 تحتاج موافقتي"):
-        assert read(text, {SALES: 75000}) == ({}, {SALES: {75000, 90000}})
+        assert read(text, {SALES: 75000}) == ({}, {SALES: {90000}})  # "from 75,000 to 90,000?"
 
 
 @pytest.mark.parametrize("text,new", [(t, n) for text, n in [
@@ -114,10 +130,11 @@ def test_a_range_that_holds_the_limit_we_have_is_no_change():
     ("لا، خليها 5,000", 5000), ("الصحيح 90 ألف", 90000), ("لا، الصحيح 90000", 90000), ("ارفعها إلى 90,000", 90000), ("نزلها إلى 5000", 5000), ("عفواً، أقصد 90 ألف", 90000), ("غيرها من 75,000 إلى 90,000", 90000),
     ("لا، 90000 درهم", 90000), ("90,000 وليس 75,000", 90000), ("نعم لكن 90,000 لأوامر البيع", 90000)] for t in spellings(text)])
 def test_a_clear_correction_is_shown_back_and_counts_after_a_yes(chat, text, new):  # noqa: F811
-    lang = "ar" if words(text) is AR else "en"
+    w, lang = words(text), "ar" if words(text) is AR else "en"
     s = held(chat, **{SALES: 75000})
     reply = say(chat, text, locale=lang)
-    assert value(chat, SALES) == (75000, "confirmed") and s.pending == {SALES: {SALES: new}} and f"{new:,}" in reply and "75,000" in reply
+    assert value(chat, SALES) == (75000, "confirmed") and f"{new:,}" in reply and "75,000" in reply
+    assert s.pending == {SALES: {SALES: new}} or w["limit_change"].format(limits=w[f"limit_{SALES}"], old="AED\u00a075,000", value=f"AED\u00a0{new:,}") in reply
     say(chat, "نعم" if lang == "ar" else "yes", locale=lang)
     assert value(chat, SALES) == (new, "confirmed")
 
@@ -127,12 +144,12 @@ def test_a_clear_correction_is_shown_back_and_counts_after_a_yes(chat, text, new
     "Sales orders above 50k, I mean above 90k, need my approval", "Sales orders above 50,000 need my approval. Sorry, 90,000.", "Sales orders above 50000, sorry, make it 90000, need my approval",
     "طلبات البيع فوق 50000، عفوا 90000، تحتاج موافقتي", "طلبات البيع فوق 50 ألف، قصدي 90 ألف، تحتاج موافقتي", "طلبات البيع فوق 50000 تحتاج موافقتي. عفوا، 90000"))
 def test_an_amount_that_the_owner_takes_back_in_the_same_message(chat, text):  # noqa: F811
-    held(chat)
-    lang = "ar" if words(text) is AR else "en"
-    assert "90,000" in say(chat, text, locale=lang) and value(chat, SALES) == (90000, "proposed")
+    s, lang = held(chat), "ar" if words(text) is AR else "en"
+    reply = say(chat, text, locale=lang)
+    assert "90,000" in reply and (value(chat, SALES) == (90000, "proposed") or SALES not in s.answers and s.offers[SALES]["values"] == [50000, 90000])
 
 
-# What owners write every day. Every one of these is read by code alone; add a line here for each wording that once failed.
+# What owners write every day. The plain ones are listed; any other is asked about, with exactly the amount that the owner means.
 ORDINARY = [
     ("Sales orders above 90,000 need my approval", {SALES: 90000}), ("Any sales order over AED 90,000 has to be okayed by me", {SALES: 90000}), ("Sales orders above 90000 need me", {SALES: 90000}),
     ("Sales orders need my approval\nabove 90,000", {SALES: 90000}), ("Sales orders need my approval.\n- Over AED 90,000", {SALES: 90000}), ("Sales orders need my approval, above 90,000", {SALES: 90000}),
@@ -161,8 +178,16 @@ ORDINARY = [
 
 
 @pytest.mark.parametrize("text,found", [(t, f) for text, f in ORDINARY for t in spellings(text)])
-def test_ordinary_wordings_are_read_without_a_question(text, found):
-    assert read(text) == (found, {})
+def test_an_ordinary_wording_is_listed_or_asked_about_with_the_right_amount(text, found):
+    sure, unsure = read(text)
+    assert sure == found and not unsure or not sure and unsure == {q: {v} for q, v in found.items()}
+
+
+def test_most_ordinary_wordings_need_no_question():
+    assert sum(read(text)[0] == found for text, found in ORDINARY) == LISTED
+
+
+LISTED = 39  # of 62; a sentence that says more than its limit is asked about
 
 
 @pytest.mark.parametrize("text,limits", [(t, q) for text, q in [
@@ -172,7 +197,7 @@ def test_an_amount_never_ends_in_the_usual_one_without_a_question(chat, text, li
     w, lang = words(text), "ar" if words(text) is AR else "en"
     held(chat)
     reply = say(chat, text, locale=lang)
-    assert "90,000" in reply and all(w[f"limit_{q}"] in reply for q in limits)
+    assert "90,000" in reply and all(w[f"limit_{q}"] in reply for q in limits)  # one question, also for two limits
     say(chat, w["usual_reply"], locale=lang)
     s = session(chat)
     assert s.current in limits and not limits & set(s.answers)
@@ -185,13 +210,13 @@ def test_the_question_names_the_limit_that_was_not_understood(chat, text, qid, o
     w, lang = words(text), "ar" if words(text) is AR else "en"
     held(chat)
     reply = say(chat, text, locale=lang)
-    assert w[f"limit_{qid}"] in reply and w[f"limit_example_{qid}"] in reply and w[f"limit_{other}"] not in reply
-    assert (w["limit_percent"].format(limit=w[f"limit_{qid}"]) in reply) == (qid == DISCOUNT)
+    assert w[f"limit_{qid}"] in reply and w[f"limit_{other}"] not in reply
+    assert w["limit_just_percent" if qid == DISCOUNT else "limit_just_amount"] in reply
 
 
 def test_the_words_of_the_question_are_there_in_both_languages_and_its_examples_are_read():
-    keys = [k for k in EN if k.startswith(("which_limit", "limit_"))]
-    assert len(keys) >= 12 and all(AR[k] and AR[k] != EN[k] for k in keys)
+    keys = [k for k in EN if k.startswith(("number_moved", "limit_"))]
+    assert len(keys) >= 16 and all(AR[k] and AR[k] != EN[k] for k in keys)
     for w in (EN, AR):
         for q, v in ((SALES, 75000), (ORDERS, 75000), (DISCOUNT, 15)):
             assert read(w[f"limit_example_{q}"]) == ({q: v}, {})
@@ -202,16 +227,19 @@ def test_the_ai_does_not_pick_one_of_two_numbers_either(host, ai):  # noqa: F811
     for text, picked, quote in (("Sales orders between 5000 and 6000 need my approval", 5000, "between 5000 and 6000"), ("Sales orders above 50,000, sorry 90,000, need my approval", 50000, "above 50,000")):
         ai.on(text, [(SALES, {SALES: picked}, quote)])
         reply = say(host, text)
-        assert not s.pending and value(host, SALES) == (75000, "confirmed") and EN["limit_q_sales_order_threshold"] in reply
+        assert not s.pending and value(host, SALES) == (75000, "confirmed") and "Which number should be the approval limit for sales orders?" in reply
+        say(host, "no")
     text = "Discounts above 10% need my approval, sales orders above 1,234,567 need my approval"
     ai.on(text, [(DISCOUNT, {DISCOUNT: 10}, "above 10%"), (ORDERS, {ORDERS: 1234567}, "above 1,234,567")])
-    assert "1,234,567" in say(host, text) and not s.pending and ORDERS not in s.answers and value(host, DISCOUNT) == (10, "proposed")
-    say(host, "no")
+    assert "discounts to 10%?" in say(host, text) and not s.pending and not {ORDERS, DISCOUNT} & set(s.answers)  # two rules in one sentence
+    assert "sales orders from AED\u00a075,000 to AED\u00a01,234,567?" in say(host, "yes") and value(host, DISCOUNT) == (10, "confirmed")
+    s.offers.clear()
     assert read("Discounts above 10% need my approval. Discounts above 15% need my approval.")[1] == {DISCOUNT: {10, 15}}
-    assert limits_in("Sales orders above 1,234,567 need my approval. Sales orders above 1,234,568 need my approval.", {})[1] == {SALES: {1234567: "1,234,567", 1234568: "1,234,568"}}
+    assert limits_in("Sales orders above 1,234,567 need my approval. Sales orders above 1,234,568 need my approval.", {})[1] == {SALES: {"1,234,567": 1234567, "1,234,568": 1234568}}
     text = "Purchase orders above 30,000 need my approval"
     ai.on(text, [(SALES, {SALES: 30000}, text)])  # the right amount, for the wrong rule
-    assert EN["limit_q_po_threshold"] in say(host, text) and not s.pending and ORDERS not in s.answers
+    reply = questions(host, EN, "en", say(host, text))
+    assert "purchase orders to AED\u00a030,000?" in reply and "sales orders from AED\u00a075,000 to AED\u00a030,000?" in reply and not s.pending and ORDERS not in s.answers
 
 
 def test_two_values_of_the_ai_for_one_limit_are_asked_about(host, ai):  # noqa: F811
@@ -219,6 +247,7 @@ def test_two_values_of_the_ai_for_one_limit_are_asked_about(host, ai):  # noqa: 
     ai.on(text, [(SALES, {SALES: 80000}, "over 80,000"), (SALES, {SALES: 20000}, "over 20,000")])
     s = held(host)
     assert EN["limit_q_sales_order_threshold"] in say(host, text) and SALES not in s.answers and s.unread == [SALES]
+    assert s.offers[SALES]["values"] == [80000, 20000]
     say(host, "usual settings")
     assert s.current == SALES and SALES not in s.answers
 
@@ -230,8 +259,9 @@ def test_a_list_without_a_limit_and_a_question_about_a_limit(chat):  # noqa: F81
     for text in spellings("Anything above 90,000 needs my approval", "كل شيء فوق 90,000 يحتاج موافقتي"):
         assert read(text, {SALES: 75000}) == read(text, {SALES: 75000}, waiting=(SALES,)) == ({}, {SALES: {90000}, ORDERS: {90000}})
     assert read("it's 5,000", {SALES: 75000}, waiting=(SALES,)) == ({SALES: 5000}, {})
+    assert read("no, 90,000 for sales orders", {SALES: 75000, ORDERS: 20000}, waiting=(SALES, ORDERS)) == ({SALES: 90000}, {})
     assert read("no, make it 5,000", {SALES: 75000, ORDERS: 20000}, waiting=(SALES,))[0] == {SALES: 5000}  # the one in the list
-    assert read("actually 5,000", {ORDERS: 20000}, asked=SALES) == ({}, {SALES: {5000}, ORDERS: {5000}})
+    assert read("actually 5,000", {ORDERS: 20000}, asked=SALES)[0] == {SALES: 5000}  # the question on the screen
     assert read("actually 5,000", {}, asked=SALES)[0] == {SALES: 5000} and read("sorry, 5,000") == ({}, {})
 
 
@@ -252,11 +282,12 @@ def test_a_doubtful_amount_is_never_in_the_plan(chat):  # noqa: F811
     assert '"value": 90000' in text and '"value": 50000' not in text
 
 
-@pytest.mark.parametrize("text", ["a" * 4000, "ok" * 2000, "5000 or " * 500, "5000, sorry " * 330, "sorry" + " " * 3990 + "5", "no, " * 1000, "approve " + "-," * 1990, "1;" * 2000, "approve sales " + "90,000 or " * 398, "approve vat 90,000 " * 210, "لا، خليها " * 400, "approve " * 490 + "90,000"])
+@pytest.mark.parametrize("text", ["a" * 4000, "ok" * 2000, "5000 or " * 500, "5000, sorry " * 330, "sorry" + " " * 3990 + "5", "no, " * 1000, "approve " + "-," * 1990, "1;" * 2000, "approve sales " + "90,000 or " * 398, "approve vat 90,000 " * 210, "لا، خليها " * 400, "approve " * 490 + "90,000", "9% " * 1333, "(1) " * 1000])
 def test_a_hostile_message_is_read_in_a_moment(text):
-    began = time.perf_counter()
-    read(text, {SALES: 75000}, waiting=(SALES,))
-    assert time.perf_counter() - began < 1.5  # about 0.1 s; a loaded machine gets time
+    for at in ({"waiting": (SALES,)}, {"asked": SALES}):  # a list with the limit on the screen, and the question about it
+        began = time.perf_counter()
+        read(text, {SALES: 75000}, **at)
+        assert time.perf_counter() - began < 1.5  # about 0.2 s; a loaded machine gets time
 
 
 @pytest.fixture(params=["silent", "down", "none"])
@@ -279,7 +310,7 @@ def test_at_the_question_itself_a_doubtful_number_is_no_answer(at_question, qid,
     s, lang, w = at(at_question, qid, NEEDED), "ar" if words(text) is AR else "en", words(text)
     reply = say(at_question, text, locale=lang)
     assert qid not in s.answers and s.current == qid
-    assert all(n in reply for n in seen.split()) and (not seen or w[f"limit_example_{qid}"] in reply)
+    assert all(n in reply for n in seen.split()) and asked_in(reply) == bool(seen and w is EN) and bool(session(at_question).offers) == bool(seen)
 
 
 @pytest.mark.parametrize("qid,text,new", [(q, t, n) for q, text, n in [

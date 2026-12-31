@@ -16,6 +16,7 @@ FLAG_KINDS = ("contradiction", "uncertain", "injection_suspected", "extraction_r
 MAX_FLAGS = 200
 MISFITS = ("", "new", "told")  # "new": the owner has not heard it yet
 MAX_QUOTE = 300  # the owner's words kept beside an answer
+MAX_OFFERED = 5  # amounts that one question about a limit names
 MAX_AROUND = 4000  # the rest of their sentence on each side: at most a whole message
 
 
@@ -46,6 +47,7 @@ class Session:
     port_calls: int = 0
     said: dict = field(default_factory=dict)      # qid -> {"quote", "around"?} behind a pending value
     unread: list = field(default_factory=list)    # limits the owner typed an amount for that is not kept: asked for before a usual one counts (`limits`)
+    offers: dict = field(default_factory=dict)    # limit -> the amounts we ask about: {"typed", "values", "quote"?, "around"?}. Nothing of it counts before a yes
     misfit: str = ""                              # a VAT number of the owner is not kept: it did not fit their country, or was for the one before. One of `MISFITS`
 
     def flag(self, kind: str, qid: Optional[str], detail: str) -> None:
@@ -56,7 +58,7 @@ class Session:
         return copy.deepcopy({"id": self.id, "language": self.language, "state": self.state,
                               "current": self.current, "answers": self.answers, "pending": self.pending, "said": self.said,
                               "flags": self.flags, "retries": self.retries, "turns": self.turns,
-                              "port_calls": self.port_calls, "misfit": self.misfit, "unread": self.unread})
+                              "port_calls": self.port_calls, "misfit": self.misfit, "unread": self.unread, "offers": self.offers})
 
     @classmethod
     def from_dict(cls, d: Any, catalog: Catalog) -> "Session":
@@ -101,9 +103,11 @@ class Session:
             if d.get("misfit", "") not in MISFITS:
                 raise SessionInvalid("bad misfit")
             unread = [x for x in LIMITS if x in (d.get("unread") or [])]
-        except (ValueRejected, TypeError, ValueError, AttributeError) as e:
+            offers = {x: {"typed": [str(w)[:MAX_QUOTE] for w in o["typed"]][:MAX_OFFERED], "values": [validate_values(catalog.get(x), {x: v})[x] for v in o["values"]][:MAX_OFFERED],
+                          **_words(o)} for x in LIMITS if (o := (d.get("offers") or {}).get(x))}
+        except (ValueRejected, TypeError, ValueError, AttributeError, KeyError) as e:
             raise SessionInvalid(str(e)) from e
-        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said, unread,
+        return cls(d["id"], d["language"], d["state"], cur, answers, pending, flags, retries, turns, calls, said, unread, offers,
                    d.get("misfit", ""))
 
 

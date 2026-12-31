@@ -44,6 +44,7 @@ from interview.agent import VAT_NUMBER  # noqa: E402
 from interview.apply_answers import apply_answers, usual_settings  # noqa: E402
 from interview.extract import MAX_DIGITS, NO, YES, asks, long_number, number_copy, number_spans, plain_yes_no, unclear_number  # noqa: E402
 from interview.free_text import REGISTRATION, hide_registration, named_number, number_alone, unfit_number, vat_number_in  # noqa: E402
+from interview.number_words import read  # noqa: E402
 from quote.pricebook import MARKET_CURRENCY  # noqa: E402
 
 from owner_approval.errors import OwnerApprovalError  # noqa: E402
@@ -171,6 +172,7 @@ class DiscoveryRuntime:
             asked, unread, offered, beside, chat = session.current, False, session.id in self._offered, False, False
             self._offered.discard(session.id)
             vat, waiting = session.answers.get("q_vat_registered", {}).get("status"), bool(self.lists.open(session))
+            amounts, waiting = not waiting and bool(session.offers), waiting or bool(session.offers)  # `amounts`: the question about one is on the screen
             listed = VAT_NUMBER in self.lists.open(session)
             fresh = self.talk and not session.answers
             parts += [words["number_personal"]] if personal else []
@@ -190,6 +192,8 @@ class DiscoveryRuntime:
                 if _short(text):
                     self.lists.by_code(session, text, words)
                 parts += [] if self.lists.open(session) else [words["resume"]]
+            elif amounts and (told := self.lists.on_offer(session, text, words)) is not None:
+                parts += told
             elif waiting and not self.talk:  # only a yes or a no is read; anything else shows the list again
                 if (answer := plain_yes_no(text)) is not None:
                     self.lists._settle(session, answer)
@@ -217,7 +221,7 @@ class DiscoveryRuntime:
             elif self.talk:
                 parts += self.talk.reply(session, text, words, lang)
                 parts += self._number_form(session, asked, text, words, by_code=self.talk.unheard and not waiting)
-                unread = self.talk.unheard and not self.talk.open(session)
+                unread = self.talk.unheard and not self.talk.open(session) and not session.offers
                 if opens and parts == [words["nothing"]]:  # nothing about the business in it: the same as a greeting
                     self._sessions[key] = (session, ctx.thread_id)
                     return [words["tell"]]
@@ -225,9 +229,8 @@ class DiscoveryRuntime:
                     parts = [words["how_it_goes"]]
                 if parts == [words["nothing"]] and asked and not waiting and about_chat(text):
                     parts, chat = [words["how_it_goes"]], True  # below the question it says how to go on without an answer
-            elif not waiting and asked and (unsure := self.lists.no_limit(session, self.interviewer.catalog.get(asked), text, words, lang)):
-                self.interviewer.begin_turn(session)
-                parts += unsure
+            elif not waiting and asked and (told := self.lists.limit_by_code(session, self.interviewer.catalog.get(asked), text, words)) is not None:
+                parts += told + (self._number_form(session, asked, text, words, by_code=True) if told else [])
             else:
                 unread = asked is None or asked not in self.interviewer.answer(session, text).accepted
                 if unread and asked and session.current == asked:
@@ -258,7 +261,9 @@ class DiscoveryRuntime:
             prompt = self.interviewer.prompt(session)
             shown = self.lists.summary(session, lang, words)
             if shown:  # nothing else is asked until the owner has checked these
-                return parts + shown + ([] if self.talk else [words["say_no"]])
+                return parts + self.lists.later(session, words) + shown + ([] if self.talk else [words["say_no"]])
+            if session.offers:
+                return parts + [self.lists.ask_limit(session, words, lang)]
             if prompt is None:
                 blueprint, refused, error, held = self._build(session)
                 if refused:  # ask that question again rather than promise a draft that cannot be built
@@ -366,7 +371,7 @@ class DiscoveryRuntime:
         only one in the answer to a number question. Nothing for a name or a registration number, and for a list ("1,2 and 3")."""
         q, copy, unclear = self.interviewer.catalog.get(asked) if asked else None, number_copy(text), unclear_number(text)
         amount = q is not None and q.type in ("integer", "number")
-        unread = amount and asked == session.current and asked not in session.answers and not asks(text) and not self.lists.open(session)
+        unread = amount and asked == session.current and asked not in session.answers and not asks(text) and not self.lists.open(session) and not session.offers
         if unread and long_number(text):
             return [words["number_long"].format(digits=MAX_DIGITS)]
         amount = amount and by_code
@@ -390,7 +395,10 @@ class DiscoveryRuntime:
         self.interviewer.amount_typed(session, *given)
         if given:
             self.interviewer.advance(session)
-        return [words["other_currency"].format(currency=own)] if changed or given else []
+        offered = [q for q in MONEY if q in session.offers and any(currency.another(session.offers[q], own, p.value) for p in read(session.offers[q].get("quote", ""))[1])]
+        for qid in offered:
+            del session.offers[qid]
+        return [words["other_currency"].format(currency=own)] if changed or given or offered else []
 
     def _held_why(self, session, blueprint: dict, qid: str, words: dict, lang: str) -> str:
         """Why an answer waits for a person. For a limit: the owner's words, and the stricter one the plan uses until then."""

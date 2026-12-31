@@ -818,7 +818,7 @@ def test_a_limit_shows_the_currency_only_when_the_country_or_the_owner_gives_it(
     assert "Sales orders need approval above: AED\u00a075,000" in b.say(STORY)
     c = Browser(make(Provider(), db="e.sqlite")).sign_in()
     reply = c.say("We are Al Noor Trading and Orders above 75,000 need my approval.")
-    assert "Sales orders need approval above: 75,000" in reply
+    assert "You also wrote 75,000." in reply and "Should I set the approval limit for sales orders to 75,000?" in c.say("yes")
 
 
 def test_one_passcode_holder_cannot_fill_the_demo_for_the_others(make):
@@ -1093,6 +1093,20 @@ def test_a_phone_or_email_typed_as_an_answer_is_hidden_and_the_plan_stays_the_sa
     b.app = make(Provider())
     assert b.call("GET", "/v1/discovery/draft").json["blueprint"] == before
     assert b.call("GET", "/v1/discovery/review").json["view"]["state"]["value"] == "approved"
+
+
+def test_an_open_question_about_an_amount_is_stored_with_phones_hidden_and_comes_back(make):
+    b = Browser(make(Provider())).sign_in()
+    b.say(STORY)
+    space = next(iter(b.app.spaces._open.values()))
+    limit, phone = "q_sales_order_threshold", "+971 50 123 4567"
+    next(iter(space._sessions.values()))[0].offers[limit] = {"typed": [phone, "90,000"], "values": [90000], "quote": "90,000 or " + phone, "around": ["", ""]}
+    space._save()
+    kept = b.app.store.load(space.sid)[0]["session"]["offers"][limit]
+    assert "123 4567" not in json.dumps(kept) and kept["typed"][1] == "90,000" and kept["values"] == [90000]
+    b.app = make(Provider())
+    b.answers()  # the saved chat opens again
+    assert next(iter(next(iter(b.app.spaces._open.values()))._sessions.values()))[0].offers[limit]["values"] == [90000]
 
 
 def test_registration_numbers_are_answers_and_stay_as_typed(make):

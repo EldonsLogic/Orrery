@@ -227,6 +227,15 @@
       return [el('dt', { text: p[0] }), el('dd', { class: p[2] || '', text: p[1], dir: p[2] ? 'ltr' : null })];
     })));
   }
+  /* Why the engine refused, in words, and the parts it names (session.py sends them for the reasons that have any). */
+  function whyRefused(r) {
+    var err = r.error || {}, left = err.left || [], more = (err.leftCount || 0) - left.length;
+    if (!has('reason.' + err.reasonCode)) return null;
+    return el('div', { class: 'refusal' }, [el('p', { class: 'err', text: t('reason.' + err.reasonCode) }),
+      left.length ? el('b', { text: t('apply.left') }) : null,
+      left.length ? el('ul', {}, left.map(function (p) { return p === '/' ? el('li', { text: t('apply.leftAll') }) : el('li', { class: 'mono', dir: 'ltr', text: p }); })) : null,
+      left.length && more > 0 ? el('p', { class: 'hint', text: t('apply.leftMore', { n: more }) }) : null]);
+  }
   function renderApply() {
     var r = data.apply, list = $('stages'), out = $('applyResult');
     var stages = (r && r.stages) || [], byName = {};
@@ -254,8 +263,8 @@
       return;
     }
     if (!r.status) {
-      out.replaceChildren(el('div', { class: 'status bad' }, [el('b', { text: hint(r.error && r.error.code) }),
-        el('span', { class: 'mono', dir: 'ltr', text: (r.error ? r.error.code + ' ' + r.error.path : '') + (r.error && r.error.reasonCode ? ' · ' + r.error.reasonCode : '') })]));
+      fill(out, el('div', { class: 'status bad' }, [el('b', { text: hint(r.error && r.error.code) }),
+        el('span', { class: 'mono', dir: 'ltr', text: (r.error ? r.error.code + ' ' + r.error.path : '') + (r.error && r.error.reasonCode ? ' · ' + r.error.reasonCode : '') })]), whyRefused(r));
       return;
     }
     head = el('div', { class: 'status ' + (r.ok ? 'ok' : 'bad') }, [el('b', { text: t('status.' + r.status) }),
@@ -274,7 +283,7 @@
       [t('apply.predicted'), r.predictedExportHash, 'mono'], [t('apply.hashAfter'), r.exportHashAfter, 'mono'],
       [t('apply.hashMatch'), r.status === 'compensated' ? (r.exportHashAfter === r.exportHashBefore ? t('apply.restored') : t('no')) : (r.exportHashMatches ? t('yes') : t('no'))]
     ];
-    var why = r.isRollback && !r.ok && r.error && has('reason.' + r.error.reasonCode) ? el('p', { class: 'err', text: t('reason.' + r.error.reasonCode) }) : null;
+    var why = r.isRollback && !r.ok ? whyRefused(r) : null;
     var done = r.isRollback && r.ok ? el('p', { class: 'hint', text: t('apply.rolledBack') }) : null;
     fill(out, head, why, done, kv(rows));
   }

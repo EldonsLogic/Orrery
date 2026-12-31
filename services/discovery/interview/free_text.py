@@ -19,10 +19,10 @@ from typing import Any, Iterator, Optional
 from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
-from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, over, parse_deterministic, stated, unclear_number
-from .limits import DISCOUNT, LIMITS, limits_in, shown
+from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, long_number, over, parse_deterministic, stated, unclear_number
+from .limits import LIMITS, limits_in
 from .number_words import number_values, read
-from .session import MAX_QUOTE, Session
+from .session import MAX_OFFERED, MAX_QUOTE, Session
 
 MAX_FACTS, MAX_OTHER = 60, 5
 MAX_PLACES = 20  # different spellings of one quote that are tried, however often the owner repeats the words
@@ -112,7 +112,9 @@ class TellResult:
     suspicious: bool = False                            # the message holds instruction-like text
     failed: bool = False                                # no usable reply: ask one question at a time
     limits: list = field(default_factory=list)          # the owner's words for approval limits that code read, and the AI did not
-    unplaced: dict = field(default_factory=dict)        # approval limits to ask about: {question: the numbers that it may be, as shown}
+    asked: list = field(default_factory=list)           # approval limits with an amount to ask about, now in `Session.offers`
+    moved: list = field(default_factory=list)           # registration numbers that waited, and were for the country before this one
+    unplaced: dict = field(default_factory=dict)        # the same for a limit in the list that waits for a yes: {question: the owner's words}
 
 
 def _within(part: str, whole: str) -> bool:
@@ -408,6 +410,19 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
 
 
+def _offer(q: Question, seen: dict, text: str, mask) -> dict:
+    """What the chat keeps to ask whether an amount of `text` is the limit `q` (`limits_in`): the amounts, and the owner's words around the first one."""
+    values, words = [], next(iter(seen))
+    for value in dict.fromkeys(v for v in seen.values() if v is not None):
+        try:
+            values.append(validate_values(q, {q.id: value})[q.id])
+        except (ValueRejected, OverflowError):
+            pass  # not an amount that a plan can hold: the owner is asked which one it is
+    quote = next(_owner_words(words, text), "")
+    around = tuple(_HIDDEN.sub("…", hide_registration(mask(x), q.id)) for x in _around(words, quote, text)) if quote else ()
+    return {"typed": list(seen)[:MAX_OFFERED], "values": values[:MAX_OFFERED] if quote else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
+
+
 def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: bool = False) -> TellResult:
     """Read one free-form owner message with `port`. Never raises for a bad reply: `failed` says so instead. Without `rest` only code reads:
     beside a number that it knows, the message says nothing. With `limits_too`, as in the chat, code also reads the approval limits."""
@@ -420,7 +435,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         return out
     s.language = detect_language(text, s.language)
     waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
-    asked = None if waiting else s.current  # while a list waits for a yes, the next question is not on the screen
+    asked = None if waiting or s.offers else s.current  # while a list or an amount waits for a yes, the next question is not on the screen
     own = _registration_facts(asked, iv.catalog, text, iv.country(s))
     if own and vat_number_in(text, True)[0] and not vat_number_in(_apart(owner_text), True)[0]:
         own = []  # "phone<hidden sign>number 3000..." became "phonenumber"
@@ -428,7 +443,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
              if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
     listed = tuple(dict.fromkeys([*(q for q, a in s.answers.items() if a["status"] == "proposed"), *s.pending]))
-    limits, unsure = limits_in(text, given, asked, listed) if rest and limits_too else ({}, {})
+    limits, unsure = limits_in(text, given, asked or next(iter(s.offers), None), listed) if rest and limits_too else ({}, {})
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -483,30 +498,33 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
 
     for item, source in facts:
         check(item, source)
-    placed = {q: {v for _, values, *_ in found for v in values.values() if isinstance(v, (int, float))} for q, found in kept.items()}  # by the AI: it stands
+    if limits_too:  # the AI's reading of a limit is one more reason to ask, unless code reads the same or it is the limit we have
+        for qid in [x for x in LIMITS if x in kept and (x in unsure or any(v[x] not in (given.get(x), limits.get(x, (None,))[0]) for _, v, *_ in kept[x]))]:
+            for _, values, quote, _ in kept.pop(qid):
+                value = values[qid]
+                if not any(p.value == value for w in unsure.get(qid, ()) for p in read(w)[1]):  # code has asked about that number already
+                    unsure.setdefault(qid, {})[next((quote[p.start:p.end] for p in read(quote)[1] if p.value == value), quote)] = value
+                for other in [x for x, (v, _) in limits.items() if x == qid or v == value]:
+                    amount, words = limits.pop(other)
+                    unsure.setdefault(other, {})[words] = amount
     for qid, (value, quote) in limits.items():
-        if qid not in kept and not any(value in v for q, v in placed.items() if q not in limits):
+        if qid not in kept:
             check({"qid": qid, "values": {qid: value}, "quote": quote}, text, by_code=True)
             out.limits += [quote] if qid in kept else []
-    for quote in out.limits if out.hidden else []:  # an amount that is in the list was not left out
+    for quote in (*out.limits, *(w for seen in unsure.values() for w in seen)) if out.hidden else ():  # an amount that we show was not left out
         heard = heard.replace(quote, " ")
         out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
-    # The AI places one amount that code cannot place. It does not pick one of several, and where it and code differ the owner is asked.
-    for qid, (value, _) in limits.items():
-        rivals = [q for q, v in placed.items() if q in LIMITS and (q == qid and v != {value} or q not in limits and qid not in placed and value in v)]
-        for q in {qid, *rivals} if rivals else ():
-            unsure[q] = {v: shown(v, q == DISCOUNT) for v in sorted({value, *(placed[q] if q == qid and q in placed else ())})}
-            kept.pop(q, None)
-            placed.pop(q, None)
-    for q in [q for q, amounts in unsure.items() if len(amounts) > 1]:
-        kept.pop(q, None)
-        placed.pop(q, None)
-    asks_for = [q for q, amounts in unsure.items() if q not in kept and not any(amounts.keys() & v for v in placed.values())]
-    asks_for += [q for q, found in kept.items() if q in LIMITS and len({repr(v) for _, v, *_ in found}) > 1]
     if limits_too:  # only the chat asks about them
-        iv.amount_typed(s, *asks_for, *lost)
-    if any(set(unsure.get(q, ())) != {None} for q in asks_for) or not unclear_number(text):  # that one is asked about by itself
-        out.unplaced = {q: [x for x in unsure.get(q, {}).values() if x] for q in LIMITS if q in asks_for}
+        iv.amount_typed(s, *unsure, *lost)
+    for qid, seen in unsure.items():
+        if not any(seen.values()) and (unclear_number(text) or long_number(text)):
+            continue  # "90.000" and a number too long to keep are asked about by themselves
+        if qid in listed:
+            out.unplaced[qid] = list(seen)[:MAX_OFFERED]
+        else:
+            s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str))
+            out.asked.append(qid)
+    numbers, country = [x for x in REGISTRATION if x in listed], next((v["country"] for _, v, *_ in kept.get("q_country", ())), None)
     for q in iv.catalog.questions:
         found = kept.get(q.id, [])
         if len({repr(sorted(v.items())) for _, v, *_ in found}) > 1:  # two values: ask rather than choose
@@ -521,5 +539,6 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
                 out.changed.append(q.id)
             elif waited:
                 out.kept.append(q.id)
+    out.moved = [x for x in numbers if country and x not in out.understood + out.changed and x not in s.pending and s.answers.get(x, {}).get("status") != "proposed"]
     iv.advance(s)
     return out

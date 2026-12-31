@@ -295,6 +295,7 @@ class Interviewer:
     # ------------------------------------------------------------------ storing and review
     def _store(self, s: Session, q: Question, values: dict, source: str, status: str, doc: Optional[str],
                quote: str = "", around: tuple = ()) -> bool:
+        s.offers.pop(q.id, None)  # the owner said it plainly: there is nothing left to ask
         old = s.answers.get(q.id)
         if old and old["status"] == "confirmed" and old["values"] != values:
             s.pending[q.id] = values
@@ -324,7 +325,24 @@ class Interviewer:
 
     def propose(self, s: Session, q: Question, values: dict, quote: str, around: tuple = ()) -> bool:
         """Store one fact from a free-form message, with the owner's words, until the owner confirms it."""
+        if q.id == "q_country":
+            self._other_country(s, values["country"])
         return self._store(s, q, values, "owner", "proposed", None, quote, around)
+
+    def _other_country(self, s: Session, country: str) -> None:
+        """The owner corrects the country. A registration number that still waits for a yes was given for the one before, whatever its length: it is
+        not confirmed with the new one, and its question is open again. (A confirmed one is looked at when the new country is confirmed.)"""
+        before = s.pending.get("q_country") or s.answers.get("q_country", {}).get("values")
+        if not before or before["country"] == country:
+            return
+        for qid in (VAT_NUMBER, "q_cr_number"):
+            waits = s.pending.pop(qid, None) is not None
+            s.said.pop(qid, None)
+            if s.answers.get(qid, {}).get("status") == "proposed":
+                self.ask_again(s, qid)
+                waits = True
+            if waits and qid == VAT_NUMBER and VAT_NUMBER not in s.answers:
+                s.misfit = "told"  # the company is registered somewhere, and the chat says what became of the number (`tell`)
 
     def confirm(self, s: Session, qid: str) -> None:
         a = s.answers.get(qid)

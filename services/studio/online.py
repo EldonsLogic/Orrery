@@ -204,6 +204,8 @@ def _mask_words(kept: dict) -> None:
     hidden = [mask(x) for x in (before, quote, after)]
     if quote:
         kept["quote"] = hidden[1]
+    if "typed" in kept:  # the amounts of a question that is open
+        kept["typed"] = [mask(x) for x in kept["typed"]]
     if "around" in kept:
         kept["around"] = [hidden[0], hidden[2]]
         if mask(before + quote + after) != "".join(hidden):
@@ -362,6 +364,8 @@ class Space(DiscoveryRuntime):
                 return []
             if self.talk.open(session):
                 return ["confirm"]
+            if session.offers:
+                return ["confirm"] if len(next(iter(session.offers.values()))["values"]) == 1 else []
             choices = self._choices(session)
             if self.talk.can_finish(session):
                 asks_number = session.current == VAT_NUMBER and self.interviewer.number_needed(session)
@@ -410,7 +414,7 @@ class Space(DiscoveryRuntime):
         if session is not None and not self.closed:
             self._hide(session)
             data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
-            for words in (*data["answers"].values(), *data["said"].values()):
+            for words in (*data["answers"].values(), *data["said"].values(), *data["offers"].values()):
                 _mask_words(words)
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])

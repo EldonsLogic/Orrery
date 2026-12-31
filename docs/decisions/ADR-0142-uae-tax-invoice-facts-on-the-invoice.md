@@ -250,3 +250,10 @@ Partner side: coordinator's choice under the partner's overnight delegation (202
 
 ## Supersedes
 none. It narrows ADR-0125 item 5 ("Nothing is assumed": code may now suggest an answer on the draft; see point 1) and settles the open points of ADR-0125 and of uae-tax-invoice.md for CMP-046. ADR-0125 otherwise stays in force.
+
+## Addendum 2026-12-31 (point 1: an answer is cleared when the facts it rests on change)
+Proposed with its pull request under CMP-046; the accepted text above is unchanged. Partner side: chosen by the partner, 2026-12-31. Eldon's side: waits for the review of that pull request (Tier 3, ADR-0031, RULES 42).
+- **The rule.** An answer is cleared when the facts it rests on change, and is then asked at posting: posting refuses it while it is blank.
+- **The facts.** Buyer registration rests on the customer, the TRN on the invoice and the billing address; reverse charge on the customer, the billing and the delivery address, and the buyer's answer; Implementing State on the customer and both addresses. An address counts as changed when another address record is chosen.
+- **Only stricter.** Our check found no invoice refused at posting before that posts now.
+- Tests: `test_cmp_046_invoice_facts`, `test_an_answer_is_cleared_when_the_facts_it_rests_on_change`, `test_an_answer_is_kept_while_its_facts_stand`, `test_a_cleared_answer_is_refused_at_posting`.

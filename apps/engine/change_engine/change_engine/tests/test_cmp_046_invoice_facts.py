@@ -44,6 +44,7 @@ class _Engine:
         self.rows = {("Company", k): v for k, v in (companies or {"Gulf LLC": "United Arab Emirates",
                                                                  "Riyadh Co": "Saudi Arabia"}).items()}
         self.rows.update({("Address", k): v for k, v in (addresses or {"Dubai office": "United Arab Emirates",
+                                                                     "Abu Dhabi office": "United Arab Emirates",
                                                                      "Paris office": "France",
                                                                      "Riyadh office": "Saudi Arabia",
                                                                      "No country office": None}).items()})
@@ -112,6 +113,11 @@ def _stored(doc):
 # Every fact answered by a person, as at posting.
 ANSWERED = {SUPPLY: "2026-12-20", REG: "Yes", RC: "No", RBB: "No", AGENT: "No", IS: "No", PM: "No"}
 LATE = DOCUMENT_LABELS["uae_invoice_late_after_supply"][1]
+
+
+def ANSWERED_BUT(field):
+    """Every fact answered as at posting, except ``field``, which keeps the value it has."""
+    return {k: v for k, v in ANSWERED.items() if k != field}
 
 
 class TestDefaults(unittest.TestCase):
@@ -332,6 +338,75 @@ class TestDefaults(unittest.TestCase):
                           **{**_stored(first), SOURCE: "c-c", "company": "Riyadh Co", RBB: "Yes"})
         self._fill(broken)
         self.assertEqual(getattr(broken, SOURCE), "c-c")
+
+    def test_an_answer_is_cleared_when_the_facts_it_rests_on_change(self):
+        # Registration rests on the customer, the TRN and the billing address; Implementing State on the customer and
+        # both addresses; reverse charge also on the buyer's answer. A cleared answer is asked at posting.
+        first = self._fill(_Invoice())
+        self.assertEqual((getattr(first, REG), getattr(first, IS), getattr(first, SOURCE)), ("Yes", "No", "c-cccc"))
+        for away in ({"company": "Riyadh Co"}, {"is_return": 1}):
+            for facts_changed, cleared in (({"tax_id": "100000000000011"}, (REG,)), ({"customer": "CUST-2"}, (REG, IS)),
+                                           ({"customer_address": "Abu Dhabi office"}, (REG, IS)),
+                                           ({"shipping_address_name": "Abu Dhabi office"}, (IS,)), ({}, ())):
+                with self.subTest(away=away, facts=facts_changed):
+                    answers = {REG: "No", IS: "Yes"}
+                    saved = self._fill(self._saved(first, **away, **answers, **facts_changed))
+                    record = "".join("p" if f in cleared else c for f, c in zip(facts.ANSWER_FIELDS, "c-cccc"))
+                    self.assertEqual(getattr(saved, SOURCE), record)
+                    for field, answer in answers.items():
+                        self.assertEqual(getattr(saved, field), "" if field in cleared else answer)
+        # An answer that is code's own value stays as stored.
+        same = self._fill(self._saved(first, company="Riyadh Co", tax_id="100000000000011"))
+        self.assertEqual((getattr(same, REG), getattr(same, SOURCE)), ("Yes", "c-cccc"))
+        # Reverse charge and the buyer's answer.
+        unregistered = self._fill(self._saved(self._fill(_Invoice(tax_id="")), **{REG: "No"}))
+        self.assertEqual((getattr(unregistered, RC), getattr(unregistered, SOURCE)), ("No", "pccccc"))
+        saved = self._fill(self._saved(unregistered, company="Riyadh Co", **{REG: "", RC: "Yes"}))
+        self.assertEqual((getattr(saved, RC), getattr(saved, SOURCE)), ("", "ppcccc"))
+        # Asked at posting: not suggested again.
+        cleared = self._fill(self._saved(first, is_return=1, tax_id="100000000000011", **{REG: "No"}))
+        draft = self._fill(self._saved(cleared, is_return=0))
+        self.assertEqual((getattr(draft, REG), getattr(draft, SOURCE)), ("", "p-cccc"))
+        with self.assertRaises(_Refused):
+            facts.check_before_posting(self._fill(self._saved(draft, docstatus=1)), frappe_module=self.engine)
+        # Not on a save that is not a draft's.
+        cancelled = self._fill(self._saved(first, docstatus=2, tax_id="", **{REG: "No"}))
+        self.assertEqual((getattr(cancelled, REG), getattr(cancelled, SOURCE)), ("No", "c-cccc"))
+
+    def test_an_answer_is_kept_while_its_facts_stand(self):
+        first = self._fill(_Invoice())
+        saved = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
+        draft = self._fill(self._saved(saved, company="Gulf LLC"))
+        self.assertEqual((getattr(draft, IS), getattr(draft, SOURCE)), ("Yes", "c-cccc"))
+        again = self._fill(self._saved(draft))
+        self.assertEqual(getattr(again, IS), "Yes")
+        for delivery in ("Abu Dhabi office", "Paris office"):
+            with self.subTest(delivery=delivery):
+                moved = self._fill(self._saved(again, shipping_address_name=delivery))
+                self.assertEqual((getattr(moved, IS), getattr(moved, SOURCE)), ("", "c-ccpc"))
+                moved = self._fill(self._saved(moved))
+                self.assertEqual(getattr(moved, IS), "")
+                with self.assertRaises(_Refused):
+                    facts.check_before_posting(self._fill(self._saved(moved, docstatus=1, **ANSWERED_BUT(IS))),
+                                               frappe_module=self.engine)
+        # Registration the same way, with the TRN and the billing address unchanged: kept, and posting refuses it.
+        saved = self._fill(self._saved(first, is_return=1, **{REG: "No"}))
+        draft = self._fill(self._saved(saved, is_return=0, **{SUPPLY: "2026-12-20"}))
+        self.assertEqual((getattr(draft, REG), getattr(draft, SOURCE)), ("No", "cccccc"))
+        with self.assertRaises(_Refused):
+            facts.check_before_posting(self._fill(self._saved(draft, docstatus=1)), frappe_module=self.engine)
+
+    def test_a_cleared_answer_is_refused_at_posting(self):
+        first = self._fill(_Invoice())
+        saved = self._fill(self._saved(first, company="Riyadh Co", **{IS: "Yes"}))
+        posted = self._fill(self._saved(saved, company="Gulf LLC", docstatus=1, **ANSWERED_BUT(IS)))
+        self.assertEqual((getattr(posted, IS), getattr(posted, SOURCE)), ("", "cpccpc"))
+        with self.assertRaises(_Refused):
+            facts.check_before_posting(posted, frappe_module=self.engine)
+        draft = self._fill(self._saved(saved, company="Gulf LLC", **{SUPPLY: "2026-12-20", RC: "No"}))
+        posted = self._fill(self._saved(draft, docstatus=1))
+        self.assertEqual((getattr(posted, IS), getattr(posted, SOURCE)), ("Yes", "cpcccc"))
+        facts.check_before_posting(posted, frappe_module=self.engine)
 
     def test_an_answer_field_not_installed_keeps_the_stored_record(self):  # PR 1193 review Low 4
         first = self._fill(_Invoice())

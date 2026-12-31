@@ -271,6 +271,13 @@ def _apply_defaults(fm: Any, doc: Any, fill: bool = True) -> None:
             source[field] = _PERSON  # given by a person, in any spelling: left for the check
         if source[field] == _PERSON:
             continue
+        if (field in _RESTS_ON and source[field] == _CODE and before is not None
+                and current != _CODE_VALUES[field]):
+            # Not code's own value: kept while the facts it rests on stand; otherwise cleared and asked at posting.
+            if not (new and not _facts_changed(before, doc, field) and (fill or _uae_draft(fm, before))):
+                _set(doc, field, "")
+                source[field] = _PERSON
+            continue
         if fill:
             _set(doc, field, new)
             source[field] = _CODE if new else _NOBODY
@@ -284,6 +291,37 @@ def _before(doc: Any) -> Any:
     return doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
 
 
+# The facts each suggestion that depends on the invoice rests on (``registered_default``, ``flag_defaults``),
+# read as stored (names, not countries); the customer too, as a new customer asks every answer again.
+_RESTS_ON = {
+    BUYER_REGISTERED_FIELD: ("customer", "tax_id", "customer_address"),
+    FLAG_FIELDS["reverse_charge"]: ("customer", "customer_address", "shipping_address_name"),
+    FLAG_FIELDS["implementing_state_supply"]: ("customer", "customer_address", "shipping_address_name"),
+}
+
+
+# The one value code ever writes for each of them; a suggestion is otherwise blank.
+_CODE_VALUES = {BUYER_REGISTERED_FIELD: "Yes", FLAG_FIELDS["reverse_charge"]: "No",
+                FLAG_FIELDS["implementing_state_supply"]: "No"}
+
+
+def _facts_changed(before: Any, doc: Any, field: str) -> bool:
+    """True when a fact ``field``'s suggestion rests on differs between the stored invoice and this save; for
+    reverse charge also the buyer's answer. False for an answer whose suggestion rests on no fact."""
+    if field not in _RESTS_ON:
+        return False
+    if field == FLAG_FIELDS["reverse_charge"] and _answer(before, BUYER_REGISTERED_FIELD) != _answer(
+            doc, BUYER_REGISTERED_FIELD):
+        return True
+    return any(_raw(before, fact) != _raw(doc, fact) for fact in _RESTS_ON[field])
+
+
+def _uae_draft(fm: Any, doc: Any) -> bool:
+    """The stored invoice was a UAE company's draft that is not a note, so its answers were shown as such."""
+    return ((_get_attr_or_key(doc, "docstatus") or 0) == 0 and not _is_note(doc)
+            and _is_uae_company(fm, _get_attr_or_key(doc, "company")))
+
+
 # The answers whose suggestion is always ``No`` whatever the invoice says (``flag_defaults``).
 _ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_FIELDS["profit_margin_scheme"])
 
@@ -291,8 +329,9 @@ _ALWAYS_NO = (FLAG_FIELDS["raised_by_buyer"], FLAG_FIELDS["agent_supply"], FLAG_
 def _keep_stored_source(doc: Any) -> None:
     """Every save that skips the defaults stores the record it found, never the one it carries; also
     while another field is not installed yet (#1160 review M1). For the answers in ``_ALWAYS_NO`` it also keeps
-    a person's change, by the rule of ``_apply_defaults``. A record that cannot be read (``_sources``) and an
-    answer field not installed stay as stored."""
+    a person's change, by the rule of ``_apply_defaults``. On a draft, an answer is cleared when the facts it
+    rests on change (``_RESTS_ON``), and is then asked at posting. A record that cannot be read (``_sources``)
+    and an answer field not installed stay as stored."""
     if not _has_field(doc, SOURCE_FIELD):
         return
     before = _before(doc)
@@ -301,8 +340,15 @@ def _keep_stored_source(doc: Any) -> None:
         source = _sources(before)
         changed = [field for field in _ALWAYS_NO if source[field] == _CODE and _has_field(doc, field)
                    and _raw(doc, field) != _raw(before, field)]
+        source.update(dict.fromkeys(changed, _PERSON))
+        draft = (_get_attr_or_key(doc, "docstatus") or 0) == 0
+        for field in _RESTS_ON:  # the buyer's answer first: the reverse-charge facts include it
+            if (draft and source[field] == _CODE and _has_field(doc, field)
+                    and _raw(doc, field) != _CODE_VALUES[field] and _facts_changed(before, doc, field)):
+                _set(doc, field, "")
+                source[field] = _PERSON
+                changed.append(field)
         if changed:
-            source.update(dict.fromkeys(changed, _PERSON))
             raw = "".join(source[field] for field in ANSWER_FIELDS)
     _set(doc, SOURCE_FIELD, raw)
 

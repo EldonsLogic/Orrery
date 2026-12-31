@@ -8,7 +8,7 @@ which a person can change on any invoice, so the setting is the fraction, not th
 own minor unit leaves an exact total as it is.
 
 What the founders answered is exact totals at company set-up in the four countries (ADR-0188). This patch does more,
-and each extra is a proposal, asked of both founders in issue 950, comment 8234330179, not answered: it also runs once
+and both founders said yes to each extra (issue 950, comment 8234330179, card 1): it also runs once
 on each existing site at its next migration; the record is site-wide, so quotes, orders and purchase documents follow
 it too; and KWD, BHD and OMR get 0.001. The minor units are ``CURRENCY_PLACES``, the list our pages print and check;
 a currency of 0 places and any currency outside it are left as they are. A fraction already set (for example by a

@@ -64,9 +64,20 @@ report's list of left-out journals, and the reversal, which keeps the journal's 
 ## The partner's word, and the join with main
 Cross-lane: approved by partner (issue #950, comment 8258661285, 2026-12-31)
 
-It covers exactly one line, `AWAITING_CONTRACT` in `test_erp_025_act_as_hook.py`: "yes to the one line in
-`test_erp_025_act_as_hook.py`, in your change". Nothing else in the partner's lane changes here.
+It covers exactly one line, `AWAITING_CONTRACT` in `test_erp_025_act_as_hook.py`. The partner typed "A for all cards as
+recommended"; this line was one of those cards, and the comment words its recommended option as a yes to the one line in
+our change. Nothing else in the partner's lane changes here.
 - Joined with `main` once. Two conflicts, both sides kept: `contracts/README.md` (report routes 0.3.2 from `main`,
   document routes 0.3.0 from here) and `docs/decisions/INDEX.md` (ADR-0194 and ADR-0195).
 - The same comment keeps the finance-book refusal as built. ADR-0195 said that no founder was asked about it; that
   sentence now gives the partner's answer.
+
+## The two reads of #1235
+Eldon's side: Claude Sonnet 5.6, approve, no findings. The partner's side: Claude Sonnet 5.5, approve, six Lows (review
+6576232362). Low 1 is about the partner's test file and stays with them. Lows 2 to 6 are closed in the text:
+- 2: the company load and a refused ledger count are named with their answer in the order of the refusals.
+- 3: what the 250 counts, exchange journals included.
+- 4: a host is counted by hostname and by the processors one instance sees, as the hosting runbook says.
+- 5: the pattern stays, because it is the engine's own (`act_as_hook.py`); one sentence says that a first character 8 to
+  Z ends in the 404.
+- 6: ADR-0195 names what breaks against 0.2.0, and that a bad request is refused before the permission checks.

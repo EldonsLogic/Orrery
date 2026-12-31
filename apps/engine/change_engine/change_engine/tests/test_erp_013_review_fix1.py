@@ -58,7 +58,7 @@ def test_a_link_in_nfc_finds_a_name_master_stored_in_nfd(backend):
                     {"account_number": "3000", "account_type": "Other"}],
         "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                          {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-        "AR": [{"customer": nfc, "amount": "5.00"}],
+        "AR": [{"customer": nfc, "amount": "5.00", "due_date": "2026-03-31"}],
     }, batch_id="o1")
     assert apply(importer, source)["status"] == "applied"
 
@@ -298,7 +298,7 @@ def test_a_twin_in_the_batch_names_the_list_and_both_rows_even_with_balances(bac
                     {"account_number": "3000", "account_type": "Other"}],
         "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                          {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-        "AR": [{"customer": "C1", "amount": "5.00"}],
+        "AR": [{"customer": "C1", "amount": "5.00", "due_date": "2026-03-31"}],
     })
     error = _refusal(backend, source)
     assert error["duplicate"] == {"list": "Customer", "rows": [1, 3]}
@@ -328,7 +328,7 @@ def test_balance_rows_twice_for_one_account_or_party_name_both_rows(backend):
           {"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"}]
     twice = batch({"Account": accounts, "TrialBalance": tb + [dict(tb[0], credit="0")]}, batch_id="tb")
     assert _refusal(backend, twice)["duplicate"] == {"list": "TrialBalance", "rows": [1, 3]}
-    ar = [{"customer": "C1", "amount": "2.00"}, {"customer": "C1", "amount": "3.00"}]
+    ar = [{"customer": "C1", "amount": "2.00", "due_date": "2026-03-31"}, {"customer": "C1", "amount": "3.00", "due_date": "2026-03-31"}]
     lines = batch({"Customer": [{"customer_code": "C1"}], "Account": accounts, "TrialBalance": tb, "AR": ar},
                   batch_id="ar")
     assert _refusal(backend, lines)["duplicate"] == {"list": "AR", "rows": [1, 2]}
@@ -341,7 +341,7 @@ def test_a_name_with_a_compatibility_sign_needs_a_code_before_a_balance_can_poin
                     {"account_number": "3000", "account_type": "Other"}],
         "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                          {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-        "AR": [{"customer": "Acme\u2122", "amount": "5.00"}],
+        "AR": [{"customer": "Acme\u2122", "amount": "5.00", "due_date": "2026-03-31"}],
     })
     refuses(OpeningImporter(backend), source, "IMP-SCHEMA")
 

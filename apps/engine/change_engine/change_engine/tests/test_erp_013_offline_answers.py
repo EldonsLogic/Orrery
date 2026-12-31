@@ -10,6 +10,12 @@ from change_engine.importer.validation import business_key, derived_rate
 from change_engine.tests.test_erp_013_opening_importer import apply, backend, batch, refuses  # noqa: F401
 
 
+def session_body(source):
+    """Point 10: a raw body never names the tenant, company or person; the entry takes them from the session."""
+    return json.dumps({k: v for k, v in source.items() if k not in ("tenant_id", "company")},
+                      ensure_ascii=False).encode()
+
+
 def stock_batch(qty="3", amount="100.00", **changes):
     datasets = {
         "Account": [{"account_number": "1300", "account_type": "Stock"},
@@ -110,7 +116,7 @@ def test_link_must_spell_the_code_exactly(backend):
                     {"account_number": "3000", "account_type": "Other"}],
         "TrialBalance": [{"account": "1100", "account_type": "Receivable", "debit": "5.00", "credit": "0"},
                          {"account": "3000", "account_type": "Other", "debit": "0", "credit": "5.00"}],
-        "AR": [{"customer": "c1", "amount": "5.00"}],
+        "AR": [{"customer": "c1", "amount": "5.00", "due_date": "2026-03-31"}],
     }, batch_id="o1")
     refuses(importer, source, "IMP-REFERENCE")
     source["datasets"]["AR"][0]["customer"] = "C1"
@@ -163,7 +169,7 @@ def test_entry_hands_the_importer_an_exact_dict(backend):
             seen.append(type(source))
             return super().preview(source)
 
-    result = call(Spy(backend), "preview", json.dumps(batch()).encode("utf-8"))
+    result = call(Spy(backend), "preview", session_body(batch()))
     assert result["ok"], result
     assert seen == [dict]
 
@@ -192,7 +198,7 @@ def test_entry_caps_the_body_before_parsing():
 
 
 def test_entry_json_floats_stay_refused(backend):
-    body = json.dumps(batch()).replace('"0.1"', "0.1", 1)
+    body = session_body(batch()).decode().replace('"0.1"', "0.1", 1)
     result = call(OpeningImporter(backend), "validate", body)
     assert [e["code"] for e in result["errors"]] == ["IMP-NUMBER"]
 

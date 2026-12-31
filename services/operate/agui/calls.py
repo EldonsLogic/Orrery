@@ -41,23 +41,27 @@ class _Call:
 
 
 class _Worker(threading.Thread):
-    """A daemon, unlike the threads of `ThreadPoolExecutor`: a stuck call must not keep the process from stopping."""
+    """A daemon, unlike the threads of `ThreadPoolExecutor`: a stuck call must not keep the process from stopping.
+    It knows its pool only while it has a call, so a pool that nobody holds any more goes, and its idle threads end."""
 
-    def __init__(self, owner):
+    def __init__(self):
         super().__init__(name="agui-call", daemon=True)
-        self._owner, self.calls = owner, queue.SimpleQueue()
+        self.calls = queue.SimpleQueue()  # (pool, call), or None: the pool is gone
         self.start()
 
     def run(self):
         stays = True
         while stays:
-            call = self.calls.get()
+            given = self.calls.get()
+            if given is None:
+                return
+            pool, call = given
             try:
                 call.value = call.context.run(call.fn, *call.args)
             except BaseException as exc:
                 call.error = exc
-            stays = self._owner._finished(self, call)
-            del call  # an idle worker holds on to nobody's answer
+            stays = pool._finished(self, call)
+            del given, pool, call  # an idle worker holds on to nobody's answer and to no pool
 
 
 class BoundedCalls:
@@ -73,6 +77,10 @@ class BoundedCalls:
         self._idle: list = []
         self._change = threading.Condition()
 
+    def __del__(self):  # takes no lock: it can run on any thread, at any moment
+        for worker in self._idle:
+            worker.calls.put(None)
+
     def run(self, key, seconds: float, fn, *args):
         """`fn(*args)`: its answer, its error, or `CallRefused`, all within `seconds`. `key`: (tenant, kind)."""
         end, call = time.monotonic() + seconds, _Call(key, fn, args)
@@ -82,9 +90,9 @@ class BoundedCalls:
                 if left <= 0:
                     raise CallRefused("no place in time")
                 self._change.wait(left)
-            worker = self._idle.pop() if self._idle else _Worker(self)
+            worker = self._idle.pop() if self._idle else _Worker()
             self._open[key] += 1
-        worker.calls.put(call)
+        worker.calls.put((self, call))
         if not call.done.wait(max(0.0, end - time.monotonic())):
             with self._change:
                 if not call.done.is_set():

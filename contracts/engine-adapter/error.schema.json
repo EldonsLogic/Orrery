@@ -14,7 +14,7 @@
         "permission_denied", "approval_missing", "tenant_not_found", "site_not_ready", "site_exists_different_target",
         "artifact_integrity_failed", "artifact_not_found", "component_not_eligible", "blueprint_mismatch", "base_revision_mismatch",
         "plan_rejected", "plan_token_invalid", "concurrent_change", "idempotency_conflict", "recovery_required",
-        "postcondition_failed", "rollback_not_possible", "stale_sync_version", "unknown_role",
+        "postcondition_failed", "rollback_not_possible", "stale_sync_version", "unknown_role", "scope_conflict",
         "limit_exceeded", "timeout", "engine_unavailable", "internal_error"
       ]
     },
@@ -29,16 +29,28 @@
         "pointer": { "type": "string", "maxLength": 512, "pattern": "^(/[^/]*)*$" },
         "postConditionId": { "type": "string", "pattern": "^pc_[0-9]{3,4}$" },
         "reasonCode": { "type": "string", "pattern": "^[a-z_]{3,48}$", "description": "One of the plan reason codes (engine-adapter.md section 5.4)." },
-        "fields": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 256, "pattern": "^(/[^/]*)*$" }, "description": "Request pointers that failed validation." },
+        "fields": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 256, "pattern": "^(/[^/]*)*$" }, "description": "Request pointers that failed validation; for rollback_not_possible with reasonCode undo_incomplete, the site pointers the stored inverse would leave (engine-adapter.md 5.7, since 0.4.3)." },
         "limit": { "type": "string", "pattern": "^[a-z_]{3,48}$" },
         "allowed": { "type": "integer", "minimum": 0 },
         "actual": { "type": "integer", "minimum": 0 },
-        "supported": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 64 } }
+        "supported": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 64 } },
+        "conflicts": {
+          "type": "array", "minItems": 1, "maxItems": 1000,
+          "description": "Only with scope_conflict (engine-adapter.md 5.9): every member of the call whose roles give different ranges on an entity, by memberRef, and those entities, the first 100 by id. Of entities that share one engine record, each one that a role of the member has a permission on. Opaque references and Blueprint ids only.",
+          "items": {
+            "type": "object", "required": ["memberRef", "entities"], "additionalProperties": false,
+            "properties": {
+              "memberRef": { "type": "string", "pattern": "^m_[A-Za-z0-9]{8,64}$" },
+              "entities": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" } }
+            }
+          }
+        }
       }
     }
   },
   "allOf": [
+    { "if": { "properties": { "code": { "const": "scope_conflict" } } }, "then": { "required": ["details"], "properties": { "details": { "required": ["conflicts"] } } }, "else": { "properties": { "details": { "not": { "required": ["conflicts"] } } } } },
     { "if": { "properties": { "code": { "enum": ["concurrent_change", "timeout", "engine_unavailable"] } } }, "then": { "properties": { "retryable": { "const": true } } } },
-    { "if": { "properties": { "code": { "enum": ["invalid_request", "unsupported_contract_version", "unsupported_engine_target", "unsupported_step_kind", "permission_denied", "approval_missing", "artifact_integrity_failed", "component_not_eligible", "blueprint_mismatch", "plan_rejected", "idempotency_conflict", "recovery_required", "rollback_not_possible", "stale_sync_version", "unknown_role", "limit_exceeded", "site_exists_different_target"] } } }, "then": { "properties": { "retryable": { "const": false } } } }
+    { "if": { "properties": { "code": { "enum": ["invalid_request", "unsupported_contract_version", "unsupported_engine_target", "unsupported_step_kind", "permission_denied", "approval_missing", "artifact_integrity_failed", "component_not_eligible", "blueprint_mismatch", "plan_rejected", "idempotency_conflict", "recovery_required", "rollback_not_possible", "stale_sync_version", "unknown_role", "scope_conflict", "limit_exceeded", "site_exists_different_target"] } } }, "then": { "properties": { "retryable": { "const": false } } } }
   ]
 }

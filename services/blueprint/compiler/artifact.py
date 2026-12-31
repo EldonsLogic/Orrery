@@ -1,4 +1,4 @@
-"""Assemble, seal and check the compiled artifact (contracts/compiled-artifact.schema.json 0.4.0, engine-adapter.md 9)."""
+"""Assemble, seal and check the compiled artifact (contracts/compiled-artifact.schema.json 0.5.0, engine-adapter.md 9)."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from . import modules
 from ._deps import CONTRACTS, accepted, canonical, manifest_digest
 from .result import Issue, ptr
 
@@ -16,6 +17,7 @@ ARTIFACT_SCHEMA = "0.1.0"  # pre-binding (ADR-0106): sandbox artifacts for an ad
 DERIVED_SCHEMA = "0.2.0"  # pre-binding with a derived reorder step (ADR-0072)
 BOUND_SCHEMA = "0.3.0"  # ADR-0106: components carry certificationLevel and manifestDigest; derived reorders allowed
 BACKWARD_SCHEMA = "0.4.0"  # ADR-0115 (Proposed): 0.3.0 plus backward-only step references, create then link
+MODULE_SCHEMA = "0.5.0"  # ADR-0187 (Proposed): 0.4.0 plus module steps, only for a diff at or below /modules
 COMPILER = {"name": "bpl-compiler", "version": "0.1.0"}
 ALGORITHM = "sha256-canonical-json-v1"
 MEMBERSHIP_KINDS = {"field.add", "option.add", "field.quarantine", "option.quarantine"}  # what a derived reorder follows
@@ -58,11 +60,12 @@ def component_entries(resolved: dict[str, dict], bound: bool) -> list[dict]:
 
 def assemble(*, blueprint_ref: dict, engine_target: dict, components: list[dict], steps: list[dict],
              skipped: list[dict], post_conditions: list[dict], risk: dict, kind: str = "forward",
-             inverse: dict | None = None, bound: bool = False, backward: bool = False) -> dict:
+             inverse: dict | None = None, bound: bool = False, backward: bool = False, with_modules: bool = False) -> dict:
     """The sealed artifact. An embedded `inverse` must already be sealed: it is hashed as it stands (9.1). `bound`:
     schema 0.3.0, `components` built with component_entries(..., bound=True) (ADR-0106)."""
     derived = any("derivedFrom" in s for s in steps)
-    schema = BACKWARD_SCHEMA if backward else BOUND_SCHEMA if bound else DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
+    schema = MODULE_SCHEMA if with_modules else BACKWARD_SCHEMA if backward else BOUND_SCHEMA if bound else \
+        DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
     art = {"artifactSchema": schema, "artifactId": "", "kind": kind, "compiler": dict(COMPILER),
            "blueprint": blueprint_ref, "engineTarget": engine_target, "components": components, "steps": steps,
            "skippedOps": skipped, "postConditions": post_conditions, "risk": risk, "inverse": inverse, "integrity": {}}
@@ -94,6 +97,8 @@ def check(artifact: dict) -> list[Issue]:
     """Schema plus the x-validator-rules this side can check. Any issue refuses the compile (fail closed)."""
     issues = [Issue("CMP-ART-004", ptr(*e.absolute_path), f"artifact schema: {e.validator} failed")
               for e in accepted.errors(accepted.ARTIFACT, artifact, _validator().iter_errors)]
+    if not issues:  # else the shape of a module step is not known
+        issues += modules.check(artifact)
     size = len(canonical(artifact))
     for name, actual, allowed in (("bytes", size, MAX_BYTES), ("steps", len(artifact["steps"]), MAX_STEPS),
                                   ("postConditions", len(artifact["postConditions"]), MAX_POST_CONDITIONS),

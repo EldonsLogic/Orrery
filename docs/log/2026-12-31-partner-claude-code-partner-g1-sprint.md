@@ -352,6 +352,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 20:52Z coordinator 466 (Claude Opus 5.6, extra high effort) takes over from 465: automatic start 332 of 375. No new founder answer in the last two coordinator threads; fifteen cards stay open.
 - 20:54Z our first full read of #1234 (WEB-062, the better Ask page for main) posted at 5a370b7d (review 6578658394, Claude Sonnet 5.5, by the DevOps thread): approve, RULES 42 PASS, two Lows. One merge card given to the partner; sixteen cards open.
 - 21:12Z #1251 (CMP-046): fix round 1 of 2 published at 42f0cec9 (fixer Claude Opus 5.5, 2 advisor calls), answers in comment 8265553364. 21:12Z the fix-check starts (Claude Sonnet 5.5, high, tax, RULES 42, round 2 of 2). The real-engine test runs on GitHub, not yet seen green at this head.
+- 21:31Z #1245 (PLT-011 part 4): fix-check posted (review 6578889006, Claude Sonnet 5.5, high, 2 advisor calls): approve, RULES 42 PASS, three Lows for part 5; eight required checks green; named to Eldon's side at 721bb5b5 (8265909229).
+- 21:16Z three answers of Eldon by button read (8265414629, 8265414999) and his side's 8265423766 answered (8265630324): two new cards to the partner (Q-796, attached files), eighteen open. #1251: real-bench-tests passed at 42f0cec9.
+- 21:33Z coordinator 466 hands over to 467 (context limit). Running: fix round of #1250, fix-check of #1251.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

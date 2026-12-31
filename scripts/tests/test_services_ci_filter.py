@@ -1,4 +1,5 @@
 """Execute the real INF-003 workflow filter with controlled Git failures/diffs."""
+import json
 import os
 import re
 from pathlib import Path
@@ -16,6 +17,35 @@ def filter_script():
     workflow = (ROOT / '.github/workflows/tests.yml').read_text()
     block = workflow.split('        run: |\n', 1)[1].split('\n      # ---', 1)[0]
     return '\n'.join(line[10:] for line in block.splitlines())
+
+
+# Not parts of python-tests: the check itself, a required check of its own, and the staging job that is switched off.
+OUTSIDE = {'python-tests', 'erp-026-mariadb', 'deploy-staging'}
+
+
+def jobs():
+    """Each job of the workflow by its key, as text (no YAML package in CI)."""
+    text = (ROOT / '.github/workflows/tests.yml').read_text(encoding='utf-8').split('\njobs:\n', 1)[1]
+    found = re.split(r'(?m)^  ([\w-]+):\n', text)
+    return dict(zip(found[1::2], found[2::2], strict=True))
+
+
+def head(job):
+    """What a job says about itself, before its steps."""
+    return dict(line.strip().split(': ', 1) for line in job.split('\n    steps:\n', 1)[0].splitlines() if re.match(r' {4}[\w-]+: ', line))
+
+
+def run_step(job, name, **env):
+    """Run the shell of one step as it stands in the workflow, and give its exit code and what it handed on."""
+    step = re.split(r'(?m)^      - ', job.split(f'      - name: {name}\n', 1)[1])[0]
+    lines = re.match(r'(?: {10}.*\n|\n)+', step.split('        run: |\n', 1)[1])[0].splitlines()
+    with tempfile.TemporaryDirectory() as temp:
+        output = Path(temp, 'output')
+        output.touch()
+        # GitHub's own call for a step without "shell:"
+        result = subprocess.run(['bash', '-e', '-c', '\n'.join(line[10:] for line in lines)], text=True, capture_output=True,
+                                env={**os.environ, **env, 'GITHUB_OUTPUT': str(output)})
+        return result.returncode, output.read_text()
 
 
 class ServiceFilterTests(unittest.TestCase):
@@ -168,10 +198,56 @@ class ServiceFilterTests(unittest.TestCase):
         return workflow.split('\n  pull_request:', 1)[1].split('\njobs:')[0].split('\n  push:\n', 1)
 
     def test_every_pull_request_gets_a_result(self):
-        """INF-006: a required check that a filter, a condition or a skipped job hides would block the merge for ever."""
+        """INF-006: a filter would leave the required check waiting for ever, and GitHub reports a skipped job as passed.
+        So python-tests runs whatever happened before it, and nothing else may carry its name."""
         self.assertEqual(self.triggers()[0].strip(), '')
-        job = (ROOT / '.github/workflows/tests.yml').read_text().split('\n  python-tests:\n', 1)[1].split('\n    steps:\n')[0]
-        self.assertNotRegex(job, r'(?m)^    (if|needs|continue-on-error):')
+        found = jobs()
+        self.assertEqual(head(found['python-tests'])['if'], '${{ always() }}')
+        self.assertRegex(found['python-tests'], r'(?m)^        if: \$\{\{ always\(\) \}\}$')  # its one step as well
+        self.assertEqual(found['python-tests'].count('      - '), 1)
+        self.assertEqual([key for key, job in found.items() if head(job)['name'] == 'python-tests'], ['python-tests'])
+
+    def test_the_required_check_waits_for_every_part(self):
+        """INF-006: a part that is not named there could fail, or never run, behind a green check."""
+        found = jobs()
+        parts = set(found) - OUTSIDE - {'pick-suites'}
+        self.assertGreaterEqual(len(parts), 2)
+        self.assertEqual(head(found['python-tests'])['needs'], f"[{', '.join(k for k in found if k not in OUTSIDE)}]")
+        self.assertNotIn('needs', head(found['pick-suites']))
+        for key in parts:
+            self.assertEqual(head(found[key])['needs'], 'pick-suites', key)
+        for key in parts | {'pick-suites'}:
+            self.assertNotIn('if', head(found[key]), key)
+        self.assertNotIn('continue-on-error', ''.join(found.values()))
+
+    def test_the_required_check_passes_only_when_every_part_has_passed(self):
+        job, passed = jobs()['python-tests'], {'result': 'success', 'outputs': {}}
+        def code(**parts):
+            return run_step(job, 'Every part has passed', PARTS=json.dumps(parts))[0]
+        self.assertEqual(code(a=passed, b=passed), 0)
+        for result in ('failure', 'cancelled', 'skipped', '', None):
+            with self.subTest(result=result):
+                self.assertNotEqual(code(a=passed, b={'result': result, 'outputs': {}}, c=passed), 0)
+        self.assertNotEqual(code(), 0)
+        self.assertNotEqual(run_step(job, 'Every part has passed', PARTS='')[0], 0)
+
+    def test_every_part_takes_over_the_whole_choice_or_fails(self):
+        """INF-006: a suite whose choice got lost on the way would be left out of a part that still passes."""
+        found, choice = jobs(), dict.fromkeys(KEYS, 'false') | {'studio': 'true'}
+        self.assertIn('\n    outputs:\n      suites: ${{ toJSON(steps.filter.outputs) }}\n    steps:\n', '\n' + found['pick-suites'])
+        used = set()
+        for key in set(found) - OUTSIDE - {'pick-suites'}:
+            with self.subTest(part=key):
+                name = 'Take over the choice of suites (fail-closed)'
+                before, step = found[key].split(f'      - name: {name}\n')
+                self.assertTrue(step.startswith('        id: filter\n        env:\n          SUITES: ${{ needs.pick-suites.outputs.suites }}\n'))
+                self.assertNotIn('steps.filter', before)
+                code, handed_on = run_step(found[key], name, SUITES=json.dumps(choice))
+                self.assertEqual((code, dict(line.split('=', 1) for line in handed_on.splitlines())), (0, choice))
+                for lost in ('', '{}', 'null', json.dumps(choice | {'studio': ''}), json.dumps(choice | {'studio': None})):
+                    self.assertNotEqual(run_step(found[key], name, SUITES=lost)[0], 0, lost)
+                used |= set(re.findall(r'steps\.filter\.outputs\.(\w+)', step))
+        self.assertEqual(used, KEYS)
 
     def test_the_limit_store_check_can_be_required(self):
         """SEC-009: a path filter leaves a required check waiting for ever, and GitHub reports a skipped job as passed.

@@ -74,6 +74,244 @@ ARTIFACT_INPUT_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artif
 # Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
 # allowed for no class and a class not listed here allows nothing.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+# Contract 4.4 (ERP-046): on a production site every component a step adds, enables, configures or binds stands in its
+# part's list. The kinds whose params can name one (Blueprint `componentId`: a component entry, an entity's bindings,
+# compliance.eInvoicing.componentId, a module's component and its invoicing component); removals put none to work;
+# every other kind names none. A test walks both schemas against these three sets.
+COMPONENT_NAMING_KINDS = frozenset({"component.enable", "component.configure", "binding.add", "binding.set_property",
+                                    "entity.add", "entity.set_property", "settings.set", "module.enable",
+                                    "module.configure"})
+COMPONENT_REMOVAL_KINDS = frozenset({"component.disable", "binding.disable", "entity.quarantine", "module.disable"})
+COMPONENT_FREE_KINDS = frozenset({
+    "location.upsert", "location.disable", "field.add", "field.set_property", "field.reorder", "field.quarantine",
+    "option.add", "option.reorder", "option.quarantine", "relation.add", "relation.set_property", "relation.quarantine",
+    "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "approval.upsert", "approval.disable",
+    "report.upsert", "report.disable"})
+_E_INVOICING_COMPONENT = ("compliance", "eInvoicing", "componentId")
+
+
+_NOTHING = object()  # a step that puts no new value in the record
+_KEY, _ANY = "\0key", "\0any"  # a list element keyed by the component it names, or by its own id
+# Where the site's record holds a component id (Blueprint `componentId`), with the field a value there must carry.
+_COMPONENT_PLACES = (("components", _KEY, "id"), ("entities", _ANY, "components", _KEY, "component"),
+                     ("settings", "compliance", "eInvoicing", "componentId"))
+_REQUIRED_ENDS = frozenset({"id", "component"})
+_CONFIGURABLE = frozenset({"versionRange", "parameters", "provenance"})  # Blueprint componentUse, never its id
+
+
+def _write_form(kind: str) -> str:
+    """How the step runner (`_exec`) writes a step of `kind` into the site's record (contract 5.6): `settings` and
+    `property` put `params.after` at `params.property` below the node, `definition` puts `params.definition` at the
+    node, `remove` takes the node out, `order` reorders it. Shared by `_exec` and the component check."""
+    if kind == "settings.set":
+        return "settings"
+    if kind.endswith((".set_property", ".configure")):
+        return "property"
+    if kind.endswith(".reorder"):
+        return "order"
+    if kind.endswith((".quarantine", ".disable")):
+        return "remove"
+    return "definition"
+
+
+def _write_node(kind: str, segs: list[str]) -> list[str]:
+    """The record node a step writes: the settings document named by the pointer's first segment for `settings.set`,
+    the node at the pointer for every other kind. Shared by `_exec` and the component check."""
+    return ["settings", segs[0]] if kind == "settings.set" else segs
+
+
+def _step_write(step: dict[str, Any]) -> tuple[str, list[str], Any]:
+    """(form, record path, value) of what `step` writes, read as `_exec` writes it; the value is `_NOTHING` when the
+    step puts none. Raises on a shape the step runner cannot write (a property that is not a pointer)."""
+    kind, params = step["kind"], step["params"]
+    form, node = _write_form(kind), _write_node(kind, _segs(step["pointer"]))
+    if form in ("settings", "property"):
+        prop = params["property"]
+        if not isinstance(prop, str) or not prop.startswith("/"):
+            raise ValueError("property")
+        return form, node + _segs(prop), params["after"] if "after" in params else _NOTHING
+    return form, node, params["definition"] if form == "definition" else _NOTHING
+
+
+def _refs_below(prefix: tuple, value: Any, rest: tuple, element: bool, required: bool) -> dict | None:
+    if element and not isinstance(value, dict):
+        return None  # a list element is an object
+    if not rest:
+        if isinstance(value, str) and value:
+            return {prefix: value}
+        return {} if value is None and not required else None
+    if value is None:
+        return {}
+    head, nxt = rest[0], rest[1:]
+    if head in (_KEY, _ANY):
+        if not isinstance(value, list):
+            return None
+        out: dict = {}
+        for i, item in enumerate(value):
+            field = nxt[0] if head == _KEY else "id"
+            if field != "id" and isinstance(item, dict) and ("id" in item or "order" in item):
+                return None  # a binding is keyed by its component alone, never by a key the step runner matches
+            key = item.get(field) if isinstance(item, dict) else None
+            # an element without its key gets its index, which no pointer segment (always text) equals
+            found = _refs_below(prefix + (key if isinstance(key, str) else i,), item, nxt, True, required)
+            if found is None:
+                return None
+            out.update(found)
+        return out
+    if not isinstance(value, dict):
+        return None
+    if head not in value:
+        return None if not nxt and required else {}
+    return _refs_below(prefix + (head,), value[head], nxt, False, required)
+
+
+def _refs_at(path: list[str], value: Any) -> dict | None:
+    """The component references (record path to id) that `value`, put at record `path`, places in the site's record;
+    None when a place that holds a component id cannot be read there."""
+    out: dict = {}
+    for place in _COMPONENT_PLACES:
+        n = min(len(path), len(place))
+        if any(p not in (_KEY, _ANY) and p != seg for p, seg in zip(place[:n], path[:n])):
+            continue
+        if len(path) > len(place):
+            return None  # below a component id
+        element = bool(path) and place[len(path) - 1] in (_KEY, _ANY)
+        found = _refs_below(tuple(path), value, place[len(path):], element, place[-1] in _REQUIRED_ENDS)
+        if found is None:
+            return None
+        out.update(found)
+    return out
+
+
+def _through_a_list(start: int, path: list[str]) -> bool:
+    """True when the property part of `path` (from `start`) runs through a list of components, entities or bindings:
+    the step runner sets a property through objects only."""
+    for place in _COMPONENT_PLACES:
+        for i in range(start, min(len(path), len(place))):
+            if place[i] in (_KEY, _ANY) and all(p in (_KEY, _ANY) or p == seg for p, seg in zip(place[:i], path[:i])):
+                return True
+    return False
+
+
+def _element_places(path: list[str]) -> list[tuple]:
+    """The component places in which `path` ends at one list element (a component, an entity or a binding)."""
+    n = len(path)
+    return [place for place in _COMPONENT_PLACES if 0 < n < len(place) and place[n - 1] in (_KEY, _ANY) and all(
+        p in (_KEY, _ANY) or p == seg for p, seg in zip(place[:n], path))]
+
+
+def _keyed_as_pointed(path: list[str], value: Any) -> bool:
+    """A definition put at a list element of a component place carries the key its pointer names (the field the
+    record is keyed by there), so the element the step runner writes is the one the check reads."""
+    for place in _element_places(path):
+        field = place[len(path)] if place[len(path) - 1] == _KEY else "id"
+        if not isinstance(value, dict) or value.get(field) != path[-1]:
+            return False
+    return True
+
+
+def _touches_components(segs: list[str]) -> bool:
+    return segs[:1] in (["components"], ["settings"]) or (segs[:1] == ["entities"] and segs[2:3] == ["components"])
+
+
+def _module_components(kind: str, params: dict[str, Any]) -> list[Any] | None:
+    node = params.get("definition" if kind == "module.enable" else "after")
+    if not isinstance(node, dict):
+        return None
+    out = [node.get("component")]
+    timesheets = node.get("timesheets")
+    if timesheets is not None:
+        if not isinstance(timesheets, dict):
+            return None
+        if "invoicingComponent" in timesheets:
+            out.append(timesheets["invoicingComponent"])
+    return out
+
+
+def _named_components(step: Any) -> list[str] | None:
+    """The component ids `step` puts in the site's record, read where the step runner writes (`_step_write`), plus the
+    ids its pointer and subject name; None when a reference cannot be read, the shape is one the check does not take
+    or the kind is unknown (the caller refuses: fail closed, never skipped)."""
+    if not isinstance(step, dict):
+        return None
+    kind, params, subject, pointer = step.get("kind"), step.get("params"), step.get("subject"), step.get("pointer")
+    if not isinstance(pointer, str) or not isinstance(params, dict):
+        return None
+    if kind in COMPONENT_REMOVAL_KINDS:
+        return []
+    if kind not in COMPONENT_NAMING_KINDS and kind not in COMPONENT_FREE_KINDS:
+        return None
+    segs = _segs(pointer)
+    if kind in ("module.enable", "module.configure"):  # 0.5.0: the node put in place names its component
+        if segs[:1] != ["modules"]:
+            return None  # a module step writes below /modules only
+        out = _module_components(kind, params)
+    else:
+        try:
+            form, path, value = _step_write(step)
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+            return None
+        if form in ("settings", "property") and _through_a_list(len(_write_node(kind, segs)), path):
+            return None
+        if form == "definition" and not _keyed_as_pointed(path, value):
+            return None
+        refs = {} if value is _NOTHING else _refs_at(path, value)
+        if refs is None:
+            return None
+        out = list(refs.values())
+        if kind in COMPONENT_FREE_KINDS:
+            # a kind that names no component, pointed or writing into the component list, the bindings or the settings
+            touches = _touches_components(segs) or _touches_components(path) or _element_places(path)
+            return None if out or touches else []
+        sid = subject.get("id") if isinstance(subject, dict) else None
+        if kind == "settings.set" and (len(segs) != 1 or _touches_components(segs)):
+            return None  # a settings step names one settings document
+        if kind.startswith("component."):
+            if len(segs) != 2 or segs[0] != "components":
+                return None
+            if kind == "component.configure" and path[2:3] and path[2] not in _CONFIGURABLE:
+                return None
+            if kind == "component.enable" and (not isinstance(value, dict) or value.get("id") != segs[1]):
+                return None
+            out += [segs[1], sid]
+        elif kind.startswith("binding."):
+            if len(segs) != 4 or segs[0] != "entities" or segs[2] != "components":
+                return None
+            out += [segs[3], sid]
+        elif kind.startswith("entity.") and (len(segs) < 2 or segs[0] != "entities" or (
+                kind == "entity.add" and len(segs) != 2)):
+            return None
+    if out is None or not all(isinstance(c, str) and c for c in out):
+        return None
+    return out
+
+
+def _held_components(site: Any) -> dict | None:
+    """The component references the site's own record holds: its component list, the entities' bindings and the
+    e-invoicing component (record path to id); None when that record cannot be read (the caller refuses)."""
+    config = site.config
+    refs = _refs_at([], config) if isinstance(config, dict) and isinstance(config.get("components"), list) else None
+    if refs is not None:
+        return refs
+    if site.applied is None and not site.history and not site.applied_ids:
+        return {}
+    return None
+
+
+def _components_after(held: dict, steps: list[Any]) -> dict:
+    """The references the record holds after `steps` run on `held`, in step order, each step read as the step runner
+    writes it (`_step_write`): it takes out what stood at or below the place it writes, then adds what it puts there."""
+    out = dict(held)
+    for step in steps:
+        form, path, value = _step_write(step)
+        if form == "order":
+            continue
+        out = {p: c for p, c in out.items() if p[:len(path)] != tuple(path)}
+        if value is not _NOTHING:
+            out.update(_refs_at(path, value) or {})
+    return out
+
+
 # The site states a stored site can hold: contracts/engine-adapter/common.schema.json `siteStatus.state` without "absent"
 # (a state no row holds). A saved copy naming any other state is damaged (ERP-022).
 SITE_STATES = frozenset({"provisioning", "ready", "applying", "recovery_required", "failed"})
@@ -536,6 +774,8 @@ class ChangeEngineAdapter:
         self.lease_seconds = lease_seconds
         self.store = store if store is not None else SQLiteAdapterStore(db_path=db_path)
         assert_store_allowed(self.store, production)
+        if not self._require_binding:  # ERP-046: said once, after every refusal above; no tenant, no store path
+            _LOGGER.warning("the pre-binding refusal is switched off in this test build (test hooks on, ADP-C-075)")
         self.frappe_backend = frappe_backend
         self._action_policy = action_policy
         self._action_handlers = dict(action_handlers or {})
@@ -965,7 +1205,7 @@ class ChangeEngineAdapter:
             try:
                 self._check_integrity(artifact)
                 self._check_target(artifact, site)
-                self._check_eligibility(artifact, site)
+                self._check_eligibility(artifact, site, lambda: self._answered_before(tenant, op, inp))
             except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
                 # a malformed artifact (only possible without the schema validator) is invalid, never retryable
                 raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]}) from exc
@@ -1058,7 +1298,8 @@ class ChangeEngineAdapter:
             ):
                 raise AdapterError("unsupported_engine_target")
 
-    def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
+    def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None,
+                           answered: Callable[[], bool] = lambda: False) -> None:
         """Contract 4.4 (ADP-C-074 to ADP-C-076): after the integrity and target checks, before anything touches the
         site. The class decides first (one not listed allows nothing), then the component ids of the artifact and its
         inverse, then every level and digest. Details carry the pointer only, never a level or a digest. Without a
@@ -1086,6 +1327,38 @@ class ChangeEngineAdapter:
                 digest = comp.get("manifestDigest")
                 if comp.get("certificationLevel") not in allowed or not (isinstance(digest, str) and _DIGEST_RE.fullmatch(digest)):
                     raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/components/{i}"})
+        if site.site_class != "production":
+            return
+        for prefix, part in parts:  # every component a step puts to work is listed (and so checked above) in its part
+            listed = {c["id"] for c in part["components"]}
+            steps = part.get("steps")
+            if not isinstance(steps, list):
+                raise AdapterError("invalid_request", {"fields": [prefix + "/steps"]})
+            for i, step in enumerate(steps):
+                named = _named_components(step)
+                if named is None or not listed.issuperset(named):
+                    raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/steps/{i}"})
+        if answered():
+            return  # ADR-0041: a finished apply or rollback sent again, same key and input, gets its stored outcome
+        held = _held_components(site)
+        if held is None:
+            raise AdapterError("component_not_eligible", {"pointer": "/components"})
+        applied = site.applied
+        runs_here = artifact["blueprint"]["base"] == (applied["revision"] if applied else None) or bool(
+            applied and applied["artifactId"] == artifact["artifactId"])
+        for prefix, part in parts if runs_here else ():
+            held = _components_after(held, part["steps"])  # what the site runs after this part: forward, then the undo
+            if not {c["id"] for c in part["components"]}.issuperset(held.values()):
+                raise AdapterError("component_not_eligible", {"pointer": prefix + "/components"})
+
+    def _answered_before(self, tenant: str, op: str, inp: dict[str, Any]) -> bool:
+        """True when `_acquire` will answer this apply or rollback from a stored outcome: its key is finished (`done`, a
+        row that is never deleted) with the same input. A run still in progress is not finished."""
+        key = inp.get("idempotencyKey")
+        if op not in ("apply", "rollback") or not isinstance(key, str):
+            return False
+        status, found = self.store.idem_status(tenant, op, key), self.store.idem_get(tenant, op, key)
+        return bool(status and status[0] == "done" and found and found[0] == sha(inp))
 
     def _need_site(self, site: SiteRecord | None, ready: bool = True) -> SiteRecord:
         if site is None:
@@ -3183,15 +3456,16 @@ class ChangeEngineAdapter:
             else:
                 self.frappe_backend.execute_step(site.tenant_id, backend_step or step, **flows)
         cfg = site.config
-        if kind == "settings.set":
-            doc = cfg["settings"].setdefault(segs[0], {})
+        form, node_path = _write_form(kind), _write_node(kind, segs)  # shared with the component check
+        if form == "settings":
+            doc = cfg["settings"].setdefault(node_path[1], {})
             _set_path(doc, params["property"], params)
             if "after" not in params:
                 _prune_empty(doc)
                 if not doc:
-                    del cfg["settings"][segs[0]]
-        elif kind.endswith((".set_property", ".configure")):
-            elem = _walk(cfg, segs)
+                    del cfg["settings"][node_path[1]]
+        elif form == "property":
+            elem = _walk(cfg, node_path)
             _set_path(elem, params["property"], params)
             if "after" not in params:
                 prop_segs = _segs(params["property"])
@@ -3199,24 +3473,24 @@ class ChangeEngineAdapter:
                     _prune_empty(elem[prop_segs[0]])
                     if not elem[prop_segs[0]]:
                         del elem[prop_segs[0]]
-        elif kind.endswith(".reorder"):
-            node = _walk(cfg, segs)
+        elif form == "order":
+            node = _walk(cfg, node_path)
             node = node if isinstance(node, list) else node.get("fields", node.get("options"))
             wanted = [str(k) for k in params["order"]]
             node.sort(key=lambda e: wanted.index(_element_key(kind, e)))  # options by `value` (9.3); a stray key raises
-        elif kind.endswith((".quarantine", ".disable")):
-            coll = _walk(cfg, segs[:-1])
-            idx = next(i for i, e in enumerate(coll) if _element_key(kind, e) == segs[-1])
+        elif form == "remove":
+            coll = _walk(cfg, node_path[:-1])
+            idx = next(i for i, e in enumerate(coll) if _element_key(kind, e) == node_path[-1])
             site.retained[pointer] = {
                 "state": "quarantined" if kind.endswith(".quarantine") else "disabled",
                 "definition": coll.pop(idx),
                 "index": idx,
             }
         else:
-            coll = _walk(cfg, segs[:-1])
+            coll = _walk(cfg, node_path[:-1])
             held = site.retained.pop(pointer, None)
             defn = copy.deepcopy(params["definition"])
-            idx = next((i for i, e in enumerate(coll) if _element_key(kind, e) == segs[-1]), None)
+            idx = next((i for i, e in enumerate(coll) if _element_key(kind, e) == node_path[-1]), None)
             if held is not None:
                 coll.insert(min(held["index"], len(coll)), held["definition"])
             elif idx is not None:

@@ -25,11 +25,11 @@ The partner's side wrote ten replacements ([comment on PR #1221](https://github.
    - an engine host with fewer than 4 processors has fewer render slots.
 
    Nothing outside the engine uses the file, so nothing in use breaks: the route is off and the gateway handler (slice 7e) is not built.
-4. **A request that is not in its form, a bad date included, is refused before the permission checks.** ADR-0145 section 2 item 5 passes `document_request_invalid` on "after the permission checks". The engine answers it earlier, the same for every id, so it says nothing about a record.
+4. **A wrong form of the body and a bad date are refused before the permission checks.** ADR-0145 section 2 item 5 passes `document_request_invalid` on "after the permission checks". For the form of the body and the dates the engine answers earlier, the same for every id, so these two answers say nothing about a record.
 
 | Line | Change | Rests on |
 |---|---|---|
-| 3, 7 | Version 0.3.0; the header says that ADR-0145 holds, except for the three codes, the two limits and the moment a bad request is refused, where this later record holds | this record |
+| 3, 7 | Version 0.3.0; the header says that ADR-0145 holds, except for the three codes, the two limits and the moment a wrong form of the body or a bad date is refused, where this later record holds | this record |
 | 15 | For a statement, `customerId` and `companyId` are our record ids (`rec_` and a ULID); any other text that passes `ID` answers the one `404 document_not_available`, from the engine; a receipt's `recordId` is still the engine's record name | the code (`act_as_hook.py`, `_record_name`); ADR-0126 item 9; ADR-0145 2.2 left it to 7c |
 | 47 | The three codes in the 422 row, each with its meaning | point 1; ADR-0145 section 5 |
 | 51 | `document_render_limit` also means that the read left too little of the render slot, which a customer with a long history can meet on every try although the code is retryable | the code (`_read_document`); ADR-0145 section 5, switch-on point (a) |
@@ -56,4 +56,4 @@ The partner's side wrote ten replacements ([comment on PR #1221](https://github.
   They accept this or ask for a guard before the switch-on. A guard with a code of its own needs a new version of the contract.
 
 ## Supersedes
-none. It extends ADR-0145 section 2 item 5, says when a bad request is refused (point 4), and changes the entry and host numbers of its section 3 (3.1 and 3.3).
+none. It extends ADR-0145 section 2 item 5, says when a wrong form of the body and a bad date are refused (point 4), and changes the entry and host numbers of its section 3 (3.1 and 3.3).

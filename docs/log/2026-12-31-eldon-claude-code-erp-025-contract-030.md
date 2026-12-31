@@ -80,4 +80,5 @@ Eldon's side: Claude Sonnet 5.6, approve, no findings. The partner's side: Claud
 - 4: a host is counted by hostname and by the processors one instance sees, as the hosting runbook says.
 - 5: the pattern stays, because it is the engine's own (`act_as_hook.py`); one sentence says that a first character 8 to
   Z ends in the 404.
-- 6: ADR-0195 names what breaks against 0.2.0, and that a bad request is refused before the permission checks.
+- 6: ADR-0195 names what breaks against 0.2.0, and that a wrong form of the body and a bad date are
+  refused before the permission checks (limited to these two after Low 7 of review 6576601439).

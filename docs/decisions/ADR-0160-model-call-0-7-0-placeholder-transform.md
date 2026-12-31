@@ -26,14 +26,30 @@ The gateway holds neither the map nor the hidden values. It can see that the tex
 
 Recommendation: A. The gap of A and B is the same, and it is closed in Operate, before the wiring: one place builds every placeholder item, the values come from the tagged fields of the records in the call, and a test proves that no conversation item gets past that place.
 
-## Founder question 2 (open): which data class may take this route?
-**The law comes first.** Whether such a text is still personal data under Law 151/2020, and whether this route is allowed, is UNVERIFIED (CMP-019, LEG-022). That check comes before a yes to any data class.
+## Founder question 2 (answered 2026-12-30): which data class may take this route?
+**The law is not confirmed.** Whether such a text is still personal data under Law 151/2020, and whether this route is allowed, is UNVERIFIED (CMP-019, LEG-022). For model calls only, the [real-data checklist](../compliance/real-data-and-live-posting-checklists.md) (EG-RD1, O9) lets both founders record that they accept the legal risk before counsel answers. Both chose that on 2026-12-30, against the advice given with the question (wait for a lawyer):
+- Eldon, by button, asked "May company records and chat messages go abroad this way only after a lawyer confirms that Egypt's law allows it, or now at your own legal risk (#1053)?", answered "Now, we take the risk" ([#1053](https://github.com/EldonsLogic/Orrery/pull/1053#issuecomment-8230235225)).
+- The partner answered "B", which stood for: accept the risk now, in writing, together with Eldon ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8231591221)).
+
+It covers AI model calls after the placeholder step only; uploaded files, scans and inbound customer messages stay out. The partner's comment names C3 as the highest class; Eldon was asked about company records and chat messages. Nothing is switched on by this, and neither answer accepts this record as a whole. EG-RD1 and O9 do not name the acceptance yet.
 
 Recommendation: up to C3, in the same policy entry. The four hidden kinds of values are C3 themselves ([data-classification](../security/data-classification.md)), and mixed content takes the highest class, so a limit of C2 would leave the route without use.
 
 C3 is also the label of content that nobody has classified yet, and the step cannot find an unlisted value in free text. So the recommendation has a second half: only records with tagged fields and the turns of the conversation itself become placeholder items. Uploaded files, scans and inbound customer messages do not take this route.
 
 Only Operate can enforce this second half; the gateway cannot check it. The swap replaces the `transform` label, so `ocr` or `parse` is gone, and a pasted text looks like any turn of the user.
+
+## Two more sentences of the contract (added 2026-12-31)
+Both are words of `contracts/model-call.md` in the same version 0.7.0. The gateway on `main` works this way already (`services/gateway/router.py`).
+1. **The shared platform layer refuses, it does not lower (Q-904, section 6 item 2).** When that layer is the one that does not fit, the call is refused (`budget_refused`). The output limit is lowered only on the tenant's own layers. Reason: security. A limit lowered by the platform layer tells a tenant something about what others spend. Rejected: lower it there too, exactly or in coarse steps.
+2. **The audit id is the verified session's `correlation_id` (Q-906, section 1 rule 2).** The value in the body is neither used as the audit id nor compared. Reason: security. A caller must not choose its own audit id. Rejected: take the body's value, or refuse a call when the two differ.
+
+Both are also the least work. Who decided: the partner, 2026-12-31, "A as recommended for all opened cards" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253059538)); for Eldon's side the coordinator (an AI model), on Eldon's general word of 2026-12-30 ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8253665247)). Eldon has not read them.
+
+Limits to know:
+- **Sentence 2 does not reach its goal yet.** Operate fills the `correlation_id` of the verified session with the run id (`services/operate/runtime/gateway_port.py`), and the client sends that run id (`services/operate/agui/request.py`). The gateway cannot see this. Operate has to give the session an id that the client does not choose.
+- The router also copies `ModelCallRequest.audit_id`, a field that the calling code may fill, to `trace.audit_id` of the usage event. The contract has no such field in the body, and Operate does not fill it today.
+- The fake port (`services/operate/runtime/model_call_fake.py`) still lowers the limit on the platform layer and still puts the body's `correlation_id` on the usage event.
 
 ## Alternatives rejected
 - Clear the PD tag after the swap (`pd_none`): names stay in the text, so the label would be false.
@@ -56,4 +72,4 @@ Only Operate can enforce this second half; the gateway cannot check it. The swap
 - **Law:** UNVERIFIED until counsel answers (CMP-019, LEG-022); see question 2.
 
 ## Supersedes
-None. Amends [ADR-0088](ADR-0088-model-call-0-4-0-redact-transform.md) (one more transform, which does not clear PD) and proposes an answer to the first two open points of [ADR-0122](ADR-0122-egypt-placeholders-amend-q880-q881.md).
+None. Amends [ADR-0088](ADR-0088-model-call-0-4-0-redact-transform.md) (one more transform, which does not clear PD), narrows decisions 1 and 2 of [ADR-0054](ADR-0054-model-call-contract.md) (Proposed; the two sentences above) and proposes an answer to the first two open points of [ADR-0122](ADR-0122-egypt-placeholders-amend-q880-q881.md).

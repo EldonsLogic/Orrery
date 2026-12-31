@@ -45,7 +45,7 @@
         "tenant_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,64}$", "not": { "const": "platform" } },
         "actor_kind": { "enum": ["user", "agent", "system", "support"] },
         "actor_id": { "$ref": "#/$defs/id" },
-        "correlation_id": { "$ref": "#/$defs/id", "description": "The end-to-end audit id (the gateway's audit_id); the only caller field taken from the body." },
+        "correlation_id": { "$ref": "#/$defs/id", "description": "Required, but neither used nor compared by the gateway: the end-to-end audit id (the gateway's audit_id) is the correlation_id of the verified session (model-call.md section 1 rule 2, Q-906)." },
         "token_id": { "$ref": "#/$defs/id", "description": "Required for a user actor, forbidden for any other kind: the verified token id; actor_id is then the per-tenant memberRef." },
         "role_ids": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
         "session_id": { "$ref": "#/$defs/id" },

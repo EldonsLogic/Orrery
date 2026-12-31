@@ -73,6 +73,7 @@ SHAPES = (
     ("to_us", r"\bowe[sd]? (us|me)\b|\bowed to (us|me)\b|\bwho owes\b|\bwe owed\b|\bلنا (عند|علي)\b|\b(عليه|عليهم|مدين|مدينون) .*\bلنا\b|\b(يدين|تدين|يدينون) لنا\b"),
     ("by_us", r"\b(we|i) owe\b|\bعلينا\b|\b(must|should|have to|need to) .*\bpay .*\bsuppliers?\b"),
     ("who", r"\b(من|مين) (\w+ )?(يوافق|يعتمد|يوقع)\b"),
+    ("unpaid", r"\bعلي(ه|ها|هم) (\w+ )?(ال)?رصيد\b|\b(ال)?رصيد علي(ه|ها|هم)\b"),   # «مين عليه رصيد»
     ("due", r"\b(how long|how many days|until when|by when)\b|\bو?(حتي|الي) متي\b"),
     ("low", r"\b(almost|nearly|running) (out|empty)\b|\b(run|runs|running) low\b|\breorder (level|levels)\b|\bحد (ال)?اعاده (ال)?طلب\b"),
     ("best", r"\btop \d{1,2}\b"), ("when", r"\bwhen will\b"), ("owe", r"\b(ال)?ذمم (ال)?مدينه\b"), ("order", r"\b(ال)?(امر|اوامر|طلب|طلبات) (ال)?بيع\b"),
@@ -386,7 +387,9 @@ BESIDE_OUTSIDE = {"future", "other_time", "today", "when", "who", "need", "state
 OF_DOCUMENT = {side: sides.spelled({side: forms}, _plain) for side, forms in sides.OF_DOCUMENT.items()}
 NAMED_NEAR = ("customer_orders", "receivables", "payables")   # "what do we owe Al Khaima", who is a customer
 OF_A_SIDE = frozenset("owe to_us by_us paid unpaid due late aging invoice bill order buy sell".split())   # beside one of these the buttons begin with one of each side
-BESIDE_THE_BANK = frozenset("owe to_us by_us sales sell stock item vat".split())   # the bank balance answers none of these: "what do customers owe the bank", "cash sales", «رصيد المخزون»
+BESIDE_THE_BANK = frozenset("owe to_us by_us sales sell stock item vat unpaid due late aging bill largest".split())   # the bank balance answers none of these: "what do customers owe the bank", "cash sales", «رصيد المخزون»
+WITH_THE_BANK = frozenset("cash today state need large low".split())   # code shows the bank balance beside these alone: "unpaid balance" and "who has a balance" ask for something else
+OF_THE_CASH = frozenset("customer supplier owe to_us by_us sales sell buy paid invoice order flow branch".split())   # beside one of these an AI may still tell what is asked of the bank or the cash
 
 
 BY_SUPPLIER = re.compile(r"\b(by|per|each|every|حسب|كل) (ال)?(supplier|مورد)\b|\bلكل مورد\b")   # Purchasing has no such split
@@ -591,7 +594,7 @@ def _decide(c: set, words: list, person: Optional[str]) -> tuple:
     if has("today") and has("sales", "sell", "buy", "vat"):
         return None, "other_time"
     if has("cash") and not has("customer", "supplier", "owe", "to_us", "by_us"):
-        return (None if has("sales", "sell", "buy", "paid", "invoice", "order", "flow", "branch", "stock", "item", "vat") else "bank_balance"), None
+        return ("bank_balance" if c <= WITH_THE_BANK else None), None
     if has("flow"):   # a loan, a fee: no question of the list
         return None, None
     if has("low"):   # items below what the company wants to keep; low sales or a low balance are something else
@@ -809,7 +812,7 @@ def find(text: str, month: dict) -> Found:
     # An AI's pick is an answer only when a word of the visitor is about it, and never when its figure has a side: a greeting or a name alone gets the choice of questions.
     pickable = IDS if person or papers or any(st in SUBJECT for w in line.split() for st in _stems(w)) else tuple(
         q for q in IDS if any(q in NEAR.get(concept, "").split() for concept in c))
-    pickable = () if "flow" in c or ("cash" in c and not c.isdisjoint(BESIDE_THE_BANK)) else tuple(q for q in pickable if not sides.SIDE[q])   # a loan or a fee: nothing here has a figure for it
+    pickable = () if "flow" in c or ("cash" in c and not c.isdisjoint(BESIDE_THE_BANK)) else tuple(q for q in pickable if not sides.SIDE[q] and (q != "bank_balance" or c <= WITH_THE_BANK | OF_THE_CASH))   # a loan or a fee: nothing here has a figure for it
     near = _nearest(c, person)
     near = (guess, *(q for q in near if q != guess)) if guess else near
     hints = () if people or papers or missing or one else _hinted(line)
@@ -833,6 +836,7 @@ def find(text: str, month: dict) -> Found:
     # No AI reads what may be a name ("Welling", «سلام متى بيدفع»), nor a question that no answer fits: how many there are, who does not owe us, what a supplier owes us.
     how_much = question is None and re.search(r"\bكم (\w+)", line)   # «كم للموردين عندنا»
     kept = other or {"supplier", "to_us"} <= c or any(s in TWO_OF for w in about for s in _stems(w)) or (how_much and about.get(how_much[1]) in COUNTED) or (unknown and manners.about_one(line)) or any(len(w) >= 7 and _maybe_a_name(w, concept) for w, concept in about.items())
+    kept = kept or ("cash" in c and not c <= WITH_THE_BANK and c.isdisjoint(OF_THE_CASH) and not unknown)   # "balance due": it is not the bank's, and an AI could only move a button
     readable = re.sub(r"\d+", "number", " ".join(masked)) if not kept and any(len(w) > 1 and w.isalpha() and w != "hidden" for w in masked) else ""
     return Found(question, person, topic, near, "" if one else readable, missing, vat, one, len(people), unknown, pickable, tuple(papers), money if question else "", lead, of_a_side)
 

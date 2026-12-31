@@ -190,6 +190,42 @@ def test_a_question_that_no_figure_answers_gets_none_whatever_the_ai_names(text)
             assert near(out)[0] == pick
 
 
+# A balance that is not the bank's: what is due, unpaid, late or waiting, who has one, the largest one, somebody's.
+OTHER_BALANCES = split("balance due|what is the balance due|unpaid balance|what is the unpaid balance|bills balance|balance of bills|overdue balance|arrears balance|pending balance|approval balance|approved balance|ageing balance|balance limit|"
+                       "who has a balance|who still has a balance with us|the most balance|least balance|how much money in the bank is waiting for approval|"
+                       "الرصيد غير المدفوع|كم الرصيد غير المدفوع|الرصيد المتأخر|رصيد المتأخرات|الرصيد المعلق|أكبر رصيد|مين عليه أكبر رصيد|مين عليه رصيد|من عليه رصيد|كم الرصيد عليهم|أكثر رصيد")
+# These had no figure before either.
+SOMEBODYS = split("outstanding balance|balance owed|balance owing|balance payable|account balance of Carrefour|largest balance|who has the largest balance|remaining balance|credit balance|"
+                  "رصيد العملاء|رصيد الموردين|الرصيد المستحق|كم الرصيد المستحق|رصيد الديون|باقي الحساب|كم باقي الحساب|الرصيد اللي علينا|كم الرصيد اللي لنا|الرصيد اللي ما اندفع|رصيد كارفور|كم رصيد العميل|رصيد الفاتورة المتأخرة")
+
+
+@pytest.mark.parametrize("text", [*OTHER_BALANCES, *SOMEBODYS])
+def test_a_balance_of_something_else_is_not_what_is_in_the_bank(text):
+    for lang in ("en", "ar"):
+        out = ask(text, PLAN, MONTH, HELD, lang)
+        assert out["kind"] in ("unsure", "cannot") and "figure" not in out and len(near(out)) == 3, (text, out.get("question"))
+
+
+@pytest.mark.parametrize("text", OTHER_BALANCES)
+def test_no_ai_is_asked_about_it_and_none_could_answer(text):
+    """The code knows that it is no question for the bank balance, and an AI could only move a button."""
+    ask(text, PLAN, MONTH, HELD, "en", choose := Chooser("bank_balance"))
+    assert not choose.seen and "bank_balance" not in A.find(text, MONTH).pickable
+
+
+def test_beside_every_word_the_reader_knows_a_balance_is_the_banks_only_with_a_few():
+    for concept, words in A.LEXICON.items():
+        for word in words.split():
+            for text in (f"{word} balance", f"balance of {word}", f"who has a {word} balance") if word.isascii() else (f"رصيد {word}", f"الرصيد {word}", f"مين عليه رصيد {word}"):
+                assert A.find(text, MONTH).question != "bank_balance" or (concept in A.WITH_THE_BANK and not re.search("who|عليه", text)), text
+
+
+@pytest.mark.parametrize("text", split("bank balance|what is our bank balance|our balance|the balance|cash balance|total bank balance|today's bank balance|balance of the bank account|do we have enough cash|is our bank balance low|how big is our bank balance|status of our bank balance|"
+                                       "how much money is in the bank|رصيد البنك|كم رصيدنا في البنك؟|رصيدنا|الرصيد|كم الرصيد|رصيد الشركة|رصيد الكاش|الرصيد النقدي|كم الرصيد اليوم|كم عندنا في البنك|معانا كام في البنك؟"))
+def test_the_balance_of_the_bank_is_still_answered_by_code(text):
+    assert ask(text, PLAN, MONTH, HELD, "en") == answer("bank_balance", PLAN, MONTH, HELD, "en")
+
+
 @pytest.mark.parametrize("text,two", [("كم المبيعات وكم رصيد البنك", "sales_month bank_balance"), ("كم المخزون وكم رصيد البنك", "stock_on_hand bank_balance"), ("كم الضريبة وكم المبيعات", "vat_month sales_month"),
                                       ("ما الذي ينتظر موافقتي وكم رصيد البنك", "waiting bank_balance"), ("كم رصيد البنك ومن يعتمد الطلبات الكبيرة", "bank_balance who_approves")])
 def test_two_arabic_questions_written_as_one_are_both_offered(text, two):

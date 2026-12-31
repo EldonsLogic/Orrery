@@ -254,7 +254,9 @@ def test_a_request_whose_store_fails_is_unknown_and_never_logged_as_refused(admi
     fails(admins, save, RuntimeError("down"))
     assert code(lambda: ask(admins, suspend)) == "IDN-087"
     act = "tenant.suspend.request" if suspend else "tenant.lift.request"
-    line, then = admins.audit.events()[before:]
+    new = admins.audit.events()[before:]  # with the lines of the sign-in and of the ticket
+    assert all(e.decision == "allow" for e in new)
+    line, then = [e for e in new if e.action.startswith("tenant.")]
     assert (line.action, line.decision, line.code) == (act, "allow", "OK")
     assert (then.action, then.decision, then.code) == (f"{act}.outcome_unknown", "allow", "IDN-087")
     assert then.detail == line.detail and then.tenant is None and not then.reason

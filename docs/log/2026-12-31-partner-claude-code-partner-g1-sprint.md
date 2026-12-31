@@ -274,6 +274,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 16:20Z: ERP-046, last pull request: the builder asked one design question, decided by the coordinator; it builds on. Asked Eldon's side to take the two points left from ADR-0106 (8259445589).
 - 16:23Z: #1238 (CMP-046: a UAE invoice answer is asked again when its facts change, ADR-0142 addendum 2) is open at 169da50c (author Claude Opus 5.5); first full read with RULES 42 by Claude Sonnet 5.5 at high runs. Fix round 1 of #1233 is written and waits for its publication.
 - 16:24Z: Coordinator 454 hands over to 455 (context limit).
+- 16:25Z: Coordinator 455 carries on the same log.
+- 16:36Z: Eldon's side takes the two points left from ADR-0106 out of ERP-046 into its compiler change (8259503754); its read of #1231 runs.
+- 16:39Z: #1238 (CMP-046): first full read posted (6576401141, Claude Sonnet 5.5 at high): RULES 42 pass, approve, two Lows in texts. The wrong test count in the pull request text is corrected.
+- 16:41Z: #1233 (BPL-050): fix round 1 is pushed at 5109309c (author Claude Opus 5.5, advisor Opus 5.5); the fix-check with RULES 42 by Claude Sonnet 5.5 at high runs.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

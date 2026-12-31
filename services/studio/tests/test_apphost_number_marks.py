@@ -168,6 +168,12 @@ def test_an_amount_that_was_not_read_comes_back_with_how_to_write_it(plain, talk
     for srv in (plain, talking):  # without the AI, and while it is down
         s = at(srv, LIMIT)
         reply = say(srv, typed, locale=lang)
+        if srv is talking and typed == "50 thousand":  # code reads it, and it waits for a yes
+            assert s.answers[LIMIT]["values"] == {LIMIT: 50000} and s.answers[LIMIT]["status"] == "proposed"
+            continue
+        if typed == "5-":  # it may be 5, or the start of "5-6": asked
+            assert list(s.offers[LIMIT]["values"]) == [5] and LIMIT not in s.answers
+            continue
         hidden = srv is talking and typed == "0551234567"  # it may be a phone number: the chat says how to write an amount
         assert (FORM[lang].format(number=shown) if shown else apphost.LABELS[lang]["number_not_asked"] if hidden else ALONE[lang]) in reply
         assert s.current == LIMIT and LIMIT not in s.answers
@@ -316,6 +322,10 @@ def test_the_currency_the_owner_named_for_the_books_is_the_companys(talking, ai)
     s = at(talking, LIMIT, "ae")
     s.answers.pop("q_currency", None)
     say(talking, text)
+    assert LIMIT not in s.answers
+    say(talking, "yes")  # to the currency
+    assert "USD\u00a01,000" in say(talking, "thanks")
+    say(talking, "yes")  # to the amount
     assert s.answers[LIMIT]["values"] == {LIMIT: 1000} and s.answers["q_currency"]["values"] == {"currency": "USD"}
 
 
@@ -343,8 +353,11 @@ def test_an_amount_in_words_is_listed_whole_or_asked_again(talking, ai, country,
     for claimed, words in ((wrong, part), (wrong, quote), (wrong, text)):
         ai.on(text, [(LIMIT, {LIMIT: claimed}, words)])
         reply = say(talking, text, locale=lang)
-        assert LIMIT not in s.answers and s.current == LIMIT and shown not in reply, words
-        assert apphost.LABELS[lang]["left_out"] in reply and s.current == LIMIT  # the chat says so, and the question stands
+        assert apphost.LABELS[lang]["left_out"] in reply  # the chat says so
+        if LIMIT in s.answers:  # code read the whole amount beside "approval", and lists it (`limits`)
+            assert s.answers[LIMIT]["values"] == {LIMIT: value} and s.answers[LIMIT]["status"] == "proposed" and shown in reply, words
+            say(talking, {"en": "no", "ar": "لا"}[lang], locale=lang)
+        assert LIMIT not in s.answers and s.current == LIMIT  # the question stands
     ai.on(text.replace(own, other), [(LIMIT, {LIMIT: value}, quote)])
     code = currency.MARKET_CURRENCY[country.upper()]
     assert apphost.LABELS[lang]["other_currency"].format(currency=code) in say(talking, text.replace(own, other), locale=lang) and LIMIT not in s.answers

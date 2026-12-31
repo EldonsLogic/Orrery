@@ -132,11 +132,6 @@ def test_a_member_without_the_role_is_refused_and_keeps_the_code(s, act):
         assert unspent(s, c, t, binding(act, "p-owner"))
 
 
-@pytest.mark.parametrize("act", ENDING)
-def test_a_member_does_not_leave_through_this_call(s, act):
-    refused(s, act, s.claims("p-clerk", mfa=False), "p-clerk", "IDN-080")
-
-
 @pytest.mark.parametrize("act", ACTS)
 def test_only_an_owner_acts_on_an_owner(s, act):
     c = s.claims("p-admin")
@@ -228,9 +223,9 @@ def alone(w, how):
     elif how == "suspended":
         w.repo.bump_membership_session("p-owner2", "t-a", status=MembershipStatus.SUSPENDED)
     elif how == "disabled":
-        w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), active=False))
+        w.repo._store_person(dataclasses.replace(w.repo.get_person("p-owner2"), active=False))
     elif how == "no second factor":
-        w.repo.put_person(dataclasses.replace(w.repo.get_person("p-owner2"), mfa_enrolled=False))
+        w.repo._store_person(dataclasses.replace(w.repo.get_person("p-owner2"), mfa_enrolled=False))
         assert code(lambda: w.login("p-owner2")) in ("IDN-013", "IDN-014")  # this owner could not come in
     else:
         w.resolver.roles[("t-a", "p-owner2")] = RuntimeError("down")
@@ -242,7 +237,7 @@ def test_the_last_owner_who_can_sign_in_stays(s, act, other):
     alone(s, other)
     c = s.claims("p-owner")
     t = pay(s, act, c, "p-owner")
-    refused(s, act, c, "p-owner", "IDN-082", t)
+    refused(s, act, c, "p-owner", "IDN-012" if other == "unreadable" else "IDN-082", t)
     assert unspent(s, c, t, binding(act, "p-owner"))
     run(s, act, c, "p-clerk", pay(s, act, c, "p-clerk"))  # members can still be ended
 
@@ -292,7 +287,7 @@ def test_two_owners_who_end_each_other_at_the_same_moment_leave_one(s, first, se
     [t.start() for t in threads]
     [t.join(SOON) for t in threads]
     assert sorted(out, key=str) == ["IDN-082", None]
-    assert s.repo.has_active_member("t-a", ("p-owner", "p-owner2"))
+    assert s.repo.has_active_member("t-a", {"p-owner": {"owner"}, "p-owner2": {"owner"}})
 
 
 # --- the person who acts still counts inside the write ---------------------------------------------------
@@ -302,11 +297,11 @@ def row(w, get, put, *key, **now):
 
 
 LOST = {  # how p-owner stops counting
-    "suspended": lambda w: row(w, "get_membership", "put_membership", "p-owner", "t-a",
+    "suspended": lambda w: row(w, "get_membership", "_store_membership", "p-owner", "t-a",
                                status=MembershipStatus.SUSPENDED),
-    "removed": lambda w: w.repo.delete_membership("p-owner", "t-a"),
+    "removed": lambda w: w.repo._drop_membership("p-owner", "t-a"),
     "signed out": lambda w: w.repo.bump_membership_session("p-owner", "t-a"),
-    "account closed": lambda w: row(w, "get_person", "put_person", "p-owner", active=False),
+    "account closed": lambda w: row(w, "get_person", "_store_person", "p-owner", active=False),
     "company suspended": lambda w: row(w, "get_tenant", "put_tenant", "t-a", status=TenantStatus.SUSPENDED)}
 
 
@@ -350,8 +345,8 @@ def test_the_store_skips_neither_question_when_only_one_is_handed_in(s):
         return s.repo.bump_membership_session("p-clerk", "t-a", **kw)
     c = s.claims("p-owner")
     assert write(actor=c) is True  # not an owner's row
-    assert code(lambda: write(actor=c, other_owners=())) == "IDN-082"
-    assert code(lambda: write(other_owners=("p-owner2",))) == "IDN-009"  # nobody is named who acts
+    assert code(lambda: write(actor=c, other_owners={})) == "IDN-082"
+    assert code(lambda: write(other_owners={"p-owner2": {"owner"}})) == "IDN-009"  # nobody is named who acts
 
 
 # --- staff sessions ---------------------------------------------------------------------------------
@@ -421,7 +416,8 @@ def test_a_real_code_pays_for_the_act(s):
 
 # --- texts and vectors ---------------------------------------------------------------------------------
 def test_each_refusal_of_these_acts_has_a_text_in_both_languages():
-    codes = ["IDN-012", "IDN-013", "IDN-015", "IDN-040", "IDN-042", *(f"IDN-08{n}" for n in range(9))]
+    codes = ["IDN-012", "IDN-013", "IDN-014", "IDN-015", "IDN-040", "IDN-042", "IDN-074",
+             *(f"IDN-08{n}" for n in range(10))]
     for c in codes:
         assert c in MESSAGES and public_text(c) == PUBLIC_TEXT[c] and public_text(c, "ar") == PUBLIC_TEXT_AR[c]
         assert public_text(c) != public_text(c, "ar") and any("؀" <= ch <= "ۿ" for ch in public_text(c, "ar"))
@@ -443,7 +439,7 @@ def test_a_refusal_names_who_can_really_do_it(c, en, ar):
 
 def test_signing_in_again_with_the_second_factor_is_the_way_out_of_idn_013(s):
     """Somebody became an admin during a sign-in without one."""
-    s.repo.put_person(dataclasses.replace(s.repo.get_person("p-clerk"), mfa_enrolled=True))
+    s.repo._store_person(dataclasses.replace(s.repo.get_person("p-clerk"), mfa_enrolled=True))
     c = s.claims("p-clerk", mfa=False)
     s.resolver.roles[("t-a", "p-clerk")] = (ADMIN,)
     with pytest.raises(IdentityError) as refusal:

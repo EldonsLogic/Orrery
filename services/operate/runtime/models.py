@@ -159,7 +159,8 @@ class Span:
     flags: tuple = ()
     error_code: str | None = None
     approval_id: str | None = None
-    audit_id: str | None = None
+    audit_id: str | None = None        # of the tool call, made by the Tool API
+    correlation_id: str | None = None  # the server's audit id of the run, as on its events and usage
 
     def to_dict(self) -> dict:
         return {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.__dict__.items()}

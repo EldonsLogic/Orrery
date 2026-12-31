@@ -103,6 +103,24 @@ def first_run(s, clock, agent=digest_agent):
     return s.tick(agent)[0]
 
 
+def test_the_audit_id_of_a_run_is_the_run_id_that_the_scheduler_made():
+    s, clock, _, ports = make()
+    for _ in range(2):
+        s.create(OWNER, **SPEC | {"period_cap": 50_000})
+    seen = []
+
+    def agent(ctx):
+        seen.append((ctx.run_id, ctx.caller()["correlation_id"]))
+        digest_agent(ctx)
+    clock.t = 1000
+    made = [r.run_id for r in s.tick(agent)]
+    clock.t += DAY
+    made += [r.run_id for r in s.tick(agent)]
+    assert len(set(made)) == 4 and seen == [(i, i) for i in made]
+    assert [p.principal["correlation_id"] for p in ports] == made                      # the verified side of each call
+    assert [{e["correlation_id"] for e in p.events} for p in ports] == [{i} for i in made]    # and its usage events
+
+
 def test_run_drafts_only_reserves_and_settles_through_the_port():
     s, clock, events, ports = make()
     sch = s.create(OWNER, **SPEC)

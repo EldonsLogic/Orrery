@@ -227,12 +227,22 @@
       return [el('dt', { text: p[0] }), el('dd', { class: p[2] || '', text: p[1], dir: p[2] ? 'ltr' : null })];
     })));
   }
+  /* Why the engine refused, in words. */
   function whyRefused(error) {
     if (!has('reason.' + error.reasonCode)) return [];
     if (error.reasonCode !== 'module_off') return [t('reason.' + error.reasonCode)];
     return (error.moduleOff || []).map(function (w) {
       return t('reason.module_off', { role: loc(w.role), entity: loc(w.entity), module: t('module.' + w.module) });
     });
+  }
+  /* The refusal in a box: its words, and the parts the engine names (session.py sends them for the reasons that have any). */
+  function refusal(r) {
+    var err = r.error || {}, words = whyRefused(err), left = err.left || [], more = (err.leftCount || 0) - left.length;
+    if (!words.length) return null;
+    return el('div', { class: 'refusal' }, words.map(function (text) { return el('p', { class: 'err', text: text }); }).concat([
+      left.length ? el('b', { text: t('apply.left') }) : null,
+      left.length ? el('ul', {}, left.map(function (p) { return p === '/' ? el('li', { text: t('apply.leftAll') }) : el('li', { class: 'mono', dir: 'ltr', text: p }); })) : null,
+      left.length && more > 0 ? el('p', { class: 'hint', text: t('apply.leftMore', { n: more }) }) : null]));
   }
   function renderApply() {
     var r = data.apply, list = $('stages'), out = $('applyResult');
@@ -261,8 +271,8 @@
       return;
     }
     if (!r.status) {
-      out.replaceChildren(el('div', { class: 'status bad' }, [el('b', { text: hint(r.error && r.error.code) }),
-        el('span', { class: 'mono', dir: 'ltr', text: (r.error ? r.error.code + ' ' + r.error.path : '') + (r.error && r.error.reasonCode ? ' · ' + r.error.reasonCode : '') })]));
+      fill(out, el('div', { class: 'status bad' }, [el('b', { text: hint(r.error && r.error.code) }),
+        el('span', { class: 'mono', dir: 'ltr', text: (r.error ? r.error.code + ' ' + r.error.path : '') + (r.error && r.error.reasonCode ? ' · ' + r.error.reasonCode : '') })]), refusal(r));
       return;
     }
     head = el('div', { class: 'status ' + (r.ok ? 'ok' : 'bad') }, [el('b', { text: t('status.' + r.status) }),
@@ -281,7 +291,7 @@
       [t('apply.predicted'), r.predictedExportHash, 'mono'], [t('apply.hashAfter'), r.exportHashAfter, 'mono'],
       [t('apply.hashMatch'), r.status === 'compensated' ? (r.exportHashAfter === r.exportHashBefore ? t('apply.restored') : t('no')) : (r.exportHashMatches ? t('yes') : t('no'))]
     ];
-    var why = r.isRollback && !r.ok && r.error ? el('div', {}, whyRefused(r.error).map(function (text) { return el('p', { class: 'err', text: text }); })) : null;
+    var why = r.isRollback && !r.ok ? refusal(r) : null;
     var done = r.isRollback && r.ok ? el('p', { class: 'hint', text: t('apply.rolledBack') }) : null;
     fill(out, head, why, done, kv(rows));
   }

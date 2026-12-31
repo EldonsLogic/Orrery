@@ -35,8 +35,8 @@ def batch(datasets=None, **changes):
             {"account": "1100", "account_type": "Receivable", "debit": "0.1", "credit": "0"},
             {"account": "1200", "account_type": "Receivable", "debit": "0.2", "credit": "0"},
             {"account": "3000", "account_type": "Other", "debit": "0", "credit": "0.3"}],
-        "AR": [{"customer": "C1", "account": "1100", "amount": "0.1"},
-               {"customer": "C2", "account": "1200", "amount": "0.2"}],
+        "AR": [{"customer": "C1", "account": "1100", "amount": "0.1", "due_date": "2026-03-31"},
+               {"customer": "C2", "account": "1200", "amount": "0.2", "due_date": "2026-03-31"}],
     }
     result = dict(tenant_id="tenant-a", company="Synthetic Trading", batch_id="opening-1",
                   posting_date="2026-01-01", currency="SAR", datasets=datasets,
@@ -111,7 +111,7 @@ def test_subledger_and_stock_reconciliation(backend, kind):
                               "AP": ("supplier", "Payable", "1.01"),
                               "Stock": ("item_code", "Stock", "1.01")}[kind]
     side, other = ("credit", "debit") if kind == "AP" else ("debit", "credit")
-    line = {field: "KEY", "amount": amount} if kind != "Stock" else {
+    line = {field: "KEY", "amount": amount, "due_date": "2026-03-31"} if kind != "Stock" else {
         "item_code": "KEY", "warehouse": "W1", "qty": "1.03", "amount": amount}  # 2 decimals at most (#952 M1)
     source = batch({"TrialBalance": [dict(account="control", account_type=control, **{side: amount, other: "0"}),
                                     dict(account="offset", account_type="Other", **{side: "0", other: amount})],
@@ -132,7 +132,7 @@ def test_subledger_and_stock_reconciliation(backend, kind):
                                                ("AR", "amount", "-1"), ("AP", "amount", "-1")])
 def test_opening_signs(backend, kind, field, value):
     row = {"item_code": "I1", "warehouse": "W1", "qty": "1", "amount": "1"} if kind == "Stock" else {
-        "customer" if kind == "AR" else "supplier": "P1", "amount": "1"}
+        "customer" if kind == "AR" else "supplier": "P1", "amount": "1", "due_date": "2026-03-31"}
     row[field] = value
     refuses(OpeningImporter(backend), batch({kind: [row]}), "IMP-NUMBER")
 

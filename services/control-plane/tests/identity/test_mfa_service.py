@@ -324,7 +324,7 @@ def test_owner_requires_mfa_by_policy_and_signs_in_with_factor(m):
 
 
 def test_owner_without_factor_cannot_get_a_token(m):
-    m.w.repo.put_person(type(m.w.repo.get_person("p-owner"))("p-owner", "o", mfa_enrolled=False))
+    m.w.repo._store_person(type(m.w.repo.get_person("p-owner"))("p-owner", "o", mfa_enrolled=False))
     pw = m.passwords.set("customer", "p-owner")
     assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, None, tenant_id="t-a", source="ip-1")) == "IDN-013"
 

@@ -96,7 +96,7 @@ def test_someone_who_left_is_off_the_list_at_once(w):
 
 
 def test_an_account_that_is_switched_off_or_gone_is_not_called_active(w):
-    w.repo.put_person(dataclasses.replace(w.repo.get_person("p-sales"), active=False))
+    w.repo._store_person(dataclasses.replace(w.repo.get_person("p-sales"), active=False))
     w.repo.put_membership(Membership("p-gone", A))
     got = {m["name"]: m["status"] for m in w.read()["members"]}
     assert got == {"Adam Sample": "active", "Huda Sample": "active", "سالم تجريبي": "closed", None: "closed"}

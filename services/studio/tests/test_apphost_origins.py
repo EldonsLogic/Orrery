@@ -50,10 +50,10 @@ def test_a_correction_after_the_draft_turns_an_assumed_line_into_the_owners_word
     finish(host)
     words = "Purchases over 20,000 need two approvals"
     ai.on(words, [("q_po_threshold", {"q_po_threshold": 20000}, words)])
-    say(host, words)
+    assert "to AED\u00a020,000?" in say(host, words)  # "two approvals": asked, not listed
     say(host, "yes")
     row = rows(host)["q_po_threshold"]
-    assert (row["status"], row["value"]["en"], row["quote"]) == ("said", "AED\u00a020,000", words)
+    assert (row["status"], row["value"]["en"], row["quote"], row["around"]) == ("said", "AED\u00a020,000", "20,000", ["Purchases over ", " need two approvals"])
 
 
 def test_a_changed_answer_shows_the_new_words(host, ai):  # noqa: F811

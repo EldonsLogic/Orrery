@@ -478,7 +478,7 @@ DEBTORS = {"Account": [{"account_name": "Debtors", "account_type": "Receivable"}
            "Customer": [{"customer_code": "C1", "customer_name": "Buyer"}],
            "TrialBalance": [{"account": "3000", "account_type": "Other", "debit": "0", "credit": "2.00"},
                             {"account": "Debtors", "account_type": "Receivable", "debit": "2.00", "credit": "0"}],
-           "AR": [{"customer": "C1", "amount": "2.00"}]}  # no account: the one receivable account is filled in
+           "AR": [{"customer": "C1", "amount": "2.00", "due_date": "2026-03-31"}]}  # no account: the one receivable account is filled in
 
 
 def test_967_low_3_the_preview_note_is_only_for_an_account_the_file_gave(store):

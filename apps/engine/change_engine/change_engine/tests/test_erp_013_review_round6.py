@@ -63,8 +63,8 @@ def test_customer_code_refuses_whitespace_ignorable_and_non_nfkc(backend, probe)
             {"customer_code": twin, "customer_name": "Beta"},
         ],
         "AR": [
-            {"customer": "C1", "account": "1100", "amount": "40.00"},
-            {"customer": twin, "account": "1100", "amount": "60.00"},
+            {"customer": "C1", "account": "1100", "amount": "40.00", "due_date": "2026-03-31"},
+            {"customer": twin, "account": "1100", "amount": "60.00", "due_date": "2026-03-31"},
         ],
     }
     refuses(importer, batch(datasets), "IMP-SCHEMA")
@@ -182,7 +182,7 @@ def test_ordinary_ascii_codes_clean_links_and_arabic_names_still_pass(backend):
             {"account": "1100", "account_type": "Receivable", "debit": "100.00", "credit": "0"},
             {"account": "3000", "account_type": "Other", "debit": "0", "credit": "100.00"},
         ],
-        "AR": [{"customer": "CUST-01", "account": "1100", "amount": "100.00"}],
+        "AR": [{"customer": "CUST-01", "account": "1100", "amount": "100.00", "due_date": "2026-03-31"}],
     }
     source = batch(datasets)
     assert apply(importer, source)["status"] == "applied"

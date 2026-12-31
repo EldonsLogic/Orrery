@@ -59,6 +59,9 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 05:36Z: Eldon's side approved #1207 (6570735567, RULES 42 PASS, Lows only) and read #1212 (PASS, three Lows; approval follows when python-tests is green). Merge yes for both after #1198 and #1206, on Eldon's general word (8245445366).
 - 05:37Z: python-tests of #1212 red from a race in the PDF worker's test helper; job run again, fix opened as #1213 (049fb2de, Opus 5.6), first read by Sonnet 5.5 runs (c429-1213-read).
 - 05:38Z: Builder c429-erp008-followup (Opus 5.5) builds the answers and Lows of both reviews on top of DENY-63; c429-contract-view (Sonnet 5.5) checks three points of the contract text for our adapter.
+- 05:43Z: #1213 first read PASS (Sonnet 5.5), posted. First read of DENY-63 final at b6a32499: RULES 42 PASS, six Lows, one clean real-engine run (208 OK, 10 skipped); the builder of the follow-up closes the Lows before the PR opens. 428 settled.
+- 05:44Z: #1213 now at 324aa3ae (state X counts as gone too), fix-check PASS posted, his side asked for the read.
+- 05:47Z: our technical view on the three contract points of 8245445662 posted on #950 (c429-contract-view, Sonnet 5.5, reading only); it corrects our answer 8244712112: apply of a bare inverse is not refused by our adapter today, we add the refusal with the 0.5.0 step.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

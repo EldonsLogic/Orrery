@@ -156,6 +156,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 12:17Z ERP-008: #1212 joined with #1207 and main (59d421d2), #1214 with its follow-up commit 6d7eca40 and the same join (2fdc6b85); only the decision index was resolved by hand; related tests green before each push (#1212: 136 + 50 + 110, #1214: 154 + 50 + 35); base of both is now main. Join reads delegated (Sonnet 5.5 high). Join read of #1207 at ceb0daac posted (6574008233): RULES 42 PASS, one process Low.
 - 12:16Z SEC-024: #1218 joined with main; last text push of ADR-0185 delegated (Opus 5.5): citations of ADR-0184, four Lows, the partner's two answers of 8253059538.
 - 12:19Z heads named to Eldon's side on #950 (8253781888): #1207, #1212, #1214, #1221, #1223, #1226; #1218, #1222 and #1224 are not final yet.
+- 12:27Z SEC-024: #1218 final at 336a3f79 (ADR-0185: citations of ADR-0184, Lows L-a to L-d, the partner's two answers); fix-check posted (6574066542, Sonnet 5.5 high): RULES 42 PASS, nothing open; named to Eldon's side with four asks for ADR-0184 (#950 8253973972). Waits for Eldon's own read.
+- 12:30Z ERP-008: join reads of #1212 at 59d421d2 and #1214 at 2fdc6b85 posted (Sonnet 5.5 high): both joins clean, RULES 42 PASS, one Low; the real-engine runs were still going.
+- 12:30Z CMP-046: fix-check of #1219 at 0da1cd32 is written (round 2 of 2, no Blocker, High or Medium), posted by the next coordinator when its reader has ended; one bullet of the PR text shortened.
+- 12:32Z coordinator 440 retires at the context limit; coordinator 441 continues this log. #1220 (engine image, DevOps thread) is merged at 116c9b50. #1200 has a new head e2c31881: short fix-check next.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

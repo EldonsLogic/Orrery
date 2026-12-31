@@ -28,6 +28,23 @@ class SimulatedIncorrectSitePath(RuntimeError):
     """Equivalent to frappe.IncorrectSitePath: the site has no folder, so it does not exist (ERP-022)."""
 
 
+class SimulatedUnknownColumn(RuntimeError):
+    """Equivalent to the database's error 1054 (unknown column): the engine refuses a read that names a column its table
+    does not have (ERP-008 S2, B1 of review 6567903311 on #1207)."""
+
+
+# ERP-008 S2: the columns of the engine's two permission-rule tables at the pinned version (frappe v15.131.0, commit
+# 60bcacf2d515f87b31365c9c236740c1d9d938bb, frappe/core/doctype/custom_docperm/custom_docperm.json and
+# frappe/core/doctype/docperm/docperm.json: their fields plus the standard columns of a child table). A read of any other
+# column is refused, as the engine refuses it. Other tables are not checked (their rows here hold only what tests seed).
+_RULE_TABLE_COLUMNS = frozenset({
+    "name", "creation", "modified", "modified_by", "owner", "docstatus", "idx", "parent", "parentfield", "parenttype",
+    "role", "if_owner", "permlevel", "read", "write", "create", "delete", "submit", "cancel", "amend", "report", "export",
+    "import", "share", "print", "email", "select",
+})
+ENGINE_TABLE_COLUMNS = {"Custom DocPerm": _RULE_TABLE_COLUMNS, "DocPerm": _RULE_TABLE_COLUMNS}
+
+
 class SimulatedColumnDesc(dict):
     def __init__(self, name: str, type: str, default: Any = None, index: int = 0, unique: int = 0) -> None:
         super().__init__(name=name, type=type, default=default, index=int(bool(index)), unique=int(bool(unique)))
@@ -814,6 +831,35 @@ class SimulatedFrappeDB:
                         counts[r["site_id"]] = counts.get(r["site_id"], 0) + 1
                 return [{"site_id": k, "n": n} if as_dict else (k, n) for k, n in sorted(counts.items())]
 
+        # ERP-008 S2 (#1207): a `full` sync reads every shadow user of the site in one query (`shadow_users_on_site`).
+        # As MariaDB's default collation: LIKE ignores case, `%` is any run, `_` any one character. The roles a user holds
+        # are its `roles` rows here (the engine's `tabHas Role` children with parenttype User).
+        if q == ("SELECT u.`name`, u.`enabled`, COUNT(r.`name`) FROM `tabUser` u LEFT JOIN `tabHas Role` r "
+                 "ON r.`parent` = u.`name` AND r.`parenttype` = 'User' WHERE u.`name` LIKE %s GROUP BY u.`name`, u.`enabled`"):
+            like = re.compile("".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in str(p[0])),
+                              flags=re.IGNORECASE | re.DOTALL)
+            return [(name, row.get("enabled"), len(row.get("roles") or []))
+                    for name, row in sorted(site.rows.get("tabUser", {}).items()) if like.fullmatch(str(name))]
+
+        # ERP-008 S2 (M1): `sync_members` disables the users it wrote, with no cache step, after a failed cache clear
+        if q == "UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s":
+            row = site.rows.get("tabUser", {}).get(str(p[0]))
+            if row is not None:
+                row["enabled"] = 0
+            return ()
+
+        # ERP-008 S2 fix round 2: a role write whose commit raised sets every rule row of that role to all zero
+        m_zero = re.fullmatch(r"UPDATE `tabCustom DocPerm` SET ((?:`\w+` = 0, )*`\w+` = 0) WHERE `role` = %s", q)
+        if m_zero:
+            cols = re.findall(r"`(\w+)` = 0", m_zero.group(1))
+            unknown = set(cols) - ENGINE_TABLE_COLUMNS["Custom DocPerm"]
+            if unknown:
+                raise SimulatedUnknownColumn(sorted(unknown))
+            for row in site.rows.get("tabCustom DocPerm", {}).values():
+                if row.get("role") == str(p[0]):
+                    row.update(dict.fromkeys(cols, 0))
+            return ()
+
         # Generic entity column read/write for tab<DocType> (data_probe & column queries)
         m_sel = re.match(r"SELECT `([^`]+)` FROM `([^`]+)` WHERE `name` = %s", q, flags=re.IGNORECASE)
         if m_sel:
@@ -1005,10 +1051,12 @@ class SimulatedFrappeRuntime:
     def get_meta(self, doctype: str) -> SimulatedMeta:
         return SimulatedMeta(self.current_site_db(), doctype)
 
-    def clear_cache(self, doctype: str | None = None) -> None:
+    def clear_cache(self, user: str | None = None, doctype: str | None = None) -> None:
+        """The engine's signature (`frappe.clear_cache(user=None, doctype=None)`): the first positional argument is a user.
+        Each cleared type or user is recorded."""
         site = self.current_site_db()
-        if doctype:
-            site.cleared_caches.append(doctype)
+        if doctype or user:
+            site.cleared_caches.append(doctype or user)
 
     def get_doc(self, arg1: Any, arg2: str | None = None, for_update: bool = False) -> SimulatedDocument:
         # #1167 L5: ``for_update`` is accepted (an undo's locked re-read); the simulated store holds no row locks
@@ -1031,6 +1079,11 @@ class SimulatedFrappeRuntime:
     def get_all(self, doctype: str, fields: list[str] | None = None, filters: dict[str, Any] | None = None, **_: Any) -> list[dict[str, Any]]:
         site = self.current_site_db()
         tbl = f"tab{doctype}"
+        known = ENGINE_TABLE_COLUMNS.get(doctype)
+        if known is not None:
+            for col in [*(fields or []), *(filters or {})]:
+                if col != "*" and col not in known:
+                    raise SimulatedUnknownColumn(f"(1054, \"Unknown column '{col}' in 'SELECT'\")")
         out = []
         for r in site.rows.get(tbl, {}).values():
             if filters and not all(r.get(k) == v for k, v in filters.items()):
@@ -1072,4 +1125,4 @@ class SimulatedFrappeRuntime:
         return self.get_doc(doc).insert(ignore_permissions=True)
 
 
-__all__ = ["SimulatedFrappeRuntime", "SimulatedPermissionError"]
+__all__ = ["SimulatedFrappeRuntime", "SimulatedPermissionError", "SimulatedUnknownColumn"]

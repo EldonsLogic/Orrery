@@ -30,6 +30,7 @@ from change_engine.adapter.mapping import (
     CONTRACT_NATIVE_FIELDS,
     ENGINE_NAME_PREFIX,
     ENTITY_TO_DOCTYPE,
+    BLUEPRINT_ACTIONS,
     RULE_FLAGS,
     _DECIMAL_ADD_RE,
     EngineNameError,
@@ -898,7 +899,8 @@ def _workflow_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, st
 
 def _role_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
     """`_upsert_role` writes the role (its id) and, by `_role_grants`, the grants of a company or own-records scope:
-    read, delete and export, and create, update, submit and cancel only when nothing is hidden or read-only (RM-018). The
+    read and delete, export only on a company scope with nothing hidden or read-only (ADR-0039 items 23 and 24), and
+    create, update, submit and cancel only when nothing is hidden or read-only (RM-018). The
     right to approve is never given. A role's name, function, home view, admin mark (`isAdmin`) and chat restriction
     (`canUseChatActions` false) are not written to the engine; other layers may read them from the Blueprint."""
     notes = [(where, "/" + k, "role_details") for k in ("labels", "function", "homeView") if defn.get(k)]
@@ -912,7 +914,8 @@ def _role_notes(where: str, defn: dict[str, Any]) -> list[tuple[str, str, str]]:
         notes.append((where, "/scope/values", "role_scope_values"))
     for p in _items(defn.get("permissions")):
         acts = [a for a in p.get("actions") if isinstance(a, str)] if isinstance(p.get("actions"), list) else []
-        given = rule_flags(acts, masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")), submittable=True)
+        given = rule_flags(acts, masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")), submittable=True,
+                           scope=scope)
         notes += [(where, f"/permissions/{p.get('entity')}/actions/{a}", "role_action_not_given") for a in acts
                   if not given.get("write" if a == "update" else a)]  # submit and cancel need an engine read as well
     return notes
@@ -1264,6 +1267,26 @@ def shadow_user_email(member_ref: str) -> str:
     """Derive deterministic non-PII internal shadow user identifier from memberRef (ADP-C-065)."""
     digest = hashlib.sha256(member_ref.encode("utf-8")).hexdigest()[:16]
     return f"mem_{digest}@shadow.internal.invalid"
+
+
+# ERP-008 S2 (#1207, contract 5.9 "`full` mode disables every shadow user not listed"): exactly the form
+# `shadow_user_email` writes. Only a user whose whole name has this form is taken for one this adapter made; a site
+# holds one tenant (`FrappeSiteResolver` is injective), so every such user on it is this tenant's.
+_SHADOW_USER_RE = re.compile(r"mem_[0-9a-f]{16}@shadow\.internal\.invalid")
+# One read for the whole site, whatever its size: each candidate user, its `enabled` and how many roles it holds. The
+# LIKE only narrows the read (`_` is no wildcard here); `_SHADOW_USER_RE` decides.
+_SHADOW_USERS_SQL = (
+    "SELECT u.`name`, u.`enabled`, COUNT(r.`name`) FROM `tabUser` u "
+    "LEFT JOIN `tabHas Role` r ON r.`parent` = u.`name` AND r.`parenttype` = 'User' "
+    "WHERE u.`name` LIKE %s GROUP BY u.`name`, u.`enabled`"
+)
+
+
+def shadow_users_on_site(db: Any) -> list[tuple[str, int, int]]:
+    """Every shadow user on the bound site as (name, enabled, number of roles held), sorted by name. One query; a
+    failed read raises (the caller fails closed)."""
+    rows = db.sql(_SHADOW_USERS_SQL, ("mem%@shadow.internal.invalid",))
+    return sorted((str(n), int(e or 0), int(c or 0)) for n, e, c in rows or () if _SHADOW_USER_RE.fullmatch(str(n)))
 
 
 def enabled_shadow_user(db: Any, member_ref: str) -> str | None:
@@ -4265,25 +4288,128 @@ class FrappeRuntimeBackend:
         name, disabled = self._managed_role(f, role_id)
         grants = self._role_grants(f, defn)
         plans = [self._plan_rules(f, dt, name, grants.get(dt)) for dt in sorted(set(grants) | self._rule_doctypes(f, name))]
-        if disabled is None:
-            f.get_doc({"doctype": "Role", "role_name": name, "desk_access": 0, "disabled": 0}).insert(ignore_permissions=True)
-        elif disabled:
-            f.db.set_value("Role", name, "disabled", 0)
-        for plan in plans:
-            self._write_rules(f, plan)
-        if hasattr(f.db, "commit"):
-            f.db.commit()
+        checked = False
+        try:
+            if disabled is None:
+                f.get_doc({"doctype": "Role", "role_name": name, "desk_access": 0, "disabled": 0}).insert(ignore_permissions=True)
+            elif disabled:
+                f.db.set_value("Role", name, "disabled", 0)
+            for plan in plans:
+                self._write_rules(f, plan)
+            self._verify_rules(f, name, plans)
+            checked = True
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+            self._clear_rule_caches(f, plans)
+        except Exception:
+            self._roll_back_rules(f, plans)
+            if checked:  # the commit or the clear after it raised: the engine may hold a wider rule than the store shows
+                self._zero_role_rules(f, name, plans)
+            raise
+
+    def _zero_role_rules(self, f: Any, name: str, plans: list[dict[str, Any]]) -> None:
+        """ERP-008 S2 fix round 2: the commit of a role write, or the cache clear after it, raised. The engine runs
+        queued after-commit jobs inside `commit()`, so the rows may be kept while the step fails and the store keeps
+        the role's old version. So that no holder of the role keeps a right the store does not show, every rule row of
+        this role is set to all zero by a plain UPDATE (no document hook, no cache step) and committed, then each
+        touched type's cached rules are cleared. If the commit failed before keeping anything, this also takes the
+        role's old rules away (fail safe). The apply ends `recovery_required` either way, so the role gives no right
+        until a person resolves the block and the role is written again. Best effort: the caller raises the first
+        error."""
+        cols = ", ".join(f"`{k}` = 0" for k in (*RULE_FLAGS, "if_owner"))
+        try:
+            f.db.sql(f"UPDATE `tabCustom DocPerm` SET {cols} WHERE `role` = %s", (name,))
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+        except Exception:
+            if hasattr(f.db, "rollback"):
+                try:
+                    f.db.rollback()
+                except Exception:
+                    pass
+        for plan in plans:  # each type on its own: one failed clear leaves no other type cached
+            try:
+                self._clear_rule_caches(f, [plan])
+            except Exception:
+                pass
 
     def _disable_role(self, f: Any, role_id: Any) -> None:
         """A disabled role keeps its record and holds no rules (ADR-0039 RM-008)."""
         name, disabled = self._managed_role(f, role_id)
         if disabled is None:
             return
-        for plan in [self._plan_rules(f, dt, name, None, revoking=True) for dt in sorted(self._rule_doctypes(f, name))]:
-            self._write_rules(f, plan)
-        f.db.set_value("Role", name, "disabled", 1)
-        if hasattr(f.db, "commit"):
-            f.db.commit()
+        plans = [self._plan_rules(f, dt, name, None, revoking=True) for dt in sorted(self._rule_doctypes(f, name))]
+        try:
+            for plan in plans:
+                self._write_rules(f, plan)
+            self._verify_rules(f, name, plans)
+            f.db.set_value("Role", name, "disabled", 1)
+            if hasattr(f.db, "commit"):
+                f.db.commit()
+        except Exception:
+            self._roll_back_rules(f, plans)
+            raise
+        self._clear_rule_caches(f, plans)
+
+    @staticmethod
+    def _verify_rules(f: Any, name: str, plans: list[dict[str, Any]]) -> None:
+        """ERP-008 S2 (ADR-0039 items 23 and 24): read back, before the commit, every managed rule row on every type the
+        plans touch, row by row (never merged), and every field level they set. A planned (role, level) holds one row
+        with exactly the planned flags and `if_owner`, and any other row of it is all zero (the writer zeroes, never
+        deletes, a second row); a row the plan cleared, a row that was not there when it planned, and any other row of
+        this role are all zero; a managed row the plan left alone (another role's own grant) is not judged. Each field
+        the plan moves has its level setter at the planned level. A difference raises, and the caller rolls back.
+        The columns are the pinned engine's (`RULE_FLAGS`; B1 of review 6567903311 on #1207)."""
+        keys = (*RULE_FLAGS, "if_owner")
+        bad = FrappeBackendError("postcondition_failed", {"reasonCode": "rule_readback"}, stage="execute")
+        for plan in plans:
+            known = {r["name"] for rows in plan["rows"].values() for r in rows}
+            cleared = {r["name"] for r in plan["clear"]}
+            found: dict[tuple[str, int], list[dict[str, int]]] = {}
+            for row in f.get_all("Custom DocPerm", filters={"parent": plan["doctype"]},
+                                 fields=["name", "role", "permlevel", *keys]):
+                role = str(row.get("role") or "")
+                if not role.startswith(ENGINE_NAME_PREFIX):
+                    continue
+                key, flags = (role, int(row.get("permlevel") or 0)), {k: int(row.get(k) or 0) for k in keys}
+                if key in plan["target"]:
+                    found.setdefault(key, []).append(flags)
+                elif (role == name or row.get("name") in cleared or row.get("name") not in known) and any(flags.values()):
+                    raise bad
+            for key, values in plan["target"].items():
+                want = {k: int(values.get(k, 0) or 0) for k in keys}
+                rows = found.get(key, [])
+                live = [r for r in rows if any(r.values())]
+                if live != ([want] if any(want.values()) else []):
+                    raise bad
+            if plan["setters"]:
+                held: dict[str, set[str]] = {}
+                for r in f.get_all("Property Setter", filters={"doc_type": plan["doctype"], "property": "permlevel"},
+                                   fields=["field_name", "value"]):
+                    held.setdefault(str(r.get("field_name")), set()).add(str(r.get("value")))
+                if any(held.get(fn) != {str(level)} for fn, level in plan["setters"]):
+                    raise bad
+
+    def _roll_back_rules(self, f: Any, plans: list[dict[str, Any]]) -> None:
+        """ERP-008 S2 (L2 of review 6567858383): a failed role write rolls back, then clears the cached rules of every
+        type it touched, so a rule read during the write is not kept. Best effort: the write's own error is raised."""
+        if hasattr(f.db, "rollback"):
+            try:
+                f.db.rollback()
+            except Exception:
+                pass
+        try:
+            self._clear_rule_caches(f, plans)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _clear_rule_caches(f: Any, plans: list[dict[str, Any]]) -> None:
+        """RM-010, DENY-26: after the commit the engine's cached rules of every touched type are cleared again, so a
+        call that cached them during the write does not keep a wider rule."""
+        if hasattr(f, "clear_cache"):
+            for plan in plans:
+                f.clear_cache(doctype=plan["doctype"])
 
     def role_gives_first_read(self, tenant_id: str, role_id: Any, defn: Any, fields: set[tuple[str, str]]) -> bool:
         """Fix round 1 (M1 of the RULES 42 review on #1118), read only, at plan: True when writing the role `defn` would
@@ -4346,8 +4472,11 @@ class FrappeRuntimeBackend:
             raise self._refuse("unsupported_value_type")
         resolved: dict[str, dict[str, Any]] = {}
         for p in perms:
-            entity = p.get("entity")
+            entity, actions = p.get("entity"), p.get("actions")
             if not isinstance(entity, str):
+                raise self._refuse("unsupported_value_type")
+            # ERP-008 S2, DENY-08: an action outside the action table (a future enum value) refuses, never dropped
+            if not isinstance(actions, list) or not all(isinstance(a, str) and a in BLUEPRINT_ACTIONS for a in actions):
                 raise self._refuse("unsupported_value_type")
             doctype = self._grant_doctype(f, entity)
             if doctype in resolved:
@@ -4404,6 +4533,7 @@ class FrappeRuntimeBackend:
                 p.get("actions"),
                 masked=bool(p.get("hiddenFields") or p.get("readOnlyFields")),
                 submittable=bool(int(getattr(meta, "is_submittable", 0) or 0)),
+                scope=scope,
             )
             if flags:
                 grants[doctype] = {"flags": {**flags, "if_owner": int(scope == "own_records")}, "hidden": hidden}
@@ -4665,6 +4795,23 @@ class FrappeRuntimeBackend:
             f.clear_cache(doctype=doctype)
 
     # ------------------------------------------------------------------ shadow users
+    def check_role_grants(self, tenant_id: str, grants: dict[str, list[Any]]) -> None:
+        """ERP-008 S2 (review 6567356399 on #1203): before a member sync writes anything, every entity a held role grants
+        passes the allowlist a role write passes (`_grant_doctype`, ADR-0051 item 3). The scope planner says "no place
+        limit" also for an applied id such as `company` or `employee`, which the allowlist refuses unless this adapter
+        made that type. A refusal changes no member; a failed read fails closed."""
+        with self._site_session(tenant_id) as (f, _):
+            for role_id in sorted(grants):
+                for entity in grants[role_id]:
+                    try:
+                        if not isinstance(entity, str):
+                            raise self._refuse("unsupported_value_type")
+                        self._grant_doctype(f, entity)
+                    except FrappeBackendError as exc:
+                        reason = exc.details.get("reasonCode", exc.code)
+                        raise FrappeBackendError("invalid_request", {"fields": ["/members/roleIds"], "reasonCode": reason},
+                                                 side_effect_free=True) from None
+
     def sync_members(
         self,
         tenant_id: str,
@@ -4681,9 +4828,17 @@ class FrappeRuntimeBackend:
 
             # SEC-022 (ADR-0051): every role must be an enabled adapter-owned role held under exactly its managed
             # name; anything else changes no member (unknown_role). sync_members never creates a role.
+            # ERP-008 S2 (RM-007, DENY-12): a user is enabled only while the member is active and holds a role; a user
+            # left disabled holds no engine role at all, so a stale role of a removed or paused member is neither kept
+            # nor resolved here (a member the call does not list can no longer block a full sync with `unknown_role`; a
+            # listed member's roleIds are still held to the configuration before this, contract 5.9).
+            def holds(rec: dict[str, Any]) -> bool:
+                return rec.get("status") == "active" and bool(rec.get("roleIds"))
+
             engine_roles: dict[str, str] = {}
             for ref in sorted(target_refs):
-                for r in (listed_members.get(ref) or {}).get("roleIds", []):
+                rec = listed_members.get(ref) or {}
+                for r in rec.get("roleIds", []) if holds(rec) else []:
                     try:
                         name, disabled = self._managed_role(f, r)
                     except FrappeBackendError:
@@ -4694,15 +4849,29 @@ class FrappeRuntimeBackend:
 
             # BPL-033 (Eldon's change 4 on #917): one transaction for every User; an engine error on any of them rolls
             # back the ones written before it and re-raises, as `execute_step` does, so no member is left half synced.
+            written: list[str] = []
             try:
+                # ERP-008 S2 (#1207): a `full` call also reaches every shadow user the store does not know (contract 5.9:
+                # "`full` mode disables every shadow user not listed"). Such a user is left when the engine kept a write
+                # whose store write was lost (the store's own commit failed, or the worker stopped, after the engine
+                # commit). It is read in one query, inside this site session and the store's transaction and site row
+                # lock (`_op_sync_members`), before anything is written; a failed read fails the call with nothing
+                # written. Each one that is enabled or holds a role is disabled with no role; every one is cleared from
+                # the cache after the commit (so a retry after a failed clear clears it again), and is in `written`, so
+                # the failure paths below treat it as any user this call wrote. A `delta` call touches none of them.
+                left_out: list[tuple[str, bool]] = []
+                if mode == "full":
+                    known = {shadow_user_email(ref) for ref in target_refs if ref in listed_members}
+                    left_out = [(name, bool(enabled or roles)) for name, enabled, roles in shadow_users_on_site(f.db)
+                                if name not in known]
                 for ref in sorted(target_refs):
                     rec = listed_members.get(ref)
                     if rec is None:
                         continue
                     email = shadow_user_email(ref)
                     label = shadow_user_label(ref)
-                    enabled = 1 if rec["status"] == "active" else 0
-                    roles_payload = [{"role": engine_roles[r]} for r in rec.get("roleIds", [])]
+                    enabled = int(holds(rec))
+                    roles_payload = [{"role": engine_roles[r]} for r in rec.get("roleIds", [])] if enabled else []
 
                     if hasattr(f.db, "exists") and f.db.exists("User", email):
                         u_doc = f.get_doc("User", email)
@@ -4730,16 +4899,72 @@ class FrappeRuntimeBackend:
                             }
                         )
                         u_doc.insert(ignore_permissions=True)
-
-                if hasattr(f.db, "commit"):
-                    f.db.commit()
+                    written.append(email)
+                for email, dirty in left_out:
+                    if dirty:
+                        u_doc = f.get_doc("User", email)
+                        u_doc.update({"enabled": 0, "roles": []})
+                        u_doc.save(ignore_permissions=True)
+                    written.append(email)
             except Exception:
                 if hasattr(f.db, "rollback"):
                     try:
                         f.db.rollback()
                     except Exception:
                         pass
+                for email in written:  # L2 of review 6567858383: nothing read during the write is kept (best effort)
+                    try:
+                        f.clear_cache(email)
+                    except Exception:
+                        pass
                 raise
+            # Fix round 2 (the Medium of review round 2): the commit itself can raise after the database kept the rows
+            # (the engine runs queued after-commit jobs inside `commit()`, and `User.on_update` queues one per saved
+            # user). Any commit failure therefore takes the same path as a failed clear below. The rollback first drops
+            # rows a commit that failed early did not keep, and the engine's rollback also drops the jobs still queued,
+            # so the disabling commit does not meet them again.
+            failed: Exception | None = None
+            try:
+                if hasattr(f.db, "commit"):
+                    f.db.commit()
+            except Exception as exc:  # noqa: BLE001 - raised below, after the disabling
+                failed = exc
+                if hasattr(f.db, "rollback"):
+                    try:
+                        f.db.rollback()
+                    except Exception:
+                        pass
+            # RM-010, DENY-26: after the commit each written user's cached roles and rights are cleared (the engine's
+            # `clear_cache(user)`, positional). Every user is tried; one failure skips none of the others.
+            for email in written:
+                try:
+                    f.clear_cache(email)
+                except Exception as exc:  # noqa: BLE001 - the first failure is raised below
+                    failed = failed or exc
+            if failed is not None:
+                # M1 of review 6567858383 and of review 6567903311: a failed commit or clear fails the call, and the
+                # caller's store then rolls back. So that no user this call wrote stays enabled without the store
+                # knowing it (a new member would stay able to act until the next successful `full` call), every
+                # written user is set disabled and committed before the error is raised. A plain UPDATE, because the engine's `set_value`
+                # and a save both clear caches first (`clear_document_cache`, `User.on_update`), which is what just
+                # failed. Act-as reads `enabled` from the database (`enabled_shadow_user`). The roles stay on these
+                # disabled users until a later call writes them (the same call again brings every member back; a
+                # `full` call that leaves one out takes its roles off). After a commit that failed before
+                # keeping anything, this also switches off members who were right before (fail safe; the same call
+                # brings them back). If this write or its commit fails as well (the database is gone), the users stay
+                # as the database holds them: the first error is raised all the same.
+                try:
+                    for email in written:
+                        f.db.sql("UPDATE `tabUser` SET `enabled` = 0 WHERE `name` = %s", (email,))
+                    if hasattr(f.db, "commit"):
+                        f.db.commit()
+                except Exception:
+                    if hasattr(f.db, "rollback"):
+                        try:
+                            f.db.rollback()
+                        except Exception:
+                            pass
+                raise failed
 
     # ------------------------------------------------------------------ probes & T36 caller impersonation
     def data_probe(self, tenant_id: str, pointer: str, value: Any = None) -> Any:

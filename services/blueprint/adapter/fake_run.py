@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 
+from . import fake_modules
 from .contract import sha
 from .fake_backward import give_back, is_link, set_aside
 from .fake_model import PLAN_TOKEN_TTL, AdapterError, _Early, _key, _MISSING, _prune_empty, _segs, _set_path, _Site, _walk
@@ -14,7 +15,9 @@ class Running:
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         segs = _segs(pointer)
         cfg = site.config
-        if kind == "settings.set":
+        if fake_modules.is_module(step):
+            fake_modules.run(site, step)
+        elif kind == "settings.set":
             doc = cfg["settings"].setdefault(segs[0], {})
             _set_path(doc, params["property"], params)
             if "after" not in params:  # a property removed (an undone first set): leave no empty settings shell behind
@@ -60,6 +63,8 @@ class Running:
             return bool(held and held["state"] == check) and node is _MISSING
         if check == "property_equals":
             return node is not _MISSING and _walk(node, _segs(pc["property"])) == pc["expected"]
+        if check == "count_equals" and pointer == "/modules":  # an object by key, absent when no module is on (9.7)
+            return len(sections.get("modules", {})) == pc["expected"]
         if check == "count_equals":
             return isinstance(node, list) and len(node) == pc["expected"]
         if check == "order_equals":
@@ -224,6 +229,8 @@ class Running:
                 if not passed and failure is None:
                     failure = AdapterError("postcondition_failed", {"postConditionId": pc["id"]}, stage="reconcile")
                     comp_fault = bool(fail_pc and fail_pc["comp"])
+            if failure is None and (lost := fake_modules.not_as_ordered(site, artifact["steps"])):
+                failure = AdapterError("postcondition_failed", {"stepSeq": lost["seq"], "pointer": lost["pointer"]}, stage="reconcile")
             stages.append({"stage": "reconcile", "status": "failed" if failure else "done"})
         if failure:
             self._compensate(site, steps, stages, finish, journal, pre_hash, failure, comp_fault, counterpart, keep)

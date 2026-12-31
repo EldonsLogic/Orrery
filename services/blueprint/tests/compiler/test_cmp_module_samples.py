@@ -100,48 +100,14 @@ def test_known_gap_a_plan_without_a_module_change_does_not_ask_for_team_review()
     assert not r.artifact["risk"]["touchesLedgerOrTax"] and not r.artifact["risk"]["requiresTeamReview"]
 
 
-def _module_steps(frm, to):
-    return M.module_steps([o for o in bpdiff.diff(frm, to)["ops"] if o["path"][0] == "modules"], frm, to)
-
-
-def test_a_failed_run_that_switched_crm_and_marketing_off_is_undone():
-    """5.6 and 9.4 item 8: the undo runs newest first, so marketing comes on while crm is still off. The site has to end
-    on the base revision, wherever the run stopped, and not in recovery_required."""
-    base, target = M._with(KEYS, 1), M._with(("manufacturing", "projects"), 2)
-    a = M.between(base, target)
+def test_crm_and_marketing_go_off_and_come_back_in_one_artifact():
+    """5.6 and 9.4 item 8: crm first both ways. What a failed run makes of it is tested on the test adapter
+    (`test_adp_module_steps.py`)."""
+    a = M.between(M._with(KEYS, 1), M._with(("manufacturing", "projects"), 2))
     assert art.check(a) == [] and not list(H.ARTIFACT_VALIDATOR.iter_errors(a))
     assert [(s["kind"], s["pointer"]) for s in a["steps"]] == [
         ("module.disable", "/modules/crm"), ("module.disable", "/modules/marketing")]
-    for ran in (1, 2):
-        assert M.failed_run(base["modules"], a["steps"], a["inverse"]["steps"], ran)[0] == "compensated", ran
-    # a rollback runs the undo in its own order: crm first, nothing refused
     assert [s["pointer"] for s in a["inverse"]["steps"]] == ["/modules/crm", "/modules/marketing"]
-    # and a rollback of the switch-on that fails is undone like the run above
-    on = M.between(target, {**base, "meta": {**base["meta"], "revision": 3}})
-    for ran in (1, 2):
-        assert M.failed_run(base["modules"], on["inverse"]["steps"], on["steps"], ran)[0] == "compensated", ran
-
-
-def test_every_failed_run_over_the_four_modules_ends_on_its_base():
-    docs = {c: M._with(c, 1) for c in SETS}
-    would_be_refused = set()
-    for frm, to in PAIRS:
-        steps, undo = _module_steps(docs[frm], docs[to]), _module_steps(docs[to], docs[frm])
-        for ran in range(len(steps) + 1):
-            end, codes, _ = M.failed_run(docs[frm].get("modules", {}), steps, undo, ran)
-            assert end == "compensated", (frm, to, ran)
-            if codes:
-                would_be_refused.add((frozenset(frm) - frozenset(to) >= {"crm", "marketing"}, *codes))
-    # the only refusal a run meets on its own way back is marketing before crm, after both were switched off
-    assert would_be_refused == {(True, "subject_missing")}
-
-
-def test_an_undo_that_does_not_end_on_the_base_is_not_called_undone():
-    a = M.between(M._with(KEYS, 1), M._with(("manufacturing", "projects"), 2))
-    base, undo = M._with(KEYS, 1)["modules"], copy.deepcopy(a["inverse"]["steps"])
-    assert M.failed_run(base, a["steps"], undo, 2)[0] == "compensated"
-    undo[0]["params"]["definition"]["pipeline"]["stages"].pop()
-    assert M.failed_run(base, a["steps"], undo, 2)[0] == "recovery_required"
 
 
 WORK_ORDER, TASK = {"kind": "work_order", "status": "not_started"}, {"kind": "task", "status": "working"}
@@ -186,23 +152,19 @@ def test_hours_count_only_while_the_module_bills_them():
     assert M.kept_documents({"doc": _sheet((True, False)), "task": TASK}, on, {}) == {"projects": 1}
 
 
-def test_work_opened_during_a_failed_run_does_not_stop_its_undo():
-    """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run,
-    which ends on the base revision, keeps the documents and names them for a person."""
+def test_work_that_blocks_a_plan_is_counted_when_an_undo_leaves_its_module_off():
+    """ADR-0187 open point 4: such work blocks a plan that switches the module off, but not the undo of a failed run
+    (`test_fake_kept_documents.py`), which keeps the documents and counts them for a person."""
     base, target = M._with((), 1), M._with(("manufacturing", "projects"), 2)
     a = M.between(base, target)
-    opened = {"work_order_7": WORK_ORDER}
-    assert M.refusal(target["modules"], a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
-    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, opened) == (
-        "compensated", ["subject_in_use"], {"manufacturing": 1})
+    on, opened = target["modules"], {"work_order_7": WORK_ORDER}
+    assert M.refusal(on, a["inverse"]["steps"][0], a["inverse"]["steps"], opened) == "subject_in_use"
+    assert M.kept_documents(opened, on, {}) == {"manufacturing": 1}
     # nothing to name when the undo leaves the module of the document on
-    both = M.between(M._with(("manufacturing",), 1), target)
-    on = M._with(("manufacturing",), 1)["modules"]
-    assert M.failed_run(on, both["steps"], both["inverse"]["steps"], 1, opened) == ("compensated", [], None)
+    assert M.kept_documents(opened, on, {"manufacturing": on["manufacturing"]}) is None
     # a number for each module that is off now; an id never leaves the site
     more = {**opened, "work_order_8": WORK_ORDER, "Order of Huda": TASK}
-    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 2, more)[2] == {"manufacturing": 2, "projects": 1}
-    assert M.failed_run({}, a["steps"], a["inverse"]["steps"], 1, opened)[2] == {"manufacturing": 1}
+    assert M.kept_documents(more, on, {}) == {"manufacturing": 2, "projects": 1}
 
 
 def _conflicts(was, now, base, target):

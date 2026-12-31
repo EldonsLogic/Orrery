@@ -3,8 +3,8 @@ with bpdiff and the compiler's own validation, component gate, checks and sealin
 `concepts` of a new entity are written out here a second time, apart from `compiler/modules.py`: the compiler's output
 for `revisions(name)` must equal these files, and its steps for every other pair must equal these
 (test_cmp_modules.py). The ledger flag here is only as wide as the samples need.
-Below the samples: the example mapping as each revision needs it, and the undo of a failed run (engine-adapter.md 9.4
-item 8) for the test adapter to take over.
+Below the samples: the example mapping as each revision needs it, and the rules of engine-adapter.md 5.6.6 and 9.4 item 8
+that the test adapter has still to take over. The ones it has are in adapter/fake_modules.py.
 
 Data: contracts/examples/blueprint-modules-minimal.json and its mapping, the fixture registry, and synthetic manifests
 for the three module components the registry has none for. Nothing here is a real company or component.
@@ -16,6 +16,7 @@ import hashlib
 
 import bpdiff
 import cmp_helpers as H
+from adapter import fake_modules
 from compiler import artifact as art
 from compiler.components import resolve_components
 from compiler.core import _ref
@@ -141,9 +142,9 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
     return art.seal(a)
 
 
-def _resolve(bp: dict) -> dict:
+def _resolve(bp: dict, valid: bool) -> dict:
     reg = H.registry(manifests())
-    assert not validate(bp, ValidationContext(registry=reg.as_validation_context_registry())).errors
+    assert not valid or not validate(bp, ValidationContext(registry=reg.as_validation_context_registry())).errors
     resolved, issues = resolve_components(bp, reg, "sandbox")
     assert not issues, issues
     return resolved
@@ -153,8 +154,9 @@ def build(name: str) -> dict:
     return between(*revisions(name))
 
 
-def between(base: dict, target: dict) -> dict:
-    was, now = _resolve(base), _resolve(target)
+def between(base: dict, target: dict, valid: bool = True) -> dict:
+    """`valid` false: also for a set of modules that the example cannot have alone, because one names what another binds."""
+    was, now = _resolve(base, valid), _resolve(target, valid)
     d = bpdiff.diff(base, target)
     both = {**was, **now}
     return _side(d, base, target, now, both, _side(bpdiff.invert(d), target, base, was, both, None))
@@ -224,14 +226,9 @@ def _entry_parts(m: dict, name: str, same: set) -> list[tuple]:
 
 
 def _module_parts(m: dict, bp: dict, keys: set) -> list[tuple]:
-    return ([(f"module {k}", _without_provenance(bp["modules"][k])) for k in keys]
+    return ([(f"module {k}", fake_modules.bare(bp["modules"][k])) for k in keys]
             + [(f"setting {s['setting']}", s) for s in m.get("moduleSettings", []) if s["setting"].split(".")[0] in keys]
             + [("marketingAudience", m.get("marketingAudience"))] * ("marketing" in keys))
-
-
-def _without_provenance(node: dict) -> dict:
-    return {k: [{n: v for n, v in e.items() if n != "provenance"} for e in part] if k in ("emailTemplates", "abTests") else part
-            for k, part in node.items() if k != "provenance"}
 
 
 CLOSED = {None: 0, "read": 1, "none": 2}  # how closed a field is for a role: open, read-only, hidden
@@ -326,41 +323,11 @@ def blocks(document: dict, on: dict) -> bool:
         h["billable"] and not h["billed"] for h in document["hours"])
 
 
-# --- a run on a site, modules only (engine-adapter.md 5.6 and 9.4 item 8); the test adapter takes this over
 def refusal(on: dict, step: dict, steps: list[dict], opened: dict | None = None) -> str | None:
-    """The reason code of "Refuses what cannot run", for the part that is about the modules themselves, and of the check for
-    documents that block (ADR-0187 open point 4). `opened`: id to document."""
-    key, kind = step["subject"]["id"], step["kind"]
-    if kind == "module.enable":
-        return "subject_exists" if key in on else "subject_missing" if key == "marketing" and "crm" not in on else None
-    if key not in on:
-        return "subject_missing"
-    off = {s["subject"]["id"] for s in steps if s["kind"] == "module.disable"}
-    needed = key == "crm" and "marketing" in on and "marketing" not in off
-    return "subject_in_use" if kind == "module.disable" and (
-        needed or any(MODULE_OF[d["kind"]] == key and blocks(d, on) for d in (opened or {}).values())) else None
-
-
-def after(on: dict, step: dict) -> dict:
-    p, rest = step["params"], {k: v for k, v in on.items() if k != step["subject"]["id"]}
-    return rest if step["kind"] == "module.disable" else {**rest, step["subject"]["id"]: p.get("after", p.get("definition"))}
-
-
-def failed_run(on: dict, steps: list[dict], undo: list[dict], ran: int, opened: dict | None = None) -> tuple[str, list, dict | None]:
-    """A run that fails after `ran` steps, while people opened these documents: how it ends, the reason codes that its undo
-    steps would get in a plan, and the outcome's `keptDocuments`, because the undo left their module off. Neither stops
-    the undo: what counts is that the site is on its base again at the end (9.4 item 8)."""
-    now, by_pointer, codes = on, {s["pointer"]: s for s in undo}, []
-    nodes = dict(on)  # each module as it last was: whether it bills hours is read there
-    for s in steps[:ran]:
-        assert refusal(now, s, steps) is None
-        now = after(now, s)
-        nodes.update(now)
-    for s in reversed(steps[:ran]):
-        s = by_pointer[s["pointer"]]
-        codes += [c for c in [refusal(now, s, undo, opened)] if c]
-        now = after(now, s)
-    return ("compensated" if now == on else "recovery_required"), codes, kept_documents(opened or {}, nodes, now)
+    """The test adapter's own answer, and then the check for documents that block, which it takes over as well. `opened`: id to document."""
+    key = step["subject"]["id"]
+    return fake_modules.refusal(on, step, steps) or ("subject_in_use" if step["kind"] == "module.disable" and any(
+        MODULE_OF[d["kind"]] == key and blocks(d, on) for d in (opened or {}).values()) else None)
 
 
 def kept_documents(opened: dict, was: dict, on: dict) -> dict | None:

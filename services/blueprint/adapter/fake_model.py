@@ -175,7 +175,7 @@ class _Site:
         self.applied_ids: set[str] = set()
         self.history: list[dict] = []  # applied records, newest last; a rollback pops one and "rolls back to" the previous
         self.lock: str | None = None
-        self.config = {"settings": {}, **{s: [] for s in SECTION_OF.values()}}
+        self.config = {"settings": {}, "modules": {}, **{s: [] for s in SECTION_OF.values()}}  # modules by key, as in the Blueprint
         self.retained: dict[str, dict] = {}
         self.waiting: dict[str, dict] = {}  # restored entity -> its relations and link whose own steps have not run yet (5.6.4)
         self.data: dict[str, Any] = {}

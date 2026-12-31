@@ -17,6 +17,7 @@ from typing import Any, Callable
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 from .fake_model import (EXPORTED, PLAN_TOKEN_TTL, SECTION_OF, SETTINGS, STEP_KINDS, AdapterError, HooksDisabled, _cfg_segs,
                          _fields_of, _MISSING, _project, _Site, _ulid, _walk)
+from .fake_modules import EXPORTED_MODULE, MODULE_KINDS, exported
 from .fake_plan import Planning
 from .fake_run import Running
 
@@ -321,13 +322,14 @@ class FakeAdapter(Planning, Running):
 
     # ---------------------------------------------------------------- simple operations
     def _op_capabilities(self, context, inp, site, audit):
-        kinds = [{"kind": k, "support": v} for k, v in sorted(STEP_KINDS.items())]
+        modules = "0.5.0" in self.artifact_schemas  # 5.1: the module kinds and key are listed with that schema and only then
+        kinds = [{"kind": k, "support": v} for k, v in sorted({**STEP_KINDS, **(MODULE_KINDS if modules else {})}.items())]
         return {"adapterId": ADAPTER_ID, "adapterVersion": ADAPTER_VERSION, "contractVersions": list(self.contract_versions),
                 "artifactSchemaVersions": list(self.artifact_schemas), "versionSets": list(VERSION_SETS),
                 "stepKinds": kinds,
                 "limits": {"maxRequestBytes": MAX_REQUEST_BYTES, "maxStepsPerArtifact": MAX_STEPS,
                            "maxMembersPerSync": MAX_MEMBERS, "planTokenTtlSeconds": PLAN_TOKEN_TTL},
-                "exportedProperties": copy.deepcopy(EXPORTED), "idempotencyRetentionSeconds": 30 * 86400,
+                "exportedProperties": copy.deepcopy({**EXPORTED, **({"module": EXPORTED_MODULE} if modules else {})}), "idempotencyRetentionSeconds": 30 * 86400,
                 "features": {"signatureVerification": False, "previewPredictsExport": True, **COMPILER_FEATURES}}, False
 
     def _op_provision_site(self, context, inp, site, audit):
@@ -380,6 +382,8 @@ class FakeAdapter(Planning, Running):
                 sections["settings"][name] = _project("settings_intl" if name == "i18n" else "settings_" + name, cfg["settings"][name])
         for kind, section in SECTION_OF.items():
             sections[section] = sorted((_project(kind, e) for e in cfg[section]), key=lambda e: e["id"])
+        if cfg["modules"]:
+            sections["modules"] = exported(cfg["modules"])
         rev = site.applied["revision"] if site.applied else None
         return {"exportSchema": "0.1.0", "engineTarget": copy.deepcopy(site.engine_target),
                 "blueprintId": site.blueprint_id, "revision": copy.deepcopy(rev), "sections": sections}

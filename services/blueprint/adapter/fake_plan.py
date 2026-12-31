@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 
+from . import fake_modules
 from .contract import sha
 from .fake_backward import INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
@@ -40,7 +41,9 @@ class Planning:
         # subject_missing; if a trial run raises (that step is blocked anyway), later steps fall back to the live site.
         split = _split_view(artifact)
         for step in artifact["steps"]:
-            disp, reason, ddl = self._judge(trial if trial is not None else site, step, split)
+            found = trial if trial is not None else site
+            disp, reason, ddl = (fake_modules.judge(found, step, artifact["steps"]) if fake_modules.is_module(step)
+                                 else self._judge(found, step, split))
             if trial is not None and step["kind"].endswith(".reorder") and disp in ("ok", "gated") \
                     and not self._order_matches(trial, step):
                 disp, reason = "blocked", "definition_conflict"  # order must list exactly the active keys (ADR-0072)
@@ -185,7 +188,7 @@ class Planning:
             else:
                 change = "replace"
             row = {"change": change, "pointer": pointer}
-            if kind.endswith(("set_property", "settings.set", ".configure")):
+            if kind.endswith(("set_property", "settings.set", ".configure")) and not fake_modules.is_module(step):
                 row["property"] = step["params"]["property"]
             rows.append(row)
         return sorted(rows, key=lambda r: (r["pointer"], r.get("property", "")))

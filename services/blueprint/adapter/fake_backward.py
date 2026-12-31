@@ -1,5 +1,5 @@
-"""The 0.4.0 duties of the in-memory fake adapter (contracts/engine-adapter.md 9.4 item 7 and 5.6.4): what a step names has
-to be there when it runs, and an entity's relations and workflow link are steps of their own."""
+"""The 0.4.0 duties of the in-memory fake adapter (contracts/engine-adapter.md 9.4 item 7 and 5.6.4): what a step names, a
+module step of 0.5.0 included, has to be there when it runs, and an entity's relations and workflow link are steps of their own."""
 from __future__ import annotations
 
 import json
@@ -45,6 +45,12 @@ def named(step: dict) -> list[str]:
         refs += [("entities", d.get("entity")), *(("roles", r) for r in d.get("visibleToRoles", []))]
     elif kind == "entity.set_property" and prop == LINK:
         refs.append(("workflows", after))
+    elif kind in ("module.enable", "module.configure"):
+        node = d or after
+        refs += [("components", node["component"]), ("components", node.get("timesheets", {}).get("invoicingComponent"))]
+        refs += [("entities", e) for e in node["entities"].values()] + [("locations", w) for w in node.get("warehouses", {}).values()]
+        refs += [("roles", r) for part in ("manage", "work", "view") for r in node["roles"].get(part, [])]
+        refs += [("roles", r) for part in ("views", "segments") for e in node.get(part, []) for r in e.get("visibleToRoles", [])]
     elif kind == "settings.set" and step["pointer"] == "/compliance" and prop in (EINVOICING, EINVOICING + "/componentId"):
         refs.append(("components", after.get("componentId") if isinstance(after, dict) else after))
     return sorted({f"/{section}/{_esc(i)}" for section, i in refs if i is not None})

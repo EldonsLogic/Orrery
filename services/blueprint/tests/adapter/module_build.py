@@ -1,0 +1,105 @@
+"""What the module cases share: a build of the test adapter that lists artifact schema 0.5.0, a site that stands on a
+Blueprint revision, and calls that state the contract version of their artifact. The adapter itself lists 0.5.0 only when
+every duty of engine-adapter.md 9.4 item 8 is there; until then these cases say nothing about any other adapter."""
+import copy
+import json
+import sys
+from pathlib import Path
+
+from adapter import testkit as t
+from adapter.fake import ARTIFACT_SCHEMA_VERSIONS, CONTRACT_VERSIONS, SECTION_OF, FakeAdapter
+from adapter.harness import FakeHarness
+from conftest import CheckedHarness
+
+sys.path += [str(Path(__file__).resolve().parents[1] / "compiler"), str(Path(__file__).resolve().parents[2] / "diff")]
+import module_samples as M  # noqa: E402
+import cmp_helpers as H  # noqa: E402
+from compiler import compile_blueprint  # noqa: E402
+
+KEYS = ("crm", "manufacturing", "marketing", "projects")
+
+
+class Speaks05(FakeAdapter):
+    contract_versions = [*CONTRACT_VERSIONS, "0.4.2", "0.5.0"]
+    artifact_schemas = [*ARTIFACT_SCHEMA_VERSIONS, "0.4.0", "0.5.0"]
+
+
+def revision(on, number):
+    """The example with these modules only, as a Blueprint that stands on its own: what one of them takes from another that is
+    not there goes too (the campaign of crm, the product blocks of marketing)."""
+    bp = M._with(on, number)
+    if "crm" in on and "marketing" not in on:
+        del bp["modules"]["crm"]["entities"]["campaign"]
+        bp["modules"]["crm"]["campaignLink"] = False
+    if "marketing" in on and "manufacturing" not in on:
+        for template in bp["modules"]["marketing"]["emailTemplates"]:
+            for variant in template["variants"]:
+                variant["blocks"] = [b for b in variant["blocks"] if b["type"] != "product"]
+    return bp
+
+
+def compiled(target, base=None):
+    """The compiler's artifact for a change between two revisions, each with the example mapping as it needs it."""
+    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping_for(target), environment="sandbox", base=base,
+                          base_mapping=M.mapping_for(base) if base else None, artifact_schemas=["0.3.0", "0.4.0", "0.5.0"],
+                          adapter_features={"splitLinkCycles": True})
+    assert r.ok, [str(i) for i in r.errors]
+    return r.artifact
+
+
+def sample(name):
+    return json.loads((t.EXAMPLES / f"compiled-artifact-v0-5-module-{name}.json").read_text(encoding="utf-8"))
+
+
+def site_on(bp, art, adapter=None, applied=None):
+    """A site that holds the revision `bp`: the one before `art`, or, with `applied`, the one that `art` led to."""
+    h = CheckedHarness(FakeHarness(adapter or Speaks05()))
+    assert t.provision(h, site_class="sandbox", target=art["engineTarget"], blueprint_id=art["blueprint"]["id"])["ok"]
+    site = h.adapter.sites["t_alpha"]
+    site.config.update({s: copy.deepcopy(bp.get(s, [])) for s in SECTION_OF.values()}, modules=copy.deepcopy(bp.get("modules", {})))
+    site.history = [{"artifactId": "art_" + "0" * 32, "revision": art["blueprint"]["base"]}]
+    if applied:
+        site.history.append({"artifactId": art["artifactId"], "revision": art["blueprint"]["target"]})
+    site.applied, site.applied_ids = copy.deepcopy(site.history[-1]), {a["artifactId"] for a in site.history}
+    return h
+
+
+def send(h, op, artifact, version=None, **more):
+    return h.call(op, t.ctx(version=version or artifact["artifactSchema"]), {"artifact": artifact, **more})
+
+
+def plan(h, artifact):
+    r = send(h, "plan", artifact)
+    assert r["ok"], r
+    return r["result"]
+
+
+def reasons(h, artifact):
+    return [(s["disposition"], s.get("reasonCode")) for s in plan(h, artifact)["steps"]]
+
+
+def apply_call(h, artifact):
+    planned = plan(h, artifact)
+    return send(h, "apply", artifact, idempotencyKey=t.key(), planToken=planned["planToken"], approvals=t.approvals_for(planned, artifact))
+
+
+def apply(h, artifact):
+    r = apply_call(h, artifact)
+    assert r["ok"], r
+    return r["result"]
+
+
+def rollback_call(h, forward):
+    return h.call("rollback", t.ctx(version=forward["artifactSchema"]), {
+        "idempotencyKey": t.key(), "forwardArtifact": forward, "reason": "owner_request",
+        "approvals": {"rollbackApproved": t.ulid(), "gateApproved": t.ulid()}})
+
+
+def rollback(h, forward):
+    r = rollback_call(h, forward)
+    assert r["ok"], r
+    return r["result"]
+
+
+def modules(h):
+    return t.export(h)["export"]["sections"].get("modules")

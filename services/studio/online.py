@@ -416,6 +416,7 @@ class Space(DiscoveryRuntime):
             data = json.loads(json.dumps(session.to_dict()))  # a copy; the owner's words are stored with phones and the like masked
             for words in (*data["answers"].values(), *data["said"].values(), *data["offers"].values()):
                 _mask_words(words)
+            data["doubts"] = {q: [mask(x) for x in typed] for q, typed in data["doubts"].items()}  # an amount as it was typed may be a phone number after all
             for f in data["flags"]:
                 f["detail"] = mask(f["detail"])
             self._write(self.store.save, {"session": data, "thread": thread, **self.talked,

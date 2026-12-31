@@ -172,7 +172,8 @@ def test_the_example_story_of_the_demo_reaches_a_plan_with_one_yes(make, languag
     assert b.approve().status == 200
 
 
-@pytest.mark.parametrize("language,doubt,named", [("en", "I'd rather have 90,000 for sales orders", "no, make it 95,000 for sales orders"), ("ar", "أبغى 90 ألف لأوامر البيع", "لا، خليها 95 ألف لأوامر البيع")])
+@pytest.mark.parametrize("language,doubt,named", [("en", "I'd rather have 90,000 for sales orders", "no, make it 95,000 for sales orders"), ("ar", "أبغى 90 ألف لأوامر البيع", "لا، خليها 95 ألف لأوامر البيع"),
+                                                  ("en", "I'd be happier with 90,000", "yes 95,000"), ("en", "I'd be happier with 90000", "95,000"), ("ar", "أبغاها ٩٠ ألف", "نعم 95 ألف")])
 def test_a_limit_of_the_example_story_that_the_owner_corrects_is_in_the_plan(make, language, doubt, named):
     """No button for a yes while two amounts stand; the yes that is typed keeps nothing, also after a restart. The number that is named goes into the plan."""
     b, words = Browser(make(stand_in)).sign_in(), apphost.LABELS[language]
@@ -1146,8 +1147,11 @@ def test_an_open_question_about_an_amount_is_stored_with_phones_hidden_and_comes
     space = next(iter(b.app.spaces._open.values()))
     limit, phone = "q_sales_order_threshold", "+971 50 123 4567"
     next(iter(space._sessions.values()))[0].offers[limit] = {"typed": [phone, "90,000"], "values": [90000], "quote": "90,000 or " + phone, "around": ["", ""]}
+    next(iter(space._sessions.values()))[0].doubts[limit] = ["90,000", phone]
     space._save()
-    kept = b.app.store.load(space.sid)[0]["session"]["offers"][limit]
+    row = b.app.store.load(space.sid)[0]["session"]
+    kept = row["offers"][limit]
+    assert row["doubts"][limit][0] == "90,000" and "123 4567" not in json.dumps(row)
     assert "123 4567" not in json.dumps(kept) and kept["typed"][1] == "90,000" and kept["values"] == [90000]
     b.app = make(Provider())
     b.answers()  # the saved chat opens again

@@ -20,7 +20,7 @@ from connectors.sanitise import comparison_copy
 
 from .catalog import Question, ValueRejected, instantiate_module, strip_marks, validate_values, without_personal
 from .extract import MAX_OWNER_TEXT, NO, _norm, clean_untrusted, detect_language, long_number, over, parse_deterministic, stated, unclear_number
-from .limits import LIMITS, limits_in
+from .limits import LIMITS, left_over, limits_in, said
 from .number_words import number_values, read
 from .session import MAX_OFFERED, MAX_QUOTE, Session
 
@@ -415,8 +415,31 @@ def _checked(catalog, item: Any, heard: str, text: str) -> tuple:
     raise ValueRejected("the owner did not write the quoted words, or they do not support the value")
 
 
-def _offer(q: Question, seen: dict, text: str, mask) -> dict:
-    """What the chat keeps to ask whether an amount of `text` is the limit `q` (`limits_in`): the amounts, and the owner's words around the first one."""
+def _more(old, new) -> list:
+    """The amounts of a question that is open, and new ones. The first one stays, however many follow."""
+    seen = {}
+    for x in (*(old or ()), *new):
+        seen.setdefault(said(x) if isinstance(x, str) else x, x)  # "90,000" and "90k" are one
+    rows = list(seen.values())
+    return rows[:1] + rows[1:][-(MAX_OFFERED - 1):]
+
+
+def _doubt(s: Session, qid: str, words) -> list:
+    s.doubts[qid] = _more(s.doubts.get(qid), [w[:MAX_QUOTE] for w in words])
+    return s.doubts[qid]
+
+
+def hold(s: Session, text: str, placed: set = frozenset()) -> dict:
+    """The rule that stands behind every reader (WEB-062): an amount written beside a list of limits, which is not in it and which nothing `placed`, holds the
+    next yes until the owner says which number counts (`Talk._settle`). It needs no AI, no name of a limit and no word that corrects."""
+    now = {q: (s.pending.get(q) or s.answers[q]["values"])[q] for q in LIMITS if q in s.pending or s.answers.get(q, {}).get("status") == "proposed"}
+    about = {q: v for q, v in now.items() if q in s.doubts} or now
+    return {q: _doubt(s, q, words) for q, words in left_over(text, {*placed, *now.values()}, about).items()}
+
+
+def _offer(q: Question, seen: dict, text: str, mask, open_: Optional[dict] = None) -> dict:
+    """What the chat keeps to ask whether an amount of `text` is the limit `q` (`limits_in`): the amounts, and the owner's words around the first one. With
+    the question that is `open_` already, its amounts stay in it."""
     values, words = [], next(iter(seen))
     for value in dict.fromkeys(v for v in seen.values() if v is not None):
         try:
@@ -425,7 +448,8 @@ def _offer(q: Question, seen: dict, text: str, mask) -> dict:
             pass  # not an amount that a plan can hold: the owner is asked which one it is
     quote = next(_owner_words(words, text), "")
     around = tuple(_HIDDEN.sub("…", hide_registration(mask(x), q.id)) for x in _around(words, quote, text)) if quote else ()
-    return {"typed": list(seen)[:MAX_OFFERED], "values": values[:MAX_OFFERED] if quote else [], **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
+    old = open_ or {}
+    return {"typed": _more(old.get("typed"), seen), "values": _more(old.get("values"), values if quote else []), **({"quote": quote} if quote else {}), **({"around": list(around)} if around else {})}
 
 
 def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: bool = False) -> TellResult:
@@ -439,7 +463,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
     if not text.strip():
         return out
     s.language = detect_language(text, s.language)
-    waiting = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values())
+    waiting, open_ = bool(s.pending) or any(a["status"] == "proposed" for a in s.answers.values()), next(iter(s.offers), None)
     asked = None if waiting or s.offers else s.current  # while a list or an amount waits for a yes, the next question is not on the screen
     country = iv.country(s)
 
@@ -449,14 +473,24 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         joined = found and vat_number_in(text, *at)[0] and not vat_number_in(_apart(owner_text), *at)[0]
         return [] if joined else found  # "phone<hidden sign>number 3000..." became "phonenumber"
 
+    def left(placed: set = frozenset()) -> None:
+        """The amounts that nothing placed (`hold`). Below a question about an amount they go into that question."""
+        if not limits_too:
+            return
+        out.unplaced.update(hold(s, text, placed))
+        if not waiting and open_ in s.offers:
+            more = left_over(text, {*placed, *s.offers[open_]["values"]}, {open_: None}).get(open_, ())
+            if seen := {w: next((p.value for p in read(w)[1]), None) for w in more if read(w)[1]}:
+                s.offers[open_] = _offer(iv.catalog.get(open_), seen, text, getattr(port, "mask", str), s.offers[open_])
+                out.asked.append(open_)
+
     own = registration()
     # Code reads the approval limits too, and keeps those that the AI passes over, or that were not sent to it ("above 90000" beside "VAT").
     given = {q: next(iter((s.pending.get(q) or s.answers[q]["values"]).values())) for q in LIMITS
              if q in s.pending or s.answers.get(q, {}).get("status", "default") != "default"}
     listed = tuple(dict.fromkeys([*(q for q, a in s.answers.items() if a["status"] == "proposed"), *s.pending]))
     doubted = [q for q in s.doubts if q in listed]
-    here = doubted[0] if len(doubted) == 1 else asked or next(iter(s.offers), None)  # the limit that our question is about
-    limits, unsure = limits_in(text, given, here, listed) if rest and limits_too else ({}, {})
+    limits, unsure = limits_in(text, given, asked or open_, listed, tuple(doubted)) if rest and limits_too else ({}, {})
     heard = text
     for f in own:
         heard = heard.replace(f["quote"], "[pd:number]")
@@ -479,6 +513,7 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
                 or any(not isinstance(v, list) for v in reply.values())):
             out.failed = True
             if not (facts or limits or unsure):
+                left()
                 return out
             reply = {"facts": [], "other_requests": []}  # the number that code read is kept
         for item in reply["facts"][:MAX_FACTS]:
@@ -535,18 +570,13 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
         digits = instantiate_module().vat_number_digits(new)
         if typed and digits and any(len(v["vat_number"]) != digits for _, v, *_ in typed):
             out.misfit, s.misfit = REGISTRATION[1] not in kept, s.misfit or "told"
-    for quote in (*out.limits, *(q for _, _, q, _ in kept.get(REGISTRATION[1], ())), *(w for seen in unsure.values() for w in seen)) if out.hidden else ():  # an amount that we show was not left out
-        heard = heard.replace(quote, " ")
-        out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
     if limits_too:  # only the chat asks about them
         iv.amount_typed(s, *unsure, *lost)
     for qid, seen in unsure.items():
-        if not any(seen.values()) and (unclear_number(text) or long_number(text)):
-            continue  # "90.000" and a number too long to keep are asked about by themselves
         if qid in listed:
-            out.unplaced[qid] = s.doubts[qid] = list(seen)[:MAX_OFFERED]
-        else:
-            s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str))
+            out.unplaced[qid] = _doubt(s, qid, seen)
+        elif any(seen.values()) or not (unclear_number(text) or long_number(text)):  # "90.000" and a number too long to keep are asked about by themselves
+            s.offers[qid] = _offer(iv.catalog.get(qid), seen, text, getattr(port, "mask", str), s.offers.get(qid))
             out.asked.append(qid)
     numbers = [x for x in REGISTRATION if x in listed]
     for q in iv.catalog.questions:
@@ -564,5 +594,15 @@ def tell(iv, s: Session, owner_text: str, port, rest: bool = True, limits_too: b
             elif waited:
                 out.kept.append(q.id)
     out.moved = [x for x in numbers if new and x not in out.understood + out.changed and x not in s.pending and s.answers.get(x, {}).get("status") != "proposed"]
+    if limits_too:
+        facts_now = [v for q in (*out.understood, *out.changed) if q not in LIMITS for v in (s.pending.get(q) or s.answers[q]["values"]).values()]
+        words = [w for q in (*out.asked, *out.unplaced) for w in unsure[q]]
+        placed = {*words, *(p.value for w in words for p in read(w)[1]), *(given[q] for q in given if q in listed),
+                  *(x for v in facts_now for x in (number_values(v) if isinstance(v, str) else v if isinstance(v, (list, tuple)) else (v,)))}
+        left(placed)
+    shown = (*out.limits, *(q for _, _, q, _ in kept.get(REGISTRATION[1], ())), *(w for rows in (*unsure.values(), *out.unplaced.values()) for w in rows))
+    for quote in shown if out.hidden else ():  # an amount that we show was not left out
+        heard = heard.replace(quote, " ")
+        out.hidden = len(_HIDDEN_NUMBER.findall(hide_registration(getattr(port, "mask", str)(heard), about))) > len(_HIDDEN_NUMBER.findall(heard))
     iv.advance(s)
     return out

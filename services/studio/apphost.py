@@ -179,6 +179,7 @@ class DiscoveryRuntime:
             # The first message of a chat that goes on answers no question. The first one of all is read, unless it is only a greeting:
             # by the AI, or else as the company's name. What is found in it waits for a yes.
             if opens and (personal or sector.greeting(text) or not (fresh or new)):
+                self.lists.pass_over(session, text if beside_id or not personal else "")
                 parts += [words["rest_unread"]] if beside_id and not sector.greeting(text) else []
                 parts.append(words["tell" if fresh else "resume"])
                 if fresh:
@@ -187,6 +188,7 @@ class DiscoveryRuntime:
             elif personal:  # what is left answers nothing: "12," is left of "12,784, 1990, ...", which may be an amount
                 self.interviewer.begin_turn(session)
                 if beside_id:
+                    self.lists.pass_over(session, text)
                     parts.append(words[again(self.interviewer.catalog.get(asked)) if asked and not waiting else "rest_unread"])
             elif opens and not self.talk:
                 if _short(text):
@@ -194,9 +196,8 @@ class DiscoveryRuntime:
                 parts += [] if self.lists.open(session) else [words["resume"]]
             elif amounts and (told := self.lists.on_offer(session, text, words)) is not None:
                 parts += told
-            elif waiting and not self.talk:  # only a yes or a no is read; anything else shows the list again
-                if (answer := plain_yes_no(text)) is not None:
-                    parts += [words[k] for k in (self.lists._settle(session, answer),) if k]
+            elif waiting and not self.talk:  # a yes, a no and the amount of a limit are read; anything else shows the list again
+                parts += self.lists.on_list_by_code(session, text, words)
             # "Not registered": No to the VAT question at that question, at the one for the VAT number (with an AI, `Talk` reads it
             # there) and as the reply to our offer to take back the Yes that a VAT number stands for. Beside a Yes, confirmed or
             # taken, it waits for the owner's yes at any other question. At the one for the commercial registration it is about that one.
@@ -260,7 +261,7 @@ class DiscoveryRuntime:
             prompt = self.interviewer.prompt(session)
             shown = self.lists.summary(session, lang, words)
             if shown:  # nothing else is asked until the owner has checked these
-                return parts + self.lists.later(session, words) + shown + ([] if self.talk else [words["say_no"]])
+                return parts + self.lists.later(session, words) + shown + ([] if self.talk or self.lists.doubted(session) else [words["say_no"]])
             if session.offers:
                 return parts + [self.lists.ask_limit(session, words, lang)]
             if prompt is None:

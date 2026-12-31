@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending. Tier 3 (separation of customers): both founders must accept it, and RULES 42 asks for a security review by a different model. Neither founder has accepted it. Eldon has answered three questions: points 4 and 8, and the open one below. Written by Claude Opus 5.6.
+Approved by: pending. Tier 3 (separation of customers): both founders must accept it, and RULES 42 asks for a security review by a different model. Eldon has answered three questions by button: points 4 and 8, and the audit rule below; the partner has answered the last two (cards 26 and 27). On the record as a whole: Eldon's side said yes on Eldon's general word of 2026-12-30; Eldon has not read it and can change it ([8236369108](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236369108)). The partner, 2026-12-31: "A as recommended for all" ([8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667)), which their side counts as the yes on ADR-0190 as a whole ([review 6573400374](https://github.com/EldonsLogic/Orrery/pull/1202#pullrequestreview-6573400374)). No founder's own read of the text is on record. Written by Claude Opus 5.6.
 
 Plan ID: WEB-061.
 
@@ -27,12 +27,12 @@ The partner said yes to building this piece in `services/gateway` on 2026-12-30 
 ## Open before a real pay link goes out (for both founders)
 **Who submits a checkout that a payer opens from a pay link?** Row AP-PAY-01 says that a person at the company does, within a limit, and that the approval binds the amount. Here the payer clicks, and the amount is worked out at that moment. The answers and what follows from each are in [Q-1035](../open-questions.md). This record decides nothing about it, and **no real pay link goes out before both founders have answered.**
 
-## Open before acceptance (for the partner)
+## The audit rule for a person with no account (answered by both founders)
 The gateway README allows no live route "until tenant, user and session from verified identity are bound to every audit record". A person with a public link has no user and no session. **How does that rule read here?**
 - (a) For these operations the audit row names the signing key of the page, the request id, the link and the link's company instead (recommended: it is all that is known, and it claims no identity nobody checked).
 - (b) The rule stays as it is, and public links wait for a way to identify the person.
 
-Eldon, by button, 2026-12-30: "Yes, name the link (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235490963)), which is (a). He was told that such a row proves that this link was used and not who used it. The partner, 2026-12-31: "A as recommended for all" ([8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), card 27). Nothing is live before both founders have accepted this record.
+Eldon, by button, 2026-12-30: "Yes, name the link (Recommended)" ([#950](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8235490963)), which is (a). He was told that such a row proves that this link was used and not who used it. The partner, 2026-12-31: "A as recommended for all" ([8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), card 27), which their side lists as the answer to this paragraph ([review 6573818289](https://github.com/EldonsLogic/Orrery/pull/1208#pullrequestreview-6573818289)). Nothing is live before both founders have accepted this record.
 
 ## Alternatives rejected
 - Memory in the gateway: two processes would each accept the same link.

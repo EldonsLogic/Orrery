@@ -134,7 +134,7 @@ test('function entry: preview setups without the adapter (503 with keys, 400 for
   for (const p of ['/pay/x', '/unsubscribe/x', '/accept/x']) assert.equal((await noKeys(p)).status, 503, p);
 });
 
-const GATEWAY = { PUBLIC_GATEWAY_URL: 'https://gateway.example.test', PUBLIC_GATEWAY_KEY_ID: 'g1', PUBLIC_GATEWAY_SECRET: 'g'.repeat(43) };
+const GATEWAY = { PUBLIC_GATEWAY_URL: 'https://gateway.example.test', PUBLIC_GATEWAY_KEY_ID: 'prod-1', PUBLIC_GATEWAY_SECRET: 'synthetic-secret-of-the-page-tests-AAAAAAAAA' };
 test('function entry: the gateway port is used only when fully set and no preview adapter is named (WEB-061)', async (t) => {
   const asked = [];
   t.mock.method(globalThis, 'fetch', async (u) => { asked.push(u); throw new Error('no network in tests'); });
@@ -148,6 +148,22 @@ test('function entry: the gateway port is used only when fully set and no previe
     const f = await entry({ ...DEPLOY, VERCEL_ENV: 'production', VERCEL_TARGET_ENV: 'production', ...vars });
     assert.equal((await f(link('unsubscribe'), POST)).status, 503);
     assert.deepEqual(asked, Array(calls).fill('https://gateway.example.test/public-links/v1/unsubscribe'));
+  }
+});
+
+test('function entry: a preview or an unknown deploy that holds production settings asks no gateway and answers 503 (WEB-061)', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (u) => { asked.push(u); throw new Error('no network in tests'); });
+  for (const [vars, calls] of [
+    [{ VERCEL_ENV: 'preview', VERCEL_TARGET_ENV: 'preview' }, 0],
+    [{ VERCEL_ENV: 'preview', VERCEL_TARGET_ENV: 'staging' }, 0],
+    [{}, 0],
+    [{ VERCEL_ENV: 'preview', VERCEL_TARGET_ENV: 'staging', PUBLIC_GATEWAY_KEY_ID: 'staging-3' }, 1],
+  ]) {
+    asked.length = 0;
+    const f = await entry({ ...DEPLOY, ...GATEWAY, ...vars });
+    assert.equal((await f('/store/demo-shop')).status, 503); // needs no token, so anyone who can open the deploy could cause a call
+    assert.equal(asked.length, calls, JSON.stringify(vars));
   }
 });
 

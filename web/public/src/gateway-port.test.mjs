@@ -1,7 +1,7 @@
 // The signed client against a local gateway stand-in that checks the wire rules on its own (README, "Gateway wire rules").
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { ReadableStream } from 'node:stream/web';
@@ -11,7 +11,8 @@ import { createGatewayPort, gatewayPortFromEnv, signature } from './gateway-port
 import { createHandler } from './handler.mjs';
 import { signConfirmation, signToken, verifyToken } from './tokens.mjs';
 
-const SECRET = 'g'.repeat(43);
+const SECRET = 'synthetic-secret-of-the-page-tests-AAAAAAAAA';
+const OTHER = 'synthetic-secret-of-the-page-tests-BBBBBBBBB';
 const REF = 'ref_synth_0001';
 const NONCE = 'nonceAAAAAA1';
 const AT = '2030-01-01T00:00:00.000Z';
@@ -91,7 +92,7 @@ test('each allowed status passes through; a status of another operation throws',
 });
 
 test('a wrong secret, a wrong key id, a time outside the window or a used request id is refused, and a refusal throws', async () => {
-  await everyOpThrows(mk({ secret: 'x'.repeat(43) }), /refused/, 'wrong secret');
+  await everyOpThrows(mk({ secret: OTHER }), /refused/, 'wrong secret');
   await everyOpThrows(mk({ keyId: 'g2' }), /refused/, 'wrong key id');
   for (const shift of [-120_000, 120_000]) await everyOpThrows(mk({ now: () => Date.now() + shift }), /refused/, `clock ${shift}`);
   assert.equal(seen.length, 0);
@@ -244,7 +245,7 @@ test('error texts carry no secret, ref, nonce or address', async () => {
 const LINE = /^public_pages_gateway_fault reason=([a-z0-9_]+) operation=([a-z-]+) request_id=([A-Za-z0-9_-]{22}|none)$/;
 test('every fault leaves one event with its reason and the request id the gateway saw, and no value', async () => {
   const faults = [
-    ['status_401', () => {}, { secret: 'x'.repeat(43) }],
+    ['status_401', () => {}, { secret: OTHER }],
     ['status_503', (res) => send(res, { error: `${REF} ${NONCE}` }, { status: 503 })],
     ['not_json', (res) => send(res, `${REF}`, { type: 'text/html' })],
     ['bad_answer', answer({ note: REF })],
@@ -305,7 +306,14 @@ test('the client is refused at creation without an https origin, a key id and a 
   for (const bad of [undefined, '', 'gateway.example.test', 'http://gateway.example.test', 'http://127.0.0.1:1', 'ftp://gateway.example.test', 'https://u:p@gateway.example.test', 'https://gateway.example.test/base', 'https://gateway.example.test/?q=1', 'https://gateway.example.test/#x']) assert.throws(at({ url: bad }), /gateway port/, String(bad));
   assert.throws(at({ url: 'http://gateway.example.test', allowLoopback: true }));
   assert.throws(at({ url: 'http://127.0.0.1.example.test', allowLoopback: true }));
-  for (const bad of [{ keyId: undefined }, { keyId: 'a b' }, { secret: undefined }, { secret: 'g'.repeat(42) }, { secret: `${'g'.repeat(43)}=` }, { timeoutMs: 0 }, { timeoutMs: Infinity }]) assert.throws(at(bad), /gateway port/);
+  for (const bad of [{ keyId: undefined }, { keyId: 'a b' }, { secret: undefined }, { secret: SECRET.slice(0, 42) }, { secret: `${SECRET}=` }, { timeoutMs: 0 }, { timeoutMs: Infinity }]) assert.throws(at(bad), /gateway port/);
+});
+
+test('a secret that is no random value, or that this repo publishes, is refused', () => {
+  const at = (secret) => () => createGatewayPort({ url: 'https://gateway.example.test', keyId: 'g1', secret });
+  const published = JSON.parse(readFileSync(new URL('./gateway-port.vectors.json', import.meta.url), 'utf8')).secret;
+  for (const bad of ['a'.repeat(43), '0'.repeat(64), 'ab'.repeat(22), 'abcdefgh'.repeat(6), published]) assert.throws(at(bad), /bad secret/, bad);
+  for (let i = 0; i < 200; i += 1) assert.doesNotThrow(at(randomBytes(32).toString('base64url')));
 });
 
 test('signature test vectors (computed outside this client) match', () => {
@@ -314,8 +322,8 @@ test('signature test vectors (computed outside this client) match', () => {
   for (const v of vectors) assert.equal(signature(secret, { method: v.method, path: v.path, time: v.time, requestId: v.request_id, body: v.body, keyId }), v.signature, v.path);
 });
 
-const linkKeys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: { active: 'a2', secrets: { a1: 'a'.repeat(43), a2: 'b'.repeat(43) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(43) } } };
-const ENV = { PUBLIC_GATEWAY_URL: 'https://gateway.example.test', PUBLIC_GATEWAY_KEY_ID: 'g1', PUBLIC_GATEWAY_SECRET: SECRET };
+const linkKeys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: { active: 'a2', secrets: { a1: OTHER, a2: 'b'.repeat(43) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(43) } } };
+const ENV = { PUBLIC_GATEWAY_URL: 'https://gateway.example.test', PUBLIC_GATEWAY_KEY_ID: 'prod-1', PUBLIC_GATEWAY_SECRET: SECRET, VERCEL_ENV: 'production' };
 
 test('the port exists only when url, key id and secret are all set and good; otherwise none, and one event without values', () => {
   const logged = [];
@@ -324,12 +332,12 @@ test('the port exists only when url, key id and secret are all set and good; oth
   assert.ok(from(ENV));
   assert.ok(from({ ...ENV, PUBLIC_GATEWAY_SECRET: `${SECRET}\n` }), 'a pasted line break is trimmed');
   assert.equal(logged.length, 0);
-  assert.equal(from({}), null);
+  assert.equal(from({ VERCEL_ENV: 'production' }), null);
   assert.equal(logged.length, 0, 'none set is the normal state before go-live');
   for (const over of [
-    ...Object.keys(ENV).flatMap((k) => [{ [k]: undefined }, { [k]: '' }, { [k]: ' ' }]),
+    ...['PUBLIC_GATEWAY_URL', 'PUBLIC_GATEWAY_KEY_ID', 'PUBLIC_GATEWAY_SECRET'].flatMap((k) => [{ [k]: undefined }, { [k]: '' }, { [k]: ' ' }]),
     ...['http://127.0.0.1:1', 'https://127.0.0.1', 'https://10.0.0.1', 'https://169.254.169.254', 'https://2130706433', 'https://[::1]', 'https://localhost', 'https://localhost.', 'https://a.localhost:8443'].map((u) => ({ PUBLIC_GATEWAY_URL: u })), { PUBLIC_GATEWAY_SECRET: 'short' },
-    { PUBLIC_GATEWAY_SECRET: 'a'.repeat(43) }, { PUBLIC_RATE_LIMIT_KEY_SECRET: SECRET }, { PUBLIC_RATE_LIMIT_STORE_TOKEN: ` ${SECRET}` },
+    { PUBLIC_GATEWAY_SECRET: OTHER }, { PUBLIC_RATE_LIMIT_KEY_SECRET: SECRET }, { PUBLIC_RATE_LIMIT_STORE_TOKEN: ` ${SECRET}` },
   ]) {
     assert.equal(from({ ...ENV, ...over }), null, JSON.stringify(over));
     assert.deepEqual(logged, [['public_pages_gateway_port_misconfigured']]);
@@ -342,6 +350,27 @@ test('the port exists only when url, key id and secret are all set and good; oth
   }
   for (const v of ['synthetic', '']) assert.equal(from({ ...ENV, PUBLIC_PREVIEW_ADAPTER: v }), null, 'never next to a preview opt-in');
   assert.equal(gatewayPortFromEnv({ PUBLIC_GATEWAY_URL: 'x' }, { error() { throw new Error('log down'); } }), null);
+});
+
+test('a key works only in the kind of deploy its environment name fits; the log line names the setting and no value', () => {
+  const logged = [];
+  const from = (deploy, keyId, over = {}) => {
+    logged.length = 0;
+    return gatewayPortFromEnv({ ...ENV, VERCEL_ENV: deploy, PUBLIC_GATEWAY_KEY_ID: keyId, ...over }, { error: (...a) => logged.push(a) }, linkKeys);
+  };
+  for (const [deploy, keyId] of [['production', 'prod-1'], ['production', 'prodeu-12'], ['preview', 'staging-3'], ['preview', 'test-1']]) {
+    assert.ok(from(deploy, keyId), `${deploy} ${keyId}`);
+    assert.deepEqual(logged, []);
+  }
+  const refused = (setting, deploy, keyId, over) => {
+    assert.equal(from(deploy, keyId, over), null, `${deploy} ${keyId}`);
+    assert.deepEqual(logged, [[`public_pages_gateway_port_misconfigured setting=${setting}`]], `${deploy} ${keyId}`);
+  };
+  for (const keyId of ['prod-1', 'prodeu-12', 'production-1']) refused('PUBLIC_GATEWAY_KEY_ID', 'preview', keyId);
+  refused('PUBLIC_GATEWAY_KEY_ID', 'preview', 'prod-1', { VERCEL_TARGET_ENV: 'staging' });
+  for (const keyId of ['staging-3', 'test-1', 'live-1']) refused('PUBLIC_GATEWAY_KEY_ID', 'production', keyId);
+  for (const keyId of ['g1', 'prod', 'prod-', 'prod-0', 'prod-01', 'prod-1x', 'Prod-1', 'PROD-1', 'staging', '-1', 'pre-prod-1']) for (const deploy of ['production', 'preview']) refused('PUBLIC_GATEWAY_KEY_ID', deploy, keyId);
+  for (const deploy of [undefined, '', 'development', 'staging', 'Production', ' production']) for (const keyId of ['prod-1', 'staging-3']) refused('VERCEL_ENV', deploy, keyId);
 });
 
 test('through the page: the key id of the link reaches accept, and any gateway fault is a 503 that shows nothing of it', async () => {

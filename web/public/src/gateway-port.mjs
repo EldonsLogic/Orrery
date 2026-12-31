@@ -9,6 +9,8 @@ import { isRevision, KID, MIN_SECRET, NONCE, REF, SECRET } from './tokens.mjs';
 
 export const PATH_PREFIX = '/public-links/v1/';
 const MAX_ANSWER = 8192;
+const PUBLISHED = 'gateway-port-test-vector-secret-not-a-real-key0'; // gateway-port.vectors.json: anyone can read it
+const LEAST_CHARACTERS = 16; // different ones in a secret; 32 random bytes as base64url have about 31 and practically never under 16
 const SLUG = /^[a-z0-9-]{1,48}$/;
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 // A person accepts what the title says: no control character or half character, and nothing that turns the
@@ -24,7 +26,7 @@ const ANSWERS = {
   storefront: { statuses: ['ok', 'unknown'], ok: { slug: (v, sent) => v === sent.slug } },
 };
 
-/** `reason` is the code for the log event (only faults of a call have one). */
+/** `reason` is the code for the log event of a call, `setting` the name (never the value) of the setting a deploy has wrong. */
 const fault = (what, reason) => Object.assign(new Error(`gateway port: ${what}`), { reason });
 const badAnswer = () => fault('bad answer', 'bad_answer');
 const matches = (re, v) => typeof v === 'string' && re.test(v);
@@ -63,7 +65,7 @@ export function createGatewayPort({ url, keyId, secret, logger = console, fetch:
   const loopback = allowLoopback && base.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(base.hostname);
   if ((base.protocol !== 'https:' && !loopback) || base.href !== `${base.origin}/`) throw fault('url must be an https origin');
   if (!matches(KID, keyId)) throw fault('bad key id');
-  if (!matches(SECRET, secret) || secret.length < MIN_SECRET) throw fault('bad secret');
+  if (!matches(SECRET, secret) || secret.length < MIN_SECRET || secret === PUBLISHED || new Set(secret).size < LEAST_CHARACTERS) throw fault('bad secret');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) throw fault('bad timeout');
 
   const log = (line) => { try { logger.error(line); } catch { /* logging never changes an answer */ } };
@@ -136,22 +138,33 @@ export function createGatewayPort({ url, keyId, secret, logger = console, fetch:
   };
 }
 
+/** Throws unless the environment that the key id names (`prod-1`, `staging-3`) fits the deploy: a name that starts with `prod` only on a
+ * production deploy, every other name only on a preview. A deploy that does not say which of the two it is gets no key at all. */
+function checkDeploy(keyId, deploy) {
+  if (deploy !== 'production' && deploy !== 'preview') throw Object.assign(fault('unknown deploy'), { setting: 'VERCEL_ENV' });
+  const environment = /^([a-z0-9]{1,12})-[1-9][0-9]*$/.exec(keyId)?.[1];
+  if (!environment || environment.startsWith('prod') !== (deploy === 'production')) throw Object.assign(fault('key of another environment'), { setting: 'PUBLIC_GATEWAY_KEY_ID' });
+}
+
 /** PUBLIC_GATEWAY_URL, PUBLIC_GATEWAY_KEY_ID, PUBLIC_GATEWAY_SECRET. None set: null (every route answers 503). Partly set, invalid, an
  * address that is a bare IP or localhost, a secret that is also a link key or a rate-limit secret, or link keys that cannot be read
- * (so reuse cannot be ruled out): null plus one error event with no values in it. A deploy that names the
- * preview adapter never gets this port either, so a refused opt-in stays a 503. */
+ * (so reuse cannot be ruled out): null plus one error event with no values in it. A key that does not fit the deploy (checkDeploy): the
+ * same, and the event names the setting. A deploy that names the preview adapter never gets this port either, so a refused opt-in
+ * stays a 503. */
 export function gatewayPortFromEnv(env, logger, linkKeys) {
   const raw = [env.PUBLIC_GATEWAY_URL, env.PUBLIC_GATEWAY_KEY_ID, env.PUBLIC_GATEWAY_SECRET];
   if (env.PUBLIC_PREVIEW_ADAPTER !== undefined || raw.every((v) => !v)) return null;
   const [url, keyId, secret] = raw.map((v) => v?.trim());
   try {
+    if (!raw.every((v) => v?.trim())) throw fault('partly set');
+    checkDeploy(keyId, env.VERCEL_ENV);
     const links = linkSecrets(linkKeys);
     if (links.length === 0) throw fault('link keys unreadable');
     if (/^\[|(^|\.)(localhost|\d+)\.?$/.test(new URL(url).hostname)) throw fault('url must name a host');
     if ([...links, env.PUBLIC_RATE_LIMIT_KEY_SECRET?.trim(), env.PUBLIC_RATE_LIMIT_STORE_TOKEN?.trim()].includes(secret)) throw fault('secret reused');
     return createGatewayPort({ url, keyId, secret, logger });
-  } catch {
-    try { logger.error('public_pages_gateway_port_misconfigured'); } catch { /* logging never stops the cold start */ }
+  } catch (e) {
+    try { logger.error(`public_pages_gateway_port_misconfigured${e.setting ? ` setting=${e.setting}` : ''}`); } catch { /* logging never stops the cold start */ }
     return null;
   }
 }

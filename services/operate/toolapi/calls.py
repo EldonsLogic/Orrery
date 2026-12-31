@@ -11,14 +11,16 @@ the engine, authorizer, audit sink and store are injected, so nothing here reach
 The engine port gets the caller's tenant and user, never a service identity. An engine failure is stored as the
 outcome and never re-sent (ADR-0069 4.2).
 
-Engine port duties (no port is built yet; no route may run before all hold):
+Engine port duties (`engine_port.py` holds the last two, over a record store that is not built; no route may run before all
+hold):
 - Reads: the tool the port gets holds only the caller's roles; the port applies their `requires.scopes_by_role` to every
   read. Rows outside it refuse the whole answer here.
 - Writes: every write to a stored record checks, atomically with the write, that the record is still inside the caller's
   scope and at the call's `expected_version`. A record can leave the scope between the last check here and the write.
 - Moves: a move also needs the record to be in the move's `from` state (the narrowed `transitions[0]["from"]`), in the
   same atomic check. Without it a low-risk move (`cancel_draft`) could act on a record in a later state.
-A check that fails writes nothing and raises `EngineRefused`.
+A check that fails writes nothing and raises `EngineRefused`: `not_found` for a record that is gone or outside the scope,
+`conflict` for another version or state.
 
 Taint on a move (Q-919, interim): judged on the riskier of the move and its tool, as contract section 4.1 names tools."""
 from __future__ import annotations
@@ -41,12 +43,17 @@ from .transition_call import narrow_transition
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _KEY = re.compile(r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})")
 _EFFECTS = ("ledger", "tax", "external_send")
-_RETRYABLE = {"invalid_arguments": True, "audit_unavailable": True, "engine_error": False}
+_RETRYABLE = {"invalid_arguments": True, "audit_unavailable": True, "engine_error": False, "conflict": True}
 _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 
 class EngineRefused(Exception):
-    """An engine port raises this only when it can prove nothing was sent; every other failure on a write is unknown."""
+    """An engine port raises this only when it can prove that nothing was written; every other failure on a write is
+    unknown. `code` reaches the caller, `reason` nobody but the person who reads the code."""
+
+    def __init__(self, reason: str = "refused", code: str = "engine_error"):
+        super().__init__(reason)
+        self.code = code if code in ("engine_error", "not_found", "conflict") else "engine_error"
 
 
 @dataclass(frozen=True)
@@ -386,8 +393,10 @@ class ToolCallService:
             return _denied(d)
         try:
             result = self._engine.execute(req.tenant_id, req.user_id, copy.deepcopy(allowed.tool), copy.deepcopy(req.arguments))
-        except EngineRefused:
-            return _err("engine_error")  # provably nothing sent: a plain failure
+        except EngineRefused as refused:  # provably nothing written: a plain failure
+            if refused.code == "not_found":
+                seen["denied_by"] = "record"  # the authorizer's word for the same check
+            return _err(refused.code)
         except Exception:
             # a timeout or any other failure on a write may have posted: unknown, stored, never re-sent, no engine text
             return _unknown() if write else _err("engine_error")

@@ -135,7 +135,7 @@ def test_adp_c_082_a_removal_in_the_same_call_waits_with_it_and_goes_through_in_
     t.site_at_rev1(h)
     sync(h, [member(A), member(B, ["accountant"])])
     assert t.code_of(sync(h, members, mode=mode, version=2)) == "scope_conflict"
-    assert optional(h.action_probe, A)["allowed"], "the removal was held back"
+    assert optional(h.action_probe, A)["allowed"], "A was removed although the call was refused"
     assert sync(h, [member(A, status="disabled")], mode="delta", version=2)["result"]["disabled"] == 1
     assert not h.action_probe(A)["allowed"]
     # a later call that is refused does not undo it

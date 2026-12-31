@@ -6,7 +6,8 @@ import random
 import pytest
 
 from adapter import testkit as t
-from compiler import core, revision_between
+from compiler import compile_plans, core
+from compiler.split import revision_between
 from module_build import KEYS, H, M, apply, compiled, gives_mapping, judged, modules, new_site, plan, revision, rollback, rollback_call, send, through
 
 REGISTRY = H.registry(M.manifests())
@@ -52,6 +53,39 @@ def test_the_owner_can_be_told_before_the_first_approval():
     base, target = _pair()
     first = _in_two(base, target)[1]
     assert first["artifactSchema"] == "0.4.0" and first["inverse"]["risk"]["irreversibleSteps"] == 1
+
+
+# --- the site can still refuse the second plan
+def _wanted():
+    """(site, base, target): manufacturing goes off beside a longer field, and a work order is open."""
+    base, target = _pair((), ("manufacturing",))
+    h, _ = through(base)
+    h.adapter.open_document("t_alpha", "work_order", "WO-1", "not_started")
+    return h, base, target
+
+
+def test_the_second_plan_can_be_refused_when_the_first_has_run_and_the_first_stays_for_good():
+    h, base, target = _wanted()
+    r = compile_plans(base, target, REGISTRY, M.mapping_for(target), environment="sandbox", base_mapping=M.mapping_for(base),
+                      artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
+    first, second = r.artifacts
+    gives_mapping(h, r.between), gives_mapping(h, target)
+    assert apply(h, first)["status"] == "applied"
+    assert set(judged(h, second).values()) == {"subject_in_use"} and apply(h, second)["status"] == "rejected"
+    assert rollback(h, first)["error"]["details"]["reasonCode"] == "irreversible_step"
+    assert set(modules(h)) == {"manufacturing"} and t.export(h)["export"]["revision"]["revision"] == r.between["meta"]["revision"]
+
+
+def test_open_work_can_be_asked_for_before_the_first_yes():
+    """9.5: the module change alone, compiled from the revision the site is on, goes to `plan` and nowhere else."""
+    h, base, target = _wanted()
+    alone = copy.deepcopy(base)
+    alone["meta"]["revision"] = target["meta"]["revision"]
+    alone.pop("modules")
+    gives_mapping(h, alone)
+    before = t.snapshot(h)
+    assert judged(h, compiled(alone, base)) == {("module.disable", "/modules/manufacturing"): "subject_in_use"}
+    assert t.snapshot(h) == before
 
 
 # --- any change: the same site at the end, and a module step can always go back

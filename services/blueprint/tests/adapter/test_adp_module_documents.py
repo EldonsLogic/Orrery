@@ -19,7 +19,8 @@ WITHOUT = {"manufacturing": (), "projects": (), "crm": (), "marketing": ("crm",)
 
 
 def sheet(*hours, status="submitted"):
-    return "timesheet", status, [{"billable": billable, "billed": billed} for billable, billed in hours]
+    """Each hour as (billable, what its invoice is): True is a submitted invoice, False none."""
+    return "timesheet", status, [{"billable": billable, "invoice": {True: "submitted", False: None}.get(on, on)} for billable, on in hours]
 
 
 @functools.lru_cache(maxsize=None)
@@ -65,6 +66,13 @@ def off_and_on(module, bills=True):
     (sheet((True, True)), False, False),
     (sheet((False, False), (True, True)), False, False),  # hours that nobody bills block nothing
     (sheet((True, False), status="cancelled"), False, False),
+    (sheet((True, "draft")), True, True),  # an invoice that nobody has sent out yet bills nothing
+    (sheet((True, "cancelled")), True, True),
+    (sheet((True, True), (True, "draft")), True, True),
+    (sheet((False, "draft")), False, False),
+    (sheet((True, "a word nobody knows")), True, True),
+    (("timesheet", "submitted", None), True, True),  # hours that the adapter cannot read
+    (("timesheet", "cancelled", None), False, False),
     (sheet(), False, False),
     *((("task", s), False, True) for s in ("open", "working", "pending_review")),
     *((("task", s), False, False) for s in ("completed", "cancelled")),
@@ -182,6 +190,15 @@ def test_adp_c_081_billing_does_not_go_off_while_hours_are_unbilled(way):
     before, events = t.snapshot(h), len(h.events())
     assert reasons(h, art) == [IN_USE] and _refused(apply(h, art)) == ("rejected", "plan_rejected", "subject_in_use")
     assert_no_effect(h, "t_alpha", before, events, ["blueprint.apply_failed"])
+
+
+@pytest.mark.parametrize("document", [sheet((True, "draft")), sheet((True, "cancelled")), ("timesheet", "draft", None)], ids=str)
+def test_adp_c_081_billing_stays_on_while_the_invoice_is_a_draft_or_cancelled_or_nobody_can_count(document):
+    h, art = _billing()
+    opens(h, document)
+    before = t.snapshot(h)
+    assert reasons(h, art) == [IN_USE] and _refused(apply(h, art)) == ("rejected", "plan_rejected", "subject_in_use")
+    assert t.snapshot(h) == before
 
 
 @pytest.mark.parametrize("document", [sheet((True, True)), sheet((False, False)), sheet((True, False), status="cancelled"), sheet(), TASK, WORK_ORDER], ids=str)

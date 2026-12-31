@@ -64,7 +64,7 @@ def test_a_missing_required_capability_fails_the_run_instead_of_skipping():
 def test_the_fake_lists_the_versions_whose_every_duty_it_has():
     """4.3 and 5.1: a schema and its contract version are listed together, and with 0.5.0 the module steps."""
     caps = FakeHarness().call("capabilities", t.ctx("platform"), {})["result"]
-    assert caps["contractVersions"] == ["0.1.3", "0.2.1", "0.3.0", "0.4.2", "0.5.0"]
+    assert caps["contractVersions"] == ["0.1.3", "0.2.1", "0.3.0", "0.4.3", "0.5.0"]
     assert caps["artifactSchemaVersions"] == ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"] and caps["features"]["splitLinkCycles"] is True
     assert "component" in caps["exportedProperties"]["module"] and len([k for k in caps["stepKinds"] if k["kind"].startswith("module.")]) == 3
 

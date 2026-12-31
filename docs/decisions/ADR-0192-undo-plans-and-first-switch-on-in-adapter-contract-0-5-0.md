@@ -3,8 +3,9 @@
 Status: Proposed
 Owner: eldon
 Approved by: pending. No founder has read this text. It says what the two coordinators agreed in comments on
-[PR #950](https://github.com/EldonsLogic/Orrery/pull/950): Eldon's side on his general word of 2026-12-30, the partner's side as
-its technical view ("the partner has not been asked"). Tier 3 (`/contracts`): both founders accept, and a security review by
+[PR #950](https://github.com/EldonsLogic/Orrery/pull/950). For points 1 to 8 that was Eldon's side on his general word of
+2026-12-30 and the partner's side as its technical view. Points 9 and 10 have the partner's own answer (below, 2026-12-31).
+Eldon has not read any of the ten. Tier 3 (`/contracts`): both founders accept, and a security review by
 a different model (RULES 42).
 
 ## Context
@@ -22,11 +23,14 @@ it in the points named here.
 3. **An undo step that is not reversible refuses the rollback** (amends decision 5, which speaks of the forward step). The
    plan of the forward artifact says `cannotBeUndone` before anybody approves.
 4. **What cannot be undone goes first, in a plan of its own,** when the change also has a module step that can go back. This is
-   a duty of the compiler. It refuses the one plan and names each such step (`CMP-ART-010`), and a pure function gives the
-   Blueprint revision in between (`revision_between`). The two compiles are the caller's: each plan has its own approval, and
-   the revision in between is approved and stored like any other. What was agreed names the switch-on only; a switch-off and
+   a duty of the compiler. It refuses the one plan and names each such step (`CMP-ART-010`). A pure function gives both plans
+   compiled, with the Blueprint revision in between, or neither (`compile_plans`). Each plan has its own approval, and the
+   revision in between is approved and stored like any other. The site can still refuse the second plan when the first has run
+   (open work, a value the adapter cannot build). The first one then stays, for good. So the owner is told that before the
+   first approval, and the site is asked before it what it can already answer (engine-adapter.md 9.5). What was agreed names the switch-on only; a switch-off and
    a changed setting are treated the same, because their rollback is worth as much. A step that needs the rest of the change
-   cannot go first and is refused (`CMP-ART-011`).
+   cannot go first and is refused (`CMP-ART-011`); it goes last, and the module change can then no longer be rolled back. A step
+   beside it that stands on its own still goes first.
 5. **Every step has its other half in the undo,** else a 0.5.0 artifact is refused before it runs.
 6. **A first switch-on that was undone may come on with corrected settings** (amends the consequence "a module that was
    switched off comes back as it was"). Only when no run that finished ever had the module on, every try was undone to its
@@ -41,7 +45,8 @@ it in the points named here.
 9. **The billing of `projects` cannot be turned off while there are unbilled hours** (Q-1038; goes further than ADR-0187 open
    point 4). A `module.configure` whose `before` has `timesheets.billable` true and whose `after` does not is refused with
    `subject_in_use`, in a rollback as well. The undo of a failed run is never refused. The company bills those hours or
-   marks them as not billable.
+   marks them as not billable. An hour is billed only on a submitted invoice, and an adapter that cannot tell refuses. That
+   sentence is the author's; no founder has read it.
 10. **Team review without a module change** (ADR-0187 open point 2, answer (a); amends its decisions 3 and 6). While
     `manufacturing` is on, a plan that reaches one of its entities asks for a team review, whatever its version. So such a
     plan does not keep its exact bytes: the two flags change, and with them its hash. Every other plan keeps its bytes.
@@ -53,7 +58,7 @@ the coordinator, on Eldon's general word of 2026-12-30: point 10 with ADR-0187
 [8248115460](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8248115460). Eldon has not read them one by one.
 
 The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3, 5.4, 5.6, 5.6.4, 5.6.6, 5.6.7, 5.7, 5.9, 9.4 to
-9.6 and ADP-C-086 to ADP-C-089.
+9.6 and ADP-C-086 to ADP-C-090.
 
 ## Alternatives rejected
 - Allow the billing to go off and count the hours for a person (Q-1038 (B)): less work, but earned money can be lost from view.
@@ -63,8 +68,10 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
   value could still carry the old meaning. The partner's side named the stricter condition, and it was taken.
 - Refuse a right on every entity that no mapping names (Eldon's side's first wording): the trading template gives rights on
   such entities, so it would have refused what has to pass.
-- Let the compiler return two artifacts for one call: every caller would have to handle a pair, and one that did not could
-  approve or apply half of it. A refusal cannot be overlooked.
+- Let `compile_blueprint` return two artifacts: every caller would have to handle a pair, and one that did not could approve
+  or apply half of it. A refusal cannot be overlooked, and whoever wants two plans asks another function for them.
+- Offer the revision in between alone: a caller could have the first plan approved and run, and learn only then that the second
+  one does not compile.
 - Put the step first inside one artifact: the undo of a plan runs whole, so the order inside it changes nothing.
 - Number the target anew when no number is free: an approval is for its hash, so it would no longer be for this target.
 - Bring what the first steps need into the first plan as well: more would then be impossible to undo than the person asked for,
@@ -81,7 +88,8 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
   whoever shows it reads the artifact: its `kind`, and `risk.irreversibleSteps` of it and of its inverse.
 - A change that compiled as one plan before, with a module step and a step that cannot be undone, is refused now. No screen can
   make one today: Studio edits neither fields nor modules, and the publisher compiles first builds only. Whoever builds
-  that screen shows the two plans, asks for both approvals, and says before the first that it cannot be undone.
+  that screen shows the two plans, asks for both approvals, and says before the first that it cannot be undone and that the
+  second can still be refused.
 - An adapter still judges an artifact that has both, because nothing proves to it who made it: `cannotBeUndone`, and no rollback.
 
 ## Open

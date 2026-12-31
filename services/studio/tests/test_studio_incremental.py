@@ -147,6 +147,27 @@ def test_only_a_first_build_is_told_that_it_has_no_stored_undo():
     assert "r.incremental ? t('compile.notReversibleUndo') : t('compile.notReversibleInitial')" in src
 
 
+def test_what_cannot_be_rolled_back_is_said_as_a_warning_whatever_the_cause():
+    """Also when every step can be undone and only the way back loses something."""
+    src = (STATIC / "app.js").read_text(encoding="utf-8")
+    [style] = re.findall(r"el\('span', \{ class: ([^}]+), text: undo \}\)", src)
+    assert style == "r.reversible ? 'hint' : 'err'"
+    assert re.search(r"^\.err \{ color: var\(--color-danger\);", (STATIC / "app.css").read_text(encoding="utf-8"), re.M)
+
+
+def test_the_words_for_two_plans_say_what_can_still_go_wrong():
+    """engine-adapter.md 9.5: before the first yes, that the second plan can be refused and what stays then; and what it costs
+    when the change goes last."""
+    src = (STATIC / "i18n.js").read_text(encoding="utf-8")
+    said = {"010": (("can still refuse the module change", "stays in that case, for good"), ("قد يرفض الموقع تغيير الوحدة", "يبقى التغيير الأول نهائيًا")),
+            "011": (("the module change can no longer be rolled back",), ("لا يمكن التراجع عن تغيير الوحدة",))}
+    for code, wanted in said.items():
+        texts = re.findall(r"'code\.CMP-ART-%s': '([^']+)'," % code, src)
+        assert len(texts) == 2
+        for text, parts in zip(texts, wanted):
+            assert all(part in text for part in parts), (code, text)
+
+
 def test_every_reason_of_a_module_change_that_cannot_be_undone_has_words():
     """The table of reasons in app.js looks up `reason.<code>`; the codes come from the compiler."""
     codes = set(re.findall(r'"(module_[a-z_]+_change)"', COMPILER_MODULES.read_text(encoding="utf-8")))

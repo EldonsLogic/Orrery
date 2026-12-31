@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 
-from . import fake_mapping, fake_modules
+from . import fake_mapping, fake_modules, fake_undo
 from .contract import sha
 from .fake_backward import BEFORE_MODULES, INLINE_SCHEMAS, detached, names_what_is_missing, restorable
 from .fake_model import (PLAN_TOKEN_TTL, PROTECTED_ENTITIES, SEMANTIC_PROPS, SETTINGS, STEP_KINDS, AdapterError, _cfg_segs, _key,
@@ -92,6 +92,15 @@ class Planning:
         verdict = "rejected" if kinds & {"blocked", "unsupported"} else "needs_gate_approval" if "gated" in kinds else "auto_approved"
         return {"steps": steps, "verdict": verdict, "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic}}
 
+    def _answer(self, site: _Site, artifact: dict) -> dict:
+        """What `plan` and `preview` say. A stored undo that would leave part of its change is rejected as the rollback is (5.7)."""
+        result, kept = self._evaluate(site, artifact), stored_undo(site, artifact)
+        if kept and result["verdict"] != "rejected" and fake_undo.leaves(self, site, kept, artifact):
+            result["verdict"] = "rejected"
+            for entry in result["steps"]:
+                entry.update(disposition="blocked", reasonCode="definition_conflict")
+        return result
+
     def _judge(self, site: _Site, step: dict, split: tuple[dict, set, dict] = ({}, set(), {})) -> tuple[str, str | None, str]:
         """One step against `site`. `split` (_split_view): an entity.add restores a retained entity when the retained
         definition is one the split can leave behind (the full intended one, or the entity.add definition plus a
@@ -159,7 +168,7 @@ class Planning:
         site = self._need_site(site)
         artifact = inp["artifact"]
         self._plan_checks(site, artifact)
-        result = self._evaluate(site, artifact)
+        result = self._answer(site, artifact)
         config_hash = sha(self._export(site))
         token = self._token(context["tenantId"], artifact["integrity"]["contentHash"], config_hash)
         site.tokens[token] = self.now
@@ -180,7 +189,7 @@ class Planning:
         site = self._need_site(site)
         artifact = inp["artifact"]
         self._plan_checks(site, artifact)
-        result = self._evaluate(site, artifact)
+        result = self._answer(site, artifact)
         out = {"artifactId": artifact["artifactId"], "siteConfigHash": sha(self._export(site)),
                "verdict": result["verdict"], "predictedExportHash": None, "delta": []}
         if result["verdict"] != "rejected":

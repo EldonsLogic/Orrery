@@ -1,8 +1,13 @@
 """What cannot be undone goes first, in a plan of its own (engine-adapter.md 9.5, ADR-0192 Proposed, BPL-061).
 
 A rollback runs the undo of the newest plan whole, so one step that cannot be undone exactly takes a module step in the same
-plan with it. The compiler refuses the two together (CMP-ART-010, one issue for each such step). Whoever wants both compiles
-two plans: base to `revision_between(base, target, registry)`, and from there to the target. No step is moved inside a plan.
+plan with it. The compiler refuses the two together (CMP-ART-010, one issue for each such step). Whoever wants both asks
+`compile_plans`: base to a revision in between, and from there to the target, both compiled or neither. No step is moved inside
+a plan.
+
+What compiling cannot promise: a site takes the second plan only when the first one has run, and it can still refuse it then
+(open work, a value the adapter cannot take). The first plan then stays, for good. Whoever asks for the first yes says so
+before it (9.5).
 
 A step counts as one that cannot be undone when it, or its other half in the undo, is marked `reversible: false`: a longer text
 field loses nothing itself, and its undo does. A module step that cannot be undone itself belongs to the first plan too; when
@@ -19,6 +24,20 @@ from .incremental import steps_from_diff
 from .result import Issue, sort_issues
 
 COLLECTION = {"field": "fields", "relation": "relations"}  # the subjects whose step can be marked `reversible: false`
+
+
+@dataclass
+class Plans:
+    """`artifacts`: every plan of the change in the order in which they run, one or two; with two, the first one cannot be undone
+    and `between` is the revision it leads to. With `errors` there is none of them."""
+
+    artifacts: tuple[dict, ...] = ()
+    between: dict | None = None
+    errors: list[Issue] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.artifacts) and not self.errors
 
 
 @dataclass
@@ -48,19 +67,43 @@ def refusals(artifact: dict, base: dict, registry: Any) -> list[Issue]:
     """What is wrong with one plan that has both, one issue for each step that cannot be undone and stands beside a module step
     that can: it goes first (CMP-ART-010), or it cannot, because it needs the rest (CMP-ART-011)."""
     first = _first(artifact["steps"], artifact["inverse"]["steps"])
-    if not first:
-        return []
-    return _checked(base, first, registry)[1] or [
-        Issue("CMP-ART-010", s["pointer"], "this change cannot be undone, so it goes first, in a plan of its own, before the "
-                                           "module steps (revision_between gives the revision in between)") for s in first]
+    return _sorted_out(base, first, registry)[1] if first else []
+
+
+def compile_plans(base: Any, target: Any, registry: Any, engine_mapping: Any, *, environment: str, base_mapping: Any = None,
+                  between_mapping: Any = None, adapter_features: Any = None, artifact_schemas: Any = None) -> Plans:
+    """Every plan of the change from `base` to `target`, compiled before anybody approves one: one plan, or two when something in
+    it cannot be undone and stands beside a module step that can (9.5). When one of the two does not compile there is none, with
+    the reasons of that one. `between_mapping` is the mapping for the revision in between, by default that of the base; it is
+    needed when the first plan binds a concept to another entity. The rest is as in compile_blueprint. Pure; never raises."""
+    from .core import compile_blueprint  # core asks this file for its refusals
+
+    def made(frm: Any, to: Any, before: Any, after: Any) -> Any:
+        return compile_blueprint(to, registry, after, environment=environment, base=frm, base_mapping=before,
+                                 adapter_features=adapter_features, artifact_schemas=artifact_schemas)
+
+    split = revision_between(base, target, registry)
+    if not split.ok:
+        return Plans(errors=split.errors)
+    if split.blueprint is None:
+        only = made(base, target, base_mapping, engine_mapping)
+        return Plans((only.artifact,)) if only.ok else Plans(errors=only.errors)
+    middle = base_mapping if between_mapping is None else between_mapping
+    found = []
+    for name, way in (("first", (base, split.blueprint, base_mapping, middle)), ("second", (split.blueprint, target, middle, engine_mapping))):
+        one = made(*way)
+        if not one.ok:
+            return Plans(errors=[Issue(i.code, i.path, f"{name} plan: {i.message}") for i in one.errors])
+        found.append(one.artifact)
+    return Plans(tuple(found), split.blueprint)
 
 
 def revision_between(base: Any, target: Any, registry: Any) -> Between:
     """The Blueprint revision between `base` and `target`: `base` with only the changes that cannot be undone, numbered one
     higher and a draft, or None when one plan is enough. It is a real revision that somebody approves and stores, so the
-    target needs a number after it (CMP-INC-003); it is not given another one here, because approvals are for its hash. A
-    revision in between that is not a valid Blueprint is refused (CMP-ART-011), so there is never half of a change. Pure and
-    deterministic; never raises for bad input. The two compiles check the rest."""
+    target needs a number after it (CMP-INC-003); it is not given another one here, because approvals are for its hash. When a
+    change needs the rest there is none (CMP-ART-011). Only `compile_plans` hands it out: alone it says nothing about the
+    second plan. Pure and deterministic; never raises for bad input."""
     try:
         return _between(base, target, registry)
     except bpdiff.BpdError as e:
@@ -84,22 +127,41 @@ def _between(base: Any, target: Any, registry: Any) -> Between:
     if now["revision"] < was["revision"] + 2:
         return Between(errors=[Issue("CMP-INC-003", "/meta/revision", "a change in two plans is two revisions: the target needs "
                                                                       "a number after that of the revision in between")])
-    doc, issues = _checked(base, first, registry)
-    return Between(errors=issues) if issues else Between(doc)
+    doc, issues = _sorted_out(base, first, registry)
+    return Between(doc) if doc is not None else Between(errors=sort_issues(issues))
 
 
-def _checked(base: dict, first: list[dict], registry: Any) -> tuple[dict, list[Issue]]:
-    """(`base` with only these changes, CMP-ART-011 for each of them when that is not a valid Blueprint)."""
+def _sorted_out(base: dict, first: list[dict], registry: Any) -> tuple[dict | None, list[Issue]]:
+    """(`base` with these changes, or None when one of them needs the rest of the change; one issue for each of them)."""
+    doc, wrong = _with(base, first, registry)
+    alone, rest, why, asked = [], first if wrong else [], {}, None
+    while len(rest) != asked:  # one that went in can be what another one needs, so the others are asked again
+        asked, waiting = len(rest), []
+        for step in rest:
+            if faults := _with(base, [*alone, step], registry)[1]:
+                why[id(step)] = "; ".join(sorted(f"{code} {path}" for code, path in faults))
+                waiting.append(step)
+            else:
+                alone.append(step)
+        rest = waiting
+    late = {id(s) for s in rest}
+    return doc if not wrong else None, [
+        Issue("CMP-ART-011", s["pointer"], f"this change cannot be undone and is not valid without another part of the same change ({why[id(s)]}), "
+              "so it cannot go first: compile the rest first, then this change alone; the module change can then not be rolled back any more")
+        if id(s) in late else
+        Issue("CMP-ART-010", s["pointer"], "this change cannot be undone, so it goes first, in a plan of its own, before the module steps "
+              "(compile_plans gives both plans or none)") for s in first]
+
+
+def _with(base: dict, steps: list[dict], registry: Any) -> tuple[dict, set[tuple[str, str]]]:
+    """(`base` with only these changes, one number higher, and the faults the validator finds in it)."""
     doc = copy.deepcopy(base)
     doc["meta"].update(revision=base["meta"]["revision"] + 1, buildState="draft")
     doc["meta"].pop("updatedAt", None)  # there is no clock here
-    for step in first:
+    for step in steps:
         _carry(doc, step)
     report = validate(doc, ValidationContext(registry=registry.as_validation_context_registry()))
-    why = "; ".join(sorted({f"{i.code} {i.path}" for i in report.errors}))
-    return doc, [Issue("CMP-ART-011", s["pointer"], "this change cannot be undone and is not valid without another part of the same "
-                       f"change ({why}), so it cannot go first: compile the rest first, then this change alone")
-                 for s in first] if why else []
+    return doc, {(i.code, i.path) for i in report.errors}
 
 
 def _carry(doc: dict, step: dict) -> None:

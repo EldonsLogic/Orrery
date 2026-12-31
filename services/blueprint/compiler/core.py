@@ -44,7 +44,8 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     base revision was applied with, which the compiler cannot prove: each revision passes every gate with its own mapping,
     and the two are compared (CMP-MAP-013, engine-mapping.md rule 11). Every other change has one mapping, which has to
     fit both revisions, and `base_mapping` is not read. A change that cannot be undone is refused beside a module step that can
-    (CMP-ART-010, or CMP-ART-011 when it needs the rest of the change): it goes first, in a plan of its own (split.py).
+    (CMP-ART-010, or CMP-ART-011 when it needs the rest of the change): it goes first, in a plan of its own, and compile_plans
+    gives both plans or none (split.py).
     Returns CompileResult(ok, artifact | errors); never raises for bad input."""
     try:
         bound = _binding(environment, artifact_schemas)

@@ -93,9 +93,11 @@ class AdapterHarness(abc.ABC):
         "closed" (field -> 1 read-only, 2 hidden), "scope" (as in the Blueprint)}, or None when it reaches nothing."""
         raise NotImplementedError
 
-    def open_document(self, kind: str, document_id: str, status: str, hours: Sequence[dict] = (), tenant_id: str | None = None) -> None:
+    def open_document(self, kind: str, document_id: str, status: str, hours: Sequence[dict] | None = (), tenant_id: str | None = None) -> None:
         """Somebody opens a document on the site, or brings it into another status. kind: work_order, timesheet, task, opportunity
-        or send; hours: those of a timesheet, {"billable", "billed"} each. `document_id` is an id of the case."""
+        or send; hours: those of a timesheet, {"billable", "invoice"} each, with the status of the invoice that the hour is on
+        (draft, submitted or cancelled) or None without one; None in place of the hours: the adapter cannot read them.
+        `document_id` is an id of the case."""
         raise NotImplementedError
 
     def kept_record(self, audit_id: str) -> dict | None:

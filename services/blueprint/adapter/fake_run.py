@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 
-from . import fake_documents, fake_jobs, fake_mapping, fake_modules
+from . import fake_documents, fake_jobs, fake_mapping, fake_modules, fake_undo
 from .contract import sha
 from .fake_backward import give_back, goes_with_its_entity, set_aside
 from .fake_rights import left_with
@@ -186,6 +186,8 @@ class Running:
             if bad.get("reasonCode") == "unsupported_step_kind" and operation == "apply":
                 reject("unsupported_step_kind", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})
             reject("plan_rejected", {"stepSeq": bad["seq"], "reasonCode": bad["reasonCode"]})
+        if operation == "rollback" and (left := fake_undo.leaves(self, site, site.undo[forward["artifactId"]], artifact)):
+            reject("rollback_not_possible", fake_undo.refusal(left))
         approvals = inp["approvals"]
         need = ["changeApproved"] if operation == "apply" else ["rollbackApproved"]
         if result["verdict"] == "needs_gate_approval":
@@ -214,6 +216,7 @@ class Running:
         if was or now:
             site.built = fake_mapping.remember(site.built, (was or fake_mapping.NO_MAPPING, site.config))
         site.bound = fake_mapping.bindings(site.config["modules"])
+        before = self._export(site)["sections"]
         modules = site.config["modules"]  # a step puts a new object in place and never edits this one
         roles = {r["id"]: r for r in site.config["roles"]}  # a step puts a new role in place and never edits one
         entities = {e["id"] for e in site.config["entities"]}
@@ -288,7 +291,9 @@ class Running:
             site.undo[artifact["artifactId"]] = {"digest": artifact["inverse"] and artifact["inverse"]["integrity"]["contentHash"], "roles": roles,
                                                  "changed": {(s["pointer"], s["params"]["property"]): copy.deepcopy(s["params"])
                                                              for s in artifact["steps"] if s["kind"].endswith(".set_property")},
-                                                 "exact": undone_exactly(artifact), "left": before_left}
+                                                 "exact": undone_exactly(artifact), "left": before_left,
+                                                 "before": before, "moved": fake_undo.moved_by(artifact),
+                                                 "touched": sorted({s["pointer"] for s in artifact["steps"]})}
         site.applied_ids.add(artifact["artifactId"])
         fake_jobs.settle(site, modules, self.now)
         stages.append({"stage": "finalize", "status": "done"})

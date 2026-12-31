@@ -62,7 +62,11 @@ def site_on(bp, art, adapter=None, applied=None):
     site.history = [{"artifactId": "art_" + "0" * 32, "revision": art["blueprint"]["base"]}]
     if applied:
         site.history.append({"artifactId": art["artifactId"], "revision": art["blueprint"]["target"]})
-        site.undo[art["artifactId"]] = {"digest": art["inverse"]["integrity"]["contentHash"], "roles": {}, "changed": {}, "exact": True}
+        trial = copy.deepcopy(site)  # the record of the site from before `art`: its undo gives it
+        for step in art["inverse"]["steps"]:
+            h.adapter._exec(trial, step)
+        site.undo[art["artifactId"]] = {"digest": art["inverse"]["integrity"]["contentHash"], "roles": {}, "changed": {}, "exact": True,
+                                        "before": h.adapter._export(trial)["sections"], "moved": [], "touched": []}
     site.applied, site.applied_ids = copy.deepcopy(site.history[-1]), {a["artifactId"] for a in site.history}
     return h
 

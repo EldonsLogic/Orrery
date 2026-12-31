@@ -13,11 +13,13 @@ def _bills(node: dict) -> bool:
 
 def blocks(document: dict, on: dict) -> bool:
     """An open work order: submitted, and neither completed, stopped, closed nor cancelled. Or, while `projects` bills hours, a
-    timesheet with a billable hour that is not billed yet, a draft too. `on`: the module nodes of the site."""
+    timesheet with a billable hour that is not billed yet, a draft too. Billed is only an hour on a submitted invoice: a draft or a
+    cancelled one bills nothing, and hours that cannot be read or are on something else count as unbilled. `on`: the module
+    nodes of the site."""
     if document["kind"] == "work_order":
         return document["status"] not in ("draft", "completed", "stopped", "closed", "cancelled")
-    return document["kind"] == "timesheet" and _bills(on.get("projects", {})) and document["status"] != "cancelled" and any(
-        h["billable"] and not h["billed"] for h in document["hours"])
+    return document["kind"] == "timesheet" and _bills(on.get("projects", {})) and document["status"] != "cancelled" and (
+        document["hours"] is None or any(h["billable"] and h["invoice"] != "submitted" for h in document["hours"]))
 
 
 def _unfinished(document: dict, on: dict) -> bool:

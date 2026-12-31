@@ -26,9 +26,9 @@ from .fake_run import Running
 ADAPTER_ID = "change_engine"  # the one canonical adapter id (Q-53, contract 16.12); never the engine's own name
 ADAPTER_VERSION = "0.1.0"
 # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0106); 0.4: a step names
-# only what is there when it runs (ADR-0115); 0.4.2: a step that cannot be built in full is blocked (ADR-0180); 0.5: module
-# steps, and the plan of an undo (ADR-0187, ADR-0192)
-CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0", "0.4.2", "0.5.0"]
+# only what is there when it runs (ADR-0115); 0.4.2: a step that cannot be built in full is blocked (ADR-0180); 0.4.3: a
+# rollback that would leave part of the change is refused (ADR-0186); 0.5: module steps, and the plan of an undo (ADR-0187, ADR-0192)
+CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0", "0.4.3", "0.5.0"]
 # 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0106); 0.4.0: detached relations and links (ADR-0115);
 # 0.5.0: module steps (ADR-0187)
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"]
@@ -153,11 +153,12 @@ class FakeAdapter(Planning, Running):
 
     def open_document(self, tenant_id, kind, document_id, status, hours=()):
         """Someone opens a document on the site or brings it into another status (5.6.6). `document_id` is the adapter's own; `hours`
-        are those of a timesheet: {"billable", "billed"} each."""
+        are those of a timesheet: {"billable", "invoice"} each, `invoice` the status of the invoice that the hour is on, None
+        without one. None in place of the hours: the adapter cannot read them."""
         self._need_hooks()
         if kind not in fake_documents.MODULE_OF:
             raise ValueError("no module has documents of this kind")
-        self.sites[tenant_id].documents[(kind, document_id)] = {"kind": kind, "status": status, "hours": copy.deepcopy(list(hours))}
+        self.sites[tenant_id].documents[(kind, document_id)] = {"kind": kind, "status": status, "hours": None if hours is None else copy.deepcopy(list(hours))}
 
     def add_job(self, tenant_id, module, job_id, after_seconds=None):
         """A job that the adapter runs for a module (5.6.6 rule 3): due after so many seconds, or in the queue already."""

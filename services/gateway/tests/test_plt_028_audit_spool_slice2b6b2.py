@@ -100,8 +100,8 @@ class TruncateTests(Case):
         ((event, detail),) = [p for p in s.pages if p[0] == "wal_not_truncated"]
         self.assertTrue(detail.startswith("tenant: busy = 1"), detail)
         pragmas = [q for q in statements if q.startswith("PRAGMA")]
-        self.assertEqual(pragmas, ["PRAGMA busy_timeout=0", "PRAGMA wal_checkpoint(TRUNCATE)",
-                                   "PRAGMA busy_timeout=5000"] * 11)
+        self.assertEqual(pragmas, ["PRAGMA data_version", "PRAGMA busy_timeout=0", "PRAGMA wal_checkpoint(TRUNCATE)",
+                                   "PRAGMA busy_timeout=5000", "PRAGMA data_version"] * 11)  # #1180 round 2
         self.assertEqual(s._conn.execute("PRAGMA busy_timeout").fetchone(), (5000,))
         # the last attempt is the one that counts
         self.slept.clear()
@@ -182,7 +182,9 @@ class TruncateTests(Case):
             conn.execute.side_effect = lambda sql: (seen.append((real.locked(), s._writer_lock.locked())),
                                                      mock.DEFAULT)[1]
             s.truncate_wal()
-        self.assertEqual(seen, [(True, False)] * 2 + [(True, True)] * 3)  # the owner check, then the attempt with both
+        # the owner check, then the attempt with both (with the read of `PRAGMA data_version` after the checkpoint,
+        # #1180 round 2; the one before it is carried from the last write since the gap fix)
+        self.assertEqual(seen, [(True, False)] * 2 + [(True, True)] * 4)
 
     def test_the_file_at_the_path_must_be_its_own(self) -> None:
         """Its own connection would not notice: the WAL it empties may belong to a file that is not there any more."""

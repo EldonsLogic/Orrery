@@ -392,9 +392,11 @@ class ReadCalls:
         with self._read_lock, self._writer_lock:  # no read connection is open
             if self.state != STATE_SERVING or self._conn is None or self._stopping:  # others stay as found (7.3, 7.4)
                 raise SpoolNotServing(f"{self.stream} spool is {'closing' if self._stopping else self.state}")
+            version = self._carried_version("truncate_wal")  # (`_checkpointed`)
             why = self._truncate_check()
             if why is not None:
                 return why
+            self._seen = None  # README 20 (a): an own write; the look after it records the files again
             try:
                 self._conn.execute(f"PRAGMA busy_timeout={WAL_TRUNCATE_BUSY_TIMEOUT_MS}")
                 try:
@@ -403,11 +405,17 @@ class ReadCalls:
                     self._conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT}")
             except sqlite3.Error as exc:
                 name = getattr(exc, "sqlite_errorname", type(exc).__name__)
+                self._resee("truncate_wal")  # a checkpoint that failed may have moved pages already
                 if is_corrupt(exc):
                     self._stop_writer(STATE_CORRUPT, f"truncate_wal:{name}")
                     raise SpoolCorrupt(f"truncate_wal: {name}") from exc
                 return name
             why = self._truncate_check()
+            how = self._checkpointed(version, "truncate_wal") if why is None and version is not None else None
+            if how is not None:  # an outside commit since the last own write: stops as the look after it would
+                self._stop_for(how)
+                raise (EpochFenced if self.state == STATE_FENCED else SpoolCorrupt)(
+                    f"{self.stream}: truncate_wal: the file at the path is {how}")
         return why if why is not None or (busy, log) == (0, 0) else f"busy = {busy}, log = {log}"
 
     def _truncate_check(self) -> str | None:

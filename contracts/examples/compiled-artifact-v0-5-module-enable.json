@@ -1,0 +1,697 @@
+{
+  "artifactId": "art_fe63a6398aec999bd15206588d08f84d",
+  "artifactSchema": "0.5.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:1bc31ed78ef4ee83dcd736155ffb6185ba25f3d99e40c9a20cd00aa7cb27cdf9",
+      "revision": 1
+    },
+    "diffHash": "sha256:519dcf8a81ddb13dcf541fd424e056c773cfad1c49c436a58e64956dca992987",
+    "id": "example-modules-001",
+    "target": {
+      "hash": "sha256:da6b4566c7700e451d2a3bba3606cad0ebe2fa129ba66ef26f53f4724414d3f0",
+      "revision": 2
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.supplier",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "crm.core",
+      "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "manufacturing.core",
+      "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "marketing.core",
+      "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "projects.core",
+      "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "purchasing.purchase_order",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:fe63a6398aec999bd15206588d08f84d0ac98ef0c1e4ca8b4f216839ef34fb73",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_d2410f9012062cff6000e1136f11a380",
+    "artifactSchema": "0.5.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:da6b4566c7700e451d2a3bba3606cad0ebe2fa129ba66ef26f53f4724414d3f0",
+        "revision": 2
+      },
+      "diffHash": "sha256:09e5c892abed3cf1e11cbad679eaeaf3bd4d880eda22c326dd75b89177e83246",
+      "id": "example-modules-001",
+      "target": {
+        "hash": "sha256:1bc31ed78ef4ee83dcd736155ffb6185ba25f3d99e40c9a20cd00aa7cb27cdf9",
+        "revision": 1
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.supplier",
+        "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "crm.core",
+        "manifestDigest": "sha256:43feff81692df161a04e410f0fb92a604c9e447c45e7b1cfa73455c11a5c86ca",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "manufacturing.core",
+        "manifestDigest": "sha256:48a8bbaf41d0171ec00be0c5db0c735602f18f550b77084928655f44d944bc11",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "marketing.core",
+        "manifestDigest": "sha256:d43e49b01e7d2da4494cd79aaf4ad591a36ac22b52fb3a98fdd7735ff0f5c9f3",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "projects.core",
+        "manifestDigest": "sha256:d79916e24542d86bbb10c465358d30eeeb15a89bff18565e63381b5566ea64e6",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "purchasing.purchase_order",
+        "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:d2410f9012062cff6000e1136f11a380cbe4ae8b3283f60641018fce609fa17d",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "count_equals",
+        "expected": 0,
+        "id": "pc_001",
+        "pointer": "/modules"
+      },
+      {
+        "check": "disabled",
+        "id": "pc_002",
+        "pointer": "/modules/manufacturing"
+      },
+      {
+        "check": "disabled",
+        "id": "pc_003",
+        "pointer": "/modules/projects"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 0,
+        "branding": 0,
+        "compliance": 0,
+        "config": 0,
+        "cosmetic": 1,
+        "data_shape": 0,
+        "destructive": 1
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "destructive",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": true,
+      "total": 2,
+      "touchesAccess": false,
+      "touchesCompliance": false,
+      "touchesLedgerOrTax": true
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "module.disable",
+        "params": {
+          "definition": {
+            "batchFromWorkOrder": false,
+            "bom": {
+              "multiLevel": true,
+              "withOperations": true
+            },
+            "component": "manufacturing.core",
+            "entities": {
+              "bom": "bom",
+              "item": "item",
+              "job_card": "job_card",
+              "operation": "operation",
+              "routing": "routing",
+              "subcontracting_order": "subcontracting_order",
+              "subcontracting_receipt": "subcontracting_receipt",
+              "work_order": "work_order",
+              "workstation": "workstation"
+            },
+            "materialTransfer": "job_card",
+            "operations": {
+              "enabled": true,
+              "jobCards": true
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "manufacturing_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ]
+            },
+            "subcontracting": {
+              "enabled": true
+            },
+            "warehouses": {
+              "finishedGoods": "fg_store",
+              "workInProgress": "wip_store"
+            }
+          }
+        },
+        "phase": 14,
+        "pointer": "/modules/manufacturing",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/modules"
+        ],
+        "subject": {
+          "id": "manufacturing",
+          "kind": "module",
+          "parents": []
+        }
+      },
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "module.disable",
+        "params": {
+          "definition": {
+            "component": "projects.core",
+            "entities": {
+              "project": "project",
+              "task": "task",
+              "timesheet": "timesheet"
+            },
+            "provenance": {
+              "humanEdited": false,
+              "ref": "projects_starter@0.1.0",
+              "source": "template"
+            },
+            "roles": {
+              "manage": [
+                "owner"
+              ],
+              "work": [
+                "sales_rep"
+              ]
+            },
+            "taskStatuses": [
+              {
+                "engineStatus": "open",
+                "id": "to_do",
+                "labels": {
+                  "ar": "للتنفيذ",
+                  "en": "To do"
+                }
+              },
+              {
+                "engineStatus": "working",
+                "id": "in_progress",
+                "labels": {
+                  "ar": "قيد التنفيذ",
+                  "en": "In progress"
+                }
+              },
+              {
+                "engineStatus": "pending_review",
+                "id": "client_review",
+                "labels": {
+                  "ar": "مراجعة العميل",
+                  "en": "Client review"
+                }
+              },
+              {
+                "engineStatus": "completed",
+                "id": "done",
+                "labels": {
+                  "ar": "منجز",
+                  "en": "Done"
+                }
+              }
+            ],
+            "timesheets": {
+              "billable": false,
+              "enabled": true
+            },
+            "views": [
+              {
+                "board": {
+                  "columns": [
+                    {
+                      "id": "col_to_do",
+                      "labels": {
+                        "ar": "للتنفيذ",
+                        "en": "To do"
+                      },
+                      "statuses": [
+                        "to_do"
+                      ]
+                    },
+                    {
+                      "id": "col_doing",
+                      "labels": {
+                        "ar": "جارٍ",
+                        "en": "Doing"
+                      },
+                      "statuses": [
+                        "in_progress",
+                        "client_review"
+                      ]
+                    },
+                    {
+                      "id": "col_done",
+                      "labels": {
+                        "ar": "منجز",
+                        "en": "Done"
+                      },
+                      "statuses": [
+                        "done"
+                      ]
+                    }
+                  ],
+                  "swimlanes": "project"
+                },
+                "concept": "task",
+                "id": "task_board",
+                "kind": "board",
+                "labels": {
+                  "ar": "لوحة المهام",
+                  "en": "Task board"
+                },
+                "visibleToRoles": [
+                  "owner",
+                  "sales_rep"
+                ]
+              },
+              {
+                "concept": "task",
+                "id": "task_timeline",
+                "kind": "timeline",
+                "labels": {
+                  "ar": "الجدول الزمني",
+                  "en": "Timeline"
+                },
+                "timeline": {
+                  "endField": "end_date",
+                  "showDependencies": true,
+                  "startField": "start_date"
+                },
+                "visibleToRoles": [
+                  "owner"
+                ]
+              },
+              {
+                "calendar": {
+                  "endField": "end_date",
+                  "startField": "start_date"
+                },
+                "concept": "task",
+                "id": "task_calendar",
+                "kind": "calendar",
+                "labels": {
+                  "ar": "التقويم",
+                  "en": "Calendar"
+                },
+                "visibleToRoles": [
+                  "owner",
+                  "sales_rep"
+                ]
+              }
+            ]
+          }
+        },
+        "phase": 14,
+        "pointer": "/modules/projects",
+        "reversible": true,
+        "seq": 2,
+        "sourceOps": [
+          "/modules"
+        ],
+        "subject": {
+          "id": "projects",
+          "kind": "module",
+          "parents": []
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "count_equals",
+      "expected": 2,
+      "id": "pc_001",
+      "pointer": "/modules"
+    },
+    {
+      "check": "exists",
+      "id": "pc_002",
+      "pointer": "/modules/manufacturing"
+    },
+    {
+      "check": "exists",
+      "id": "pc_003",
+      "pointer": "/modules/projects"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 0,
+      "branding": 0,
+      "compliance": 1,
+      "config": 0,
+      "cosmetic": 1,
+      "data_shape": 0,
+      "destructive": 0
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "compliance",
+    "needsDdlPlanGate": true,
+    "requiresTeamReview": true,
+    "total": 2,
+    "touchesAccess": true,
+    "touchesCompliance": true,
+    "touchesLedgerOrTax": true
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "additive",
+      "impact": "compliance",
+      "kind": "module.enable",
+      "params": {
+        "definition": {
+          "batchFromWorkOrder": false,
+          "bom": {
+            "multiLevel": true,
+            "withOperations": true
+          },
+          "component": "manufacturing.core",
+          "entities": {
+            "bom": "bom",
+            "item": "item",
+            "job_card": "job_card",
+            "operation": "operation",
+            "routing": "routing",
+            "subcontracting_order": "subcontracting_order",
+            "subcontracting_receipt": "subcontracting_receipt",
+            "work_order": "work_order",
+            "workstation": "workstation"
+          },
+          "materialTransfer": "job_card",
+          "operations": {
+            "enabled": true,
+            "jobCards": true
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "manufacturing_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ]
+          },
+          "subcontracting": {
+            "enabled": true
+          },
+          "warehouses": {
+            "finishedGoods": "fg_store",
+            "workInProgress": "wip_store"
+          }
+        }
+      },
+      "phase": 11,
+      "pointer": "/modules/manufacturing",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/modules"
+      ],
+      "subject": {
+        "id": "manufacturing",
+        "kind": "module",
+        "parents": []
+      }
+    },
+    {
+      "ddlImpact": "additive",
+      "impact": "compliance",
+      "kind": "module.enable",
+      "params": {
+        "definition": {
+          "component": "projects.core",
+          "entities": {
+            "project": "project",
+            "task": "task",
+            "timesheet": "timesheet"
+          },
+          "provenance": {
+            "humanEdited": false,
+            "ref": "projects_starter@0.1.0",
+            "source": "template"
+          },
+          "roles": {
+            "manage": [
+              "owner"
+            ],
+            "work": [
+              "sales_rep"
+            ]
+          },
+          "taskStatuses": [
+            {
+              "engineStatus": "open",
+              "id": "to_do",
+              "labels": {
+                "ar": "للتنفيذ",
+                "en": "To do"
+              }
+            },
+            {
+              "engineStatus": "working",
+              "id": "in_progress",
+              "labels": {
+                "ar": "قيد التنفيذ",
+                "en": "In progress"
+              }
+            },
+            {
+              "engineStatus": "pending_review",
+              "id": "client_review",
+              "labels": {
+                "ar": "مراجعة العميل",
+                "en": "Client review"
+              }
+            },
+            {
+              "engineStatus": "completed",
+              "id": "done",
+              "labels": {
+                "ar": "منجز",
+                "en": "Done"
+              }
+            }
+          ],
+          "timesheets": {
+            "billable": false,
+            "enabled": true
+          },
+          "views": [
+            {
+              "board": {
+                "columns": [
+                  {
+                    "id": "col_to_do",
+                    "labels": {
+                      "ar": "للتنفيذ",
+                      "en": "To do"
+                    },
+                    "statuses": [
+                      "to_do"
+                    ]
+                  },
+                  {
+                    "id": "col_doing",
+                    "labels": {
+                      "ar": "جارٍ",
+                      "en": "Doing"
+                    },
+                    "statuses": [
+                      "in_progress",
+                      "client_review"
+                    ]
+                  },
+                  {
+                    "id": "col_done",
+                    "labels": {
+                      "ar": "منجز",
+                      "en": "Done"
+                    },
+                    "statuses": [
+                      "done"
+                    ]
+                  }
+                ],
+                "swimlanes": "project"
+              },
+              "concept": "task",
+              "id": "task_board",
+              "kind": "board",
+              "labels": {
+                "ar": "لوحة المهام",
+                "en": "Task board"
+              },
+              "visibleToRoles": [
+                "owner",
+                "sales_rep"
+              ]
+            },
+            {
+              "concept": "task",
+              "id": "task_timeline",
+              "kind": "timeline",
+              "labels": {
+                "ar": "الجدول الزمني",
+                "en": "Timeline"
+              },
+              "timeline": {
+                "endField": "end_date",
+                "showDependencies": true,
+                "startField": "start_date"
+              },
+              "visibleToRoles": [
+                "owner"
+              ]
+            },
+            {
+              "calendar": {
+                "endField": "end_date",
+                "startField": "start_date"
+              },
+              "concept": "task",
+              "id": "task_calendar",
+              "kind": "calendar",
+              "labels": {
+                "ar": "التقويم",
+                "en": "Calendar"
+              },
+              "visibleToRoles": [
+                "owner",
+                "sales_rep"
+              ]
+            }
+          ]
+        }
+      },
+      "phase": 11,
+      "pointer": "/modules/projects",
+      "reversible": true,
+      "seq": 2,
+      "sourceOps": [
+        "/modules"
+      ],
+      "subject": {
+        "id": "projects",
+        "kind": "module",
+        "parents": []
+      }
+    }
+  ]
+}

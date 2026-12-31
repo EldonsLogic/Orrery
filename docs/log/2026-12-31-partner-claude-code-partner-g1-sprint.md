@@ -66,6 +66,10 @@ The live log of the finishing sprint goes on from docs/log/2026-12-30-partner-cl
 - 05:56Z: **#1214** opened (ERP-008, third part: hidden fields in list requests, DENY-63, and the answers on #1207 and #1212; e2f073c5, stands on #1212). The second read by the same reader (Sonnet 5.5) starts.
 - 06:07Z: #1214: second read PASS (RULES 42, Sonnet 5.5, two rounds) posted at e2f073c5, only Lows; the text of the pull request brought in line (test numbers per head); his side asked for the read. N1 (wrong number in four test comments) and N3 (no test for an alias without `as`) go with the join of main.
 - 06:08Z: **#1213 MERGED** (ERP-025, test fix for a race; 324aa3ae as 568215b1; approval 6570941980 of his side, 8 required checks green). One Low stays for the next ERP-025 change: test_erp_025_render_worker.py line 382 can still go red in a narrow window (a finished process that is not cleaned up yet still takes a signal).
+- 06:27Z: #1212 all 8 required checks green at 5c171f17 (second attempt of python-tests); his side asked for the approval.
+- 06:31Z: six more points of his side on the engine adapter contract 0.5.0 (#950 8246289805, not urgent); our technical view is being read out of our code (Sonnet 5.5, reading only).
+- 06:37Z: #1212 APPROVED by his side (6571196378); #1214 read by his side, PASS, approval follows at green python-tests (8246610301). His side also asks: no exact ways of an open gap in public texts, and the paused-member sentence into ADR-0191; both taken.
+- 06:39Z: his hint on the year change checked in the code: no product code makes the next fiscal year and new sites leave the scheduler off (read, not tested); passed on to the DevOps thread for the demo; a card for the partner.
 
 ## Next
 - Read the results as they come, name each head to Eldon's side, merge what is approved at its head.

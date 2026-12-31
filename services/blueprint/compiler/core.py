@@ -159,8 +159,8 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
         engine_target={"adapter": target["adapter"], "versionSet": target["versionSet"]},
         components=art.component_entries(resolved, bound),
         steps=steps, skipped=skipped, post_conditions=post_conditions(steps, to),
-        risk=risk(d["risk"], steps, ledger_or_tax(steps, both, frm, to) or (
-            with_modules and modules.ledger_or_tax(steps, _hot(both), frm, to))),
+        # the module rule holds for a plan without a module step as well, in every version (9.5, ADR-0187 open point 2)
+        risk=risk(d["risk"], steps, ledger_or_tax(steps, both, frm, to) or modules.ledger_or_tax(steps, _hot(both), frm, to)),
         kind="inverse" if inverse is None else "forward", inverse=inverse, bound=bound, backward=backward,
         with_modules=with_modules)
     _refuse_if(art.check(artifact))

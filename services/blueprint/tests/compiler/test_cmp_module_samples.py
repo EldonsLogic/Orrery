@@ -85,20 +85,23 @@ def test_a_report_cannot_keep_a_metric_of_a_module_that_is_off():
     assert any(i.path.startswith("/reports/") for i in validate(bp, ctx).errors)
 
 
-def test_known_gap_a_plan_without_a_module_change_does_not_ask_for_team_review():
-    """ADR-0187 open point 2: with manufacturing on, a new field on `item`, which it binds, is a 0.4.0 artifact and
-    follows the 0.4.0 rule, so neither flag is set. The compiler change of BPL-061 has to turn this around if the
-    founders choose that."""
-    base = M._example()
+@pytest.mark.parametrize("entity,on,asks", [
+    ("item", ("manufacturing",), True),  # manufacturing binds it
+    ("customer", ("manufacturing",), False), ("item", (), False), ("project", ("projects",), False)])
+def test_a_plan_without_a_module_change_asks_for_team_review_while_manufacturing_is_on(entity, on, asks):
+    """ADR-0187 open point 2, answer (a): the rule of 9.5 holds for every version, and the artifact keeps its older one. In both
+    directions, because the undo reaches the same records."""
+    base = M._with(on, 1)
     target = json.loads(json.dumps(base))
     target["meta"]["revision"] += 1
-    item = next(e for e in target["entities"] if e["id"] == "item")
-    item["fields"].append({"id": "shelf_note", "type": "text", "labels": {"ar": "ملاحظة", "en": "Shelf note"}})
-    r = compile_blueprint(target, H.registry(M.manifests()), M.mapping(), environment="sandbox", base=base,
-                          artifact_schemas=["0.3.0", "0.4.0", "0.5.0"], adapter_features={"splitLinkCycles": True})
-    assert r.ok, r.errors
-    assert r.artifact["artifactSchema"] == "0.4.0"
-    assert not r.artifact["risk"]["touchesLedgerOrTax"] and not r.artifact["risk"]["requiresTeamReview"]
+    fields = next(e for e in target["entities"] if e["id"] == entity)["fields"]
+    fields.append({"id": "shelf_note", "type": "text", "labels": {"ar": "ملاحظة", "en": "Shelf note"}})
+    for versions, schema in ((["0.3.0", "0.4.0", "0.5.0"], "0.4.0"), (["0.3.0"], "0.3.0"), (None, "0.2.0")):
+        r = compile_blueprint(target, H.registry(M.manifests()), M.mapping_for(target), environment="sandbox", base=base,
+                              artifact_schemas=versions, adapter_features={"splitLinkCycles": True})
+        assert r.ok and r.artifact["artifactSchema"] == schema, r.errors
+        for part in (r.artifact, r.artifact["inverse"]):
+            assert (part["risk"]["touchesLedgerOrTax"], part["risk"]["requiresTeamReview"]) == (asks, asks)
 
 
 def test_crm_and_marketing_go_off_and_come_back_in_one_artifact():

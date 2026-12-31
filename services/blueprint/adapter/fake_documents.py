@@ -7,13 +7,16 @@ from .fake_model import _Site
 MODULE_OF = {"work_order": "manufacturing", "timesheet": "projects", "task": "projects", "opportunity": "crm", "send": "marketing"}
 
 
+def _bills(node: dict) -> bool:
+    return (node.get("timesheets") or {}).get("billable") is True
+
+
 def blocks(document: dict, on: dict) -> bool:
     """An open work order: submitted, and neither completed, stopped, closed nor cancelled. Or, while `projects` bills hours, a
     timesheet with a billable hour that is not billed yet, a draft too. `on`: the module nodes of the site."""
     if document["kind"] == "work_order":
         return document["status"] not in ("draft", "completed", "stopped", "closed", "cancelled")
-    bills = (on.get("projects", {}).get("timesheets") or {}).get("billable") is True
-    return document["kind"] == "timesheet" and bills and document["status"] != "cancelled" and any(
+    return document["kind"] == "timesheet" and _bills(on.get("projects", {})) and document["status"] != "cancelled" and any(
         h["billable"] and not h["billed"] for h in document["hours"])
 
 
@@ -25,10 +28,12 @@ def _unfinished(document: dict, on: dict) -> bool:
 
 
 def in_use(site: _Site, step: dict) -> bool:
-    """Whether this step switches a module off that has a document which blocks it. Asked by a plan and by the forward part of a
-    run, never by the undo of a failed run (9.4 item 8)."""
-    return step["kind"] == "module.disable" and any(
-        MODULE_OF[d["kind"]] == step["subject"]["id"] and blocks(d, site.config["modules"]) for d in site.documents.values())
+    """Whether this step switches a module off that has a document which blocks it, or ends the billing of `projects` while hours
+    are unbilled. Asked by a plan and by the forward part of a run, never by the undo of a failed run (9.4 item 8)."""
+    key, params = step["subject"]["id"], step["params"]
+    ends = step["kind"] == "module.disable" or (
+        step["kind"] == "module.configure" and key == "projects" and _bills(params["before"]) and not _bills(params["after"]))
+    return ends and any(MODULE_OF[d["kind"]] == key and blocks(d, site.config["modules"]) for d in site.documents.values())
 
 
 def any_of(site: _Site, module: str) -> bool:

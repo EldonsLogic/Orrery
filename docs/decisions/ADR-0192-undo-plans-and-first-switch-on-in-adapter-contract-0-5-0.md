@@ -38,10 +38,25 @@ it in the points named here.
 8. **Jobs of a module are held while the site is being changed or waits for a person** (amends decision 10). A list in
    engine-adapter.md 5.6.7 says what keeps running.
 
+9. **The billing of `projects` cannot be turned off while there are unbilled hours** (Q-1038; goes further than ADR-0187 open
+   point 4). A `module.configure` whose `before` has `timesheets.billable` true and whose `after` does not is refused with
+   `subject_in_use`, in a rollback as well. The undo of a failed run is never refused. The company bills those hours or
+   marks them as not billable.
+10. **Team review without a module change** (ADR-0187 open point 2, answer (a); amends its decisions 3 and 6). While
+    `manufacturing` is on, a plan that reaches one of its entities asks for a team review, whatever its version. So such a
+    plan does not keep its exact bytes: the two flags change, and with them its hash. Every other plan keeps its bytes.
+
+Who said yes to points 9 and 10: the partner, typed by the partner on 2026-12-31, "A as recommended for all"
+([comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667), cards 44 and 74). For Eldon's side
+the coordinator, on Eldon's general word of 2026-12-30: point 10 with ADR-0187
+([8236432489](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8236432489)), point 9 in
+[8248115460](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8248115460). Eldon has not read them one by one.
+
 The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3, 5.4, 5.6, 5.6.4, 5.6.6, 5.6.7, 5.7, 5.9, 9.4 to
 9.6 and ADP-C-086 to ADP-C-088.
 
 ## Alternatives rejected
+- Allow the billing to go off and count the hours for a person (Q-1038 (B)): less work, but earned money can be lost from view.
 - Let `apply` run the stored undo: then two operations undo a change, and only one of them keeps the site's history.
 - Refuse the plan of every undo: less work, but the person at the gate then sees a refusal for a rollback that would pass.
 - Corrected settings whenever no unfinished document stayed (Eldon's side's first wording): a cancelled document or a stored
@@ -70,8 +85,6 @@ The exact text is in [engine-adapter.md](../../contracts/engine-adapter.md) 5.3,
 - An adapter still judges an artifact that has both, because nothing proves to it who made it: `cannotBeUndone`, and no rollback.
 
 ## Open
-- May a plan turn the billing of `projects` off while unbilled hours are there ([Q-1038](../open-questions.md))? It goes further than
-  ADR-0187 open point 4, and a founder has to accept it.
 - Are e-invoices that are already signed still sent while a site is being changed ([Q-1039](../open-questions.md))?
 
 ## Supersedes

@@ -1,5 +1,6 @@
 """The document part of ADP-C-081 (since 0.5.0, engine-adapter.md 5.6.6): which unfinished documents block a switch-off, which are
-only counted, and that the undo of a failed run asks neither. What blocks is Eldon's side of ADR-0187 open point 4.
+only counted, and that the undo of a failed run asks neither. And the billing of `projects`, which cannot go off while there are
+unbilled hours (Q-1038).
 
 On `WithCertified` (module_build.py), whatever ADAPTER_HARNESS names. Synthetic data only."""
 import copy
@@ -151,6 +152,90 @@ def test_adp_c_081_work_that_somebody_opens_while_the_run_goes_stops_the_switch_
     assert _refused(out) == ("compensated", "plan_rejected", "subject_in_use") and out["error"]["stage"] == "execute"
     assert [s["status"] for s in out["steps"]] == ["failed", "not_run"] and "keptDocuments" not in out
     assert t.export(h)["exportHash"] == before and t.status(h)["state"] == "ready"
+
+
+# ------------------------------------------------------------------ the billing of `projects` goes off, and the module stays on
+UNBILLED = sheet((True, False))
+WAYS = {"not billable": lambda n: n["timesheets"].update(billable=False),
+        "nor a component": lambda n: (n["timesheets"].pop("billable"), n["timesheets"].pop("invoicingComponent")),
+        "no hours at all": lambda n: n.update(timesheets={"enabled": False}),
+        "no block": lambda n: n.pop("timesheets")}
+
+
+def _billing(way="not billable", on=False):
+    """(site, artifact): `projects` stops billing hours, or starts with `on`. By hand, as the example has no certified component for it."""
+    base, target = M._with(("projects",), 1), M._with(("projects",), 2)
+    for bp in (base, target):
+        bp["modules"]["projects"]["timesheets"].update(billable=True, invoicingComponent="core.customer")
+    WAYS[way]((base if on else target)["modules"]["projects"])
+    art = M.between(base, target, valid=False)
+    for part in (art, art["inverse"]):
+        part["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
+    assert [s["kind"] for s in art["steps"]] == ["module.configure"]
+    return site_on(base, t.seal(art)), art
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_adp_c_081_billing_does_not_go_off_while_hours_are_unbilled(way):
+    h, art = _billing(way)
+    opens(h, UNBILLED)
+    before, events = t.snapshot(h), len(h.events())
+    assert reasons(h, art) == [IN_USE] and _refused(apply(h, art)) == ("rejected", "plan_rejected", "subject_in_use")
+    assert_no_effect(h, "t_alpha", before, events, ["blueprint.apply_failed"])
+
+
+@pytest.mark.parametrize("document", [sheet((True, True)), sheet((False, False)), sheet((True, False), status="cancelled"), sheet(), TASK, WORK_ORDER], ids=str)
+def test_adp_c_081_billed_hours_and_hours_marked_as_not_billable_let_billing_go_off(document):
+    h, art = _billing()
+    opens(h, UNBILLED)
+    assert reasons(h, art) == [IN_USE]
+    opens(h, document) if document[0] == "timesheet" else (opens(h, sheet((True, True))), opens(h, document, prefix="MORE"))
+    assert reasons(h, art) == [GATED] and apply(h, art)["status"] == "applied"
+
+
+def test_adp_c_081_unbilled_hours_stop_no_other_setting():
+    base, target = M._with(("projects",), 1), M._with(("projects",), 2)
+    for bp in (base, target):
+        bp["modules"]["projects"]["timesheets"].update(billable=True, invoicingComponent="core.customer")
+    target["modules"]["projects"]["taskStatuses"][0]["labels"]["en"] = "Later"
+    art = M.between(base, target, valid=False)
+    for part in (art, art["inverse"]):
+        part["risk"].update(touchesLedgerOrTax=True, requiresTeamReview=True)
+    h = site_on(base, t.seal(art))
+    opens(h, UNBILLED)
+    assert reasons(h, art) == [GATED]
+    h, art = _billing(on=True)
+    opens(h, UNBILLED)
+    assert reasons(h, art) == [GATED]  # nor that billing comes on
+
+
+def test_adp_c_081_the_rollback_of_billing_on_waits_for_the_hours_too():
+    h, art = _billing(on=True)
+    before = t.export(h)["exportHash"]
+    assert apply(h, art)["status"] == "applied"
+    opens(h, UNBILLED)
+    assert reasons(h, art["inverse"]) == [IN_USE]
+    assert _refused(rollback(h, art)) == ("rejected", "plan_rejected", "subject_in_use")
+    opens(h, sheet((True, True)))
+    assert rollback(h, art)["status"] == "applied" and t.export(h)["exportHash"] == before
+
+
+def test_adp_c_081_the_undo_of_a_failed_billing_on_runs_to_its_end():
+    h, art = _billing(on=True)
+    before = t.export(h)["exportHash"]
+    h.on_lock_held(lambda: opens(h, UNBILLED))
+    h.fault("reconcile")
+    out = apply(h, art)
+    assert out["status"] == "compensated" and out["exportHash"] == before == t.export(h)["exportHash"]
+
+
+def test_adp_c_081_hours_that_somebody_books_while_the_run_goes_keep_billing_on():
+    h, art = _billing()
+    before = t.export(h)["exportHash"]
+    h.on_lock_held(lambda: opens(h, UNBILLED))
+    out = apply(h, art)
+    assert _refused(out) == ("compensated", "plan_rejected", "subject_in_use") and out["error"]["stage"] == "execute"
+    assert t.export(h)["exportHash"] == before
 
 
 # ------------------------------------------------------------------ the undo of a failed run

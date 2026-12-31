@@ -14,8 +14,10 @@ The compiler no longer puts a change that cannot be undone beside a module step 
 - `services/studio/static/`: own words for a later change that cannot be undone (it gave the reason of a first build), and a sentence for each of the two new refusals, in English and Arabic.
 - `contracts/engine-adapter.md` 9.5 and 18, ADR-0192 (Proposed), `services/blueprint/README.md`, the row BPL-061.
 - The four Low findings of the read at da3c4b72: `services/blueprint/adapter/fake_run.py` and `fake_modules.py` with cases in `test_adp_module_restored.py` and `test_adp_module_first_try.py`; text in the contract (5.6.6, 5.9, 18) and in ADR-0192 point 7.
+- After the partner's answer of 2026-12-31 ([comment 8250066667](https://github.com/EldonsLogic/Orrery/pull/950#issuecomment-8250066667)): the billing of `projects` cannot go off while hours are unbilled (Q-1038; `fake_documents.py`, `test_adp_module_documents.py`), and a plan without a module change asks for team review while `manufacturing` is on (ADR-0187 open point 2; `compiler/core.py`, `test_cmp_module_samples.py`).
 
 ## Decisions
+- Eldon's side of those two answers was given by the coordinator on Eldon's general word; Eldon has not read them.
 - Corrected settings after an undone switch-on: text and code differed. The code follows the text, which is the stricter one and the partner's condition.
 - ADR-0192 decision 4 has the form and why. Two readings go further than what was agreed on #950: a switch-off and a changed setting are treated like a switch-on, and a module change that cannot be undone goes into the first plan.
 
@@ -31,4 +33,4 @@ See the pull request. New cases were red before the code. Not checked: CI, a rea
 Unknown.
 
 ## Next step
-BPL-061: one thing is left, team review of a plan without a module change (ADR-0187 open point 2). It waits for both founders.
+BPL-061 is `done` when this is merged. Left for other rows: the screen for a change in two plans (no row names it), and the engine adapter's side of 0.5.0 (ADR-0187).
